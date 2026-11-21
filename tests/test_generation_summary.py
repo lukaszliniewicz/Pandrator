@@ -170,7 +170,23 @@ def test_no_plan_and_empty_plan(summary_case):
     }
     revision_id, _ = add_plan(summary_case)
     with services.database.session() as db:
-        db.query(m.GenerationSegment).filter_by(plan_revision_id=revision_id).delete()
+        block_ids = list(
+            db.scalars(
+                select(m.generation_revision_blocks_table.c.block_id).where(
+                    m.generation_revision_blocks_table.c.revision_id == revision_id
+                )
+            )
+        )
+        db.execute(
+            m.generation_revision_blocks_table.delete().where(
+                m.generation_revision_blocks_table.c.revision_id == revision_id
+            )
+        )
+        db.execute(
+            m.generation_blocks_table.delete().where(
+                m.generation_blocks_table.c.id.in_(block_ids)
+            )
+        )
     result = read(summary_case)
     assert result["plan_revision_id"] == revision_id
     assert result["total"] == result["included_total"] == 0

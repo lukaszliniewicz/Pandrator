@@ -339,6 +339,12 @@ def capture(p):
             settings_service=p.f.services.workspace_settings)
 
 
+def observes_block_read(sql: str) -> bool:
+    """A block read now names both the block table and its revision's list."""
+
+    return "generation_revision_blocks" in sql and "generation_segments" in sql
+
+
 def observe_sql(database, operation):
     statements = []
     def observe(_c, _cu, statement, _p, _co, _e):
@@ -495,7 +501,7 @@ def test_copied_recast_batches_owned_segments_and_normal_path_has_zero_extra_que
     assert wrapper_calls == [count]
     assert len(result) == count
     assert len([sql for sql in statements if "FROM projects JOIN sessions" in sql]) == 1
-    assert len([sql for sql in statements if "FROM generation_segments" in sql]) == 2
+    assert len([sql for sql in statements if observes_block_read(sql)]) == 2
     reads = [sql for sql in statements if sql.lstrip().upper().startswith("SELECT")]
     assert len(reads) == 6  # two take chunks, one artifact, one owner, two segment chunks
     with p.f.case.database.immediate_session() as session:
@@ -504,7 +510,7 @@ def test_copied_recast_batches_owned_segments_and_normal_path_has_zero_extra_que
     assert normal == {}
     normal_reads = [sql for sql in normal_sql if sql.lstrip().upper().startswith("SELECT")]
     assert len(normal_reads) == 3
-    assert not any("FROM projects" in sql or "FROM generation_segments" in sql for sql in normal_sql)
+    assert not any("FROM projects" in sql or observes_block_read(sql) for sql in normal_sql)
     assert wrapper_calls == [count]
     (tmp_path / "copied-recast-query-receipt.json").write_text(json.dumps({
         "entries":count, "copied_selects":len(reads), "normal_selects":len(normal_reads),

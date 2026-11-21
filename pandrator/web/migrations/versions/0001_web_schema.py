@@ -1,8 +1,8 @@
 """Initial authoritative web schema."""
 
 from alembic import op
-from sqlalchemy import MetaData
 
+from pandrator.web.block_table_history import metadata_before_0090
 from pandrator.web.models import Base
 
 revision = "0001_web_schema"
@@ -70,9 +70,9 @@ def upgrade() -> None:
         # traverse projects instead of reporting a dangling reference.
         "project_link_sessions",
     }
-    bootstrap_metadata = MetaData()
-    for table in Base.metadata.tables.values():
-        table.to_metadata(bootstrap_metadata)
+    # 0090 owns today's two block tables. Every migration before it works on
+    # the single block table, so that is the shape created here.
+    bootstrap_metadata = metadata_before_0090(Base.metadata)
     # 0084 owns the durable provider receipt column, including predecessor shape.
     jobs = bootstrap_metadata.tables["jobs"]
     jobs._columns.remove(jobs.c.external_effect_json)

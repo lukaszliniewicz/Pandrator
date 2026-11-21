@@ -7,6 +7,7 @@ from pydub import AudioSegment
 from sqlalchemy import select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.generation_audio_identity import AudioIdentityContext
 from pandrator.web.generation_cast_runtime import freeze_cast_snapshot, segment_render_parts
 from pandrator.web.generation_rendering import build_render_parts, execute_render_parts
@@ -138,7 +139,7 @@ def test_default_clause_sentence_paragraph_explicit_zero_and_legacy_fallback():
 @pytest.mark.parametrize("pause", [0, 123])
 def test_manual_pause_survives_xml_and_performance_boundary_and_freezes(case, boundary, pause):
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, case["segment_ids"][0])
+        row = plan_blocks.block_by_id(session, case["segment_ids"][0])
         case["services"]["generation"]._apply_segment_changes(
             session, row, {"silence_after_ms": pause}
         )
@@ -324,7 +325,7 @@ def test_explicit_silence_override_wins_and_old_frozen_snapshot_stays_fixed(case
 def test_manual_pause_survives_text_reset_split_and_merge(case):
     generation = case["services"]["generation"]
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, case["segment_ids"][0])
+        row = plan_blocks.block_by_id(session, case["segment_ids"][0])
         generation._apply_segment_changes(
             session, row, {"text": "A long sentence.", "silence_after_ms": 0}
         )
@@ -444,7 +445,7 @@ def test_voice_gap_settings_do_not_change_multi_voice_provider_request_identity(
         lambda session, binding, settings, cache, **kwargs: dict(binding),
     )
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, case["segment_ids"][0])
+        row = plan_blocks.block_by_id(session, case["segment_ids"][0])
         first, rest = row.text[:3], row.text[3:]
         row.speech_plan_json = {
             "speech_xml": f'<segment id="{row.id}"><speaker ref="c-one">{first}</speaker><speaker ref="c-two">{rest}</speaker></segment>'
@@ -577,7 +578,7 @@ def test_api_omitted_pause_follows_defaults_but_explicit_zero_survives_split(cas
 
 def test_resegmentation_retains_only_terminal_explicit_pause(case):
     with case["services"]["database"].session() as session:
-        terminal = session.get(m.GenerationSegment, case["segment_ids"][1])
+        terminal = plan_blocks.block_by_id(session, case["segment_ids"][1])
         case["services"]["generation"]._apply_segment_changes(
             session,
             terminal,

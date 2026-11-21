@@ -9,6 +9,7 @@ from pandrator.logic import speech_markup
 from pandrator.logic.speech_markup import parse_speech_markup, speech_markup_reference
 from pandrator.logic.speech_performance import Delivery, VocalEvent
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.generation_controls import save_generation_controls
 from pandrator.web.settings_policy import RevisionConflict
 from pandrator.web.speech_selection import (
@@ -30,7 +31,7 @@ def _setup(case):
             session, case["session_id"], expected_revision=0,
             characters=[{"id": "alice", "display_name": "Alice"}],
         )
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         segment.text = text
         segment.speech_plan_json = {
             "speech_xml": f'<segment id="{segment_id}" boundary_after="paragraph">{text}</segment>'
@@ -98,7 +99,7 @@ def _adopted_modern_markup_setup(case):
             session, case["session_id"], expected_revision=0,
             characters=[{"id": "alice", "display_name": "Alice"}],
         )
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         segment.text = text
         segment.speech_plan_json = {
             "speech_xml": f'<segment id="{segment_id}">{text}</segment>'
@@ -228,7 +229,7 @@ def test_root_instruction_update_and_clear_preserve_adopted_markup_and_provenanc
         saved_plan = session.get(m.PerformancePlan, applied["performance_plan"]["id"])
         saved_target = saved_plan.manual_annotations_json[segment_id]
         saved_other = saved_plan.manual_annotations_json[prepared["other_segment_id"]]
-        saved_segment = session.get(m.GenerationSegment, segment_id)
+        saved_segment = plan_blocks.block_by_id(session, segment_id)
         assert saved_target["_speech_xml"] == parsed.xml
         assert saved_other["_speech_xml"] == other_record_before["_speech_xml"]
         assert saved_other.get("locked") == other_record_before.get("locked")

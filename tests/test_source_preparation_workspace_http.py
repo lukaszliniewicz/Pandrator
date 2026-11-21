@@ -95,16 +95,23 @@ def execute(f, receipt):
 
 def counts(f):
     with f.case.database.snapshot_session() as unit:
-        return {
+        counted = {
             model.__tablename__: unit.scalar(select(func.count()).select_from(model))
             for model in (
                 m.Artifact,
                 m.ArtifactEdge,
                 m.GenerationPlan,
                 m.GenerationPlanRevision,
-                m.GenerationSegment,
             )
         }
+        # A block is stored in two tables, so both are counted under their names.
+        counted["generation_segments"] = unit.scalar(
+            select(func.count()).select_from(m.generation_blocks_table)
+        )
+        counted["generation_revision_blocks"] = unit.scalar(
+            select(func.count()).select_from(m.generation_revision_blocks_table)
+        )
+        return counted
 
 
 def active_revision(f, sid):

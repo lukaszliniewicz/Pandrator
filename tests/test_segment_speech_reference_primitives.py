@@ -11,9 +11,9 @@ import pytest
 from sqlalchemy import event, func, insert, select
 from sqlalchemy.orm import Session
 
+from pandrator.web import plan_blocks, speech_inputs
 from pandrator.web import project_speech_reference_capture as capture_module
 from pandrator.web import project_speech_references as store
-from pandrator.web import speech_inputs
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.models import (
     AppSetting,
@@ -705,8 +705,8 @@ def test_revision_projection_selects_only_saved_unremoved_choices_in_requested_o
     saved = save(s)
     clone(s, {s.ids[0]: [s.ids[1], s.ids[2]]})
     with s.h.database.immediate_session() as session:
-        session.get_one(GenerationSegment, s.ids[1]).removed = True
-        foreign_revision = session.get_one(GenerationSegment, s.foreign).plan_revision_id
+        plan_blocks.block_by_id(session, s.ids[1]).removed = True
+        foreign_revision = plan_blocks.block_by_id(session, s.foreign).plan_revision_id
         foreign_session = session.get_one(
             GenerationPlan, session.get_one(GenerationPlanRevision, foreign_revision).plan_id
         ).session_id

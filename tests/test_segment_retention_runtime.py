@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import event, select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.access.current_session_policy import require_current_session_access
 from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.generation_audio_identity import AudioIdentityContext
@@ -60,7 +61,7 @@ def delete_original(c):
         session.delete(session.get_one(m.Voice, c.r.voice["id"]))
     c.r.path.unlink()
     with c.r.f.case.database.snapshot_session() as session:
-        assert session.get_one(m.GenerationSegment, c.segment_id).voice_id is None
+        assert plan_blocks.block_by_id(session, c.segment_id).voice_id is None
         assert session.get_one(m.ProjectSpeechReference,
             (c.p.source["id"], f"segment:{c.segment_id}")).selector_json["voice_id"] == c.r.voice["id"]
 
@@ -177,7 +178,7 @@ def test_plan_signature_without_saved_segment_keeps_legacy_hash(segment_project)
         row = session.get_one(m.ProjectSpeechReference, (c.p.source["id"], f"segment:{c.segment_id}"))
         session.delete(row)
         session.flush()
-        segment = session.get_one(m.GenerationSegment, c.segment_id)
+        segment = plan_blocks.block_by_id(session, c.segment_id)
         legacy = [{key: deepcopy(getattr(segment, key)) for key in SIGNATURE_FIELDS}]
         assert plan_signature(session, c.plan["active_revision_id"]) == stable_hash(legacy)
 
@@ -220,7 +221,7 @@ def test_inactive_segment_reference_layer_adds_no_metadata_read(segment_project,
         else:
             snapshot["tts"].update(service="gemini", tts_service="gemini", model="gemini-3.8-flash-tts",
                 xtts_model="gemini-3.8-flash-tts", voice="Kore", speaker="Kore")
-        segment = session.get_one(m.GenerationSegment, c.segment_id)
+        segment = plan_blocks.block_by_id(session, c.segment_id)
         event.listen(c.r.f.case.database.engine, "before_cursor_execute", observe)
         try:
             AudioIdentityContext(session, snapshot).for_segment(segment)
@@ -239,7 +240,7 @@ def test_frozen_inheritance_does_not_adopt_todays_saved_segment_choice(segment_p
     c = segment_project
     with execution_actor_scope(c.actor), c.r.f.case.database.snapshot_session() as session:
         snapshot, _digest = c.r.f.services.workspace_settings.resolve_in_session(session, c.p.source["id"])
-        segment = session.get_one(m.GenerationSegment, c.segment_id)
+        segment = plan_blocks.block_by_id(session, c.segment_id)
         current = AudioIdentityContext(session, snapshot).for_segment(segment)
         snapshot["generation_control_snapshot"] = {
             "schema_version": 2, "plan_revision_id": c.plan["active_revision_id"],
@@ -249,7 +250,7 @@ def test_frozen_inheritance_does_not_adopt_todays_saved_segment_choice(segment_p
         assert current["voice_reference_hash"] != historical["voice_reference_hash"]
     delete_original(c)
     with execution_actor_scope(c.actor), c.r.f.case.database.snapshot_session() as session:
-        after = AudioIdentityContext(session, snapshot).for_segment(session.get_one(m.GenerationSegment, c.segment_id))
+        after = AudioIdentityContext(session, snapshot).for_segment(plan_blocks.block_by_id(session, c.segment_id))
         assert after == historical
 
 
@@ -257,7 +258,7 @@ def test_excluded_segment_keeps_its_saved_choice_in_inspection(segment_project):
     c, r = segment_project, segment_project.r
     delete_original(c)
     with r.f.case.database.snapshot_session() as session:
-        version = session.get_one(m.GenerationSegment, c.segment_id).revision
+        version = plan_blocks.block_by_id(session, c.segment_id).revision
     response = body(r.f.users.alice.patch(f"/api/v1/generation-segments/{c.segment_id}",
         json={"removed": True}, headers={**headers(r.f.users.ah,
             "exclude-owned-segment"), "If-Match": f'"{version}"'}))

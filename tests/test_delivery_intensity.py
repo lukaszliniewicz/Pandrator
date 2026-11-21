@@ -12,8 +12,7 @@ from pandrator.logic.speech_performance import (
     compile_performance,
     validate_annotation,
 )
-from pandrator.web import models as m
-from pandrator.web import speech_selection
+from pandrator.web import plan_blocks, speech_selection
 from pandrator.web.generation_controls import save_generation_controls
 from pandrator.web.speech_selection import (
     apply_speech_selection,
@@ -459,7 +458,7 @@ def test_applied_emotion_intensity_roundtrips_through_selection_context(
                 }
             ],
         )
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         segment.text = text
         segment.speech_plan_json = {
             "speech_xml": f'<segment id="{segment_id}">{text}</segment>'
@@ -503,7 +502,7 @@ def test_applied_emotion_intensity_roundtrips_through_selection_context(
 
     def context_for(start: int, end: int) -> dict:
         with services["database"].session() as session:
-            segment = session.get(m.GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             return get_speech_selection_context(
                 services,
                 session,
@@ -551,7 +550,7 @@ def test_selection_context_handles_absent_intensity_and_character_default(
                 {"id": "alice", "display_name": "Alice", "delivery": {"emotion": "gentle"}}
             ],
         )
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         segment.text = text
         segment.speech_plan_json = {"speech_xml": xml}
         segment_revision = segment.revision

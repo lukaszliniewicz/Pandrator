@@ -17,9 +17,9 @@ from unittest.mock import patch
 
 from sqlalchemy import event, select
 
-from pandrator.web import workspace
+from pandrator.web import plan_blocks, workspace
 from pandrator.web.generation_audio_identity import take_reuse_reason
-from pandrator.web.models import Artifact, AudioTake, GenerationSegment
+from pandrator.web.models import Artifact, AudioTake
 from pandrator.web.workspace import RevisionConflict
 from tests import test_generation_missing_only as missing_tests
 
@@ -31,7 +31,7 @@ def reference_clone(
     del row_state
     for segment_id, take_id in preserved_items.items():
         source_take = session.get(AudioTake, take_id)
-        segment = session.get(GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         artifact = (
             session.get(Artifact, source_take.artifact_id)
             if source_take and source_take.artifact_id else None
@@ -250,7 +250,7 @@ class PreservedTakeCloneTests(unittest.TestCase):
 
         session_id, ids = self._case(preserved=preserved, missing=1)
         with self.database.session() as session:
-            revision_id = session.get(GenerationSegment, ids[0]).plan_revision_id
+            revision_id = plan_blocks.block_by_id(session, ids[0]).plan_revision_id
             state = collect_row_state(session, revision_id)
         preserved_items = {
             segment_id: state["actives"][segment_id][0]["id"] for segment_id in ids[:preserved]

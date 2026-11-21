@@ -36,6 +36,7 @@ from sqlalchemy import event, select  # noqa: E402
 from sqlalchemy.orm import Session as OrmSession  # noqa: E402
 
 from pandrator.runtime import DataPaths  # noqa: E402
+from pandrator.web import plan_blocks  # noqa: E402
 from pandrator.web.artifacts import ArtifactService  # noqa: E402
 from pandrator.web.audio_assembly import (  # noqa: E402
     AudioAssemblyPart,
@@ -477,7 +478,7 @@ def benchmark_generation_assembly(
 
     with database.session() as session:
         for segment, artifact_id in zip(segments, take_artifact_ids, strict=False):
-            managed = session.get(GenerationSegment, segment.id)
+            managed = plan_blocks.block_by_id(session, segment.id)
             managed.status = "completed"
             session.add(
                 AudioTake(

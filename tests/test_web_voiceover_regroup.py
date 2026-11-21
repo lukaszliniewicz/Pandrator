@@ -13,6 +13,7 @@ from unittest.mock import patch
 from pydub.generators import Sine
 from sqlalchemy import func, select
 
+from pandrator.web import plan_blocks
 from pandrator.web.database import Database
 from pandrator.web.generation_history_reads import GenerationHistoryReader
 from pandrator.web.models import (
@@ -543,7 +544,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
             nonlocal alternate_id
             if text == f"{FIRST} {SECOND} {THIRD}":
                 with self.database.session() as session:
-                    segment = session.get(GenerationSegment, self.segment_ids[-1])
+                    segment = plan_blocks.block_by_id(session, self.segment_ids[-1])
                     expected_revision = segment.revision
                     original = session.scalar(
                         select(AudioTake).where(

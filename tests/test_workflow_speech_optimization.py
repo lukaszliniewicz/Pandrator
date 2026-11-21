@@ -10,9 +10,10 @@ from unittest import mock
 from sqlalchemy import select
 
 from pandrator.logic.llm_handler import ChatCompletionResult
+from pandrator.web import plan_blocks
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
-from pandrator.web.models import GenerationSegment, UsageEvent
+from pandrator.web.models import UsageEvent
 from pandrator.web.sessions import SessionService
 from pandrator.web.tts_optimization import OptimizationUsage
 from pandrator.web.workflow_handlers import WorkflowHandlers
@@ -78,7 +79,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
 
     def _state(self, segment_id):
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             return {
                 "status": segment.optimization_status,
                 "text": segment.optimized_text,
@@ -222,7 +223,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
     def test_cancelled_inline_batch_preserves_previous_state(self):
         ids = self._segments()
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, ids[0])
+            segment = plan_blocks.block_by_id(session, ids[0])
             segment.optimization_status = "failed"
             segment.optimization_model = "prior/model"
             segment.optimization_reviewed = True

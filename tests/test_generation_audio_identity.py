@@ -12,6 +12,7 @@ from unittest.mock import patch
 from pydub import AudioSegment
 from sqlalchemy import select
 
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import (
@@ -62,7 +63,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                           "voice_change_silence_ms": pause, "paragraph_silence_ms": pause},
             })
             with self.database.session() as session:
-                identities.append(AudioIdentityContext(session, snapshot).for_segment(session.get(GenerationSegment, segment_ids[0])))
+                identities.append(AudioIdentityContext(session, snapshot).for_segment(plan_blocks.block_by_id(session, segment_ids[0])))
         self.assertEqual(identities[0], identities[1])
         self.assertIn("performance_request_hash", identities[0])
         # Legacy cast hashes were lists with optional baked silence values.
@@ -96,7 +97,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         })
         original = deepcopy(snapshot)
         with self.database.session() as session:
-            segments = [session.get(GenerationSegment, segment_id) for segment_id in segment_ids]
+            segments = [plan_blocks.block_by_id(session, segment_id) for segment_id in segment_ids]
             frozen = deepcopy(snapshot)
             freeze_generation_performance_snapshot(session, revision_id, frozen)
             for source in (snapshot, frozen):
@@ -256,7 +257,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 metadata=metadata,
             )
             with self.database.session() as session:
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 segment.status = "completed"
                 take = AudioTake(
                     generation_segment_id=segment_id,
@@ -471,7 +472,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 transcript_reviewed=True,
             )
             session.add(sample)
-            segment = session.get(GenerationSegment, segment_ids[0])
+            segment = plan_blocks.block_by_id(session, segment_ids[0])
             segment.voice_id = voice.id
         base = self._override(voice="Display voice")
         self._seed_takes(session_id, segment_ids, base)
@@ -882,7 +883,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         def mutate_voice(value, detail=None):
             if detail == "Preparing speech requests: 0 of 3":
                 with self.database.session() as session:
-                    session.get(GenerationSegment, segment_ids[0]).language = "pl"
+                    plan_blocks.block_by_id(session, segment_ids[0]).language = "pl"
 
         with (
             patch.object(
@@ -974,7 +975,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             calls.append(text)
             if len(calls) == 1:
                 with self.database.session() as session:
-                    session.get(GenerationSegment, segment_ids[1]).language = "pl"
+                    plan_blocks.block_by_id(session, segment_ids[1]).language = "pl"
             return AudioSegment.silent(duration=20)
 
         with (
@@ -1029,7 +1030,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             if not changed:
                 changed = True
                 with self.database.session() as session:
-                    session.get(GenerationSegment, segment_ids[0]).language = "pl"
+                    plan_blocks.block_by_id(session, segment_ids[0]).language = "pl"
             return settings
 
         with (
@@ -1100,7 +1101,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             calls.append("synthesized")
             if len(calls) == 1:
                 with self.database.session() as session:
-                    session.get(GenerationSegment, segment_id).language = "pl"
+                    plan_blocks.block_by_id(session, segment_id).language = "pl"
             return AudioSegment.silent(duration=20)
 
         with (
@@ -1160,7 +1161,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             snapshot, _ = self.services["workspace_settings"].resolve(session_id)
             context = AudioIdentityContext(session, snapshot)
             for segment_id in segment_ids:
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 take = next(
                     item
                     for item in session.scalars(
@@ -1404,7 +1405,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 metadata={IDENTITY_KEY: identities[segment_id]},
             )
             with self.database.session() as session:
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 segment.status = "completed"
                 session.add(
                     AudioTake(
@@ -1448,7 +1449,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 (segment_ids[0], False),
                 (segment_ids[1], True),
             ):
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 take = session.scalar(
                     select(AudioTake).where(
                         AudioTake.generation_segment_id == segment_id,

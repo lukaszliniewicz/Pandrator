@@ -14,6 +14,7 @@ from pydub import AudioSegment
 
 from pandrator.logic import tts_handler
 from pandrator.runtime import DataPaths
+from pandrator.web import plan_blocks
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
@@ -176,8 +177,8 @@ def test_identity_initializes_before_cache_and_keeps_legacy_hash_shape(case):
     with case.database.session() as session:
         context = AudioIdentityContext(session, {"tts": settings})
         assert context.workspace_id is None and context.voices == {}
-        first = session.get(GenerationSegment, case.segments[0])
-        foreign = session.get(GenerationSegment, case.segments[1])
+        first = plan_blocks.block_by_id(session, case.segments[0])
+        foreign = plan_blocks.block_by_id(session, case.segments[1])
         identity = context.for_segment(first)
         # The stored shape is unchanged; the legacy hashes are comparison-only.
         assert len(identity["legacy_settings_hashes"]) == 2
@@ -200,7 +201,7 @@ def test_recast_inventory_can_initialize_without_performance_compilation(case, m
     with case.database.session() as session:
         context = AudioIdentityContext(session, {"tts": {"service": "Silero"}})
         monkeypatch.setattr(context, "_with_performance", Mock(side_effect=AssertionError))
-        context._ensure_segment_workspace(session.get(GenerationSegment, case.segments[0]))
+        context._ensure_segment_workspace(plan_blocks.block_by_id(session, case.segments[0]))
         assert context.workspace_id == case.owners[0]
         assert context.voices == {}
         context._ensure_voice_references()
@@ -495,7 +496,7 @@ def test_freeze_and_render_preview_pass_the_persisted_session_owner(case, monkey
     monkeypatch.setattr(generation_voice_references, "voice_reference_index", index)
     settings = {"service": "Silero", "casting_enabled": True, "voice": "en_0"}
     with case.database.session() as session:
-        segment = session.get(GenerationSegment, case.segments[1])
+        segment = plan_blocks.block_by_id(session, case.segments[1])
         segment.voice_id = case.voices[1]
         snapshot = {}
         freeze_cast_snapshot(session, case.revisions[1], snapshot, settings)
@@ -518,7 +519,7 @@ def test_audio_cpp_identity_resolves_own_sample_for_identical_alias(case):
     with case.database.session() as session:
         contexts = [AudioIdentityContext(session, snapshot) for _ in (0, 1)]
         identities = [
-            context.for_segment(session.get(GenerationSegment, case.segments[index]))
+            context.for_segment(plan_blocks.block_by_id(session, case.segments[index]))
             for index, context in enumerate(contexts)
         ]
         assert identities[0]["voice_reference_hash"] != identities[1]["voice_reference_hash"]

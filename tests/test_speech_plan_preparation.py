@@ -11,6 +11,7 @@ from unittest.mock import patch
 from sqlalchemy import select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.settings_policy import RevisionConflict
@@ -268,7 +269,7 @@ class SpeechPlanPreparationTests(unittest.TestCase):
                     Event(), lambda *_: None,
                 )
         with self.services.database.session() as session:
-            segment = session.get(m.GenerationSegment, ids[0])
+            segment = plan_blocks.block_by_id(session, ids[0])
             self.assertEqual(segment.speech_plan_json["speech_xml"], xml)
             self.assertIsNone(segment.optimized_text)
             self.assertEqual(segment.optimization_status, "not_requested")

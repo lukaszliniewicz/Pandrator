@@ -6,6 +6,7 @@ import pytest
 from pydub import AudioSegment
 from sqlalchemy import event, select, text
 
+from pandrator.web import plan_blocks
 from pandrator.web.generation_edit_audio import capture_selection_guards
 from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
 from pandrator.web.jobs import Worker
@@ -67,8 +68,8 @@ def execute(case, run, ids=None, operation=None):
 def test_capture_selection_guards_uses_narrow_take_queries(case):
     _foreign_session_id, foreign_ids = case._create_session_with_plan()
     with case.database.session() as session:
-        revision_id = session.get(GenerationSegment, case.segment_ids[0]).plan_revision_id
-        session.get(GenerationSegment, case.segment_ids[2]).removed = True
+        revision_id = plan_blocks.block_by_id(session, case.segment_ids[0]).plan_revision_id
+        plan_blocks.block_by_id(session, case.segment_ids[2]).removed = True
         ownership = resolve_artifact_ownership(session)
         active_artifact = Artifact(
             workspace_id=ownership.workspace_id,
@@ -830,8 +831,8 @@ def test_failed_requested_regeneration_is_missing_and_finalizes_partial(case):
             row["id"] for row in current["items"] if row["id"] != requested_id
         }
         for segment_id in selected:
-            session.get(GenerationSegment, segment_id).status = "completed"
-        session.get(GenerationSegment, requested_id).status = "completed"
+            plan_blocks.block_by_id(session, segment_id).status = "completed"
+        plan_blocks.block_by_id(session, requested_id).status = "completed"
 
     final_status, incomplete = finalize_generation_run(
         case.database,

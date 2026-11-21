@@ -12,6 +12,7 @@ from sqlalchemy import event, select
 
 from pandrator.web import generation_voice_references as references
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.generation_audio_identity import (
     IDENTITY_KEY,
     AudioIdentityContext,
@@ -66,7 +67,7 @@ def run_snapshot(g: Any, identifier: str) -> dict[str, Any]:
 
 def rendered(g: Any, snapshot: dict[str, Any], identifier: str) -> list[dict[str, Any]]:
     with g.p.r.f.case.database.snapshot_session() as session:
-        segment = session.get_one(m.GenerationSegment, identifier)
+        segment = plan_blocks.block_by_id(session, identifier)
         return segment_render_parts(
             performance_runtime_settings(snapshot), snapshot, identifier, segment.text
         )
@@ -114,7 +115,7 @@ def test_registered_cast_and_fallback_reuse_current_history_then_stale_source(
     history = g.service.list_segments(p.source["id"], generation_run_id=result["id"])["items"][0]
     assert current["has_reusable_take"] and history["has_reusable_take"], (current, history)
     with p.r.f.case.database.snapshot_session() as session:
-        segment = session.get_one(m.GenerationSegment, identifier)
+        segment = plan_blocks.block_by_id(session, identifier)
         frozen = run_snapshot(g, result["id"])
         snapshot, _digest = g.service.settings.resolve(p.source["id"])
         live = AudioIdentityContext(session, snapshot).for_segment(segment)
@@ -167,7 +168,7 @@ def test_old_four_field_v2_worker_dictionary_unchanged_and_current_bridges(
         artifact = session.get_one(m.Artifact, take.artifact_id)
         artifact.metadata_json = {**artifact.metadata_json, IDENTITY_KEY: identities[identifier]}
     with p.r.f.case.database.snapshot_session() as session:
-        segment = session.get_one(m.GenerationSegment, identifier)
+        segment = plan_blocks.block_by_id(session, identifier)
         assert (
             AudioIdentityContext(session, snapshot).for_segment(segment) == identities[identifier]
         )
@@ -193,7 +194,7 @@ def test_old_unretained_cast_take_is_preserved_by_partial_fresh_run(run_project,
     ids = segment_ids(g)
     with p.r.f.case.database.immediate_session() as session:
         for identifier in ids:
-            session.get_one(m.GenerationSegment, identifier).speech_plan_json = {
+            plan_blocks.block_by_id(session, identifier).speech_plan_json = {
                 "speech_xml": f'<segment id="{identifier}"><dialogue><speaker ref="a">Alpha speaks.</speaker></dialogue> '
                 '<dialogue><speaker ref="b">Beta replies.</speaker></dialogue> Narrator closes.</segment>'
             }
@@ -206,7 +207,7 @@ def test_old_unretained_cast_take_is_preserved_by_partial_fresh_run(run_project,
         for item in old["generation_audio_identities"].values()
     )
     with p.r.f.case.database.immediate_session() as session:
-        session.get_one(m.GenerationSegment, ids[0]).status = "pending"
+        plan_blocks.block_by_id(session, ids[0]).status = "pending"
     prepared = freeze(g, stale_only=True)
     assert prepared["requested_segment_ids"] == [ids[0]]
     assert ids[1] in prepared["reusable_take_ids"]
@@ -383,7 +384,7 @@ def test_live_metadata_resolver_is_cached_selection_guarded_and_never_hashes_mis
     monkeypatch.setattr("pandrator.web.voice_library.resolve_audio_cpp_voice_reference", resolve)
     with p.r.f.case.database.snapshot_session() as session:
         context = AudioIdentityContext(session, snapshot)
-        segment = session.get_one(m.GenerationSegment, identifier)
+        segment = plan_blocks.block_by_id(session, identifier)
         first = context.for_segment(segment)
         assert first.get("source_voice_reference_hash")
         assert context.for_segment(segment) == first
@@ -406,7 +407,7 @@ def test_live_metadata_resolver_is_cached_selection_guarded_and_never_hashes_mis
                 _metadata_only=True,
             )
         unknown = AudioIdentityContext(session, snapshot).for_segment(
-            session.get_one(m.GenerationSegment, identifier)
+            plan_blocks.block_by_id(session, identifier)
         )
         assert "source_voice_reference_hash" not in unknown
 
@@ -478,7 +479,7 @@ def test_project_only_current_metadata_has_no_trusted_material_alternate(run_pro
         execution_actor_scope(actor_from_principal(principal)),
         p.r.f.case.database.snapshot_session() as session,
     ):
-        segment = session.get_one(m.GenerationSegment, identifier)
+        segment = plan_blocks.block_by_id(session, identifier)
         event.listen(p.r.f.case.database.engine, "before_cursor_execute", observe)
         try:
             identity = AudioIdentityContext(session, legacy).for_segment(segment)
@@ -583,7 +584,7 @@ def test_explicit_managed_material_does_not_follow_ambiguous_alias(run_project, 
     assert w.run_once()
     snapshot, _digest = g.service.settings.resolve(p.source["id"])
     with p.r.f.case.database.snapshot_session() as session:
-        segment = session.get_one(m.GenerationSegment, identifier)
+        segment = plan_blocks.block_by_id(session, identifier)
         current = AudioIdentityContext(session, snapshot).for_segment(segment)
         recorded = run_snapshot(g, result["id"])["generation_audio_identities"][identifier]
     assert current["voice_reference_hash"] != recorded["legacy_voice_reference_hash"]

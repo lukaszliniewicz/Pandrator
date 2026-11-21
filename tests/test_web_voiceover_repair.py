@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 
 from pandrator.logic.dubbing.audio_sync import align_audio_blocks
 from pandrator.logic.dubbing.models import AudioAlignmentBlock
+from pandrator.web import plan_blocks
 from pandrator.web.database import Database
 from pandrator.web.generation_review import revision_history
 from pandrator.web.job_identity import job_creation_ownership
@@ -212,7 +213,7 @@ class VoiceoverRepairTests(unittest.TestCase):
     def select_alternate_closing_take(self):
         segment_id = self.segment_ids[-1]
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             expected_revision = segment.revision
             original = session.scalar(
                 select(AudioTake).where(
@@ -625,12 +626,12 @@ class VoiceoverRepairTests(unittest.TestCase):
                     "performance_context_after": 1,
                 },
             }
-            first = session.get(GenerationSegment, self.segment_ids[0])
+            first = plan_blocks.block_by_id(session, self.segment_ids[0])
             first.speech_block_provenance_json = {
                 **dict(first.speech_block_provenance_json or {}),
                 "section_id": "religious-history",
             }
-            closing = session.get(GenerationSegment, self.segment_ids[-1])
+            closing = plan_blocks.block_by_id(session, self.segment_ids[-1])
             closing.speech_block_provenance_json = {
                 **dict(closing.speech_block_provenance_json or {}),
                 "section_id": "discussion",
@@ -900,7 +901,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.second = "weil natürliche Sprache hier wichtiger ist."
         self.plan()
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, self.segment_ids[0])
+            segment = plan_blocks.block_by_id(session, self.segment_ids[0])
             segment.language = "de"
             run = session.get(GenerationRun, self.run_id)
             run.settings_snapshot_json = {
@@ -974,7 +975,7 @@ class VoiceoverRepairTests(unittest.TestCase):
     def test_estimated_internal_timing_is_not_a_trusted_repair_anchor(self):
         self.plan()
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, self.segment_ids[0])
+            segment = plan_blocks.block_by_id(session, self.segment_ids[0])
             segment.speech_block_provenance_json = {
                 **segment.speech_block_provenance_json,
                 "risk_flags": ["estimated_internal_timing"],

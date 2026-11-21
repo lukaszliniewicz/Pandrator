@@ -22,6 +22,7 @@ from sqlalchemy import event, func, select
 
 from pandrator.logic import speech_markup
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.credentials import redact_inline_secrets
 from pandrator.web.generation_controls import save_generation_controls
 from pandrator.web.generation_plan_store import (
@@ -166,9 +167,9 @@ def _rows(case, revision_id: str) -> list[dict[str, Any]]:  # noqa: F811
         rows = []
         for segment in segments:
             row = {
-                column.key: getattr(segment, column.key)
-                for column in m.GenerationSegment.__table__.columns
-                if column.key not in ignored
+                name: getattr(segment, name)
+                for name in (*plan_blocks.STATE_FIELDS, *plan_blocks.TIMESTAMP_FIELDS)
+                if name not in ignored
             }
             plan = dict(row["speech_plan_json"])
             if "speech_xml" in plan:

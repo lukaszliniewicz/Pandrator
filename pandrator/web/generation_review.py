@@ -11,6 +11,7 @@ from sqlalchemy.orm import load_only
 
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_REASON, UNDO_REPAIR_REASON
 
+from . import plan_blocks
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
 from .access.generation_resource_policy import require_generation_content_write
@@ -172,13 +173,10 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
         ids = [item.id for item in revisions]
         counts: dict[str, dict[str, int]] = {}
         if ids:
-            for revision_id, removed, count in session.execute(select(
-                GenerationSegment.plan_revision_id, GenerationSegment.removed, func.count(GenerationSegment.id),
-            ).where(GenerationSegment.plan_revision_id.in_(ids)).group_by(GenerationSegment.plan_revision_id, GenerationSegment.removed)):
+            for revision_id, (total, active) in plan_blocks.revision_block_counts(session, ids).items():
                 values = counts.setdefault(revision_id, _reuse_counts())
-                values["total"] += count
-                if not removed:
-                    values["active"] += count
+                values["total"] += total
+                values["active"] += active
             if include_audio_reuse:
                 from .generation_audio_identity import (
                     AudioIdentityContext,

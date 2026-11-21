@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.web import models as m
-from pandrator.web import speech_selection
+from pandrator.web import plan_blocks, speech_selection
 from pandrator.web.generation_controls import save_generation_controls
 from tests.test_performance_plans import case as case  # noqa: PLC0414
 from tests.test_performance_plans import create
@@ -29,7 +29,7 @@ def _idempotency_ids(case):
 def _request(case, *, segment_id=None, **values):
     segment_id = segment_id or case["segment_ids"][0]
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         expected_revision = segment.revision
     return {
         "revision_id": case["revision_id"],
@@ -183,7 +183,7 @@ def test_selection_preview_guard_rejects_changed_state_without_new_plan(case, mu
 
     if mutation == "segment":
         with case["services"]["database"].session() as session:
-            session.get(m.GenerationSegment, body["segment_id"]).revision += 1
+            plan_blocks.block_by_id(session, body["segment_id"]).revision += 1
     elif mutation == "cast":
         with case["services"]["database"].session() as session:
             controls = save_generation_controls(

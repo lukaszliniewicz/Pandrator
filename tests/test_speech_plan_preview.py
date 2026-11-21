@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import event, select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.generation_controls import (
     get_generation_controls,
@@ -62,7 +63,7 @@ def _markup(case, text):
     )
     assert text == "Scrooge said: 👋 then Scrooge Scrooge."
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, sid)
+        segment = plan_blocks.block_by_id(session, sid)
         segment.text = text
         segment.speech_plan_json = {"speech_xml": xml}
     return sid
@@ -89,7 +90,7 @@ def _seed_segment_read_takes(case, snapshot, *, generation_run_id=None):
             session_id=case["session_id"], metadata={IDENTITY_KEY: identities[segment_id]},
         )
         with database.session() as session:
-            session.get(m.GenerationSegment, segment_id).status = "completed"
+            plan_blocks.block_by_id(session, segment_id).status = "completed"
             session.add(m.AudioTake(
                 generation_segment_id=segment_id, generation_run_id=generation_run_id,
                 artifact_id=artifact.id, status="completed", is_active=True, duration_ms=100,
@@ -100,7 +101,7 @@ def _adopt_segment_read_markup(case):
     plan = create(case, annotation_format="xml")
     segment_id = case["segment_ids"][0]
     with case["services"]["database"].session() as session:
-        markup = session.get(m.GenerationSegment, segment_id).speech_plan_json["speech_xml"]
+        markup = plan_blocks.block_by_id(session, segment_id).speech_plan_json["speech_xml"]
     adopted_xml = markup.replace(
         '<speaker ref="c-scrooge">', '<speaker ref="c-scrooge"><em>dry</em>', 1
     )
@@ -290,7 +291,7 @@ def test_block_voice_wins_when_casting_is_disabled_and_include_request_is_bounde
     sid = case["segment_ids"][0]
     text = "A block voice overrides the cast."
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, sid)
+        segment = plan_blocks.block_by_id(session, sid)
         segment.text = text
         segment.voice = "BlockVoice"
         segment.speech_plan_json = {"speech_xml": f'<segment id="{sid}">{text}</segment>'}
@@ -344,7 +345,7 @@ def test_strict_single_preview_ignores_inactive_block_binding_and_keeps_language
         )
         session.add(voice)
         session.flush()
-        segment = session.get(m.GenerationSegment, sid)
+        segment = plan_blocks.block_by_id(session, sid)
         segment.text = text
         segment.voice = "BlockVoice"
         segment.voice_id = voice.id
@@ -436,7 +437,7 @@ def test_adopted_markup_remains_visible_with_runtime_flags_disabled(case, castin
     sid = case["segment_ids"][0]
     text = "Scrooge."
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, sid)
+        segment = plan_blocks.block_by_id(session, sid)
         segment.text = text
         segment.speech_plan_json = {"speech_xml": f'<segment id="{sid}">{text}</segment>'}
     _cast(case, narrator="Kore", character="Puck")
@@ -583,7 +584,7 @@ def test_frozen_preview_keeps_character_delivery_after_current_default_edit(case
     services = case["services"]
     sid = case["segment_ids"][0]
     with services["database"].session() as session:
-        segment = session.get(m.GenerationSegment, sid)
+        segment = plan_blocks.block_by_id(session, sid)
         segment.text = "Hello."
         save_generation_controls(
             session, case["session_id"], expected_revision=0,
@@ -676,7 +677,7 @@ def test_qwen_unsupported_direction_is_reported(case):
     sid = case["segment_ids"][0]
     text = "A restrained direction remains visible."
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, sid)
+        segment = plan_blocks.block_by_id(session, sid)
         segment.text = text
     plan = create(case)
     plan = edit(case, plan, index=0, instruction="Read this with a restrained pause.")

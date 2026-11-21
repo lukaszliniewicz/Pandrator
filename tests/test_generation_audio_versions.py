@@ -9,6 +9,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import inspect, select
 
+from pandrator.web import plan_blocks
 from pandrator.web.database import Database, sqlite_url, upgrade_database
 from pandrator.web.generation_audio_versions import (
     audio_version_summary,
@@ -237,7 +238,7 @@ def test_explicit_missing_target_has_no_invented_baseline_and_undo_clears_select
         _finish(session, rig)
         preview = preview_audio_version_undo(session, run.id)
         assert preview["blocked_reason"] is None and preview["restore_count"] == 1
-        segment = session.get(GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         assert audio_version_undo_updates(session, run.id, preview["selection_hash"]) == [
             (segment_id, None, segment.revision),
         ]
@@ -278,7 +279,7 @@ def test_undo_restores_only_applied_audio_and_preserves_cast_and_frozen_maps(rig
         _produced(session, rig)
         _finish(session, rig)
         maps_before = deepcopy(run.audio_version_json)
-        segment = session.get(GenerationSegment, rig.segments[0])
+        segment = plan_blocks.block_by_id(session, rig.segments[0])
         segment.voice = "New voice kept by undo"
         preview = preview_audio_version_undo(session, run.id)
         assert preview["blocked_reason"] is None and preview["restore_count"] == 1
@@ -314,7 +315,7 @@ def test_undo_rechecks_revision_plan_artifact_and_job(rig, drift):
         _finish(session, rig)
         preview = preview_audio_version_undo(session, run.id)
         if drift == "segment":
-            session.get(GenerationSegment, rig.segments[0]).revision += 1
+            plan_blocks.block_by_id(session, rig.segments[0]).revision += 1
         elif drift == "plan":
             session.get(GenerationPlan, rig.plan_id).active_revision_id = "another revision"
         elif drift == "artifact":
@@ -370,7 +371,7 @@ def test_publication_records_produced_manifest_without_overwriting_manual_select
                 return artifact
 
         publication = GenerationTakePublication(
-            segment=session.get(GenerationSegment, rig.segments[0]), session_id=rig.session_id,
+            segment=plan_blocks.block_by_id(session, rig.segments[0]), session_id=rig.session_id,
             run_id=run.id, output_run_id=run.id, path=Path("published.wav"), kind="tts",
             duration_ms=1200, parent_ids=[], parent_take_id=selected.id, settings={}, metadata={},
             prepared=None, expected_selection=expected, verification=None,
@@ -387,7 +388,7 @@ def test_recast_copy_publication_retains_alternative_and_respects_adoption_races
     with rig.database.session() as session:
         run = _initialize(session, rig)
         run.settings_snapshot_json = {"generation_recast_controls_revision": 0}
-        source = session.get(GenerationSegment, rig.segments[0])
+        source = plan_blocks.block_by_id(session, rig.segments[0])
         original = session.get(AudioTake, rig.takes[0])
         expected = selection_guard(original)
         parent = session.get(GenerationPlanRevision, rig.revision_id)
@@ -401,8 +402,9 @@ def test_recast_copy_publication_retains_alternative_and_respects_adoption_races
         session.flush()
         session.get(GenerationPlan, rig.plan_id).active_revision_id = descendant.id
         attributes = {
-            column.name: getattr(source, column.name) for column in source.__table__.columns
-            if column.name not in {"id", "plan_revision_id", "created_at", "updated_at"}
+            name: getattr(source, name)
+            for name in (*plan_blocks.STATE_FIELDS, *plan_blocks.TIMESTAMP_FIELDS)
+            if name not in {"id", "plan_revision_id", "created_at", "updated_at"}
         }
         target = GenerationSegment(plan_revision_id=descendant.id, **attributes)
         session.add(target)

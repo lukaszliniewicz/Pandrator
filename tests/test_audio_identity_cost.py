@@ -57,6 +57,7 @@ from pandrator.web import (
     generation_audio_identity,
     generation_controls,
     generation_rendering,
+    plan_blocks,
     speech_inputs,
 )
 from pandrator.web import generation_cast_runtime as cast_runtime
@@ -143,7 +144,7 @@ def varied_plan(cast_project):  # noqa: F811
     assert len(ids) == len(KINDS)
     with r.f.case.database.immediate_session() as session:
         for segment_id, kind, text in zip(ids, KINDS, texts, strict=True):
-            segment = session.get_one(m.GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             xml = _speech_xml(segment_id, kind, text)
             if xml is not None:
                 segment.speech_plan_json = {"speech_xml": xml}
@@ -328,7 +329,7 @@ def reference_pass(plan: Plan, actor, session_factory, *, one_at_a_time=True):
         if not one_at_a_time:
             return plan.run(session)
         for segment_id in plan.ids:
-            segment = session.get_one(m.GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             context = AudioIdentityContext(
                 session, plan.snapshot, _live_cast_material=False,
             )
@@ -424,7 +425,7 @@ def test_cast_identities_match_the_uncached_reference(varied_plan):
     with execution_actor_scope(actor), _factory(plan)() as session:
         context = AudioIdentityContext(session, plan.snapshot)
         live = {
-            segment_id: context.for_segment(session.get_one(m.GenerationSegment, segment_id))
+            segment_id: context.for_segment(plan_blocks.block_by_id(session, segment_id))
             for segment_id in plan.ids
         }
     assert live == identities
@@ -496,7 +497,7 @@ def _context_identities(plan: Plan, actor, ids, *, scope) -> tuple[dict, AudioId
     with execution_actor_scope(actor), _factory(plan)() as session:
         context = AudioIdentityContext(session, snapshot, _cast_segment_ids=scope)
         identities = {
-            segment_id: context.for_segment(session.get_one(m.GenerationSegment, segment_id))
+            segment_id: context.for_segment(plan_blocks.block_by_id(session, segment_id))
             for segment_id in ids
         }
     return identities, context
@@ -534,7 +535,7 @@ def _add_matching_takes(plan: Plan, actor) -> None:
             )
             session.add(artifact)
             session.flush()
-            session.get_one(m.GenerationSegment, segment_id).status = "completed"
+            plan_blocks.block_by_id(session, segment_id).status = "completed"
             session.add(m.AudioTake(
                 generation_segment_id=segment_id, artifact_id=artifact.id,
                 status="completed", is_active=True, duration_ms=100,
@@ -653,9 +654,9 @@ def test_a_segment_outside_the_cast_scope_is_a_programming_error(varied_plan):
     snapshot = copy.deepcopy(_live_snapshot(plan, actor))
     with execution_actor_scope(actor), _factory(plan)() as session:
         context = AudioIdentityContext(session, snapshot, _cast_segment_ids=plan.ids[:2])
-        assert context.for_segment(session.get_one(m.GenerationSegment, plan.ids[0]))
+        assert context.for_segment(plan_blocks.block_by_id(session, plan.ids[0]))
         with pytest.raises(RuntimeError, match="cast scope"):
-            context.for_segment(session.get_one(m.GenerationSegment, plan.ids[2]))
+            context.for_segment(plan_blocks.block_by_id(session, plan.ids[2]))
 
 
 def test_a_cast_voice_failing_elsewhere_does_not_mark_the_page_unknown(varied_plan):
@@ -689,7 +690,7 @@ def test_a_removed_row_never_marks_the_rest_of_its_page_unknown(varied_plan):
     sid = plan.c.p.source["id"]
     removed = plan.ids[1]
     with plan.c.r.f.case.database.immediate_session() as session:
-        session.get_one(m.GenerationSegment, removed).removed = True
+        plan_blocks.block_by_id(session, removed).removed = True
     for cursor, limit in ((1, 1), (0, 3), (0, 50)):
         for view in ("full", "compact"):
             page = service.list_segments(sid, cursor=cursor, limit=limit, view=view)
@@ -715,7 +716,7 @@ def test_a_failure_after_a_past_runs_freeze_stays_with_its_own_rows(varied_plan)
     with execution_actor_scope(actor), _factory(plan)() as session:
         context = AudioIdentityContext(session, copy.deepcopy(plan.snapshot))
         identities = {
-            segment_id: context.for_segment(session.get_one(m.GenerationSegment, segment_id))
+            segment_id: context.for_segment(plan_blocks.block_by_id(session, segment_id))
             for segment_id in plan.ids
         }
     assert all("performance_error" not in value for value in identities.values()), identities
@@ -734,7 +735,7 @@ def test_a_failure_after_a_past_runs_freeze_stays_with_its_own_rows(varied_plan)
             )
             session.add(artifact)
             session.flush()
-            session.get_one(m.GenerationSegment, segment_id).status = "completed"
+            plan_blocks.block_by_id(session, segment_id).status = "completed"
             session.add(m.AudioTake(
                 generation_segment_id=segment_id, artifact_id=artifact.id,
                 status="completed", is_active=True, duration_ms=100,
@@ -1092,7 +1093,7 @@ def test_revision_detail_reuses_takes_stamped_by_the_unshared_pass(varied_plan):
             )
             session.add(artifact)
             session.flush()
-            session.get_one(m.GenerationSegment, segment_id).status = "completed"
+            plan_blocks.block_by_id(session, segment_id).status = "completed"
             session.add(m.AudioTake(
                 generation_segment_id=segment_id, artifact_id=artifact.id,
                 status="completed", is_active=True, duration_ms=100,

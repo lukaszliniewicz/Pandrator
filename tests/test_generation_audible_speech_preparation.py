@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 
 from pandrator.web import generation_speech_preparation as preparation
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.generation_audio_identity import identity_for_storage, plan_audio_identities
 from pandrator.web.generation_cast_runtime import segment_render_parts
 from pandrator.web.generation_controls import save_generation_controls
@@ -47,7 +48,7 @@ def segment_ids(g):
 
 def physical(g, choice):
     with g.p.r.f.case.database.immediate_session() as session:
-        segment = session.get_one(m.GenerationSegment, segment_ids(g)[0])
+        segment = plan_blocks.block_by_id(session, segment_ids(g)[0])
         segment.voice_id, segment.voice = choice.get("voice_id"), choice.get("voice")
 
 
@@ -149,7 +150,7 @@ def cast_setup(g, *, fallback=False, two_sources=False):
         save_generation_controls(session, p.source["id"], expected_revision=0,
             characters=[{"id": "a", "display_name": "A"}, {"id": "b", "display_name": "B"}], cast=cast)
         identifier = segment_ids(g)[0]
-        segment = session.get_one(m.GenerationSegment, identifier)
+        segment = plan_blocks.block_by_id(session, identifier)
         segment.text = "Alpha speaks. Beta replies." + (" Narrator closes." if fallback else "")
         segment.speech_plan_json = {"speech_xml": f'<segment id="{identifier}">'
             '<dialogue><speaker ref="a">Alpha speaks.</speaker></dialogue> '
@@ -190,7 +191,7 @@ def test_narrator_fallback_of_one_segment_never_leaks_into_cast_only_sibling(run
     def write(first_narrator):
         with p.r.f.case.database.immediate_session() as session:
             for identifier, narrator in ((first, first_narrator), (second, False)):
-                segment = session.get_one(m.GenerationSegment, identifier)
+                segment = plan_blocks.block_by_id(session, identifier)
                 segment.text = "Alpha speaks. Beta replies." + (" Narrator closes." if narrator else "")
                 segment.speech_plan_json = {"speech_xml": f'<segment id="{identifier}">'
                     '<dialogue><speaker ref="a">Alpha speaks.</speaker></dialogue> '
@@ -497,7 +498,7 @@ def test_partial_stale_generation_preserves_prior_take_and_full_identity_map(run
     with p.r.f.case.database.immediate_session() as session:
         run = session.get_one(m.GenerationRun, first["id"])
         assert run.status == "completed", run.status
-        session.get_one(m.GenerationSegment, ids[0]).status = "pending"
+        plan_blocks.block_by_id(session, ids[0]).status = "pending"
         preserved = session.scalar(select(m.AudioTake).where(
             m.AudioTake.generation_segment_id == ids[1], m.AudioTake.is_active.is_(True)))
         assert preserved is not None
@@ -564,7 +565,7 @@ def test_two_cast_voices_and_fallback_preserve_ordered_alternate_reference_hash(
     prepared = freeze(g)
     snapshot = prepared["frozen_snapshot"]
     with g.p.r.f.case.database.snapshot_session() as session:
-        segment = session.get_one(m.GenerationSegment, identifier)
+        segment = plan_blocks.block_by_id(session, identifier)
         rendered = segment_render_parts(performance_runtime_settings(snapshot), snapshot, identifier, segment.text)
     assert len(rendered) == 3 and len(prepared["_speech_preparation"]._materials) == 2
     alternate = [[_hash(source_reference_identity(part["settings"]))] for part in rendered]
@@ -647,7 +648,7 @@ def test_shared_cast_metadata_cannot_bypass_requested_capture(run_project, monke
     ids = segment_ids(g)
     with p.r.f.case.database.immediate_session() as session:
         for identifier in ids:
-            segment = session.get_one(m.GenerationSegment, identifier)
+            segment = plan_blocks.block_by_id(session, identifier)
             segment.speech_plan_json = {"speech_xml": f'<segment id="{identifier}">'
                 f'<dialogue><speaker ref="a">{segment.text}</speaker></dialogue></segment>'}
     prepared = freeze(g, segment_ids=[ids[requested_index]])

@@ -15,7 +15,8 @@ from pandrator.logic.tts_retry import (
     retry_reason_suffix,
     tts_failure_reason,
 )
-from pandrator.web.models import GenerationRun, GenerationSegment
+from pandrator.web import plan_blocks
+from pandrator.web.models import GenerationRun
 from pandrator.web.tts_provider_contracts import TtsBatchResult, TtsProviderError
 from pandrator.web.tts_providers import TtsCapabilities
 from tests import test_generation_missing_only as missing_only
@@ -218,7 +219,7 @@ class RefusedSegmentRunTests(unittest.TestCase):
         with self.database.session() as session:
             self.assertEqual("partial", session.get(GenerationRun, run_id).status)
             statuses = [
-                session.get(GenerationSegment, segment_id).status
+                plan_blocks.block_by_id(session, segment_id).status
                 for segment_id in segment_ids
             ]
         self.assertEqual(["completed", "failed", "completed"], statuses)
@@ -258,7 +259,7 @@ class RefusedSegmentRunTests(unittest.TestCase):
         )
         self.assertEqual("partial", finished["status"])
         with self.database.session() as session:
-            self.assertEqual("completed", session.get(GenerationSegment, segment_ids[1]).status)
+            self.assertEqual("completed", plan_blocks.block_by_id(session, segment_ids[1]).status)
             self.assertEqual("partial", session.get(GenerationRun, regenerated["id"]).status)
 
     def test_retryable_grouped_batch_error_is_retried_alone_but_never_skipped(self):
@@ -330,7 +331,7 @@ class RefusedSegmentRunTests(unittest.TestCase):
             self._execute(started, unused, batch)
         with self.database.session() as session:
             self.assertNotEqual("failed", session.get(GenerationRun, started["id"]).status)
-            self.assertNotEqual("failed", session.get(GenerationSegment, segment_ids[0]).status)
+            self.assertNotEqual("failed", plan_blocks.block_by_id(session, segment_ids[0]).status)
 
     def test_a_refusal_breaks_a_run_of_empty_responses(self):
         sequence = iter(["no_audio", "content_refused", "no_audio", "no_audio"])

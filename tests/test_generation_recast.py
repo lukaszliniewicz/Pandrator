@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import func, select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.generation_audio_identity import plan_audio_identities
 from pandrator.web.generation_cast_runtime import segment_render_parts
 from pandrator.web.generation_controls import get_generation_controls, save_generation_controls
@@ -42,8 +43,8 @@ def recast_case(case):
             cast={"narrator": {"voice": "Kore"}, "characters": {"fred": {"voice": "Puck"}}},
         )
         for segment_id in case["segment_ids"]:
-            session.get(m.GenerationSegment, segment_id).speaker = None
-        segment = session.get(m.GenerationSegment, case["segment_ids"][0])
+            plan_blocks.block_by_id(session, segment_id).speaker = None
+        segment = plan_blocks.block_by_id(session, case["segment_ids"][0])
         segment.text = "He said hello."
         segment.speech_plan_json = {
             "speech_xml": f'<segment id="{segment.id}">He said <dialogue><speaker ref="fred">hello.</speaker></dialogue></segment>'
@@ -102,7 +103,7 @@ def record(case, *, segment_ids=None):
                     status="completed",
                 )
             )
-            session.get(m.GenerationSegment, segment_id).status = "completed"
+            plan_blocks.block_by_id(session, segment_id).status = "completed"
         return run.id
 
 
@@ -180,7 +181,7 @@ def test_two_selectors_share_one_logical_segment(recast_case):
 def test_explicit_overrides_win(recast_case, kind):
     case = recast_case
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, case["segment_ids"][0])
+        segment = plan_blocks.block_by_id(session, case["segment_ids"][0])
         if kind == "segment":
             segment.voice = "Puck"
         else:
@@ -756,7 +757,7 @@ def test_incompatible_pending_speaker_outside_target_is_not_compiled(recast_case
             characters=controls["characters"],
             cast=controls["cast"],
         )
-        segment = session.get(m.GenerationSegment, outside_id)
+        segment = plan_blocks.block_by_id(session, outside_id)
         segment.speech_plan_json = {
             "speech_xml": f'<segment id="{outside_id}"><dialogue><speaker ref="other">{segment.text}</speaker></dialogue></segment>'
         }

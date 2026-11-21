@@ -10,6 +10,7 @@ from unittest.mock import patch
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.job_identity import job_creation_ownership
@@ -256,7 +257,7 @@ class GenerationTopologyTests(unittest.TestCase):
         generation = self.app.extensions["pandrator"]["generation"]
         owner = GenerationTopologyService(self.database, generation.jobs)
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, self.initial_segment_ids[0])
+            segment = plan_blocks.block_by_id(session, self.initial_segment_ids[0])
             split_options = {
                 "display_cursor": 2, "speech_cursor": 2, "display_length": 4,
                 "speech_length": 4, "display_value": "A🙂 B", "speech_value": "A🙂 B",
@@ -317,8 +318,14 @@ class GenerationTopologyTests(unittest.TestCase):
     def _topology_persisted_state(session):
         state = {}
         for model in (GenerationPlan, GenerationPlanRevision, GenerationSegment, AudioTake, Artifact, Job, OutputAssembly):
-            state[model.__tablename__] = [
-                {column.key: deepcopy(getattr(row, column.key)) for column in model.__table__.columns}
+            names = (
+                (*plan_blocks.STATE_FIELDS, *plan_blocks.TIMESTAMP_FIELDS)
+                if model is GenerationSegment
+                else [column.key for column in model.__table__.columns]
+            )
+            table = "generation_segments" if model is GenerationSegment else model.__tablename__
+            state[table] = [
+                {name: deepcopy(getattr(row, name)) for name in names}
                 for row in session.scalars(select(model).order_by(model.id))
             ]
         return state
@@ -509,7 +516,7 @@ class GenerationTopologyTests(unittest.TestCase):
 
     def _put_markup(self, segment_id, xml):
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             segment.speech_plan_json = {"speech_xml": xml}
 
     @staticmethod
@@ -582,7 +589,7 @@ class GenerationTopologyTests(unittest.TestCase):
         from pandrator.web.generation_controls import get_generation_controls
 
         with self.database.session() as session:
-            current = session.get(GenerationSegment, segment["id"])
+            current = plan_blocks.block_by_id(session, segment["id"])
             controls = get_generation_controls(session, self.session_id)
             return parse_speech_markup(
                 current.speech_plan_json["speech_xml"],
@@ -692,7 +699,7 @@ class GenerationTopologyTests(unittest.TestCase):
                 and instance.generation_segment_id in segment_ids
                 and hasattr(local, "index")
             ):
-                pause_once(session.get(GenerationSegment, instance.generation_segment_id))
+                pause_once(plan_blocks.block_by_id(session, instance.generation_segment_id))
 
         def writer(index):
             local.index = index
@@ -757,7 +764,7 @@ class GenerationTopologyTests(unittest.TestCase):
         self.assertEqual([2] * segment_count, [item["revision"] for item in first_items])
         with self.database.session() as session:
             for ordinal, segment_id in enumerate(segment_ids):
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 self.assertEqual(2, segment.revision)
                 self.assertEqual(
                     f"Original {ordinal}." if mutation == "select_take"
@@ -846,8 +853,8 @@ class GenerationTopologyTests(unittest.TestCase):
 
     def test_section_boundary_is_retained_on_split_and_blocks_cross_section_merge(self):
         with self.database.session() as session:
-            left = session.get(GenerationSegment, self.initial_segment_ids[0])
-            right = session.get(GenerationSegment, self.initial_segment_ids[1])
+            left = plan_blocks.block_by_id(session, self.initial_segment_ids[0])
+            right = plan_blocks.block_by_id(session, self.initial_segment_ids[1])
             left.speech_block_provenance_json = {
                 **dict(left.speech_block_provenance_json or {}),
                 "section_id": 42,
@@ -1077,8 +1084,8 @@ class GenerationTopologyTests(unittest.TestCase):
     def test_topology_rebinds_rich_markup_and_reuses_unchanged_annotated_takes(self):
         self._enable_markup_preview()
         with self.database.session() as session:
-            first = session.get(GenerationSegment, self.initial_segment_ids[0])
-            second = session.get(GenerationSegment, self.initial_segment_ids[1])
+            first = plan_blocks.block_by_id(session, self.initial_segment_ids[0])
+            second = plan_blocks.block_by_id(session, self.initial_segment_ids[1])
             first_xml = (
                 f'<segment id="{first.id}" boundary_after="scene">'
                 '<dialogue><speaker ref="c-alice">'
@@ -1140,13 +1147,13 @@ class GenerationTopologyTests(unittest.TestCase):
         with self.database.session() as session:
             self.assertEqual(
                 first_xml,
-                session.get(GenerationSegment, self.initial_segment_ids[0]).speech_plan_json[
+                plan_blocks.block_by_id(session, self.initial_segment_ids[0]).speech_plan_json[
                     "speech_xml"
                 ],
             )
             self.assertEqual(
                 second_xml,
-                session.get(GenerationSegment, self.initial_segment_ids[1]).speech_plan_json[
+                plan_blocks.block_by_id(session, self.initial_segment_ids[1]).speech_plan_json[
                     "speech_xml"
                 ],
             )
@@ -1302,8 +1309,8 @@ class GenerationTopologyTests(unittest.TestCase):
     def test_batch_carries_rich_markup_through_rows_made_inside_the_batch(self):
         self._enable_markup_preview()
         with self.database.session() as session:
-            first = session.get(GenerationSegment, self.initial_segment_ids[0])
-            second = session.get(GenerationSegment, self.initial_segment_ids[1])
+            first = plan_blocks.block_by_id(session, self.initial_segment_ids[0])
+            second = plan_blocks.block_by_id(session, self.initial_segment_ids[1])
             first.speech_plan_json = {"speech_xml": (
                 f'<segment id="{first.id}" boundary_after="scene">'
                 '<dialogue><speaker ref="c-alice">'
@@ -1369,7 +1376,7 @@ class GenerationTopologyTests(unittest.TestCase):
     def test_invalid_topology_markup_rolls_back(self):
         service = self.app.extensions["pandrator"]["generation"]
         with self.database.session() as session:
-            first = session.get(GenerationSegment, self.initial_segment_ids[0])
+            first = plan_blocks.block_by_id(session, self.initial_segment_ids[0])
             malformed = f'<segment id="{first.id}"><speaker>'
             mismatch = f'<segment id="{first.id}">Different text.</segment>'
 
@@ -1410,7 +1417,7 @@ class GenerationTopologyTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     invalid_xml,
-                    session.get(GenerationSegment, self.initial_segment_ids[0]).speech_plan_json[
+                    plan_blocks.block_by_id(session, self.initial_segment_ids[0]).speech_plan_json[
                         "speech_xml"
                     ],
                 )
@@ -1421,7 +1428,7 @@ class GenerationTopologyTests(unittest.TestCase):
         segment_id = self.initial_segment_ids[0]
         plain_xml = f'<segment id="{segment_id}" boundary_after="scene">A🙂 B</segment>'
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             segment.optimized_text = "A🙂 B"
             segment.speech_plan_json = {"speech_xml": plain_xml}
 
@@ -1442,7 +1449,7 @@ class GenerationTopologyTests(unittest.TestCase):
         with self.database.session() as session:
             self.assertEqual(
                 plain_xml,
-                session.get(GenerationSegment, segment_id).speech_plan_json["speech_xml"],
+                plan_blocks.block_by_id(session, segment_id).speech_plan_json["speech_xml"],
             )
 
         cue_only = service.update_segment(
@@ -1464,7 +1471,7 @@ class GenerationTopologyTests(unittest.TestCase):
         segment_id = self.initial_segment_ids[0]
         source_xml = self._rich_markup(segment_id, "A🙂 B")
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             segment.optimized_text = "A🙂 B"
             segment.speech_plan_json = {"speech_xml": source_xml}
 
@@ -1480,7 +1487,7 @@ class GenerationTopologyTests(unittest.TestCase):
                 self.assertEqual(before, self._edit_rollback_state([segment_id]))
 
         with self.database.session() as session:
-            original = session.get(GenerationSegment, segment_id)
+            original = plan_blocks.block_by_id(session, segment_id)
             self.assertEqual("A🙂 B", original.optimized_text)
             self.assertEqual(source_xml, original.speech_plan_json["speech_xml"])
 
@@ -1490,10 +1497,10 @@ class GenerationTopologyTests(unittest.TestCase):
         plain_xml = f'<segment id="{plain_id}" boundary_after="paragraph">A🙂 B</segment>'
         rich_xml = self._rich_markup(rich_id, "A second block.")
         with self.database.session() as session:
-            plain = session.get(GenerationSegment, plain_id)
+            plain = plan_blocks.block_by_id(session, plain_id)
             plain.optimized_text = "A🙂 B"
             plain.speech_plan_json = {"speech_xml": plain_xml}
-            rich = session.get(GenerationSegment, rich_id)
+            rich = plan_blocks.block_by_id(session, rich_id)
             rich.optimized_text = "A second block."
             rich.speech_plan_json = {"speech_xml": rich_xml}
 
@@ -1519,10 +1526,10 @@ class GenerationTopologyTests(unittest.TestCase):
         self.assertEqual(before, self._edit_rollback_state([plain_id, rich_id]))
         with self.database.session() as session:
             self.assertEqual(
-                plain_xml, session.get(GenerationSegment, plain_id).speech_plan_json["speech_xml"]
+                plain_xml, plan_blocks.block_by_id(session, plain_id).speech_plan_json["speech_xml"]
             )
             self.assertEqual(
-                rich_xml, session.get(GenerationSegment, rich_id).speech_plan_json["speech_xml"]
+                rich_xml, plan_blocks.block_by_id(session, rich_id).speech_plan_json["speech_xml"]
             )
 
     def test_rich_markup_cue_only_edit_preserves_speech_annotations(self):
@@ -1530,7 +1537,7 @@ class GenerationTopologyTests(unittest.TestCase):
         segment_id = self.initial_segment_ids[0]
         source_xml = self._rich_markup(segment_id, "A🙂 B")
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             segment.optimized_text = "A🙂 B"
             segment.speech_plan_json = {"speech_xml": source_xml}
 
@@ -1553,7 +1560,7 @@ class GenerationTopologyTests(unittest.TestCase):
         self.assertEqual("pause", parsed.events[0].kind)
 
         with self.database.session() as session:
-            original = session.get(GenerationSegment, segment_id)
+            original = plan_blocks.block_by_id(session, segment_id)
             self.assertEqual("A🙂 B", original.text)
             self.assertEqual("A🙂 B", original.optimized_text)
             self.assertEqual(source_xml, original.speech_plan_json["speech_xml"])

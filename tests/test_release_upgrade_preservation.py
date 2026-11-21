@@ -36,6 +36,38 @@ def _rows(connection: sqlite3.Connection, table: str, columns: list[str]) -> lis
     )
 
 
+# 0090 moved where a revision lists a block onto its own table, so those four
+# columns are read from the list after the upgrade. The rest of the block is
+# still one row of generation_segments.
+LISTED_BLOCK_COLUMNS = {
+    "plan_revision_id": "revision_id",
+    "ordinal": "ordinal",
+    "alignment_group": "alignment_group",
+    "removed": "removed",
+}
+
+
+def _block_rows(connection: sqlite3.Connection, columns: list[str]) -> list[list[Any]]:
+    """Read an upgraded block table under the column names of the old release."""
+
+    projection = ", ".join(
+        f"l.{_quote(LISTED_BLOCK_COLUMNS[column])} AS {_quote(column)}"
+        if column in LISTED_BLOCK_COLUMNS
+        else f"s.{_quote(column)}"
+        for column in columns
+    )
+    return sorted(
+        [
+            list(row)
+            for row in connection.execute(
+                f"SELECT {projection} FROM {_quote('generation_segments')} AS s "
+                f"JOIN {_quote('generation_revision_blocks')} AS l ON l.block_id = s.id"
+            )
+        ],
+        key=repr,
+    )
+
+
 def _fixture_digest(path: Path) -> str:
     """Hash fixture bytes, tolerating Git's Windows text checkout conversion."""
 
@@ -103,6 +135,8 @@ def test_published_release_tree_survives_normal_startup(tmp_path: Path) -> None:
                     assert sorted([list(row) for row in moved], key=repr) == [
                         row for row in oracle["rows"] if row[0] != "system.identity"
                     ]
+                elif table == "generation_segments":
+                    assert _block_rows(connection, oracle["columns"]) == oracle["rows"], table
                 else:
                     assert _rows(connection, table, oracle["columns"]) == oracle["rows"], table
             old_hash = metadata["tables"]["owner_account"]["rows"][0][1]

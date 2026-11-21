@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from sqlalchemy import delete, event, select
 
+from pandrator.web import plan_blocks
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.session_policy import SessionNotFound
 from pandrator.web.accounts.execution_actor import (
@@ -159,7 +160,7 @@ def test_viewer_reads_but_cannot_edit_run_or_cancel(case: Any) -> None:
         assert get_generation_summary(case.database, case.a.id)["total"] == 1
         with pytest.raises(AccessDenied):
             with case.database.immediate_session() as session:
-                segment = session.get_one(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 service.update_segment_in_session(
                     session, segment_id, segment.revision, {"marked": True}
                 )
@@ -181,7 +182,7 @@ def test_workspace_member_can_edit_and_prepare_generation(case: Any) -> None:
 
     with execution_actor_scope(member):
         with case.database.immediate_session() as session:
-            segment = session.get_one(GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             updated = service.update_segment_in_session(
                 session, segment_id, segment.revision, {"marked": True}
             )

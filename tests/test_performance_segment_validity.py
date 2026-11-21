@@ -21,6 +21,7 @@ from pandrator.logic.speech_performance import content_hash, validate_annotation
 from pandrator.web import models as m
 from pandrator.web import performance_plans as plans
 from pandrator.web import performance_validity as validity
+from pandrator.web import plan_blocks
 from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.generation_performance_snapshot import (
     refuse_review_segments,
@@ -625,7 +626,7 @@ def test_legacy_event_does_not_fit_text_added_right_beside_it():
 
 def set_text(case, index: int, text: str, *, removed: bool | None = None) -> None:
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, case["segment_ids"][index])
+        segment = plan_blocks.block_by_id(session, case["segment_ids"][index])
         segment.text = text
         if removed is not None:
             segment.removed = removed
@@ -787,7 +788,7 @@ def identities(case) -> dict[str, dict]:
     with case["services"]["database"].session() as session:
         context = AudioIdentityContext(session, snapshot)
         return {
-            segment_id: context.for_segment(session.get_one(m.GenerationSegment, segment_id))
+            segment_id: context.for_segment(plan_blocks.block_by_id(session, segment_id))
             for segment_id in case["segment_ids"]
         }
 
@@ -808,7 +809,7 @@ def complete_every_segment(case) -> None:
             )
             session.add(artifact)
             session.flush()
-            session.get_one(m.GenerationSegment, segment_id).status = "completed"
+            plan_blocks.block_by_id(session, segment_id).status = "completed"
             session.add(m.AudioTake(
                 generation_segment_id=segment_id, artifact_id=artifact.id,
                 status="completed", is_active=True, duration_ms=100,
@@ -846,7 +847,7 @@ def reasons(case) -> tuple[dict[str, str], dict[str, int]]:
 def edit_segment(case, index: int, text: str) -> None:
     segment_id = case["segment_ids"][index]
     with case["services"]["database"].session() as session:
-        revision = session.get_one(m.GenerationSegment, segment_id).revision
+        revision = plan_blocks.block_by_id(session, segment_id).revision
     result = case["services"]["generation"].update_segment(segment_id, revision, {"text": text})
     assert result["id"] == segment_id  # edited in place, not through an edit copy
 
@@ -979,7 +980,7 @@ def test_a_review_block_naming_a_new_character_does_not_stop_a_run_without_it(ca
     flagged = case["segment_ids"][0]
     edit_segment(case, 0, "He said, “Bah,” then left.")
     with case["services"]["database"].session() as session:
-        segment = session.get_one(m.GenerationSegment, flagged)
+        segment = plan_blocks.block_by_id(session, flagged)
         segment.speech_plan_json = {
             **(segment.speech_plan_json or {}),
             "speech_xml": (
@@ -1022,7 +1023,7 @@ def test_a_character_that_speech_markup_names_cannot_be_deleted(cast_case):
     flagged = case["segment_ids"][0]
     edit_segment(case, 0, "He said, “Bah,” then left.")
     with case["services"]["database"].session() as session:
-        segment = session.get_one(m.GenerationSegment, flagged)
+        segment = plan_blocks.block_by_id(session, flagged)
         segment.speech_plan_json = {
             **(segment.speech_plan_json or {}),
             "speech_xml": (
@@ -1062,7 +1063,7 @@ def test_a_stale_review_block_outside_the_selected_boundaries_does_not_fail(
     other = case["segment_ids"][2]
     edit_segment(case, 0, "He said, “Bah,” then left.")
     with case["services"]["database"].session() as session:
-        segment = session.get_one(m.GenerationSegment, flagged)
+        segment = plan_blocks.block_by_id(session, flagged)
         segment.speech_plan_json = {
             **(segment.speech_plan_json or {}),
             "speech_xml": (
@@ -1072,7 +1073,7 @@ def test_a_stale_review_block_outside_the_selected_boundaries_does_not_fail(
         }
     with case["services"]["database"].session() as session:
         rows = {
-            segment_id: session.get_one(m.GenerationSegment, segment_id)
+            segment_id: plan_blocks.block_by_id(session, segment_id)
             for segment_id in (flagged, other)
         }
         freeze_boundaries(session, case["revision_id"], {}, segments=[rows[other]])
@@ -1138,7 +1139,7 @@ def identities_of(case, segment_ids) -> dict[str, dict]:
     with case["services"]["database"].session() as session:
         context = AudioIdentityContext(session, snapshot)
         return {
-            segment_id: context.for_segment(session.get_one(m.GenerationSegment, segment_id))
+            segment_id: context.for_segment(plan_blocks.block_by_id(session, segment_id))
             for segment_id in segment_ids
         }
 
@@ -1155,7 +1156,7 @@ def edit_copy(case, index: int, text: str) -> tuple[str, list[str]]:
             session.add(m.SpeechPlanReview(
                 revision_id=revision_id, content_hash=plans.plan_signature(session, revision_id),
             ))
-        revision = session.get_one(m.GenerationSegment, ids[index]).revision
+        revision = plan_blocks.block_by_id(session, ids[index]).revision
     result = case["services"]["generation"].update_segment(ids[index], revision, {"text": text})
     copy_id, copy_ids = active_ids(case)
     assert copy_id != revision_id and result["id"] == copy_ids[index]
@@ -1175,7 +1176,7 @@ def adopted_read(case, revision_id: str) -> dict:
 
 def change_block(case, index: int, **values) -> None:
     with case["services"]["database"].session() as session:
-        segment = session.get_one(m.GenerationSegment, case["segment_ids"][index])
+        segment = plan_blocks.block_by_id(session, case["segment_ids"][index])
         for key, value in values.items():
             setattr(segment, key, value)
 

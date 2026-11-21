@@ -289,6 +289,7 @@ def _import_generation(database: Database, legacy_path: Path, record: SessionRec
         for index, item in enumerate(normalized):
             number = str(item.get("sentence_number") or index + 1)
             segment = GenerationSegment(
+                plan_id=revision.plan_id,
                 plan_revision_id=revision.id,
                 ordinal=index,
                 source_segment_ids_json=[source_segments[index].id] if index < len(source_segments) else [],

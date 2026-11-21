@@ -13,6 +13,7 @@ from pandrator.logic.speech_markup import parse_speech_markup
 from pandrator.logic.speech_performance import compile_performance
 from pandrator.web import models as m
 from pandrator.web import performance_plans as plans
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import AudioIdentityContext
@@ -250,7 +251,7 @@ def test_no_worker_vocalizations_locks_or_text_mutations(case):
 def test_stale_text_fails_adoption(case):
     plan = create(case)
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, case["segment_ids"][1])
+        segment = plan_blocks.block_by_id(session, case["segment_ids"][1])
         segment.text = "Changed source"
     response = case["post"](
         "/" + plan["id"] + "/adopt",
@@ -323,10 +324,10 @@ def test_effective_audio_identity_is_per_segment_and_changes_with_adoption(case)
     with case["services"]["database"].session() as session:
         ctx = AudioIdentityContext(session, settings)
         first = ctx.for_segment(
-            session.get(m.GenerationSegment, case["segment_ids"][0])
+            plan_blocks.block_by_id(session, case["segment_ids"][0])
         )
         second = ctx.for_segment(
-            session.get(m.GenerationSegment, case["segment_ids"][1])
+            plan_blocks.block_by_id(session, case["segment_ids"][1])
         )
     assert "performance_request_hash" not in first
     assert "performance_request_hash" in second
@@ -461,7 +462,7 @@ def test_missing_performance_is_inspectable_but_generation_still_rejects_it(case
     }
     with case["services"]["database"].session() as session:
         identity = AudioIdentityContext(session, snapshot).for_segment(
-            session.get(m.GenerationSegment, case["segment_ids"][0])
+            plan_blocks.block_by_id(session, case["segment_ids"][0])
         )
         assert identity["performance_request_hash"] == "unavailable"
         with pytest.raises(ValueError, match="no adopted performance"):
@@ -712,7 +713,7 @@ def _adopted(case, *, locked=True, **options):
 
 def _change(case, index, **values):
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, case["segment_ids"][index])
+        segment = plan_blocks.block_by_id(session, case["segment_ids"][index])
         for key, value in values.items():
             setattr(segment, key, value)
 
@@ -1320,7 +1321,7 @@ def test_performance_on_error_names_the_lineage_plan(case):
     from pandrator.web.speech_selection import get_speech_selection_context
 
     with services["database"].session() as session:
-        revision = session.get(m.GenerationSegment, segment_id).revision
+        revision = plan_blocks.block_by_id(session, segment_id).revision
         inspected = get_speech_selection_context(
             services,
             session,
@@ -1444,7 +1445,7 @@ def test_copy_across_revisions_compares_the_target_context(case, neighbour_chang
         # Only the target revision changes: the plan's own revision still
         # matches it, so the source looks current.
         with case["services"]["database"].session() as session:
-            session.get(m.GenerationSegment, middle[0]).text = "Mary said nothing at all."
+            plan_blocks.block_by_id(session, middle[0]).text = "Mary said nothing at all."
     response = case["post"](
         "",
         {"expected_plan_revision_id": split["plan_revision_id"], "copy_from_id": adopted["id"]},
@@ -1531,13 +1532,13 @@ def _revise(case, revision_id, **operation):
 def _segment_markup(case, segment_id):
     """The markup the revision wrote for a block, before any plan."""
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, segment_id)
+        row = plan_blocks.block_by_id(session, segment_id)
         return (row.speech_plan_json or {}).get("speech_xml")
 
 
 def _segment_spoken(case, segment_id):
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, segment_id)
+        row = plan_blocks.block_by_id(session, segment_id)
         return row.optimized_text or row.text or ""
 
 

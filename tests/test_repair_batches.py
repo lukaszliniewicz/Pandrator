@@ -5,6 +5,7 @@ import wave
 import pytest
 from sqlalchemy import func, select
 
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.job_identity import job_creation_ownership
@@ -76,7 +77,7 @@ def apply_repair(w, *, guarded=True):
             operation[GUARD_KEY] = snapshot
         result = w['generation'].revise_topology_in_session(session, w['sid'], w['base_id'], operation)
         for segment_id in result['affected_segment_ids']:
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             segment.status = 'completed'
             session.add(AudioTake(generation_segment_id=segment_id, artifact_id=w['artifact_id'], status='completed', is_active=True))
         session.flush()
@@ -147,7 +148,7 @@ def test_changes_after_acceptance_block_undo_without_mutation(workspace, change)
             take.is_active = False
             session.add(AudioTake(generation_segment_id=rows[0].id, artifact_id=w['artifact_id'], status='completed', is_active=True))
         elif change == 'base':
-            session.get(GenerationSegment, w['first_id']).text += ' Changed original.'
+            plan_blocks.block_by_id(session, w['first_id']).text += ' Changed original.'
         elif change == 'work':
             job = Job(session_id=w['sid'], kind='noop', status='queued', payload_json={})
             ownership = job_creation_ownership(session, session_id=job.session_id)

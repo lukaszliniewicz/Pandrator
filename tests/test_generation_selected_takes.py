@@ -11,10 +11,11 @@ from unittest.mock import patch
 
 from sqlalchemy import event
 
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_review import PROJECTABLE_SEGMENT_FIELDS
-from pandrator.web.models import Artifact, AudioTake, GenerationRun, GenerationSegment
+from pandrator.web.models import Artifact, AudioTake, GenerationRun
 from pandrator.web.openapi import build_openapi_document
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.workspace_settings import WorkspaceSettingsService
@@ -63,7 +64,7 @@ class GenerationSelectedTakeTests(unittest.TestCase):
         ]
         with self.database.session() as session:
             for segment_id in self.segment_ids:
-                session.get(GenerationSegment, segment_id).status = "completed"
+                plan_blocks.block_by_id(session, segment_id).status = "completed"
 
     def add_take(
         self,

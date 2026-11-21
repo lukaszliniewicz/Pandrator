@@ -9,6 +9,7 @@ from pandrator.logic.speech_markup import (
     parse_speech_markup,
 )
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.generation_controls import get_generation_controls, save_generation_controls
 from pandrator.web.speech_selection import (
     apply_speech_selection,
@@ -61,7 +62,7 @@ def _set_segment(case, text: str = TEXT) -> tuple[str, int]:
             expected_revision=int(controls.get("revision") or 0),
             characters=CHARACTERS,
         )
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         segment.text = text
         segment.optimized_text = text
         segment.speech_plan_json = {"speech_xml": xml}

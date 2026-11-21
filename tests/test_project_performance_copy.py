@@ -14,6 +14,7 @@ import requests
 from sqlalchemy import event, func, select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
 from pandrator.web.generation_audio_identity import AudioIdentityContext
 from pandrator.web.jobs import Worker
@@ -242,7 +243,7 @@ def edit_in_place(p, index, text):
     actor = actor_from_principal(current_browser_principal(replace(p.f.case, client=p.u.alice)))
     assert actor is not None
     with p.f.case.database.immediate_session() as unit:
-        revision = unit.get_one(m.GenerationSegment, p.ids[index]).revision
+        revision = plan_blocks.block_by_id(unit, p.ids[index]).revision
     with execution_actor_scope(actor):
         result = p.f.services.generation.update_segment(p.ids[index], revision, {"text": text})
     assert result["id"] == p.ids[index]
@@ -307,7 +308,7 @@ def segment_identities(f, session_id, ids):
     snapshot, _digest = f.services.workspace_settings.resolve(session_id, sections=["tts", "audio"])
     with f.case.database.snapshot_session() as unit:
         context = AudioIdentityContext(unit, snapshot)
-        return [context.for_segment(unit.get_one(m.GenerationSegment, key)) for key in ids]
+        return [context.for_segment(plan_blocks.block_by_id(unit, key)) for key in ids]
 
 
 def entries_by_ordinal(f, session_id, revision_id, ids):
@@ -387,7 +388,7 @@ def edit_segment(f, client, segment_id, text):
     actor = actor_from_principal(current_browser_principal(replace(f.case, client=client)))
     assert actor is not None
     with f.case.database.immediate_session() as unit:
-        revision = unit.get_one(m.GenerationSegment, segment_id).revision
+        revision = plan_blocks.block_by_id(unit, segment_id).revision
     with execution_actor_scope(actor):
         f.services.generation.update_segment(segment_id, revision, {"text": text})
 
@@ -534,7 +535,7 @@ def test_an_adopted_plan_on_a_fully_removed_revision_is_copied_without_units(per
     p, f = performance, performance.f
     with f.case.database.immediate_session() as unit:
         for key in p.ids:
-            unit.get_one(m.GenerationSegment, key).removed = True
+            plan_blocks.block_by_id(unit, key).removed = True
     snapshot = capture_source(f, p.source)
     assert snapshot.ready, snapshot.blockers
     (row,) = adopted_rows(snapshot)

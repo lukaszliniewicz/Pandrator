@@ -18,10 +18,16 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any, Iterable, Mapping, Sequence
 
-from sqlalchemy import Column, insert, select
+from sqlalchemy import Column, case, func, insert, select
 from sqlalchemy.orm import Session
 
-from .models import GenerationSegment
+from .models import (
+    GenerationPlan,
+    GenerationPlanRevision,
+    GenerationSegment,
+    generation_blocks_table,
+    generation_revision_blocks_table,
+)
 
 
 @dataclass(frozen=True)
@@ -85,8 +91,13 @@ def add_blocks(
     """
 
     segments: list[GenerationSegment] = []
+    if not rows:
+        return segments
+    plan_id = _plan_ids(session, [revision_id])[revision_id]
     for values, block_id in rows:
-        segment = GenerationSegment(plan_revision_id=revision_id, **values)
+        segment = GenerationSegment(
+            plan_id=plan_id, plan_revision_id=revision_id, **values
+        )
         if block_id is not None:
             segment.id = block_id
         session.add(segment)
@@ -173,6 +184,34 @@ def revision_block_rows(
     return rows
 
 
+def revision_block_counts(
+    session: Session, revision_ids: Iterable[str]
+) -> dict[str, tuple[int, int]]:
+    """Return how many blocks each revision lists, and how many are not removed.
+
+    Counting needs the list alone, so this does not touch the blocks. A
+    revision that lists nothing is absent from the result.
+    """
+
+    listing = generation_revision_blocks_table
+    ids = sorted(set(revision_ids))
+    counts: dict[str, tuple[int, int]] = {}
+    for start in range(0, len(ids), _ROW_CHUNK):
+        for revision_id, total, included in session.execute(
+            select(
+                listing.c.revision_id,
+                func.count(),
+                func.coalesce(
+                    func.sum(case((listing.c.removed.is_(False), 1), else_=0)), 0
+                ),
+            )
+            .where(listing.c.revision_id.in_(ids[start : start + _ROW_CHUNK]))
+            .group_by(listing.c.revision_id)
+        ):
+            counts[revision_id] = (int(total), int(included))
+    return counts
+
+
 def insert_block_rows(session: Session, rows: Sequence[Mapping[str, Any]]) -> None:
     """Insert many blocks in one statement, each a row with its ID and revision.
 
@@ -180,18 +219,56 @@ def insert_block_rows(session: Session, rows: Sequence[Mapping[str, Any]]) -> No
     prepared plan and a project copy.
     """
 
-    if rows:
-        # ``render_nulls`` keeps rows whose None columns differ in one batch.
-        session.execute(
-            insert(GenerationSegment).execution_options(render_nulls=True),
-            list(rows),
+    if not rows:
+        return
+    keys = set(rows[0])
+    if any(set(row) != keys for row in rows):
+        raise ValueError("Block rows inserted together must carry the same fields.")
+    plans = _plan_ids(session, {row["plan_revision_id"] for row in rows})
+    block_keys = keys.intersection(generation_blocks_table.c.keys())
+    listing_keys = keys.intersection(("ordinal", "alignment_group", "removed"))
+    session.execute(
+        insert(generation_blocks_table),
+        [
+            {**{key: row[key] for key in block_keys}, "plan_id": plans[row["plan_revision_id"]]}
+            for row in rows
+        ],
+    )
+    session.execute(
+        insert(generation_revision_blocks_table),
+        [
+            {
+                **{key: row[key] for key in listing_keys},
+                "revision_id": row["plan_revision_id"],
+                "block_id": row["id"],
+            }
+            for row in rows
+        ],
+    )
+
+
+def _plan_ids(session: Session, revision_ids: Iterable[str]) -> dict[str, str]:
+    """Return the plan of each revision; a block belongs to its revision's plan."""
+
+    ids = sorted(set(revision_ids))
+    plans = {
+        revision_id: plan_id
+        for revision_id, plan_id in session.execute(
+            select(GenerationPlanRevision.id, GenerationPlanRevision.plan_id).where(
+                GenerationPlanRevision.id.in_(ids)
+            )
         )
+    }
+    missing = [revision_id for revision_id in ids if revision_id not in plans]
+    if missing:
+        raise KeyError(missing[0])
+    return plans
 
 
-# Loads by ID. A block will be shared by every revision that leaves it
-# unchanged, so "the block with this ID" stops naming one place in one
-# revision. Callers therefore say which they mean: the block as one revision
-# lists it, or the block when the ID is all they have.
+# Loads by ID. A block is shared by every revision that leaves it unchanged,
+# so "the block with this ID" does not name one place in one revision. Callers
+# therefore say which they mean: the block as one revision lists it, or the
+# block when the ID is all they have.
 
 
 def block_in_revision(
@@ -199,10 +276,7 @@ def block_in_revision(
 ) -> GenerationSegment | None:
     """Return the block as that revision lists it, or ``None`` if it does not."""
 
-    segment = session.get(GenerationSegment, block_id)
-    if segment is None or segment.plan_revision_id != revision_id:
-        return None
-    return segment
+    return session.get(GenerationSegment, (revision_id, block_id))
 
 
 def blocks_in_revision(
@@ -225,21 +299,38 @@ def blocks_in_revision(
 def block_by_id(session: Session, block_id: str) -> GenerationSegment | None:
     """Return the block when only its ID is known.
 
+    Where several revisions list the block, this is the block as the plan's
+    active revision lists it, and otherwise as the newest revision that does.
     Use :func:`block_in_revision` wherever a revision, run or snapshot is in
     scope. This is for callers addressed by a bare block ID, such as a route
     that receives nothing else.
     """
 
-    return session.get(GenerationSegment, block_id)
+    return blocks_by_id(session, [block_id]).get(block_id)
 
 
 def blocks_by_id(
     session: Session, block_ids: Iterable[str]
 ) -> dict[str, GenerationSegment]:
-    """Return the given blocks by ID when only their IDs are known."""
+    """Return the given blocks by ID, each as :func:`block_by_id` would."""
 
     ids = list(dict.fromkeys(block_ids))
-    if not ids:
-        return {}
-    rows = session.scalars(select(GenerationSegment).where(GenerationSegment.id.in_(ids)))
-    return {row.id: row for row in rows}
+    found: dict[str, GenerationSegment] = {}
+    for start in range(0, len(ids), _ROW_CHUNK):
+        # Preferred listing first; the first row seen for a block wins.
+        rows = session.scalars(
+            select(GenerationSegment)
+            .join(
+                GenerationPlanRevision,
+                GenerationPlanRevision.id == GenerationSegment.plan_revision_id,
+            )
+            .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
+            .where(GenerationSegment.id.in_(ids[start : start + _ROW_CHUNK]))
+            .order_by(
+                (GenerationPlan.active_revision_id == GenerationPlanRevision.id).desc(),
+                GenerationPlanRevision.revision_number.desc(),
+            )
+        )
+        for row in rows:
+            found.setdefault(row.id, row)
+    return found

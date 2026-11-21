@@ -404,11 +404,11 @@ class WebDatabaseEfficiencyTests(unittest.TestCase):
                                             audio_takes.id DESC
                                ) AS rank
                         FROM audio_takes
-                        JOIN generation_segments
-                          ON audio_takes.generation_segment_id =
-                             generation_segments.id
-                        WHERE generation_segments.plan_revision_id = ?
-                          AND generation_segments.removed = 0
+                        JOIN generation_revision_blocks
+                          ON generation_revision_blocks.block_id =
+                             audio_takes.generation_segment_id
+                        WHERE generation_revision_blocks.revision_id = ?
+                          AND generation_revision_blocks.removed = 0
                           AND audio_takes.is_active = 1
                           AND audio_takes.status = 'completed'
                     )

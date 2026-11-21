@@ -16,7 +16,7 @@ from pandrator.logic.speech_markup_edits import (
     insert_speech_markup_event,
     slice_speech_markup,
 )
-from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.generation_rendering import _subset
 from pandrator.web.speech_selection import (
     _candidate_markup,
@@ -193,7 +193,7 @@ def test_preview_opt_in_and_atomic_apply_vocalization_flag(case):
     services = case["services"]
     segment_id = case["segment_ids"][0]
     with services["database"].session() as session:
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         segment.text = "AB"
         segment.speech_plan_json = {"speech_xml": f'<segment id="{segment_id}">AB</segment>'}
         revision = segment.revision

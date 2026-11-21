@@ -10,6 +10,7 @@ import requests
 from sqlalchemy import event, select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.generation_audio_identity import AudioIdentityContext
 from pandrator.web.generation_cast_runtime import (
@@ -87,7 +88,7 @@ def cast_project(project, request: pytest.FixtureRequest):
         settings={}, segments=[{"text": TEXT, "language": "en"}])
     segment_id = r.f.services.generation.list_segments(p.source["id"])["items"][0]["id"]
     with r.f.case.database.immediate_session() as session:
-        segment = session.get_one(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         segment.speech_plan_json = {"speech_xml": f'<segment id="{segment_id}">'
             '<dialogue><speaker ref="fred">Fred speaks.</speaker></dialogue> '
             '<dialogue><speaker ref="wilma">Wilma replies.</speaker></dialogue></segment>'}
@@ -250,7 +251,7 @@ def test_segment_identity_cache_keeps_distinct_retained_versions(cast_project):
         settings.update(casting_enabled=False, voice_mode_version=0)
         resolutions, entries = {}, {}
         for sid, member in zip(ids, ["fred", "wilma"], strict=True):
-            segment = session.get_one(m.GenerationSegment, sid)
+            segment = plan_blocks.block_by_id(session, sid)
             segment.voice_id = r.voice["id"]
             resolved = resolve_project_cast_binding(session, p.source["id"], c.binding,
                 settings, f'cast:["characters","{member}"]')
@@ -261,7 +262,7 @@ def test_segment_identity_cache_keeps_distinct_retained_versions(cast_project):
             "plan_revision_id": plan["active_revision_id"], "segments": entries,
             "resolved_bindings": resolutions}
         context = AudioIdentityContext(session, snapshot)
-        identities = [context.for_segment(session.get_one(m.GenerationSegment, sid)) for sid in ids]
+        identities = [context.for_segment(plan_blocks.block_by_id(session, sid)) for sid in ids]
         assert all("performance_error" not in value for value in identities), identities
         assert identities[0]["voice_reference_hash"] != identities[1]["voice_reference_hash"]
         assert len(context.cache) == 2

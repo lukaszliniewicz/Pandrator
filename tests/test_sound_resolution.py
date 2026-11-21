@@ -17,6 +17,7 @@ from sqlalchemy import event, func, select
 from pandrator.logic.book_timing import AlignedBookText, BookWord
 from pandrator.logic.dubbing.caption_alignment import SpeechSpan
 from pandrator.runtime import DataPaths
+from pandrator.web import plan_blocks
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database, upgrade_database
 from pandrator.web.job_execution import current_job_lease
@@ -629,7 +630,7 @@ def test_legacy_ready_resolution_without_artifact_id_refreshes_once(setup, monke
     _native(monkeypatch)
     cue_id = str(uuid.uuid4())
     with service.database.immediate_session() as session:
-        write_version(session, ids[0], None, session.get(GenerationSegment, ids[1]).plan_revision_id, [{
+        write_version(session, ids[0], None, plan_blocks.block_by_id(session, ids[1]).plan_revision_id, [{
             "logical_id": cue_id, "variant_id": ids[2],
             "anchor_json": {
                 "kind": "after_word", "segment_id": ids[1], "quote": "Héllo", "occurrence": 1,
@@ -654,7 +655,7 @@ def test_current_ready_cues_do_not_starve_later_pending_and_lookup_is_batched(se
     ready_ids = [str(uuid.UUID(int=index + 1)) for index in range(25)]
     pending_id = str(uuid.UUID(int=100))
     with service.database.immediate_session() as session:
-        revision_id = session.get(GenerationSegment, ids[1]).plan_revision_id
+        revision_id = plan_blocks.block_by_id(session, ids[1]).plan_revision_id
         source_hash = session.get(Artifact, ids[4]).content_hash
         transcript_hash = hashlib.sha256("Héllo world".encode("utf-8")).hexdigest()
         cues = []

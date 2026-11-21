@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session
 
+from . import plan_blocks
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
 from .database import Database
@@ -16,7 +17,6 @@ from .models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
-    GenerationSegment,
     Job,
     OutputAssembly,
     SessionRecord,
@@ -217,15 +217,9 @@ def get_generation_summary(database: Database, session_id: str) -> dict[str, Any
         plan_source_role = header[2]
         total, included_total = 0, 0
         if plan_revision_id is not None:
-            counts = db.execute(
-                select(
-                    func.count(GenerationSegment.id),
-                    func.coalesce(
-                        func.sum(case((GenerationSegment.removed.is_(False), 1), else_=0)), 0
-                    ),
-                ).where(GenerationSegment.plan_revision_id == plan_revision_id)
-            ).one()
-            total, included_total = int(counts[0]), int(counts[1])
+            total, included_total = plan_blocks.revision_block_counts(
+                db, [plan_revision_id]
+            ).get(plan_revision_id, (0, 0))
         run = db.execute(
             select(
                 GenerationRun.id,

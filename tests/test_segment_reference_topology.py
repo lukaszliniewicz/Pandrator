@@ -8,10 +8,10 @@ from copy import deepcopy
 from typing import Any
 
 import pytest
-from sqlalchemy import event, func, select
+from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 
-from pandrator.web import generation_topology, speech_inputs
+from pandrator.web import generation_topology, plan_blocks, speech_inputs
 from pandrator.web import models as m
 from pandrator.web.project_speech_references import (
     get_project_speech_reference,
@@ -348,14 +348,33 @@ def test_different_merge_selections_reject_before_activation_or_cancel(
     assert _segment_snapshot(case, case["revision_id"]) == source_rows_before
 
 
+def rename_block(session: Session, block_id: str, legacy_id: str) -> None:
+    """Give a block a legacy ID; its revision's listing names it too.
+
+    A block's identity is the pair (revision, block), so the listing row that
+    points at it has to move with it. The foreign keys are deferred so the two
+    updates can be written in one transaction.
+    """
+
+    session.execute(text("PRAGMA defer_foreign_keys = ON"))
+    session.execute(
+        text("UPDATE generation_revision_blocks SET block_id = :new WHERE block_id = :old"),
+        {"new": legacy_id, "old": block_id},
+    )
+    session.execute(
+        text("UPDATE generation_segments SET id = :new WHERE id = :old"),
+        {"new": legacy_id, "old": block_id},
+    )
+
+
 def test_selected_canonical_and_inherited_legacy_merge_rejects(case, monkeypatch):
     left_id, right_id = case["segment_ids"][:2]
     save_reference(case, left_id)
     legacy_right = "legacy-source-right"
     with case["services"]["database"].immediate_session() as session:
-        row = session.get(m.GenerationSegment, right_id)
+        row = plan_blocks.block_by_id(session, right_id)
         assert row is not None
-        row.id = legacy_right
+        rename_block(session, row.id, legacy_right)
     before_active = _active_revision(case)
     left_before = saved_reference(case, left_id)
     source_rows_before = _segment_snapshot(case, before_active)
@@ -513,7 +532,7 @@ def test_unretained_legacy_segment_ids_keep_topology_compatible_without_referenc
         )
         assert len(rows) == len(legacy_ids)
         for row, legacy_id in zip(rows, legacy_ids, strict=True):
-            row.id = legacy_id
+            rename_block(session, row.id, legacy_id)
 
     statements: list[str] = []
 

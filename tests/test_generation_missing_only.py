@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from sqlalchemy import func, select
 
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import IDENTITY_KEY
@@ -51,7 +52,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
     def test_segment_null_rejection_and_mixed_field_update_preserve_contract(self):
         _session_id, _revision, ids = self._create_case(texts=["Original"])
         with self.database.session() as session:
-            original = session.get(GenerationSegment, ids[0])
+            original = plan_blocks.block_by_id(session, ids[0])
             revision = original.revision
             original_silence = original.silence_after_ms
         headers = {**self.headers, "If-Match": f'"{revision}"'}
@@ -62,7 +63,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         self.assertEqual(422, response.status_code)
         self.assertEqual("silence_after_ms cannot be null.", response.get_json()["error"]["message"])
         with self.database.session() as session:
-            unchanged = session.get(GenerationSegment, ids[0])
+            unchanged = plan_blocks.block_by_id(session, ids[0])
             self.assertEqual(("Original", revision, original_silence), (unchanged.text, unchanged.revision, unchanged.silence_after_ms))
         response = self.client.patch(
             f"/api/v1/generation-segments/{ids[0]}",
@@ -70,7 +71,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         )
         self.assertEqual(200, response.status_code, response.get_json())
         with self.database.session() as session:
-            changed = session.get(GenerationSegment, ids[0])
+            changed = plan_blocks.block_by_id(session, ids[0])
             self.assertEqual(("Changed", "Spoken", 250, revision + 1), (changed.text, changed.optimized_text, changed.silence_after_ms, changed.revision))
 
     def setUp(self):
@@ -185,7 +186,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 metadata=metadata,
             )
             with self.database.session() as session:
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 segment.status = "completed"
                 take = AudioTake(
                     generation_segment_id=segment_id,
@@ -201,7 +202,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
 
     def _segment_revision(self, segment_id):
         with self.database.session() as session:
-            return session.get(GenerationSegment, segment_id).revision
+            return plan_blocks.block_by_id(session, segment_id).revision
 
     def _job_payload(self, job_id):
         with self.database.session() as session:
@@ -226,7 +227,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         session_id, _revision, segment_ids = self._create_case()
         self._seed_completed(session_id, segment_ids[:-1], self._override())
         with self.database.session() as session:
-            failed = session.get(GenerationSegment, segment_ids[-1])
+            failed = plan_blocks.block_by_id(session, segment_ids[-1])
             failed.status = "failed"
 
         preview = self.client.post(
@@ -265,7 +266,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             {"text": "Edited text"},
         )
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_ids[1])
+            segment = plan_blocks.block_by_id(session, segment_ids[1])
             take = session.get(AudioTake, old_takes[segment_ids[1]])
             self.assertEqual("stale", segment.status)
             self.assertEqual("stale", take.status)
@@ -516,9 +517,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         revisions = {}
         with self.database.session() as session:
             for segment_id in segment_ids:
-                revisions[segment_id] = session.get(
-                    GenerationSegment, segment_id
-                ).revision
+                revisions[segment_id] = plan_blocks.block_by_id(session, segment_id).revision
         self.generation.update_segments(
             session_id,
             [
@@ -713,7 +712,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                         metadata[IDENTITY_KEY],
                         (artifact.metadata_json or {}).get(IDENTITY_KEY),
                     )
-            edited = session.get(GenerationSegment, segment_ids[2])
+            edited = plan_blocks.block_by_id(session, segment_ids[2])
             self.assertEqual("completed", edited.status)
 
 

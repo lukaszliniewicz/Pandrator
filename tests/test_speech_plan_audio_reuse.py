@@ -15,6 +15,7 @@ from unittest.mock import patch
 from sqlalchemy import select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
@@ -380,8 +381,8 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
         with self.database.session() as session:
             source_take = session.get(m.AudioTake, case["source_take_ids"][0])
             source_artifact = session.get(m.Artifact, case["artifact_ids"][0])
-            source_segment = session.get(m.GenerationSegment, case["source_segment_ids"][0])
-            target_segment = session.get(m.GenerationSegment, case["target_segment_ids"][0])
+            source_segment = plan_blocks.block_by_id(session, case["source_segment_ids"][0])
+            target_segment = plan_blocks.block_by_id(session, case["target_segment_ids"][0])
             source_take_before = (
                 source_take.id,
                 source_take.generation_segment_id,
@@ -596,7 +597,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
     def test_ambiguous_and_unresolved_provenance_never_guess(self):
         case = self._make_case()
         with self.database.session() as session:
-            source = session.get(m.GenerationSegment, case["source_segment_ids"][0])
+            source = plan_blocks.block_by_id(session, case["source_segment_ids"][0])
             duplicate_source = m.GenerationSegment(
                 plan_revision_id=case["source_revision_id"],
                 ordinal=1,
@@ -610,7 +611,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
                 status="completed",
             )
             session.add(duplicate_source)
-            target = session.get(m.GenerationSegment, case["target_segment_ids"][0])
+            target = plan_blocks.block_by_id(session, case["target_segment_ids"][0])
             source_refs_before = list(source.source_segment_ids_json)
             receipt = inherit_rebuilt_plan_audio(
                 session,
@@ -634,7 +635,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
 
         duplicate_target = self._make_case()
         with self.database.session() as session:
-            target = session.get(m.GenerationSegment, duplicate_target["target_segment_ids"][0])
+            target = plan_blocks.block_by_id(session, duplicate_target["target_segment_ids"][0])
             session.add(
                 m.GenerationSegment(
                     plan_revision_id=duplicate_target["target_revision_id"],
@@ -769,7 +770,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
     def test_only_completed_active_tts_from_completed_segments_can_be_cloned(self):
         case = self._make_case()
         with self.database.session() as session:
-            source_segment = session.get(m.GenerationSegment, case["source_segment_ids"][0])
+            source_segment = plan_blocks.block_by_id(session, case["source_segment_ids"][0])
             source_take = session.get(m.AudioTake, case["source_take_ids"][0])
             snapshot = self._snapshot(session, case["session_id"])
 
@@ -875,14 +876,14 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
 
         typed_mismatch = self._make_case(narration=True, target_refs=["1"])
         with self.database.session() as session:
-            target = session.get(m.GenerationSegment, typed_mismatch["target_segment_ids"][0])
+            target = plan_blocks.block_by_id(session, typed_mismatch["target_segment_ids"][0])
             target.source_segment_ids_json = [1]
         receipt = self._inherit(typed_mismatch)
         self.assertEqual({"provenance_unavailable": 1}, receipt["reason_counts"])
 
         missing_refs = self._make_case(narration=True)
         with self.database.session() as session:
-            target = session.get(m.GenerationSegment, missing_refs["target_segment_ids"][0])
+            target = plan_blocks.block_by_id(session, missing_refs["target_segment_ids"][0])
             target.source_segment_ids_json = []
         receipt = self._inherit(missing_refs)
         self.assertEqual({"provenance_unavailable": 1}, receipt["reason_counts"])
@@ -962,10 +963,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
     def test_ambiguous_parent_block_does_not_hide_the_grandparent(self):
         case = self._make_case(extra_ancestors=1, extra_takes=True)
         with self.database.session() as session:
-            parent_segment = session.get(
-                m.GenerationSegment,
-                case["ancestor_segment_ids"][case["ancestor_revision_ids"][0]][0],
-            )
+            parent_segment = plan_blocks.block_by_id(session, case["ancestor_segment_ids"][case["ancestor_revision_ids"][0]][0])
             session.add(
                 m.GenerationSegment(
                     plan_revision_id=parent_segment.plan_revision_id,

@@ -14,6 +14,7 @@ from pydub import AudioSegment
 from sqlalchemy import select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import (
@@ -164,7 +165,7 @@ class AudioIdentityParityTests(unittest.TestCase):
     def _identity(self, snapshot, segment_id):
         with self.database.session() as session:
             return AudioIdentityContext(session, snapshot).for_segment(
-                session.get(m.GenerationSegment, segment_id)
+                plan_blocks.block_by_id(session, segment_id)
             )
 
     def test_preview_and_run_identities_are_equal(self):

@@ -26,6 +26,7 @@ from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session as OrmSession
 
 from pandrator.web import generation_history_reads as history_reads
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import (
@@ -155,7 +156,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 metadata={IDENTITY_KEY: expected[segment_id]},
             )
             with self.database.session() as session:
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 segment.status = "completed"
                 session.add(
                     AudioTake(
@@ -1353,7 +1354,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
             session.get(Artifact, doomed.id).state = "deleted"
             # Removed segment with a completed take: totals keep it, the
             # identity loop skips it exactly like the removed filter.
-            removed = session.get(GenerationSegment, segment_ids[3])
+            removed = plan_blocks.block_by_id(session, segment_ids[3])
             removed.removed = True
         result = revision_history(self.database, session_id, limit=10)
         item = next(row for row in result["items"] if row["id"] == revision_id)
@@ -1363,7 +1364,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
         self.assertEqual(0, item["stale_segment_count"])
         self.assertEqual(0, item["audio_identity_unknown_segment_count"])
 
-    def test_generation_progress_counts_use_revision_removed_status_covering_index(self):
+    def test_generation_progress_counts_use_the_revision_listing_index(self):
         session_id = self._create_session()
         plan = self._plan(session_id, 1)
         revision_id = plan["active_revision_id"]
@@ -1448,17 +1449,19 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 ).scalar_one_or_none()
             )
             query_plan = connection.exec_driver_sql(
-                "EXPLAIN QUERY PLAN SELECT count(*) FROM generation_segments "
-                "WHERE plan_revision_id = ? AND removed IS 0 AND status = ?",
+                "EXPLAIN QUERY PLAN SELECT count(*) "
+                "FROM generation_revision_blocks AS l "
+                "JOIN generation_segments AS s ON s.id = l.block_id "
+                "WHERE l.revision_id = ? AND l.removed IS 0 AND s.status = ?",
                 (revision_id, "completed"),
             ).all()
         details = [str(row[3]).upper() for row in query_plan]
+        # 0090 split the block table: the revision's listing is searched by
+        # revision and each block by its ID, so the count is still index-served
+        # and never scans a whole table.
+        self.assertTrue(details, details)
         self.assertTrue(
-            any(
-                "USING COVERING INDEX IX_GENERATION_SEGMENTS_REVISION_REMOVED_STATUS"
-                in detail
-                for detail in details
-            ),
+            all("USING" in detail and "INDEX" in detail for detail in details),
             details,
         )
 

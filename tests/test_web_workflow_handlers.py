@@ -17,6 +17,7 @@ from pydub.generators import Sine
 from sqlalchemy import event, func, select
 from sqlalchemy.exc import SAWarning
 
+from pandrator.web import plan_blocks
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.artifacts import ArtifactService
@@ -637,7 +638,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 )
             )
             self.assertTrue(untouched_take.is_active)
-            untouched_segment = session.get(GenerationSegment, segment_ids[2])
+            untouched_segment = plan_blocks.block_by_id(session, segment_ids[2])
             self.assertEqual("stored-three", untouched_segment.voice)
             self.assertEqual("es", untouched_segment.language)
 
@@ -755,7 +756,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 "openai_audio_endpoint",
                 stored_run.settings_snapshot_json["tts"],
             )
-            untouched_segment = session.get(GenerationSegment, segment_ids[1])
+            untouched_segment = plan_blocks.block_by_id(session, segment_ids[1])
             self.assertEqual("stored-two", untouched_segment.voice)
             self.assertEqual("it", untouched_segment.language)
             untouched_take = session.scalar(
@@ -2724,7 +2725,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         with self.database.session() as db:
             plan = db.scalar(select(GenerationPlan).where(GenerationPlan.session_id == self.session.id))
             self.assertEqual(initial, plan.active_revision_id)
-            segment = db.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(db, segment_id)
             self.assertEqual("Concurrent reviewed edit.", segment.text)
             self.assertEqual(segment_revision + 1, segment.revision)
             self.assertEqual(1, db.scalar(select(func.count()).select_from(GenerationPlanRevision)))
@@ -3474,7 +3475,7 @@ A single reviewed cue.
         with self.database.session() as session:
             self.assertEqual(
                 "An existential threat.",
-                session.get(GenerationSegment, segment_ids[0]).text,
+                plan_blocks.block_by_id(session, segment_ids[0]).text,
             )
 
         with self.database.session() as session:
@@ -3654,7 +3655,7 @@ A single reviewed cue.
         self.assertNotIn("api_key", alternate_context)
         self.assertNotIn("provider_configs", alternate_context)
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_ids[0])
+            segment = plan_blocks.block_by_id(session, segment_ids[0])
             self.assertEqual("An existential threat.", segment.text)
 
     def test_custom_alternate_pronunciation_uses_catalogue_provider_id(self):
@@ -3796,7 +3797,7 @@ A single reviewed cue.
             }
         )
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_ids[0])
+            segment = plan_blocks.block_by_id(session, segment_ids[0])
             segment.optimized_text = "An egzystencjalny tret."
             segment.optimization_source_hash = self.handlers._optimization_text_hash(
                 "An existential threat."
@@ -3857,7 +3858,7 @@ A single reviewed cue.
             "An existential threat."
         )
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_ids[0])
+            segment = plan_blocks.block_by_id(session, segment_ids[0])
             segment.optimized_text = "A source-language saved plan."
             segment.optimization_source_hash = source_hash
             segment.optimization_status = "optimized"
@@ -3932,7 +3933,7 @@ A single reviewed cue.
         self.assertEqual(["pl"], seen["languages"])
         self.assertEqual(["pl"], seen["voice_languages"])
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_ids[0])
+            segment = plan_blocks.block_by_id(session, segment_ids[0])
             self.assertEqual("pl", segment.speech_plan_json["language"])
             self.assertEqual("pl", segment.speech_plan_json["voice_language"])
 
@@ -3951,7 +3952,7 @@ A single reviewed cue.
             }
         )
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_ids[0])
+            segment = plan_blocks.block_by_id(session, segment_ids[0])
             segment.optimized_text = "An existential threat."
             segment.optimization_source_hash = self.handlers._optimization_text_hash(
                 "An existential threat."
@@ -3999,7 +4000,7 @@ A single reviewed cue.
             WorkspaceSettingsService(self.database),
         )
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_ids[0])
+            segment = plan_blocks.block_by_id(session, segment_ids[0])
             generation._apply_segment_changes(
                 session,
                 segment,
@@ -4024,7 +4025,7 @@ A single reviewed cue.
         self.assertEqual(["Read I A R F aloud."], optimized)
         self.assertEqual("", model)
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_ids[0])
+            segment = plan_blocks.block_by_id(session, segment_ids[0])
             self.assertEqual("Read IARF aloud.", segment.text)
             self.assertEqual("manual_override", segment.speech_plan_json["status"])
 
@@ -4105,7 +4106,7 @@ A single reviewed cue.
 
         self.assertEqual(["eemahohkah arrived."], optimized)
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_ids[0])
+            segment = plan_blocks.block_by_id(session, segment_ids[0])
             proposal = session.scalar(select(PronunciationEntry))
             self.assertEqual("Imaoka arrived.", segment.text)
             self.assertEqual("eemahohkah arrived.", segment.optimized_text)
@@ -4130,7 +4131,7 @@ A single reviewed cue.
             settings={},
         )
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_ids[0])
+            segment = plan_blocks.block_by_id(session, segment_ids[0])
             self.assertEqual("Dr. Imaoka arrived.", segment.text)
             self.assertEqual(
                 "Doctor eemahohkah arrived.",
@@ -4177,7 +4178,7 @@ A single reviewed cue.
             run = db.get(GenerationRun, run_id)
             self.assertEqual("canceled", run.status)
             self.assertEqual(observed["updated_at"], run.updated_at)
-            self.assertEqual("completed", db.get(GenerationSegment, segment_ids[0]).status)
+            self.assertEqual("completed", plan_blocks.block_by_id(db, segment_ids[0]).status)
             take = db.scalar(select(AudioTake))
             self.assertEqual("completed", take.status)
             self.assertTrue(take.is_active)
@@ -4269,7 +4270,7 @@ A single reviewed cue.
         self.assertEqual(expected, result["status"])
         with self.database.session() as db:
             self.assertEqual(expected, db.get(GenerationRun, run_id).status)
-            self.assertEqual("completed", db.get(GenerationSegment, segment_ids[0]).status)
+            self.assertEqual("completed", plan_blocks.block_by_id(db, segment_ids[0]).status)
             self.assertTrue(db.get(AudioTake, observed["take_id"]).is_active)
             if source_run_id:
                 source = db.get(GenerationRun, source_run_id)
@@ -4415,7 +4416,7 @@ A single reviewed cue.
                         self.assertEqual(observed["artifact_id"], take.artifact_id)
                         self.assertTrue(take.is_active)
                         self.assertEqual("completed", take.status)
-                        self.assertEqual("completed", db.get(GenerationSegment, segment_ids[0]).status)
+                        self.assertEqual("completed", plan_blocks.block_by_id(db, segment_ids[0]).status)
                     self.assertEqual(observed["bytes"], observed["path"].read_bytes())
                     if owned_job:
                         self.assertTrue(self.handlers.jobs.cancel_owned(
@@ -4460,7 +4461,7 @@ A single reviewed cue.
         def progress(_value, detail=None):
             if detail == "Generated segment 1 of 2":
                 with self.database.session() as db:
-                    segment = db.get(GenerationSegment, segment_ids[0])
+                    segment = plan_blocks.block_by_id(db, segment_ids[0])
                     take = db.scalar(select(AudioTake).where(
                         AudioTake.generation_segment_id == segment.id
                     ))
@@ -4483,7 +4484,7 @@ A single reviewed cue.
         self.assertEqual("completed", observed["status"])
         with self.database.session() as db:
             self.assertEqual("failed", db.get(GenerationRun, run_id).status)
-            segment = db.get(GenerationSegment, segment_ids[0])
+            segment = plan_blocks.block_by_id(db, segment_ids[0])
             self.assertEqual("completed", segment.status)
             self.assertEqual(observed["updated_at"], segment.updated_at)
             take = db.get(AudioTake, observed["take_id"])
@@ -4646,7 +4647,7 @@ A single reviewed cue.
             # Inject invalid helper state after the audio identity check; this
             # does not model an ordinary supported API deletion.
             with self.database.session() as db:
-                db.delete(db.get(GenerationSegment, segment_id))
+                db.delete(plan_blocks.block_by_id(db, segment_id))
             return AudioSegment.silent(duration=25)
 
         with mock.patch(
@@ -4659,7 +4660,7 @@ A single reviewed cue.
         self.assertEqual((segment_id,), raised.exception.args)
         self.assertEqual(1, synthesis.call_count)
         with self.database.session() as db:
-            self.assertIsNone(db.get(GenerationSegment, segment_id))
+            self.assertIsNone(plan_blocks.block_by_id(db, segment_id))
             self.assertEqual("failed", db.get(GenerationRun, run_id).status)
             self.assertEqual(0, db.scalar(select(func.count()).select_from(AudioTake)))
             self.assertEqual(0, db.scalar(select(func.count()).select_from(Artifact).where(
@@ -4761,7 +4762,7 @@ A single reviewed cue.
             )
             self.assertEqual(
                 "failed",
-                session.get(GenerationSegment, segment_ids[0]).status,
+                plan_blocks.block_by_id(session, segment_ids[0]).status,
             )
             self.assertEqual("failed", session.get(GenerationRun, run_id).status)
         self.assertEqual(
@@ -4866,8 +4867,8 @@ A single reviewed cue.
             child_id = child.id
             # A user-cleared flag must not return because an old take failed;
             # an unrelated manual flag must remain untouched.
-            session.get(GenerationSegment, loud_segment_id).marked = False
-            session.get(GenerationSegment, segment_ids[0]).marked = True
+            plan_blocks.block_by_id(session, loud_segment_id).marked = False
+            plan_blocks.block_by_id(session, segment_ids[0]).marked = True
         with mock.patch("pandrator.logic.tts_handler.text_to_audio", return_value=clean):
             replacement = self.handlers.run_generation(
                 {"generation_run_id": child_id, "operation": "regenerate", "segment_ids": [loud_segment_id]},
@@ -4876,8 +4877,8 @@ A single reviewed cue.
             )
         self.assertEqual(0, replacement["verification_warnings"])
         with self.database.session() as session:
-            self.assertFalse(session.get(GenerationSegment, loud_segment_id).marked)
-            self.assertTrue(session.get(GenerationSegment, segment_ids[0]).marked)
+            self.assertFalse(plan_blocks.block_by_id(session, loud_segment_id).marked)
+            self.assertTrue(plan_blocks.block_by_id(session, segment_ids[0]).marked)
             self.assertEqual("warning", session.get(Artifact, artifact.id).metadata_json["audio_verification"]["status"])
 
     def test_targeted_generation_appends_a_new_take_without_overwriting_the_old_one(self):

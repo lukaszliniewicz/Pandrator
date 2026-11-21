@@ -21,7 +21,7 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.logic import tts_service_catalogue
-from pandrator.web import generation_controls, generation_recast, speech_inputs
+from pandrator.web import generation_controls, generation_recast, plan_blocks, speech_inputs
 from pandrator.web import models as m
 from pandrator.web.abandoned_requests import (
     RequestAbandoned,
@@ -269,7 +269,7 @@ def _record(
                 generation_segment_id=segment_id, generation_run_id=run.id,
                 artifact_id=artifact.id, is_active=True, status="completed",
             ))
-            session.get_one(m.GenerationSegment, segment_id).status = "completed"
+            plan_blocks.block_by_id(session, segment_id).status = "completed"
         return run.id
 
 

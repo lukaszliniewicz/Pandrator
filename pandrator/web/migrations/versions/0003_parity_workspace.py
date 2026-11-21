@@ -3,6 +3,7 @@
 import sqlalchemy as sa
 from alembic import op
 
+from pandrator.web.block_table_history import BLOCK_TABLE, metadata_before_0090
 from pandrator.web.models import Base
 
 revision = "0003_parity_workspace"
@@ -44,7 +45,12 @@ def upgrade() -> None:
     if "resource_keys_json" not in job_columns:
         with op.batch_alter_table("jobs") as batch:
             batch.add_column(sa.Column("resource_keys_json", sa.JSON(), nullable=False, server_default="[]"))
-    Base.metadata.create_all(bind=bind, tables=[Base.metadata.tables[name] for name in NEW_TABLES])
+    Base.metadata.create_all(
+        bind=bind,
+        tables=[Base.metadata.tables[name] for name in NEW_TABLES if name != BLOCK_TABLE],
+    )
+    # 0090 owns today's block tables; this is the single block table of the time.
+    metadata_before_0090(Base.metadata).tables[BLOCK_TABLE].create(bind=bind, checkfirst=True)
 
 
 def downgrade() -> None:

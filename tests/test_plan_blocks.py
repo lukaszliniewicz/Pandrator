@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import event
 
 from pandrator.web import plan_blocks
 from pandrator.web.database import Database
@@ -110,6 +111,26 @@ def test_rows_round_trip_through_the_plain_row_view(book):
         assert [{**row, **placement} for row in copies] == [
             {**row, **placement} for row in originals
         ]
+
+
+def test_revision_block_counts_read_the_list_alone(book):
+    database, ((first, first_ids), (second, _second_ids)) = book
+    statements: list[str] = []
+    with database.session() as session:
+        plan_blocks.block_in_revision(session, first, first_ids[0]).removed = True
+        session.flush()
+        connection = session.connection()
+        event.listen(
+            connection,
+            "before_cursor_execute",
+            lambda _c, _cursor, statement, *_rest: statements.append(statement),
+        )
+        counts = plan_blocks.revision_block_counts(session, [first, second, "missing"])
+        assert counts == {first: (3, 2), second: (3, 3)}
+        assert plan_blocks.revision_block_counts(session, []) == {}
+    assert len(statements) == 1
+    assert "generation_revision_blocks" in statements[0]
+    assert "generation_segments" not in statements[0]
 
 
 FIXED_REVISION = "00000000-0000-4000-8000-00000000000a"

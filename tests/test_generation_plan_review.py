@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from sqlalchemy import func, select
 
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
@@ -69,7 +70,7 @@ class GenerationPlanReviewTests(unittest.TestCase):
             output.writeframes(b"\x00\x00" * 1600)
         artifact = self.services["artifacts"].register(path, kind="audio", role="generation_take", session_id=self.session_id)
         with self.database.session() as session:
-            last = session.get(GenerationSegment, self.segment_ids[-1])
+            last = plan_blocks.block_by_id(session, self.segment_ids[-1])
             last.status = "completed"
             take = AudioTake(generation_segment_id=last.id, artifact_id=artifact.id, status="completed", is_active=True, duration_ms=100)
             session.add(take)
@@ -171,14 +172,14 @@ class GenerationPlanReviewTests(unittest.TestCase):
 
     def test_batch_does_not_carry_a_take_onto_a_block_still_being_synthesised(self):
         with self.database.session() as session:
-            session.get(GenerationSegment, self.segment_ids[-1]).status = "running"
+            plan_blocks.block_by_id(session, self.segment_ids[-1]).status = "running"
         response = self.batch([
             {"action": "split", "segment_id": self.segment_ids[0], "boundary": {"after_sentence": 1}},
         ])
         self.assertEqual(201, response.status_code, response.get_json())
         copy_id = response.get_json()["lineage"][self.segment_ids[-1]][0]
         with self.database.session() as session:
-            self.assertEqual("ready", session.get(GenerationSegment, copy_id).status)
+            self.assertEqual("ready", plan_blocks.block_by_id(session, copy_id).status)
             copied_takes = session.scalar(
                 select(func.count()).select_from(AudioTake).where(AudioTake.generation_segment_id == copy_id)
             )

@@ -222,6 +222,7 @@ class GenerationTopologyService:
                         provenance["turn_id"] = turn_id
                 session.add(
                     GenerationSegment(
+                        plan_id=revision.plan_id,
                         plan_revision_id=revision.id,
                         ordinal=index,
                         source_segment_ids_json=list(
@@ -1683,7 +1684,12 @@ class TopologyBatch:
 
     def _transient(self, values: dict[str, Any], row_id: str) -> GenerationSegment:
         values = {key: value for key, value in values.items() if key != "id"}
-        return GenerationSegment(id=row_id, plan_revision_id=self.current.id, **values)
+        return GenerationSegment(
+            id=row_id,
+            plan_id=self.current.plan_id,
+            plan_revision_id=self.current.id,
+            **values,
+        )
 
     def active(self) -> list[GenerationSegment]:
         return [row for row in self.rows if not row.removed]

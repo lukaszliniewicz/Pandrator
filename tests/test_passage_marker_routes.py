@@ -4,7 +4,8 @@ from copy import deepcopy
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web.models import AudioTake, GenerationPlanRevision, GenerationSegment
+from pandrator.web import plan_blocks
+from pandrator.web.models import AudioTake, GenerationPlanRevision
 from tests.test_passage_markers import block
 
 
@@ -15,7 +16,7 @@ def case():
     value.setUp()
     original = block(["😀 A first clause,", "followed by detail."])
     with value.database.session() as session:
-        segment = session.get(GenerationSegment, value.initial_segment_ids[0])
+        segment = plan_blocks.block_by_id(session, value.initial_segment_ids[0])
         segment.text = original.text
         segment.language = original.language
         segment.speech_block_provenance_json = deepcopy(original.speech_block_provenance_json)
@@ -64,7 +65,7 @@ def test_stale_or_unsafe_marker_never_creates_a_revision(case, alter):
     marker = page["items"][0]["passage_structure"]["layers"]["display"]["boundaries"][0]
     with case.database.session() as session:
         count = session.scalar(select(func.count()).select_from(GenerationPlanRevision))
-        segment = session.get(GenerationSegment, page["items"][0]["id"])
+        segment = plan_blocks.block_by_id(session, page["items"][0]["id"])
         if alter == "revision":
             segment.revision += 1
         elif alter == "overlap":
