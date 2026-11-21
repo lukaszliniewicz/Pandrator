@@ -339,6 +339,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_soundtrack_export.py",
         "tests/test_media_edit_video_muxing.py",
         "tests/test_phase0_baseline.py",
+        "tests/test_bench_plan_script.py",
     ),
     "web-01-serial": (
         "tests/test_audio_cpp_job_resources.py",

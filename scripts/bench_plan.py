@@ -1,0 +1,1040 @@
+"""Benchmark the plan operations a user performs on a cast audiobook.
+
+The script builds a realistic audiobook in a disposable data root: a session,
+a plan stored as the app stores it, an XML speaker plan adopted for every block,
+a generation run for the takes and a few edits for revision history. It then
+times the plan reads and edits a user performs on that book and reports wall
+time, process CPU time, SQL statements and database growth for each run.
+
+It replaces a throwaway profiling test and borrows its build steps and its
+stubbed speech engine. Nothing is imported from ``tests``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import cProfile
+import io
+import json
+import platform
+import pstats
+import random
+import re
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterator
+from unittest.mock import patch
+from xml.sax.saxutils import escape
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+# Keep this import block after the repository-root sys.path bootstrap above.
+from pydub import AudioSegment  # noqa: E402
+from sqlalchemy import event, select  # noqa: E402
+
+from pandrator.web import models as m  # noqa: E402
+from pandrator.web.api import create_app  # noqa: E402
+from pandrator.web.auth import BootstrapTokenStore  # noqa: E402
+from pandrator.web.database import WriteTiming, write_observers  # noqa: E402
+from pandrator.web.jobs import Worker  # noqa: E402
+from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities  # noqa: E402
+
+TAKE_MS = 300
+ENTRY_BATCH = 100
+TTS_OVERRIDE = {
+    "tts": {
+        "service": "gemini",
+        "model": "gemini-2.5-flash-tts",
+        "voice": "Kore",
+        "language": "en",
+        "generation_prompt": "Restrained narration",
+        "tts_context_mode": "both",
+        "tts_batch_size": 1,
+        "tts_concurrent_requests": 1,
+    }
+}
+WORDS = (
+    "the a of and to in was that he she had for it his her with as at by "
+    "river house morning light small long quiet sudden answer walked said "
+    "again before after never always almost paper window winter garden city "
+    "letter table music weather road stone water fire evening question"
+).split()
+
+SCENARIO_FACTORIES: dict[str, Callable[["Bench"], Callable[[], dict[str, Any] | None]]] = {}
+
+
+class ScenarioSkipped(Exception):
+    """A scenario cannot be prepared on this build."""
+
+
+def scenario(name: str) -> Callable[[Callable[["Bench"], Any]], Callable[["Bench"], Any]]:
+    def register(factory: Callable[["Bench"], Any]) -> Callable[["Bench"], Any]:
+        SCENARIO_FACTORIES[name] = factory
+        return factory
+
+    return register
+
+
+class WriteLog:
+    """Collect the write transactions the app reports while a scenario runs."""
+
+    def __init__(self) -> None:
+        self.timings: list[WriteTiming] = []
+        write_observers.append(self.timings.append)
+
+    def reset(self) -> None:
+        self.timings.clear()
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "writes": len(self.timings),
+            "lock_ms": round(sum(timing.held_ms for timing in self.timings), 3),
+            "lock_max_ms": round(max((timing.held_ms for timing in self.timings), default=0.0), 3),
+            "lock_wait_ms": round(sum(timing.waited_ms or 0.0 for timing in self.timings), 3),
+        }
+
+
+class StatementCounter:
+    """Count every SQL statement the engine executes."""
+
+    def __init__(self, engine: Any) -> None:
+        self.statements = 0
+        event.listen(engine, "before_cursor_execute", self._record)
+
+    def _record(self, *_args: Any) -> None:
+        self.statements += 1
+
+
+@dataclass(frozen=True)
+class Block:
+    id: str
+    ordinal: int
+    revision: int
+    text: str
+    speaker: str
+    section: str
+    voice_id: str | None
+    voice: str | None
+    language: str | None
+    markup: str
+
+
+@dataclass
+class Bench:
+    """One built book and the handles the scenarios use."""
+
+    args: argparse.Namespace
+    app: Any
+    client: Any
+    headers: dict[str, str]
+    services: Any
+    session_id: str = ""
+    revision: str = ""
+    plan_id: str | None = None
+    plan_version: int = 0
+    draft_plan_id: str | None = None
+    steps: list[dict[str, Any]] = field(default_factory=list)
+    counter: StatementCounter | None = None
+    writes: WriteLog | None = None
+    _draft_edits: int = 0
+
+    def __post_init__(self) -> None:
+        self.database = self.services["database"]
+        self.generation = self.services["generation"]
+        self.handlers = self.services["workflow_handlers"]
+        self.counter = StatementCounter(self.database.engine)
+        self.writes = WriteLog()
+
+    @property
+    def plans_base(self) -> str:
+        return f"/api/v1/sessions/{self.session_id}/performance-plans"
+
+    def checkpoint(self) -> None:
+        with self.database.engine.begin() as connection:
+            connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    def database_bytes(self) -> int:
+        total = 0
+        for suffix in ("", "-wal"):
+            path = Path(str(self.database.path) + suffix)
+            if path.exists():
+                total += path.stat().st_size
+        return total
+
+    def post(self, path: str, payload: dict[str, Any] | None = None, **kwargs: Any) -> Any:
+        key = str(uuid.uuid4())
+        return self.client.post(
+            path,
+            json=payload or {},
+            headers={**self.headers, "Idempotency-Key": key},
+            **kwargs,
+        )
+
+    def patch(self, path: str, payload: dict[str, Any], **headers: Any) -> Any:
+        return self.client.patch(
+            path,
+            json=payload,
+            headers={**self.headers, "Idempotency-Key": str(uuid.uuid4()), **headers},
+        )
+
+    def step(self, name: str, action: Callable[[], Any]) -> Any:
+        started = time.perf_counter()
+        result = action()
+        self.add_step(name, (time.perf_counter() - started) * 1000)
+        return result
+
+    def add_step(self, name: str, milliseconds: float) -> None:
+        size = self.database_bytes()
+        self.steps.append(
+            {"name": name, "ms": round(milliseconds, 3), "database_bytes": size}
+        )
+        print(f"{name:26s} {milliseconds:9.1f} ms  database {size / 1024:9.1f} kB")
+
+    def blocks(self) -> list[Block]:
+        with self.database.session() as session:
+            rows = list(
+                session.scalars(
+                    select(m.GenerationSegment)
+                    .where(m.GenerationSegment.plan_revision_id == self.revision)
+                    .order_by(m.GenerationSegment.ordinal)
+                ).all()
+            )
+        return [
+            Block(
+                id=row.id,
+                ordinal=row.ordinal,
+                revision=row.revision,
+                text=row.text,
+                speaker=str(row.speaker or ""),
+                section=str(
+                    (row.speech_block_provenance_json or {}).get("section_id") or ""
+                ),
+                voice_id=row.voice_id,
+                voice=row.voice,
+                language=row.language,
+                markup=str((row.speech_plan_json or {}).get("speech_xml") or ""),
+            )
+            for row in rows
+            if not row.removed
+        ]
+
+    def choose_block(
+        self, hint: float = 0.5, *, plain_markup: bool = False, minimum_length: int = 0
+    ) -> Block:
+        blocks = self.blocks()
+        if not blocks:
+            raise ScenarioSkipped("the plan has no blocks")
+        start = min(len(blocks) - 1, max(0, int(len(blocks) * hint)))
+        order = sorted(range(len(blocks)), key=lambda index: (abs(index - start), index))
+        for index in order:
+            block = blocks[index]
+            if len(block.text.strip()) < max(1, minimum_length):
+                continue
+            if plain_markup and _has_markup(block.markup):
+                continue
+            return block
+        raise ScenarioSkipped("the plan has no block with the required text")
+
+    def choose_pair(self, hint: float = 0.5) -> tuple[Block, Block]:
+        blocks = self.blocks()
+        if len(blocks) < 2:
+            raise ScenarioSkipped("the plan has fewer than two blocks")
+        start = min(len(blocks) - 2, max(0, int(len(blocks) * hint)))
+        order = sorted(range(len(blocks) - 1), key=lambda index: (abs(index - start), index))
+        for index in order:
+            left, right = blocks[index], blocks[index + 1]
+            if (
+                left.speaker == right.speaker
+                and left.section == right.section
+                and left.voice_id == right.voice_id
+                and left.voice == right.voice
+                and left.language == right.language
+            ):
+                return left, right
+        raise ScenarioSkipped("no adjacent blocks can be merged")
+
+    def adopted_plan(self) -> dict[str, Any]:
+        response = self.client.get(
+            self.plans_base,
+            query_string={
+                "plan_revision_id": self.revision,
+                "view": "summary",
+                "limit": 100,
+            },
+        )
+        payload = _check(response)
+        for item in payload.get("items") or []:
+            if item.get("status") == "adopted":
+                return item
+        raise ScenarioSkipped("the revision has no adopted speaker plan")
+
+    def plan_page(
+        self, plan_id: str, offset: int, limit: int, view: str = "full"
+    ) -> dict[str, Any]:
+        response = self.client.get(
+            f"{self.plans_base}/{plan_id}",
+            query_string={"offset": offset, "limit": limit, "view": view},
+        )
+        return _check(response)
+
+
+def _check(response: Any, *expected: int) -> dict[str, Any]:
+    allowed = expected or (200,)
+    if response.status_code not in allowed:
+        raise RuntimeError(
+            f"{response.request.method} {response.request.path} returned "
+            f"{response.status_code}: {response.get_json()}"
+        )
+    return response.get_json() or {}
+
+
+def _has_markup(markup: str) -> bool:
+    if not markup:
+        return False
+    try:
+        return bool(list(ET.fromstring(markup)))
+    except ET.ParseError:
+        return True
+
+
+def _split_cursor(text: str) -> int:
+    middle = len(text) // 2
+    space = text.rfind(" ", 0, middle)
+    if space <= 0:
+        space = text.find(" ", middle)
+    cursor = space + 1 if space > 0 else middle
+    return max(1, min(len(text) - 1, cursor))
+
+
+def _generated_texts(count: int) -> list[str]:
+    rng = random.Random(0)
+    texts = []
+    for _index in range(count):
+        words = [rng.choice(WORDS) for _ in range(rng.randint(5, 60))]
+        words[0] = words[0].capitalize()
+        texts.append(" ".join(words) + ".")
+    return texts
+
+
+def _file_texts(path: Path) -> list[str]:
+    raw = path.read_text(encoding="utf-8")
+    sentences: list[str] = []
+    for paragraph in re.split(r"\n\s*\n", raw):
+        collapsed = " ".join(paragraph.split())
+        if not collapsed:
+            continue
+        sentences.extend(
+            part.strip()
+            for part in re.split(r"(?<=[.!?])\s+", collapsed)
+            if part.strip()
+        )
+    if not sentences:
+        raise SystemExit(f"--text-from file has no sentences: {path}")
+    return sentences
+
+
+def _speakers(count: int, speakers: int) -> list[str]:
+    rng = random.Random(0)
+    labels = ["narrator"] + [f"character-{index}" for index in range(1, speakers)]
+    result: list[str] = []
+    while len(result) < count:
+        if speakers == 1 or rng.random() < 0.7:
+            result.extend(["narrator"] * min(count - len(result), rng.randint(1, 6)))
+        else:
+            speaker = labels[rng.randrange(1, speakers)]
+            result.extend([speaker] * min(count - len(result), rng.randint(1, 3)))
+    return result
+
+
+def _silent_audio() -> AudioSegment:
+    return AudioSegment.silent(duration=TAKE_MS)
+
+
+@contextmanager
+def _stubbed_speech(handlers: Any) -> Iterator[None]:
+    """Replace the speech engine exactly as the generation tests do.
+
+    Based on ``tests/test_performance_plans.py`` (``synthesize`` and
+    ``synthesize_batch`` returning pydub silence) and
+    ``tests/test_audio_identity_parity.py`` (single-request capabilities).
+    """
+
+    def synthesize(_text: str, _settings: dict[str, Any], **_options: Any) -> AudioSegment:
+        return _silent_audio()
+
+    def synthesize_batch(
+        items: Any, **_options: Any
+    ) -> Iterator[TtsBatchResult]:
+        for item in items:
+            yield TtsBatchResult(id=item.id, audio=_silent_audio())
+
+    capabilities = TtsCapabilities(
+        batch_synthesis=False,
+        streaming_batch=False,
+        default_batch_size=1,
+        max_batch_size=1,
+    )
+    with (
+        patch.object(handlers.tts_providers, "synthesize", side_effect=synthesize),
+        patch.object(
+            handlers.tts_providers, "synthesize_batch", side_effect=synthesize_batch
+        ),
+        patch.object(
+            handlers.tts_providers, "synthesis_capabilities", return_value=capabilities
+        ),
+    ):
+        yield
+
+
+def _adopt(bench: Bench, plan_id: str, version: int) -> None:
+    payload = {
+        "expected_version": version,
+        "accept_unanalysed": True,
+    }
+    _check(bench.post(f"{bench.plans_base}/{plan_id}/adopt", payload), 200)
+
+
+def _run_generation(
+    bench: Bench, segment_ids: list[str] | None
+) -> dict[str, Any]:
+    started = bench.generation.start(
+        bench.session_id,
+        segment_ids=segment_ids,
+        run_override=copy.deepcopy(TTS_OVERRIDE),
+    )
+    with _stubbed_speech(bench.handlers):
+        worker = Worker(
+            bench.services["jobs"],
+            "bench-plan",
+            handlers=bench.handlers.handler_registry,
+            kinds={"generation.run"},
+        )
+        if not worker.run_once():
+            raise RuntimeError("the generation job could not be claimed")
+    return started
+
+
+@scenario("blocks_page")
+def blocks_page(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    blocks = bench.blocks()
+    cursor = int(len(blocks) * 0.5)
+
+    def run() -> None:
+        _check(
+            bench.client.get(
+                f"/api/v1/sessions/{bench.session_id}/generation-segments",
+                query_string={"cursor": cursor, "limit": 100},
+            )
+        )
+
+    return run
+
+
+@scenario("split")
+def split(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    target = bench.choose_block(0.5, minimum_length=3)
+    revision = bench.revision
+    cursor = _split_cursor(target.text)
+
+    def run() -> None:
+        result = bench.generation.revise_topology(
+            bench.session_id,
+            revision,
+            {
+                "action": "split",
+                "segment_id": target.id,
+                "cursor": cursor,
+                "text_layer": "display",
+            },
+        )
+        bench.revision = result["plan_revision_id"]
+
+    return run
+
+
+@scenario("merge")
+def merge(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    left, right = bench.choose_pair(0.5)
+    revision = bench.revision
+
+    def run() -> None:
+        result = bench.generation.revise_topology(
+            bench.session_id,
+            revision,
+            {
+                "action": "merge",
+                "left_segment_id": left.id,
+                "right_segment_id": right.id,
+            },
+        )
+        bench.revision = result["plan_revision_id"]
+
+    return run
+
+
+@scenario("text_edit")
+def text_edit(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    # The editor's save is the segment PATCH, which writes through
+    # write_project_segment_settings. Plain text edits are only allowed on a
+    # block without speaker, delivery or event markup.
+    target = bench.choose_block(0.5, plain_markup=True)
+    body = {"text": f"{target.text} Revised."}
+
+    def run() -> None:
+        response = bench.patch(
+            f"/api/v1/generation-segments/{target.id}",
+            body,
+            **{"If-Match": f'"{target.revision}"'},
+        )
+        result = _check(response, 200, 201)
+        bench.revision = result.get("plan_revision_id") or bench.revision
+
+    return run
+
+
+@scenario("plan_page")
+def plan_page(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    plan = bench.adopted_plan()
+    count = bench.plan_page(plan["id"], 0, 1, view="summary").get("total") or 0
+    offset = max(0, int(count) // 2 - 25)
+
+    def run() -> None:
+        bench.plan_page(plan["id"], offset, 50)
+
+    return run
+
+
+@scenario("plan_entry_edit")
+def plan_entry_edit(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    if bench.draft_plan_id is None:
+        adopted = bench.adopted_plan()
+        created = _check(
+            bench.post(
+                bench.plans_base,
+                {
+                    "expected_plan_revision_id": bench.revision,
+                    "copy_from_id": adopted["id"],
+                    "annotation_format": "xml",
+                },
+            ),
+            201,
+        )
+        bench.draft_plan_id = created["id"]
+    # The draft copy and its current version are prepared outside the timed run.
+    page = bench.plan_page(bench.draft_plan_id, 0, 100)
+    items = [item for item in page.get("items") or [] if item.get("speech_xml")]
+    if not items:
+        raise ScenarioSkipped("the draft plan has no XML entry to edit")
+    item = items[len(items) // 2]
+    bench._draft_edits += 1
+    emphasis = "warm" if bench._draft_edits % 2 else "calm"
+    if re.search(r"<em>[^<]*</em>", item["speech_xml"]):
+        markup = re.sub(
+            r"<em>[^<]*</em>",
+            f"<em>{emphasis}</em>",
+            item["speech_xml"],
+            count=1,
+        )
+    else:
+        markup = item["speech_xml"].replace(">", f"><em>{emphasis}</em>", 1)
+
+    def run() -> None:
+        _check(
+            bench.patch(
+                f"{bench.plans_base}/{bench.draft_plan_id}",
+                {
+                    "expected_version": page["version"],
+                    "items": [{"segment_id": item["id"], "speech_xml": markup}],
+                },
+            )
+        )
+
+    return run
+
+
+@scenario("start_few")
+def start_few(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    plan = bench.adopted_plan()
+    chosen: list[str] = []
+    total = int(bench.plan_page(plan["id"], 0, 1, view="summary").get("total") or 0)
+    offset = 0
+    while len(chosen) < 5 and offset < total:
+        page = bench.plan_page(plan["id"], offset, 50)
+        chosen.extend(
+            item["id"] for item in page.get("items") or [] if item.get("speech_xml")
+        )
+        offset += 50
+    if len(chosen) < 5:
+        raise ScenarioSkipped("the adopted plan has fewer than five reviewable entries")
+    segment_ids = chosen[:5]
+
+    def run() -> dict[str, Any]:
+        started = time.perf_counter()
+        bench.generation.start(
+            bench.session_id,
+            segment_ids=segment_ids,
+            run_override=copy.deepcopy(TTS_OVERRIDE),
+        )
+        started_at = time.perf_counter()
+        with _stubbed_speech(bench.handlers):
+            worker = Worker(
+                bench.services["jobs"],
+                "bench-plan",
+                handlers=bench.handlers.handler_registry,
+                kinds={"generation.run"},
+            )
+            if not worker.run_once():
+                raise RuntimeError("the generation job could not be claimed")
+        finished_at = time.perf_counter()
+        return {
+            "start_ms": round((started_at - started) * 1000, 3),
+            "job_ms": round((finished_at - started_at) * 1000, 3),
+        }
+
+    return run
+
+
+@scenario("prepare_same")
+def prepare_same(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    records: list[dict[str, Any]] = []
+    cursor = 0
+    while True:
+        page = bench.generation.list_segments(
+            bench.session_id,
+            cursor=cursor,
+            limit=250,
+            fields=["text", "speaker", "removed"],
+            view="compact",
+        )
+        for item in page.get("items") or []:
+            if not item.get("removed"):
+                records.append(
+                    {"speaker": item.get("speaker") or "", "text": item.get("text") or ""}
+                )
+        next_cursor = page.get("next_cursor")
+        if next_cursor is None:
+            break
+        cursor = next_cursor
+
+    def run() -> None:
+        revision, _ids = bench.handlers._store_generation_plan(
+            bench.session_id,
+            records,
+            settings={},
+            force_new=True,
+        )
+        bench.revision = revision
+
+    return run
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--blocks", type=int, default=5000, help="Blocks in the plan.")
+    parser.add_argument(
+        "--speakers", type=int, default=6, help="A narrator plus this many minus one characters."
+    )
+    parser.add_argument(
+        "--takes",
+        type=float,
+        default=1.0,
+        help="Fraction of the first blocks that get audio (0 skips audio).",
+    )
+    parser.add_argument(
+        "--edits", type=int, default=3, help="Split-then-merge pairs before measuring."
+    )
+    parser.add_argument(
+        "--text-from", type=Path, help="Plain text file whose sentences are the block texts."
+    )
+    parser.add_argument("--repeat", type=int, default=3, help="Runs per scenario.")
+    parser.add_argument(
+        "--keep", type=Path, help="Build the data root here and leave it (must be empty)."
+    )
+    parser.add_argument("--json", type=Path, help="Also write the result as JSON here.")
+    parser.add_argument("--only", help="Comma-separated scenario names.")
+    parser.add_argument(
+        "--profile",
+        help="Comma-separated scenario names whose first run is profiled and printed.",
+    )
+    args = parser.parse_args(argv)
+    if args.blocks < 1:
+        parser.error("--blocks must be at least 1")
+    if args.speakers < 1:
+        parser.error("--speakers must be at least 1")
+    if not 0.0 <= args.takes <= 1.0:
+        parser.error("--takes must be between 0 and 1")
+    if args.edits < 0:
+        parser.error("--edits must not be negative")
+    if args.repeat < 1:
+        parser.error("--repeat must be at least 1")
+    if args.only:
+        names = list(
+            dict.fromkeys(part.strip() for part in args.only.split(",") if part.strip())
+        )
+        unknown = [name for name in names if name not in SCENARIO_FACTORIES]
+        if unknown:
+            parser.error(
+                f"unknown scenario(s): {', '.join(unknown)}; "
+                f"choose from {', '.join(SCENARIO_FACTORIES)}"
+            )
+        args.only = names
+    else:
+        args.only = None
+    return args
+
+
+@contextmanager
+def _data_root(args: argparse.Namespace) -> Iterator[Path]:
+    if args.keep is not None:
+        destination = args.keep.expanduser().resolve()
+        if destination.exists() and (
+            not destination.is_dir() or any(destination.iterdir())
+        ):
+            raise SystemExit(
+                f"--keep directory must not exist or be empty: {destination}"
+            )
+        destination.mkdir(parents=True, exist_ok=True)
+        yield destination
+        return
+    with tempfile.TemporaryDirectory(prefix="pandrator-bench-plan-") as directory:
+        yield Path(directory)
+
+
+def _build(bench: Bench) -> None:
+    args = bench.args
+    texts = (
+        _file_texts(args.text_from)
+        if args.text_from is not None
+        else _generated_texts(args.blocks)
+    )
+    texts = [texts[index % len(texts)] for index in range(args.blocks)]
+    speakers = _speakers(args.blocks, args.speakers)
+
+    def create_session() -> None:
+        created = _check(
+            bench.client.post(
+                "/api/v1/sessions",
+                json={"name": "Plan benchmark", "workflow_kind": "audiobook"},
+                headers=bench.headers,
+            ),
+            201,
+        )
+        bench.session_id = created["id"]
+
+    def store_plan() -> None:
+        bench.revision, _ids = bench.handlers._store_generation_plan(
+            bench.session_id,
+            [
+                {"speaker": speaker, "text": text}
+                for speaker, text in zip(speakers, texts, strict=True)
+            ],
+            settings={},
+            force_new=True,
+        )
+
+    def create_speaker_plan() -> None:
+        created = _check(
+            bench.post(
+                bench.plans_base,
+                {
+                    "expected_plan_revision_id": bench.revision,
+                    "annotation_format": "xml",
+                },
+            ),
+            201,
+        )
+        bench.plan_id = created["id"]
+        bench.plan_version = created["version"]
+
+    def cast_entries() -> None:
+        blocks = bench.blocks()
+        version = bench.plan_version
+        for first in range(0, len(blocks), ENTRY_BATCH):
+            items = []
+            for index in range(first, min(len(blocks), first + ENTRY_BATCH)):
+                block = blocks[index]
+                # One entry per block; every tenth carries a delivery so the
+                # book is not uniformly plain.
+                emphasis = "<em>calm</em>" if index % 10 == 0 else ""
+                items.append(
+                    {
+                        "segment_id": block.id,
+                        "speech_xml": (
+                            f'<segment id="{block.id}">{emphasis}'
+                            f"{escape(block.text)}</segment>"
+                        ),
+                    }
+                )
+            edited = _check(
+                bench.patch(
+                    f"{bench.plans_base}/{bench.plan_id}",
+                    {"expected_version": version, "items": items},
+                )
+            )
+            version = edited["version"]
+        bench.plan_version = version
+
+    def adopt_plan() -> None:
+        _adopt(bench, bench.plan_id, bench.plan_version)
+
+    def run_takes() -> None:
+        if args.takes == 0:
+            return
+        blocks = bench.blocks()
+        count = max(1, int(len(blocks) * args.takes))
+        if args.takes >= 1.0 or count >= len(blocks):
+            selected = None
+        else:
+            selected = [block.id for block in blocks[:count]]
+        _run_generation(bench, selected)
+
+    def perform_edits() -> None:
+        for index in range(args.edits):
+            hint = (index + 1) / (args.edits + 1)
+            target = bench.choose_block(hint, minimum_length=3)
+            split_result = bench.generation.revise_topology(
+                bench.session_id,
+                bench.revision,
+                {
+                    "action": "split",
+                    "segment_id": target.id,
+                    "cursor": _split_cursor(target.text),
+                    "text_layer": "display",
+                },
+            )
+            bench.revision = split_result["plan_revision_id"]
+            halves = split_result["lineage"][target.id]
+            if len(halves) != 2:
+                continue
+            merged = bench.generation.revise_topology(
+                bench.session_id,
+                bench.revision,
+                {
+                    "action": "merge",
+                    "left_segment_id": halves[0],
+                    "right_segment_id": halves[1],
+                },
+            )
+            bench.revision = merged["plan_revision_id"]
+
+    bench.step("session", create_session)
+    bench.step("plan", store_plan)
+    bench.step("speaker plan", create_speaker_plan)
+    bench.step("cast entries", cast_entries)
+    bench.step("adopt", adopt_plan)
+    bench.step("takes", run_takes)
+    bench.step("edits", perform_edits)
+    bench.checkpoint()
+    print(f"database after build: {bench.database_bytes() / 1024:.1f} kB")
+
+
+def _profiled(name: str, run: Callable[[], dict[str, Any] | None]) -> Callable[[], dict[str, Any] | None]:
+    """Run under cProfile and print where the time went; the timings are then inflated."""
+
+    def profiled() -> dict[str, Any] | None:
+        profiler = cProfile.Profile()
+        try:
+            return profiler.runcall(run)
+        finally:
+            output = io.StringIO()
+            pstats.Stats(profiler, stream=output).strip_dirs().sort_stats("cumulative").print_stats(30)
+            print(f"\n== profile of {name}\n{output.getvalue()}")
+
+    return profiled
+
+
+def _measure(bench: Bench, run: Callable[[], dict[str, Any] | None]) -> dict[str, Any]:
+    bench.checkpoint()
+    before = bench.database_bytes()
+    assert bench.counter is not None and bench.writes is not None
+    bench.counter.statements = 0
+    bench.writes.reset()
+    cpu_started = time.process_time()
+    started = time.perf_counter()
+    extra = run() or {}
+    wall = time.perf_counter() - started
+    cpu = time.process_time() - cpu_started
+    statements = bench.counter.statements
+    writes = bench.writes.summary()
+    bench.checkpoint()
+    growth = bench.database_bytes() - before
+    record: dict[str, Any] = {
+        "wall_ms": round(wall * 1000, 3),
+        "cpu_ms": round(cpu * 1000, 3),
+        "statements": statements,
+        "growth_bytes": growth,
+        **writes,
+    }
+    if extra:
+        record["extra"] = extra
+    return record
+
+
+def _medians(records: list[dict[str, Any]]) -> dict[str, Any]:
+    measured = [record for record in records if "wall_ms" in record]
+    if not measured:
+        return {}
+    result = {
+        "wall_ms": round(statistics.median(r["wall_ms"] for r in measured), 3),
+        "cpu_ms": round(statistics.median(r["cpu_ms"] for r in measured), 3),
+        "statements": statistics.median(r["statements"] for r in measured),
+        "growth_bytes": statistics.median(r["growth_bytes"] for r in measured),
+        "lock_ms": round(statistics.median(r["lock_ms"] for r in measured), 3),
+        "lock_max_ms": round(statistics.median(r["lock_max_ms"] for r in measured), 3),
+        "writes": statistics.median(r["writes"] for r in measured),
+    }
+    extras: dict[str, list[float]] = {}
+    for record in measured:
+        for key, value in (record.get("extra") or {}).items():
+            if isinstance(value, (int, float)):
+                extras.setdefault(key, []).append(float(value))
+    if extras:
+        result["extra"] = {
+            key: round(statistics.median(values), 3) for key, values in extras.items()
+        }
+    return result
+
+
+def _run_scenarios(
+    bench: Bench, names: list[str]
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, dict[str, Any]]]:
+    runs: dict[str, list[dict[str, Any]]] = {}
+    medians: dict[str, dict[str, Any]] = {}
+    profiled = {item.strip() for item in (bench.args.profile or "").split(",") if item.strip()}
+    for name in names:
+        factory = SCENARIO_FACTORIES[name]
+        records: list[dict[str, Any]] = []
+        for _index in range(bench.args.repeat):
+            try:
+                run = factory(bench)
+            except ScenarioSkipped as skipped:
+                records.append({"skipped": str(skipped)})
+                continue
+            except Exception as error:  # noqa: BLE001 - recorded, not swallowed
+                records.append({"error": f"{type(error).__name__}: {error}"})
+                continue
+            if name in profiled and _index == 0:
+                run = _profiled(name, run)
+            try:
+                records.append(_measure(bench, run))
+            except Exception as error:  # noqa: BLE001 - recorded, not swallowed
+                records.append({"error": f"{type(error).__name__}: {error}"})
+        runs[name] = records
+        medians[name] = _medians(records)
+    return runs, medians
+
+
+def _print_table(medians: dict[str, dict[str, Any]]) -> None:
+    print()
+    header = (
+        f"{'scenario':18s} {'wall ms':>10s} {'cpu ms':>10s} {'lock ms':>10s} {'longest':>10s} "
+        f"{'writes':>7s} {'statements':>11s} {'growth kB':>10s}"
+    )
+    print(header)
+    print("-" * len(header))
+    for name, values in medians.items():
+        if not values:
+            print(f"{name:18s} {'skipped':>10s}")
+            continue
+        print(
+            f"{name:18s} {values['wall_ms']:10.1f} {values['cpu_ms']:10.1f} "
+            f"{values['lock_ms']:10.1f} {values['lock_max_ms']:10.1f} {values['writes']:7.0f} "
+            f"{values['statements']:11.0f} {values['growth_bytes'] / 1024:10.1f}"
+        )
+    for name, values in medians.items():
+        extra = values.get("extra") or {}
+        if extra:
+            details = ", ".join(f"{key} {value:.1f} ms" for key, value in extra.items())
+            print(f"{name}: {details}")
+
+
+def _git_revision() -> str:
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return completed.stdout.strip()
+
+
+def _serialisable_arguments(args: argparse.Namespace) -> dict[str, Any]:
+    result = {}
+    for key, value in vars(args).items():
+        if isinstance(value, Path):
+            result[key] = str(value)
+        else:
+            result[key] = value
+    return result
+
+
+def run(args: argparse.Namespace) -> dict[str, Any]:
+    bootstrap = BootstrapTokenStore()
+    token = bootstrap.issue()
+    with _data_root(args) as root:
+        started = time.perf_counter()
+        app = create_app(data_root=root, testing=True, bootstrap_tokens=bootstrap)
+        services = app.extensions["pandrator"]
+        client = app.test_client()
+        authenticated = client.post("/api/v1/auth/bootstrap", json={"token": token})
+        headers = {
+            "X-CSRF-Token": _check(authenticated, 200)["csrf_token"]
+        }
+        app_ms = (time.perf_counter() - started) * 1000
+        bench = Bench(
+            args=args,
+            app=app,
+            client=client,
+            headers=headers,
+            services=services,
+        )
+        bench.add_step("app", app_ms)
+        try:
+            _build(bench)
+            names = args.only or list(SCENARIO_FACTORIES)
+            runs, medians = _run_scenarios(bench, names)
+        finally:
+            services["database"].dispose()
+        payload = {
+            "arguments": _serialisable_arguments(args),
+            "git_revision": _git_revision(),
+            "platform": platform.platform(),
+            "python": sys.version,
+            "build_steps": bench.steps,
+            "runs": runs,
+            "medians": medians,
+        }
+        return payload
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    payload = run(args)
+    _print_table(payload["medians"])
+    if args.json is not None:
+        destination = args.json.expanduser().resolve()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
