@@ -51,6 +51,9 @@ def _propagate_segment_speech_references(
     for source_id, target_ids in lineage.items():
         if not target_ids:
             continue
+        if len(target_ids) == 1 and target_ids[0] == source_id:
+            # A block the new revision keeps already has its own selection.
+            continue
         try:
             slots_by_source[source_id] = normalize_speech_reference_slot(
                 "segment:" + source_id
@@ -755,6 +758,11 @@ class GenerationTopologyService:
         lock brief matters: the generation worker renews its lease through the
         same SQLite database while an early-timing repair is staged.
         """
+        # A block a new revision keeps keeps its takes; there is nothing to
+        # clone onto it.
+        pairs = [(source, target) for source, target in pairs if source != target]
+        if not pairs:
+            return
         target_by_source = dict(pairs)
         source_ids = list(target_by_source)
         with session.no_autoflush:
@@ -1132,19 +1140,30 @@ class GenerationTopologyService:
         items: list[RevisionItem],
         *,
         recompute_alignment: bool,
+        share_kept: bool,
     ) -> WrittenRevision:
         """Insert one revision and its segments.
 
         ``items`` names the blocks carried over from their source rows and the
         blocks this revision creates. Also returns the speech-markup characters
         when markup was remapped, which take reuse needs to compare markup the
-        same way."""
+        same way.
+
+        With ``share_kept`` a carried block is listed, not copied: it is the
+        same block in both revisions. Without it the revision gets a row of
+        its own for every block, a copy under a new ID. That is for a staged
+        revision whose run renders audio before the revision is accepted:
+        what a run produces lands on the block, so a shared block would carry
+        an unaccepted proposal's audio into the plan people are working on.
+        """
 
         persisted_values: list[dict[str, Any]] = []
         # A batch passes the ids its new rows already carry; they are not
         # content, so they stay out of the hashed values.
         preset_ids: list[str | None] = []
         kept_source_ids: list[str | None] = []
+        # Whether the block is listed from its source, not written as a row.
+        listed: list[bool] = []
         for ordinal, item in enumerate(items):
             preset_id: str | None
             if isinstance(item, KeptBlock):
@@ -1159,12 +1178,16 @@ class GenerationTopologyService:
                 source_id = None
             persisted["ordinal"] = ordinal
             if persisted.get("status") == "running":
-                # The worker owns the source row, not this new editorial copy;
-                # set it here so the hashed values match the saved row.
+                # A row this revision writes is stored as ready: the worker
+                # owns the source row. A listed block keeps its real status,
+                # since nothing is written for it; the hashed values say ready
+                # either way, so the hash does not depend on how blocks are
+                # stored.
                 persisted["status"] = "ready"
             persisted_values.append(persisted)
             preset_ids.append(preset_id)
             kept_source_ids.append(source_id)
+            listed.append(share_kept and source_id is not None)
         if recompute_alignment:
             self._recompute_alignment_group_values(persisted_values)
         revision_number = (
@@ -1195,23 +1218,61 @@ class GenerationTopologyService:
         )
         session.add(revision)
         session.flush()
-        new_segments = plan_blocks.add_blocks(
+        # A listed block gets a list entry in this revision and no row of its
+        # own: the block is shared with every revision that lists it.
+        plan_blocks.add_blocks(
             session,
             revision.id,
-            list(zip(persisted_values, preset_ids, strict=True)),
+            [
+                (persisted, preset_id)
+                for persisted, preset_id, is_listed in zip(
+                    persisted_values, preset_ids, listed, strict=True
+                )
+                if not is_listed
+            ],
+        )
+        plan_blocks.list_blocks(
+            session,
+            revision.id,
+            [
+                (
+                    source_id,
+                    int(persisted["ordinal"]),
+                    persisted.get("alignment_group"),
+                    bool(persisted.get("removed")),
+                )
+                for source_id, persisted, is_listed in zip(
+                    kept_source_ids, persisted_values, listed, strict=True
+                )
+                if is_listed and source_id is not None
+            ],
         )
         # One flush, not a growing-unit-of-work flush for every speech block.
         session.flush()
+        segments = list(
+            session.scalars(
+                select(GenerationSegment)
+                .where(GenerationSegment.plan_revision_id == revision.id)
+                .order_by(GenerationSegment.ordinal)
+            )
+        )
         if recompute_alignment:
-            self._recompute_alignment_groups(new_segments)
-        session.flush()
+            self._recompute_alignment_groups(segments)
+            session.flush()
 
         speech_markup_characters: list[dict[str, Any]] = []
         speech_markup_controls_loaded = False
+        created = [
+            (persisted, segment)
+            for persisted, segment, is_listed in zip(
+                persisted_values, segments, listed, strict=True
+            )
+            if not is_listed
+        ]
         if any(
             isinstance((segment.speech_plan_json or {}).get("speech_xml"), str)
             and (segment.speech_plan_json or {}).get("speech_xml")
-            for segment in new_segments
+            for _persisted, segment in created
         ):
             from .generation_cast_runtime import remap_markup
             from .generation_controls import get_generation_controls
@@ -1220,7 +1281,9 @@ class GenerationTopologyService:
                 get_generation_controls(session, session_id).get("characters") or []
             )
             speech_markup_controls_loaded = True
-            for persisted, segment in zip(persisted_values, new_segments, strict=True):
+            # Only a row this revision writes takes a new ID, so only its
+            # markup names a new root. A listed block keeps its markup.
+            for persisted, segment in created:
                 speech_plan = deepcopy(segment.speech_plan_json or {})
                 xml = speech_plan.get("speech_xml")
                 if not isinstance(xml, str) or not xml:
@@ -1235,12 +1298,12 @@ class GenerationTopologyService:
                 persisted["speech_plan_json"] = deepcopy(speech_plan)
         kept = {
             source_id: segment.id
-            for source_id, segment in zip(kept_source_ids, new_segments, strict=True)
+            for source_id, segment in zip(kept_source_ids, segments, strict=True)
             if source_id is not None
         }
         return WrittenRevision(
             revision=revision,
-            segments=new_segments,
+            segments=segments,
             values=persisted_values,
             markup_characters=(
                 speech_markup_characters if speech_markup_controls_loaded else None
@@ -1268,6 +1331,16 @@ class GenerationTopologyService:
 
         self._clone_available_takes_batch(session, take_copy_pairs)
         operation_json["lineage"] = lineage
+        # The lineage map records what R lists when it is written; a block R
+        # creates names its source here for the readers that walk links.
+        plan_blocks.add_parents(
+            session,
+            [
+                (child, source)
+                for source, children in lineage.items()
+                for child in children
+            ],
+        )
         revision.operation_json = deepcopy(operation_json)
         revision.content_hash = stable_hash({"parent_revision_id": current.id, "operation": operation_json, "segments": persisted_values})
         session.flush()
@@ -1476,6 +1549,9 @@ class GenerationTopologyService:
             operation_json,
             items,
             recompute_alignment=action != "restore",
+            # A staged revision is rendered by its own run before anyone
+            # accepts it, so it does not share blocks with the active plan.
+            share_kept=activate,
         )
         revision = written.revision
         new_segments = written.segments
@@ -1498,7 +1574,10 @@ class GenerationTopologyService:
             for source in current_segments:
                 replacements = replacement_by_old.get(source.id)
                 if replacements is None:
-                    # A carried block is its own copy, so its takes follow it.
+                    # A listed block keeps its takes: its pair is one ID
+                    # twice, which the copier drops. A staged revision's copy
+                    # gets the takes of its source, unless a run is still
+                    # synthesising that one: the copy is saved as ready.
                     if source.status != "running":
                         take_copy_pairs.append((source.id, written.kept[source.id]))
                     new_index += 1
@@ -1765,6 +1844,7 @@ class TopologyBatch:
             operation_json,
             items,
             recompute_alignment=True,
+            share_kept=True,
         )
         revision = written.revision
         new_segments = written.segments
@@ -1773,14 +1853,9 @@ class TopologyBatch:
             row.id: segment.id
             for row, segment in zip(self.rows, new_segments, strict=True)
         }
-        # Untouched rows are copies, so their takes carry over, except a block a
-        # run is still synthesising: its copy is saved as ready, and the single
-        # edit path likewise leaves it without the old take.
-        take_copy_pairs = [
-            (row.id, saved[row.id])
-            for row in self.rows
-            if row.id not in self.created and row.status != "running"
-        ]
+        # An untouched row is the same block in the new revision, takes and
+        # all, and a row the batch created has no take to bring along.
+        take_copy_pairs: list[tuple[str, str]] = []
         lineage = {
             original: [
                 saved[row.id] for row in self.rows if original in self.origins[row.id]

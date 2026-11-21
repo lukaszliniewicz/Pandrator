@@ -195,7 +195,16 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                             AudioTake.artifact_id.in_(ids),
                             GenerationPlan.session_id == Artifact.session_id,
                         )
-                        .order_by(GenerationSegment.ordinal, GenerationSegment.id, AudioTake.id)
+                        # A block may be listed by several revisions: label
+                        # the take with its place in the current plan, where
+                        # that still lists the block.
+                        .order_by(
+                            GenerationSegment.plan_revision_id
+                            != GenerationPlan.active_revision_id,
+                            GenerationSegment.ordinal,
+                            GenerationSegment.id,
+                            AudioTake.id,
+                        )
                     ).mappings():
                         take_labels.setdefault(
                             row["artifact_id"],

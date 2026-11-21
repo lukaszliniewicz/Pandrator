@@ -53,10 +53,14 @@ def refuse_review_segments(
         review = [segment_id for segment_id in review if segment_id in wanted]
         if not review:
             return
-    ordinals = dict(session.execute(
-        select(m.GenerationSegment.id, m.GenerationSegment.ordinal)
-        .where(m.GenerationSegment.id.in_(review))
-    ).tuples().all())
+    # A block's number is its place in the revision this snapshot is for.
+    numbered = select(m.GenerationSegment.id, m.GenerationSegment.ordinal).where(
+        m.GenerationSegment.id.in_(review)
+    )
+    revision_id = snapshot.get("speech_plan_revision_id")
+    if revision_id:
+        numbered = numbered.where(m.GenerationSegment.plan_revision_id == revision_id)
+    ordinals = dict(session.execute(numbered).tuples().all())
     named = sorted((ordinals.get(segment_id, 0), segment_id) for segment_id in review)
     # Blocks are numbered from 1, as the speaker plan panel lists them.
     listed = ", ".join(

@@ -503,7 +503,9 @@ def test_copied_recast_batches_owned_segments_and_normal_path_has_zero_extra_que
     assert len([sql for sql in statements if "FROM projects JOIN sessions" in sql]) == 1
     assert len([sql for sql in statements if observes_block_read(sql)]) == 2
     reads = [sql for sql in statements if sql.lstrip().upper().startswith("SELECT")]
-    assert len(reads) == 6  # two take chunks, one artifact, one owner, two segment chunks
+    # Two take chunks, one artifact, one owner, two chunks for the revision each
+    # block arrived in, two segment chunks.
+    assert len(reads) == 8
     with p.f.case.database.immediate_session() as session:
         session.get_one(m.Artifact, artifact_id).metadata_json = {}
     normal, normal_sql = observe_sql(p.f.case.database, read)
@@ -574,7 +576,10 @@ def active_rows(f, sid):
         return result
 
 
-def test_real_mixed_selected_copy_member_assembly_and_partial_recast(retained_editorial, monkeypatch, tmp_path):
+@pytest.mark.parametrize("kept_by_a_later_revision", [False, True])
+def test_real_mixed_selected_copy_member_assembly_and_partial_recast(
+    retained_editorial, monkeypatch, tmp_path, kept_by_a_later_revision
+):
     from tests.project_copy_test_support import capture_with_connections
     p, f, users = retained_editorial, retained_editorial.f, retained_editorial.users
     route_config(users.alice, users.ah)
@@ -665,6 +670,16 @@ def test_real_mixed_selected_copy_member_assembly_and_partial_recast(retained_ed
         assert users.bob.get(f"/api/v1/artifacts/{original.artifact.id}/content").status_code == 404
         played = users.bob.get(f"/api/v1/artifacts/{row.artifact.id}/content")
         assert played.status_code == 200 and played.data == original.data
+    if kept_by_a_later_revision:
+        # A restore lists the copied blocks again in a new revision. Their
+        # audio's provenance still names the revision the blocks arrived in,
+        # which the second capture and the recast below must both accept.
+        arrived = copied[0].segment.plan_revision_id
+        restored = body(users.bob.post(f"/api/v1/sessions/{target}/generation-plan/topology",
+            json={"expected_revision_id":arrived, "action":"restore", "target_revision_id":arrived},
+            headers={**headers(users.bh, "audio-copied-restore"), "If-Match":f'"{arrived}"'}), 201)
+        assert restored["plan_revision_id"] != arrived
+        assert restored["segment_ids"] == [row.segment.id for row in copied]
     current = body(users.bob.get(f"/api/v1/sessions/{target}/generation-segments"))["items"]
     assert all(row["audio_reuse_reason"] == "reusable" for row in current), current
     body(users.bob.patch(f"/api/v1/sessions/{target}/generation-segments", json={"updates":[{"id":current[0]["id"], "revision":current[0]["revision"],
@@ -737,7 +752,10 @@ def test_real_mixed_selected_copy_member_assembly_and_partial_recast(retained_ed
         "mixed_take_ids":[row.take.id for row in mixed], "copy_id":copy_id, "member_assembly":True, "recast_requests":len(calls)}, indent=2))
 
 
-def test_real_plain_retained_narrator_copy_and_recopy(design, monkeypatch, tmp_path):
+@pytest.mark.parametrize("kept_by_a_later_revision", [False, True])
+def test_real_plain_retained_narrator_copy_and_recopy(
+    design, monkeypatch, tmp_path, kept_by_a_later_revision
+):
     f, users = design, design.users
     route_config(users.owner, users.oh, workspace=users.workspace_id, revision=1)
     route_config(users.alice, users.ah)
@@ -769,6 +787,19 @@ def test_real_plain_retained_narrator_copy_and_recopy(design, monkeypatch, tmp_p
     for target in ("pandrator.web.project_speech_reference_capture.capture_speech_input", "pandrator.web.speech_inputs.capture_speech_input"):
         monkeypatch.setattr(target, no_library)
     _snapshot, first, _copy_id = registered_copy(p, worker, "plain-first-copy")
+    if kept_by_a_later_revision:
+        # A restore lists the copied block again in a new revision. The copied
+        # audio's provenance still names the revision the block arrived in.
+        with f.case.database.snapshot_session() as session:
+            arrived = session.scalar(select(m.GenerationPlan.active_revision_id).where(
+                m.GenerationPlan.session_id == first["source_session_id"]))
+        with execution_actor_scope(actor):
+            restored = f.services.generation.revise_topology(first["source_session_id"], arrived,
+                {"action": "restore", "target_revision_id": arrived})
+        assert restored["plan_revision_id"] != arrived
+        with f.case.database.snapshot_session() as session:
+            assert session.scalar(select(func.count()).select_from(m.generation_revision_blocks_table).where(
+                m.generation_revision_blocks_table.c.block_id == restored["segment_ids"][0])) == 2
     first_row = active_rows(f, first["source_session_id"])[0]
     first_entry = first_row.artifact.metadata_json[PROVENANCE_KEY]["segments"][first_row.segment.id]
     assert first_entry["generation_control_snapshot"] is None

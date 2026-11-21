@@ -537,6 +537,16 @@ def _stage_group_revision(
     GenerationService._clone_available_takes_batch(session, take_pairs)
 
     operation_json["lineage"] = lineage
+    # Every block of this revision is a new row, so each names the block it was
+    # made from (a merge member and a carried block alike).
+    plan_blocks.add_parents(
+        session,
+        [
+            (child, source)
+            for source, children in lineage.items()
+            for child in children
+        ],
+    )
     revision.operation_json = deepcopy(operation_json)
     revision.content_hash = stable_hash(
         {

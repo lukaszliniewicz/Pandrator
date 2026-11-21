@@ -4,12 +4,13 @@ from unittest.mock import patch
 
 import pytest
 from pydub import AudioSegment
-from sqlalchemy import event, select, text
+from sqlalchemy import event, insert, select, text, update
 
 from pandrator.web import plan_blocks
 from pandrator.web.generation_edit_audio import capture_selection_guards
 from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
 from pandrator.web.jobs import Worker
+from pandrator.web.model_base import new_id
 from pandrator.web.models import (
     Artifact,
     AudioTake,
@@ -18,6 +19,8 @@ from pandrator.web.models import (
     GenerationSegment,
     Job,
     OutputAssembly,
+    generation_blocks_table,
+    generation_revision_blocks_table,
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.workflow_generation_finalization import finalize_generation_run
@@ -726,18 +729,19 @@ def test_standalone_partial_run_pins_guarded_audio_through_later_selection(case)
             row["id"] for row in current["items"] if row["id"] != edited["id"]
         )
         guard_artifact_id = guards[untouched_id]["artifact_id"]
-        guarded_clone = session.scalar(
+        # The edit copy lists the same block, so the guarded audio is the take
+        # itself rather than a clone of it.
+        guarded_take = session.scalar(
             select(AudioTake)
             .where(
                 AudioTake.generation_segment_id == untouched_id,
                 AudioTake.artifact_id == guard_artifact_id,
-                AudioTake.generation_run_id.is_(None),
                 AudioTake.status.in_(("completed", "stale")),
             )
             .order_by(AudioTake.created_at.desc(), AudioTake.id.desc())
         )
-        assert guarded_clone is not None
-        guarded_clone.revision += 10
+        assert guarded_take is not None
+        guarded_take.revision += 10
         for take in session.scalars(
             select(AudioTake).where(AudioTake.generation_segment_id == untouched_id)
         ):
@@ -961,6 +965,26 @@ def _build_edit_copy_with_two_ancestors(case, count=10, *, declined_targets=True
                      for value in (first, second)]
         final = page(case)["plan_revision_id"]
         assert final not in ancestors
+        # An edit copy now lists the same blocks as its parent, so the reconcile
+        # has nothing to fill. Give it its own block rows, as an edit copy was
+        # made before, to keep testing what the reconcile does.
+        for row in list(session.scalars(select(GenerationSegment).where(
+            GenerationSegment.plan_revision_id == final
+        ))):
+            (content,) = plan_blocks.content_rows(session, [row.id])
+            copy_id = new_id()
+            session.execute(
+                insert(generation_blocks_table), [{**content, "id": copy_id}]
+            )
+            session.execute(
+                update(generation_revision_blocks_table)
+                .where(
+                    generation_revision_blocks_table.c.revision_id == final,
+                    generation_revision_blocks_table.c.block_id == row.id,
+                )
+                .values(block_id=copy_id)
+            )
+        session.flush()
         ownership = resolve_artifact_ownership(session)
         segments = {}
         for revision_id in (*ancestors, final):

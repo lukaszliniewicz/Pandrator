@@ -50,11 +50,24 @@ def _take_data_in_session(
     session: Session,
     take_ids: set[str],
     session_id: str,
+    revision_id: str | None,
     *,
     authorize_input: Callable[[Session, str], None] | None = None,
 ) -> dict[str, dict[str, Any]]:
+    """Take data as the speech plan revision the mix is made from lists blocks.
+
+    A block several revisions list would otherwise answer once per listing, and
+    the revision reported for a take would be whichever row came last. With no
+    speech plan revision there are no blocks to name, so nothing is restricted.
+    """
+
     if not take_ids:
         return {}
+    listed = (
+        [GenerationSegment.plan_revision_id == revision_id]
+        if revision_id is not None
+        else []
+    )
     if authorize_input is not None:
         headers = session.execute(
             select(AudioTake.id, AudioTake.artifact_id)
@@ -64,7 +77,11 @@ def _take_data_in_session(
                 GenerationPlanRevision.id == GenerationSegment.plan_revision_id,
             )
             .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
-            .where(AudioTake.id.in_(take_ids), GenerationPlan.session_id == session_id)
+            .where(
+                AudioTake.id.in_(take_ids),
+                GenerationPlan.session_id == session_id,
+                *listed,
+            )
         ).all()
         for artifact_id in sorted(
             {row.artifact_id for row in headers if row.artifact_id is not None}
@@ -80,7 +97,11 @@ def _take_data_in_session(
         )
         .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
         .outerjoin(Artifact, Artifact.id == AudioTake.artifact_id)
-        .where(AudioTake.id.in_(take_ids), GenerationPlan.session_id == session_id)
+        .where(
+            AudioTake.id.in_(take_ids),
+            GenerationPlan.session_id == session_id,
+            *listed,
+        )
     ).all()
     result: dict[str, dict[str, Any]] = {}
     for take, segment, artifact in rows:
@@ -249,10 +270,14 @@ def _load_snapshot(
             for variant, artifact in rows
         }
     take_ids = _manifest_take_ids(anchor_metadata, included)
+    speech_plan_revision_id = (
+        plan.speech_plan_revision_id if plan else active_speech_revision
+    )
     take_data = _take_data_in_session(
         session,
         take_ids,
         record.id,
+        speech_plan_revision_id,
         authorize_input=authorize if authorize_input is not None else None,
     )
     return {
@@ -264,9 +289,7 @@ def _load_snapshot(
         "plan": {
             "id": plan.id if plan else None,
             "revision": plan.revision if plan else 0,
-            "speech_plan_revision_id": plan.speech_plan_revision_id
-            if plan
-            else active_speech_revision,
+            "speech_plan_revision_id": speech_plan_revision_id,
         },
         "active_speech_plan_revision_id": active_speech_revision,
         "base": _artifact_data(base),

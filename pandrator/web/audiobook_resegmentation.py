@@ -14,6 +14,7 @@ from pandrator.logic.speech_markup import parse_speech_markup, plain_speech_mark
 from pandrator.logic.speech_markup_edits import join_speech_markup, slice_speech_markup
 
 from . import models as m
+from . import plan_blocks
 from .access.generation_resource_policy import require_generation_content_write
 from .generation_cast_runtime import remap_markup
 from .generation_controls import get_generation_controls
@@ -42,13 +43,16 @@ def copy_unchanged_annotations(
     reads the same at the target as when ``previous`` was planned.
 
     The walk has no step limit, so it reaches every ancestor that
-    ``ancestor_adopted_plan`` can name; a revisited revision ends it.
+    ``ancestor_adopted_plan`` can name; a revisited revision ends it. A block a
+    revision replaced inside itself is followed through the successor recorded
+    in ``generation_block_parents``.
     """
     from .performance_annotations import plan_annotations as _annotations
     from .speech_annotation_records import normalized_record, record_markup
     from .speech_plan_context import semantic_context_window
 
-    chain, visited = [], set()
+    chain: list[tuple[str, dict[str, list[str]]]] = []
+    visited = set()
     cursor = revision_id
     while cursor != previous.plan_revision_id:
         if cursor in visited:
@@ -62,14 +66,38 @@ def copy_unchanged_annotations(
                 "The performance source is not an ancestor of this speech plan."
             )
         operation = revision.operation_json or {}
-        chain.append(operation.get("lineage") or {})
+        chain.append(
+            (
+                str(cursor),
+                {
+                    str(source_id): [str(child) for child in children]
+                    for source_id, children in (
+                        operation.get("lineage") or {}
+                    ).items()
+                },
+            )
+        )
         cursor = (
             operation.get("target_revision_id")
             if operation.get("action") == "restore"
             else revision.parent_revision_id
         )
-    mapping = {unit["id"]: [unit["id"]] for unit in previous.units_json}
-    for lineage in reversed(chain):
+    # The block behind each unit as the previous revision lists it now: that
+    # revision may have given one of its blocks a successor after the unit was
+    # written, and lineage alone does not record that.
+    previous_listed: dict[str, str] = plan_blocks.listed_successors(
+        session,
+        previous.plan_revision_id,
+        [str(unit["id"]) for unit in previous.units_json],
+    )
+    source_rows: dict[str, str] = {
+        str(unit["id"]): previous_listed.get(str(unit["id"]), str(unit["id"]))
+        for unit in previous.units_json
+    }
+    mapping = {
+        unit["id"]: [source_rows[str(unit["id"])]] for unit in previous.units_json
+    }
+    for step_revision_id, lineage in reversed(chain):
         mapping = {
             old: list(
                 dict.fromkeys(
@@ -78,20 +106,34 @@ def copy_unchanged_annotations(
             )
             for old, ids in mapping.items()
         }
+        listed = plan_blocks.listed_successors(
+            session,
+            step_revision_id,
+            [child for ids in mapping.values() for child in ids],
+        )
+        if listed:
+            mapping = {
+                old: [listed.get(child, child) for child in ids]
+                for old, ids in mapping.items()
+            }
     source_units = {unit["id"]: unit for unit in previous.units_json}
     targets = {unit["id"]: unit for unit in units}
     if annotations is None:
         annotations = _annotations(session, previous)
-    segment_rows = {
-        row.id: row
-        for row in session.scalars(
-            select(m.GenerationSegment).where(
-                m.GenerationSegment.plan_revision_id.in_(
-                    [previous.plan_revision_id, revision_id]
-                ),
+    # A shared block appears once per revision that lists it, so each revision
+    # is read on its own: a row's ordinal and removal belong to one listing.
+    def revision_rows(revision_id: str) -> dict[str, m.GenerationSegment]:
+        return {
+            row.id: row
+            for row in session.scalars(
+                select(m.GenerationSegment).where(
+                    m.GenerationSegment.plan_revision_id == revision_id,
+                )
             )
-        )
-    }
+        }
+
+    old_rows = revision_rows(previous.plan_revision_id)
+    new_rows = revision_rows(revision_id)
 
     def structure_key(row):
         xml = (row.speech_plan_json or {}).get("speech_xml")
@@ -120,7 +162,12 @@ def copy_unchanged_annotations(
             for key in ("spoken_text", "speaker", "voice", "language")
         ):
             continue
-        if structure_key(segment_rows[old]) != structure_key(segment_rows[ids[0]]):
+        old_row, new_row = old_rows.get(source_rows[old]), new_rows.get(ids[0])
+        if (
+            old_row is None
+            or new_row is None
+            or structure_key(old_row) != structure_key(new_row)
+        ):
             continue
         record = deepcopy(annotations.get(old))
         if record is None:

@@ -7,8 +7,9 @@ It also owns the plain-row view of a block (:data:`STATE_FIELDS`) that stored
 hashes and the project copy are defined over, so neither depends on how the
 fields are laid out in tables, and the layout primitives a revision uses to
 write successors of the blocks it shares: which blocks are shared, their
-content rows, the successors' own rows and list entries, and the revision
-through which a block is returned when only its ID is known.
+content rows, the successors' own rows and list entries, the list entries of
+the blocks a revision keeps, the parent links of the blocks it creates, and the
+revision through which a block is returned when only its ID is known.
 A new revision is described as a sequence of :data:`RevisionItem` values, so
 the code that writes it is told which blocks it carries over untouched and
 which it creates.
@@ -21,7 +22,8 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any, Iterable, Mapping, Sequence, cast
 
-from sqlalchemy import Column, bindparam, case, func, insert, select, update
+from sqlalchemy import Column, and_, bindparam, case, func, insert, select, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
@@ -108,6 +110,35 @@ def add_blocks(
         session.add(segment)
         segments.append(segment)
     return segments
+
+
+def list_blocks(
+    session: Session,
+    revision_id: str,
+    rows: Sequence[tuple[str, int, str | None, bool]],
+) -> None:
+    """List existing blocks in this revision: block ID, ordinal, group, removed.
+
+    Nothing is written to the blocks themselves: a revision that keeps a block
+    shares it with every other revision that lists it.
+    """
+
+    for start in range(0, len(rows), _ROW_CHUNK):
+        session.execute(
+            insert(generation_revision_blocks_table),
+            [
+                {
+                    "revision_id": revision_id,
+                    "block_id": block_id,
+                    "ordinal": ordinal,
+                    "alignment_group": alignment_group,
+                    "removed": removed,
+                }
+                for block_id, ordinal, alignment_group, removed in rows[
+                    start : start + _ROW_CHUNK
+                ]
+            ],
+        )
 
 
 # A block as one revision lists it, as a plain row. Guard hashes stored in the
@@ -341,6 +372,63 @@ def listing_revisions(
     return found
 
 
+def first_revisions(session: Session, block_ids: Iterable[str]) -> dict[str, str]:
+    """For each block, the revision that created it: the oldest that lists it.
+
+    A revision lists only blocks it creates or blocks an earlier revision
+    listed, so the oldest listing is the creating one. What was recorded about
+    a block when it arrived, such as the provenance of copied audio, names
+    this revision, however many later revisions have kept the block since.
+    """
+
+    ids = list(dict.fromkeys(str(value) for value in block_ids if str(value)))
+    found: dict[str, str] = {}
+    listing = generation_revision_blocks_table
+    for start in range(0, len(ids), _ROW_CHUNK):
+        chunk = ids[start : start + _ROW_CHUNK]
+        oldest = (
+            select(
+                listing.c.block_id,
+                func.min(GenerationPlanRevision.revision_number).label("number"),
+            )
+            .join(GenerationPlanRevision, GenerationPlanRevision.id == listing.c.revision_id)
+            .where(listing.c.block_id.in_(chunk))
+            .group_by(listing.c.block_id)
+            .subquery()
+        )
+        for block_id, revision_id in session.execute(
+            select(listing.c.block_id, listing.c.revision_id)
+            .join(GenerationPlanRevision, GenerationPlanRevision.id == listing.c.revision_id)
+            .join(
+                oldest,
+                and_(
+                    oldest.c.block_id == listing.c.block_id,
+                    oldest.c.number == GenerationPlanRevision.revision_number,
+                ),
+            )
+            .where(listing.c.block_id.in_(chunk))
+        ):
+            found[block_id] = revision_id
+    return found
+
+
+def newest_listing_numbers(session: Session, block_ids: Iterable[str]) -> dict[str, int]:
+    """For each block, the number of the newest revision that lists it."""
+
+    ids = list(dict.fromkeys(str(value) for value in block_ids if str(value)))
+    found: dict[str, int] = {}
+    listing = generation_revision_blocks_table
+    for start in range(0, len(ids), _ROW_CHUNK):
+        for block_id, number in session.execute(
+            select(listing.c.block_id, func.max(GenerationPlanRevision.revision_number))
+            .join(GenerationPlanRevision, GenerationPlanRevision.id == listing.c.revision_id)
+            .where(listing.c.block_id.in_(ids[start : start + _ROW_CHUNK]))
+            .group_by(listing.c.block_id)
+        ):
+            found[block_id] = int(number)
+    return found
+
+
 def block_by_id(session: Session, block_id: str) -> GenerationSegment | None:
     """Return the block when only its ID is known.
 
@@ -482,3 +570,88 @@ def list_successors(
         )
 
 
+def add_parents(session: Session, pairs: Iterable[tuple[str, str]]) -> None:
+    """Record which block each new block was made from, ignoring known pairs.
+
+    ``pairs`` are ``child, parent``. A block reached twice from the same parent
+    keeps one link.
+    """
+
+    rows = [
+        {"block_id": child, "parent_id": parent}
+        for child, parent in dict.fromkeys(pairs)
+        if child != parent
+    ]
+    for start in range(0, len(rows), _ROW_CHUNK):
+        session.execute(
+            sqlite_insert(generation_block_parents_table).on_conflict_do_nothing(),
+            rows[start : start + _ROW_CHUNK],
+        )
+
+
+# How far :func:`listed_successors` follows parent links. A content edit gives
+# a block one successor; a handful of steps covers a chain of edits.
+_SUCCESSOR_STEPS = 8
+
+
+def listed_successors(
+    session: Session, revision_id: str, block_ids: Iterable[str]
+) -> dict[str, str]:
+    """For each given block the revision does not list, the descendant it lists.
+
+    A content edit inside a revision gives one of its blocks a successor that
+    no lineage map records; the links in ``generation_block_parents`` do.
+    Blocks the revision lists are not in the result, and neither is a block
+    that has no descendant the revision lists.
+    """
+
+    ids = list(dict.fromkeys(str(value) for value in block_ids if str(value)))
+    if not ids:
+        return {}
+    listing = generation_revision_blocks_table
+    # One query answers which of the given blocks this revision lists: IDs
+    # only, and the revision's whole list when a whole plan is asked about,
+    # which is how annotation copying calls this for every revision of a chain.
+    listed_ids = select(listing.c.block_id).where(listing.c.revision_id == revision_id)
+    if len(ids) <= _ROW_CHUNK:
+        listed_ids = listed_ids.where(listing.c.block_id.in_(ids))
+    listed_here = set(session.scalars(listed_ids))
+    pending: dict[str, str] = {
+        block_id: block_id for block_id in ids if block_id not in listed_here
+    }
+    result: dict[str, str] = {}
+    if not pending:
+        return result
+    parents = generation_block_parents_table
+    for _step in range(_SUCCESSOR_STEPS):
+        if not pending:
+            break
+        children: dict[str, list[tuple[str, bool]]] = {}
+        asked = sorted(pending)
+        for start in range(0, len(asked), _ROW_CHUNK):
+            for parent_id, child_id, listed in session.execute(
+                select(parents.c.parent_id, parents.c.block_id, listing.c.revision_id)
+                .outerjoin(
+                    listing,
+                    and_(
+                        listing.c.block_id == parents.c.block_id,
+                        listing.c.revision_id == revision_id,
+                    ),
+                )
+                .where(parents.c.parent_id.in_(asked[start : start + _ROW_CHUNK]))
+                .order_by(parents.c.parent_id, parents.c.block_id)
+            ):
+                children.setdefault(parent_id, []).append((child_id, listed is not None))
+        following: dict[str, str] = {}
+        for intermediate, origin in pending.items():
+            for child_id, listed in children.get(intermediate, []):
+                if listed:
+                    result[origin] = child_id
+                    break
+                following.setdefault(child_id, origin)
+        pending = {
+            intermediate: origin
+            for intermediate, origin in following.items()
+            if origin not in result
+        }
+    return result

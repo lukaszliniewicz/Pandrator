@@ -122,7 +122,7 @@ def capture(
             value for cue in included
             if isinstance(value := cue["anchor_json"].get("segment_id"), str)
         }
-        rows = active_rows(session, segment_ids)
+        rows = active_rows(session, segment_ids, active)
         pending = [
             cue["logical_id"]
             for cue in included if cue["placement_status"] == "needs_placement"

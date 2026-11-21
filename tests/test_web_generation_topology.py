@@ -970,8 +970,8 @@ class GenerationTopologyTests(unittest.TestCase):
         )
         self.assertEqual(2, len(unchanged["takes"]))
         selected = next(take for take in unchanged["takes"] if take["is_active"])
-        self.assertEqual(self.initial_take_ids[1], selected["parent_take_id"])
-        self.assertTrue(any(take["parent_take_id"] == self.stale_take_id
+        self.assertEqual(self.initial_take_ids[1], selected["id"])
+        self.assertTrue(any(take["id"] == self.stale_take_id
                             and take["status"] == "stale"
                             for take in unchanged["takes"]))
 
@@ -1064,7 +1064,7 @@ class GenerationTopologyTests(unittest.TestCase):
         )
         self.assertEqual(
             self.initial_take_ids,
-            [next(take for take in item["takes"] if take["is_active"])["parent_take_id"]
+            [next(take for take in item["takes"] if take["is_active"])["id"]
              for item in restored_page["items"]],
         )
         self.assertEqual(
@@ -1140,7 +1140,7 @@ class GenerationTopologyTests(unittest.TestCase):
         self.assertEqual("c-alice", untouched_markup.spans[0].speaker_id)
         self.assertEqual("laugh", untouched_markup.events[0].kind)
         reused = next(take for take in untouched["takes"] if take["is_active"])
-        self.assertEqual(self.initial_take_ids[1], reused["parent_take_id"])
+        self.assertEqual(self.initial_take_ids[1], reused["id"])
         for item in split_page["items"]:
             self._assert_preview(split_revision_id, item)
 
@@ -1354,7 +1354,7 @@ class GenerationTopologyTests(unittest.TestCase):
         self.assertEqual("pause", right.events[0].kind)
         self.assertEqual("laugh", untouched.events[0].kind)
         reused = next(take for take in items[2]["takes"] if take["is_active"])
-        self.assertEqual(self.initial_take_ids[1], reused["parent_take_id"])
+        self.assertEqual(self.initial_take_ids[1], reused["id"])
         for item in items:
             self._assert_preview(revision_id, item)
         with self.database.session() as session:

@@ -170,35 +170,51 @@ class GenerationPlanReviewTests(unittest.TestCase):
         self.assertEqual("batch", active["action"])
         self.assertEqual("Batch of 3 speech-block edits", active["summary"])
 
-    def test_batch_does_not_carry_a_take_onto_a_block_still_being_synthesised(self):
+    def test_batch_leaves_a_block_still_being_synthesised_as_it_is(self):
         with self.database.session() as session:
             plan_blocks.block_by_id(session, self.segment_ids[-1]).status = "running"
+            takes_before = list(session.scalars(
+                select(AudioTake.id).where(
+                    AudioTake.generation_segment_id == self.segment_ids[-1]
+                )
+            ))
         response = self.batch([
             {"action": "split", "segment_id": self.segment_ids[0], "boundary": {"after_sentence": 1}},
         ])
         self.assertEqual(201, response.status_code, response.get_json())
         copy_id = response.get_json()["lineage"][self.segment_ids[-1]][0]
         with self.database.session() as session:
-            self.assertEqual("ready", plan_blocks.block_by_id(session, copy_id).status)
-            copied_takes = session.scalar(
-                select(func.count()).select_from(AudioTake).where(AudioTake.generation_segment_id == copy_id)
-            )
+            # The revision keeps the block, so it keeps the status a run owns.
+            self.assertEqual("running", plan_blocks.block_by_id(session, copy_id).status)
+            kept_takes = list(session.scalars(
+                select(AudioTake.id).where(
+                    AudioTake.generation_segment_id == copy_id
+                )
+            ))
             revision = session.get(GenerationPlanRevision, response.get_json()["plan_revision_id"])
             saved = list(session.scalars(
                 select(GenerationSegment)
                 .where(GenerationSegment.plan_revision_id == revision.id)
                 .order_by(GenerationSegment.ordinal)
             ))
-            # The hash covers the rows as saved, including the reset status.
+            # The hash covers the rows as the revision records them, with a row
+            # it creates written as ready. A block it keeps is not written at
+            # all, so its recorded value is ready while the block stays running.
             self.assertEqual(
                 stable_hash({
                     "parent_revision_id": revision.parent_revision_id,
                     "operation": revision.operation_json,
-                    "segments": [GenerationService._segment_copy_values(row) for row in saved],
+                    "segments": [
+                        {
+                            **GenerationService._segment_copy_values(row),
+                            **({"status": "ready"} if row.status == "running" else {}),
+                        }
+                        for row in saved
+                    ],
                 }),
                 revision.content_hash,
             )
-        self.assertEqual(0, copied_takes)
+        self.assertEqual(takes_before, kept_takes)
 
     def test_batch_maps_sound_anchors_through_every_edit(self):
         captured = {}

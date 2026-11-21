@@ -2652,6 +2652,42 @@ class GenerationService(GenerationHistoryReader):
             run.updated_at = utcnow()
         return {"id": run.id, "job_id": job_id, "status": run.status}
 
+    @staticmethod
+    def _takes_later_revisions_list(session: Session, takes: list[AudioTake]) -> set[str]:
+        """The usable takes on blocks that a revision newer than their run's lists."""
+
+        usable = [
+            take
+            for take in takes
+            if take.status in ("completed", "stale") and take.artifact_id
+        ]
+        if not usable:
+            return set()
+        run_numbers = dict(
+            session.execute(
+                select(GenerationRun.id, GenerationPlanRevision.revision_number)
+                .join(
+                    GenerationPlanRevision,
+                    GenerationPlanRevision.id == GenerationRun.plan_revision_id,
+                )
+                .where(
+                    GenerationRun.id.in_({take.generation_run_id for take in usable})
+                )
+            )
+            .tuples()
+            .all()
+        )
+        newest = plan_blocks.newest_listing_numbers(
+            session, {take.generation_segment_id for take in usable}
+        )
+        return {
+            take.id
+            for take in usable
+            if take.generation_run_id in run_numbers
+            and newest.get(take.generation_segment_id, -1)
+            > run_numbers[take.generation_run_id]
+        }
+
     def delete_run(self, run_id: str) -> dict[str, Any]:
         paths_to_remove: list[Path] = []
         with self.database.immediate_session() as session:
@@ -2711,6 +2747,17 @@ class GenerationService(GenerationHistoryReader):
                     select(AudioTake).where(AudioTake.generation_run_id.in_(run_ids))
                 ).all()
             )
+            # A revision made after a run lists the blocks it leaves alone,
+            # takes and all, so such a take is now that plan's audio too. It
+            # stays, without a run, as the copy a derived revision used to get.
+            carried = self._takes_later_revisions_list(session, takes)
+            for take in takes:
+                if take.id in carried:
+                    take.generation_run_id = None
+            carried_artifact_ids = {
+                take.artifact_id for take in takes if take.id in carried
+            }
+            takes = [take for take in takes if take.id not in carried]
             assemblies = list(
                 session.scalars(
                     select(OutputAssembly).where(
@@ -2723,6 +2770,7 @@ class GenerationService(GenerationHistoryReader):
             artifact_ids.update(
                 item.artifact_id for item in assemblies if item.artifact_id
             )
+            artifact_ids.difference_update(carried_artifact_ids)
             # Repair versions clone takes and share their audio artifacts. A
             # later independent run may still use one of those same files.
             if artifact_ids:
