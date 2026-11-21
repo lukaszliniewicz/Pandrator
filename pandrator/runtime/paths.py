@@ -62,6 +62,10 @@ class DataPaths:
         return self.root / "migration-web-v1.json"
 
     @property
+    def migration_in_progress(self) -> Path:
+        return self.root / "migration-web-v1.importing"
+
+    @property
     def sessions(self) -> Path:
         return self.root / "sessions"
 
