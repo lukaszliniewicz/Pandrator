@@ -1,0 +1,195 @@
+"""One finished speech service catalogue is shared per distinct input build."""
+
+import json
+from datetime import date
+
+import pytest
+
+from pandrator.logic import tts_service_catalogue as catalogue
+from pandrator.logic.frozen import FrozenDict, FrozenList
+
+_INPUT_VALUES = {
+    "openai_audio_endpoints_json": json.dumps([
+        {"name": "Fixture Legacy", "base_url": "http://fixture.invalid", "models": ["m"]},
+    ]),
+    "provider_configs": [
+        {"id": "fixture-provider", "api_base": "http://fixture.invalid", "models": ["m"]},
+    ],
+    "service_configs": [{"id": "xtts", "api_base": "http://fixture.invalid"}],
+}
+
+
+def count_builds(monkeypatch):
+    """Count catalogue builds through the templates every build starts from."""
+    calls: list[int] = []
+    original = catalogue._default_service_config_templates
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(catalogue, "_default_service_config_templates", counted)
+    return calls
+
+
+def holds_frozen(value) -> bool:
+    if isinstance(value, (FrozenDict, FrozenList)):
+        return True
+    if isinstance(value, tuple):
+        return any(holds_frozen(item) for item in value)
+    return False
+
+
+def test_two_equal_lookups_build_once_and_share_only_the_heavy_fields(monkeypatch):
+    catalogue.clear_service_catalogue_memo()
+    builds = count_builds(monkeypatch)
+    settings = {"service": "xtts"}
+
+    first = catalogue.get_service_config(settings, "audio_cpp")
+    second = catalogue.get_service_config(settings, "audio_cpp")
+
+    assert type(first) is dict and type(second) is dict
+    assert first is not second
+    assert first == second
+    for field in catalogue._SHARED_READ_ONLY_FIELDS:
+        if field in first:
+            assert isinstance(first[field], (FrozenDict, FrozenList))
+            assert first[field] is second[field]
+    # Everything else is each caller's own copy.
+    assert first["models"] is not second["models"]
+    first["models"].append("changed-model")
+    assert "changed-model" not in second["models"]
+    assert catalogue.get_service_config(settings, "audio_cpp") == second
+    assert len(builds) == 1
+
+
+def test_an_input_change_builds_again_and_an_unread_setting_does_not(monkeypatch):
+    catalogue.clear_service_catalogue_memo()
+    builds = count_builds(monkeypatch)
+    assert catalogue.get_service_config({}, "xtts") is not None
+    assert len(builds) == 1
+
+    # A voice never feeds the merge, so it cannot change the built catalogue.
+    assert catalogue.get_service_config({"voice": "fixture-voice"}, "xtts") is not None
+    assert len(builds) == 1
+
+    for key in catalogue._CATALOGUE_INPUT_KEYS:
+        assert catalogue.get_service_config({key: _INPUT_VALUES[key]}, "xtts") is not None
+    assert len(builds) == 1 + len(catalogue._CATALOGUE_INPUT_KEYS)
+
+
+def test_a_different_day_builds_again(monkeypatch):
+    class MovingDate(date):
+        current = date(2026, 10, 7)
+
+        @classmethod
+        def today(cls):
+            return cls.current
+
+    monkeypatch.setattr(catalogue, "date", MovingDate)
+    catalogue.clear_service_catalogue_memo()
+    builds = count_builds(monkeypatch)
+
+    first = catalogue.get_service_config({}, "gemini")
+    assert catalogue.get_service_config({}, "gemini") == first
+    assert len(builds) == 1
+
+    MovingDate.current = date(2026, 10, 8)
+
+    assert catalogue.get_service_config({}, "gemini") == first
+    assert len(builds) == 2
+
+
+def test_every_service_reads_the_same_record_however_it_is_looked_up():
+    catalogue.clear_service_catalogue_memo()
+    settings = {}
+    listed = {row["id"]: row for row in catalogue.get_service_configs(settings)}
+    request_cache: dict = {}
+
+    for service_id, listed_row in listed.items():
+        uncached = catalogue.get_service_config(settings, service_id)
+        cached = catalogue.get_service_config(settings, service_id, request_cache)
+        assert uncached == listed_row
+        assert cached == listed_row
+
+
+def test_the_memo_never_holds_more_than_sixteen_builds():
+    catalogue.clear_service_catalogue_memo()
+
+    for index in range(20):
+        settings = {"service_configs": [{"id": "xtts", "api_base": f"http://fixture{index}.invalid"}]}
+        assert catalogue.get_service_config(settings, "xtts") is not None
+        assert len(catalogue._service_catalogue_memo) <= catalogue._SERVICE_CATALOGUE_MEMO_SIZE
+
+    assert len(catalogue._service_catalogue_memo) == catalogue._SERVICE_CATALOGUE_MEMO_SIZE
+    assert catalogue._SERVICE_CATALOGUE_MEMO_SIZE == 16
+
+
+def test_clearing_the_memo_builds_again(monkeypatch):
+    catalogue.clear_service_catalogue_memo()
+    builds = count_builds(monkeypatch)
+    settings = {"service_configs": [{"id": "xtts", "api_base": "http://fixture.invalid"}]}
+
+    assert catalogue.get_service_config(settings, "xtts") is not None
+    catalogue.clear_service_catalogue_memo()
+    assert catalogue.get_service_config(settings, "xtts") is not None
+
+    assert len(builds) == 2
+
+
+@pytest.mark.parametrize("field", ["id", "name", "model_catalog"])
+def test_a_projection_is_a_plain_dict_over_the_selected_keys(field):
+    catalogue.clear_service_catalogue_memo()
+    record = catalogue.get_service_config({}, "audio_cpp", {"service": "audio_cpp"})
+    projected = catalogue.get_service_config(
+        {}, "audio_cpp", {"service": "audio_cpp"}, _fields=frozenset({field})
+    )
+
+    assert type(projected) is dict
+    assert set(projected) == ({field} & set(record))
+    assert projected == {key: record[key] for key in projected}
+    if field in catalogue._SHARED_READ_ONLY_FIELDS:
+        assert projected[field] is record[field]
+
+
+def test_a_selected_model_body_is_a_plain_copy_of_the_matching_rows():
+    catalogue.clear_service_catalogue_memo()
+    record = catalogue.get_service_config({}, "audio_cpp")
+    model_id = str(record["default_model"])
+    projected = catalogue.get_service_config(
+        {},
+        "audio_cpp",
+        _fields=frozenset({"model_catalog"}),
+        _model_catalog_id=model_id,
+    )
+
+    assert type(projected["model_catalog"]) is list
+    assert projected["model_catalog"]
+    row = projected["model_catalog"][0]
+    assert type(row) is dict
+    assert row["id"] == model_id
+    row["nested"] = {"changed": True}
+    assert record["model_catalog"][0] is not row
+
+
+def test_looked_up_records_are_plain_outside_the_four_shared_fields():
+    """The point of P-2b: no read-only subclass reaches the application."""
+    catalogue.clear_service_catalogue_memo()
+    settings = {}
+    listed = {row["id"]: row for row in catalogue.get_service_configs(settings)}
+
+    for service_id in listed:
+        record = catalogue.get_service_config(settings, service_id)
+        assert type(record) is dict, service_id
+        for key, value in record.items():
+            if key in catalogue._SHARED_READ_ONLY_FIELDS:
+                continue
+            assert not holds_frozen(value), (service_id, key)
+
+    # The four heavy fields are the shared values of the one build.
+    first = catalogue.get_service_config(settings, "audio_cpp")
+    second = catalogue.get_service_config(settings, "audio_cpp")
+    assert first is not second
+    for field in catalogue._SHARED_READ_ONLY_FIELDS:
+        assert isinstance(first[field], (FrozenDict, FrozenList))
+        assert first[field] is second[field]

@@ -68,6 +68,18 @@ def seed_cached_service(settings, cache, service_id, *, adapter, provider):
     return endpoint
 
 
+def owned_cache(settings):
+    """Install an owned copy of the built catalogue in a fresh request cache.
+
+    The memo's own records are private to the catalogue module, so a test that
+    has to doctor a cached row seeds its copy under the key the catalogue uses.
+    """
+    cache: dict[str, Any] = {}
+    rows = deepcopy(catalogue._shared_service_configs(settings, cache))
+    cache[("service_configs", catalogue._service_config_cache_key(settings))] = rows
+    return cache, rows
+
+
 _FULL_SERVICE_LOOKUP = catalogue.get_service_config
 
 
@@ -109,7 +121,18 @@ def test_default_lookup_keeps_full_metadata_and_cache_mutation_isolation():
         "voice_metadata",
     } <= first.keys()
     expected = deepcopy(first)
-    first["model_catalog"][0]["nested"]["choices"].append("response")
+    again = cast(dict[str, Any] | None, catalogue.get_service_config(settings, "audio_cpp", cache))
+    assert again is not None
+    assert again is not first
+    # The heavy fields are one shared, read-only value per build.
+    assert again["model_catalog"] is first["model_catalog"]
+    with pytest.raises(TypeError, match="read-only"):
+        first["model_catalog"][0]["nested"]["choices"].append("response")
+    owned_catalogue = deepcopy(first["model_catalog"])
+    assert type(owned_catalogue) is list and type(owned_catalogue[0]) is dict
+    owned_catalogue[0]["nested"]["choices"].append("response")
+    assert owned_catalogue[0]["nested"]["choices"] == ["configured", "response"]
+    # Everything else is the caller's own copy.
     first["request_defaults"]["sampling"]["seed"].append(99)
 
     assert catalogue.get_service_config(settings, "audio_cpp", cache) == expected
@@ -130,25 +153,31 @@ def test_sparse_fields_copy_only_requested_nested_values_and_keep_aliases():
     assert projected is not None
     assert set(projected) == {"id", "api_base", "model_catalog"}
 
-    # The requested projection owns its normal nested data and leaves the
-    # cached service and caller settings alone.
-    projected["model_catalog"][0]["nested"]["choices"].append("response")
+    # The requested model catalogue is the shared, read-only value: identical
+    # to the record's own, and a write to it is refused.
+    assert projected["model_catalog"] is cached_service["model_catalog"]
+    with pytest.raises(TypeError, match="read-only"):
+        projected["model_catalog"][0]["nested"]["choices"].append("response")
     assert cached_service["model_catalog"][0]["nested"]["choices"] == ["configured"]
     assert settings == source_before
 
+    # A projection that omits the heavy field never copies it, even when the
+    # cached value could not be copied at all.
     poison = DeepcopyBomb()
-    cached_service["model_catalog"].append({"id": "unused", "payload": poison})
+    poisoned_settings = native_settings()
+    poisoned_cache, poisoned_rows = owned_cache(poisoned_settings)
+    poisoned_row = next(row for row in poisoned_rows if row["id"] == "audio_cpp")
+    poisoned_row["model_catalog"] = [{"id": "unused", "payload": poison}]
     unrequested = cast(dict[str, Any] | None, catalogue.get_service_config(
-        settings,
+        poisoned_settings,
         "audio_cpp",
-        cache,
+        poisoned_cache,
         _fields=frozenset({"id", "api_base"}),
     ))
     assert unrequested is not None
     assert unrequested == {"id": "audio_cpp", "api_base": "http://native.invalid:8060"}
     assert "model_catalog" not in unrequested
-    assert cached_service["model_catalog"][-1]["payload"] is poison
-    cached_service["model_catalog"].pop()
+    assert poisoned_row["model_catalog"][-1]["payload"] is poison
 
     assert catalogue.get_service_config(
         settings, "audio_cpp", cache, _fields=frozenset()
@@ -194,15 +223,17 @@ def test_full_list_field_projection_keeps_order_and_owns_only_requested_fields()
     assert settings == source_before
 
     poison = DeepcopyBomb()
-    cached_native["model_catalog"].append({"id": "unselected", "body": poison})
+    poisoned_settings = native_settings()
+    poisoned_cache, poisoned_rows = owned_cache(poisoned_settings)
+    poisoned_row = next(row for row in poisoned_rows if row["id"] == "audio_cpp")
+    poisoned_row["model_catalog"].append({"id": "unselected", "body": poison})
     sparse = catalogue.get_service_configs(
-        settings,
-        cache,
+        poisoned_settings,
+        poisoned_cache,
         _fields=frozenset({"id", "api_base"}),
     )
     assert all(set(row) <= {"id", "api_base"} for row in sparse)
-    assert cached_native["model_catalog"][-1]["body"] is poison
-    cached_native["model_catalog"].pop()
+    assert poisoned_row["model_catalog"][-1]["body"] is poison
 
 
 def test_model_catalog_projection_filters_casefolded_matches_in_original_order():
@@ -1010,6 +1041,13 @@ def test_native_model_catalogue_override_skips_discarded_static_body_and_is_owne
         }]
     assert "expressive_capabilities" in selected_catalogue[0]
     assert selected["model_catalog"] is not settings["provider_configs"][0]["model_catalog"]
-    selected_catalogue[0]["nested"]["values"].append("caller mutation")
+    # The model catalogue is the shared, read-only value; an owned copy of it
+    # is plain at every level and independent.
+    with pytest.raises(TypeError, match="read-only"):
+        selected_catalogue[0]["nested"]["values"].append("caller mutation")
+    owned_catalogue = deepcopy(selected["model_catalog"])
+    assert type(owned_catalogue) is list and type(owned_catalogue[0]) is dict
+    owned_catalogue[0]["nested"]["values"].append("caller mutation")
+    assert owned_catalogue[0]["nested"]["values"] == ["override", "caller mutation"]
     assert settings == source_before
     assert catalogue.AUDIO_CPP_MODEL_CATALOG[0]["payload"] is poison

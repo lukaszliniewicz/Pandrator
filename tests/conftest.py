@@ -55,6 +55,20 @@ def pytest_configure(config: pytest.Config) -> None:
         config.add_cleanup(functools.partial(os.close, run.lock_fd))
 
 
+@pytest.fixture(autouse=True)
+def _forget_service_catalogue_builds() -> None:
+    """Start every test without another test's memoised catalogue build.
+
+    The process memo is keyed on settings inputs, the date and the selected
+    service, but tests patch the module constants a build reads, so no build
+    may outlive the test that made it. The module is only touched when the
+    test session has already imported it.
+    """
+    module = sys.modules.get("pandrator.logic.tts_service_catalogue")
+    if module is not None:
+        module.clear_service_catalogue_memo()
+
+
 @pytest.fixture
 def host_execution_actor() -> Iterator[None]:
     """Explicit host provenance for standalone command and workflow tests."""

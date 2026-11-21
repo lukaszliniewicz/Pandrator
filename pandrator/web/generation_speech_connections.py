@@ -79,9 +79,11 @@ def _json_value(value: object) -> bool:
         return True
     if type(value) is float:
         return math.isfinite(value)
-    if type(value) is list:
+    # Catalogue values arrive as read-only dict and list subclasses, which are
+    # still JSON objects and arrays.
+    if isinstance(value, list):
         return all(_json_value(item) for item in value)
-    if type(value) is dict:
+    if isinstance(value, dict):
         return all(type(key) is str and _json_value(item) for key, item in value.items())
     return False
 
@@ -132,7 +134,7 @@ def _profile(
     if profile is None or profile.get("api_key") not in (None, ""):
         _choose()
     nested_settings = profile.get("settings")
-    if type(nested_settings) is dict and nested_settings.get("api_key") not in (None, ""):
+    if isinstance(nested_settings, dict) and nested_settings.get("api_key") not in (None, ""):
         _choose()
     return profile
 

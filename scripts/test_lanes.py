@@ -446,6 +446,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_speech_annotation_spans.py",
         "tests/test_speech_performance.py",
         "tests/test_speech_capability_mapping.py",
+        "tests/test_frozen_containers.py",
         "tests/test_speech_structure_analysis.py",
 
         "tests/test_web_security.py",
@@ -467,6 +468,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_catalogue_discovery_and_run_views.py",
         "tests/test_tts_catalogue_copy_ownership.py",
         "tests/test_tts_service_config_projection.py",
+        "tests/test_tts_service_catalogue_memo.py",
         "tests/test_generation_runtime_profile_projection.py",
         "tests/test_tts_catalogue_metadata_identity.py",
         "tests/test_tts_expressive_projection.py",

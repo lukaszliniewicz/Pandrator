@@ -44,6 +44,7 @@ from pandrator.web.speech_input_contracts import (
 from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
 from tests.test_abandoned_reads import TurnsTrueAfter
 from tests.test_audio_identity_cost import (  # noqa: F401
+    ForgetfulCatalogueMemo,
     Plan,
     case,
     cast_project,
@@ -114,6 +115,11 @@ def old_effective() -> Iterator[None]:
                 generation_recast, name,
                 _dropping(getattr(generation_recast, name), "_proofs", "_registry"),
             ))
+        # The old preview had no process-wide catalogue memo either, so every
+        # lookup built the catalogue again.
+        stack.enter_context(mock.patch.object(
+            tts_service_catalogue, "_service_catalogue_memo", ForgetfulCatalogueMemo(),
+        ))
         yield
 
 

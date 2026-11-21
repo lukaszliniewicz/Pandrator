@@ -1284,7 +1284,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
         # the identity loop itself adds a single IN query.
         self.assertLessEqual(len(artifact_selects), 20)
 
-    def test_catalogue_builds_are_request_scoped_and_bounded(self):
+    def test_catalogue_is_built_once_per_distinct_inputs_process_wide(self):
         from pandrator.logic import tts_service_catalogue
 
         session_id = self._create_session()
@@ -1300,8 +1300,9 @@ class SessionViewPerformanceTests(unittest.TestCase):
         # Bounded by distinct catalogue inputs (3 voice combos share one
         # snapshot catalogue), not by the 60 segments.
         self.assertLessEqual(first_call, 3, f"catalogue rebuilt {first_call}x")
-        # A second identical read rebuilds again: no cross-request global.
-        self.assertGreaterEqual(second_call, 1)
+        # The same inputs read again are served from the process memo: the
+        # catalogue is built once per distinct input, not once per read.
+        self.assertEqual(second_call, 0, f"catalogue rebuilt {second_call}x")
 
     def test_identity_split_matches_join_row_set_on_adversarial_takes(self):
         session_id = self._create_session()

@@ -241,6 +241,21 @@ def _reference_patches(stack: ExitStack) -> None:
     stack.enter_context(
         patch.object(cast_runtime, "validate_retained_cast_resolution", _without_proof_memo)
     )
+    # The reference models a process whose catalogue memo does not serve a
+    # second read, so its builds are the pre-memo ones.
+    stack.enter_context(patch.object(
+        tts_service_catalogue, "_service_catalogue_memo", ForgetfulCatalogueMemo(),
+    ))
+
+
+class ForgetfulCatalogueMemo(dict):
+    """The catalogue memo as if it never remembered a finished build."""
+
+    def __setitem__(self, key, value) -> None:
+        return None
+
+    def move_to_end(self, key) -> None:
+        return None
 
 
 def _count_builds():
@@ -834,6 +849,9 @@ def _freeze_fresh(
     ``work_out`` receives the lookups and controls copies the freeze made."""
     r = plan.c.r
     with ExitStack() as stack:
+        # Each freeze is measured from a cold catalogue memo, so its builds are
+        # its own rather than an earlier freeze's.
+        tts_service_catalogue.clear_service_catalogue_memo()
         stack.enter_context(execution_actor_scope(actor))
         session = stack.enter_context(r.f.case.database.immediate_session())
         snapshot, _digest = r.f.services.workspace_settings.resolve_in_session(
@@ -869,8 +887,9 @@ def test_cast_freeze_matches_the_uncached_reference(varied_plan, carry):
     assert frozen["generation_control_snapshot"]["resolved_bindings"]
     for key in frozen:
         assert frozen[key] == reference[key], key
-    # Measured: 3 builds against 18 (fresh) and 32 (carried) in the reference,
-    # and 2 pin proofs against 10 in the carried reference.
+    # The freeze builds the catalogue only for the distinct inputs it reads,
+    # and the process memo serves the build the settings resolve already made;
+    # the reference, with no memo, rebuilds per read.
     assert builds <= 4 and builds < reference_builds, (builds, reference_builds)
     if carry:
         # Each carried pin (Fred's and Wilma's) is proven once, not once per segment.
