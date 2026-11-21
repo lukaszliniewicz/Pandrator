@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from copy import deepcopy
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import func, select
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_REASON
 from pandrator.logic.dubbing.text_units import fragment_separator
 
+from . import plan_blocks
 from .access.generation_resource_policy import require_generation_content_write
 from .database import Database
 from .jobs import JobQueue
@@ -27,6 +29,7 @@ from .models import (
     utcnow,
 )
 from .output_assembly_lifecycle import mark_output_assemblies_stale
+from .plan_blocks import KeptBlock, NewBlock, RevisionItem
 from .project_speech_references import (
     clone_segment_speech_references,
     list_project_speech_references,
@@ -113,6 +116,18 @@ def _propagate_segment_speech_references(
         },
         authorization_guard=required_current_generation_content_write,
     )
+
+
+@dataclass(frozen=True)
+class WrittenRevision:
+    """A newly written revision and the block rows it holds."""
+
+    revision: GenerationPlanRevision
+    segments: list[GenerationSegment]
+    values: list[dict[str, Any]]
+    markup_characters: list[dict[str, Any]] | None
+    # Each kept source block's ID and the ID of its row in the new revision.
+    kept: dict[str, str]
 
 
 class GenerationTopologyService:
@@ -299,32 +314,7 @@ class GenerationTopologyService:
     def _segment_copy_values(segment: GenerationSegment) -> dict[str, Any]:
         """Return the persisted, user-visible fields for a new plan segment."""
 
-        return {
-            "ordinal": segment.ordinal,
-            "source_segment_ids_json": list(segment.source_segment_ids_json or []),
-            "speech_block_provenance_json": deepcopy(
-                segment.speech_block_provenance_json or {}
-            ),
-            "alignment_group": segment.alignment_group,
-            "node_kind": segment.node_kind,
-            "paragraph_break_after": segment.paragraph_break_after,
-            "speaker": segment.speaker,
-            "text": segment.text,
-            "optimized_text": segment.optimized_text,
-            "speech_plan_json": deepcopy(segment.speech_plan_json or {}),
-            "optimization_status": segment.optimization_status,
-            "optimization_source_hash": segment.optimization_source_hash,
-            "optimization_reviewed": segment.optimization_reviewed,
-            "optimization_model": segment.optimization_model,
-            "voice_id": segment.voice_id,
-            "voice": segment.voice,
-            "language": segment.language,
-            "silence_after_ms": segment.silence_after_ms,
-            "marked": segment.marked,
-            "removed": segment.removed,
-            "status": segment.status,
-            "revision": 1,
-        }
+        return plan_blocks.block_values(segment)
 
 
     @staticmethod
@@ -1138,33 +1128,42 @@ class GenerationTopologyService:
         current: GenerationPlanRevision,
         revision_source: GenerationPlanRevision,
         operation_json: dict[str, Any],
-        values_sequence: list[dict[str, Any]],
+        items: list[RevisionItem],
         *,
         recompute_alignment: bool,
-    ) -> tuple[
-        GenerationPlanRevision,
-        list[GenerationSegment],
-        list[dict[str, Any]],
-        list[dict[str, Any]] | None,
-    ]:
+    ) -> WrittenRevision:
         """Insert one revision and its segments.
 
-        Also returns the speech-markup characters when markup was remapped,
-        which take reuse needs to compare markup the same way."""
+        ``items`` names the blocks carried over from their source rows and the
+        blocks this revision creates. Also returns the speech-markup characters
+        when markup was remapped, which take reuse needs to compare markup the
+        same way."""
 
-        persisted_values = []
+        persisted_values: list[dict[str, Any]] = []
         # A batch passes the ids its new rows already carry; they are not
         # content, so they stay out of the hashed values.
         preset_ids: list[str | None] = []
-        for ordinal, values in enumerate(values_sequence):
-            persisted = deepcopy(values)
-            preset_ids.append(persisted.pop("id", None))
+        kept_source_ids: list[str | None] = []
+        for ordinal, item in enumerate(items):
+            preset_id: str | None
+            if isinstance(item, KeptBlock):
+                persisted = plan_blocks.block_values(item.source)
+                preset_id = None
+                source_id: str | None = item.source.id
+            else:
+                persisted = deepcopy(item.values)
+                preset_id = persisted.pop("id", None)
+                if item.block_id is not None:
+                    preset_id = item.block_id
+                source_id = None
             persisted["ordinal"] = ordinal
             if persisted.get("status") == "running":
                 # The worker owns the source row, not this new editorial copy;
                 # set it here so the hashed values match the saved row.
                 persisted["status"] = "ready"
             persisted_values.append(persisted)
+            preset_ids.append(preset_id)
+            kept_source_ids.append(source_id)
         if recompute_alignment:
             self._recompute_alignment_group_values(persisted_values)
         revision_number = (
@@ -1195,13 +1194,11 @@ class GenerationTopologyService:
         )
         session.add(revision)
         session.flush()
-        new_segments: list[GenerationSegment] = []
-        for values, preset_id in zip(persisted_values, preset_ids, strict=True):
-            new_segment = GenerationSegment(plan_revision_id=revision.id, **values)
-            if preset_id is not None:
-                new_segment.id = preset_id
-            session.add(new_segment)
-            new_segments.append(new_segment)
+        new_segments = plan_blocks.add_blocks(
+            session,
+            revision.id,
+            list(zip(persisted_values, preset_ids, strict=True)),
+        )
         # One flush, not a growing-unit-of-work flush for every speech block.
         session.flush()
         if recompute_alignment:
@@ -1235,11 +1232,19 @@ class GenerationTopologyService:
                 )
                 segment.speech_plan_json = speech_plan
                 persisted["speech_plan_json"] = deepcopy(speech_plan)
-        return (
-            revision,
-            new_segments,
-            persisted_values,
-            speech_markup_characters if speech_markup_controls_loaded else None,
+        kept = {
+            source_id: segment.id
+            for source_id, segment in zip(kept_source_ids, new_segments, strict=True)
+            if source_id is not None
+        }
+        return WrittenRevision(
+            revision=revision,
+            segments=new_segments,
+            values=persisted_values,
+            markup_characters=(
+                speech_markup_characters if speech_markup_controls_loaded else None
+            ),
+            kept=kept,
         )
 
     def _finish_revision(
@@ -1425,8 +1430,6 @@ class GenerationTopologyService:
             if not target_segments:
                 raise ValueError("The target plan revision has no segments.")
             for segment in target_segments:
-                values = self._segment_copy_values(segment)
-                replacement_by_old[segment.id] = [values]
                 mappings.append(
                     {"source_segment_id": segment.id, "new_segments": ["restored"]}
                 )
@@ -1441,33 +1444,42 @@ class GenerationTopologyService:
             },
             "mapping": mappings,
         }
+        # How many blocks each source block becomes, and which source blocks
+        # the revision replaces rather than carries over.
+        replacement_counts: dict[str, int] = {}
+        affected_source_ids: set[str] = set()
+        items: list[RevisionItem] = []
         if action == "restore":
-            values_sequence = [
-                values
-                for segment in target_segments
-                for values in replacement_by_old.get(segment.id, [])
-            ]
             # target_segments are already in ordinal order, unlike the mapping
             # dictionary's insertion order in malformed legacy rows.
+            items = [KeptBlock(segment) for segment in target_segments]
+            replacement_counts = {segment.id: 1 for segment in target_segments}
+            # Every restored block is new content in this revision.
+            affected_source_ids = set(replacement_counts)
         else:
-            values_sequence = []
             for segment in current_segments:
-                values_sequence.extend(
-                    replacement_by_old.get(
-                        segment.id,
-                        [self._segment_copy_values(segment)],
-                    )
-                )
-        revision, new_segments, persisted_values, markup_characters = self._write_revision(
+                replacements = replacement_by_old.get(segment.id)
+                if replacements is None:
+                    items.append(KeptBlock(segment))
+                    replacement_counts[segment.id] = 1
+                    continue
+                replacement_counts[segment.id] = len(replacements)
+                affected_source_ids.add(segment.id)
+                items.extend(NewBlock(values) for values in replacements)
+        written = self._write_revision(
             session,
             session_id,
             plan,
             current,
             revision_source,
             operation_json,
-            values_sequence,
+            items,
             recompute_alignment=action != "restore",
         )
+        revision = written.revision
+        new_segments = written.segments
+        persisted_values = written.values
+        markup_characters = written.markup_characters
         speech_markup_controls_loaded = markup_characters is not None
         speech_markup_characters = markup_characters or []
 
@@ -1485,7 +1497,11 @@ class GenerationTopologyService:
             for source in current_segments:
                 replacements = replacement_by_old.get(source.id)
                 if replacements is None:
-                    replacements = [self._segment_copy_values(source)]
+                    # A carried block is its own copy, so its takes follow it.
+                    if source.status != "running":
+                        take_copy_pairs.append((source.id, written.kept[source.id]))
+                    new_index += 1
+                    continue
                 if len(replacements) != 1:
                     new_index += len(replacements)
                     continue
@@ -1523,10 +1539,10 @@ class GenerationTopologyService:
         affected_ids: list[str] = []
         new_index = 0
         for source in target_segments if action == "restore" else current_segments:
-            replacement_count = len(replacement_by_old.get(source.id, [None]))
+            replacement_count = replacement_counts[source.id]
             children = [item.id for item in new_segments[new_index:new_index + replacement_count]]
             lineage[source.id] = children
-            if source.id in replacement_by_old:
+            if source.id in affected_source_ids:
                 affected_ids.extend(children)
             new_index += replacement_count
         if merge_pair is not None:
@@ -1720,28 +1736,33 @@ class TopologyBatch:
         """Write the batch as one revision and activate it."""
 
         service = self.service
-        values_sequence = []
-        for row in self.rows:
-            values = service._segment_copy_values(row)
-            if row.id in self.created:
-                values["id"] = row.id
-            values_sequence.append(values)
+        items: list[RevisionItem] = [
+            NewBlock(service._segment_copy_values(row), block_id=row.id)
+            if row.id in self.created
+            # The batch's transient row carries the original block's ID and
+            # values; only its ordinal has moved.
+            else KeptBlock(row)
+            for row in self.rows
+        ]
         operation_json: dict[str, Any] = {
             "action": "batch",
             "expected_revision_id": self.current.id,
             "operations": operations,
             "mapping": self.mappings,
         }
-        revision, new_segments, persisted_values, _characters = service._write_revision(
+        written = service._write_revision(
             self.session,
             self.session_id,
             self.plan,
             self.current,
             self.current,
             operation_json,
-            values_sequence,
+            items,
             recompute_alignment=True,
         )
+        revision = written.revision
+        new_segments = written.segments
+        persisted_values = written.values
         saved = {
             row.id: segment.id
             for row, segment in zip(self.rows, new_segments, strict=True)

@@ -42,6 +42,7 @@ from pandrator.logic.dubbing.passage_regroup import (
 from pandrator.logic.dubbing.repair_markers import REGROUP_MARKER_KEY, REGROUP_REASON
 from pandrator.logic.dubbing.text_units import fragment_separator
 
+from . import plan_blocks
 from .generation_audio_identity import plan_audio_identities
 from .generation_start_preparation import snapshot_guard
 from .models import (
@@ -502,15 +503,14 @@ def _stage_group_revision(
     )
     session.add(revision)
     session.flush()
-    new_segments: list[GenerationSegment] = []
+    rows: list[tuple[dict[str, Any], str | None]] = []
     for ordinal, values in enumerate(values_sequence):
         persisted = deepcopy(values)
         persisted["ordinal"] = ordinal
-        new_segment = GenerationSegment(plan_revision_id=revision.id, **persisted)
-        if new_segment.status == "running":
-            new_segment.status = "ready"
-        session.add(new_segment)
-        new_segments.append(new_segment)
+        if persisted.get("status") == "running":
+            persisted["status"] = "ready"
+        rows.append((persisted, None))
+    new_segments = plan_blocks.add_blocks(session, revision.id, rows)
     session.flush()
     GenerationService._recompute_alignment_groups(new_segments)
     session.flush()
