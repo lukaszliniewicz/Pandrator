@@ -48,7 +48,17 @@ from pandrator.web import models as m  # noqa: E402
 from pandrator.web.api import create_app  # noqa: E402
 from pandrator.web.auth import BootstrapTokenStore  # noqa: E402
 from pandrator.web.database import WriteTiming, write_observers  # noqa: E402
+from pandrator.web.generation_controls import (  # noqa: E402
+    get_generation_controls,
+    save_generation_controls,
+)
 from pandrator.web.jobs import Worker  # noqa: E402
+from pandrator.web.speech_plan_context import plan_signature  # noqa: E402
+from pandrator.web.speech_selection_sounds import (  # noqa: E402
+    apply_speech_selection,
+    get_speech_selection_context,
+    preview_speech_selection,
+)
 from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities  # noqa: E402
 
 TAKE_MS = 300
@@ -71,6 +81,17 @@ WORDS = (
     "again before after never always almost paper window winter garden city "
     "letter table music weather road stone water fire evening question"
 ).split()
+# A speaker edit in the inspector needs a character in the plan's frozen
+# character dictionary *and* in the session's live one, so a built book
+# carries a single cast member.
+NARRATOR = "narrator"
+BENCH_CHARACTERS = [
+    {
+        "id": "c-bench-alice",
+        "display_name": "Alice",
+        "voice_category": "female",
+    }
+]
 
 SCENARIO_FACTORIES: dict[str, Callable[["Bench"], Callable[[], dict[str, Any] | None]]] = {}
 
@@ -123,6 +144,7 @@ class Block:
     ordinal: int
     revision: int
     text: str
+    spoken: str
     speaker: str
     section: str
     voice_id: str | None
@@ -149,6 +171,7 @@ class Bench:
     counter: StatementCounter | None = None
     writes: WriteLog | None = None
     _draft_edits: int = 0
+    _apply_blocks: int = 0
 
     def __post_init__(self) -> None:
         self.database = self.services["database"]
@@ -217,6 +240,7 @@ class Bench:
                 ordinal=row.ordinal,
                 revision=row.revision,
                 text=row.text,
+                spoken=str(row.optimized_text or row.text or ""),
                 speaker=str(row.speaker or ""),
                 section=str(
                     (row.speech_block_provenance_json or {}).get("section_id") or ""
@@ -264,6 +288,62 @@ class Bench:
             ):
                 return left, right
         raise ScenarioSkipped("no adjacent blocks can be merged")
+
+    def spoken_blocks(self) -> list[Block]:
+        """The blocks that are dialogue, in ordinal order."""
+        return [
+            block
+            for block in self.blocks()
+            if block.speaker and block.speaker != NARRATOR and _word_window(block.spoken)
+        ]
+
+    def choose_spoken_block(self, hint: float = 0.5) -> Block:
+        blocks = self.spoken_blocks()
+        if not blocks:
+            raise ScenarioSkipped("the plan has no spoken block with a few words")
+        start = min(len(blocks) - 1, max(0, int(len(blocks) * hint)))
+        order = sorted(range(len(blocks)), key=lambda index: (abs(index - start), index))
+        return blocks[order[0]]
+
+    def next_spoken_block(self) -> Block:
+        """The spoken block after the middle one, then the next one.
+
+        Called once per repeat, so each apply in a run changes another block.
+        """
+        blocks = self.spoken_blocks()
+        if not blocks:
+            raise ScenarioSkipped("the plan has no spoken block with a few words")
+        middle = min(len(blocks) - 1, max(0, int(len(blocks) * 0.5)))
+        index = middle + 1 + self._apply_blocks
+        if index >= len(blocks):
+            raise ScenarioSkipped("the book has run out of spoken blocks to apply to")
+        self._apply_blocks += 1
+        return blocks[index]
+
+    def choose_character(self) -> str:
+        """A character the inspector accepts: in the plan and live dictionaries."""
+        plan = self.adopted_plan()
+        with self.database.session() as session:
+            row = session.get(m.PerformancePlan, plan["id"])
+            frozen = ((row.settings_json or {}) if row is not None else {}).get(
+                "character_dictionary"
+            ) or []
+            live = {
+                str(item.get("id"))
+                for item in get_generation_controls(session, self.session_id)["characters"]
+                if isinstance(item, dict)
+            }
+        usable = [
+            item
+            for item in frozen
+            if isinstance(item, dict) and str(item.get("id")) in live
+        ]
+        if not usable:
+            raise ScenarioSkipped(
+                "the plan's character dictionary has no character the session's "
+                "controls still hold"
+            )
+        return str(usable[0]["id"])
 
     def adopted_plan(self) -> dict[str, Any]:
         response = self.client.get(
@@ -316,6 +396,35 @@ def _split_cursor(text: str) -> int:
         space = text.find(" ", middle)
     cursor = space + 1 if space > 0 else middle
     return max(1, min(len(text) - 1, cursor))
+
+
+def _word_window(text: str, count: int = 2) -> tuple[int, int] | None:
+    """The offsets of a few whole words near the middle of a block."""
+    spans = [match.span() for match in re.finditer(r"\S+", text)]
+    if len(spans) < count:
+        return None
+    middle = len(spans) // 2
+    first = min(max(0, middle - count // 2), len(spans) - count)
+    return spans[first][0], spans[first + count - 1][1]
+
+
+def _selection_body(
+    bench: Bench, block: Block, character_id: str | None = None
+) -> dict[str, Any]:
+    """The inspector's request for a few words in the middle of one block."""
+    window = _word_window(block.spoken)
+    if window is None:
+        raise ScenarioSkipped("the block is too short to select a few words")
+    body: dict[str, Any] = {
+        "revision_id": bench.revision,
+        "segment_id": block.id,
+        "expected_segment_revision": block.revision,
+        "start": window[0],
+        "end": window[1],
+    }
+    if character_id is not None:
+        body.update(speaker="character", character_id=character_id)
+    return body
 
 
 def _generated_texts(count: int) -> list[str]:
@@ -438,6 +547,77 @@ def blocks_page(bench: Bench) -> Callable[[], dict[str, Any] | None]:
                 query_string={"cursor": cursor, "limit": 100},
             )
         )
+
+    return run
+
+
+@scenario("signature")
+def signature(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    revision = bench.revision
+
+    def run() -> None:
+        with bench.database.session() as session:
+            plan_signature(session, revision)
+
+    return run
+
+
+# The inspector scenarios run before the ones that edit blocks: an edit
+# leaves the adopted speaker plan stale, and the inspector refuses a stale
+# plan. They are declared here so the default order keeps them first.
+@scenario("speaker_context")
+def speaker_context(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    body = _selection_body(bench, bench.choose_spoken_block(0.5))
+
+    def run() -> None:
+        with bench.database.session() as session:
+            get_speech_selection_context(
+                bench.services, session, bench.session_id, body
+            )
+
+    return run
+
+
+@scenario("speaker_preview")
+def speaker_preview(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    character = bench.choose_character()
+    body = _selection_body(bench, bench.choose_spoken_block(0.5), character)
+
+    def run() -> None:
+        with bench.database.session() as session:
+            preview = preview_speech_selection(
+                bench.services, session, bench.session_id, body
+            )
+        if character not in str(preview.get("speech_xml") or ""):
+            raise RuntimeError("the preview did not assign the words to the character")
+
+    return run
+
+
+@scenario("speaker_apply")
+def speaker_apply(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    character = bench.choose_character()
+    body = _selection_body(bench, bench.next_spoken_block(), character)
+
+    def run() -> None:
+        with bench.database.session() as session:
+            preview = preview_speech_selection(
+                bench.services, session, bench.session_id, body
+            )
+        with bench.database.immediate_session() as session:
+            applied = apply_speech_selection(
+                bench.services,
+                session,
+                bench.session_id,
+                {**body, "expected_preview_revision": preview["preview_revision"]},
+            )
+        written = applied.get("performance_plan") or {}
+        if not written.get("id") or written["id"] == preview.get(
+            "source_performance_plan_id"
+        ):
+            raise RuntimeError("the apply wrote no new speaker plan")
+        if character not in str(applied.get("speech_xml") or ""):
+            raise RuntimeError("the applied markup does not name the character")
 
     return run
 
@@ -806,6 +986,17 @@ def _build(bench: Bench) -> None:
             force_new=True,
         )
 
+    def create_cast() -> None:
+        # A speaker edit needs a character that both the plan's frozen
+        # dictionary and the session's live one hold, so the book has one.
+        with bench.database.session() as session:
+            save_generation_controls(
+                session,
+                bench.session_id,
+                expected_revision=0,
+                characters=copy.deepcopy(BENCH_CHARACTERS),
+            )
+
     def create_speaker_plan() -> None:
         created = _check(
             bench.post(
@@ -893,6 +1084,7 @@ def _build(bench: Bench) -> None:
 
     bench.step("session", create_session)
     bench.step("plan", store_plan)
+    bench.step("cast", create_cast)
     bench.step("speaker plan", create_speaker_plan)
     bench.step("cast entries", cast_entries)
     bench.step("adopt", adopt_plan)
@@ -969,6 +1161,22 @@ def _medians(records: list[dict[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _attempt(bench: Bench, name: str, *, profile: bool = False) -> dict[str, Any]:
+    """One measured run of a scenario, with its failure recorded, not raised."""
+    try:
+        run = SCENARIO_FACTORIES[name](bench)
+    except ScenarioSkipped as skipped:
+        return {"skipped": str(skipped)}
+    except Exception as error:  # noqa: BLE001 - recorded, not swallowed
+        return {"error": f"{type(error).__name__}: {error}"}
+    if profile:
+        run = _profiled(name, run)
+    try:
+        return _measure(bench, run)
+    except Exception as error:  # noqa: BLE001 - recorded, not swallowed
+        return {"error": f"{type(error).__name__}: {error}"}
+
+
 def _run_scenarios(
     bench: Bench, names: list[str]
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, dict[str, Any]]]:
@@ -976,29 +1184,24 @@ def _run_scenarios(
     medians: dict[str, dict[str, Any]] = {}
     profiled = {item.strip() for item in (bench.args.profile or "").split(",") if item.strip()}
     for name in names:
-        factory = SCENARIO_FACTORIES[name]
-        records: list[dict[str, Any]] = []
-        for _index in range(bench.args.repeat):
-            try:
-                run = factory(bench)
-            except ScenarioSkipped as skipped:
-                records.append({"skipped": str(skipped)})
-                continue
-            except Exception as error:  # noqa: BLE001 - recorded, not swallowed
-                records.append({"error": f"{type(error).__name__}: {error}"})
-                continue
-            if name in profiled and _index == 0:
-                run = _profiled(name, run)
-            try:
-                records.append(_measure(bench, run))
-            except Exception as error:  # noqa: BLE001 - recorded, not swallowed
-                records.append({"error": f"{type(error).__name__}: {error}"})
+        records = [
+            _attempt(bench, name, profile=name in profiled and index == 0)
+            for index in range(bench.args.repeat)
+        ]
         runs[name] = records
         medians[name] = _medians(records)
+        if name == "speaker_apply" and "split" in names and medians[name]:
+            # A split straight after an apply, timed on its own. A book whose
+            # inspector refused gets no extra split: it would only add a
+            # revision before the scenarios that follow.
+            runs["split_after_apply"] = [_attempt(bench, "split")]
+            medians["split_after_apply"] = _medians(runs["split_after_apply"])
     return runs, medians
 
 
-def _print_table(medians: dict[str, dict[str, Any]]) -> None:
+def _print_table(
+    medians: dict[str, dict[str, Any]], runs: dict[str, list[dict[str, Any]]]
+) -> None:
     print()
     header = (
         f"{'scenario':18s} {'wall ms':>10s} {'cpu ms':>10s} {'lock ms':>10s} {'longest':>10s} "
@@ -1008,13 +1211,28 @@ def _print_table(medians: dict[str, dict[str, Any]]) -> None:
     print("-" * len(header))
     for name, values in medians.items():
         if not values:
-            print(f"{name:18s} {'skipped':>10s}")
+            # A scenario that never measured anything says why.
+            reasons = sorted({
+                record.get("error") or f"skipped: {record.get('skipped')}"
+                for record in runs.get(name) or []
+                if "error" in record or "skipped" in record
+            })
+            print(f"{name:18s} {'failed':>10s}  {'; '.join(reasons)}")
             continue
         print(
             f"{name:18s} {values['wall_ms']:10.1f} {values['cpu_ms']:10.1f} "
             f"{values['lock_ms']:10.1f} {values['lock_max_ms']:10.1f} {values['writes']:7.0f} "
             f"{values['statements']:11.0f} {values['growth_bytes'] / 1024:10.1f}"
         )
+    for name, records in runs.items():
+        if not medians.get(name):
+            continue
+        for reason in sorted({
+            record.get("error") or f"skipped: {record.get('skipped')}"
+            for record in records
+            if "error" in record or "skipped" in record
+        }):
+            print(f"{name}: {reason}")
     for name, values in medians.items():
         extra = values.get("extra") or {}
         if extra:
@@ -1092,7 +1310,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     payload = run(args)
-    _print_table(payload["medians"])
+    _print_table(payload["medians"], payload["runs"])
     if args.json is not None:
         destination = args.json.expanduser().resolve()
         destination.parent.mkdir(parents=True, exist_ok=True)

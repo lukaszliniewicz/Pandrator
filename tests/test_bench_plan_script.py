@@ -43,9 +43,24 @@ def test_bench_plan_reports_every_scenario(tmp_path):
         == 0
     )
     payload = json.loads(destination.read_text(encoding="utf-8"))
-    assert set(payload["runs"]) == set(module.SCENARIO_FACTORIES)
+    # The split a speaker apply is followed by is timed on its own as well.
+    assert set(payload["runs"]) == {*module.SCENARIO_FACTORIES, "split_after_apply"}
     for name, records in payload["runs"].items():
         assert records, name
         for record in records:
             assert "error" not in record, (name, record)
             assert "skipped" not in record, (name, record)
+    runs = payload["runs"]
+    assert len(runs["split_after_apply"]) == 1
+    # Reading the inspector's state writes nothing.
+    for name in ("signature", "speaker_context", "speaker_preview"):
+        record = runs[name][0]
+        assert record["writes"] == 0, (name, record)
+        assert record["statements"] > 0, (name, record)
+    # An apply writes a new speaker plan and grows the database.
+    applied = runs["speaker_apply"][0]
+    assert applied["writes"] >= 1, applied
+    assert applied["growth_bytes"] > 0, applied
+    # The split right after the apply is a real edit too.
+    after = runs["split_after_apply"][0]
+    assert after["writes"] >= 1, after
