@@ -25,6 +25,7 @@ from pandrator.logic.tts_retry import (
     tts_failure_reason,
 )
 
+from . import plan_blocks
 from .access.contracts import AccessDenied
 from .access.generation_execution_policy import (
     GenerationExecutionProof,
@@ -480,7 +481,7 @@ def _run_generation(
                     identity_catalogue_cache = {}
         with context.database.session() as session:
             prove(session)
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_in_revision(session, plan_revision_id, segment_id)
             if segment is None or AudioIdentityContext(
                 session, settings_snapshot,
                 _service_config_cache=identity_catalogue_cache,
@@ -655,7 +656,7 @@ def _run_generation(
             consecutive_no_audio = 0
         with context.database.immediate_session() as session:
             prove(session)
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_in_revision(session, plan_revision_id, segment_id)
             if segment is None:
                 return False
             # A regenerated segment keeps its earlier take, so it stays usable.
@@ -888,7 +889,7 @@ def _run_generation(
             raise parallel_wave_error
         with context.database.session() as session:
             run = session.get(GenerationRun, run_id)
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_in_revision(session, plan_revision_id, segment_id)
             if run is None:
                 raise KeyError(run_id)
             if run.cancel_requested or cancel_event.is_set():
@@ -1167,8 +1168,8 @@ def _run_generation(
                                 parallel_wave_error or batch_result.error
                             )
                             with context.database.session() as session:
-                                failed_segment = session.get(
-                                    GenerationSegment, segment_id
+                                failed_segment = plan_blocks.block_in_revision(
+                                    session, plan_revision_id, segment_id
                                 )
                                 if failed_segment is not None:
                                     failed_segment.status = "failed"
@@ -1247,7 +1248,7 @@ def _run_generation(
                     current_run = session.get(GenerationRun, run_id)
                     if cancel_event.is_set() or current_run is None or current_run.cancel_requested:
                         raise MediaProcessCancelled("Audio generation was canceled.")
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_in_revision(session, plan_revision_id, segment_id)
                 if segment is None:
                     raise KeyError(segment_id)
                 duration_ms = len(audio)
@@ -1346,7 +1347,7 @@ def _run_generation(
             ):
                 continue
             with context.database.immediate_session() as session:
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_in_revision(session, plan_revision_id, segment_id)
                 run = session.get(GenerationRun, run_id)
                 canceled_cast = cast_render and (
                     cancel_event.is_set() or run is None or run.cancel_requested

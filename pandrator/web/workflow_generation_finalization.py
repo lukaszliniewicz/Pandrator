@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 
+from . import plan_blocks
 from .database import Database
 from .generation_audio_versions import audio_version_summary
 from .generation_run_selection import resolve_generation_run_take_ids
@@ -183,7 +184,7 @@ def finalize_run_audio_verification(
                 marked_segment_ids.add(take.generation_segment_id)
 
         for segment_id in marked_segment_ids:
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             if segment is not None:
                 segment.marked = True
                 segment.updated_at = utcnow()

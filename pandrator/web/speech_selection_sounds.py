@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from copy import deepcopy
-from typing import Any
+from typing import Any, cast
 
 from pydantic import BaseModel
 
 from pandrator.logic.speech_sound_markup import insert_sound_markers, split_sound_markup
 
+from . import models as m
+from . import plan_blocks
 from . import speech_selection as core
 from .settings_policy import RevisionConflict, stable_hash
 from .sound_project_commands import write_version
@@ -98,7 +100,11 @@ def get_speech_selection_context(
     result = core.get_speech_selection_context(services, session, session_id, request)
     segment_id = result["segment_id"]
     # The context selection may be a subrange; use the complete accepted text.
-    segment = session.get(core.m.GenerationSegment, segment_id)
+    # The core context already resolved this block in that revision.
+    segment = cast(
+        m.GenerationSegment,
+        plan_blocks.block_in_revision(session, result["revision_id"], segment_id),
+    )
     text = str(segment.optimized_text or segment.text or "")
     proposal = propose(
         session, session_id, segment_id, result["revision_id"], text, None, None

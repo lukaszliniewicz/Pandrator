@@ -23,6 +23,7 @@ from pandrator.logic.speech_performance import resolve_capabilities
 
 from . import models as m
 from . import performance_plans as plans
+from . import plan_blocks
 from .generation_controls import get_generation_controls
 from .performance_schemas import PerformancePlanCreateRequest
 from .settings_policy import RevisionConflict, stable_hash
@@ -114,12 +115,8 @@ def _active_segment(
         raise RevisionConflict(
             "The selected speech plan changed. Refresh the active revision before editing."
         )
-    segment = session.get(m.GenerationSegment, segment_id)
-    if (
-        segment is None
-        or segment.plan_revision_id != revision_id
-        or segment.removed
-    ):
+    segment = plan_blocks.block_in_revision(session, revision_id, segment_id)
+    if segment is None or segment.removed:
         raise KeyError(segment_id)
     if segment.revision != expected_revision:
         raise RevisionConflict(

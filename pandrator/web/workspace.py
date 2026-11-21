@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY, REGROUP_MARKER_KEY
 
+from . import plan_blocks
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
 from .access.generation_resource_policy import (
@@ -1147,7 +1148,7 @@ class GenerationService(GenerationHistoryReader):
     ) -> dict[str, Any]:
         """Select a take without committing a caller-owned transaction."""
         require_generation_content_write(session, "segment", segment_id)
-        segment = session.get(GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         take = session.get(AudioTake, take_id) if take_id else None
         if segment is None or (take_id is not None and (take is None or take.generation_segment_id != segment_id)):
             raise KeyError(take_id)

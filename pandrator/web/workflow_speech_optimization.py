@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from pandrator.logic.cancellable_process import ProcessCancelled
 
+from . import plan_blocks
 from .models import (
     Artifact,
     ArtifactEdge,
@@ -714,7 +715,7 @@ def optimize_generation_texts(
                 {active.active_revision_id} if active and active.active_revision_id else set()
             )
             if segment_ids:
-                first = session.get(GenerationSegment, segment_ids[0])
+                first = plan_blocks.block_by_id(session, segment_ids[0])
                 if first is not None:
                     revision_ids.add(first.plan_revision_id)
             artifact_ids = {source_artifact_id} if source_artifact_id else set()
@@ -812,7 +813,7 @@ def optimize_generation_texts(
         if apply_reviewed:
             with context.database.session() as session:
                 for position, (segment_id, text) in enumerate(zip(segment_ids, texts, strict=True)):
-                    segment = session.get(GenerationSegment, segment_id)
+                    segment = plan_blocks.block_by_id(session, segment_id)
                     language = (
                         pronunciation_language_override
                         or str(segment.language if segment is not None else "").strip()
@@ -830,7 +831,7 @@ def optimize_generation_texts(
         reuse_saved = bool(settings.get("use_existing_speech_plans"))
         with context.database.session() as session:
             for position, (segment_id, text) in enumerate(zip(segment_ids, texts, strict=True)):
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 if (
                     segment is None
                     or not segment.optimized_text
@@ -904,7 +905,7 @@ def optimize_generation_texts(
     segment_state: dict[str, dict[str, Any]] = {}
     with context.database.session() as session:
         for segment_id in segment_ids:
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             if segment is not None:
                 segment_state[segment_id] = {
                     "optimized_text": segment.optimized_text,
@@ -998,7 +999,7 @@ def optimize_generation_texts(
 
     with context.database.session() as session:
         for position in pending_positions:
-            segment = session.get(GenerationSegment, segment_ids[position])
+            segment = plan_blocks.block_by_id(session, segment_ids[position])
             if segment is not None:
                 segment.optimization_status = "running"
                 segment.optimization_reviewed = False
@@ -1021,7 +1022,7 @@ def optimize_generation_texts(
                         known_by_position.get(position, []),
                     )
                 output[position] = revised
-                segment = session.get(GenerationSegment, segment_ids[position])
+                segment = plan_blocks.block_by_id(session, segment_ids[position])
                 if segment is None:
                     continue
                 segment.optimized_text = revised
@@ -1063,7 +1064,7 @@ def optimize_generation_texts(
                 )
             plan["proposals"] = proposals
             with context.database.session() as session:
-                segment = session.get(GenerationSegment, segment_ids[position])
+                segment = plan_blocks.block_by_id(session, segment_ids[position])
                 if segment is None:
                     continue
                 segment.optimized_text = revised
@@ -1096,7 +1097,7 @@ def optimize_generation_texts(
     def settle_unfinished() -> None:
         with context.database.session() as session:
             for position in pending_positions:
-                segment = session.get(GenerationSegment, segment_ids[position])
+                segment = plan_blocks.block_by_id(session, segment_ids[position])
                 if segment is None or segment.optimization_status != "running":
                     continue
                 if cancel_event.is_set():

@@ -725,13 +725,10 @@ def repair_regroup_blocks(
                     break
                 source_signature = plan_signature(session, current_revision_id)
                 members = [
-                    session.get(GenerationSegment, member_id)
+                    plan_blocks.block_in_revision(session, current_revision_id, member_id)
                     for member_id in member_ids
                 ]
-                if any(
-                    member is None or member.plan_revision_id != current_revision_id
-                    for member in members
-                ):
+                if any(member is None for member in members):
                     raise ValueError("The regroup candidates changed during staging.")
                 staged_revision_id, merged_id, lineage = _stage_group_revision(
                     session,

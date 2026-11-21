@@ -9,6 +9,7 @@ from typing import Any, cast
 from sqlalchemy import select
 
 from . import models as m
+from . import plan_blocks
 from .generation_performance_snapshot import (
     freeze_generation_performance_snapshot as freeze_generation_performance_snapshot,
 )
@@ -298,7 +299,11 @@ def prepare_segment_edit_targets(
             "reason": "edit_copy",
         },
     )
-    return {old: session.get(m.GenerationSegment, result["lineage"][old][0]) for old in segments}
+    target_revision_id = result["plan_revision_id"]
+    return {
+        old: plan_blocks.block_in_revision(session, target_revision_id, result["lineage"][old][0])
+        for old in segments
+    }
 
 
 def selected_text(services, session_id: str) -> dict[str, Any] | None:

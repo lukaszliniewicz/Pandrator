@@ -29,6 +29,7 @@ from pandrator.logic.speech_performance import (
 )
 
 from . import models as m
+from . import plan_blocks
 from .generation_controls import get_generation_controls
 from .generation_rendering import is_strict_single_voice
 from .performance_plans import (
@@ -113,12 +114,8 @@ def _plan_segment(
         raise RevisionConflict(
             "The selected speech plan changed. Refresh the active revision before previewing."
         )
-    segment = session.get(m.GenerationSegment, segment_id)
-    if (
-        segment is None
-        or segment.plan_revision_id != revision_id
-        or segment.removed
-    ):
+    segment = plan_blocks.block_in_revision(session, revision_id, segment_id)
+    if segment is None or segment.removed:
         raise KeyError(segment_id)
     return plan, revision, segment
 

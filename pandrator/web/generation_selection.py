@@ -12,6 +12,8 @@ from typing import Any
 
 from sqlalchemy import select
 
+from . import plan_blocks
+
 REASON_KEYS = (
     "missing_audio",
     "edited_or_failed",
@@ -259,19 +261,20 @@ def compute_selection(
             AudioIdentityContext,
             take_reuse_reason,
         )
-        from .models import Artifact, AudioTake, GenerationSegment
+        from .models import Artifact, AudioTake
 
         context = AudioIdentityContext(session, resolved_snapshot)
         segment_ids = list(state["segments"])
         orm_segments: dict[str, Any] = {}
-        for offset in range(0, len(segment_ids), 500):
-            chunk = segment_ids[offset : offset + 500]
-            if not chunk:
-                continue
-            for segment in session.scalars(
-                select(GenerationSegment).where(GenerationSegment.id.in_(chunk))
-            ):
-                orm_segments[segment.id] = segment
+        # Without a bound revision the captured state has no segments at all.
+        if bound_revision_id is not None:
+            for offset in range(0, len(segment_ids), 500):
+                chunk = segment_ids[offset : offset + 500]
+                if not chunk:
+                    continue
+                orm_segments.update(
+                    plan_blocks.blocks_in_revision(session, bound_revision_id, chunk)
+                )
         take_ids = [take["id"] for takes in state["actives"].values() for take in takes]
         orm_takes: dict[str, Any] = {}
         for offset in range(0, len(take_ids), 500):

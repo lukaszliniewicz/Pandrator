@@ -14,6 +14,7 @@ from pandrator.logic.speech_sound_markup import insert_sound_markers, split_soun
 
 from . import models as m
 from . import performance_plans as plans
+from . import plan_blocks
 from . import speech_selection as core
 from .generation_controls import get_generation_controls
 from .performance_schemas import PerformancePlanCreateRequest
@@ -108,14 +109,10 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
     if plan is None or revision is None or revision.plan_id != plan.id or plan.active_revision_id != revision_id:
         raise RevisionConflict("The selected speech plan changed. Refresh the active revision.")
     ids = list(dict.fromkeys(item["segment_id"] for item in changes))
-    segments = {
-        row.id: row for row in session.scalars(
-            select(m.GenerationSegment).where(m.GenerationSegment.id.in_(ids))
-        )
-    }
+    segments = plan_blocks.blocks_in_revision(session, revision_id, ids)
     for item in changes:
         segment = segments.get(item["segment_id"])
-        if segment is None or segment.plan_revision_id != revision_id or segment.removed:
+        if segment is None or segment.removed:
             raise KeyError(item["segment_id"])
         if segment.revision != item["expected_segment_revision"]:
             raise RevisionConflict("The selected speech block changed. Refresh it before editing.")

@@ -14,7 +14,7 @@ from collections.abc import Collection
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -35,6 +35,7 @@ from pandrator.logic.dubbing.early_repair import find_repair_boundary
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY, EARLY_REPAIR_REASON
 from pandrator.logic.dubbing.timing_drift import PlacedSpeechBlock, late_cue_metrics
 
+from . import plan_blocks
 from .audio_assembly import (
     AudioAssemblyPart,
     assemble_audio_plan,
@@ -977,8 +978,14 @@ def repair_early_blocks(
                         activate=False,
                     )
                     staged_revision_id = proposal["plan_revision_id"]
+                    # The staged revision created these children.
                     children = [
-                        session.get(GenerationSegment, child_id)
+                        cast(
+                            GenerationSegment,
+                            plan_blocks.block_in_revision(
+                                session, proposal["plan_revision_id"], child_id
+                            ),
+                        )
                         for child_id in proposal["affected_segment_ids"]
                     ]
                     expected_speech = [
