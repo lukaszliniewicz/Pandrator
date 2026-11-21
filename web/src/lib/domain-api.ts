@@ -1355,9 +1355,13 @@ export const generationApi = {
         })
       }
     ),
+  // An edit names the plan revision the page shows. Revisions share the
+  // blocks they have in common, so a block ID alone no longer says which
+  // plan is meant, and an edit made through a historical one must be refused.
   updateSegments: (
     sessionId: string,
-    updates: GenerationSegmentBatchChange[]
+    updates: GenerationSegmentBatchChange[],
+    planRevisionId?: string | null
   ) =>
     typedApiJson<
       '/api/v1/sessions/{sessionId}/generation-segments',
@@ -1365,6 +1369,9 @@ export const generationApi = {
       { items: GenerationSegment[] }
     >('/api/v1/sessions/{sessionId}/generation-segments', 'patch', {
       path: { sessionId },
+      ...(planRevisionId
+        ? { query: { plan_revision_id: planRevisionId } }
+        : {}),
       body: {
         updates: updates.map(({ segment, changes }) => ({
           id: segment.id,
@@ -1384,7 +1391,8 @@ export const generationApi = {
     }),
   updateSegment: (
     segment: GenerationSegment,
-    changes: GenerationSegmentChanges
+    changes: GenerationSegmentChanges,
+    planRevisionId?: string | null
   ) =>
     typedApiJson<
       '/api/v1/generation-segments/{segmentId}',
@@ -1392,6 +1400,9 @@ export const generationApi = {
       GenerationSegment
     >('/api/v1/generation-segments/{segmentId}', 'patch', {
       path: { segmentId: segment.id },
+      ...(planRevisionId
+        ? { query: { plan_revision_id: planRevisionId } }
+        : {}),
       headers: { 'If-Match': `"${segment.revision}"` },
       body: changes
     }),

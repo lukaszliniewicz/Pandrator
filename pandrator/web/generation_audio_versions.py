@@ -181,7 +181,10 @@ def _undo_preview(session: Session, run_id: str) -> tuple[dict[str, Any], list[t
     updates: list[tuple[str, str | None, int]] = []
     if manifest and not manifest["undone"]:
         for segment_id, applied_id in sorted(manifest["applied_take_ids"].items()):
-            segment = plan_blocks.block_by_id(session, segment_id)
+            # The preview reports the recast run's own listing: comparing the
+            # block with the active revision's row would call every shared block
+            # another revision's.
+            segment = plan_blocks.block_in_revision(session, run.plan_revision_id, segment_id)
             active = list(session.scalars(select(AudioTake).where(
                 AudioTake.generation_segment_id == segment_id, AudioTake.is_active.is_(True),
             )))

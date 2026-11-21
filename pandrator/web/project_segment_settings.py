@@ -57,7 +57,7 @@ from .speech_input_contracts import (
     canonical_json,
 )
 from .speech_inputs import cleanup_unpublished_speech_input, speech_input_adapter
-from .speech_plan_workspace import segment_edit_fork_source
+from .speech_plan_workspace import SEGMENTS_CHANGED_MESSAGE, segment_edit_fork_source
 from .workspace_settings import WorkspaceSettingsService
 
 
@@ -76,29 +76,55 @@ def _slot(identifier: str) -> str | None:
 
 
 def _rows(
-    session: Session, session_id: str, identifiers: list[str]
+    session: Session,
+    session_id: str,
+    identifiers: list[str],
+    viewed_revision_id: str | None = None,
 ) -> dict[str, GenerationSegment]:
-    result = {}
+    """Load the session's blocks by ID, each as the block writers resolve it.
+
+    That is the block as the viewed revision lists it when the caller names
+    one, and as ``plan_blocks.block_by_id`` answers otherwise. What is decided
+    here about a block (its staleness, whether the edit needs an edit copy) is
+    then decided about the listing the writers will write.
+    """
+
+    def load(ids: list[str], listed_by: Any) -> dict[str, GenerationSegment]:
+        return {
+            row.id: row
+            for row in session.scalars(
+                select(GenerationSegment)
+                .join(GenerationPlan, GenerationPlan.id == GenerationSegment.plan_id)
+                .where(
+                    GenerationSegment.id.in_(ids),
+                    GenerationPlan.session_id == session_id,
+                    GenerationSegment.plan_revision_id == listed_by,
+                )
+                .execution_options(populate_existing=True)
+            )
+        }
+
+    result: dict[str, GenerationSegment] = {}
     with session.no_autoflush:
         for start in range(0, len(identifiers), 500):
             result.update(
-                {
-                    row.id: row
-                    for row in session.scalars(
-                        select(GenerationSegment)
-                        .join(
-                            GenerationPlanRevision,
-                            GenerationPlanRevision.id == GenerationSegment.plan_revision_id,
-                        )
-                        .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
-                        .where(
-                            GenerationSegment.id.in_(identifiers[start : start + 500]),
-                            GenerationPlan.session_id == session_id,
-                        )
-                        .execution_options(populate_existing=True)
-                    )
-                }
+                load(
+                    identifiers[start : start + 500],
+                    viewed_revision_id or GenerationPlan.active_revision_id,
+                )
             )
+        missing = [identifier for identifier in identifiers if identifier not in result]
+        if missing and viewed_revision_id is not None:
+            # A block of this session that the viewed revision no longer lists
+            # was replaced there; one the session does not have is a KeyError.
+            _rows(session, session_id, missing)
+            raise RevisionConflict(SEGMENTS_CHANGED_MESSAGE)
+        historical: dict[str, list[str]] = {}
+        for block_id, revision_id in plan_blocks.listing_revisions(session, missing).items():
+            historical.setdefault(revision_id, []).append(block_id)
+        for revision_id, block_ids in historical.items():
+            for start in range(0, len(block_ids), 500):
+                result.update(load(block_ids[start : start + 500], revision_id))
     if len(result) != len(identifiers):
         raise KeyError(next(identifier for identifier in identifiers if identifier not in result))
     return result
@@ -259,6 +285,7 @@ class PreparedSegmentSpeechWrite:
     preparations: tuple[tuple[SpeechInputCapture, PreparedSpeechInput], ...] = field(
         default=(), repr=False
     )
+    viewed_revision_id: str | None = None
 
     @property
     def updates(self) -> list[dict[str, Any]]:
@@ -295,7 +322,12 @@ class PreparedSegmentSpeechWrite:
                 or (decision.action == "capture") != (decision.capture is not None)
             ):
                 raise ValueError("Prepared segment decision does not match its physical update.")
-        rows = _rows(session, self.session_id, [item["id"] for item in updates])
+        rows = _rows(
+            session,
+            self.session_id,
+            [item["id"] for item in updates],
+            self.viewed_revision_id,
+        )
         if _row_state(rows) != self.rows_json or _plan_state(session, rows) != self.plans_json:
             raise RevisionConflict(
                 "The segment rows or active plan changed while preparing speech inputs."
@@ -421,14 +453,13 @@ def _prepare_write(
     updates: list[dict[str, Any]],
     *,
     allow_empty: bool = False,
+    viewed_revision_id: str | None = None,
 ) -> PreparedSegmentSpeechWrite:
     updates = _validate_updates(updates, allow_empty=allow_empty)
-    rows = _rows(session, session_id, [item["id"] for item in updates])
+    rows = _rows(session, session_id, [item["id"] for item in updates], viewed_revision_id)
     for item in updates:
         if rows[item["id"]].revision != item["revision"]:
-            raise RevisionConflict(
-                "One or more generation segments changed in another client; no replacements were applied."
-            )
+            raise RevisionConflict(SEGMENTS_CHANGED_MESSAGE)
     fork = _fork_state(session, rows, updates)
     resolved, _digest = workspace_settings.resolve_in_session(session, session_id, ["tts"])
     tts = resolved["tts"]
@@ -547,6 +578,7 @@ def _prepare_write(
         canonical_json(tts),
         reference_state,
         tuple(decisions),
+        viewed_revision_id=viewed_revision_id,
     )
 
 
@@ -563,6 +595,7 @@ def _write(
     idempotency: IdempotencyService | None,
     principal: Principal | None,
     idempotency_key: str | None,
+    viewed_revision_id: str | None = None,
 ) -> ProjectSegmentSettingsWrite:
     if idempotency_key is not None and (idempotency is None or principal is None):
         raise TypeError("A retry key requires its idempotency service and principal.")
@@ -635,11 +668,20 @@ def _write(
         if single:
             item = mutations[0]
             value = generation.update_segment_in_session(
-                session, item["id"], item["revision"], item["changes"], _speech_write=plan
+                session,
+                item["id"],
+                item["revision"],
+                item["changes"],
+                viewed_revision_id=viewed_revision_id,
+                _speech_write=plan,
             )
         else:
             value = generation.update_segments_in_session(
-                session, proved_session, mutations, _speech_write=plan
+                session,
+                proved_session,
+                mutations,
+                viewed_revision_id=viewed_revision_id,
+                _speech_write=plan,
             )
         if plan is None:
             _project_saved_selections(session, proved_session, [value] if single else value["items"])
@@ -681,6 +723,7 @@ def _write(
                 proved_session,
                 updates,
                 allow_empty=single,
+                viewed_revision_id=viewed_revision_id,
             )
             if not any(
                 d.capture is not None
@@ -736,6 +779,7 @@ def write_project_segment_settings(
     idempotency: IdempotencyService | None,
     principal: Principal | None,
     idempotency_key: str | None = None,
+    viewed_revision_id: str | None = None,
 ) -> ProjectSegmentSettingsWrite:
     return _write(
         database,
@@ -749,10 +793,18 @@ def write_project_segment_settings(
             "segment_id": segment_id,
             "expected_revision": expected_revision,
             "changes": changes,
+            # Only a request that names its revision hashes differently, so a
+            # retry without one keeps the identity it already had.
+            **(
+                {"plan_revision_id": viewed_revision_id}
+                if viewed_revision_id is not None
+                else {}
+            ),
         },
         idempotency=idempotency,
         principal=principal,
         idempotency_key=idempotency_key,
+        viewed_revision_id=viewed_revision_id,
     )
 
 
@@ -767,6 +819,7 @@ def write_project_segments_settings(
     idempotency: IdempotencyService | None,
     principal: Principal | None,
     idempotency_key: str | None = None,
+    viewed_revision_id: str | None = None,
 ) -> ProjectSegmentSettingsWrite:
     return _write(
         database,
@@ -776,8 +829,17 @@ def write_project_segments_settings(
         session_id=session_id,
         segment_id=None,
         updates=updates,
-        payload={"session_id": session_id, "updates": updates},
+        payload={
+            "session_id": session_id,
+            "updates": updates,
+            **(
+                {"plan_revision_id": viewed_revision_id}
+                if viewed_revision_id is not None
+                else {}
+            ),
+        },
         idempotency=idempotency,
         principal=principal,
         idempotency_key=idempotency_key,
+        viewed_revision_id=viewed_revision_id,
     )

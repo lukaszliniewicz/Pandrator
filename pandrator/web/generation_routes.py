@@ -62,6 +62,21 @@ def register_generation_routes(
             return error_response("validation_error", str(error), 422)
         return error_response("generation_unavailable", str(error), 409)
 
+    def optional_plan_revision_arg():
+        """The speech-plan revision a segment edit is made through, if named."""
+
+        value = request.args.get("plan_revision_id")
+        if value is None:
+            return None, None
+        value = value.strip()
+        if not value:
+            return None, error_response(
+                "validation_error",
+                "plan_revision_id must be a non-empty speech-plan revision ID.",
+                422,
+            )
+        return value, None
+
     inline_credential_error = context.guards.inline_credential_error
     require_auth = context.guards.require_auth
     mutation_idempotency_key = idempotency.require_key
@@ -371,6 +386,9 @@ def register_generation_routes(
         idempotency_key, idempotency_error = mutation_idempotency_key()
         if idempotency_error is not None:
             return idempotency_error
+        viewed_revision_id, revision_error = optional_plan_revision_arg()
+        if revision_error is not None:
+            return revision_error
         try:
             result = write_project_segments_settings(
                 database,
@@ -382,6 +400,7 @@ def register_generation_routes(
                 idempotency=services.idempotency,
                 principal=idempotency.principal(),
                 idempotency_key=idempotency_key,
+                viewed_revision_id=viewed_revision_id,
             )
         except (IdempotencyConflict, IdempotencyInProgress, ValueError) as error:
             if isinstance(error, WorkspaceRevisionConflict):
@@ -427,6 +446,9 @@ def register_generation_routes(
                 "If-Match must contain the current segment revision.",
                 428,
             )
+        viewed_revision_id, revision_error = optional_plan_revision_arg()
+        if revision_error is not None:
+            return revision_error
         try:
             result = write_project_segment_settings(
                 database,
@@ -439,6 +461,7 @@ def register_generation_routes(
                 idempotency=services.idempotency,
                 principal=idempotency.principal(),
                 idempotency_key=idempotency_key,
+                viewed_revision_id=viewed_revision_id,
             )
         except (IdempotencyConflict, IdempotencyInProgress, ValueError) as error:
             if isinstance(error, WorkspaceRevisionConflict):

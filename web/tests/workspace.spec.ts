@@ -2452,7 +2452,7 @@ test('alternate regeneration sends one selected-only setting set and returns to 
     .getByRole('button', { name: 'Close alternate regeneration' })
     .click();
   await page.route(
-    `**/api/v1/generation-segments/${segments[0].id}`,
+    new RegExp(`/api/v1/generation-segments/${segments[0].id}(\\?.*)?$`),
     async (route) => {
       const response = await route.fetch();
       const saved = await response.json();
@@ -2468,7 +2468,7 @@ test('alternate regeneration sends one selected-only setting set and returns to 
     releaseMarkSave = resolve;
   });
   await page.route(
-    `**/api/v1/generation-segments/${segments[1].id}`,
+    new RegExp(`/api/v1/generation-segments/${segments[1].id}(\\?.*)?$`),
     async (route) => {
       const response = await route.fetch();
       const saved = await response.json();

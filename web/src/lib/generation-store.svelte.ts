@@ -586,7 +586,11 @@ export class GenerationStore {
     item: GenerationSegment,
     changes: GenerationSegmentChanges
   ) {
-    const updated = await generationApi.updateSegment(item, changes);
+    const updated = await generationApi.updateSegment(
+      item,
+      changes,
+      this.payload.plan_revision_id
+    );
     // Adopt the authoritative mutation response atomically: an edit-copy
     // save returns a new segment ID plus its new plan_revision_id, and the
     // follow-up reload can lose a race with event-driven refreshes.
@@ -610,7 +614,11 @@ export class GenerationStore {
   }
 
   async updateSegments(updates: GenerationSegmentBatchChange[]) {
-    const result = await generationApi.updateSegments(this.sessionId, updates);
+    const result = await generationApi.updateSegments(
+      this.sessionId,
+      updates,
+      this.payload.plan_revision_id
+    );
     // Same authoritative adoption as updateSegment; inconsistent mixed-plan
     // responses throw instead of being partially adopted.
     this.invalidateLoadsForAdoption();

@@ -4452,6 +4452,22 @@ def build_openapi_document() -> dict:
                            ("cursor", "integer"), ("limit", "integer"), ("end_ordinal", "integer"),
                            ("around_ordinal", "integer"), ("source_cue_id", "string"), ("radius", "integer"))
     ])
+    # An edit names the plan revision it is made through, as the list read does,
+    # so a view of a historical revision cannot write to the current plan.
+    for path in (
+        "/api/v1/generation-segments/{segmentId}",
+        "/api/v1/sessions/{sessionId}/generation-segments",
+    ):
+        parameters = paths[path]["patch"].setdefault("parameters", [])
+        if not any(item.get("name") == "plan_revision_id" for item in parameters):
+            parameters.append({
+                "name": "plan_revision_id", "in": "query", "required": False,
+                "schema": {"type": "string", "minLength": 1},
+                "description": (
+                    "The speech-plan revision these edits are made through. "
+                    "An edit whose block is not in that revision is refused."
+                ),
+            })
     paths["/api/v1/sessions/{sessionId}/generation-segments"]["patch"]["responses"]["200"]["headers"] = {
         "Idempotency-Replayed": {
             "description": "True when returning the retained response for this request key.",

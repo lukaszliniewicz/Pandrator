@@ -231,6 +231,20 @@ def freeze_speech_snapshot(
         }
 
 
+# A content edit is made on the plan's active revision. This is the refusal for
+# one made on another revision, or from a view of one.
+HISTORICAL_PLAN_MESSAGE = (
+    "Select this historical speech plan before editing it; its saved content was not changed."
+)
+# A block the caller read is no longer what it would write: its counter moved,
+# or the revision the caller views lists a successor in its place.
+SEGMENT_CHANGED_MESSAGE = "The generation segment changed in another client."
+SEGMENTS_CHANGED_MESSAGE = (
+    "One or more generation segments changed in another client; "
+    "no replacements were applied."
+)
+
+
 def segment_edit_fork_source(
     session, segments: dict[str, Any], updates: list[dict[str, Any]]
 ) -> tuple[m.GenerationPlan, m.GenerationPlanRevision] | None:
@@ -252,9 +266,7 @@ def segment_edit_fork_source(
             approved = session.get(m.SpeechPlanReview, revision.id) is not None
             plan = session.get(m.GenerationPlan, revision.plan_id)
             if plan.active_revision_id != revision.id:
-                raise RevisionConflict(
-                    "Select this historical speech plan before editing it; its saved content was not changed."
-                )
+                raise RevisionConflict(HISTORICAL_PLAN_MESSAGE)
             latest = session.scalar(
                 select(m.GenerationPlanRevision.id)
                 .where(m.GenerationPlanRevision.plan_id == plan.id)

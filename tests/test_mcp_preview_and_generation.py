@@ -722,6 +722,74 @@ class PreviewAndGenerationTests(unittest.TestCase):
                 "pandrator_list_generation_runs", outcome.next_actions[-1].tool
             )
 
+    def test_edit_that_replaces_a_segment_in_the_same_plan_says_so(self):
+        runtime = cast(McpRuntime, self.runtime)
+        single_update = self.application.update_generation_segment
+        batch_update = self.application.update_generation_segments
+
+        def replaced(segment):
+            return {
+                **segment,
+                "id": f"successor-{segment['id']}",
+                "previous_segment_id": segment["id"],
+                "plan_revision_id": "plan-revision-1",
+                "previous_plan_revision_id": "plan-revision-1",
+            }
+
+        def copied(segment):
+            return {**replaced(segment), "plan_revision_id": "plan-revision-2"}
+
+        self.application.update_generation_segment = lambda *args, **kwargs: replaced(
+            single_update(*args, **kwargs)
+        )
+        self.application.update_generation_segments = lambda *args, **kwargs: {
+            "items": [
+                change(item)
+                for item in batch_update(*args, **kwargs)["items"]
+                for change in (replaced, copied)
+            ]
+        }
+
+        single = update_generation_segment(
+            runtime,
+            UpdateGenerationSegmentInput(
+                session_id="session-1",
+                segment_id="segment-1",
+                expected_revision=3,
+                idempotency_key="gen-update:successor:1",
+                text="Reviewed cue",
+            ),
+        )
+        batch = update_generation_segments(
+            runtime,
+            UpdateGenerationSegmentsInput(
+                session_id="session-1",
+                idempotency_key="gen-batch:successor:1",
+                updates=[
+                    UpdateGenerationSegmentBatchItem(
+                        id="segment-2",
+                        revision=2,
+                        changes=GenerationSegmentBatchChangesInput(text="Reviewed batch cue"),
+                    )
+                ],
+            ),
+        )
+
+        self.assertEqual("segment-1", single.result["previous_segment_id"])
+        self.assertEqual(
+            ["speech_plan_segment_replaced"], [item.code for item in single.warnings]
+        )
+        self.assertIn("revision is unchanged", single.warnings[0].message)
+        self.assertNotIn(
+            "pandrator_list_generation_runs", [item.tool for item in single.next_actions]
+        )
+        # One of each in the batch: both are named, each with its own count.
+        self.assertEqual(
+            ["speech_plan_revision_forked", "speech_plan_segment_replaced"],
+            [item.code for item in batch.warnings],
+        )
+        self.assertTrue(all(item.message.startswith("1 ") for item in batch.warnings))
+
     def test_edit_in_place_has_no_fork_notice(self):
         runtime = cast(McpRuntime, self.runtime)
         single = update_generation_segment(

@@ -234,6 +234,9 @@ class FirstRegenerationTests(unittest.TestCase):
         self.assertNotEqual(revision_r1, revision_r2)
         # The mutation response itself carries the new authoritative revision.
         self.assertEqual(revision_r2, edited.get("plan_revision_id"))
+        # And the one the block was copied from, which tells an edit copy from
+        # a successor inside one revision.
+        self.assertEqual(revision_r1, edited.get("previous_plan_revision_id"))
 
         # A request mixing the stale R1 pin with current R2 IDs is rejected
         # pre-enqueue even though the IDs are current: the pin is binding.

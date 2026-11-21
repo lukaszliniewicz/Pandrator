@@ -84,6 +84,7 @@ from .source_library import SourceLibraryService as SourceLibraryService
 
 # Public compatibility re-export used by source-cleaning dispatch.
 from .source_resolution import resolve_primary_source as resolve_primary_source
+from .speech_plan_workspace import SEGMENT_CHANGED_MESSAGE, SEGMENTS_CHANGED_MESSAGE
 from .workspace_settings import WorkspaceSettingsService as WorkspaceSettingsService
 
 # Changes whenever assembly output changes for the same settings; it is part of
@@ -906,11 +907,20 @@ class GenerationService(GenerationHistoryReader):
         return self._updated_segment_payload(segment)
 
     def update_segment(
-        self, segment_id: str, expected_revision: int, changes: dict[str, Any]
+        self,
+        segment_id: str,
+        expected_revision: int,
+        changes: dict[str, Any],
+        *,
+        viewed_revision_id: str | None = None,
     ) -> dict[str, Any]:
         with self.database.immediate_session() as session:
             return self.update_segment_in_session(
-                session, segment_id, expected_revision, changes
+                session,
+                segment_id,
+                expected_revision,
+                changes,
+                viewed_revision_id=viewed_revision_id,
             )
 
     def update_segment_in_session(
@@ -920,18 +930,36 @@ class GenerationService(GenerationHistoryReader):
         expected_revision: int,
         changes: dict[str, Any],
         *,
+        viewed_revision_id: str | None = None,
         _speech_write: PreparedSegmentSpeechWrite | None = None,
     ) -> dict[str, Any]:
-        """Update one segment without committing a caller-owned transaction."""
+        """Update one segment without committing a caller-owned transaction.
+
+        ``viewed_revision_id`` is the plan revision the caller is looking at.
+        The block is then the one that revision lists, whichever revision a
+        bare ID would resolve to, so the rules for an older plan apply to an
+        edit made from a view of one. A block that revision no longer lists
+        was replaced there since the caller read it.
+        """
         require_generation_content_write(session, "segment", segment_id)
         segment = plan_blocks.block_by_id(session, segment_id)
         if segment is None:
             raise KeyError(segment_id)
+        if (
+            viewed_revision_id is not None
+            and segment.plan_revision_id != viewed_revision_id
+        ):
+            segment = plan_blocks.block_in_revision(
+                session, viewed_revision_id, segment_id
+            )
+            if segment is None:
+                raise RevisionConflict(SEGMENT_CHANGED_MESSAGE)
         if segment.revision != expected_revision:
-            raise RevisionConflict("The generation segment changed in another client.")
+            raise RevisionConflict(SEGMENT_CHANGED_MESSAGE)
         from .speech_plan_workspace import prepare_segment_edit_targets
 
         original_id = segment.id
+        listed_by = segment.plan_revision_id
         if _speech_write is not None:
             _speech_write.validate_updates(
                 session, [{"id": original_id, "revision": expected_revision, "changes": changes}]
@@ -960,14 +988,23 @@ class GenerationService(GenerationHistoryReader):
         if retained is not None:
             result["retained_voice"] = retained_voice_projection(retained)
         if result["id"] != original_id:
+            # A new ID in the same revision is a successor in place; in another
+            # revision it is the block's copy in an edit copy of the plan.
             result["previous_segment_id"] = original_id
+            result["previous_plan_revision_id"] = listed_by
         return result
 
     def update_segments(
-        self, session_id: str, updates: list[dict[str, Any]]
+        self,
+        session_id: str,
+        updates: list[dict[str, Any]],
+        *,
+        viewed_revision_id: str | None = None,
     ) -> dict[str, Any]:
         with self.database.immediate_session() as session:
-            return self.update_segments_in_session(session, session_id, updates)
+            return self.update_segments_in_session(
+                session, session_id, updates, viewed_revision_id=viewed_revision_id
+            )
 
     def update_segments_in_session(
         self,
@@ -975,6 +1012,7 @@ class GenerationService(GenerationHistoryReader):
         session_id: str,
         updates: list[dict[str, Any]],
         *,
+        viewed_revision_id: str | None = None,
         _speech_write: PreparedSegmentSpeechWrite | None = None,
     ) -> dict[str, Any]:
         require_generation_content_write(session, "session", session_id)
@@ -1015,16 +1053,27 @@ class GenerationService(GenerationHistoryReader):
             plan = plans.get(revision.plan_id) if revision is not None else None
             if plan is None or plan.session_id != session_id:
                 raise KeyError(segment_id)
+        if viewed_revision_id is not None and any(
+            segment.plan_revision_id != viewed_revision_id
+            for segment in segments.values()
+        ):
+            # The blocks are the ones the viewed revision lists. One it no
+            # longer lists was replaced there, so nothing of the batch is
+            # written.
+            segments = plan_blocks.blocks_in_revision(
+                session, viewed_revision_id, segment_ids
+            )
+            if len(segments) != len(segment_ids):
+                raise RevisionConflict(SEGMENTS_CHANGED_MESSAGE)
 
         for item in updates:
             segment = segments[str(item["id"])]
             if segment.revision != int(item["revision"]):
-                raise RevisionConflict(
-                    "One or more generation segments changed in another client; no replacements were applied."
-                )
+                raise RevisionConflict(SEGMENTS_CHANGED_MESSAGE)
 
         from .speech_plan_workspace import prepare_segment_edit_targets
 
+        listed_by = {key: segment.plan_revision_id for key, segment in segments.items()}
         if _speech_write is not None:
             _speech_write.validate_updates(session, updates)
         segments = prepare_segment_edit_targets(self, session, segments, updates)
@@ -1097,6 +1146,7 @@ class GenerationService(GenerationHistoryReader):
                 result["retained_voice"] = retained_voice_projection(retained)
             if result["id"] != str(request_item["id"]):
                 result["previous_segment_id"] = str(request_item["id"])
+                result["previous_plan_revision_id"] = listed_by[str(request_item["id"])]
         if assembly_changed:
             mark_output_assemblies_stale(session, session_id)
         session.flush()

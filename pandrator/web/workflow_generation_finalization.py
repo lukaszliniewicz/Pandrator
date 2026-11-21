@@ -147,6 +147,11 @@ def finalize_run_audio_verification(
     """Check the latest available take per segment within this output run."""
     marked_segment_ids: set[str] = set()
     with database.session() as session:
+        # The takes name the run's blocks; a bare block ID would resolve to the
+        # active revision's listing, which may be another revision's row.
+        run_revision_id = session.scalar(
+            select(GenerationRun.plan_revision_id).where(GenerationRun.id == run_id)
+        )
         rows = list(
             session.execute(
                 select(AudioTake, Artifact)
@@ -184,7 +189,11 @@ def finalize_run_audio_verification(
                 marked_segment_ids.add(take.generation_segment_id)
 
         for segment_id in marked_segment_ids:
-            segment = plan_blocks.block_by_id(session, segment_id)
+            segment = (
+                plan_blocks.block_in_revision(session, run_revision_id, segment_id)
+                if run_revision_id is not None
+                else plan_blocks.block_by_id(session, segment_id)
+            )
             if segment is not None:
                 segment.marked = True
                 segment.updated_at = utcnow()
