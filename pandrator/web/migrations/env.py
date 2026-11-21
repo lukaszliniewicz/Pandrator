@@ -8,6 +8,9 @@ from pandrator.web.models import Base
 config = context.config
 target_metadata = Base.metadata
 
+# Matches the time the Manager allows the server to start.
+MIGRATION_LOCK_WAIT_MS = 15 * 60 * 1000
+
 
 def run_migrations_offline() -> None:
     context.configure(
@@ -50,6 +53,9 @@ def run_migrations_online() -> None:
             # before any migration reads/DDL so rollback also removes new tables.
             with connection.begin():
                 if is_sqlite:
+                    connection.exec_driver_sql(
+                        f"PRAGMA busy_timeout = {MIGRATION_LOCK_WAIT_MS}"
+                    )
                     connection.exec_driver_sql("BEGIN IMMEDIATE")
                 context.configure(
                     connection=connection,

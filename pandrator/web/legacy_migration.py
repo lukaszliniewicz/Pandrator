@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -41,6 +42,7 @@ from .settings_identity import settings_workspace_id
 MIGRATION_VERSION = 1
 GENERATION_PROMOTION_VERSION = 1
 _SECRET_KEYS = {"api_key", "token", "password", "secret", "access_token", "refresh_token"}
+logger = logging.getLogger(__name__)
 
 
 def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
@@ -110,11 +112,35 @@ def _legacy_session_rows(paths: DataPaths) -> list[dict[str, Any]]:
     return rows
 
 
+def _copy_sqlite_database(source: Path, target: Path) -> None:
+    """Copy one SQLite database with SQLite's own online backup.
+
+    In WAL mode a database file holds only what has been checkpointed: the
+    newest commits wait in the ``-wal`` file beside it, so a byte copy can miss
+    them and a copy taken during a write can be torn. The backup reads through
+    the source connection and writes one self-contained file.
+    """
+    try:
+        with (
+            closing(sqlite3.connect(source, timeout=30)) as source_connection,
+            closing(sqlite3.connect(target)) as target_connection,
+        ):
+            source_connection.backup(target_connection)
+    except sqlite3.DatabaseError:
+        # A damaged or non-database file is still worth keeping a copy of.
+        logger.warning("Could not back up %s with SQLite; copying its bytes instead.", source)
+        target.unlink(missing_ok=True)
+        shutil.copy2(source, target)
+
+
 def create_metadata_backup(paths: DataPaths) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     backup = paths.backups / f"pre-web-{stamp}"
     backup.mkdir(parents=True, exist_ok=False)
-    candidates = [paths.legacy_database, paths.database, paths.root / "global_settings.json", paths.root / "config.json"]
+    for database in (paths.legacy_database, paths.database):
+        if database.is_file():
+            _copy_sqlite_database(database, backup / database.name)
+    candidates = [paths.root / "global_settings.json", paths.root / "config.json"]
     for candidate in candidates:
         if candidate.is_file():
             shutil.copy2(candidate, backup / candidate.name)

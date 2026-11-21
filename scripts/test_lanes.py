@@ -368,6 +368,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_web_database_bootstrap_lifetime.py",
         "tests/test_web_legacy_probe_lifetime.py",
         "tests/test_web_legacy_database_lifetime.py",
+        "tests/test_metadata_backup.py",
         "tests/test_web_application_construction_lifetime.py",
         "tests/test_web_cli_database_lifetime.py",
         "tests/test_web_api_shutdown.py",
