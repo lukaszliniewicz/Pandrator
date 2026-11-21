@@ -987,6 +987,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
     "web-09-serial": (
         "tests/test_translation_project_operations.py",
         "tests/test_web_generation_topology.py",
+        "tests/test_plan_blocks.py",
         "tests/test_web_media_edit.py",
         "tests/test_web_media_edit_enqueue_replay.py",
     ),
