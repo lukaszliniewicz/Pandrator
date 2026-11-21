@@ -20,6 +20,7 @@ from sqlalchemy import JSON, Boolean, Float, Integer, String, Table, bindparam, 
 from sqlalchemy.orm import Session
 
 from .. import models as m
+from .. import plan_blocks
 from ..knowledge import KnowledgeLedgerStore, KnowledgeValidationError
 from ..recorded_speech_contracts import PROVENANCE_KEY
 from ..settings_policy import SETTING_SECTIONS, _secret_free
@@ -169,7 +170,12 @@ _MODELS = {
     "media_edit_plans": m.MediaEditPlan,
     "media_edit_plan_revisions": m.MediaEditPlanRevision,
 }
-_TABLES = {name: cast(Table, model.__table__) for name, model in _MODELS.items()}
+# Block rows are read and written through plan_blocks, which owns their storage.
+_TABLES = {
+    name: cast(Table, model.__table__)
+    for name, model in _MODELS.items()
+    if name != "generation_segments"
+}
 _PRIMARY = {
     "session_stage_selections": ("session_id", "stage_key"),
     "session_settings": ("session_id", "section"),
@@ -251,7 +257,11 @@ def _chunks(values: Iterable[Any]):
 
 
 def _row_types(table: str, row: dict[str, Any]) -> None:
-    columns = _MODELS[table].__table__.c
+    columns = (
+        plan_blocks.state_column_definitions()
+        if table == "generation_segments"
+        else _MODELS[table].__table__.c
+    )
     for key, value in row.items():
         column = columns[key]
         if value is None:
@@ -978,7 +988,10 @@ def _prepare(rows, identities, proofs, snapshot, source_id, created_by, copy_id)
 
 def _insert(session: Session, table: str, rows: list[dict[str, Any]]) -> None:
     for chunk in _chunks(rows):
-        session.execute(_TABLES[table].insert(), chunk)
+        if table == "generation_segments":
+            plan_blocks.insert_block_rows(session, chunk)
+        else:
+            session.execute(_TABLES[table].insert(), chunk)
 
 
 def publish_project_copy_rows(

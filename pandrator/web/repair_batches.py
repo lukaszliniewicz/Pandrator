@@ -28,6 +28,7 @@ from pandrator.logic.dubbing.repair_markers import (
 )
 
 from . import models as m
+from . import plan_blocks
 from .generation_review import revision_history
 from .settings_policy import RevisionConflict, stable_hash
 from .source_management import assert_session_idle
@@ -43,10 +44,11 @@ def repair_state_hash(session, revision_id: str) -> str:
     revision = session.get(m.GenerationPlanRevision, revision_id)
     if revision is None:
         raise KeyError(revision_id)
-    columns = [column for column in m.GenerationSegment.__table__.columns
-               if column.name not in {"created_at", "updated_at"}]
+    # Named fields, not table columns: stored guard hashes must stay comparable
+    # when the storage of a block changes.
     segments = [dict(row) for row in session.execute(
-        select(*columns).where(m.GenerationSegment.plan_revision_id == revision_id)
+        select(*plan_blocks.state_columns())
+        .where(m.GenerationSegment.plan_revision_id == revision_id)
         .order_by(m.GenerationSegment.ordinal, m.GenerationSegment.id)
     ).mappings()]
     take_columns = [column for column in m.AudioTake.__table__.columns

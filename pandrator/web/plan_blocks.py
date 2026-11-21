@@ -3,6 +3,9 @@
 This module owns how block rows are created and how a block is loaded by its
 ID: the persisted, user-visible values a block carries into a new revision,
 the rows one revision needs, and the two ways of asking for a block by ID.
+It also owns the plain-row view of a block (:data:`STATE_FIELDS`) that stored
+hashes and the project copy are defined over, so neither depends on how the
+fields are laid out in tables.
 A new revision is described as a sequence of :data:`RevisionItem` values, so
 the code that writes it is told which blocks it carries over untouched and
 which it creates.
@@ -12,9 +15,10 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Iterable, Sequence
+from functools import cache
+from typing import Any, Iterable, Mapping, Sequence
 
-from sqlalchemy import select
+from sqlalchemy import Column, insert, select
 from sqlalchemy.orm import Session
 
 from .models import GenerationSegment
@@ -88,6 +92,100 @@ def add_blocks(
         session.add(segment)
         segments.append(segment)
     return segments
+
+
+# A block as one revision lists it, as a plain row. Guard hashes stored in the
+# database and the rows a project copy carries are defined over exactly these
+# names, in this order, so they must not follow a change of table layout.
+STATE_FIELDS: tuple[str, ...] = (
+    "id",
+    "plan_revision_id",
+    "ordinal",
+    "source_segment_ids_json",
+    "speech_block_provenance_json",
+    "alignment_group",
+    "node_kind",
+    "paragraph_break_after",
+    "speaker",
+    "text",
+    "optimized_text",
+    "speech_plan_json",
+    "optimization_status",
+    "optimization_source_hash",
+    "optimization_reviewed",
+    "optimization_model",
+    "voice_id",
+    "voice",
+    "language",
+    "silence_after_ms",
+    "marked",
+    "removed",
+    "status",
+    "revision",
+)
+TIMESTAMP_FIELDS: tuple[str, ...] = ("created_at", "updated_at")
+
+_ROW_CHUNK = 500
+
+
+def state_columns() -> list[Any]:
+    """Return one selectable column per state field, named after the field."""
+
+    return [getattr(GenerationSegment, name).label(name) for name in STATE_FIELDS]
+
+
+@cache
+def state_column_definitions() -> Mapping[str, Column[Any]]:
+    """Return the table column behind each state field (type, nullability)."""
+
+    return {
+        name: getattr(GenerationSegment, name).property.columns[0]
+        for name in STATE_FIELDS
+    }
+
+
+def revision_block_rows(
+    session: Session, revision_ids: Iterable[str]
+) -> list[dict[str, Any]]:
+    """Return every block of the given revisions as a row of state fields.
+
+    Rows come ordered by revision and position.
+    """
+
+    ids = sorted(set(revision_ids))
+    columns = state_columns()
+    rows: list[dict[str, Any]] = []
+    for start in range(0, len(ids), _ROW_CHUNK):
+        rows.extend(
+            dict(row)
+            for row in session.execute(
+                select(*columns)
+                .where(
+                    GenerationSegment.plan_revision_id.in_(
+                        ids[start : start + _ROW_CHUNK]
+                    )
+                )
+                .order_by(
+                    GenerationSegment.plan_revision_id, GenerationSegment.ordinal
+                )
+            ).mappings()
+        )
+    return rows
+
+
+def insert_block_rows(session: Session, rows: Sequence[Mapping[str, Any]]) -> None:
+    """Insert many blocks in one statement, each a row with its ID and revision.
+
+    For the writers that hold finished rows and need no objects back: a newly
+    prepared plan and a project copy.
+    """
+
+    if rows:
+        # ``render_nulls`` keeps rows whose None columns differ in one batch.
+        session.execute(
+            insert(GenerationSegment).execution_options(render_nulls=True),
+            list(rows),
+        )
 
 
 # Loads by ID. A block will be shared by every revision that leaves it

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from pandrator.logic.speech_performance import resolve_capabilities
 from pandrator.runtime import DataPaths
 
+from . import plan_blocks
 from .access.generation_resource_policy import require_generation_content_write
 from .access.voice_policy import require_current_voice_library_read
 from .auth import Principal
@@ -107,10 +108,10 @@ def _row_state(rows: Mapping[str, GenerationSegment]) -> str:
     return canonical_json(
         {
             identifier: {
-                column.name: value.isoformat()
-                if isinstance(value := getattr(row, column.name), datetime)
+                name: value.isoformat()
+                if isinstance(value := getattr(row, name), datetime)
                 else value
-                for column in GenerationSegment.__table__.columns
+                for name in (*plan_blocks.STATE_FIELDS, *plan_blocks.TIMESTAMP_FIELDS)
             }
             for identifier, row in rows.items()
         }

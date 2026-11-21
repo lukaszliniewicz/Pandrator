@@ -9,9 +9,10 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from sqlalchemy import Connection, event, func, insert, select
+from sqlalchemy import Connection, event, func, select
 from sqlalchemy.orm import Session
 
+from . import plan_blocks
 from .credentials import redact_inline_secrets
 from .database import Database
 from .model_base import new_id
@@ -333,8 +334,7 @@ def store_generation_plan(
             for row in prepared_rows.rows
         ]
         if rows:
-            # ``render_nulls`` keeps rows whose None columns differ in one batch.
-            session.execute(insert(GenerationSegment).execution_options(render_nulls=True), rows)
+            plan_blocks.insert_block_rows(session, rows)
             _consume_on_commit(session, prepared_rows)
         plan.active_revision_id = revision.id
         plan.updated_at = utcnow()
