@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import logging
+import math
+import os
 import random
 import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import TypeVar
@@ -34,6 +38,133 @@ BACKGROUND_AUTOCHECKPOINT_PAGES = 10_000
 # restarts the log truncates it back to this size. Set on engine connections only;
 # raw sqlite3 connections (migrations, maintenance) leave it to the next app write.
 WAL_SIZE_LIMIT_BYTES = 8 * 1024 * 1024
+DEFAULT_SLOW_WRITE_MS = 500.0
+SLOW_WRITE_ENVIRONMENT_VARIABLE = "PANDRATOR_SLOW_WRITE_MS"
+# Statements that take SQLite's single write lock. A transaction that only
+# reads opens no measurement and reports nothing.
+_WRITE_STATEMENT_PREFIXES = ("INSERT", "UPDATE", "DELETE", "REPLACE", "BEGIN IMMEDIATE")
+
+
+@dataclass(frozen=True)
+class WriteTiming:
+    """One finished write transaction, measured by the engine listeners."""
+
+    scope: str
+    waited_ms: float | None
+    held_ms: float
+    statements: int
+    outcome: str  # "commit" or "rollback"
+
+
+# The label of the write currently in progress, so that callers far from the
+# engine can say what a slow transaction was doing.
+current_write_scope: ContextVar[str | None] = ContextVar(
+    "current_write_scope", default=None
+)
+# Every finished write transaction is passed to each observer. Observers are a
+# debugging hook, never part of a transaction: one that raises is only logged.
+write_observers: list[Callable[[WriteTiming], None]] = []
+
+
+@contextmanager
+def write_scope(label: str) -> Iterator[None]:
+    """Label the write transactions that this block performs."""
+    token = current_write_scope.set(label)
+    try:
+        yield
+    finally:
+        current_write_scope.reset(token)
+
+
+def slow_write_threshold_ms() -> float:
+    """Return the hold from which a write is logged as slow.
+
+    Read on every write so that an operator can change it without a restart.
+    Zero or less turns the warning off; anything that is not a finite number
+    keeps the default.
+    """
+    raw = os.environ.get(SLOW_WRITE_ENVIRONMENT_VARIABLE)
+    if raw is None:
+        return DEFAULT_SLOW_WRITE_MS
+    try:
+        threshold = float(raw)
+    except ValueError:
+        return DEFAULT_SLOW_WRITE_MS
+    return threshold if math.isfinite(threshold) else DEFAULT_SLOW_WRITE_MS
+
+
+@dataclass
+class _WriteMeasurement:
+    """What one engine connection is timing for the transaction in progress."""
+
+    hold_start: float
+    waited_ms: float | None = None
+    statements: int = 0
+    # Set only while the BEGIN IMMEDIATE that took the lock is still running.
+    immediate_started_at: float | None = None
+
+
+def _statement_head(statement: str) -> str:
+    return statement.lstrip()[:16].upper()
+
+
+class _TimedConnection(sqlite3.Connection):
+    """A driver connection that times its write transactions.
+
+    The measurement ends after the driver's own commit or rollback returns,
+    so the hold includes the disk work of the commit, which SQLAlchemy's
+    commit event (fired before the driver call) would leave out. The pool
+    rolls a connection back when it is returned, which also ends a
+    measurement that nothing else closed.
+    """
+
+    write_measurement: _WriteMeasurement | None = None
+
+    def commit(self) -> None:
+        super().commit()
+        _close_write_measurement(self, "commit")
+
+    def rollback(self) -> None:
+        try:
+            super().rollback()
+        finally:
+            _close_write_measurement(self, "rollback")
+
+
+def _log_slow_write(timing: WriteTiming) -> None:
+    threshold = slow_write_threshold_ms()
+    if threshold <= 0 or timing.held_ms < threshold:
+        return
+    logger.warning(
+        "Slow database write: held %.0f ms, waited %s ms, %d statements, %s (%s)",
+        timing.held_ms,
+        "no" if timing.waited_ms is None else f"{timing.waited_ms:.0f}",
+        timing.statements,
+        timing.scope,
+        timing.outcome,
+    )
+
+
+def _close_write_measurement(connection: _TimedConnection, outcome: str) -> None:
+    """Report the transaction that this connection just finished, if any."""
+    measurement = connection.write_measurement
+    if measurement is None:
+        return
+    connection.write_measurement = None
+    held_ms = (time.perf_counter() - measurement.hold_start) * 1000.0
+    timing = WriteTiming(
+        scope=current_write_scope.get() or "unlabelled",
+        waited_ms=measurement.waited_ms,
+        held_ms=held_ms,
+        statements=measurement.statements,
+        outcome=outcome,
+    )
+    _log_slow_write(timing)
+    for observer in list(write_observers):
+        try:
+            observer(timing)
+        except Exception:
+            logger.debug("Write timing observer failed", exc_info=True)
 
 
 def is_sqlite_busy(error: BaseException) -> bool:
@@ -71,7 +202,11 @@ def create_database_engine(path: Path, *, autocheckpoint_pages: int | None = Non
     engine = create_engine(
         sqlite_url(path),
         future=True,
-        connect_args={"check_same_thread": False, "timeout": 30},
+        connect_args={
+            "check_same_thread": False,
+            "timeout": 30,
+            "factory": _TimedConnection,
+        },
         pool_pre_ping=True,
     )
 
@@ -91,6 +226,40 @@ def create_database_engine(path: Path, *, autocheckpoint_pages: int | None = Non
         except BaseException:
             dbapi_connection.close()
             raise
+
+    # Write timing: these two listeners see the statements, _TimedConnection
+    # sees the end of the transaction.
+    @event.listens_for(engine, "before_cursor_execute")
+    def _open_write_measurement(conn, cursor, statement, parameters, context, executemany):
+        connection = getattr(cursor, "connection", None)
+        if not isinstance(connection, _TimedConnection):
+            return
+        measurement = connection.write_measurement
+        if measurement is None:
+            head = _statement_head(statement)
+            if not head.startswith(_WRITE_STATEMENT_PREFIXES):
+                return
+            now = time.perf_counter()
+            measurement = _WriteMeasurement(hold_start=now)
+            if head.startswith("BEGIN IMMEDIATE"):
+                # The hold starts once this statement returns, so its own
+                # duration is the wait for the lock, not part of the hold.
+                measurement.immediate_started_at = now
+            connection.write_measurement = measurement
+        measurement.statements += 1
+
+    @event.listens_for(engine, "after_cursor_execute")
+    def _measure_lock_wait(conn, cursor, statement, parameters, context, executemany):
+        connection = getattr(cursor, "connection", None)
+        if not isinstance(connection, _TimedConnection):
+            return
+        measurement = connection.write_measurement
+        if measurement is None or measurement.immediate_started_at is None:
+            return
+        now = time.perf_counter()
+        measurement.waited_ms = (now - measurement.immediate_started_at) * 1000.0
+        measurement.hold_start = now
+        measurement.immediate_started_at = None
 
     return engine
 

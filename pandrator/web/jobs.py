@@ -35,7 +35,7 @@ from .accounts.execution_actor import (
 from .accounts.job_authorization import require_execution_actor_in_session
 from .accounts.model_acquisition import model_acquisition_for_actor
 from .credentials import SecretRedactor
-from .database import Database, is_sqlite_busy
+from .database import Database, is_sqlite_busy, write_scope
 from .generation_progress import job_progress_state
 from .job_execution import current_job_lease
 from .job_identity import job_creation_ownership
@@ -2052,7 +2052,10 @@ class Worker:
                     handler_payload = dict(job.payload_json)
                     handler_payload["_job_id"] = job.id
                     handler_payload["_lease_generation"] = lease_generation
-                    with storage_effect_scope(self.queue.database):
+                    with (
+                        storage_effect_scope(self.queue.database),
+                        write_scope(f"job {job.kind}"),
+                    ):
                         result = handler(handler_payload, progress, cancel_event)
             finally:
                 current_job_lease.reset(lease_token)
