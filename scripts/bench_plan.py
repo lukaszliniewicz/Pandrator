@@ -21,6 +21,7 @@ import platform
 import pstats
 import random
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -662,12 +663,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--keep", type=Path, help="Build the data root here and leave it (must be empty)."
     )
     parser.add_argument("--json", type=Path, help="Also write the result as JSON here.")
+    parser.add_argument(
+        "--reuse",
+        type=Path,
+        help="A data root left by --keep: measure on a copy of it instead of building.",
+    )
     parser.add_argument("--only", help="Comma-separated scenario names.")
     parser.add_argument(
         "--profile",
         help="Comma-separated scenario names whose first run is profiled and printed.",
     )
     args = parser.parse_args(argv)
+    if args.reuse is not None and args.keep is not None:
+        parser.error("--reuse and --keep cannot be combined")
     if args.blocks < 1:
         parser.error("--blocks must be at least 1")
     if args.speakers < 1:
@@ -708,7 +716,30 @@ def _data_root(args: argparse.Namespace) -> Iterator[Path]:
         yield destination
         return
     with tempfile.TemporaryDirectory(prefix="pandrator-bench-plan-") as directory:
+        if args.reuse is not None:
+            source = args.reuse.expanduser().resolve()
+            if not source.is_dir():
+                raise SystemExit(f"--reuse directory does not exist: {source}")
+            # Measure on a copy, so the kept book stays as it was built.
+            root = Path(directory) / "root"
+            shutil.copytree(source, root)
+            yield root
+            return
         yield Path(directory)
+
+
+def _adopt_existing(bench: Bench) -> None:
+    """Take the book a --keep run left behind instead of building one."""
+    with bench.database.session() as session:
+        row = session.execute(
+            select(m.GenerationPlan.session_id, m.GenerationPlan.active_revision_id)
+            .where(m.GenerationPlan.active_revision_id.is_not(None))
+            .order_by(m.GenerationPlan.updated_at.desc())
+        ).first()
+    if row is None:
+        raise SystemExit("--reuse: that data root holds no plan")
+    bench.session_id, bench.revision = str(row[0]), str(row[1])
+    bench.add_step("reused book", 0.0)
 
 
 def _build(bench: Bench) -> None:
@@ -1006,7 +1037,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         )
         bench.add_step("app", app_ms)
         try:
-            _build(bench)
+            if args.reuse is not None:
+                _adopt_existing(bench)
+            else:
+                _build(bench)
             names = args.only or list(SCENARIO_FACTORIES)
             runs, medians = _run_scenarios(bench, names)
         finally:
