@@ -36,6 +36,7 @@
     GenerationEditQueue,
     collectStaleSegmentIds
   } from './generation-edit-queue';
+  import { isSuccessorInPlace } from './generation-segment-adoption';
   import {
     BookOpenText,
     Download,
@@ -1383,6 +1384,7 @@
     regenerateMenuOpen = false;
     try {
       const previousRows = payload.items;
+      const pinnedRevision = payload.plan_revision_id;
       if (selectedRun) settingsSourceRunId = selectedRun.id;
       const independentChanges =
         'text' in changes && !('optimized_text' in changes)
@@ -1404,7 +1406,21 @@
           [updated.previous_segment_id, updated.id]
         ]);
       }
-      if (updated.id !== item.id) {
+      if (isSuccessorInPlace(pinnedRevision, item.id, updated)) {
+        // Same plan, same place, new block ID: whatever pointed at the row
+        // follows it, and the view stays as the user left it.
+        const follow = (id: string) => (id === item.id ? updated.id : id);
+        selectedRows = selectedRows.map(follow);
+        selectedRow = follow(selectedRow);
+        selectionAnchor = follow(selectionAnchor);
+        previewSegmentId = follow(previewSegmentId);
+        try {
+          await generationStore.refreshSegment(updated, loadOptions());
+        } catch {
+          // The edit is saved either way; a full reload settles the row.
+          await load(true, true);
+        }
+      } else if (updated.id !== item.id) {
         selectedRunId = '';
         selectedRow = '';
         selectedRows = [];

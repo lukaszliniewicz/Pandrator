@@ -488,20 +488,8 @@ export class GenerationStore {
     this.historyControllers.set(item.id, controller);
     const epoch = this.loadEpoch;
     const revision = this.payload.plan_revision_id;
-    const query = this.pageQuery(options);
-    for (const key of [
-      'status',
-      'marked',
-      'verification',
-      'boundary_flags',
-      'q',
-      'cursor'
-    ])
-      query.delete(key);
+    const query = this.rowQuery(item, options);
     query.set('take_history', 'full');
-    query.set('around_ordinal', String(item.ordinal));
-    query.set('radius', '0');
-    if (revision) query.set('plan_revision_id', revision);
     try {
       const page = await generationApi.segments(
         this.sessionId,
@@ -537,6 +525,55 @@ export class GenerationStore {
     } finally {
       this.historyControllers.delete(item.id);
     }
+  }
+
+  /**
+   * Read one row again in the pinned plan revision, whatever filter the page
+   * has. An edit that replaced the row's block by a successor needs it: the
+   * edit response does not carry the successor's takes.
+   */
+  async refreshSegment(
+    item: GenerationSegment,
+    options: GenerationLoadOptions
+  ) {
+    const epoch = this.loadEpoch;
+    const revision = this.payload.plan_revision_id;
+    const page = await generationApi.segments(
+      this.sessionId,
+      this.rowQuery(item, options)
+    );
+    // A newer adoption or page load owns the rows now and delivers this one.
+    if (
+      isStaleLoad(epoch, this.loadEpoch) ||
+      revision !== this.payload.plan_revision_id
+    )
+      return;
+    const fresh = page.items.find((row) => row.id === item.id);
+    if (!fresh)
+      throw new Error('This segment changed. Refresh before working on it.');
+    this.payload = {
+      ...this.payload,
+      items: this.payload.items.map((row) => (row.id === item.id ? fresh : row))
+    };
+  }
+
+  /** The page query narrowed to one row of the pinned plan revision. */
+  private rowQuery(item: GenerationSegment, options: GenerationLoadOptions) {
+    const query = this.pageQuery(options);
+    for (const key of [
+      'status',
+      'marked',
+      'verification',
+      'boundary_flags',
+      'q',
+      'cursor'
+    ])
+      query.delete(key);
+    query.set('around_ordinal', String(item.ordinal));
+    query.set('radius', '0');
+    const revision = this.payload.plan_revision_id;
+    if (revision) query.set('plan_revision_id', revision);
+    return query;
   }
 
   /** Abort older in-flight loads and invalidate their late responses. */
