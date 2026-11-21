@@ -30,6 +30,8 @@ from sqlalchemy.schema import SchemaItem
 
 BLOCK_TABLE = "generation_segments"
 REVISION_LIST_TABLE = "generation_revision_blocks"
+# 0091 owns this table: nothing before it may create it.
+BLOCK_PARENT_TABLE = "generation_block_parents"
 
 BLOCK_INDEXES_BEFORE_0090: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("ix_generation_segments_alignment_group", ("alignment_group",)),
@@ -87,11 +89,14 @@ def block_schema_before_0090() -> list[SchemaItem]:
 
 
 def metadata_before_0090(current: MetaData) -> MetaData:
-    """Copy the current tables, with the block table as it was before 0090."""
+    """Copy the current tables, with the block table as it was before 0090.
+
+    ``generation_block_parents`` is left out as well: migration 0091 creates it.
+    """
 
     metadata = MetaData()
     for table in current.tables.values():
-        if table.name not in {BLOCK_TABLE, REVISION_LIST_TABLE}:
+        if table.name not in {BLOCK_TABLE, REVISION_LIST_TABLE, BLOCK_PARENT_TABLE}:
             table.to_metadata(metadata)
     blocks = Table(BLOCK_TABLE, metadata, *block_schema_before_0090())
     for name, columns in BLOCK_INDEXES_BEFORE_0090:

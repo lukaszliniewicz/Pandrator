@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from sqlalchemy import select
@@ -78,6 +79,39 @@ def rebase_sound_plan(
         **plan_header(session_id, plan, new_speech_revision_id),
         "cue_count": len(cues),
     }
+
+
+def follow_blocks(
+    session: Session,
+    session_id: str,
+    speech_revision_id: str,
+    renamed: Mapping[str, str],
+) -> None:
+    """Anchor this sound plan's cues to the successors of their speech blocks.
+
+    A content edit of a block other revisions also list writes a successor with
+    the same content, so a cue anchored to the block stays placed on the same
+    words. Only the anchors' block IDs change, in one new version of the plan
+    however many blocks moved; every other field of every cue,
+    ``placement_status`` included, stays as it was.
+    """
+
+    if not renamed:
+        return
+    _record, current, _active = current_header(session, session_id)
+    if current is None or current.speech_plan_revision_id != speech_revision_id:
+        return
+    cues = latest_cues(session, current)
+    moved = False
+    for cue in cues:
+        anchor = cue["anchor_json"]
+        new_id = renamed.get(str(anchor.get("segment_id") or ""))
+        if new_id is not None:
+            anchor["segment_id"] = new_id
+            moved = True
+    if not moved:
+        return
+    write_version(session, session_id, current, speech_revision_id, cues)
 
 
 def clone_sound_plan(

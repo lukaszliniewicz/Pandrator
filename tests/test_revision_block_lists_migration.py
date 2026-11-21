@@ -21,6 +21,7 @@ MIGRATIONS = ROOT / "pandrator/web/migrations"
 FIXTURE = ROOT / "tests/fixtures/schema-0089-cast-book.sql.gz"
 PREVIOUS = "0089_job_progress_state"
 TARGET = "0090_revision_block_lists"
+HEAD = "0091_block_parents"
 
 # A block as one revision lists it, in the old table's column order.
 FIELDS = (*plan_blocks.STATE_FIELDS, *plan_blocks.TIMESTAMP_FIELDS)
@@ -227,3 +228,41 @@ def test_upgrade_refuses_a_block_without_its_revision(tmp_path: Path) -> None:
 
     assert rows(path, "SELECT version_num FROM alembic_version") == [(PREVIOUS,)]
     assert rows(path, OLD_ROWS) == before
+
+
+def test_head_adds_the_block_parent_table_and_0090_downgrade_removes_it(
+    tmp_path: Path,
+) -> None:
+    path = restore(tmp_path)
+
+    command.upgrade(config(path), HEAD)
+
+    assert rows(
+        path,
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name = 'generation_block_parents'",
+    ) == [("generation_block_parents",)]
+    assert rows(path, "SELECT COUNT(*) FROM generation_block_parents") == [(0,)]
+    assert {
+        (row[2], row[3], row[4]) for row in rows(path, "PRAGMA foreign_key_list(generation_block_parents)")
+    } == {
+        ("generation_segments", "block_id", "id"),
+        ("generation_segments", "parent_id", "id"),
+    }
+    assert sorted(
+        row[1] for row in rows(path, "PRAGMA table_info(generation_block_parents)")
+    ) == ["block_id", "parent_id"]
+    indexes = {
+        row[1]: [info[2] for info in rows(path, f"PRAGMA index_info({row[1]})")]
+        for row in rows(path, "PRAGMA index_list(generation_block_parents)")
+        if not row[1].startswith("sqlite_autoindex")
+    }
+    assert indexes == {"ix_generation_block_parents_parent_id": ["parent_id"]}
+
+    command.downgrade(config(path), TARGET)
+
+    assert rows(
+        path,
+        "SELECT name FROM sqlite_master WHERE name = 'generation_block_parents'",
+    ) == []
+    assert rows(path, "SELECT version_num FROM alembic_version") == [(TARGET,)]

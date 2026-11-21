@@ -998,6 +998,9 @@ def optimize_generation_texts(
         return output, model_name
 
     with context.database.session() as session:
+        # The wording this pass writes is run output, like a take: it belongs to
+        # the block, and every revision that lists the block sees it. Edits by
+        # people and tools go through block_successors.own_block instead.
         for position in pending_positions:
             segment = plan_blocks.block_by_id(session, segment_ids[position])
             if segment is not None:

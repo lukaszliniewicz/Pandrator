@@ -5,7 +5,10 @@ ID: the persisted, user-visible values a block carries into a new revision,
 the rows one revision needs, and the two ways of asking for a block by ID.
 It also owns the plain-row view of a block (:data:`STATE_FIELDS`) that stored
 hashes and the project copy are defined over, so neither depends on how the
-fields are laid out in tables.
+fields are laid out in tables, and the layout primitives a revision uses to
+write successors of the blocks it shares: which blocks are shared, their
+content rows, the successors' own rows and list entries, and the revision
+through which a block is returned when only its ID is known.
 A new revision is described as a sequence of :data:`RevisionItem` values, so
 the code that writes it is told which blocks it carries over untouched and
 which it creates.
@@ -16,15 +19,17 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import cache
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence, cast
 
-from sqlalchemy import Column, case, func, insert, select
+from sqlalchemy import Column, bindparam, case, func, insert, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from .models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationSegment,
+    generation_block_parents_table,
     generation_blocks_table,
     generation_revision_blocks_table,
 )
@@ -296,6 +301,46 @@ def blocks_in_revision(
     return {row.id: row for row in rows}
 
 
+def listing_revisions(
+    session: Session, block_ids: Iterable[str]
+) -> dict[str, str]:
+    """For each block, the revision through which :func:`block_by_id` returns it."""
+
+    ids = list(dict.fromkeys(str(value) for value in block_ids if str(value)))
+    found: dict[str, str] = {}
+    listing = generation_revision_blocks_table
+    for start in range(0, len(ids), _ROW_CHUNK):
+        for block_id, revision_id in session.execute(
+            select(listing.c.block_id, listing.c.revision_id)
+            .join(
+                generation_blocks_table,
+                generation_blocks_table.c.id == listing.c.block_id,
+            )
+            .join(GenerationPlan, GenerationPlan.id == generation_blocks_table.c.plan_id)
+            .where(
+                listing.c.block_id.in_(ids[start : start + _ROW_CHUNK]),
+                listing.c.revision_id == GenerationPlan.active_revision_id,
+            )
+        ):
+            found[block_id] = revision_id
+    rest = [block_id for block_id in ids if block_id not in found]
+    for start in range(0, len(rest), _ROW_CHUNK):
+        for block_id, revision_id in session.execute(
+            select(listing.c.block_id, listing.c.revision_id)
+            .join(
+                GenerationPlanRevision,
+                GenerationPlanRevision.id == listing.c.revision_id,
+            )
+            .where(listing.c.block_id.in_(rest[start : start + _ROW_CHUNK]))
+            .order_by(
+                listing.c.block_id,
+                GenerationPlanRevision.revision_number.desc(),
+            )
+        ):
+            found.setdefault(block_id, revision_id)
+    return found
+
+
 def block_by_id(session: Session, block_id: str) -> GenerationSegment | None:
     """Return the block when only its ID is known.
 
@@ -316,21 +361,124 @@ def blocks_by_id(
 
     ids = list(dict.fromkeys(block_ids))
     found: dict[str, GenerationSegment] = {}
+    # The active revision's listings first, one object per block at most.
     for start in range(0, len(ids), _ROW_CHUNK):
-        # Preferred listing first; the first row seen for a block wins.
         rows = session.scalars(
             select(GenerationSegment)
-            .join(
-                GenerationPlanRevision,
-                GenerationPlanRevision.id == GenerationSegment.plan_revision_id,
-            )
-            .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
-            .where(GenerationSegment.id.in_(ids[start : start + _ROW_CHUNK]))
-            .order_by(
-                (GenerationPlan.active_revision_id == GenerationPlanRevision.id).desc(),
-                GenerationPlanRevision.revision_number.desc(),
+            .join(GenerationPlan, GenerationPlan.id == GenerationSegment.plan_id)
+            .where(
+                GenerationSegment.id.in_(ids[start : start + _ROW_CHUNK]),
+                GenerationSegment.plan_revision_id
+                == GenerationPlan.active_revision_id,
             )
         )
         for row in rows:
             found.setdefault(row.id, row)
+    missing = [block_id for block_id in ids if block_id not in found]
+    if missing:
+        by_revision: dict[str, list[str]] = {}
+        for block_id, revision_id in listing_revisions(session, missing).items():
+            by_revision.setdefault(revision_id, []).append(block_id)
+        for revision_id, listed in by_revision.items():
+            found.update(blocks_in_revision(session, revision_id, listed))
     return found
+
+
+# The layout of a block as each revision lists it: which blocks a revision
+# holds, the rows one revision needs when it writes successors, and the
+# revision through which a block is asked for when only its ID is known.
+
+
+def shared_blocks(session: Session, block_ids: Iterable[str]) -> set[str]:
+    """Return those of the given blocks that more than one revision lists."""
+
+    ids = list(dict.fromkeys(str(value) for value in block_ids if str(value)))
+    if not ids:
+        return set()
+    listing = generation_revision_blocks_table
+    shared: set[str] = set()
+    with session.no_autoflush:
+        for start in range(0, len(ids), _ROW_CHUNK):
+            shared.update(
+                session.scalars(
+                    select(listing.c.block_id)
+                    .where(listing.c.block_id.in_(ids[start : start + _ROW_CHUNK]))
+                    .group_by(listing.c.block_id)
+                    .having(func.count() > 1)
+                )
+            )
+    return shared
+
+
+def content_rows(
+    session: Session, block_ids: Iterable[str]
+) -> list[dict[str, Any]]:
+    """Return the given blocks' rows of the content table, in the order given."""
+
+    ids = list(dict.fromkeys(str(value) for value in block_ids if str(value)))
+    rows: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(ids), _ROW_CHUNK):
+        for row in session.execute(
+            select(generation_blocks_table).where(
+                generation_blocks_table.c.id.in_(ids[start : start + _ROW_CHUNK])
+            )
+        ).mappings():
+            rows[row["id"]] = dict(row)
+    return [rows[block_id] for block_id in ids if block_id in rows]
+
+
+def list_successors(
+    session: Session,
+    revision_id: str,
+    rows: Sequence[Mapping[str, Any]],
+    parents: Mapping[str, str],
+) -> None:
+    """Insert these blocks and list each in this revision in place of its parent.
+
+    ``parents`` maps a new block's ID to the ID of the block it succeeds.
+    """
+
+    if not rows:
+        return
+    keys = set(rows[0])
+    if any(set(row) != keys for row in rows):
+        raise ValueError("Block rows inserted together must carry the same fields.")
+    for start in range(0, len(rows), _ROW_CHUNK):
+        session.execute(
+            insert(generation_blocks_table),
+            [dict(row) for row in rows[start : start + _ROW_CHUNK]],
+        )
+    listing = generation_revision_blocks_table
+    re_points = [
+        {"b_revision_id": revision_id, "b_old_id": old_id, "b_new_id": new_id}
+        for new_id, old_id in parents.items()
+    ]
+    re_pointed = 0
+    for start in range(0, len(re_points), _ROW_CHUNK):
+        re_pointed += int(
+            cast(
+                CursorResult[Any],
+                session.execute(
+                    update(listing)
+                    .where(
+                        listing.c.revision_id == bindparam("b_revision_id"),
+                        listing.c.block_id == bindparam("b_old_id"),
+                    )
+                    .values(block_id=bindparam("b_new_id")),
+                    re_points[start : start + _ROW_CHUNK],
+                ),
+            ).rowcount
+            or 0
+        )
+    if re_pointed != len(parents):
+        raise RuntimeError("A block to succeed is not listed by this revision.")
+    for start in range(0, len(re_points), _ROW_CHUNK):
+        session.execute(
+            insert(generation_block_parents_table),
+            [
+                {"block_id": point["b_new_id"], "parent_id": point["b_old_id"]}
+                for point in re_points[start : start + _ROW_CHUNK]
+            ],
+        )
+
+

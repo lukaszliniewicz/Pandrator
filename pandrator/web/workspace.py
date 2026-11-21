@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY, REGROUP_MARKER_KEY
 
-from . import plan_blocks
+from . import block_successors, plan_blocks
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
 from .access.generation_resource_policy import (
@@ -642,6 +642,16 @@ class GenerationService(GenerationHistoryReader):
     def _updated_segment_payload(segment: GenerationSegment) -> dict[str, Any]:
         return updated_segment_payload(segment)
 
+    @staticmethod
+    def _changes_block_content(changes: dict[str, Any]) -> bool:
+        """Whether an edit writes a block's content, not only its run state.
+
+        ``marked`` is run state and ``removed`` a column of the revision's list
+        row, so neither makes the write a copy-on-write one.
+        """
+
+        return not set(changes) <= {"marked", "removed"}
+
     def _apply_segment_changes(
         self,
         session,
@@ -913,16 +923,8 @@ class GenerationService(GenerationHistoryReader):
         _speech_write: PreparedSegmentSpeechWrite | None = None,
     ) -> dict[str, Any]:
         """Update one segment without committing a caller-owned transaction."""
-        session_id = require_generation_content_write(session, "segment", segment_id)
-        segment = session.scalar(
-            select(GenerationSegment)
-            .join(
-                GenerationPlanRevision,
-                GenerationPlanRevision.id == GenerationSegment.plan_revision_id,
-            )
-            .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
-            .where(GenerationSegment.id == segment_id, GenerationPlan.session_id == session_id)
-        )
+        require_generation_content_write(session, "segment", segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         if segment is None:
             raise KeyError(segment_id)
         if segment.revision != expected_revision:
@@ -937,6 +939,13 @@ class GenerationService(GenerationHistoryReader):
         targets = prepare_segment_edit_targets(
             self, session, {original_id: segment}, [{"id": original_id, "changes": changes}]
         )
+        if self._changes_block_content(changes):
+            # Another revision may list this block; its content is written on a
+            # successor this revision alone lists.
+            targets = {
+                key: block_successors.own_block(session, value)
+                for key, value in targets.items()
+            }
         references = (
             _speech_write.publish_for_targets(session, targets) if _speech_write is not None else {}
         )
@@ -981,20 +990,7 @@ class GenerationService(GenerationHistoryReader):
 
         if session.get(SessionRecord, session_id) is None:
             raise KeyError(session_id)
-        segments = {
-            segment.id: segment
-            for segment in session.scalars(
-                select(GenerationSegment)
-                .join(
-                    GenerationPlanRevision,
-                    GenerationPlanRevision.id == GenerationSegment.plan_revision_id,
-                )
-                .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
-                .where(
-                    GenerationSegment.id.in_(segment_ids), GenerationPlan.session_id == session_id
-                )
-            ).all()
-        }
+        segments = plan_blocks.blocks_by_id(session, segment_ids)
         if len(segments) != len(segment_ids):
             missing = next(segment_id for segment_id in segment_ids if segment_id not in segments)
             raise KeyError(missing)
@@ -1032,6 +1028,25 @@ class GenerationService(GenerationHistoryReader):
         if _speech_write is not None:
             _speech_write.validate_updates(session, updates)
         segments = prepare_segment_edit_targets(self, session, segments, updates)
+        # Another revision may list these blocks; their content is written on
+        # successors this revision alone lists, one batch per revision.
+        replaced = [
+            str(item["id"])
+            for item in updates
+            if self._changes_block_content(dict(item["changes"]))
+        ]
+        by_revision: dict[str, list[str]] = {}
+        for block_id in replaced:
+            by_revision.setdefault(segments[block_id].plan_revision_id, []).append(block_id)
+        for revision_id, block_ids in by_revision.items():
+            succeeded = block_successors.own_blocks(session, revision_id, block_ids)
+            if not succeeded:
+                continue
+            successors = plan_blocks.blocks_in_revision(
+                session, revision_id, succeeded.values()
+            )
+            for old_id, successor_id in succeeded.items():
+                segments[old_id] = successors[successor_id]
         references = (
             _speech_write.publish_for_targets(session, segments)
             if _speech_write is not None
@@ -1281,17 +1296,10 @@ class GenerationService(GenerationHistoryReader):
             current = session.get(GenerationPlanRevision, current_id) if current_id else None
             settings_revision_id = speech_plan_revision_id or current_id
             if requested_segment_ids and not speech_plan_revision_id:
-                selected_rows = list(
-                    session.execute(
-                        select(
-                            GenerationSegment.id,
-                            GenerationSegment.plan_revision_id,
-                        ).where(GenerationSegment.id.in_(requested_segment_ids))
-                    ).all()
-                )
-                selected_revisions = {value for _segment_id, value in selected_rows}
+                listed = plan_blocks.listing_revisions(session, requested_segment_ids)
+                selected_revisions = set(listed.values())
                 if (
-                    len(selected_rows) != len(set(requested_segment_ids))
+                    len(listed) != len(set(requested_segment_ids))
                     or len(selected_revisions) != 1
                 ):
                     raise ValueError(
@@ -1862,17 +1870,10 @@ class GenerationService(GenerationHistoryReader):
             plan_revision_id = bound_revision_id
         if requested_segment_ids:
             unique_requested_ids = set(requested_segment_ids)
-            requested_rows = list(
-                session.execute(
-                    select(
-                        GenerationSegment.id,
-                        GenerationSegment.plan_revision_id,
-                    ).where(GenerationSegment.id.in_(requested_segment_ids))
-                ).all()
-            )
-            requested_revisions = {value for _id, value in requested_rows}
+            listed = plan_blocks.listing_revisions(session, requested_segment_ids)
+            requested_revisions = set(listed.values())
             if (
-                len(requested_rows) != len(unique_requested_ids)
+                len(listed) != len(unique_requested_ids)
                 or len(requested_revisions) != 1
             ):
                 raise ValueError(

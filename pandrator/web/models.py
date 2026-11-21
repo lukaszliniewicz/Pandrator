@@ -1303,6 +1303,25 @@ generation_revision_blocks_table = Table(
 )
 
 
+# A block made from other blocks (the successor of an edited block, the parts of
+# a split, the result of a merge) names them here.
+generation_block_parents_table = Table(
+    "generation_block_parents",
+    Base.metadata,
+    Column(
+        "block_id",
+        ForeignKey("generation_segments.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "parent_id",
+        ForeignKey("generation_segments.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    ),
+)
+
+
 class GenerationSegment(Base):
     """A block as one revision lists it.
 

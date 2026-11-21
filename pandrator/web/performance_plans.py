@@ -1503,6 +1503,121 @@ def carry_adopted_plan(
     return plan
 
 
+def rename_blocks(
+    session,
+    revision_id: str,
+    renamed: Mapping[str, str],
+    spoken: Mapping[str, str],
+) -> None:
+    """Move a revision's speaker-plan entries to their blocks' successors.
+
+    A content write on a block that other revisions also list goes to a
+    successor with the same content, so every unit, entry and batch of this
+    revision's plans keeps its hash, text, ordinal and status; only the block
+    ID it names moves. ``renamed`` maps an old block ID to its successor's;
+    ``spoken`` gives each successor's text, for an annotation whose block has
+    no unit in the plan.
+    """
+
+    if not renamed:
+        return
+    plans = list(
+        session.scalars(
+            select(m.PerformancePlan).where(
+                m.PerformancePlan.plan_revision_id == revision_id
+            )
+        )
+    )
+    if not plans:
+        return
+    for plan in plans:
+        characters = _characters(plan)
+        # Only the entries that move are copied: a long book's plan holds an
+        # entry for every block, and one edit moves one of them.
+        units = list(plan.units_json or [])
+        records = dict(plan.manual_annotations_json or {})
+        positions = {
+            str(unit.get("id")): index
+            for index, unit in enumerate(units)
+            if str(unit.get("id")) in renamed
+        }
+        moved_units = moved_records = False
+        dropped: set[int] = set()
+        for old_id, new_id in renamed.items():
+            index = positions.get(old_id)
+            unit = dict(units[index]) if index is not None else None
+            record = dict(records.pop(old_id)) if old_id in records else None
+            if unit is None and record is None:
+                continue
+            moved_units = moved_units or unit is not None
+            moved_records = moved_records or record is not None
+            # As when a plan is carried to a new revision, markup is checked
+            # against the text its entry was planned with.
+            text = str(
+                (unit.get("spoken_text") if unit is not None else None)
+                or spoken.get(new_id)
+                or ""
+            )
+            try:
+                if unit is not None:
+                    unit["id"] = new_id
+                    if isinstance(unit.get("speech_xml"), str):
+                        unit["speech_xml"] = _moved_markup(
+                            unit["speech_xml"], old_id, new_id, text, characters
+                        )
+                if record is not None and (xml := record_markup(record)) is not None:
+                    record[SPEECH_XML_KEY] = _moved_markup(
+                        xml, old_id, new_id, text, characters
+                    )
+            except ValueError:
+                # Markup that no longer validates is not kept, as in
+                # carry_adopted_plan: the edit that needed the successor must
+                # still succeed, and the block is left for review.
+                if index is not None:
+                    dropped.add(index)
+                continue
+            if index is not None and unit is not None:
+                units[index] = unit
+            if record is not None:
+                records[new_id] = record
+        if dropped:
+            units = [unit for index, unit in enumerate(units) if index not in dropped]
+        moved_batches = [
+            batch
+            for batch in session.scalars(
+                select(m.PerformanceBatch).where(
+                    m.PerformanceBatch.performance_plan_id == plan.id
+                )
+            )
+            if _batch_mentions(batch, renamed)
+        ]
+        if not (moved_units or moved_records or moved_batches):
+            continue
+        if moved_units:
+            plan.units_json = units
+        if moved_records:
+            plan.manual_annotations_json = records
+        for batch in moved_batches:
+            listed = list(batch.segment_ids_json or [])
+            if any(value in renamed for value in listed):
+                batch.segment_ids_json = [
+                    renamed.get(value, value) for value in listed
+                ]
+            annotations = dict(batch.annotations_json or {})
+            if any(key in renamed for key in annotations):
+                batch.annotations_json = {
+                    renamed.get(key, key): value for key, value in annotations.items()
+                }
+
+
+def _batch_mentions(batch: m.PerformanceBatch, renamed: Mapping[str, str]) -> bool:
+    """Whether a batch names any of these blocks, in its selection or results."""
+
+    return any(value in renamed for value in batch.segment_ids_json or []) or any(
+        key in renamed for key in dict(batch.annotations_json or {})
+    )
+
+
 def has_review_blocks(session, plan: m.PerformancePlan) -> bool:
     """Whether a block of the plan's own revision needs a new review.
 
