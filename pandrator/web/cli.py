@@ -91,6 +91,14 @@ def _paths(args) -> DataPaths:
     return DataPaths.from_value(getattr(args, "data_dir", None)).ensure()
 
 
+def _warn_before_creating_data_root(args) -> None:
+    # Resolve without creating anything: creating the data folders can itself
+    # fail on a root too long for Windows paths.
+    warn_if_data_root_too_long(
+        DataPaths.from_value(getattr(args, "data_dir", None)).root
+    )
+
+
 def _database(args) -> tuple[DataPaths, Database]:
     paths = _paths(args)
     lock_path = paths.instance_lock
@@ -477,8 +485,8 @@ def command_serve(args) -> int:
 
     # The record must exist before the database work, which is the slow part,
     # and the store before the first request can ask for a token.
+    _warn_before_creating_data_root(args)
     paths = _paths(args)
-    warn_if_data_root_too_long(paths.root)
     startup_status.activate(paths)
     bootstrap = BootstrapTokenStore()
     initial = str(os.environ.get("PANDRATOR_BOOTSTRAP_TOKEN") or "").strip()
@@ -626,11 +634,11 @@ def _delivery_lane(
 
 
 def command_worker(args) -> int:
+    _warn_before_creating_data_root(args)
     # A server preparing this folder is upgrading the same database, so going
     # on would run that upgrade again and queue on its write lock.
     startup_status.wait_while_server_prepares(_paths(args))
     paths, database = _database(args)
-    warn_if_data_root_too_long(paths.root)
     tts_providers: TtsProviderRegistry | None = None
     try:
         queue = JobQueue(database)
