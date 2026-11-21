@@ -740,6 +740,38 @@ def _adopt_existing(bench: Bench) -> None:
         raise SystemExit("--reuse: that data root holds no plan")
     bench.session_id, bench.revision = str(row[0]), str(row[1])
     bench.add_step("reused book", 0.0)
+    try:
+        bench.adopted_plan()
+    except ScenarioSkipped:
+        # The kept run ended on a revision without a speaker plan (preparing
+        # the same cut again makes one). Go back to the newest revision that
+        # has an adopted plan, as a user would with "restore".
+        with bench.database.session() as session:
+            target = session.scalar(
+                select(m.PerformancePlan.plan_revision_id)
+                .join(
+                    m.GenerationPlanRevision,
+                    m.GenerationPlanRevision.id == m.PerformancePlan.plan_revision_id,
+                )
+                .where(
+                    m.PerformancePlan.session_id == bench.session_id,
+                    m.PerformancePlan.status == "adopted",
+                )
+                .order_by(m.GenerationPlanRevision.revision_number.desc())
+                .limit(1)
+            )
+        if target is None:
+            return
+
+        def restore() -> None:
+            result = bench.generation.revise_topology(
+                bench.session_id,
+                bench.revision,
+                {"action": "restore", "target_revision_id": target},
+            )
+            bench.revision = result["plan_revision_id"]
+
+        bench.step("restored the revision with a speaker plan", restore)
 
 
 def _build(bench: Bench) -> None:
