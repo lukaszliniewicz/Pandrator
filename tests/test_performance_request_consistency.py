@@ -1,6 +1,5 @@
 """Preview context and provider request-size consistency regressions."""
 
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
@@ -39,17 +38,21 @@ def preview_session(tmp_path):
 
 
 def test_preview_uses_effective_runtime_context_not_historical_plan_settings(
-    monkeypatch, preview_session,
+    preview_session,
 ):
-    plan = SimpleNamespace(
+    # An unsaved plan, as the inspector builds one: its units are its own and
+    # it holds no records.
+    plan = performance_plans.TransientPlan(
         id="plan",
         session_id="session",
+        plan_revision_id="revision",
+        base_signature="signature",
         settings_json={
             "context_before": 0,
             "context_after": 0,
             "context_max_chars": 0,
         },
-        units_json=[
+        units=[
             {
                 "id": "before",
                 "text": "Historical context.",
@@ -70,13 +73,6 @@ def test_preview_uses_effective_runtime_context_not_historical_plan_settings(
             },
         ],
     )
-    monkeypatch.setattr(performance_plans, "_assert_current", lambda *_args: None)
-    monkeypatch.setattr(
-        performance_plans,
-        "_annotations",
-        lambda *_args: {"target": {"decision": "none"}},
-    )
-
     preview = performance_plans.preview_segment(
         preview_session,
         plan,
@@ -94,20 +90,18 @@ def test_preview_uses_effective_runtime_context_not_historical_plan_settings(
     assert "Historical context." in preview["input"]
 
 
-def test_elevenlabs_preview_options_match_native_request(monkeypatch, preview_session):
+def test_elevenlabs_preview_options_match_native_request(preview_session):
     from pandrator.logic import tts_handler
 
-    plan = SimpleNamespace(
+    plan = performance_plans.TransientPlan(
         id="plan",
         session_id="session",
+        plan_revision_id="revision",
+        base_signature="signature",
         settings_json={},
-        units_json=[
+        units=[
             {"id": "target", "text": "Hello.", "spoken_text": "Hello.", "speaker": "A"}
         ],
-    )
-    monkeypatch.setattr(performance_plans, "_assert_current", lambda *_args: None)
-    monkeypatch.setattr(
-        performance_plans, "_annotations", lambda *_args: {"target": {"decision": "none"}}
     )
     settings = {
         "service": "elevenlabs",

@@ -20,7 +20,7 @@ from collections.abc import Mapping, Set
 from copy import deepcopy
 from dataclasses import dataclass
 from difflib import SequenceMatcher
-from typing import Any
+from typing import Any, Protocol
 
 from sqlalchemy import select
 
@@ -32,6 +32,7 @@ from pandrator.logic.speech_performance import (
 )
 
 from . import models as m
+from . import performance_entries
 from .performance_annotations import plan_annotations
 from .speech_annotation_records import normalized_record, record_annotation, record_markup
 
@@ -539,7 +540,13 @@ def fit_entry(
         return None
 
 
-def plan_characters(plan: m.PerformancePlan) -> list[dict[str, Any]]:
+class PlanSettings(Protocol):
+    """A plan, stored or built for one preview, as reading its settings needs it."""
+
+    settings_json: Any
+
+
+def plan_characters(plan: PlanSettings) -> list[dict[str, Any]]:
     value = (plan.settings_json or {}).get("character_dictionary") or []
     return deepcopy(value) if isinstance(value, list) else []
 
@@ -610,15 +617,14 @@ def judge_block(
 
 
 def segment_entry(
+    session,
     plan: m.PerformancePlan,
     segment: m.GenerationSegment,
     annotations: Mapping[str, Mapping[str, Any]],
 ) -> tuple[str, Mapping[str, Any] | None]:
     """``judge_block`` for one block of the plan's revision."""
 
-    unit = next(
-        (item for item in plan.units_json if str(item["id"]) == segment.id), None
-    )
+    unit = performance_entries.unit_map(session, plan, [segment.id]).get(segment.id)
     return judge_block(
         unit,
         annotations.get(segment.id),
@@ -655,7 +661,7 @@ def plan_validity(
     if annotations is None:
         annotations = plan_annotations(session, plan)
     characters = plan_characters(plan)
-    units = {str(unit["id"]): unit for unit in plan.units_json}
+    units = performance_entries.unit_map(session, plan)
     rows = session.execute(
         select(
             m.GenerationSegment.id,
@@ -713,6 +719,7 @@ __all__ = [
     "REVIEW",
     "REVIEW_MESSAGE",
     "STRUCTURE_FIELDS",
+    "PlanSettings",
     "PlanValidity",
     "block_structure",
     "fit_entry",

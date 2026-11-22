@@ -12,8 +12,8 @@ from sqlalchemy import select
 from pandrator.logic.speech_markup import parse_speech_markup
 from pandrator.logic.speech_performance import compile_performance
 from pandrator.web import models as m
+from pandrator.web import performance_entries, plan_blocks
 from pandrator.web import performance_plans as plans
-from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import AudioIdentityContext
@@ -765,10 +765,15 @@ def test_copy_of_stale_plan_made_before_block_hashes_compares_recorded_fields(ca
     adopted = _adopted(case)
     with case["services"]["database"].session() as session:
         plan = session.get(m.PerformancePlan, adopted["id"])
-        plan.units_json = [
-            {key: value for key, value in unit.items() if key != "source_hash"}
-            for unit in plan.units_json
-        ]
+        units = performance_entries.unit_map(session, plan)
+        performance_entries.set_units(
+            session,
+            plan,
+            [
+                {key: value for key, value in unit.items() if key != "source_hash"}
+                for unit in units.values()
+            ],
+        )
     _change(case, 0, text="The request was rejected outright.")
     copied = create(case, copy_from_id=adopted["id"])
     assert (copied["copied_count"], copied["skipped_count"]) == (2, 1)
@@ -830,14 +835,19 @@ def test_restore_of_a_current_plan_with_units_made_before_structure_fields_needs
     adopted = _adopted(case)
     with case["services"]["database"].session() as session:
         plan = session.get(m.PerformancePlan, adopted["id"])
-        plan.units_json = [
-            {
-                key: value
-                for key, value in unit.items()
-                if key not in {"speaker", "language", "node_kind", "section_id"}
-            }
-            for unit in plan.units_json
-        ]
+        units = performance_entries.unit_map(session, plan)
+        performance_entries.set_units(
+            session,
+            plan,
+            [
+                {
+                    key: value
+                    for key, value in unit.items()
+                    if key not in {"speaker", "language", "node_kind", "section_id"}
+                }
+                for unit in units.values()
+            ],
+        )
     assert not get(case, adopted)["stale"]
     result = case["services"]["generation"].revise_topology(
         case["session_id"],
@@ -1772,14 +1782,19 @@ def test_a_carried_legacy_plan_made_before_structure_fields_reviews_only_the_new
     adopted = _adopted(case)
     with case["services"]["database"].session() as session:
         plan = session.get(m.PerformancePlan, adopted["id"])
-        plan.units_json = [
-            {
-                key: value
-                for key, value in unit.items()
-                if key not in {"speaker", "language", "node_kind", "section_id"}
-            }
-            for unit in plan.units_json
-        ]
+        units = performance_entries.unit_map(session, plan)
+        performance_entries.set_units(
+            session,
+            plan,
+            [
+                {
+                    key: value
+                    for key, value in unit.items()
+                    if key not in {"speaker", "language", "node_kind", "section_id"}
+                }
+                for unit in units.values()
+            ],
+        )
     last = case["segment_ids"][2]
     result = _revise(
         case, case["revision_id"], action="split", segment_id=last, cursor=10,
@@ -1817,4 +1832,6 @@ def test_a_staged_revision_carries_the_plan(case):
         )
         assert carried is not None
         assert carried.settings_json["carried_from_plan_id"] == adopted["id"]
-        assert [unit["id"] for unit in carried.units_json] == result["segment_ids"]
+        assert [
+            unit["id"] for unit in performance_entries.units(session, carried)
+        ] == result["segment_ids"]

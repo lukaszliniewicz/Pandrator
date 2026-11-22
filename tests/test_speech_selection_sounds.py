@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.web import models as m
-from pandrator.web import plan_blocks
+from pandrator.web import performance_entries, plan_blocks
 from pandrator.web import speech_selection_sounds as adapter
 from pandrator.web.settings_policy import RevisionConflict
 from pandrator.web.sound_project_commands import write_version
@@ -243,7 +243,9 @@ def test_mixed_speech_and_sound_commits_speech_only_xml(case):
             {**request, "expected_preview_revision": preview["preview_revision"]},
         )
         persisted = session.get(m.PerformancePlan, result["performance_plan"]["id"])
-        saved_xml = persisted.manual_annotations_json[request["segment_id"]]["_speech_xml"]
+        saved_xml = performance_entries.annotations(session, persisted)[
+            request["segment_id"]
+        ]["_speech_xml"]
         assert "<sound " not in saved_xml and "<ins>softly</ins>" in saved_xml
         assert session.scalar(select(ProjectSoundCue.logical_id)) == cue_id
         assert result["speech_xml"].count("<sound ") == 1

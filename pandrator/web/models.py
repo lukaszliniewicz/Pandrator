@@ -1200,7 +1200,12 @@ class GenerationRun(Base):
 
 
 class PerformancePlan(Base):
-    """Reviewable performance sidecar; adopted content is never edited in place."""
+    """Reviewable performance sidecar; adopted content is never edited in place.
+
+    The row says what the plan is and who adopted it. Its content is the entries
+    ``performance_plan_entries`` lists for it, and only ``performance_entries``
+    reads or writes those two tables.
+    """
 
     __tablename__ = "performance_plans"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -1208,8 +1213,6 @@ class PerformancePlan(Base):
     plan_revision_id: Mapped[str] = mapped_column(ForeignKey("generation_plan_revisions.id", ondelete="CASCADE"), nullable=False, index=True)
     base_signature: Mapped[str] = mapped_column(String(128), nullable=False)
     settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    units_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
-    manual_annotations_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft", index=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     job_id: Mapped[str | None] = mapped_column(String(36))
@@ -1232,6 +1235,74 @@ class PerformanceBatch(Base):
     response_hash: Mapped[str | None] = mapped_column(String(128))
     usage_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     __table_args__ = (UniqueConstraint("performance_plan_id", "ordinal", name="uq_performance_batch_ordinal"),)
+
+
+# A speaker plan keeps one entry per block it plans, as a revision keeps one
+# list row per block it holds. An entry holds the unit the block was planned
+# with and the annotation the plan has for it; a plan lists the entries it uses.
+# Both are Core tables without a mapped class, like the block tables below, and
+# ``performance_entries`` is the only module that names them.
+#
+# ``unit_json`` holds the unit without its block ID, position and spoken text:
+# the last three are columns beside it, and the position is the block's own
+# place in the plan's revision, so it is not stored. ``spoken_text``, the four
+# structure columns, ``decision`` and ``locked`` repeat values of the unit and
+# the record for SQL to compare; a unit or record read back is built from the
+# JSON, never from those columns.
+performance_entries_table = Table(
+    "performance_entries",
+    Base.metadata,
+    Column("id", String(36), primary_key=True, default=new_id),
+    Column(
+        "session_id",
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    ),
+    Column(
+        "block_id",
+        ForeignKey("generation_segments.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    ),
+    Column("spoken_text", Text),
+    Column("speaker", Text),
+    Column("language", Text),
+    Column("node_kind", Text),
+    Column("section_id", Text),
+    # ``none_as_null`` writes SQL NULL for "no unit" and "no record": the JSON
+    # text ``null`` would satisfy ``IS NOT NULL`` and read as a unit.
+    Column("unit_json", JSON(none_as_null=True)),
+    Column("annotation_json", JSON(none_as_null=True)),
+    # True when the record came from anything but a batch: a person's edit, an
+    # adoption that accepted the block unchanged, a carried or copied entry. A
+    # batch never replaces such a record.
+    Column("manual", Boolean, nullable=False, default=False),
+    Column("decision", String(32)),
+    Column("locked", Boolean, nullable=False, default=False),
+    Column("created_at", DateTime(timezone=True), default=utcnow, nullable=False),
+)
+
+performance_plan_entries_table = Table(
+    "performance_plan_entries",
+    Base.metadata,
+    Column(
+        "plan_id",
+        ForeignKey("performance_plans.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "block_id",
+        ForeignKey("generation_segments.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "entry_id",
+        ForeignKey("performance_entries.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    ),
+)
 
 
 # A block of a generation plan is stored in two parts. ``generation_segments``

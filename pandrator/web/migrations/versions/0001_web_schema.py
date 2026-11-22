@@ -69,6 +69,9 @@ def upgrade() -> None:
         # inbound foreign key to a missing table. SQLite then fails cascades that
         # traverse projects instead of reporting a dangling reference.
         "project_link_sessions",
+        # 0093 owns the speaker plan's entries and their list rows.
+        "performance_entries",
+        "performance_plan_entries",
     }
     # 0090 owns today's two block tables. Every migration before it works on
     # the single block table, so that is the shape created here.

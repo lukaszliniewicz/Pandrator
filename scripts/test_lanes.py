@@ -405,6 +405,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
     ),
     "web-17-serial": (
         "tests/test_performance_markup.py",
+        "tests/test_performance_entries.py",
         "tests/test_performance_plans.py",
         "tests/test_performance_read_projections.py",
         "tests/test_performance_segment_validity.py",

@@ -9,7 +9,7 @@ from pandrator.logic.speech_markup import (
     parse_speech_markup,
 )
 from pandrator.web import models as m
-from pandrator.web import plan_blocks
+from pandrator.web import performance_entries, plan_blocks
 from pandrator.web.generation_controls import get_generation_controls, save_generation_controls
 from pandrator.web.speech_selection import (
     apply_speech_selection,
@@ -183,7 +183,9 @@ def test_cursor_preview_and_apply_preserve_markup_and_codepoint_positions(
             {**request, "expected_preview_revision": preview["preview_revision"]},
         )
         saved_plan = session.get(m.PerformancePlan, applied["performance_plan"]["id"])
-        saved_xml = saved_plan.manual_annotations_json[segment_id]["_speech_xml"]
+        saved_xml = performance_entries.annotations(session, saved_plan)[segment_id][
+            "_speech_xml"
+        ]
         assert session.scalar(select(m.PerformancePlan.id)) is not None
 
     assert applied["selection"] == {"start": offset, "end": offset, "text": ""}

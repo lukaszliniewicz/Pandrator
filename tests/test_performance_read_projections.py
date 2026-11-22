@@ -9,8 +9,8 @@ import pytest
 from sqlalchemy import event, select
 
 from pandrator.web import models as m
+from pandrator.web import performance_entries, tts_catalogue_service
 from pandrator.web import performance_plans as plans
-from pandrator.web import tts_catalogue_service
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.performance_read_projections import capability_profile_id
@@ -176,9 +176,9 @@ def test_annotations_projection_keeps_semantics_without_duplicate_text(read_case
     )
     with read_case["services"]["database"].immediate_session() as session:
         plan_row = session.get(m.PerformancePlan, plan["id"])
-        units = [dict(unit) for unit in plan_row.units_json]
+        units = [dict(unit) for unit in performance_entries.units(session, plan_row)]
         units[0]["speech_xml"] = markup
-        plan_row.units_json = units
+        performance_entries.set_units(session, plan_row, units)
         settings = dict(plan_row.settings_json)
         settings["character_dictionary"] = [
             {"id": "speaker-a", "display_name": "Alice", "voice_category": "female"}
@@ -301,15 +301,22 @@ def test_read_projection_uses_one_batch_load_for_annotations_and_summary(
         batch_loads += 1
         return original_batches(*args, **kwargs)
 
-    def unexpected_annotations(*_args, **_kwargs):
-        raise AssertionError("read loaded the batch annotations a second time")
+    original_annotations = plans._annotations
+    annotation_loads = 0
+
+    def counted_annotations(*args, **kwargs):
+        nonlocal annotation_loads
+        annotation_loads += 1
+        return original_annotations(*args, **kwargs)
 
     monkeypatch.setattr(plans, "_batches", counted_batches)
-    monkeypatch.setattr(plans, "_annotations", unexpected_annotations)
+    monkeypatch.setattr(plans, "_annotations", counted_annotations)
     response = get_plan(read_case, plan["id"], "?view=annotations")
 
     assert response.status_code == 200, response.get_json()
-    assert batch_loads == 1
+    # One read of the plan's entries and one of its batches: the summary no
+    # longer needs a second annotation read, and the entries hold every record.
+    assert (annotation_loads, batch_loads) == (1, 1)
 
 
 def test_structural_filter_parses_each_candidate_once(read_case, monkeypatch):
@@ -317,13 +324,13 @@ def test_structural_filter_parses_each_candidate_once(read_case, monkeypatch):
     first_id = read_case["segment_ids"][0]
     with read_case["services"]["database"].immediate_session() as session:
         row = session.get(m.PerformancePlan, plan["id"])
-        units = [dict(unit) for unit in row.units_json]
+        units = [dict(unit) for unit in performance_entries.units(session, row)]
         units[0]["speech_xml"] = (
             f'<segment id="{first_id}"><dialogue id="d">'
             f'{units[0]["spoken_text"]}'
             "</dialogue></segment>"
         )
-        row.units_json = units
+        performance_entries.set_units(session, row, units)
     original_parse = plans.parse_speech_markup
     parse_count = 0
 

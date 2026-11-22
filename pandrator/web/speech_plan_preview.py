@@ -91,7 +91,7 @@ def _adopted_record(
     # The revision alone, without asking the plan to fit it: a stale plan is
     # judged per block below.
     _assert_same_revision(session, adopted)
-    state, record = segment_entry(adopted, segment, annotations)
+    state, record = segment_entry(session, adopted, segment, annotations)
     if state == REVIEW:
         raise ValueError(REVIEW_MESSAGE)
     return record

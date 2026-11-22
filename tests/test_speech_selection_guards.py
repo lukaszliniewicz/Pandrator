@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.web import models as m
-from pandrator.web import plan_blocks, speech_selection
+from pandrator.web import performance_entries, plan_blocks, speech_selection
 from pandrator.web.generation_controls import save_generation_controls
 from tests.test_performance_plans import case as case  # noqa: PLC0414
 from tests.test_performance_plans import create
@@ -278,10 +278,12 @@ def test_locked_selection_requires_unlock_then_preserves_plan_audio_and_other_ma
         new = session.get(m.PerformancePlan, payload["performance_plan"]["id"])
         take = session.get(m.AudioTake, prepared["take_id"])
         assert old.status == "superseded"
-        assert old.manual_annotations_json[prepared["second_id"]]["_speech_xml"] == prepared["second_xml"]
-        assert old.manual_annotations_json[prepared["second_id"]]["locked"] is True
-        assert new.manual_annotations_json[prepared["second_id"]]["_speech_xml"] == prepared["second_xml"]
-        assert new.manual_annotations_json[prepared["second_id"]]["locked"] is True
+        old_annotations = performance_entries.annotations(session, old)
+        new_annotations = performance_entries.annotations(session, new)
+        assert old_annotations[prepared["second_id"]]["_speech_xml"] == prepared["second_xml"]
+        assert old_annotations[prepared["second_id"]]["locked"] is True
+        assert new_annotations[prepared["second_id"]]["_speech_xml"] == prepared["second_xml"]
+        assert new_annotations[prepared["second_id"]]["locked"] is True
         assert take is not None and take.status == "completed"
 
 
@@ -353,7 +355,8 @@ def test_legacy_delivery_spans_and_events_are_not_silently_converted(case):
         {"expected_version": edited.get_json()["version"], "accept_unanalysed": True},
     )
     assert adopted.status_code == 200, adopted.get_json()
-    before = _plans(case)[0].manual_annotations_json[segment_id]
+    with case["services"]["database"].session() as session:
+        before = performance_entries.annotations(session, _plans(case)[0])[segment_id]
     body = _request(case, segment_id=segment_id)
     preview = case["client"].post(
         f'/api/v1/sessions/{case["session_id"]}/speech-plan/selection-preview',
@@ -373,4 +376,5 @@ def test_legacy_delivery_spans_and_events_are_not_silently_converted(case):
     assert len(plans) == 1
     assert plans[0].id == plan["id"]
     assert plans[0].status == "adopted"
-    assert plans[0].manual_annotations_json[segment_id] == before
+    with case["services"]["database"].session() as session:
+        assert performance_entries.annotations(session, plans[0])[segment_id] == before

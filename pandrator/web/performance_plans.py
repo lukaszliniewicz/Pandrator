@@ -28,6 +28,7 @@ from pandrator.logic.speech_performance import (
 )
 
 from . import models as m
+from . import performance_entries
 from .generation_controls import get_generation_controls, merge_character_proposals
 from .performance_annotations import performance_batches as _batches
 from .performance_annotations import plan_annotations as _annotations
@@ -196,15 +197,55 @@ def _assert_current(
         )
 
 
-def _unit_map(plan: m.PerformancePlan) -> dict[str, dict[str, Any]]:
-    return {str(unit["id"]): unit for unit in plan.units_json}
+@dataclass(slots=True)
+class TransientPlan:
+    """An unsaved plan built for one preview: its settings and units, no row.
+
+    The speech inspector compiles candidate markup against the whole revision
+    without storing a plan, so it needs a plan's shape and nothing more. Only
+    ``units`` is read here; everything else is a plan's own settings.
+    """
+
+    id: str
+    session_id: str
+    plan_revision_id: str
+    base_signature: str
+    settings_json: dict[str, Any]
+    units: list[dict[str, Any]]
+    status: str = "draft"
 
 
-def _annotation_format(plan: m.PerformancePlan) -> str:
+PlanLike = m.PerformancePlan | TransientPlan
+
+
+def _units(
+    session, plan: PlanLike, block_ids: list[str] | None = None
+) -> list[dict[str, Any]]:
+    """The plan's units, or those an unsaved preview plan holds."""
+
+    if isinstance(plan, TransientPlan):
+        wanted = None if block_ids is None else {str(value) for value in block_ids}
+        return [
+            unit
+            for unit in plan.units
+            if wanted is None or str(unit["id"]) in wanted
+        ]
+    return performance_entries.units(session, plan, block_ids)
+
+
+def _unit_map(
+    session, plan: PlanLike, block_ids: list[str] | None = None
+) -> dict[str, dict[str, Any]]:
+    """The same units, by block ID."""
+
+    return {str(unit["id"]): unit for unit in _units(session, plan, block_ids)}
+
+
+def _annotation_format(plan: PlanLike) -> str:
     return str(plan.settings_json.get("annotation_format") or "pssml")
 
 
-def _purpose(plan: m.PerformancePlan) -> str:
+def _purpose(plan: PlanLike) -> str:
     return str(plan.settings_json.get("purpose") or "delivery")
 
 
@@ -337,7 +378,7 @@ def _item_values(item: Any) -> dict[str, Any]:
 
 
 def _normalize_item(
-    plan: m.PerformancePlan,
+    plan: PlanLike,
     unit: dict[str, Any],
     item: Any,
     *,
@@ -476,6 +517,7 @@ def _same_block(old: dict[str, Any], new: dict[str, Any]) -> bool:
 
 
 def _unchanged_entries(
+    session,
     previous: m.PerformancePlan,
     units: list[dict[str, Any]],
     annotations: dict[str, dict[str, Any]],
@@ -488,9 +530,9 @@ def _unchanged_entries(
     speaks the next line without touching the line itself. The context is
     rebuilt with the source plan's own settings on both sides.
     """
-    old_units = _unit_map(previous)
+    old_units = _unit_map(session, previous)
     settings = _context_settings(previous)
-    old_contexts = semantic_context_window(previous.units_json, settings)
+    old_contexts = semantic_context_window(_units(session, previous), settings)
     new_contexts = semantic_context_window(units, settings)
     kept: dict[str, dict[str, Any]] = {}
     for unit in units:
@@ -500,7 +542,7 @@ def _unchanged_entries(
             continue
         if not record.get("locked") and old_contexts.get(key) != new_contexts.get(key):
             continue
-        kept[key] = deepcopy(record)
+        kept[key] = record
     return kept
 
 
@@ -612,7 +654,7 @@ def create_plan(
                 if signature_matches(
                     session, previous.plan_revision_id, previous.base_signature, live=signature
                 )
-                else _unchanged_entries(previous, units, source_annotations)
+                else _unchanged_entries(session, previous, units, source_annotations)
             )
         else:
             source_signature, source_hashes = plan_signature_parts(session, previous.plan_revision_id)
@@ -631,7 +673,7 @@ def create_plan(
                     )
                 ]
                 current_annotations = _unchanged_entries(
-                    previous, source_units, source_annotations
+                    session, previous, source_units, source_annotations
                 )
             from .audiobook_resegmentation import copy_unchanged_annotations
             all_previous = copy_unchanged_annotations(
@@ -686,8 +728,6 @@ def create_plan(
         plan_revision_id=selected.active_revision_id,
         base_signature=signature,
         settings_json=settings,
-        units_json=units,
-        manual_annotations_json=seed,
     )
     session.add(plan)
     session.flush()
@@ -696,7 +736,7 @@ def create_plan(
             record = seed.get(unit["id"])
             if record_markup(record):
                 unit["speech_xml"] = record_markup(record)
-        plan.units_json = deepcopy(units)
+    performance_entries.write_plan(session, plan, units, seed)
     pending = [unit for unit in units if unit["id"] not in seed]
     contexts = semantic_context_window(
         units, _context_settings(plan), target_ids={unit["id"] for unit in pending}
@@ -749,7 +789,8 @@ def describe_plan(
         )
     if view not in PERFORMANCE_PLAN_VIEWS:
         raise ValueError("view must be one of summary, annotations, full.")
-    known_ids = {str(unit["id"]) for unit in plan.units_json}
+    units = _units(session, plan)
+    known_ids = {str(unit["id"]) for unit in units}
     selected_ids: set[str] | None = None
     if segment_ids is not None:
         if not segment_ids or len(segment_ids) > 100:
@@ -761,13 +802,10 @@ def describe_plan(
             raise ValueError("Unknown segment ID(s) in performance plan: " + ", ".join(unknown_ids[:10]))
         selected_ids = set(segment_ids)
 
-    # Use one batch read for both annotations and the public batch summary.
+    # The plan's entries hold every record; the batches are read once for the
+    # public batch summary.
+    annotations: dict[str, dict[str, Any]] = _annotations(session, plan)
     batches = _batches(session, plan.id)
-    annotations: dict[str, dict[str, Any]] = {}
-    for batch in batches:
-        if batch.status == "completed":
-            annotations.update(deepcopy(batch.annotations_json or {}))
-    annotations.update(deepcopy(plan.manual_annotations_json or {}))
     selected_plan = session.scalar(
         select(m.GenerationPlan).where(m.GenerationPlan.session_id == plan.session_id)
     )
@@ -807,7 +845,7 @@ def describe_plan(
     job = session.get(m.Job, plan.job_id) if plan.job_id else None
     candidate_units = [
         unit
-        for unit in plan.units_json
+        for unit in units
         if selected_ids is None or str(unit["id"]) in selected_ids
     ]
     structural_filter = filter in {"dialogue", "unresolved"}
@@ -871,7 +909,7 @@ def describe_plan(
         "review_segments": review_segments,
         "created_at": plan.created_at.isoformat(),
         "adopted_at": plan.adopted_at.isoformat() if plan.adopted_at else None,
-        "total": len(plan.units_json),
+        "total": len(units),
         "filtered_total": filtered_total,
         "analysed_count": len(annotations),
         "steered_count": sum(
@@ -942,10 +980,14 @@ def _context_settings(plan: m.PerformancePlan) -> dict[str, Any]:
     }
 
 
-def batch_prompt(plan: m.PerformancePlan, batch: m.PerformanceBatch) -> dict[str, Any]:
-    units = _unit_map(plan)
+def batch_prompt(
+    session, plan: m.PerformancePlan, batch: m.PerformanceBatch
+) -> dict[str, Any]:
+    units = _unit_map(session, plan, list(batch.segment_ids_json))
     contexts = semantic_context_window(
-        plan.units_json, _context_settings(plan), target_ids=set(batch.segment_ids_json)
+        _units(session, plan),
+        _context_settings(plan),
+        target_ids=set(batch.segment_ids_json),
     )
     xml_mode = _annotation_format(plan) == "xml"
     items = []
@@ -1034,7 +1076,7 @@ def claim_batch(
         "ordinal": batch.ordinal,
         "lease_token": batch.lease_token,
         "lease_expires_at": expires_at.isoformat(),
-        "batch": batch_prompt(plan, batch),
+        "batch": batch_prompt(session, plan, batch),
     }
 
 
@@ -1105,7 +1147,7 @@ def submit_batch(
         or (batch.status == "leased" and (expires_at is None or expires_at <= m.utcnow()))
     ):
         raise RevisionConflict("The performance batch lease is no longer valid.")
-    units = _unit_map(plan)
+    units = _unit_map(session, plan, list(batch.segment_ids_json))
     with session.begin_nested():
         characters = _characters(plan)
         controls = None
@@ -1145,6 +1187,11 @@ def submit_batch(
             "completed", annotations, digest,
         )
         batch.usage_json = deepcopy(usage or {})
+        # The plan's entries carry the accepted records from now on, and a
+        # manual record is left as it is. The batch keeps its own copy.
+        performance_entries.set_annotations(
+            session, plan, annotations, manual=False
+        )
         if controls is not None:
             plan.settings_json = {
                 **plan.settings_json,
@@ -1174,7 +1221,11 @@ def edit_annotations(
         raise RevisionConflict(
             "Performance annotations changed. Refresh before editing."
         )
-    units, previous = _unit_map(plan), _annotations(session, plan)
+    keys = [item["segment_id"] for item in items]
+    units, previous = (
+        _unit_map(session, plan, keys),
+        performance_entries.annotations(session, plan, keys),
+    )
     controls = get_generation_controls(session, plan.session_id)
     # A manual reviewer can reference characters added after draft creation.
     # Historical identities remain available for inspecting older annotations.
@@ -1184,7 +1235,7 @@ def edit_annotations(
         "character_dictionary": list(characters.values()),
         "character_dictionary_revision": controls["revision"],
     }
-    manual = deepcopy(plan.manual_annotations_json or {})
+    edited: dict[str, dict[str, Any]] = {}
     seen = set()
     for item in items:
         key = item["segment_id"]
@@ -1198,8 +1249,8 @@ def edit_annotations(
             raise RevisionConflict(
                 "Explicitly unlock the protected manual annotation before changing it."
             )
-        manual[key] = record
-    plan.manual_annotations_json = manual
+        edited[key] = record
+    performance_entries.set_annotations(session, plan, edited, manual=True)
     plan.version += 1
     return {"id": plan.id, "version": plan.version, "updated": len(items)}
 
@@ -1251,28 +1302,28 @@ def adopt_plan(
         raise RevisionConflict(
             "Release active analysis leases before adopting the performance plan."
         )
-    annotations = _annotations(session, plan)
-    missing = [unit["id"] for unit in plan.units_json if unit["id"] not in annotations]
+    missing = performance_entries.unannotated(session, plan)
     if missing and not accept_unanalysed:
         raise ValueError(
             f"{len(missing)} blocks have not been analysed. Explicitly accept them unchanged or finish analysis."
         )
     if missing:
-        manual = deepcopy(plan.manual_annotations_json or {})
+        units = _unit_map(session, plan, missing)
+        accepted: dict[str, dict[str, Any]] = {}
         for key in missing:
-            unit = _unit_map(plan)[key]
+            unit = units[key]
             if _annotation_format(plan) == "xml":
-                manual[key] = normalized_record(
+                accepted[key] = normalized_record(
                     unit["spoken_text"],
                     key,
                     {"speech_xml": unit["speech_xml"]},
                     _characters(plan),
                 )
             else:
-                manual[key] = PerformanceAnnotation(
+                accepted[key] = PerformanceAnnotation(
                     reason="Accepted unchanged during manual review."
                 ).model_dump(mode="json", by_alias=True)
-        plan.manual_annotations_json = manual
+        performance_entries.set_annotations(session, plan, accepted, manual=True)
     for previous in session.scalars(
         select(m.PerformancePlan).where(
             m.PerformancePlan.plan_revision_id == plan.plan_revision_id,
@@ -1415,7 +1466,7 @@ def carry_adopted_plan(
                 session, source, source_revision_id, annotations=annotations
             ).entries.items()
         }
-    source_units = _unit_map(source)
+    source_units = _unit_map(session, source)
     source_spoken = {
         row.id: row.optimized_text or row.text or ""
         for row in session.execute(
@@ -1475,7 +1526,7 @@ def carry_adopted_plan(
             # the new revision is judged exactly as the source was. Its block
             # hash moves only while its source block is unchanged; an edited
             # block keeps the old hash, so ``copy_from_id`` still sees the edit.
-            moved = {**deepcopy(unit), "id": target.id, "ordinal": target.ordinal}
+            moved = {**unit, "id": target.id, "ordinal": target.ordinal}
             source_hash = unit.get("source_hash")
             if source_hash and source_hash == source_hashes.get(old):
                 moved["source_hash"] = block_hashes[target.id]
@@ -1486,21 +1537,25 @@ def carry_adopted_plan(
             # fields gains them, and is not sent to review for lacking them
             # when another block of the carried plan needs one.
             moved = {
-                **deepcopy(unit),
+                **unit,
                 **fresh_units.get(target.id, {}),
                 "id": target.id,
                 "ordinal": target.ordinal,
                 "source_hash": block_hashes[target.id],
             }
         spoken = str(unit["spoken_text"])
-        record = deepcopy(annotations.get(old))
+        record = annotations.get(old)
         try:
             if isinstance(unit.get("speech_xml"), str):
                 moved["speech_xml"] = _moved_markup(
                     unit["speech_xml"], old, target.id, spoken, characters
                 )
             if record is not None and (xml := record_markup(record)):
-                record[SPEECH_XML_KEY] = _moved_markup(xml, old, target.id, spoken, characters)
+                # A new record: ``annotations`` is also what ``usable`` reads.
+                record = {
+                    **record,
+                    SPEECH_XML_KEY: _moved_markup(xml, old, target.id, spoken, characters),
+                }
         except ValueError:
             # Markup that no longer validates is not carried; the edit that
             # wrote the revision must still succeed.
@@ -1538,13 +1593,17 @@ def carry_adopted_plan(
             "base_adopted_plan_id": None,
             "base_adopted_plan_version": None,
         },
-        units_json=sorted(units.values(), key=lambda unit: unit["ordinal"]),
-        manual_annotations_json=records,
         status="adopted",
         adopted_at=m.utcnow(),
     )
     session.add(plan)
     session.flush()
+    performance_entries.write_plan(
+        session,
+        plan,
+        sorted(units.values(), key=lambda unit: unit["ordinal"]),
+        records,
+    )
     return plan
 
 
@@ -1577,25 +1636,21 @@ def rename_blocks(
         return
     for plan in plans:
         characters = _characters(plan)
-        # Only the entries that move are copied: a long book's plan holds an
-        # entry for every block, and one edit moves one of them.
-        units = list(plan.units_json or [])
-        records = dict(plan.manual_annotations_json or {})
-        positions = {
-            str(unit.get("id")): index
-            for index, unit in enumerate(units)
-            if str(unit.get("id")) in renamed
-        }
-        moved_units = moved_records = False
-        dropped: set[int] = set()
+        # Only the entries that move are read: a long book's plan holds an
+        # entry for every block, and one edit moves one of them. The successor
+        # has already taken the block's place in the revision, so the unit is
+        # read without it being listed.
+        units: dict[str, dict[str, Any]] = {}
+        for old_id in renamed:
+            held = performance_entries.unit(session, plan, old_id)
+            if held is not None:
+                units[old_id] = held
+        records = performance_entries.annotations(session, plan, list(renamed))
         for old_id, new_id in renamed.items():
-            index = positions.get(old_id)
-            unit = dict(units[index]) if index is not None else None
-            record = dict(records.pop(old_id)) if old_id in records else None
+            unit = units.get(old_id)
+            record = records.get(old_id)
             if unit is None and record is None:
                 continue
-            moved_units = moved_units or unit is not None
-            moved_records = moved_records or record is not None
             # As when a plan is carried to a new revision, markup is checked
             # against the text its entry was planned with.
             text = str(
@@ -1605,28 +1660,25 @@ def rename_blocks(
             )
             try:
                 if unit is not None:
-                    unit["id"] = new_id
+                    unit = {**unit, "id": new_id}
                     if isinstance(unit.get("speech_xml"), str):
                         unit["speech_xml"] = _moved_markup(
                             unit["speech_xml"], old_id, new_id, text, characters
                         )
                 if record is not None and (xml := record_markup(record)) is not None:
-                    record[SPEECH_XML_KEY] = _moved_markup(
-                        xml, old_id, new_id, text, characters
-                    )
+                    record = {
+                        **record,
+                        SPEECH_XML_KEY: _moved_markup(
+                            xml, old_id, new_id, text, characters
+                        ),
+                    }
             except ValueError:
                 # Markup that no longer validates is not kept, as in
                 # carry_adopted_plan: the edit that needed the successor must
                 # still succeed, and the block is left for review.
-                if index is not None:
-                    dropped.add(index)
+                performance_entries.drop(session, plan, [old_id])
                 continue
-            if index is not None and unit is not None:
-                units[index] = unit
-            if record is not None:
-                records[new_id] = record
-        if dropped:
-            units = [unit for index, unit in enumerate(units) if index not in dropped]
+            performance_entries.move(session, plan, old_id, new_id, unit, record)
         moved_batches = [
             batch
             for batch in session.scalars(
@@ -1636,12 +1688,6 @@ def rename_blocks(
             )
             if _batch_mentions(batch, renamed)
         ]
-        if not (moved_units or moved_records or moved_batches):
-            continue
-        if moved_units:
-            plan.units_json = units
-        if moved_records:
-            plan.manual_annotations_json = records
         for batch in moved_batches:
             listed = list(batch.segment_ids_json or [])
             if any(value in renamed for value in listed):
@@ -1884,9 +1930,9 @@ def freeze_performance_snapshot(
         frozen_annotations = {
             unit["id"]: {
                 "text_hash": unit["text_hash"],
-                "annotation": deepcopy(annotations[unit["id"]]),
+                "annotation": annotations[unit["id"]],
             }
-            for unit in plan.units_json
+            for unit in _units(session, plan)
         }
     frozen: dict[str, Any] = {
         "schema_version": 1,
@@ -1960,7 +2006,7 @@ def speech_markup_for_segment(
 
 @dataclass(slots=True)
 class _PreviewState:
-    plan: m.PerformancePlan
+    plan: PlanLike
     units: dict[str, dict[str, Any]]
     annotations: dict[str, Any]
     characters: list[dict[str, Any]]
@@ -1968,17 +2014,22 @@ class _PreviewState:
     contexts: dict[str, Any]
 
 
-def _prepare_previews(session, plan, settings, segment_ids) -> _PreviewState:
+def _prepare_previews(session, plan: PlanLike, settings, segment_ids) -> _PreviewState:
     """Share guarded database/context reads within one compilation-only batch."""
-    _assert_current(session, plan)
+    if not isinstance(plan, TransientPlan):
+        _assert_current(session, plan)
     controls = get_generation_controls(session, plan.session_id)
     characters = list({
         item["id"]: item for item in [*_characters(plan), *controls["characters"]]
     }.values())
     return _PreviewState(
-        plan, _unit_map(plan), _annotations(session, plan), characters, controls,
+        plan,
+        _unit_map(session, plan),
+        {} if isinstance(plan, TransientPlan) else _annotations(session, plan),
+        characters,
+        controls,
         semantic_context_window(
-            plan.units_json,
+            _units(session, plan),
             {**settings, "tts_context_mode": settings.get("tts_context_mode") or "off"},
             target_ids=set(segment_ids),
         ),
@@ -1987,7 +2038,7 @@ def _prepare_previews(session, plan, settings, segment_ids) -> _PreviewState:
 
 def preview_segment(
     session,
-    plan: m.PerformancePlan,
+    plan: PlanLike,
     segment_id: str,
     settings: dict[str, Any],
     *,
@@ -2007,11 +2058,20 @@ def preview_segment(
     if _prepared is not None and _prepared.plan is not plan:
         raise ValueError("Prepared preview state belongs to another performance plan.")
     if _prepared is None:
-        _assert_current(session, plan)
-    unit = (_prepared.units if _prepared else _unit_map(plan)).get(segment_id)
+        if isinstance(plan, TransientPlan):
+            units, saved_annotations = _unit_map(session, plan, [segment_id]), {}
+        else:
+            _assert_current(session, plan)
+            units, saved_annotations = (
+                _unit_map(session, plan, [segment_id]),
+                _annotations(session, plan),
+            )
+    else:
+        units, saved_annotations = _prepared.units, _prepared.annotations
+    unit = units.get(segment_id)
     if unit is None:
         raise KeyError(segment_id)
-    saved = (_prepared.annotations if _prepared else _annotations(session, plan)).get(segment_id)
+    saved = saved_annotations.get(segment_id)
     characters = _prepared.characters if _prepared else _characters(plan)
     controls = _prepared.controls if _prepared else None
     if session is not None and speech_xml is not None:
@@ -2040,7 +2100,7 @@ def preview_segment(
         selected_record = {}
     stage("normalization")
     contexts = _prepared.contexts if _prepared else semantic_context_window(
-        plan.units_json,
+        _units(session, plan),
         {
             **settings,
             "tts_context_mode": settings.get("tts_context_mode") or "off",

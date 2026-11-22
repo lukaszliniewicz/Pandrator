@@ -3,8 +3,8 @@
 from sqlalchemy import select
 
 from pandrator.web import models as m
+from pandrator.web import performance_entries, plan_blocks, speech_sound_cues
 from pandrator.web import performance_plans as plans
-from pandrator.web import plan_blocks, speech_sound_cues
 from pandrator.web.sound_project_commands import write_version
 from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from tests.test_performance_plans import case as case  # noqa: PLC0414
@@ -164,7 +164,7 @@ def test_optimized_speech_preserves_display_and_timing(case):
         assert segment.optimized_text == "Spoken differently today."
         assert segment.speech_block_provenance_json == {"start_ms": 1200, "end_ms": 3400}
         adopted = session.get(m.PerformancePlan, applied.get_json()["performance_plan"]["id"])
-        unit = next(item for item in adopted.units_json if item["id"] == segment_id)
+        unit = performance_entries.unit_map(session, adopted, [segment_id])[segment_id]
         assert unit["text"] == display
         assert unit["spoken_text"] == "Spoken differently today."
         assert unit["timing"] == {"start_ms": 1200, "end_ms": 3400}

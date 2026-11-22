@@ -11,7 +11,6 @@ from __future__ import annotations
 import time
 import uuid
 from contextlib import contextmanager
-from copy import deepcopy
 
 import pytest
 from sqlalchemy import select
@@ -19,9 +18,9 @@ from sqlalchemy import select
 from pandrator.logic.speech_markup import parse_speech_markup
 from pandrator.logic.speech_performance import content_hash, validate_annotation
 from pandrator.web import models as m
+from pandrator.web import performance_entries, plan_blocks
 from pandrator.web import performance_plans as plans
 from pandrator.web import performance_validity as validity
-from pandrator.web import plan_blocks
 from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.generation_performance_snapshot import (
     refuse_review_segments,
@@ -652,7 +651,9 @@ def test_unchanged_plan_freezes_and_reads_as_before(case):
 def test_fitting_edit_is_changed_not_review_and_the_plan_stays_immutable(case):
     adopted = adopt(case, edit(case, create(case)))
     with case["services"]["database"].session() as session:
-        before = deepcopy(session.get(m.PerformancePlan, adopted["id"]).units_json)
+        before = performance_entries.units(
+            session, session.get(m.PerformancePlan, adopted["id"])
+        )
     set_text(case, 1, "Yet this defeat would be brief.")
     read = get(case, adopted)
     assert read["stale"] is True
@@ -664,7 +665,12 @@ def test_fitting_edit_is_changed_not_review_and_the_plan_stays_immutable(case):
     assert entry["text_hash"] == content_hash("Yet this defeat would be brief.")
     assert entry["annotation"]["delivery"]["instruction"] == "Mark a restrained contrast"
     with case["services"]["database"].session() as session:
-        assert session.get(m.PerformancePlan, adopted["id"]).units_json == before
+        assert (
+            performance_entries.units(
+                session, session.get(m.PerformancePlan, adopted["id"])
+            )
+            == before
+        )
 
 
 def test_removed_blank_and_unplanned_segments(case):
@@ -1302,10 +1308,19 @@ def test_units_made_before_structure_fields_need_review_after_an_edit(cast_case)
     ids = case["segment_ids"]
     with case["services"]["database"].session() as session:
         stored = session.get_one(m.PerformancePlan, plan["id"])
-        stored.units_json = [
-            {key: value for key, value in unit.items() if key not in validity.STRUCTURE_FIELDS}
-            for unit in stored.units_json
-        ]
+        units = performance_entries.unit_map(session, stored)
+        performance_entries.set_units(
+            session,
+            stored,
+            [
+                {
+                    key: value
+                    for key, value in unit.items()
+                    if key not in validity.STRUCTURE_FIELDS
+                }
+                for unit in units.values()
+            ],
+        )
     # While the plan fits its revision as a whole it is not judged per block.
     assert get(case, plan)["review_segment_count"] == 0
     assert set(freeze(case)["annotations"]) == set(ids)
@@ -1366,9 +1381,13 @@ def test_a_new_draft_falls_back_to_block_markup_when_characters_changed(cast_cas
     # Locked, the dialogue entry would be seeded by reanalysis if it still held.
     with case["services"]["database"].session() as session:
         stored = session.get_one(m.PerformancePlan, plan["id"])
-        manual = deepcopy(stored.manual_annotations_json or {})
-        manual[first] = {**manual[first], "locked": True}
-        stored.manual_annotations_json = manual
+        manual = performance_entries.annotations(session, stored, [first])
+        performance_entries.set_annotations(
+            session,
+            stored,
+            {first: {**manual[first], "locked": True}},
+            manual=True,
+        )
     if edited:
         # The plan is stale: its entries are judged per block first.
         edit_segment(case, 1, "Yet this defeat would be brief.")

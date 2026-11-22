@@ -138,6 +138,8 @@ _SUPPORTED = frozenset(
         "media_edit_plan_revisions",
         "project_sound_plans",
         "performance_plans",
+        # 0093 owns a speaker plan's entries; they travel inside their plan.
+        "performance_entries",
     }
 )
 _UNSUPPORTED = frozenset(

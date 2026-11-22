@@ -392,7 +392,9 @@ def register_performance_routes(app, context) -> None:
                 ):
                     if value is not None:
                         runtime[name] = value
-                unit = plans._unit_map(plan).get(payload.segment_id)
+                unit = plans._unit_map(session, plan, [payload.segment_id]).get(
+                    payload.segment_id
+                )
                 if unit is None:
                     raise KeyError(payload.segment_id)
                 if unit.get("language"):

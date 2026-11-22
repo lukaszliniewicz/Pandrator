@@ -21,7 +21,10 @@ MIGRATIONS = ROOT / "pandrator/web/migrations"
 FIXTURE = ROOT / "tests/fixtures/schema-0089-cast-book.sql.gz"
 PREVIOUS = "0089_job_progress_state"
 TARGET = "0090_revision_block_lists"
-HEAD = "0092_block_content_hash"
+HEAD = "0093_performance_plan_entries"
+# Adds the parent table; a downgrade from head stops at 0093 once speaker
+# plans hold entries, so the parent table is tested from here.
+PARENTS = "0091_block_parents"
 
 # A block as one revision lists it, in the old table's column order.
 FIELDS = (*plan_blocks.STATE_FIELDS, *plan_blocks.TIMESTAMP_FIELDS)
@@ -230,12 +233,12 @@ def test_upgrade_refuses_a_block_without_its_revision(tmp_path: Path) -> None:
     assert rows(path, OLD_ROWS) == before
 
 
-def test_head_adds_the_block_parent_table_and_0090_downgrade_removes_it(
+def test_0091_adds_the_block_parent_table_and_0090_downgrade_removes_it(
     tmp_path: Path,
 ) -> None:
     path = restore(tmp_path)
 
-    command.upgrade(config(path), HEAD)
+    command.upgrade(config(path), PARENTS)
 
     assert rows(
         path,

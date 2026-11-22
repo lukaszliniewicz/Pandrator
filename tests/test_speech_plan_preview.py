@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import event, select
 
 from pandrator.web import models as m
-from pandrator.web import plan_blocks
+from pandrator.web import performance_entries, plan_blocks
 from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.generation_controls import (
     get_generation_controls,
@@ -167,8 +167,10 @@ def _segment_read_scope_parity(
     # of the reader over 3, 6 and 12 segments stayed at a constant 86 SELECTs,
     # so this budget still catches per-segment N+1 growth. Measured scoped
     # counts after request-scoped read deduplication are 29/41/42; the budgets
-    # include only a small fixed-query margin, not a per-segment allowance.
-    [(False, False, "off", 32), (False, True, "both", 44), (True, False, "both", 45)],
+    # include only a small fixed-query margin, not a per-segment allowance. A
+    # performance plan's units are rows now, so freezing its snapshot reads them
+    # once more than it did while they rode on the plan's own row.
+    [(False, False, "off", 32), (False, True, "both", 46), (True, False, "both", 47)],
     ids=["strict-single", "directed-context", "named-cast-context"],
 )
 def test_segment_reader_scoped_settings_preserve_rich_payload(
@@ -509,12 +511,18 @@ def test_segment_reader_displays_legacy_annotation_and_frozen_version(case):
         session.flush()
         run_id = run.id
         plan = session.get(m.PerformancePlan, adopted["id"])
-        annotations = dict(plan.manual_annotations_json)
-        annotations[segment_id] = {
-            **annotations[segment_id],
-            "delivery": {"instruction": "Current direction"},
-        }
-        plan.manual_annotations_json = annotations
+        annotations = performance_entries.annotations(session, plan)
+        performance_entries.set_annotations(
+            session,
+            plan,
+            {
+                segment_id: {
+                    **annotations[segment_id],
+                    "delivery": {"instruction": "Current direction"},
+                }
+            },
+            manual=True,
+        )
 
     current = services["generation"].list_segments(case["session_id"])["items"][0]
     frozen = services["generation"].list_segments(

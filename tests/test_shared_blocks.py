@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import func, insert, select
 
 from pandrator.web import models as m
-from pandrator.web import plan_blocks
+from pandrator.web import performance_entries, plan_blocks
 from pandrator.web.audiobook_resegmentation import copy_unchanged_annotations
 from pandrator.web.database import Database
 from pandrator.web.generation_review import revise_topology_batch_in_session
@@ -427,7 +427,14 @@ def annotated_plan(book: SimpleNamespace, ids: list[str]) -> str:
             plan_revision_id=book.revision_id,
             base_signature="signature",
             settings_json={"character_dictionary": []},
-            units_json=[
+            status="adopted",
+        )
+        session.add(plan)
+        session.flush()
+        performance_entries.write_plan(
+            session,
+            plan,
+            [
                 {
                     "id": block_id,
                     "ordinal": ordinal,
@@ -436,14 +443,11 @@ def annotated_plan(book: SimpleNamespace, ids: list[str]) -> str:
                 }
                 for ordinal, block_id in enumerate(ids)
             ],
-            manual_annotations_json={
+            {
                 block_id: {"locked": False, "source_hash": f"source-{ordinal}"}
                 for ordinal, block_id in enumerate(ids)
             },
-            status="adopted",
         )
-        session.add(plan)
-        session.flush()
         return plan.id
 
 
@@ -527,9 +531,11 @@ def test_the_speaker_plan_and_sound_cues_follow_the_kept_blocks(book) -> None:
             select(PerformancePlan).where(PerformancePlan.plan_revision_id == second)
         )
         assert plan is not None
-        assert [unit["id"] for unit in plan.units_json if unit["id"] in untouched] == (
-            list(untouched)
-        )
+        assert [
+            unit["id"]
+            for unit in performance_entries.units(session, plan)
+            if unit["id"] in untouched
+        ] == list(untouched)
     cues = sound_cues(book)
     assert [cue["anchor"].get("segment_id") for cue in cues] == [anchored]
     assert [cue["placement"] for cue in cues] == ["ready"]

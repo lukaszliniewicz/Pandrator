@@ -14,7 +14,7 @@ import requests
 from sqlalchemy import event, func, select
 
 from pandrator.web import models as m
-from pandrator.web import plan_blocks
+from pandrator.web import performance_entries, plan_blocks
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
 from pandrator.web.generation_audio_identity import AudioIdentityContext
 from pandrator.web.jobs import Worker
@@ -140,10 +140,13 @@ def test_registered_copy_member_edit_adopt_recopy_and_generation(performance, mo
         draft = next(row for row in plans if row.settings_json["annotation_format"] == "pssml")
         draft_id, revision_id = draft.id, draft.plan_revision_id
         assert draft.base_signature == plan_signature(unit, revision_id)
-        assert p.ids[0] not in draft.units_json[0]["speech_xml"]
-        assert target_ids[0] in draft.units_json[0]["speech_xml"]
-        assert 'ref="fred"' in draft.units_json[0]["speech_xml"]
-        assert not (set(p.ids) & set(draft.manual_annotations_json))
+        (first_unit,) = performance_entries.units(unit, draft, [target_ids[0]])
+        assert p.ids[0] not in first_unit["speech_xml"]
+        assert target_ids[0] in first_unit["speech_xml"]
+        assert 'ref="fred"' in first_unit["speech_xml"]
+        assert not (
+            set(p.ids) & set(performance_entries.annotations(unit, draft))
+        )
     with f.case.database.immediate_session() as unit:
         unit.delete(unit.get_one(m.WorkspaceMembership, (u.workspace_id, u.alice_id)))
     base = f"/api/v1/sessions/{target}/performance-plans"
@@ -235,8 +238,10 @@ def test_unavailable_current_performance_blocks_before_units_or_annotation_bodie
                 assert saved == [] and unavailable == 1
     finally:
         event.remove(f.case.database.engine, "before_cursor_execute", observe)
-    assert not any("SELECT performance_plans.id, performance_plans.units_json" in sql
-        or "performance_batches.annotations_json" in sql for sql in statements)
+    # The plan row's settings and how many units it holds are read; a unit or
+    # a record body is not.
+    assert not any("performance_entries.spoken_text" in sql
+        or "annotation_json" in sql for sql in statements)
 
 
 def edit_in_place(p, index, text):
@@ -282,10 +287,19 @@ def test_a_current_plan_with_units_from_before_structure_fields_keeps_every_entr
     with f.case.database.immediate_session() as unit:
         plan = unit.get_one(m.PerformancePlan, p.adopted["id"])
         assert plan.base_signature == plan_signature(unit, plan.plan_revision_id)
-        plan.units_json = [
-            {key: value for key, value in item.items() if key not in STRUCTURE_FIELDS}
-            for item in plan.units_json
-        ]
+        units = performance_entries.unit_map(unit, plan)
+        performance_entries.set_units(
+            unit,
+            plan,
+            [
+                {
+                    key: value
+                    for key, value in item.items()
+                    if key not in STRUCTURE_FIELDS
+                }
+                for item in units.values()
+            ],
+        )
     snapshot = capture_source(f, p.source)
     assert snapshot.ready, snapshot.blockers
     (row,) = adopted_rows(snapshot)
@@ -361,7 +375,9 @@ def test_copy_keeps_an_adopted_plan_with_a_fitted_and_a_review_segment(performan
         signature = plan_signature(unit, revision_id)
         plan_id = plan.id
         assert plan.base_signature != signature
-        assert [unit["id"] for unit in plan.units_json] == target_ids[1:]
+        assert [
+            entry["id"] for entry in performance_entries.units(unit, plan)
+        ] == target_ids[1:]
     read = body(u.alice.get(f"/api/v1/sessions/{target}/performance-plans/{plan_id}"))
     assert read["status"] == "adopted" and read["stale"] is True
     assert read["review_segment_count"] == 1 and read["changed_segment_count"] == 1
@@ -411,7 +427,10 @@ def test_a_speaker_plan_copy_in_the_copied_project_sees_a_fitted_block_as_unchan
             .where(m.PerformancePlan.session_id == target))
         revision_id, plan_id = plan.plan_revision_id, plan.id
         assert plan.base_signature == plan_signature(unit, revision_id)
-        assert all("source_hash" not in item for item in plan.units_json)
+        assert all(
+            "source_hash" not in item
+            for item in performance_entries.units(unit, plan)
+        )
         target_ids = [row.id for row in unit.scalars(select(m.GenerationSegment)
             .where(m.GenerationSegment.plan_revision_id == revision_id)
             .order_by(m.GenerationSegment.ordinal))]
@@ -438,7 +457,9 @@ def test_a_speaker_plan_copy_in_the_copied_project_sees_a_fitted_block_as_unchan
     edited_copy = plan_copy(u.alice, u.ah, target, revision_id, plan_id)
     assert (edited_copy["copied_count"], edited_copy["skipped_count"]) == (1, 2)
     with f.case.database.snapshot_session() as unit:
-        seeded = unit.get_one(m.PerformancePlan, edited_copy["id"]).manual_annotations_json
+        seeded = performance_entries.annotations(
+            unit, unit.get_one(m.PerformancePlan, edited_copy["id"])
+        )
     assert set(seeded) == {target_ids[0]}
 
 
@@ -528,7 +549,7 @@ def test_a_new_draft_on_a_judged_adopted_plan_keeps_its_baseline_in_the_copy(per
         assert draft.settings_json["base_adopted_plan_id"] == plans["adopted"].id
         assert draft.base_signature == plan_signature(unit, draft.plan_revision_id)
         assert plans["adopted"].base_signature != draft.base_signature
-        assert len(draft.units_json) == 3
+        assert len(performance_entries.units(unit, draft)) == 3
 
 
 def test_an_adopted_plan_on_a_fully_removed_revision_is_copied_without_units(performance):
@@ -546,7 +567,8 @@ def test_an_adopted_plan_on_a_fully_removed_revision_is_copied_without_units(per
     with f.case.database.snapshot_session() as unit:
         (plan,) = unit.scalars(select(m.PerformancePlan)
             .where(m.PerformancePlan.session_id == copied["source_session_id"]))
-        assert plan.status == "adopted" and plan.units_json == []
+        assert plan.status == "adopted"
+        assert performance_entries.units(unit, plan) == []
 
 
 def adopt(p, plan):
@@ -571,7 +593,9 @@ def test_a_pssml_plan_seeded_from_another_plan_is_copied(performance, mode):
         "expected_plan_revision_id": p.speech["active_revision_id"], "mode": mode,
         "annotation_format": "pssml", "copy_from_id": source["id"]}, status=201)
     with f.case.database.snapshot_session() as unit:
-        units = unit.get_one(m.PerformancePlan, seeded["id"]).units_json
+        units = performance_entries.units(
+            unit, unit.get_one(m.PerformancePlan, seeded["id"])
+        )
     assert [item.get("legacy_annotation") for item in units] == [True] * 3
     adopt(p, body(u.alice.get(p.root + "/" + seeded["id"])))
 
@@ -587,16 +611,25 @@ def test_a_pssml_plan_seeded_from_another_plan_is_copied(performance, mode):
         assert plan.status == "adopted"
         assert plan.base_signature == plan_signature(unit, plan.plan_revision_id)
         assert [record["delivery"]["instruction"] for record in
-            plan.manual_annotations_json.values()] == [f"direction {index}" for index in range(3)]
+            performance_entries.annotations(unit, plan).values()] == [
+                f"direction {index}" for index in range(3)]
 
 
 def test_stale_draft_and_historical_body_are_not_loaded_or_copied(performance):
     p, f = performance, performance.f
     with f.case.database.immediate_session() as unit:
         for status, signature in (("draft", "stale"), ("superseded", "historical")):
-            unit.add(m.PerformancePlan(session_id=p.source["id"],
+            plan = m.PerformancePlan(session_id=p.source["id"],
                 plan_revision_id=p.speech["active_revision_id"], base_signature=signature,
-                status=status, units_json=[{"unqualified": "old-private-body"}]))
+                status=status)
+            unit.add(plan)
+            unit.flush()
+            performance_entries.write_plan(
+                unit,
+                plan,
+                [{"id": p.ids[0], "ordinal": 0, "unqualified": "old-private-body"}],
+                {},
+            )
     snapshot = capture_source(f, p.source)
     assert snapshot.ready and "old-private-body" not in snapshot.state_json
     assert len(json.loads(snapshot.state_json)["rows"]["performance_plans"]) == 3

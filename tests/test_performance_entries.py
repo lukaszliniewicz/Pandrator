@@ -1,0 +1,511 @@
+"""A speaker plan's entries are rows, read and written by one module.
+
+Every test here goes through ``performance_entries``, or through a service that
+does: no test names either table except where it proves a row is gone.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import text
+
+from pandrator.web import models as m
+from pandrator.web import performance_entries, plan_blocks
+from pandrator.web.database import Database, sqlite_url, upgrade_database
+from pandrator.web.session_purge import SessionPurgeService
+from pandrator.web.sessions import SessionService
+from tests.test_performance_plans import case as case  # noqa: F401
+from tests.test_performance_plans import create, edit, get
+from tests.web_test_support import prepare_web_test_data_root
+
+MIGRATIONS = Path(__file__).resolve().parents[1] / "pandrator/web/migrations"
+BEFORE_ENTRIES = "0092_block_content_hash"
+AFTER_ENTRIES = "0093_performance_plan_entries"
+TEXTS = (
+    "The request was rejected.",
+    "Yet this defeat would be temporary.",
+    "Membership doubled soon afterwards.",
+)
+
+
+def stored_plan(session, case, *, status="draft") -> m.PerformancePlan:
+    """A plan row with no content of its own."""
+
+    plan = m.PerformancePlan(
+        session_id=case["session_id"],
+        plan_revision_id=case["revision_id"],
+        base_signature="signature",
+        settings_json={"character_dictionary": []},
+        status=status,
+    )
+    session.add(plan)
+    session.flush()
+    return plan
+
+
+def units_for(ids) -> list[dict]:
+    return [
+        {
+            "id": block_id,
+            "ordinal": ordinal,
+            "text": TEXTS[ordinal],
+            "spoken_text": TEXTS[ordinal],
+            "speech_xml": f'<segment id="{block_id}">{TEXTS[ordinal]}</segment>',
+        }
+        for ordinal, block_id in enumerate(ids)
+    ]
+
+
+def test_a_written_plan_reads_back_as_it_was_written(case):
+    ids = case["segment_ids"]
+    units = [
+        {
+            "id": ids[0],
+            "ordinal": 7,
+            "text": TEXTS[0],
+            "spoken_text": TEXTS[0],
+            "section_id": None,
+            "timing": {"start_ms": 0},
+            "speech_xml": f'<segment id="{ids[0]}">{TEXTS[0]}</segment>',
+        },
+        {
+            "id": ids[1],
+            "ordinal": 8,
+            "text": TEXTS[1],
+            "spoken_text": TEXTS[1],
+            "source_hash": "v2:abc",
+            "node_kind": "paragraph",
+        },
+    ]
+    records = {
+        ids[0]: {"decision": "steer", "locked": False},
+        ids[2]: {"decision": "none", "locked": True},
+    }
+    with case["services"]["database"].immediate_session() as session:
+        plan = stored_plan(session, case)
+        performance_entries.write_plan(session, plan, units, records)
+        read_units = performance_entries.units(session, plan)
+        by_id = performance_entries.unit_map(session, plan)
+        read_records = performance_entries.annotations(session, plan)
+        missing = performance_entries.unannotated(session, plan)
+        count = performance_entries.unit_count(session, plan)
+
+    assert [unit["id"] for unit in read_units] == [ids[0], ids[1]]
+    first = by_id[ids[0]]
+    # A key whose value is None is kept, and a key the unit never had stays out.
+    assert first["section_id"] is None
+    assert "source_hash" not in first and "node_kind" not in first
+    assert first["timing"] == {"start_ms": 0}
+    assert first["speech_xml"] == units[0]["speech_xml"]
+    second = by_id[ids[1]]
+    assert second["source_hash"] == "v2:abc" and second["node_kind"] == "paragraph"
+    assert "section_id" not in second and "timing" not in second
+    assert read_records == records
+    assert missing == [ids[1]]
+    assert count == 2
+
+
+def test_a_units_position_comes_from_the_plans_revision(case):
+    ids = case["segment_ids"]
+    with case["services"]["database"].immediate_session() as session:
+        plan = stored_plan(session, case)
+        performance_entries.write_plan(
+            session,
+            plan,
+            [{"id": ids[2], "ordinal": 99, "spoken_text": TEXTS[2]}],
+            {},
+        )
+        unit = performance_entries.unit_map(session, plan)[ids[2]]
+    assert unit["ordinal"] == 2
+
+
+def test_a_batch_record_never_replaces_a_manual_one(case):
+    ids = case["segment_ids"]
+    with case["services"]["database"].immediate_session() as session:
+        plan = stored_plan(session, case)
+        performance_entries.write_plan(
+            session,
+            plan,
+            units_for(ids),
+            {ids[0]: {"decision": "steer", "delivery": {"instruction": "A person"}}},
+        )
+        performance_entries.set_annotations(
+            session, plan, {ids[0]: {"decision": "none"}}, manual=False
+        )
+        performance_entries.set_annotations(
+            session, plan, {ids[1]: {"decision": "none"}}, manual=False
+        )
+        after_batch = performance_entries.annotations(session, plan)
+        performance_entries.set_annotations(
+            session,
+            plan,
+            {ids[0]: {"decision": "none", "delivery": {"instruction": "A later person"}}},
+            manual=True,
+        )
+        after_manual = performance_entries.annotations(session, plan)
+
+    assert after_batch[ids[0]]["delivery"]["instruction"] == "A person"
+    assert after_batch[ids[1]] == {"decision": "none"}
+    assert after_manual[ids[0]]["delivery"]["instruction"] == "A later person"
+
+
+def test_a_manual_edit_made_during_a_lease_survives_the_batch(case):
+    plan = create(case, mode="passive")
+    claim = case["post"]("/" + plan["id"] + "/claim").get_json()
+    edit(case, plan, index=0, instruction="Written while leased")
+    items = [
+        {"segment_id": key, "annotation": {"decision": "none"}}
+        for key in case["segment_ids"]
+    ]
+    submitted = case["post"](
+        f"/{plan['id']}/batches/{claim['batch_id']}/submit",
+        {"lease_token": claim["lease_token"], "items": items},
+    )
+    assert submitted.status_code == 200, submitted.get_json()
+    with case["services"]["database"].session() as session:
+        records = performance_entries.annotations(
+            session, session.get(m.PerformancePlan, plan["id"])
+        )
+    first = records[case["segment_ids"][0]]
+    assert first["locked"] is True
+    assert first["delivery"]["instruction"] == "Written while leased"
+    assert records[case["segment_ids"][1]] == {"decision": "none", "confidence": "medium",
+        "delivery": {"cadence": "", "emotion": "", "emotion_intensity": None,
+            "emphasis": "", "instruction": "", "pace": ""},
+        "events": [], "locked": False, "reason": "", "schema": "pandrator.performance/v1",
+        "spans": []}
+
+
+def test_a_plan_count_reads_a_batch_record_and_a_manual_one(case):
+    plan = create(case, mode="passive")
+    claim = case["post"]("/" + plan["id"] + "/claim").get_json()
+    items = [
+        {"segment_id": case["segment_ids"][0], "annotation": {"decision": "none"}},
+        {
+            "segment_id": case["segment_ids"][1],
+            "annotation": {
+                "decision": "steer",
+                "delivery": {"instruction": "From the batch"},
+            },
+        },
+        {"segment_id": case["segment_ids"][2], "annotation": {"decision": "none"}},
+    ]
+    submitted = case["post"](
+        f"/{plan['id']}/batches/{claim['batch_id']}/submit",
+        {"lease_token": claim["lease_token"], "items": items},
+    )
+    assert submitted.status_code == 200, submitted.get_json()
+    plan = edit(case, get(case, plan), index=2, instruction="A person", locked=True)
+    assert (plan["analysed_count"], plan["steered_count"], plan["locked_count"]) == (3, 2, 1)
+
+
+def test_move_and_drop(case):
+    ids = case["segment_ids"]
+    with case["services"]["database"].immediate_session() as session:
+        plan = stored_plan(session, case)
+        performance_entries.write_plan(
+            session,
+            plan,
+            units_for(ids[:2]),
+            {ids[0]: {"decision": "steer"}},
+        )
+        performance_entries.move(
+            session,
+            plan,
+            ids[0],
+            ids[2],
+            {"id": ids[2], "text": TEXTS[2], "spoken_text": TEXTS[2]},
+            {"decision": "steer"},
+        )
+        moved = performance_entries.unit_map(session, plan)
+        after_move = performance_entries.annotations(session, plan)
+        performance_entries.drop(session, plan, [ids[1]])
+        remaining = performance_entries.units(session, plan)
+        after_drop = performance_entries.annotations(session, plan)
+
+    assert list(moved) == [ids[1], ids[2]]
+    assert moved[ids[2]]["text"] == TEXTS[2]
+    assert moved[ids[2]]["ordinal"] == 2
+    assert after_move == {ids[2]: {"decision": "steer"}}
+    assert [unit["id"] for unit in remaining] == [ids[2]]
+    assert after_drop == {ids[2]: {"decision": "steer"}}
+
+
+def test_a_purged_session_leaves_no_entry_behind(tmp_path):
+    paths = prepare_web_test_data_root(tmp_path / "purge")
+    database = Database(paths.database)
+    try:
+        record = SessionService(database).create("Entry purge", source_language="en")
+        with database.immediate_session() as session:
+            plan = m.GenerationPlan(session_id=record.id)
+            session.add(plan)
+            session.flush()
+            revision = m.GenerationPlanRevision(
+                plan_id=plan.id, revision_number=1, content_hash="hash"
+            )
+            session.add(revision)
+            session.flush()
+            (block,) = plan_blocks.add_blocks(
+                session,
+                revision.id,
+                [({"ordinal": 0, "text": TEXTS[0], "alignment_group": None}, None)],
+            )
+            session.flush()
+            plan.active_revision_id = revision.id
+            performed = m.PerformancePlan(
+                session_id=record.id,
+                plan_revision_id=revision.id,
+                base_signature="signature",
+                settings_json={},
+            )
+            session.add(performed)
+            session.flush()
+            performance_entries.write_plan(
+                session,
+                performed,
+                [{"id": block.id, "ordinal": 0, "spoken_text": TEXTS[0]}],
+                {block.id: {"decision": "none"}},
+            )
+        trashed = SessionService(database).trash(record.id, record.revision)
+        purge = SessionPurgeService(database, paths)
+        preview = purge.preview(record.id)
+        assert preview["can_purge"], preview
+        result = purge.purge(record.id, trashed.revision, preview["impact_token"])
+        assert result["state"] == "complete"
+        with database.session() as session:
+            assert session.execute(
+                text("SELECT COUNT(*) FROM performance_entries")
+            ).scalar_one() == 0
+            assert session.execute(
+                text("SELECT COUNT(*) FROM performance_plan_entries")
+            ).scalar_one() == 0
+    finally:
+        database.dispose()
+
+
+def _config(path: Path) -> Config:
+    config = Config()
+    config.set_main_option("script_location", str(MIGRATIONS))
+    config.set_main_option("sqlalchemy.url", sqlite_url(path))
+    return config
+
+
+def _insert_plan(session, values: dict) -> None:
+    """Write one plan at the schema before the entries existed."""
+
+    session.execute(
+        text(
+            "INSERT INTO performance_plans (id, session_id, plan_revision_id, "
+            "base_signature, settings_json, units_json, manual_annotations_json, "
+            "status, version, created_at, adopted_at) VALUES (:id, :session_id, "
+            ":plan_revision_id, :base_signature, :settings_json, :units_json, "
+            ":manual_annotations_json, :status, :version, :created_at, NULL)"
+        ),
+        {
+            **values,
+            "settings_json": json.dumps(values["settings_json"]),
+            "units_json": json.dumps(values["units_json"]),
+            "manual_annotations_json": json.dumps(values["manual_annotations_json"]),
+            "created_at": m.utcnow(),
+        },
+    )
+
+
+def test_the_migration_moves_every_plan_to_entries(tmp_path):
+    path = tmp_path / "entries.sqlite3"
+    upgrade_database(path)
+    command.downgrade(_config(path), BEFORE_ENTRIES)
+    database = Database(path)
+    try:
+        record = SessionService(database).create("Migrated entries", source_language="en")
+        with database.immediate_session() as session:
+            plan = m.GenerationPlan(session_id=record.id)
+            session.add(plan)
+            session.flush()
+            revision = m.GenerationPlanRevision(
+                plan_id=plan.id, revision_number=1, content_hash="hash"
+            )
+            older = m.GenerationPlanRevision(
+                plan_id=plan.id, revision_number=0, content_hash="older"
+            )
+            session.add_all([revision, older])
+            session.flush()
+            blocks = plan_blocks.add_blocks(
+                session,
+                revision.id,
+                [
+                    (
+                        {
+                            "ordinal": ordinal,
+                            "text": TEXTS[ordinal],
+                            "alignment_group": None,
+                        },
+                        None,
+                    )
+                    for ordinal in range(3)
+                ],
+            )
+            (unlisted,) = plan_blocks.add_blocks(
+                session,
+                older.id,
+                [({"ordinal": 0, "text": TEXTS[0], "alignment_group": None}, None)],
+            )
+            session.flush()
+            first, second, third = (block.id for block in blocks)
+            draft_units_json = [
+                {
+                    "id": first,
+                    "ordinal": 0,
+                    "text": TEXTS[0],
+                    "spoken_text": TEXTS[0],
+                    "speech_xml": f'<segment id="{first}">{TEXTS[0]}</segment>',
+                },
+                {
+                    "id": second,
+                    "ordinal": 1,
+                    "text": TEXTS[1],
+                    "spoken_text": TEXTS[1],
+                },
+                {
+                    "id": unlisted.id,
+                    "ordinal": 0,
+                    "text": TEXTS[0],
+                    "spoken_text": TEXTS[0],
+                },
+                {
+                    "id": "no-such-block",
+                    "ordinal": 2,
+                    "spoken_text": TEXTS[2],
+                },
+            ]
+            batch_first = {first: {"decision": "steer"}, "no-such-block": {"decision": "none"}}
+            batch_second = {second: {"decision": "none"}}
+            manual_batch = {first: {"decision": "steer", "locked": True}}
+            manual_extra = {third: {"decision": "none"}}
+            expected_manual = {**manual_batch, **manual_extra}
+            _insert_plan(
+                session,
+                {
+                    "id": "draft-plan",
+                    "session_id": record.id,
+                    "plan_revision_id": revision.id,
+                    "base_signature": "signature",
+                    "settings_json": {"character_dictionary": []},
+                    "units_json": draft_units_json,
+                    "manual_annotations_json": expected_manual,
+                    "status": "draft",
+                    "version": 4,
+                },
+            )
+            session.add_all(
+                [
+                    m.PerformanceBatch(
+                        performance_plan_id="draft-plan",
+                        ordinal=0,
+                        segment_ids_json=[first],
+                        status="completed",
+                        annotations_json=batch_first,
+                    ),
+                    m.PerformanceBatch(
+                        performance_plan_id="draft-plan",
+                        ordinal=1,
+                        segment_ids_json=[second],
+                        status="completed",
+                        annotations_json=batch_second,
+                    ),
+                    m.PerformanceBatch(
+                        performance_plan_id="draft-plan",
+                        ordinal=2,
+                        segment_ids_json=[third],
+                        status="pending",
+                        annotations_json=manual_extra,
+                    ),
+                ]
+            )
+            adopted_units_json = [
+                {
+                    "id": first,
+                    "ordinal": 0,
+                    "text": TEXTS[0],
+                    "spoken_text": TEXTS[0],
+                },
+                {
+                    "id": second,
+                    "ordinal": 1,
+                    "text": TEXTS[1],
+                    "spoken_text": TEXTS[1],
+                },
+            ]
+            adopted_record = {second: {"decision": "steer", "locked": False}}
+            _insert_plan(
+                session,
+                {
+                    "id": "adopted-plan",
+                    "session_id": record.id,
+                    "plan_revision_id": revision.id,
+                    "base_signature": "signature",
+                    "settings_json": {"character_dictionary": []},
+                    "units_json": adopted_units_json,
+                    "manual_annotations_json": adopted_record,
+                    "status": "adopted",
+                    "version": 1,
+                },
+            )
+    finally:
+        database.dispose()
+
+    command.upgrade(_config(path), AFTER_ENTRIES)
+
+    database = Database(path)
+    try:
+        with database.session() as session:
+            draft = session.get(m.PerformancePlan, "draft-plan")
+            adopted = session.get(m.PerformancePlan, "adopted-plan")
+            assert draft is not None and adopted is not None
+            draft_units = performance_entries.units(session, draft)
+            draft_records = performance_entries.annotations(session, draft)
+            adopted_units = performance_entries.units(session, adopted)
+            adopted_records = performance_entries.annotations(session, adopted)
+            manual_flags = dict(
+                session.execute(
+                    text(
+                        "SELECT block_id, manual FROM performance_entries "
+                        "WHERE session_id = :session_id"
+                    ),
+                    {"session_id": record.id},
+                ).all()
+            )
+            columns = {
+                row[0]
+                for row in session.execute(
+                    text("PRAGMA table_info(performance_plans)")
+                ).all()
+            }
+        # Key for key: a unit the revision lists comes back as the document
+        # held it; a unit whose block it does not list, or whose block is gone,
+        # does not come back at all.
+        assert draft_units == draft_units_json[:2]
+        assert adopted_units == adopted_units_json
+        # A completed batch's records are merged in its order, the manual ones
+        # on top; a pending batch's are not read.
+        assert draft_records == {
+            first: expected_manual[first],
+            second: batch_second[second],
+            third: expected_manual[third],
+        }
+        assert adopted_records == adopted_record
+        assert bool(manual_flags[first]) and bool(manual_flags[third])
+        assert not manual_flags[second]
+        assert "units_json" not in columns and "manual_annotations_json" not in columns
+    finally:
+        database.dispose()
+
+    # The rows are the only copy of these plans now, so going back is refused
+    # rather than leaving the plans empty.
+    with pytest.raises(RuntimeError, match="entries back into two documents"):
+        command.downgrade(_config(path), BEFORE_ENTRIES)

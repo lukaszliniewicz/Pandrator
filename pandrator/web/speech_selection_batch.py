@@ -229,7 +229,7 @@ def _compile(services: Any, session, session_id: str, state: _BatchState, detail
         session, session_id, state.revision_id, ids[0], state.candidates[ids[0]],
         state.characters, state.controls_revision, state.signature, state.runtime,
     )
-    for unit in transient.units_json:
+    for unit in transient.units:
         if unit["id"] in state.candidates:
             unit["speech_xml"] = state.candidates[unit["id"]]
     summaries = []

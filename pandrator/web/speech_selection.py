@@ -294,7 +294,7 @@ def _transient_plan(
     controls_revision: int,
     signature: str,
     runtime: Mapping[str, Any],
-) -> m.PerformancePlan:
+) -> plans.TransientPlan:
     units: list[dict[str, Any]] = []
     rows = session.scalars(
         select(m.GenerationSegment)
@@ -348,15 +348,13 @@ def _transient_plan(
         "context_max_chars": context_max,
         "workflow_kind": "selection_preview",
     }
-    return m.PerformancePlan(
+    return plans.TransientPlan(
         id=f"selection-preview-{uuid.uuid4().hex}",
         session_id=session_id,
         plan_revision_id=revision_id,
         base_signature=signature,
         settings_json=settings,
-        units_json=units,
-        manual_annotations_json={},
-        status="draft",
+        units=units,
     )
 
 

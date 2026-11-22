@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import delete, event, func, insert, select
 
 from pandrator.logic.speech_markup import parse_speech_markup, plain_speech_markup
-from pandrator.web import block_successors, plan_blocks
+from pandrator.web import block_successors, performance_entries, plan_blocks
 from pandrator.web import models as m
 from pandrator.web.database import Database
 from pandrator.web.jobs import JobQueue
@@ -376,7 +376,14 @@ def plan_with_entries(book: SimpleNamespace, block_id: str, status: str) -> str:
             plan_revision_id=book.second,
             base_signature="signature",
             settings_json={"character_dictionary": []},
-            units_json=[
+            status=status,
+        )
+        session.add(plan)
+        session.flush()
+        performance_entries.write_plan(
+            session,
+            plan,
+            [
                 {
                     "id": block_id,
                     "ordinal": 1,
@@ -385,11 +392,8 @@ def plan_with_entries(book: SimpleNamespace, block_id: str, status: str) -> str:
                     "speech_xml": markup,
                 }
             ],
-            manual_annotations_json={block_id: {"_speech_xml": markup, "locked": False}},
-            status=status,
+            {block_id: {"_speech_xml": markup, "locked": False}},
         )
-        session.add(plan)
-        session.flush()
         session.add(
             PerformanceBatch(
                 performance_plan_id=plan.id,
@@ -417,20 +421,22 @@ def test_rename_blocks_moves_every_entry_of_the_revisions_plans(book) -> None:
         for plan_id in (adopted, draft):
             plan = session.get(PerformancePlan, plan_id)
             assert plan is not None
-            assert [unit["id"] for unit in plan.units_json] == [successor.id]
+            units = performance_entries.units(session, plan)
+            assert [unit["id"] for unit in units] == [successor.id]
             assert {
                 name: unit[name]
-                for unit in plan.units_json
+                for unit in units
                 for name in ("ordinal", "spoken_text", "source_hash")
             } == {
                 "ordinal": 1,
                 "spoken_text": TEXTS[1],
                 "source_hash": "source-hash",
             }
-            assert f'id="{successor.id}"' in plan.units_json[0]["speech_xml"]
-            assert list(plan.manual_annotations_json) == [successor.id]
-            assert f'id="{successor.id}"' in plan.manual_annotations_json[successor.id]["_speech_xml"]
-            assert plan.manual_annotations_json[successor.id]["locked"] is False
+            assert f'id="{successor.id}"' in units[0]["speech_xml"]
+            records = performance_entries.annotations(session, plan)
+            assert list(records) == [successor.id]
+            assert f'id="{successor.id}"' in records[successor.id]["_speech_xml"]
+            assert records[successor.id]["locked"] is False
             batch = session.scalar(
                 select(PerformanceBatch).where(PerformanceBatch.performance_plan_id == plan_id)
             )
@@ -451,12 +457,16 @@ def test_rename_blocks_moves_a_non_canonical_annotation_markup(book) -> None:
             plan_revision_id=book.second,
             base_signature="signature",
             settings_json={"character_dictionary": []},
-            units_json=[{"id": shared, "ordinal": 1, "spoken_text": text}],
-            manual_annotations_json={shared: {"_speech_xml": legacy, "locked": True}},
             status="adopted",
         )
         session.add(plan)
         session.flush()
+        performance_entries.write_plan(
+            session,
+            plan,
+            [{"id": shared, "ordinal": 1, "spoken_text": text}],
+            {shared: {"_speech_xml": legacy, "locked": True}},
+        )
         plan_id = plan.id
 
     with book.database.immediate_session() as session:
@@ -468,8 +478,9 @@ def test_rename_blocks_moves_a_non_canonical_annotation_markup(book) -> None:
     with book.database.snapshot_session() as session:
         plan = session.get(PerformancePlan, plan_id)
         assert plan is not None
-        assert list(plan.manual_annotations_json) == [successor.id]
-        record = plan.manual_annotations_json[successor.id]
+        records = performance_entries.annotations(session, plan)
+        assert list(records) == [successor.id]
+        record = records[successor.id]
         assert record["locked"] is True
         xml = record["_speech_xml"]
         assert f'id="{successor.id}"' in xml and f'id="{shared}"' not in xml
@@ -482,21 +493,26 @@ def test_a_fork_succeeds_when_an_entrys_markup_no_longer_validates(book) -> None
     # the entry is left out and the block goes to review, as when a plan is
     # carried to a new revision. The edit that needed the successor succeeds.
     outdated = f'<segment version="1" id="{shared}">Other words entirely.</segment>'
+    kept = book.second_ids[0]
     with book.database.immediate_session() as session:
         plan = PerformancePlan(
             session_id=book.session_id,
             plan_revision_id=book.second,
             base_signature="signature",
             settings_json={"character_dictionary": []},
-            units_json=[
-                {"id": "another-block", "ordinal": 0, "spoken_text": TEXTS[0]},
-                {"id": shared, "ordinal": 1, "spoken_text": TEXTS[1], "speech_xml": outdated},
-            ],
-            manual_annotations_json={shared: {"_speech_xml": outdated}},
             status="adopted",
         )
         session.add(plan)
         session.flush()
+        performance_entries.write_plan(
+            session,
+            plan,
+            [
+                {"id": kept, "ordinal": 0, "spoken_text": TEXTS[0]},
+                {"id": shared, "ordinal": 1, "spoken_text": TEXTS[1], "speech_xml": outdated},
+            ],
+            {shared: {"_speech_xml": outdated}},
+        )
         plan_id = plan.id
 
     with book.database.immediate_session() as session:
@@ -508,8 +524,8 @@ def test_a_fork_succeeds_when_an_entrys_markup_no_longer_validates(book) -> None
     with book.database.snapshot_session() as session:
         plan = session.get(PerformancePlan, plan_id)
         assert plan is not None
-        assert [unit["id"] for unit in plan.units_json] == ["another-block"]
-        assert plan.manual_annotations_json == {}
+        assert [unit["id"] for unit in performance_entries.units(session, plan)] == [kept]
+        assert performance_entries.annotations(session, plan) == {}
 
 
 def test_rename_blocks_leaves_another_revisions_plan_alone(book) -> None:
@@ -523,17 +539,23 @@ def test_rename_blocks_leaves_another_revisions_plan_alone(book) -> None:
             session_id=book.session_id,
             plan_revision_id=book.first,
             base_signature="signature",
-            units_json=[{"id": shared, "ordinal": 1, "spoken_text": text, "speech_xml": markup}],
-            manual_annotations_json={shared: {"_speech_xml": markup}},
+            settings_json={"character_dictionary": []},
             status="adopted",
         )
         session.add(plan)
         session.flush()
+        performance_entries.write_plan(
+            session,
+            plan,
+            [{"id": shared, "ordinal": 1, "spoken_text": text, "speech_xml": markup}],
+            {shared: {"_speech_xml": markup}},
+        )
         plan_id = plan.id
         rename_blocks(session, book.second, {shared: "some-successor"}, {"some-successor": text})
 
     with book.database.snapshot_session() as session:
-        assert session.get(PerformancePlan, plan_id).units_json[0]["id"] == shared
+        plan = session.get(PerformancePlan, plan_id)
+        assert performance_entries.units(session, plan)[0]["id"] == shared
 
 
 def sound_plan(book: SimpleNamespace, anchors: list[dict[str, Any]]) -> str:

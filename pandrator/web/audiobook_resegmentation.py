@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter
-from copy import deepcopy
 
 from sqlalchemy import select
 
@@ -47,6 +46,7 @@ def copy_unchanged_annotations(
     revision replaced inside itself is followed through the successor recorded
     in ``generation_block_parents``.
     """
+    from . import performance_entries
     from .performance_annotations import plan_annotations as _annotations
     from .speech_annotation_records import normalized_record, record_markup
     from .speech_plan_context import semantic_context_window
@@ -85,17 +85,18 @@ def copy_unchanged_annotations(
     # The block behind each unit as the previous revision lists it now: that
     # revision may have given one of its blocks a successor after the unit was
     # written, and lineage alone does not record that.
+    previous_units = performance_entries.units(session, previous)
     previous_listed: dict[str, str] = plan_blocks.listed_successors(
         session,
         previous.plan_revision_id,
-        [str(unit["id"]) for unit in previous.units_json],
+        [str(unit["id"]) for unit in previous_units],
     )
     source_rows: dict[str, str] = {
         str(unit["id"]): previous_listed.get(str(unit["id"]), str(unit["id"]))
-        for unit in previous.units_json
+        for unit in previous_units
     }
     mapping = {
-        unit["id"]: [source_rows[str(unit["id"])]] for unit in previous.units_json
+        unit["id"]: [source_rows[str(unit["id"])]] for unit in previous_units
     }
     for step_revision_id, lineage in reversed(chain):
         mapping = {
@@ -116,7 +117,7 @@ def copy_unchanged_annotations(
                 old: [listed.get(child, child) for child in ids]
                 for old, ids in mapping.items()
             }
-    source_units = {unit["id"]: unit for unit in previous.units_json}
+    source_units = {unit["id"]: unit for unit in previous_units}
     targets = {unit["id"]: unit for unit in units}
     if annotations is None:
         annotations = _annotations(session, previous)
@@ -150,7 +151,7 @@ def copy_unchanged_annotations(
     target_counts = Counter(child for ids in mapping.values() for child in ids)
     old_contexts, new_contexts = {}, {}
     if context_settings is not None:
-        old_contexts = semantic_context_window(previous.units_json, context_settings)
+        old_contexts = semantic_context_window(previous_units, context_settings)
         new_contexts = semantic_context_window(units, context_settings)
     seed = {}
     for old, ids in mapping.items():
@@ -169,7 +170,7 @@ def copy_unchanged_annotations(
             or structure_key(old_row) != structure_key(new_row)
         ):
             continue
-        record = deepcopy(annotations.get(old))
+        record = annotations.get(old)
         if record is None:
             continue
         if (
