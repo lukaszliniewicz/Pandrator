@@ -6,24 +6,29 @@ annotation the plan has for that block, if it has one. ``performance_entries``
 holds the entries and ``performance_plan_entries`` lists which entry a plan uses
 for a block. Nothing else names either table.
 
-In this packet every entry is listed by exactly one plan, so ``set_annotations``,
-``set_units``, ``move``, ``drop`` and ``delete_plans`` update and delete entry
-rows in place. The next packet shares an entry between a plan derived from
-another and the plan it was derived from, and changes that rule: a row that more
-than one plan lists will be copied rather than edited, and removed only with the
-last list that names it.
+An entry may be listed by more than one plan, which is how a plan derived from
+another keeps what it does not change: :func:`share` lists the source plan's
+entries for the blocks a carried plan keeps. The rule that follows from it is
+that a writer never changes a row another plan lists. ``set_annotations``,
+``set_units`` and ``move`` find which of the entries they touch another plan
+also lists (:func:`states` shows the carry the same rows): an entry this plan
+alone lists is updated in place, a shared one is copied into a new row and this
+plan's list row is pointed at the copy. ``drop`` and ``delete_plans`` remove a
+plan's list rows and then only those entries that no list row names any more.
 
 Every call returns new dictionaries, which the caller owns, and no row or table
 is handed out. ``IN`` lists are chunked, as ``plan_blocks`` chunks them.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, bindparam, delete, func, insert, select, update
+from sqlalchemy import and_, bindparam, delete, func, insert, literal, or_, select, update
 from sqlalchemy.orm import Session
 
 from . import models as m
+from .speech_annotation_records import SPEECH_XML_KEY
 
 # How many IDs one statement names, as the block tables chunk them.
 _ROW_CHUNK = 500
@@ -169,6 +174,248 @@ def _write_new_entries(
                 for row in chunk
             ],
         )
+
+
+def _shared_entries(
+    session: Session, plan: m.PerformancePlan, entry_ids: Iterable[str]
+) -> set[str]:
+    """Which of these entries another plan also lists."""
+
+    listings = m.performance_plan_entries_table
+    ids = list(dict.fromkeys(str(value) for value in entry_ids))
+    shared: set[str] = set()
+    for chunk in _chunks(ids):
+        shared.update(
+            session.scalars(
+                select(listings.c.entry_id).where(
+                    listings.c.entry_id.in_(chunk),
+                    listings.c.plan_id != plan.id,
+                )
+            )
+        )
+    return shared
+
+
+def _detach(
+    session: Session,
+    plan: m.PerformancePlan,
+    wanted: Sequence[tuple[str, str, Mapping[str, Any], str | None]],
+) -> None:
+    """Copy shared entries into new rows and point this plan's list at them.
+
+    ``wanted`` are ``(entry ID, the block this plan lists it under, the column
+    changes, the block the copy moves to or ``None``)``. Every column the change
+    does not name is the old row's; the copy takes a new ID and timestamp, and
+    the old row is left as it is.
+    """
+
+    if not wanted:
+        return
+    entries = m.performance_entries_table
+    listings = m.performance_plan_entries_table
+    old: dict[str, dict[str, Any]] = {}
+    ids = list(dict.fromkeys(item[0] for item in wanted))
+    for chunk in _chunks(ids):
+        for row in session.execute(
+            select(entries).where(entries.c.id.in_(chunk))
+        ).mappings():
+            old[row["id"]] = dict(row)
+    rows: list[dict[str, Any]] = []
+    points: list[dict[str, Any]] = []
+    for entry_id, block_id, changes, moves_to in wanted:
+        held = old.get(entry_id)
+        if held is None:
+            continue
+        created = m.new_id()
+        rows.append(
+            {
+                **held,
+                **changes,
+                "id": created,
+                "block_id": moves_to or held["block_id"],
+                "created_at": m.utcnow(),
+            }
+        )
+        points.append(
+            {
+                "b_plan": plan.id,
+                "b_block": block_id,
+                "b_new_entry": created,
+                "b_new_block": moves_to or held["block_id"],
+            }
+        )
+    for chunk in _chunks(rows):
+        session.execute(insert(entries), chunk)
+    statement = (
+        update(listings)
+        .where(
+            listings.c.plan_id == bindparam("b_plan"),
+            listings.c.block_id == bindparam("b_block"),
+        )
+        .values(entry_id=bindparam("b_new_entry"), block_id=bindparam("b_new_block"))
+    )
+    for chunk in _chunks(points):
+        session.execute(statement, chunk)
+
+
+def _apply(
+    session: Session,
+    plan: m.PerformancePlan,
+    changes: Sequence[tuple[str, str, dict[str, Any]]],
+) -> None:
+    """Apply one change per entry, copying the rows another plan also lists.
+
+    ``changes`` are ``(entry ID, block ID, columns)``; the block ID is the one
+    this plan's list row names. An entry only this plan lists is updated in
+    place, in one statement per chunk.
+    """
+
+    if not changes:
+        return
+    shared = _shared_entries(session, plan, [item[0] for item in changes])
+    _detach(
+        session,
+        plan,
+        [
+            (entry_id, block_id, values, None)
+            for entry_id, block_id, values in changes
+            if entry_id in shared
+        ],
+    )
+    in_place = [item for item in changes if item[0] not in shared]
+    if not in_place:
+        return
+    entries = m.performance_entries_table
+    columns = list(in_place[0][2])
+    statement = (
+        update(entries)
+        .where(entries.c.id == bindparam("b_entry_id"))
+        .values({column: bindparam(f"b_{column}") for column in columns})
+    )
+    rows = [
+        {
+            "b_entry_id": entry_id,
+            **{f"b_{column}": values[column] for column in columns},
+        }
+        for entry_id, _block_id, values in in_place
+    ]
+    for chunk in _chunks(rows):
+        session.execute(statement, chunk)
+
+
+def share(
+    session: Session,
+    plan: m.PerformancePlan,
+    source: m.PerformancePlan,
+    block_ids: Iterable[str],
+) -> set[str]:
+    """List the source plan's entries for these blocks in ``plan`` too.
+
+    One ``INSERT ... SELECT`` per chunk. Returns the block IDs that got a list
+    row, which are those the source had an entry for; a block it holds nothing
+    for is left to the caller.
+    """
+
+    ids = list(dict.fromkeys(str(value) for value in block_ids))
+    listings = m.performance_plan_entries_table
+    listed: set[str] = set()
+    for chunk in _chunks(ids):
+        rows = session.execute(
+            insert(listings)
+            .from_select(
+                ["plan_id", "block_id", "entry_id"],
+                select(literal(plan.id), listings.c.block_id, listings.c.entry_id).where(
+                    listings.c.plan_id == source.id,
+                    listings.c.block_id.in_(chunk),
+                ),
+            )
+            .returning(listings.c.block_id)
+        ).scalars()
+        listed.update(rows)
+    return listed
+
+
+def _own_root(xml: Any, block_id: Any) -> Any:
+    """Whether a markup value is NULL or starts with ``<segment id="{block}"``."""
+
+    # The closing quote too: a root whose ID only begins with this one names
+    # another block.
+    prefix = literal('<segment id="') + block_id + literal('"')
+    return or_(xml.is_(None), func.substr(xml, 1, func.length(prefix)) == prefix)
+
+
+@dataclass(frozen=True, slots=True)
+class EntryState:
+    """What one of a plan's entries holds, as SQL can see it.
+
+    ``canonical`` is true when every markup the entry holds starts with its own
+    block's root: such markup needs no remap when the entry is carried, which
+    is the test ``performance_plans._moved_markup`` makes. ``has_structure`` is
+    true when the unit holds all four structure fields: a unit made before they
+    were recorded cannot show that its block's speaker, language, node kind or
+    section is unchanged (``performance_validity.judge_block``).
+    """
+
+    has_unit: bool
+    has_record: bool
+    source_hash: str | None
+    canonical: bool
+    has_structure: bool
+
+
+def states(
+    session: Session,
+    plan: m.PerformancePlan,
+    block_ids: Iterable[str],
+) -> dict[str, EntryState]:
+    """For each of these blocks the plan has an entry for, what it holds.
+
+    One select per chunk, all in SQL: no JSON is decoded in Python.
+    """
+
+    listings = m.performance_plan_entries_table
+    entries = m.performance_entries_table
+    unit_xml = func.json_extract(entries.c.unit_json, "$.speech_xml")
+    record_xml = func.json_extract(entries.c.annotation_json, f"$.{SPEECH_XML_KEY}")
+    statement = select(
+        listings.c.block_id,
+        entries.c.unit_json.is_not(None),
+        entries.c.annotation_json.is_not(None),
+        func.json_extract(entries.c.unit_json, "$.source_hash"),
+        and_(
+            _own_root(unit_xml, listings.c.block_id),
+            _own_root(record_xml, listings.c.block_id),
+        ),
+        # Present, as ``judge_block`` asks: ``json_type`` is NULL only for a
+        # missing key, and a block without a node kind stores JSON null.
+        and_(
+            *(
+                func.json_type(entries.c.unit_json, f"$.{name}").is_not(None)
+                for name in _STRUCTURE
+            )
+        ),
+    ).select_from(listings.join(entries, entries.c.id == listings.c.entry_id)).where(
+        listings.c.plan_id == plan.id
+    )
+    ids = list(dict.fromkeys(str(value) for value in block_ids))
+    found: dict[str, EntryState] = {}
+    for chunk in _chunks(ids):
+        for (
+            block_id,
+            has_unit,
+            has_record,
+            source_hash,
+            canonical,
+            has_structure,
+        ) in session.execute(statement.where(listings.c.block_id.in_(chunk))):
+            found[block_id] = EntryState(
+                has_unit=bool(has_unit),
+                has_record=bool(has_record),
+                source_hash=source_hash,
+                canonical=bool(canonical),
+                has_structure=bool(has_structure),
+            )
+    return found
 
 
 def units(
@@ -326,7 +573,7 @@ def set_annotations(
         return
     existing = {row["block_id"]: row for row in _rows(session, plan, values)}
     new: list[dict[str, Any]] = []
-    changed: list[dict[str, Any]] = []
+    changed: list[tuple[str, str, dict[str, Any]]] = []
     for block_id, record in values.items():
         row = existing.get(block_id)
         if row is None:
@@ -334,30 +581,15 @@ def set_annotations(
             continue
         if not manual and row["manual"]:
             continue
-        columns = _record_columns(record)
         changed.append(
-            {
-                "b_entry_id": row["entry_id"],
-                "b_annotation": columns["annotation_json"],
-                "b_decision": columns["decision"],
-                "b_locked": columns["locked"],
-                "b_manual": manual,
-            }
+            (
+                row["entry_id"],
+                block_id,
+                {**_record_columns(record), "manual": manual},
+            )
         )
     _write_new_entries(session, plan, new)
-    entries = m.performance_entries_table
-    statement = (
-        update(entries)
-        .where(entries.c.id == bindparam("b_entry_id"))
-        .values(
-            annotation_json=bindparam("b_annotation"),
-            decision=bindparam("b_decision"),
-            locked=bindparam("b_locked"),
-            manual=bindparam("b_manual"),
-        )
-    )
-    for chunk in _chunks(changed):
-        session.execute(statement, chunk)
+    _apply(session, plan, changed)
 
 
 def set_units(
@@ -374,41 +606,22 @@ def set_units(
         row["block_id"]: row for row in _rows(session, plan, [str(u["id"]) for u in values])
     }
     new: list[dict[str, Any]] = []
-    changed: list[dict[str, Any]] = []
+    changed: list[tuple[str, str, dict[str, Any]]] = []
     for unit in values:
         block_id = str(unit["id"])
         row = existing.get(block_id)
         if row is None:
             new.append(_entry_row(plan, block_id, unit, None, False))
             continue
-        columns = _unit_columns(unit)
         changed.append(
-            {
-                "b_entry_id": row["entry_id"],
-                "b_unit_json": _unit_json(unit),
-                "b_spoken_text": columns["spoken_text"],
-                "b_speaker": columns["speaker"],
-                "b_language": columns["language"],
-                "b_node_kind": columns["node_kind"],
-                "b_section_id": columns["section_id"],
-            }
+            (
+                row["entry_id"],
+                block_id,
+                {"unit_json": _unit_json(unit), **_unit_columns(unit)},
+            )
         )
     _write_new_entries(session, plan, new)
-    entries = m.performance_entries_table
-    statement = (
-        update(entries)
-        .where(entries.c.id == bindparam("b_entry_id"))
-        .values(
-            unit_json=bindparam("b_unit_json"),
-            spoken_text=bindparam("b_spoken_text"),
-            speaker=bindparam("b_speaker"),
-            language=bindparam("b_language"),
-            node_kind=bindparam("b_node_kind"),
-            section_id=bindparam("b_section_id"),
-        )
-    )
-    for chunk in _chunks(changed):
-        session.execute(statement, chunk)
+    _apply(session, plan, changed)
 
 
 def move(
@@ -430,28 +643,34 @@ def move(
     row = rows.get(old)
     if row is None:
         return
+    changes = {
+        "block_id": new,
+        "unit_json": _unit_json(unit),
+        **_unit_columns(unit),
+        **_record_columns(record),
+        "manual": bool(row["manual"]) and record is not None,
+    }
+    entry_id = row["entry_id"]
+    if _shared_entries(session, plan, [entry_id]):
+        _detach(session, plan, [(entry_id, old, changes, new)])
+        return
     entries = m.performance_entries_table
+    listings = m.performance_plan_entries_table
     session.execute(
-        update(entries)
-        .where(entries.c.id == row["entry_id"])
-        .values(
-            block_id=new,
-            unit_json=_unit_json(unit),
-            **_unit_columns(unit),
-            **_record_columns(record),
-            manual=bool(row["manual"]) and record is not None,
-        )
+        update(entries).where(entries.c.id == entry_id).values(**changes)
     )
-    plans = m.performance_plan_entries_table
     session.execute(
-        update(plans)
-        .where(plans.c.plan_id == plan.id, plans.c.block_id == old)
+        update(listings)
+        .where(listings.c.plan_id == plan.id, listings.c.block_id == old)
         .values(block_id=new)
     )
 
 
 def drop(session: Session, plan: m.PerformancePlan, block_ids: Iterable[str]) -> None:
-    """Remove the plan's entries for these blocks."""
+    """Remove the plan's entries for these blocks.
+
+    An entry another plan still lists stays; only its list row in this plan goes.
+    """
 
     ids = list(dict.fromkeys(str(value) for value in block_ids))
     if not ids:
@@ -466,11 +685,18 @@ def drop(session: Session, plan: m.PerformancePlan, block_ids: Iterable[str]) ->
             )
         )
     for chunk in _chunks(entry_ids):
-        session.execute(delete(entries).where(entries.c.id.in_(chunk)))
+        session.execute(
+            delete(entries).where(
+                entries.c.id.in_(chunk),
+                ~select(plans.c.entry_id)
+                .where(plans.c.entry_id == entries.c.id)
+                .exists(),
+            )
+        )
 
 
 def delete_plans(session: Session, plan_ids: Iterable[str]) -> None:
-    """Remove every list row and entry of these plans."""
+    """Remove every list row and unlisted entry of these plans."""
 
     ids = list(dict.fromkeys(str(value) for value in plan_ids))
     if not ids:
@@ -487,4 +713,11 @@ def delete_plans(session: Session, plan_ids: Iterable[str]) -> None:
     for chunk in _chunks(ids):
         session.execute(delete(plans).where(plans.c.plan_id.in_(chunk)))
     for chunk in _chunks(entry_ids):
-        session.execute(delete(entries).where(entries.c.id.in_(chunk)))
+        session.execute(
+            delete(entries).where(
+                entries.c.id.in_(chunk),
+                ~select(plans.c.entry_id)
+                .where(plans.c.entry_id == entries.c.id)
+                .exists(),
+            )
+        )

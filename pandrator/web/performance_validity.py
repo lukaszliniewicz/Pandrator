@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping, Set
+from collections.abc import Iterable, Mapping, Set
 from copy import deepcopy
 from dataclasses import dataclass
 from difflib import SequenceMatcher
@@ -33,7 +33,6 @@ from pandrator.logic.speech_performance import (
 
 from . import models as m
 from . import performance_entries
-from .performance_annotations import plan_annotations
 from .speech_annotation_records import normalized_record, record_annotation, record_markup
 
 # Elements whose own text is spoken. Events and delivery controls only
@@ -648,6 +647,7 @@ def plan_validity(
     *,
     annotations: Mapping[str, Mapping[str, Any]] | None = None,
     counts_only: bool = False,
+    block_ids: Iterable[str] | None = None,
 ) -> PlanValidity:
     """Judge every plan entry against the revision's current blocks.
 
@@ -655,28 +655,32 @@ def plan_validity(
     (``STRUCTURE_FIELDS``) match its unit; an edit to its text alone may still
     fit (``fit_entry``); anything else needs review. ``counts_only`` leaves
     ``entries`` empty, for a plan read that needs only the changed and review
-    blocks.
+    blocks. ``block_ids`` judges only those blocks, for an edit that needs the
+    entries of the blocks it touches; the state of each of them is the same as
+    in a whole-revision judgement.
     """
 
+    wanted = (
+        None if block_ids is None else list(dict.fromkeys(str(v) for v in block_ids))
+    )
     if annotations is None:
-        annotations = plan_annotations(session, plan)
+        annotations = performance_entries.annotations(session, plan, wanted)
     characters = plan_characters(plan)
-    units = performance_entries.unit_map(session, plan)
-    rows = session.execute(
-        select(
-            m.GenerationSegment.id,
-            m.GenerationSegment.ordinal,
-            m.GenerationSegment.text,
-            m.GenerationSegment.optimized_text,
-            m.GenerationSegment.removed,
-            m.GenerationSegment.speaker,
-            m.GenerationSegment.language,
-            m.GenerationSegment.node_kind,
-            m.GenerationSegment.speech_block_provenance_json,
-        )
-        .where(m.GenerationSegment.plan_revision_id == revision_id)
-        .order_by(m.GenerationSegment.ordinal)
-    ).all()
+    units = performance_entries.unit_map(session, plan, wanted)
+    statement = select(
+        m.GenerationSegment.id,
+        m.GenerationSegment.ordinal,
+        m.GenerationSegment.text,
+        m.GenerationSegment.optimized_text,
+        m.GenerationSegment.removed,
+        m.GenerationSegment.speaker,
+        m.GenerationSegment.language,
+        m.GenerationSegment.node_kind,
+        m.GenerationSegment.speech_block_provenance_json,
+    ).where(m.GenerationSegment.plan_revision_id == revision_id)
+    if wanted is not None:
+        statement = statement.where(m.GenerationSegment.id.in_(wanted))
+    rows = session.execute(statement.order_by(m.GenerationSegment.ordinal)).all()
     entries: dict[str, dict[str, Any]] = {}
     changed: list[str] = []
     review: list[tuple[int, str]] = []

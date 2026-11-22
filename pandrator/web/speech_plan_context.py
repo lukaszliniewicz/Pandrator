@@ -321,14 +321,20 @@ def _verify_stored_hashes(
         )
 
 
+def semantic_context_unit(item) -> dict[str, Any]:
+    """One block's share of the semantic context, as its row gives it."""
+
+    return {
+        "id": item.id, "text": item.text, "speaker": item.speaker or "",
+        "language": item.language or "", "node_kind": item.node_kind,
+        "section_id": str((item.speech_block_provenance_json or {}).get("section_id") or ""),
+    }
+
+
 def semantic_context_units(session, revision_id: str) -> list[dict[str, Any]]:
     """Read the full accepted plan, even for single-block regeneration."""
     return [
-        {
-            "id": item.id, "text": item.text, "speaker": item.speaker or "",
-            "language": item.language or "", "node_kind": item.node_kind,
-            "section_id": str((item.speech_block_provenance_json or {}).get("section_id") or ""),
-        }
+        semantic_context_unit(item)
         for item in session.scalars(
             select(m.GenerationSegment)
             .where(m.GenerationSegment.plan_revision_id == revision_id, m.GenerationSegment.removed.is_(False))

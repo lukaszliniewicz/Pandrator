@@ -31,6 +31,8 @@ TEXTS = (
     "Yet this defeat would be temporary.",
     "Membership doubled soon afterwards.",
 )
+# The four fields a unit records about its block's structure.
+STRUCTURE = {"speaker": "A", "language": "", "node_kind": "paragraph", "section_id": ""}
 
 
 def stored_plan(session, case, *, status="draft") -> m.PerformancePlan:
@@ -234,6 +236,281 @@ def test_move_and_drop(case):
     assert after_move == {ids[2]: {"decision": "steer"}}
     assert [unit["id"] for unit in remaining] == [ids[2]]
     assert after_drop == {ids[2]: {"decision": "steer"}}
+
+
+def entry_rows(session) -> int:
+    """How many entry rows the database holds."""
+
+    return int(session.execute(text("SELECT COUNT(*) FROM performance_entries")).scalar_one())
+
+
+def listing_rows(session, plan) -> dict[str, str]:
+    """The plan's list rows: block ID to entry ID."""
+
+    return dict(
+        session.execute(
+            text(
+                "SELECT block_id, entry_id FROM performance_plan_entries "
+                "WHERE plan_id = :plan"
+            ),
+            {"plan": plan.id},
+        ).all()
+    )
+
+
+def test_a_shared_plan_writes_its_own_rows(case):
+    """After a share, a write changes the new plan and not the source's rows."""
+
+    ids = case["segment_ids"]
+    with case["services"]["database"].immediate_session() as session:
+        source = stored_plan(session, case, status="adopted")
+        unit_values = units_for(ids)
+        performance_entries.write_plan(
+            session,
+            source,
+            unit_values,
+            {ids[0]: {"decision": "steer"}, ids[1]: {"decision": "none"}},
+        )
+        source_units = performance_entries.units(session, source)
+        source_records = performance_entries.annotations(session, source)
+        plan = stored_plan(session, case)
+        assert performance_entries.share(session, plan, source, ids) == set(ids)
+        # Listing them changes nothing: both plans read the same content.
+        assert performance_entries.units(session, plan) == source_units
+        assert performance_entries.annotations(session, plan) == source_records
+        # A record written on the new plan is the new plan's.
+        performance_entries.set_annotations(
+            session, plan, {ids[0]: {"decision": "none"}}, manual=True
+        )
+        assert performance_entries.annotations(session, source) == source_records
+        assert performance_entries.annotations(session, plan)[ids[0]] == {
+            "decision": "none"
+        }
+        # So is a unit written on it.
+        changed = {**unit_values[1], "spoken_text": TEXTS[0]}
+        performance_entries.set_units(session, plan, [changed])
+        assert performance_entries.unit_map(session, source)[ids[1]]["spoken_text"] == (
+            TEXTS[1]
+        )
+        assert performance_entries.unit_map(session, plan)[ids[1]]["spoken_text"] == (
+            TEXTS[0]
+        )
+        # A move and a drop on the new plan leave the source's rows as they were.
+        performance_entries.drop(session, plan, [ids[2]])
+        performance_entries.move(
+            session,
+            plan,
+            ids[0],
+            ids[2],
+            changed,
+            {"decision": "steer"},
+        )
+        assert performance_entries.units(session, source) == source_units
+        assert performance_entries.annotations(session, source) == source_records
+        carried = performance_entries.unit_map(session, plan)
+        assert sorted(carried) == sorted([ids[1], ids[2]])
+        assert carried[ids[2]]["spoken_text"] == TEXTS[0]
+
+
+def test_an_entry_only_one_plan_lists_is_updated_in_place(case):
+    """A plan on its own rows still writes them where they are."""
+
+    ids = case["segment_ids"]
+    with case["services"]["database"].immediate_session() as session:
+        plan = stored_plan(session, case)
+        unit_values = units_for(ids)
+        performance_entries.write_plan(session, plan, unit_values, {})
+        written = entry_rows(session)
+        performance_entries.set_annotations(
+            session, plan, {ids[0]: {"decision": "steer"}}, manual=True
+        )
+        performance_entries.set_units(
+            session, plan, [{**unit_values[1], "spoken_text": TEXTS[0]}]
+        )
+        assert entry_rows(session) == written
+        assert performance_entries.annotations(session, plan)[ids[0]] == {
+            "decision": "steer"
+        }
+        assert performance_entries.unit_map(session, plan)[ids[1]]["spoken_text"] == (
+            TEXTS[0]
+        )
+
+
+def test_deleting_one_of_two_plans_leaves_the_other_whole(case):
+    ids = case["segment_ids"]
+    with case["services"]["database"].immediate_session() as session:
+        source = stored_plan(session, case, status="adopted")
+        performance_entries.write_plan(
+            session, source, units_for(ids), {ids[0]: {"decision": "steer"}}
+        )
+        plan = stored_plan(session, case)
+        performance_entries.share(session, plan, source, ids)
+        units = performance_entries.units(session, source)
+        records = performance_entries.annotations(session, source)
+        rows = entry_rows(session)
+        performance_entries.delete_plans(session, [plan.id])
+        assert entry_rows(session) == rows
+        assert listing_rows(session, source) != {}
+        assert performance_entries.units(session, source) == units
+        assert performance_entries.annotations(session, source) == records
+        performance_entries.delete_plans(session, [source.id])
+        assert entry_rows(session) == 0
+        assert listing_rows(session, source) == {}
+
+
+def test_states_reports_what_an_entry_holds(case):
+    ids = case["segment_ids"]
+    with case["services"]["database"].immediate_session() as session:
+        # A fourth block, for an entry that holds a record and no unit.
+        (extra,) = plan_blocks.add_blocks(
+            session,
+            case["revision_id"],
+            [({"ordinal": 3, "text": TEXTS[0], "alignment_group": None}, None)],
+        )
+        session.flush()
+        plan = stored_plan(session, case)
+        performance_entries.write_plan(
+            session,
+            plan,
+            [
+                {
+                    "id": ids[0],
+                    "ordinal": 0,
+                    "text": TEXTS[0],
+                    "spoken_text": TEXTS[0],
+                    "source_hash": "v2:abcd",
+                    "speech_xml": f'<segment id="{ids[0]}">{TEXTS[0]}</segment>',
+                    **STRUCTURE,
+                },
+                # A unit whose markup names another block, with a record whose
+                # markup does too.
+                {
+                    "id": ids[1],
+                    "ordinal": 1,
+                    "text": TEXTS[1],
+                    "spoken_text": TEXTS[1],
+                    "speech_xml": f'<segment id="elsewhere">{TEXTS[1]}</segment>',
+                    **STRUCTURE,
+                },
+                # A unit in its own form, with a record whose markup does not.
+                {
+                    "id": ids[2],
+                    "ordinal": 2,
+                    "text": TEXTS[2],
+                    "spoken_text": TEXTS[2],
+                    "speech_xml": f'<segment id="{ids[2]}">{TEXTS[2]}</segment>',
+                    "source_hash": "v2:ef01",
+                    **STRUCTURE,
+                },
+            ],
+            {
+                ids[0]: {
+                    "decision": "steer",
+                    "_speech_xml": f'<segment id="{ids[0]}">{TEXTS[0]}</segment>',
+                },
+                ids[1]: {
+                    "decision": "none",
+                    "_speech_xml": f'<segment id="{ids[0]}">{TEXTS[1]}</segment>',
+                },
+                ids[2]: {
+                    "decision": "none",
+                    "_speech_xml": f'<segment id="{ids[0]}">{TEXTS[2]}</segment>',
+                },
+                extra.id: {"decision": "none"},
+            },
+        )
+        states = performance_entries.states(session, plan, ids + [extra.id])
+        # A unit made before the structure fields were recorded, with its
+        # record put into its own root's form so only the fields are missing.
+        performance_entries.set_units(
+            session, plan, [{"id": ids[1], "spoken_text": TEXTS[1]}]
+        )
+        performance_entries.set_annotations(
+            session,
+            plan,
+            {
+                ids[1]: {
+                    "decision": "none",
+                    "_speech_xml": f'<segment id="{ids[1]}">{TEXTS[1]}</segment>',
+                }
+            },
+            manual=True,
+        )
+        stripped = performance_entries.states(session, plan, [ids[1]])[ids[1]]
+    assert states[ids[0]] == performance_entries.EntryState(
+        has_unit=True,
+        has_record=True,
+        source_hash="v2:abcd",
+        canonical=True,
+        has_structure=True,
+    )
+    assert states[ids[1]] == performance_entries.EntryState(
+        has_unit=True,
+        has_record=True,
+        source_hash=None,
+        canonical=False,
+        has_structure=True,
+    )
+    assert states[ids[2]] == performance_entries.EntryState(
+        has_unit=True,
+        has_record=True,
+        source_hash="v2:ef01",
+        canonical=False,
+        has_structure=True,
+    )
+    assert stripped == performance_entries.EntryState(
+        has_unit=True,
+        has_record=True,
+        source_hash=None,
+        canonical=True,
+        has_structure=False,
+    )
+    assert states[extra.id] == performance_entries.EntryState(
+        has_unit=False,
+        has_record=True,
+        source_hash=None,
+        canonical=True,
+        has_structure=False,
+    )
+
+
+def test_a_null_structure_field_is_recorded_and_a_longer_root_is_not_its_own(case):
+    """``states`` reads the unit as ``judge_block`` does.
+
+    A block without a node kind stores ``"node_kind": null``: the field is
+    recorded, so the entry can be listed, not rewritten at every carry. A root
+    whose ID only begins with the block's ID names another block.
+    """
+
+    ids = case["segment_ids"]
+    with case["services"]["database"].immediate_session() as session:
+        plan = stored_plan(session, case)
+        performance_entries.write_plan(
+            session,
+            plan,
+            [
+                {
+                    "id": ids[0],
+                    "ordinal": 0,
+                    "spoken_text": TEXTS[0],
+                    "speech_xml": f'<segment id="{ids[0]}">{TEXTS[0]}</segment>',
+                    **STRUCTURE,
+                    "node_kind": None,
+                },
+                {
+                    "id": ids[1],
+                    "ordinal": 1,
+                    "spoken_text": TEXTS[1],
+                    "speech_xml": f'<segment id="{ids[1]}-2">{TEXTS[1]}</segment>',
+                    **STRUCTURE,
+                },
+            ],
+            {},
+        )
+        states = performance_entries.states(session, plan, ids[:2])
+
+    assert states[ids[0]].has_structure and states[ids[0]].canonical
+    assert states[ids[1]].has_structure and not states[ids[1]].canonical
 
 
 def test_a_purged_session_leaves_no_entry_behind(tmp_path):

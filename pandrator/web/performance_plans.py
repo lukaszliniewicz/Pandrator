@@ -8,9 +8,10 @@ future synthesis; running generations retain their immutable snapshots.
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import xml.etree.ElementTree as ET
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -28,7 +29,7 @@ from pandrator.logic.speech_performance import (
 )
 
 from . import models as m
-from . import performance_entries
+from . import performance_entries, plan_blocks
 from .generation_controls import get_generation_controls, merge_character_proposals
 from .performance_annotations import performance_batches as _batches
 from .performance_annotations import plan_annotations as _annotations
@@ -53,8 +54,10 @@ from .speech_annotation_records import (
 from .speech_plan_context import (
     SIGNATURE_PREFIX,
     STALE_SIGNATURE_PREFIX,
+    VERIFY_ENV,
     plan_signature,
     plan_signature_parts,
+    semantic_context_unit,
     semantic_context_units,
     semantic_context_window,
     signature_matches,
@@ -455,6 +458,8 @@ def _block_units(
 
     ``check_size=False`` builds units only to compare with an older plan: an
     oversized block there is a changed block to drop, not a plan to refuse.
+    The context comes from the rows handed in, or from the whole revision when
+    none are.
     """
     if segments is None:
         segments = list(
@@ -467,7 +472,13 @@ def _block_units(
                 .order_by(m.GenerationSegment.ordinal)
             )
         )
-    context_units = {item["id"]: item for item in semantic_context_units(session, revision_id)}
+        context_units = {
+            item["id"]: item for item in semantic_context_units(session, revision_id)
+        }
+    else:
+        context_units = {
+            segment.id: semantic_context_unit(segment) for segment in segments
+        }
     for segment in segments:
         spoken = segment.optimized_text or segment.text
         if not spoken.strip():
@@ -1415,18 +1426,27 @@ def _derived_record(
 
 
 def carry_adopted_plan(
-    session, source_revision_id: str, revision_id: str, lineage: dict[str, list[str]]
+    session,
+    source_revision_id: str,
+    revision_id: str,
+    lineage: dict[str, list[str]],
+    *,
+    source_parts: tuple[str, dict[str, str]] | None = None,
 ) -> m.PerformancePlan | None:
     """Adopt the source revision's plan on a revision derived from it.
 
     ``lineage`` maps each source block to the blocks it became. The plan
     follows the blocks one at a time:
 
+    - A block the new revision keeps lists the source plan's entry as it is, a
+      stale source plan's included: each entry stays on the text it was made
+      for, so ``plan_validity`` judges the new revision as it judged the
+      source. Only a fitting plan's entry made without a current block hash or
+      a structure field, or holding markup in an older form, is rewritten,
+      once.
     - A block that became exactly one block with the same spoken text keeps
-      its unit and entry; only the block ID changes. A plan stale on its own
-      revision (an edit made after adoption) moves the same way: each entry
-      stays on the text it was made for, so ``plan_validity`` judges the new
-      revision as it judged the source.
+      its unit and entry; only the block ID changes, so its entry is written
+      again under the new ID.
     - A block made from other blocks (a split half, a merge, a re-segmented
       range) takes its entry from its own speech markup (``_derived_record``).
     - A block that gets no entry gets no unit, which the per-block judgement
@@ -1437,11 +1457,27 @@ def carry_adopted_plan(
     source's ``base_signature`` and is judged per block. Nothing is carried
     when no block got an entry, or when an incomplete plan would read as
     fitting its revision.
+
+    ``source_parts`` is the source revision's signature and block shares as
+    the edit path read them, which save a second read of a long revision.
+    Under ``VERIFY_ENV`` the carry recomputes them and fails when they differ.
     """
     source = _adopted_plan(session, source_revision_id)
     if source is None:
         return None
-    source_signature, source_hashes = plan_signature_parts(session, source_revision_id)
+    if source_parts is None:
+        source_signature, source_hashes = plan_signature_parts(
+            session, source_revision_id
+        )
+    else:
+        source_signature, source_hashes = source_parts
+        if os.environ.get(VERIFY_ENV) == "1" and plan_signature_parts(
+            session, source_revision_id
+        ) != (source_signature, source_hashes):
+            raise AssertionError(
+                "The handed-down signature no longer describes revision "
+                f"{source_revision_id}: its blocks changed before the carry."
+            )
     stale = not signature_matches(
         session, source_revision_id, source.base_signature, live=source_signature
     )
@@ -1455,40 +1491,96 @@ def carry_adopted_plan(
             STALE_SIGNATURE_PREFIX + source.base_signature if stale else source_signature
         )
     signature, block_hashes = plan_signature_parts(session, revision_id)
+    # What the plan keeps is listed, not written: the source's own entry rows
+    # for the blocks both revisions list. Only what an entry cannot be listed
+    # as, and what the edit created, is read and written.
+    kept = plan_blocks.kept_blocks(session, source_revision_id, revision_id)
+    unmapped = sorted(block for block in kept if lineage.get(block) != [block])
+    if unmapped:
+        raise AssertionError(
+            "A block the new revision keeps is not carried as itself: "
+            + ", ".join(unmapped[:5])
+        )
+    entry_states = performance_entries.states(session, source, kept)
+    listed: set[str] = set()
+    rewritten: set[str] = set()
+    for block_id, state in entry_states.items():
+        if not state.has_unit:
+            # A source block without a unit is not carried, as it never was.
+            continue
+        # A fitting plan's unit is listed when nothing about it needs the form
+        # this code writes: markup in its own root, a hash that is still the
+        # block's, and the four structure fields. A stale plan's unit keeps
+        # what it was planned with, so only its markup can need rewriting.
+        current = state.has_structure and state.source_hash == block_hashes.get(
+            block_id
+        )
+        # A stale plan's unit moves its hash along when the hash was the
+        # source block's and the block's own hash changed between the two
+        # revisions (a kept block marked removed): that unit is rewritten.
+        moves_hash = (
+            state.source_hash is not None
+            and state.source_hash == source_hashes.get(block_id)
+            and source_hashes.get(block_id) != block_hashes.get(block_id)
+        )
+        if state.canonical and (current or (stale and not moves_hash)):
+            listed.add(block_id)
+        else:
+            rewritten.add(block_id)
+    parents: dict[str, list[str]] = {}
+    for old, children in lineage.items():
+        for child in children:
+            parents.setdefault(child, []).append(old)
+    created = {child for children in lineage.values() for child in children} - kept
+    # Read units and records only for what is rewritten and for the blocks the
+    # edit created a block from.
+    read_ids = sorted(
+        rewritten | {old for block in created for old in parents.get(block, [])}
+    )
     characters = _characters(source)
-    annotations = _annotations(session, source)
+    source_annotations: dict[str, dict[str, Any]] = (
+        performance_entries.annotations(session, source, read_ids) if read_ids else {}
+    )
     # The entries that hold on the source revision as it is now.
-    usable: Mapping[str, Mapping[str, Any]] = annotations
-    if stale:
+    usable: Mapping[str, Mapping[str, Any]] = source_annotations
+    if stale and read_ids:
         usable = {
             key: entry["annotation"]
             for key, entry in plan_validity(
-                session, source, source_revision_id, annotations=annotations
+                session,
+                source,
+                source_revision_id,
+                annotations=source_annotations,
+                block_ids=read_ids,
             ).entries.items()
         }
-    source_units = _unit_map(session, source)
+    source_units = (
+        performance_entries.unit_map(session, source, read_ids) if read_ids else {}
+    )
     source_spoken = {
-        row.id: row.optimized_text or row.text or ""
-        for row in session.execute(
+        block_id: optimized_text or text or ""
+        for block_id, text, optimized_text in session.execute(
             select(
                 m.GenerationSegment.id,
                 m.GenerationSegment.text,
                 m.GenerationSegment.optimized_text,
-            ).where(m.GenerationSegment.plan_revision_id == source_revision_id)
+            ).where(
+                m.GenerationSegment.plan_revision_id == source_revision_id,
+                m.GenerationSegment.id.in_(read_ids),
+            )
         )
     }
     targets = {
         row.id: row
         for row in session.scalars(
             select(m.GenerationSegment)
-            .where(m.GenerationSegment.plan_revision_id == revision_id)
+            .where(
+                m.GenerationSegment.plan_revision_id == revision_id,
+                m.GenerationSegment.id.in_(sorted(created | rewritten)),
+            )
             .order_by(m.GenerationSegment.ordinal)
         )
     }
-    parents: dict[str, list[str]] = {}
-    for old, children in lineage.items():
-        for child in children:
-            parents.setdefault(child, []).append(old)
 
     def moved_from(target: m.GenerationSegment) -> str | None:
         """The one source block ``target`` is an unchanged copy of."""
@@ -1498,14 +1590,14 @@ def carry_adopted_plan(
         spoken = target.optimized_text or target.text or ""
         return olds[0] if source_spoken.get(olds[0]) == spoken else None
 
-    # A unit for each spoken block of the new revision, as a new plan would
+    # A unit for each spoken block this carry writes, as a new plan would
     # build it, without markup.
     fresh_units: dict[str, dict[str, Any]] = {
         target.id: unit
         for target, unit in _block_units(
             session,
             revision_id,
-            [row for row in targets.values() if not row.removed],
+            list(targets.values()),
             block_hashes,
             check_size=False,
         )
@@ -1544,14 +1636,14 @@ def carry_adopted_plan(
                 "source_hash": block_hashes[target.id],
             }
         spoken = str(unit["spoken_text"])
-        record = annotations.get(old)
+        record = source_annotations.get(old)
         try:
             if isinstance(unit.get("speech_xml"), str):
                 moved["speech_xml"] = _moved_markup(
                     unit["speech_xml"], old, target.id, spoken, characters
                 )
             if record is not None and (xml := record_markup(record)):
-                # A new record: ``annotations`` is also what ``usable`` reads.
+                # A new record: ``usable`` is a filtered view of this one.
                 record = {
                     **record,
                     SPEECH_XML_KEY: _moved_markup(xml, old, target.id, spoken, characters),
@@ -1577,8 +1669,12 @@ def carry_adopted_plan(
             continue
         units[target_id] = {**fresh, "speech_xml": record_markup(record)}
         records[target_id] = record
-    complete = not stale and all(key in records for key in fresh_units)
-    if not units or (
+    complete = not stale and all(
+        entry_states[block].has_record if block in listed else block in records
+        for block in _spoken_blocks(session, revision_id, kept)
+    )
+    complete = complete and all(key in records for key in fresh_units)
+    if not (listed or units) or (
         not complete
         and signature_matches(session, revision_id, source.base_signature, live=signature)
     ):
@@ -1598,6 +1694,7 @@ def carry_adopted_plan(
     )
     session.add(plan)
     session.flush()
+    performance_entries.share(session, plan, source, sorted(listed))
     performance_entries.write_plan(
         session,
         plan,
@@ -1605,6 +1702,31 @@ def carry_adopted_plan(
         records,
     )
     return plan
+
+
+def _spoken_blocks(session, revision_id: str, block_ids: Iterable[str]) -> set[str]:
+    """Those of these blocks the revision lists with speech, as units see them.
+
+    One Core select, in chunks, of the four fields a unit's spoken text needs.
+    """
+
+    ids = sorted(block_ids)
+    spoken: set[str] = set()
+    for start in range(0, len(ids), 500):
+        for block_id, text, optimized_text, removed in session.execute(
+            select(
+                m.GenerationSegment.id,
+                m.GenerationSegment.text,
+                m.GenerationSegment.optimized_text,
+                m.GenerationSegment.removed,
+            ).where(
+                m.GenerationSegment.plan_revision_id == revision_id,
+                m.GenerationSegment.id.in_(ids[start : start + 500]),
+            )
+        ):
+            if not removed and (optimized_text or text or "").strip():
+                spoken.add(block_id)
+    return spoken
 
 
 def rename_blocks(

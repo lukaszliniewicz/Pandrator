@@ -39,6 +39,12 @@ from .project_speech_references import (
 from .projects.speech_reference_models import ProjectSpeechReference
 from .settings_policy import RevisionConflict, stable_hash
 
+# A revision's signature and the per-block shares of it, as
+# ``plan_signature_parts`` returns them, with the revision they describe: an
+# edit reads them once and hands the same values to the markup projection and
+# to the carry.
+SourceParts = tuple[str, tuple[str, dict[str, str]]]
+
 
 def _propagate_segment_speech_references(
     session: Session,
@@ -835,8 +841,14 @@ class GenerationTopologyService:
         current: GenerationPlanRevision,
         segment: GenerationSegment,
         operation: dict[str, Any],
-    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        """Build the two halves of one split, without writing anything."""
+        known_parts: SourceParts | None = None,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any], SourceParts | None]:
+        """Build the two halves of one split, without writing anything.
+
+        Also returns the edited revision's signature parts, read once here for
+        the projection and the carry, or taken from ``known_parts`` when a batch
+        already read them for the same revision.
+        """
 
         layer = str(operation.get("text_layer") or "display").strip().lower()
         if layer not in {"display", "speech"}:
@@ -968,7 +980,27 @@ class GenerationTopologyService:
         left_values["silence_after_ms"] = 0
         left_values["paragraph_break_after"] = False
         from .audiobook_resegmentation import project_split_markup
-        project_split_markup(session, segment, [left_values, right_values], speech_cursor, session_id)
+        from .performance_plans import adopted_plan_id
+        from .speech_plan_context import plan_signature_parts
+
+        # One read of the revision's signature for the whole edit, and only when
+        # a speaker plan needs it: the markup projection judges the adopted plan
+        # by it, and the carry that follows stamps the new plan from it.
+        source_parts = (
+            known_parts
+            if known_parts is not None and known_parts[0] == current.id
+            else (current.id, plan_signature_parts(session, current.id))
+            if adopted_plan_id(session, current.id) is not None
+            else None
+        )
+        project_split_markup(
+            session,
+            segment,
+            [left_values, right_values],
+            speech_cursor,
+            session_id,
+            signature=None if source_parts is None else source_parts[1][0],
+        )
         return [left_values, right_values], {
             "source_segment_id": segment.id,
             "new_segments": ["left", "right"],
@@ -977,7 +1009,7 @@ class GenerationTopologyService:
             "display_offset": display_cursor,
             "speech_offset": speech_cursor,
             "mapping_rule": mapping_rule,
-        }
+        }, source_parts
 
     def _merge_values(
         self,
@@ -987,8 +1019,14 @@ class GenerationTopologyService:
         left: GenerationSegment,
         right: GenerationSegment,
         active_segments: list[GenerationSegment],
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Build one merged block from two adjacent ones, without writing."""
+        known_parts: SourceParts | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any], SourceParts | None]:
+        """Build one merged block from two adjacent ones, without writing.
+
+        Also returns the edited revision's signature parts, read once here for
+        the projection and the carry, or taken from ``known_parts`` when a batch
+        already read them for the same revision.
+        """
 
         if left.ordinal >= right.ordinal:
             raise ValueError(
@@ -1123,11 +1161,30 @@ class GenerationTopologyService:
             }
         )
         from .audiobook_resegmentation import project_merge_markup
-        project_merge_markup(session, left, right, merged_values, session_id)
+        from .performance_plans import adopted_plan_id
+        from .speech_plan_context import plan_signature_parts
+
+        # As in ``_split_values``: one read of the revision's signature, for
+        # the projection and for the carry, and only when a plan needs it.
+        source_parts = (
+            known_parts
+            if known_parts is not None and known_parts[0] == current.id
+            else (current.id, plan_signature_parts(session, current.id))
+            if adopted_plan_id(session, current.id) is not None
+            else None
+        )
+        project_merge_markup(
+            session,
+            left,
+            right,
+            merged_values,
+            session_id,
+            signature=None if source_parts is None else source_parts[1][0],
+        )
         return merged_values, {
             "source_segment_ids": [left.id, right.id],
             "new_segments": ["merged"],
-        }
+        }, source_parts
 
     def _write_revision(
         self,
@@ -1326,8 +1383,14 @@ class GenerationTopologyService:
         boundary_mapping: dict[tuple[str, str], str | None] | None,
         activate: bool,
         plan_source_id: str,
+        source_parts: SourceParts | None = None,
     ) -> PerformancePlan | None:
-        """Carry takes, references and the speaker plan forward, then activate the revision."""
+        """Carry takes, references and the speaker plan forward, then activate the revision.
+
+        ``source_parts`` is the source revision's signature and shares when the
+        edit path already read them; the carry reads them itself when they are
+        absent or describe another revision.
+        """
 
         self._clone_available_takes_batch(session, take_copy_pairs)
         operation_json["lineage"] = lineage
@@ -1348,7 +1411,17 @@ class GenerationTopologyService:
         # After the references, which a block's signature hash covers.
         from .performance_plans import carry_adopted_plan
 
-        carried = carry_adopted_plan(session, plan_source_id, revision.id, lineage)
+        carried = carry_adopted_plan(
+            session,
+            plan_source_id,
+            revision.id,
+            lineage,
+            source_parts=(
+                source_parts[1]
+                if source_parts is not None and source_parts[0] == plan_source_id
+                else None
+            ),
+        )
         if activate:
             plan.active_revision_id = revision.id
             plan.updated_at = utcnow()
@@ -1435,12 +1508,15 @@ class GenerationTopologyService:
         target_segments: list[GenerationSegment] = []
         revision_source = current
         merge_pair: tuple[GenerationSegment, GenerationSegment] | None = None
+        # The edited revision's signature, read once by a split or a merge and
+        # handed to the carry; no other edit reads it.
+        source_parts: SourceParts | None = None
         if action == "split":
             segment_id = str(operation.get("segment_id") or "").strip()
             segment = source_by_id.get(segment_id)
             if segment is None or segment.removed:
                 raise KeyError(segment_id)
-            halves, mapping = self._split_values(
+            halves, mapping, source_parts = self._split_values(
                 session, session_id, current, segment, operation
             )
             replacement_by_old[segment.id] = halves
@@ -1453,7 +1529,7 @@ class GenerationTopologyService:
             if left is None or right is None or left.removed or right.removed:
                 raise KeyError(left_id if left is None else right_id)
             merge_pair = (left, right)
-            merged_values, mapping = self._merge_values(
+            merged_values, mapping, source_parts = self._merge_values(
                 session, session_id, current, left, right, active_segments
             )
             replacement_by_old[left.id] = [merged_values]
@@ -1697,6 +1773,7 @@ class GenerationTopologyService:
             boundary_mapping=boundary_mapping,
             activate=activate,
             plan_source_id=revision_source.id,
+            source_parts=source_parts,
         )
         # The speaker plan follows the blocks through every edit. A review is
         # needed when nothing was carried or a carried block has no entry.
@@ -1764,6 +1841,9 @@ class TopologyBatch:
         self.starts = {row.id: {row.id} for row in originals}
         self.ends = {row.id: {row.id} for row in originals}
         self.mappings: list[dict[str, Any]] = []
+        # The edited revision's signature, read by the last split or merge; the
+        # batch edits one revision, so every read describes the same one.
+        self.source_parts: SourceParts | None = None
 
     def _transient(self, values: dict[str, Any], row_id: str) -> GenerationSegment:
         values = {key: value for key, value in values.items() if key != "id"}
@@ -1796,8 +1876,11 @@ class TopologyBatch:
     def split(
         self, segment: GenerationSegment, operation: dict[str, Any]
     ) -> dict[str, list[str]]:
-        halves, mapping = self.service._split_values(
-            self.session, self.session_id, self.current, segment, operation
+        # The batch writes its revision only at the end, so the first read of
+        # its signature describes every edit in it.
+        halves, mapping, self.source_parts = self.service._split_values(
+            self.session, self.session_id, self.current, segment, operation,
+            known_parts=self.source_parts,
         )
         left, right = self._replace([segment], halves)
         origins = self.origins[segment.id]
@@ -1811,8 +1894,9 @@ class TopologyBatch:
     def merge(
         self, left: GenerationSegment, right: GenerationSegment
     ) -> dict[str, list[str]]:
-        merged_values, mapping = self.service._merge_values(
-            self.session, self.session_id, self.current, left, right, self.active()
+        merged_values, mapping, self.source_parts = self.service._merge_values(
+            self.session, self.session_id, self.current, left, right, self.active(),
+            known_parts=self.source_parts,
         )
         (merged,) = self._replace([left, right], [merged_values])
         self.origins[merged.id] = self.origins[left.id] | self.origins[right.id]
@@ -1885,6 +1969,7 @@ class TopologyBatch:
             boundary_mapping=boundary_mapping,
             activate=True,
             plan_source_id=self.current.id,
+            source_parts=self.source_parts,
         )
         affected = [saved[row.id] for row in self.rows if row.id in self.created]
         # The speaker plan follows the blocks through a batch as it does

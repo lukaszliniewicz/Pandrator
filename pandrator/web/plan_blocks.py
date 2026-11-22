@@ -6,10 +6,11 @@ the rows one revision needs, and the two ways of asking for a block by ID.
 It also owns the plain-row view of a block (:data:`STATE_FIELDS`) that stored
 hashes and the project copy are defined over, so neither depends on how the
 fields are laid out in tables, and the layout primitives a revision uses to
-write successors of the blocks it shares: which blocks are shared, their
-content rows, the successors' own rows and list entries, the list entries of
-the blocks a revision keeps, the parent links of the blocks it creates, and the
-revision through which a block is returned when only its ID is known.
+write successors of the blocks it shares: which blocks are shared, which
+blocks two revisions both list, their content rows, the successors' own rows and
+list entries, the list entries of the blocks a revision keeps, the parent links
+of the blocks it creates, and the revision through which a block is returned
+when only its ID is known.
 A new revision is described as a sequence of :data:`RevisionItem` values, so
 the code that writes it is told which blocks it carries over untouched and
 which it creates.
@@ -515,6 +516,31 @@ def shared_blocks(session: Session, block_ids: Iterable[str]) -> set[str]:
                 )
             )
     return shared
+
+
+def kept_blocks(
+    session: Session, source_revision_id: str, revision_id: str
+) -> set[str]:
+    """Return the blocks both revisions list, by ID.
+
+    These are the blocks the second revision kept rather than created. A
+    staged revision owns its blocks, so it keeps none of an earlier revision's
+    and the result is empty.
+    """
+
+    listing = generation_revision_blocks_table
+    source = listing.alias("source_listing")
+    target = listing.alias("target_listing")
+    return set(
+        session.scalars(
+            select(target.c.block_id)
+            .select_from(target.join(source, source.c.block_id == target.c.block_id))
+            .where(
+                source.c.revision_id == source_revision_id,
+                target.c.revision_id == revision_id,
+            )
+        )
+    )
 
 
 def content_rows(

@@ -194,13 +194,17 @@ def copy_unchanged_annotations(
     return seed
 
 
-def _reviewed_annotations(session, revision_id: str) -> dict:
-    """The adopted plan's entries that hold on this revision, read once per operation.
+def _reviewed_annotations(
+    session, revision_id: str, block_ids, *, signature: str | None = None
+) -> dict:
+    """The adopted plan's entries that hold on this revision, for these blocks.
 
-    All of a plan that fits the revision; of a stale plan, the entries its
+    All of a fitting plan's entries for them; of a stale plan, the entries its
     per-block judgement keeps (unchanged blocks and edits that still fit).
+    ``signature`` is the revision's signature when the caller has already read
+    it. Only the entries of the blocks an edit touches are read and judged.
     """
-    from .performance_annotations import plan_annotations as _annotations
+    from . import performance_entries
     from .performance_validity import plan_validity
     from .speech_plan_context import signature_matches
 
@@ -212,25 +216,32 @@ def _reviewed_annotations(session, revision_id: str) -> dict:
     )
     if adopted is None:
         return {}
-    annotations = _annotations(session, adopted)
-    if signature_matches(session, revision_id, adopted.base_signature):
+    annotations = performance_entries.annotations(session, adopted, block_ids)
+    if signature_matches(session, revision_id, adopted.base_signature, live=signature):
         return annotations
     return {
         key: entry["annotation"]
         for key, entry in plan_validity(
-            session, adopted, revision_id, annotations=annotations
+            session, adopted, revision_id, annotations=annotations, block_ids=block_ids
         ).entries.items()
     }
 
 
 def effective_markup(
-    session, segment, characters: list[dict], annotations: dict | None = None
+    session,
+    segment,
+    characters: list[dict],
+    annotations: dict | None = None,
+    *,
+    signature: str | None = None,
 ) -> str:
     """Use reviewed casting if present, otherwise the accepted source structure."""
     from .speech_annotation_records import record_markup
 
     if annotations is None:
-        annotations = _reviewed_annotations(session, segment.plan_revision_id)
+        annotations = _reviewed_annotations(
+            session, segment.plan_revision_id, [segment.id], signature=signature
+        )
     text = segment.optimized_text or segment.text
     xml = record_markup(annotations.get(segment.id, {}))
     xml = xml or (segment.speech_plan_json or {}).get("speech_xml")
@@ -246,11 +257,17 @@ def effective_markup(
 
 
 def project_split_markup(
-    session, segment, values: list[dict], speech_cursor: int, session_id: str
+    session,
+    segment,
+    values: list[dict],
+    speech_cursor: int,
+    session_id: str,
+    *,
+    signature: str | None = None,
 ) -> None:
     characters = get_generation_controls(session, session_id)["characters"]
     text = segment.optimized_text or segment.text
-    xml = effective_markup(session, segment, characters)
+    xml = effective_markup(session, segment, characters, signature=signature)
     parsed = parse_speech_markup(
         xml, expected_segment_id=segment.id, expected_text=text, characters=characters
     )
@@ -289,9 +306,13 @@ def project_split_markup(
         )
 
 
-def project_merge_markup(session, left, right, values: dict, session_id: str) -> None:
+def project_merge_markup(
+    session, left, right, values: dict, session_id: str, *, signature: str | None = None
+) -> None:
     characters = get_generation_controls(session, session_id)["characters"]
-    annotations = _reviewed_annotations(session, left.plan_revision_id)
+    annotations = _reviewed_annotations(
+        session, left.plan_revision_id, [left.id, right.id], signature=signature
+    )
     left_speech = left.optimized_text or left.text
     right_speech = right.optimized_text or right.text
     values["speech_plan_json"]["speech_xml"] = join_speech_markup(
@@ -446,7 +467,7 @@ def prepare_resegmentation(
             "Supply at most 199 strictly increasing character boundaries inside the range."
         )
     characters = get_generation_controls(session, session_id)["characters"]
-    annotations = _reviewed_annotations(session, current.id)
+    annotations = _reviewed_annotations(session, current.id, [row.id for row in selected])
     source_markup = {
         row.id: effective_markup(session, row, characters, annotations)
         for row in selected
