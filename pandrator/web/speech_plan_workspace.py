@@ -43,6 +43,9 @@ from .speech_plan_context import (
 from .speech_plan_context import (
     semantic_context_window as semantic_context_window,
 )
+from .speech_plan_context import (
+    signature_matches as signature_matches,
+)
 
 
 def freeze_speech_snapshot(
@@ -432,7 +435,9 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
                 review
                 and (
                     item["id"] != history["active_revision_id"]
-                    or review.content_hash == signature
+                    or signature_matches(
+                        session, item["id"], review.content_hash, live=signature
+                    )
                 )
             )
             item_compatibility = plan_source_compatibility(

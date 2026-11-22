@@ -1276,6 +1276,10 @@ generation_blocks_table = Table(
     Column("marked", Boolean, nullable=False, default=False, index=True),
     Column("status", String(32), nullable=False, default="ready", index=True),
     Column("revision", Integer, nullable=False, default=1),
+    # The hash of this block's own content, kept current by the block class.
+    # ``plan_blocks.block_content_hash`` defines it; a block written before the
+    # column existed carries NULL and is hashed from its fields when read.
+    Column("content_hash", String(64)),
     Column("created_at", DateTime(timezone=True), default=utcnow, nullable=False),
     Column("updated_at", DateTime(timezone=True), default=utcnow, nullable=False),
 )
@@ -1396,6 +1400,9 @@ class GenerationSegment(Base):
     removed: Mapped[bool] = column_property(generation_revision_blocks_table.c.removed)
     status: Mapped[str] = column_property(generation_blocks_table.c.status)
     revision: Mapped[int] = column_property(generation_blocks_table.c.revision)
+    content_hash: Mapped[str | None] = column_property(
+        generation_blocks_table.c.content_hash
+    )
     created_at: Mapped[datetime] = column_property(generation_blocks_table.c.created_at)
     updated_at: Mapped[datetime] = column_property(generation_blocks_table.c.updated_at)
 

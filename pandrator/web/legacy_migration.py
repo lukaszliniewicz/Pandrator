@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 
 from pandrator.runtime import DataPaths
 
+from . import block_content as _block_content  # noqa: F401  (keeps each block's content hash)
 from .artifacts import ArtifactService
 from .database import SCHEMA_HEAD, Database, upgrade_database
 from .models import (

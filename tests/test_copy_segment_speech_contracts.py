@@ -9,6 +9,7 @@ from uuid import UUID
 import pytest
 
 from pandrator.web.generation_control_schemas import VoiceBinding
+from pandrator.web.plan_blocks import block_content_hash
 from pandrator.web.project_speech_references import (
     segment_speech_reference_identity,
     speech_reference_selector_hash,
@@ -22,6 +23,7 @@ from pandrator.web.projects.copy_speech import (
 from pandrator.web.projects.copy_speech_plan import (
     SPEECH_FAMILIES,
     freeze_speech_plan_rows,
+    legacy_speech_plan_signature,
     remap_speech_plan_rows,
     speech_plan_signature,
     validate_speech_plan_graph,
@@ -281,8 +283,17 @@ def test_saved_reference_signature_matches_runtime_identity_and_survives_identit
     payload["voice_id"] = stored.selector.get("voice_id")
     payload["voice"] = stored.selector.get("voice") or None
     actual = speech_plan_signature([segment], references=references)
-    assert actual == stable_hash([payload])
+    assert actual == "v2:" + stable_hash([[
+        segment["ordinal"],
+        block_content_hash(segment),
+        segment["removed"],
+        payload["voice"],
+        payload["voice_id"],
+        payload["_speech_reference"],
+    ]])
     assert actual != speech_plan_signature([segment])
+    # The format a review written before the upgrade was hashed in.
+    assert legacy_speech_plan_signature([segment], references=references) == stable_hash([payload])
 
     mapped_segment = {**segment, "id": uid(105)}
     mapped = speech_plan_signature(

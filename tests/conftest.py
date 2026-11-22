@@ -13,6 +13,10 @@ repo_root_str = str(REPO_ROOT)
 if repo_root_str not in sys.path:
     sys.path.insert(0, repo_root_str)
 
+# A signature read recomputes the stored hash of every block it uses, so a
+# write that leaves one stale fails loudly here instead of drifting.
+os.environ["PANDRATOR_VERIFY_BLOCK_HASHES"] = "1"
+
 
 def _retention_keep(config: pytest.Config) -> int:
     """The number of finished runs pytest itself would keep under this config.

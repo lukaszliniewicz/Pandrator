@@ -29,6 +29,7 @@ from .performance_schemas import PerformancePlanCreateRequest
 from .settings_policy import RevisionConflict, stable_hash
 from .source_management import assert_session_idle
 from .speech_annotation_records import record_markup
+from .speech_plan_context import signature_matches
 from .speech_plan_preview import (
     PlanReads,
     _runtime_settings,
@@ -147,7 +148,9 @@ def _current_adopted(
             selected_plan=selected_plan,
             base_signature=signature,
         )
-        if adopted.base_signature != signature:
+        if not signature_matches(
+            session, revision_id, adopted.base_signature, live=signature
+        ):
             raise RevisionConflict(
                 "The adopted performance plan is stale after a speech edit."
             )

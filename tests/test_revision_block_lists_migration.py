@@ -21,7 +21,7 @@ MIGRATIONS = ROOT / "pandrator/web/migrations"
 FIXTURE = ROOT / "tests/fixtures/schema-0089-cast-book.sql.gz"
 PREVIOUS = "0089_job_progress_state"
 TARGET = "0090_revision_block_lists"
-HEAD = "0091_block_parents"
+HEAD = "0092_block_content_hash"
 
 # A block as one revision lists it, in the old table's column order.
 FIELDS = (*plan_blocks.STATE_FIELDS, *plan_blocks.TIMESTAMP_FIELDS)

@@ -201,7 +201,7 @@ def _reviewed_annotations(session, revision_id: str) -> dict:
     """
     from .performance_annotations import plan_annotations as _annotations
     from .performance_validity import plan_validity
-    from .speech_plan_context import plan_signature
+    from .speech_plan_context import signature_matches
 
     adopted = session.scalar(
         select(m.PerformancePlan).where(
@@ -212,7 +212,7 @@ def _reviewed_annotations(session, revision_id: str) -> dict:
     if adopted is None:
         return {}
     annotations = _annotations(session, adopted)
-    if adopted.base_signature == plan_signature(session, revision_id):
+    if signature_matches(session, revision_id, adopted.base_signature):
         return annotations
     return {
         key: entry["annotation"]

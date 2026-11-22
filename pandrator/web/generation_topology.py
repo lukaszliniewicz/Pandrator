@@ -1481,9 +1481,13 @@ class GenerationTopologyService:
             if (target.operation_json or {}).get("draft"):
                 from .performance_plans import adopted_plan_id
                 from .source_management import assert_session_idle
-                from .speech_plan_workspace import plan_signature
+                from .speech_plan_context import signature_matches
                 assert_session_idle(session, session_id)
-                if target.parent_revision_id != current.id or (target.operation_json or {}).get("base_signature") != plan_signature(session, current.id):
+                if target.parent_revision_id != current.id or not signature_matches(
+                    session,
+                    current.id,
+                    (target.operation_json or {}).get("base_signature"),
+                ):
                     raise RevisionConflict("The audiobook changed after this draft was prepared. Create a fresh resegmentation draft.")
                 draft_operation = target.operation_json or {}
                 # Drafts prepared before this key existed are not checked.

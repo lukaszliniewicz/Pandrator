@@ -34,13 +34,14 @@ from .generation_controls import get_generation_controls
 from .generation_rendering import is_strict_single_voice
 from .performance_plans import (
     _annotations,
-    _assert_current,
+    _assert_same_revision,
     no_adopted_performance_plan_message,
     speech_markup_for_segment,
 )
 from .performance_validity import REVIEW, REVIEW_MESSAGE, segment_entry
 from .settings_policy import RevisionConflict, adapt_runtime_settings
 from .speech_annotation_records import record_annotation, record_markup
+from .speech_plan_context import signature_matches
 from .speech_plan_workspace import (
     frozen_semantic_contexts,
     plan_signature,
@@ -83,11 +84,13 @@ def _adopted_record(
     entry is used, and a block that needs a new review is refused.
     """
 
-    if adopted.base_signature == signature:
-        _assert_current(session, adopted, base_signature=signature)
+    if signature_matches(session, adopted.plan_revision_id, adopted.base_signature, live=signature):
+        # It fits, so only the revision is left to check.
+        _assert_same_revision(session, adopted)
         return annotations.get(segment.id)
-    # Passing the plan's own signature leaves only the revision check.
-    _assert_current(session, adopted, base_signature=adopted.base_signature)
+    # The revision alone, without asking the plan to fit it: a stale plan is
+    # judged per block below.
+    _assert_same_revision(session, adopted)
     state, record = segment_entry(adopted, segment, annotations)
     if state == REVIEW:
         raise ValueError(REVIEW_MESSAGE)

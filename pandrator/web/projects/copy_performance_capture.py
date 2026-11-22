@@ -9,7 +9,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from .. import models as m
-from ..speech_plan_context import plan_signature
+from ..speech_plan_context import plan_signature, signature_matches
 from .copy_contracts import project_copy_error
 from .copy_performance import MAX_PERFORMANCE_PLANS, freeze_performance_plan_rows
 
@@ -75,7 +75,9 @@ def capture_current_performance(
             signatures[revision] = plan_signature(session, revision)
         # A stale adopted plan is judged per block when it is frozen; a stale
         # draft is superseded history and stays out.
-        if header["status"] == "draft" and header["base_signature"] != signatures[revision]:
+        if header["status"] == "draft" and not signature_matches(
+            session, revision, header["base_signature"], live=signatures[revision]
+        ):
             continue
         candidates.append(header)
     if unavailable:
@@ -168,7 +170,8 @@ def capture_current_performance(
         # The live signatures decide which plans are current: the copied rows
         # carry no lineage, so their own signature cannot.
         current = {header["id"] for header in candidates
-            if header["base_signature"] == signatures[header["plan_revision_id"]]}
+            if signature_matches(session, header["plan_revision_id"],
+                header["base_signature"], live=signatures[header["plan_revision_id"]])}
         return freeze_performance_plan_rows(values, rows=rows, annotations=annotations,
             base_adopted_plan_ids=baselines, current_plan_ids=current), 0
     except (ValueError, TypeError, KeyError) as error:

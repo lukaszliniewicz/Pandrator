@@ -50,10 +50,13 @@ from .speech_annotation_records import (
     record_markup,
 )
 from .speech_plan_context import (
+    SIGNATURE_PREFIX,
+    STALE_SIGNATURE_PREFIX,
     plan_signature,
     plan_signature_parts,
     semantic_context_units,
     semantic_context_window,
+    signature_matches,
 )
 
 PLANNER_VERSION = "contextual-performance-1"
@@ -137,19 +140,14 @@ def get_plan(session, session_id: str, plan_id: str) -> m.PerformancePlan:
     return plan
 
 
-def _assert_current(
+def _assert_same_revision(
     session,
     plan: m.PerformancePlan,
     *,
-    editable: bool = False,
     selected_plan: m.GenerationPlan | None = None,
-    base_signature: str | None = None,
-) -> None:
-    """Reject stale plans, reusing reads already taken in this transaction.
+) -> m.GenerationPlan | None:
+    """Require that the plan is made for the session's selected revision."""
 
-    ``selected_plan`` and ``base_signature`` may only be supplied by callers
-    that read them from the same database snapshot in the same unit of work.
-    """
     selected = (
         selected_plan
         if selected_plan is not None
@@ -167,12 +165,28 @@ def _assert_current(
         raise RevisionConflict(
             "The selected speech plan changed. Create a performance plan for the selected revision."
         )
-    signature = (
-        base_signature
-        if base_signature is not None
-        else plan_signature(session, plan.plan_revision_id)
-    )
-    if signature != plan.base_signature:
+    return selected
+
+
+def _assert_current(
+    session,
+    plan: m.PerformancePlan,
+    *,
+    editable: bool = False,
+    selected_plan: m.GenerationPlan | None = None,
+    base_signature: str | None = None,
+) -> None:
+    """Reject stale plans, reusing reads already taken in this transaction.
+
+    ``selected_plan`` and ``base_signature`` may only be supplied by callers
+    that read them from the same database snapshot in the same unit of work.
+    The plan's own signature may have been written before the upgrade, so it
+    is compared in whichever format it carries.
+    """
+    _assert_same_revision(session, plan, selected_plan=selected_plan)
+    if not signature_matches(
+        session, plan.plan_revision_id, plan.base_signature, live=base_signature
+    ):
         raise RevisionConflict(
             "The accepted words or speech-block structure changed. This performance plan is stale."
         )
@@ -452,8 +466,12 @@ _BLOCK_FIELDS = (
 
 
 def _same_block(old: dict[str, Any], new: dict[str, Any]) -> bool:
-    if old.get("source_hash") and new.get("source_hash"):
-        return old["source_hash"] == new["source_hash"]
+    old_hash, new_hash = old.get("source_hash"), new.get("source_hash")
+    if old_hash and new_hash:
+        # A hash written before the upgrade describes the same block in another
+        # format, so the two are not comparable; neither is a missing one.
+        if old_hash.startswith(SIGNATURE_PREFIX) == new_hash.startswith(SIGNATURE_PREFIX):
+            return old_hash == new_hash
     return all(old.get(field) == new.get(field) for field in _BLOCK_FIELDS)
 
 
@@ -538,7 +556,9 @@ def create_plan(
     # has its own rule below, so a copy starts from a stale plan's block
     # markup as before.
     candidates: dict[str, Any] = {}
-    if adopted and adopted.base_signature == signature:
+    if adopted and signature_matches(
+        session, adopted.plan_revision_id, adopted.base_signature, live=signature
+    ):
         candidates = _annotations(session, adopted)
     elif adopted and not request.copy_from_id:
         candidates = {
@@ -589,13 +609,18 @@ def create_plan(
             # the entries that still fit their block and its context.
             all_previous = (
                 source_annotations
-                if previous.base_signature == signature
+                if signature_matches(
+                    session, previous.plan_revision_id, previous.base_signature, live=signature
+                )
                 else _unchanged_entries(previous, units, source_annotations)
             )
         else:
             source_signature, source_hashes = plan_signature_parts(session, previous.plan_revision_id)
             current_annotations = source_annotations
-            if previous.base_signature != source_signature:
+            if not signature_matches(
+                session, previous.plan_revision_id, previous.base_signature,
+                live=source_signature,
+            ):
                 # Its own revision was edited after the plan was made: first
                 # keep only the entries that still fit there, then map those.
                 source_units = [
@@ -766,7 +791,9 @@ def describe_plan(
     review_segments: list[dict[str, Any]] | None = None
     if on_revision and plan.status == "adopted":
         changed_count, review_count, review_segments = 0, 0, []
-        if signature != plan.base_signature:
+        if not signature_matches(
+            session, plan.plan_revision_id, plan.base_signature, live=signature
+        ):
             validity = plan_validity(
                 session, plan, plan.plan_revision_id, annotations=annotations,
                 counts_only=True,
@@ -1188,6 +1215,10 @@ def adopt_plan(
 
     assert_session_idle(session, plan.session_id)
     _assert_current(session, plan, editable=True)
+    if not plan.base_signature.startswith(SIGNATURE_PREFIX):
+        # The draft was just asserted current, so the value it carries can be
+        # rewritten in the format every new signature is written in.
+        plan.base_signature = plan_signature(session, plan.plan_revision_id)
     if plan.version != expected_version:
         raise RevisionConflict(
             "The performance plan changed. Review its current version before adoption."
@@ -1360,7 +1391,18 @@ def carry_adopted_plan(
     if source is None:
         return None
     source_signature, source_hashes = plan_signature_parts(session, source_revision_id)
-    stale = source.base_signature != source_signature
+    stale = not signature_matches(
+        session, source_revision_id, source.base_signature, live=source_signature
+    )
+    if not source.base_signature.startswith(SIGNATURE_PREFIX):
+        # A stamp from before the upgrade can only be compared by hashing the
+        # whole revision the old way, on every read. It is settled here, on
+        # the first edit after the upgrade: the current signature when the
+        # plan fits, a value that never fits when it does not. What is given
+        # up: such a plan fitting again if its blocks are edited back exactly.
+        source.base_signature = (
+            STALE_SIGNATURE_PREFIX + source.base_signature if stale else source_signature
+        )
     signature, block_hashes = plan_signature_parts(session, revision_id)
     characters = _characters(source)
     annotations = _annotations(session, source)
@@ -1481,7 +1523,10 @@ def carry_adopted_plan(
         units[target_id] = {**fresh, "speech_xml": record_markup(record)}
         records[target_id] = record
     complete = not stale and all(key in records for key in fresh_units)
-    if not units or (not complete and source.base_signature == signature):
+    if not units or (
+        not complete
+        and signature_matches(session, revision_id, source.base_signature, live=signature)
+    ):
         return None
     plan = m.PerformancePlan(
         session_id=source.session_id,
@@ -1625,7 +1670,7 @@ def has_review_blocks(session, plan: m.PerformancePlan) -> bool:
     every other read checks the signature first: judged, a plan whose units
     predate the structure fields would send every block to review.
     """
-    if plan.base_signature == plan_signature(session, plan.plan_revision_id):
+    if signature_matches(session, plan.plan_revision_id, plan.base_signature):
         return False
     return bool(plan_validity(session, plan, plan.plan_revision_id, counts_only=True).review)
 
@@ -1831,7 +1876,7 @@ def freeze_performance_snapshot(
     if annotations is None:
         annotations = _annotations(session, plan)
     review_ids: list[str] | None = None
-    if plan.base_signature != signature:
+    if not signature_matches(session, revision_id, plan.base_signature, live=signature):
         validity = plan_validity(session, plan, revision_id, annotations=annotations)
         frozen_annotations = validity.entries
         review_ids = list(validity.review_ids)

@@ -15,7 +15,7 @@ from .access.current_session_policy import require_current_session_access
 from .settings_policy import RevisionConflict, stable_hash
 from .sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from .source_management import assert_session_idle
-from .speech_plan_context import plan_signature
+from .speech_plan_context import plan_signature, signature_matches
 from .speech_plan_workspace import preparation_guard, selected_text
 
 GUARD_KEY = "_automatic_narration_refresh"
@@ -138,7 +138,9 @@ def validate_automatic_narration_refresh(
         or record.status == "purging"
         or record.revision != guard.get("session_revision")
         or record.source_language != guard.get("source_language")
-        or plan_signature(session, revision.id) != guard.get("plan_signature")
+        or not signature_matches(
+            session, revision.id, guard.get("plan_signature")
+        )
         or preparation_guard(session, session_id) != guard.get("preparation_guard")
         or _settings_fingerprint(resolved) != guard.get("settings_hash")
         or (revision.settings_json or {}).get("_source_artifact_id")

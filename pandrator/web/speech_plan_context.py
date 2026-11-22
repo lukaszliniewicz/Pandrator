@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import regex
 from sqlalchemy import and_, literal, select
 
 from . import models as m
+from .block_content import CONTENT_FIELDS as CONTENT_FIELDS
+from .block_content import block_content_hash
 from .settings_policy import stable_hash
 
 SIGNATURE_FIELDS = (
@@ -27,16 +30,64 @@ SIGNATURE_FIELDS = (
     "paragraph_break_after",
 )
 
+# :data:`CONTENT_FIELDS` is a block's own content: what it says and how,
+# without where it sits in the revision (``ordinal``, ``removed``) and without
+# the two fields read live from a saved project speech reference (``voice``,
+# ``voice_id``). It is imported above from the module beside the block it
+# describes, because the block class must read it without importing this one.
+
+# Stored signatures carry the format they were written in. A value without the
+# prefix was written before blocks stored the hash of their own content and is
+# still compared through the legacy function.
+SIGNATURE_PREFIX = "v2:"
+# What a stamp from before the upgrade becomes once it is found not to fit: a
+# current-format value no revision's signature can equal, so it is never
+# compared by hashing the whole revision the old way again.
+STALE_SIGNATURE_PREFIX = SIGNATURE_PREFIX + "stale:"
+# Set to "1" to recompute every stored block hash a signature read uses. The
+# test suite sets it, so a write that leaves a hash stale fails loudly.
+VERIFY_ENV = "PANDRATOR_VERIFY_BLOCK_HASHES"
+_ROW_CHUNK = 500
+
 
 def plan_signature(session, revision_id: str) -> str:
-    return plan_signature_parts(session, revision_id)[0]
+    """The revision's signature, without the per-block shares."""
+    return _revision_signature(_signature_inputs(session, revision_id))
 
 
 def plan_signature_parts(session, revision_id: str) -> tuple[str, dict[str, str]]:
     """The revision's signature and each block's own share of it.
 
-    A block's hash covers the same fields without its ordinal, so it changes
-    when that block is edited and not when a neighbour is.
+    A block's share covers its stored content hash and the values read live
+    around it, so it changes when that block is edited and not when a
+    neighbour is.
+    """
+    rows = _signature_inputs(session, revision_id)
+    return _revision_signature(rows), {
+        block_id: _block_signature(content_hash, removed, voice, voice_id, reference)
+        for block_id, _ordinal, content_hash, removed, voice, voice_id, reference in rows
+    }
+
+
+def block_hashes(session, revision_id: str, block_ids: Any) -> dict[str, str]:
+    """The per-block share of the signature, for the given blocks only."""
+    return {
+        block_id: _block_signature(content_hash, removed, voice, voice_id, reference)
+        for block_id, _ordinal, content_hash, removed, voice, voice_id, reference in (
+            _signature_inputs(session, revision_id, block_ids)
+        )
+    }
+
+
+def legacy_plan_signature(session, revision_id: str) -> str:
+    return legacy_plan_signature_parts(session, revision_id)[0]
+
+
+def legacy_plan_signature_parts(session, revision_id: str) -> tuple[str, dict[str, str]]:
+    """The signature of a revision as it was computed before stored block hashes.
+
+    Nothing new is stored in this format; it exists so a signature written
+    before the upgrade still compares correctly.
     """
     from .project_speech_references import (
         StoredProjectSpeechReference,
@@ -84,6 +135,190 @@ def plan_signature_parts(session, revision_id: str) -> tuple[str, dict[str, str]
             {key: value for key, value in payload.items() if key != "ordinal"}
         )
     return stable_hash(values), blocks
+
+
+def signature_matches(
+    session, revision_id: str, stored: str | None, *, live: str | None = None
+) -> bool:
+    """Whether a durable signature still describes the revision.
+
+    ``live`` is a signature the caller read from the same database snapshot;
+    when it is absent the live value is read here. A value written before the
+    upgrade is compared with the legacy signature of the revision.
+    """
+
+    if not stored:
+        return False
+    if stored.startswith(SIGNATURE_PREFIX):
+        return stored == (live if live is not None else plan_signature(session, revision_id))
+    return stored == legacy_plan_signature(session, revision_id)
+
+
+def stored_signature_matches(stored: str | None, *, live: str, legacy: str) -> bool:
+    """``signature_matches`` for plain rows, which have no session to read."""
+
+    if not stored:
+        return False
+    return stored == (live if stored.startswith(SIGNATURE_PREFIX) else legacy)
+
+
+def _revision_signature(rows: list[tuple[Any, ...]]) -> str:
+    return SIGNATURE_PREFIX + stable_hash([list(row[1:]) for row in rows])
+
+
+def _block_signature(
+    content_hash: str,
+    removed: bool,
+    voice: str | None,
+    voice_id: str | None,
+    reference: tuple[str, ...] | None,
+) -> str:
+    return SIGNATURE_PREFIX + stable_hash([content_hash, removed, voice, voice_id, reference])
+
+
+def _verifying() -> bool:
+    return os.environ.get(VERIFY_ENV) == "1"
+
+
+def _signature_inputs(
+    session, revision_id: str, block_ids: Any = None
+) -> list[tuple[str, int, str, bool, str | None, str | None, tuple[str, ...] | None]]:
+    """Read what a signature needs, in ordinal order, without the content fields.
+
+    One statement per call while every block stores its hash. A block without
+    one is hashed from its fields in a second read restricted to those IDs,
+    and nothing is written back.
+    """
+    from .project_speech_references import (
+        StoredProjectSpeechReference,
+        segment_speech_reference_identity,
+    )
+    from .projects.identity import session_project
+    from .speech_input_contracts import SpeechInputOwner
+
+    reference = m.ProjectSpeechReference
+    columns = [
+        m.GenerationSegment.id,
+        m.GenerationSegment.ordinal,
+        m.GenerationSegment.content_hash,
+        m.GenerationSegment.removed,
+        m.GenerationSegment.voice,
+        m.GenerationSegment.voice_id,
+        reference.session_id,
+        reference.selector_json,
+        reference.selector_hash,
+        reference.binding_json,
+        reference.input_artifact_id,
+        reference.input_content_hash,
+        reference.revision,
+    ]
+    statement = (
+        select(*columns)
+        .join(m.GenerationPlan, m.GenerationPlan.id == m.GenerationSegment.plan_id)
+        .outerjoin(reference, and_(
+            reference.session_id == m.GenerationPlan.session_id,
+            reference.slot_key == literal("segment:") + m.GenerationSegment.id,
+        ))
+        .where(m.GenerationSegment.plan_revision_id == revision_id)
+        .order_by(m.GenerationSegment.ordinal)
+    )
+    ids = None if block_ids is None else list(dict.fromkeys(block_ids))
+    if ids is not None:
+        if not ids:
+            return []
+        statement = statement.where(m.GenerationSegment.id.in_(ids))
+    owners: dict[str, SpeechInputOwner] = {}
+    holders: list[
+        tuple[str, int, bool, str | None, str | None, tuple[str, ...] | None]
+    ] = []
+    hashes: dict[str, str] = {}
+    unhashed: list[str] = []
+    for (
+        block_id, ordinal, content_hash, removed, voice, voice_id, reference_session,
+        selector, selector_hash, binding, artifact_id, digest, version,
+    ) in session.execute(statement):
+        holder = None
+        read_voice, read_voice_id = voice, voice_id
+        if reference_session is not None:
+            if reference_session not in owners:
+                project = session_project(session, reference_session)
+                owners[reference_session] = SpeechInputOwner(
+                    project.workspace_id, project.id, reference_session
+                )
+            held = StoredProjectSpeechReference(
+                owner=owners[reference_session], slot_key=f"segment:{block_id}",
+                selector=selector, selector_hash=selector_hash, binding=binding,
+                pin=None if artifact_id is None and digest is None else {
+                    "version": 1, "artifact_id": artifact_id, "content_hash": digest,
+                }, revision=version,
+            )
+            holder = segment_speech_reference_identity(held)
+            # Library FK deletion does not edit the authored project choice.
+            read_voice_id = held.selector.get("voice_id")
+            read_voice = held.selector.get("voice") or None
+        if content_hash is None:
+            unhashed.append(block_id)
+        else:
+            hashes[block_id] = content_hash
+        holders.append(
+            (block_id, ordinal, removed, read_voice, read_voice_id, holder)
+        )
+    if unhashed:
+        hashes.update(_content_hashes(session, revision_id, unhashed))
+    if _verifying():
+        computed = set(unhashed)
+        _verify_stored_hashes(
+            session,
+            revision_id,
+            {
+                block_id: digest
+                for block_id, digest in hashes.items()
+                if block_id not in computed
+            },
+        )
+    return [
+        (block_id, ordinal, hashes[block_id], removed, voice, voice_id, holder)
+        for block_id, ordinal, removed, voice, voice_id, holder in holders
+    ]
+
+
+def _content_hashes(session, revision_id: str, block_ids: Any) -> dict[str, str]:
+    """The content hash of the given blocks, read from their fields."""
+
+    columns = [m.GenerationSegment.id] + [
+        getattr(m.GenerationSegment, name) for name in CONTENT_FIELDS
+    ]
+    ids = list(dict.fromkeys(block_ids))
+    found: dict[str, str] = {}
+    for start in range(0, len(ids), _ROW_CHUNK):
+        for row in session.execute(
+            select(*columns).where(
+                m.GenerationSegment.plan_revision_id == revision_id,
+                m.GenerationSegment.id.in_(ids[start : start + _ROW_CHUNK]),
+            )
+        ):
+            values = tuple(row)
+            found[values[0]] = block_content_hash(
+                dict(zip(CONTENT_FIELDS, values[1:], strict=True))
+            )
+    return found
+
+
+def _verify_stored_hashes(
+    session, revision_id: str, stored: dict[str, str]
+) -> None:
+    """Fail loudly when a stored hash no longer describes its block."""
+
+    if not stored:
+        return
+    computed = _content_hashes(session, revision_id, list(stored))
+    stale = sorted(
+        block_id for block_id, digest in stored.items() if computed.get(block_id) != digest
+    )
+    if stale:
+        raise AssertionError(
+            "Stored block content hashes are stale: " + ", ".join(stale)
+        )
 
 
 def semantic_context_units(session, revision_id: str) -> list[dict[str, Any]]:

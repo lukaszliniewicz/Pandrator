@@ -295,13 +295,17 @@ def _run_generation(
         identity_matches,
         plan_audio_identities,
     )
-    from .speech_plan_workspace import plan_signature
+    from .speech_plan_context import signature_matches
 
     # This can take minutes on a long plan. Holding a writer here would stop this
     # job's own heartbeats. Use a plain session, not a snapshot: voice checks prove
     # the lease, and a pinned snapshot would never see it being renewed.
     with context.database.session() as session:
-        plan_changed = bool(settings_snapshot.get("speech_plan_signature") and settings_snapshot["speech_plan_signature"] != plan_signature(session, plan_revision_id))
+        stored_plan_signature = settings_snapshot.get("speech_plan_signature")
+        plan_changed = bool(
+            stored_plan_signature
+            and not signature_matches(session, plan_revision_id, stored_plan_signature)
+        )
         audio_identities = plan_audio_identities(
             session, plan_revision_id, settings_snapshot,
             segment_ids=audio_version["target_segment_ids"] if audio_version is not None else None,

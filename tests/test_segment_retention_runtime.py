@@ -14,7 +14,12 @@ from pandrator.web.generation_audio_identity import AudioIdentityContext
 from pandrator.web.project_segment_speech import SegmentSpeechReferenceIndex
 from pandrator.web.project_speech_references import get_project_speech_reference
 from pandrator.web.settings_policy import stable_hash
-from pandrator.web.speech_plan_context import SIGNATURE_FIELDS, plan_signature
+from pandrator.web.speech_plan_context import (
+    CONTENT_FIELDS,
+    SIGNATURE_FIELDS,
+    legacy_plan_signature,
+    plan_signature,
+)
 from tests.test_cast_retention_integration import admit, native_transport
 from tests.test_evidence_access_routes import body, headers
 from tests.test_project_tts_retention import case as case  # noqa: F401
@@ -180,7 +185,14 @@ def test_plan_signature_without_saved_segment_keeps_legacy_hash(segment_project)
         session.flush()
         segment = plan_blocks.block_by_id(session, c.segment_id)
         legacy = [{key: deepcopy(getattr(segment, key)) for key in SIGNATURE_FIELDS}]
-        assert plan_signature(session, c.plan["active_revision_id"]) == stable_hash(legacy)
+        # A value written before the upgrade is unchanged; the current one
+        # hashes the block's stored content and its own live choices only.
+        assert legacy_plan_signature(session, c.plan["active_revision_id"]) == stable_hash(legacy)
+        content = {key: deepcopy(getattr(segment, key)) for key in CONTENT_FIELDS}
+        assert plan_signature(session, c.plan["active_revision_id"]) == "v2:" + stable_hash([[
+            segment.ordinal, plan_blocks.block_content_hash(content), segment.removed,
+            segment.voice, segment.voice_id, None,
+        ]])
 
 
 def test_peer_reads_saved_segment_choice_after_original_is_removed(segment_project, monkeypatch):

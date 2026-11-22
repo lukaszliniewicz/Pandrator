@@ -27,6 +27,8 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
+from .block_content import CONTENT_FIELDS
+from .block_content import block_content_hash as block_content_hash
 from .models import (
     GenerationPlan,
     GenerationPlanRevision,
@@ -35,6 +37,18 @@ from .models import (
     generation_blocks_table,
     generation_revision_blocks_table,
 )
+
+
+def content_hash_of_row(row: Mapping[str, Any]) -> dict[str, str]:
+    """The content hash of a plain row, as the column value to insert.
+
+    Empty for a row that does not carry the content fields: such a row keeps
+    whatever the column holds, as a block without one is hashed when read.
+    """
+
+    if not all(field in row for field in CONTENT_FIELDS):
+        return {}
+    return {"content_hash": block_content_hash(row)}
 
 
 @dataclass(frozen=True)
@@ -252,7 +266,8 @@ def insert_block_rows(session: Session, rows: Sequence[Mapping[str, Any]]) -> No
     """Insert many blocks in one statement, each a row with its ID and revision.
 
     For the writers that hold finished rows and need no objects back: a newly
-    prepared plan and a project copy.
+    prepared plan and a project copy. A row carrying the content fields gets
+    the hash of its own content, since the block class never sees these rows.
     """
 
     if not rows:
@@ -266,7 +281,11 @@ def insert_block_rows(session: Session, rows: Sequence[Mapping[str, Any]]) -> No
     session.execute(
         insert(generation_blocks_table),
         [
-            {**{key: row[key] for key in block_keys}, "plan_id": plans[row["plan_revision_id"]]}
+            {
+                **{key: row[key] for key in block_keys},
+                "plan_id": plans[row["plan_revision_id"]],
+                **content_hash_of_row(row),
+            }
             for row in rows
         ],
     )
@@ -534,7 +553,12 @@ def list_successors(
     for start in range(0, len(rows), _ROW_CHUNK):
         session.execute(
             insert(generation_blocks_table),
-            [dict(row) for row in rows[start : start + _ROW_CHUNK]],
+            [
+                # The successor carries its predecessor's content, sometimes
+                # with markup remapped onto its new ID, so its hash is its own.
+                {**row, **content_hash_of_row(row)}
+                for row in rows[start : start + _ROW_CHUNK]
+            ],
         )
     listing = generation_revision_blocks_table
     re_points = [
