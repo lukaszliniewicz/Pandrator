@@ -354,6 +354,9 @@ class EntryState:
     true when the unit holds all four structure fields: a unit made before they
     were recorded cannot show that its block's speaker, language, node kind or
     section is unchanged (``performance_validity.judge_block``).
+    ``unit_markup_is_record`` is true when the unit's markup and the record's
+    are both present and equal: such a unit is what a copy of the entry would
+    build, while a unit an edit left behind holds its block's earlier markup.
     """
 
     has_unit: bool
@@ -361,16 +364,18 @@ class EntryState:
     source_hash: str | None
     canonical: bool
     has_structure: bool
+    unit_markup_is_record: bool
 
 
 def states(
     session: Session,
     plan: m.PerformancePlan,
-    block_ids: Iterable[str],
+    block_ids: Iterable[str] | None = None,
 ) -> dict[str, EntryState]:
     """For each of these blocks the plan has an entry for, what it holds.
 
-    One select per chunk, all in SQL: no JSON is decoded in Python.
+    One select per chunk, all in SQL: no JSON is decoded in Python. Without
+    ``block_ids`` every entry the plan lists is read in one select.
     """
 
     listings = m.performance_plan_entries_table
@@ -394,12 +399,27 @@ def states(
                 for name in _STRUCTURE
             )
         ),
+        # Both present and equal: NULL on either side is not equality.
+        and_(
+            unit_xml.is_not(None),
+            record_xml.is_not(None),
+            unit_xml == record_xml,
+        ),
     ).select_from(listings.join(entries, entries.c.id == listings.c.entry_id)).where(
         listings.c.plan_id == plan.id
     )
-    ids = list(dict.fromkeys(str(value) for value in block_ids))
+    ids = (
+        None
+        if block_ids is None
+        else list(dict.fromkeys(str(value) for value in block_ids))
+    )
+    if ids is not None and not ids:
+        return {}
     found: dict[str, EntryState] = {}
-    for chunk in _chunks(ids):
+    for chunk in [None] if ids is None else list(_chunks(ids)):
+        query = statement if chunk is None else statement.where(
+            listings.c.block_id.in_(chunk)
+        )
         for (
             block_id,
             has_unit,
@@ -407,13 +427,15 @@ def states(
             source_hash,
             canonical,
             has_structure,
-        ) in session.execute(statement.where(listings.c.block_id.in_(chunk))):
+            unit_markup_is_record,
+        ) in session.execute(query):
             found[block_id] = EntryState(
                 has_unit=bool(has_unit),
                 has_record=bool(has_record),
                 source_hash=source_hash,
                 canonical=bool(canonical),
                 has_structure=bool(has_structure),
+                unit_markup_is_record=bool(unit_markup_is_record),
             )
     return found
 

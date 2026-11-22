@@ -299,13 +299,15 @@ def test_selection_failed_apply_rolls_back_supersession(case, monkeypatch):
         "unlock_locked": True,
         "expected_preview_revision": preview["preview_revision"],
     }
-    original_adopt = speech_selection.plans.adopt_plan
+    original_amend = speech_selection.plans.amend_adopted_plan
 
-    def fail_after_adopt(*args, **kwargs):
-        original_adopt(*args, **kwargs)
+    def fail_after_amend(*args, **kwargs):
+        original_amend(*args, **kwargs)
         raise RuntimeError("injected post-adoption failure")
 
-    monkeypatch.setattr(speech_selection.plans, "adopt_plan", fail_after_adopt)
+    # The adopted plan is amended in one call, which is the write that
+    # supersedes it; a failure after it must leave the old plan adopted.
+    monkeypatch.setattr(speech_selection.plans, "amend_adopted_plan", fail_after_amend)
     with pytest.raises(RuntimeError, match="injected post-adoption failure"), case[
         "services"
     ]["database"].immediate_session() as session:

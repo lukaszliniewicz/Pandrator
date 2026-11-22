@@ -64,6 +64,9 @@ from .speech_plan_context import (
 )
 
 PLANNER_VERSION = "contextual-performance-1"
+# The version a plan is at after a copy, an edit and an adoption: the column
+# default, then one per write. An amendment writes its row at that version.
+_ADOPTED_PLAN_VERSION = int(m.PerformancePlan.__table__.c.version.default.arg) + 2
 ANNOTATION_FILTERS = {
     "all",
     "directed",
@@ -557,6 +560,106 @@ def _unchanged_entries(
     return kept
 
 
+def _draft_settings(
+    request: PerformancePlanCreateRequest,
+    tts_settings: dict[str, Any],
+    *,
+    workflow_kind: str,
+    adopted: m.PerformancePlan | None,
+    copied_from: dict[str, Any] | None,
+    dictionary: tuple[list[dict[str, Any]], Any] | None,
+) -> dict[str, Any]:
+    """The settings a new plan's row carries.
+
+    ``dictionary`` is the character dictionary and the controls revision the
+    plan is read against, given only when its units or records hold markup, as
+    a plan with none has always left them out.
+    """
+
+    settings = request.model_dump(mode="json", by_alias=True)
+    settings.update(
+        {
+            "planner_version": PLANNER_VERSION,
+            "workflow_kind": workflow_kind,
+            "general_direction": str(tts_settings.get("generation_prompt") or ""),
+            "capabilities": resolve_capabilities(tts_settings),
+            "base_adopted_plan_id": adopted.id if adopted else None,
+            "base_adopted_plan_version": adopted.version if adopted else None,
+        }
+    )
+    if copied_from is not None:
+        settings["copied_from"] = copied_from
+    if dictionary is not None:
+        characters, revision = dictionary
+        settings["character_dictionary"] = deepcopy(characters)
+        settings["character_dictionary_revision"] = int(revision)
+    return settings
+
+
+def _copy_unit(
+    unit: dict[str, Any], record: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """Give a fresh unit what a copy of this record holds.
+
+    The unit takes the record's markup, or, for a record without markup, the
+    legacy flag: a plain XML shell must not hide the protected controls such a
+    record still carries.
+    """
+
+    if record is None:
+        return unit
+    markup = record_markup(record)
+    if markup:
+        unit["speech_xml"] = markup
+    else:
+        unit["legacy_annotation"] = True
+        unit.pop("speech_xml", None)
+    return unit
+
+
+def _edited_records(
+    session,
+    plan: m.PerformancePlan,
+    units: Mapping[str, dict[str, Any]],
+    previous: Mapping[str, dict[str, Any]],
+    items: list[dict[str, Any]],
+    unlock_locked: bool,
+    controls: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """The records these items write, against the dictionary they are read with.
+
+    The merged character dictionary and the controls revision go into the
+    plan's settings first: a manual reviewer can reference a character added
+    after the plan was made, so every item is normalised against the merged
+    dictionary, as ``edit_annotations`` has always done. Historical identities
+    remain available for inspecting older annotations.
+    """
+
+    characters = {item["id"]: item for item in _characters(plan)}
+    characters.update({item["id"]: item for item in controls["characters"]})
+    plan.settings_json = {
+        **plan.settings_json,
+        "character_dictionary": list(characters.values()),
+        "character_dictionary_revision": controls["revision"],
+    }
+    edited: dict[str, dict[str, Any]] = {}
+    seen: set[str] = set()
+    for item in items:
+        key = item["segment_id"]
+        if key in seen or key not in units:
+            raise ValueError(
+                "Manual edits must name distinct segments in this speech plan."
+            )
+        seen.add(key)
+        record = _normalize_item(plan, units[key], item, automatic=False)
+        if previous.get(key, {}).get("locked") and not unlock_locked:
+            raise RevisionConflict(
+                "Explicitly unlock the protected manual annotation before changing it."
+            )
+        edited[key] = record
+    return edited
+
+
 def create_plan(
     session,
     session_id: str,
@@ -713,27 +816,27 @@ def create_plan(
             if value.get("locked")
         }
     for unit in units:
-        if unit["id"] in seed and not record_markup(seed[unit["id"]]):
+        seed_record = seed.get(unit["id"])
+        if seed_record is None:
+            continue
+        if annotation_format == "xml":
+            _copy_unit(unit, seed_record)
+        elif not record_markup(seed_record):
             # Protected legacy choices remain inspectable/editable in their
             # original format. A plain XML shell must not hide their controls.
             unit["legacy_annotation"] = True
             unit.pop("speech_xml", None)
-    settings = request.model_dump(mode="json", by_alias=True)
-    settings.update(
-        {
-            "planner_version": PLANNER_VERSION,
-            "workflow_kind": record.workflow_kind,
-            "general_direction": str(tts_settings.get("generation_prompt") or ""),
-            "capabilities": resolve_capabilities(tts_settings),
-            "base_adopted_plan_id": adopted.id if adopted else None,
-            "base_adopted_plan_version": adopted.version if adopted else None,
-        }
+    settings = _draft_settings(
+        request,
+        tts_settings,
+        workflow_kind=record.workflow_kind,
+        adopted=adopted,
+        copied_from=copied_from,
+        dictionary=(characters, controls.get("revision") or 0)
+        if annotation_format == "xml"
+        or any(record_markup(value) for value in seed.values())
+        else None,
     )
-    if copied_from is not None:
-        settings["copied_from"] = copied_from
-    if annotation_format == "xml" or any(record_markup(value) for value in seed.values()):
-        settings["character_dictionary"] = deepcopy(characters)
-        settings["character_dictionary_revision"] = int(controls.get("revision") or 0)
     plan = m.PerformancePlan(
         session_id=session_id,
         plan_revision_id=selected.active_revision_id,
@@ -742,11 +845,6 @@ def create_plan(
     )
     session.add(plan)
     session.flush()
-    if annotation_format == "xml":
-        for unit in units:
-            record = seed.get(unit["id"])
-            if record_markup(record):
-                unit["speech_xml"] = record_markup(record)
     performance_entries.write_plan(session, plan, units, seed)
     pending = [unit for unit in units if unit["id"] not in seed]
     contexts = semantic_context_window(
@@ -1233,34 +1331,15 @@ def edit_annotations(
             "Performance annotations changed. Refresh before editing."
         )
     keys = [item["segment_id"] for item in items]
-    units, previous = (
+    edited = _edited_records(
+        session,
+        plan,
         _unit_map(session, plan, keys),
         performance_entries.annotations(session, plan, keys),
+        items,
+        unlock_locked,
+        get_generation_controls(session, plan.session_id),
     )
-    controls = get_generation_controls(session, plan.session_id)
-    # A manual reviewer can reference characters added after draft creation.
-    # Historical identities remain available for inspecting older annotations.
-    characters = {item["id"]: item for item in _characters(plan)}
-    characters.update({item["id"]: item for item in controls["characters"]})
-    plan.settings_json = {**plan.settings_json,
-        "character_dictionary": list(characters.values()),
-        "character_dictionary_revision": controls["revision"],
-    }
-    edited: dict[str, dict[str, Any]] = {}
-    seen = set()
-    for item in items:
-        key = item["segment_id"]
-        if key in seen or key not in units:
-            raise ValueError(
-                "Manual edits must name distinct segments in this speech plan."
-            )
-        seen.add(key)
-        record = _normalize_item(plan, units[key], item, automatic=False)
-        if previous.get(key, {}).get("locked") and not unlock_locked:
-            raise RevisionConflict(
-                "Explicitly unlock the protected manual annotation before changing it."
-            )
-        edited[key] = record
     performance_entries.set_annotations(session, plan, edited, manual=True)
     plan.version += 1
     return {"id": plan.id, "version": plan.version, "updated": len(items)}
@@ -1354,6 +1433,186 @@ def adopt_plan(
         "version": plan.version,
         "plan_revision_id": plan.plan_revision_id,
         "accepted_unchanged": len(missing),
+    }
+
+
+def amend_adopted_plan(
+    session,
+    session_id: str,
+    request: PerformancePlanCreateRequest,
+    tts_settings: dict[str, Any],
+    *,
+    source: m.PerformancePlan,
+    signature: str,
+    block_hashes: dict[str, str],
+    items: list[dict[str, Any]],
+    unlock_locked: bool,
+) -> tuple[m.PerformancePlan, dict[str, Any]] | None:
+    """Write the plan a manual copy of ``source``, one edit and an adoption leave.
+
+    The three calls rebuild every unit and record of the plan for the blocks
+    they do not change; this lists the source's entries for those and writes
+    only the entries that differ, for the touched blocks and for those whose
+    entry a copy would write otherwise. Returns ``None``, having written
+    nothing, when a precondition of that shortcut does not hold; the caller
+    then runs the three calls as before.
+    """
+
+    revision_id = request.expected_plan_revision_id
+    record = session.get(m.SessionRecord, session_id)
+    if (
+        record is None
+        or source.session_id != session_id
+        or source.plan_revision_id != revision_id
+        or source.status != "adopted"
+        or _annotation_format(source) != "xml"
+        or not signature_matches(
+            session, revision_id, source.base_signature, live=signature
+        )
+    ):
+        return None
+    adopted = _adopted_plan(session, revision_id)
+    selected = session.scalar(
+        select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id)
+    )
+    if (
+        adopted is None
+        or adopted.id != source.id
+        or selected is None
+        or selected.active_revision_id != revision_id
+    ):
+        return None
+    entry_states = performance_entries.states(session, source)
+    # A block whose entry holds a unit made from the block as it is now is a
+    # unit block: the unit's hash covers the block's content, voice, reference
+    # and removed flag, which are all a unit records about its block. Only the
+    # other blocks need their rows read to learn which of them are spoken.
+    unit_blocks = {
+        block_id
+        for block_id, state in entry_states.items()
+        if state.has_unit
+        and state.source_hash is not None
+        and state.source_hash == block_hashes.get(block_id)
+    }
+    unit_blocks.update(
+        _spoken_blocks(
+            session, revision_id, [b for b in block_hashes if b not in unit_blocks]
+        )
+    )
+    touched = {item["segment_id"] for item in items}
+    if not touched <= unit_blocks:
+        return None
+    if any(
+        block_id not in entry_states or not entry_states[block_id].has_record
+        for block_id in unit_blocks
+    ):
+        # Every unit needs its record: without them the new plan would have
+        # batches and accepted-unchanged records, which this does not write.
+        return None
+    listed: list[str] = []
+    copied: list[str] = []
+    record_only: list[str] = []
+    for block_id, state in entry_states.items():
+        if block_id in unit_blocks:
+            if (
+                block_id not in touched
+                and state.has_unit
+                and state.has_record
+                and state.has_structure
+                and state.unit_markup_is_record
+                and state.source_hash == block_hashes.get(block_id)
+            ):
+                listed.append(block_id)
+            else:
+                copied.append(block_id)
+        elif state.has_record:
+            if state.has_unit:
+                record_only.append(block_id)
+            else:
+                listed.append(block_id)
+    read_ids = sorted({*copied, *record_only})
+    records: dict[str, dict[str, Any]] = (
+        performance_entries.annotations(session, source, read_ids) if read_ids else {}
+    )
+    segments = (
+        list(
+            session.scalars(
+                select(m.GenerationSegment)
+                .where(
+                    m.GenerationSegment.plan_revision_id == revision_id,
+                    m.GenerationSegment.id.in_(copied),
+                )
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        )
+        if copied
+        else []
+    )
+    units = {
+        segment.id: _copy_unit(unit, records.get(segment.id))
+        for segment, unit in _block_units(session, revision_id, segments, block_hashes)
+    }
+    controls = get_generation_controls(session, session_id)
+    plan = m.PerformancePlan(
+        session_id=session_id,
+        plan_revision_id=revision_id,
+        base_signature=signature,
+        settings_json=_draft_settings(
+            request,
+            tts_settings,
+            workflow_kind=str(record.workflow_kind),
+            adopted=source,
+            copied_from={
+                "plan_id": source.id,
+                "copied_count": sum(
+                    state.has_record for state in entry_states.values()
+                ),
+                "skipped_count": 0,
+            },
+            dictionary=(controls.get("characters") or [], controls.get("revision") or 0),
+        ),
+        status="adopted",
+        version=_ADOPTED_PLAN_VERSION,
+        adopted_at=m.utcnow(),
+    )
+    session.add(plan)
+    session.flush()
+    edited = _edited_records(
+        session,
+        plan,
+        {block_id: units[block_id] for block_id in touched},
+        performance_entries.annotations(session, source, sorted(touched)),
+        items,
+        unlock_locked,
+        controls,
+    )
+    written = {block_id: records[block_id] for block_id in read_ids}
+    written.update(edited)
+    performance_entries.share(session, plan, source, listed)
+    performance_entries.write_plan(
+        session,
+        plan,
+        [units[segment.id] for segment in segments if segment.id in units],
+        written,
+    )
+    for previous in session.scalars(
+        select(m.PerformancePlan).where(
+            m.PerformancePlan.plan_revision_id == revision_id,
+            m.PerformancePlan.status == "adopted",
+            m.PerformancePlan.id != plan.id,
+        )
+    ):
+        previous.status = "superseded"
+    from .output_assembly_lifecycle import mark_output_assemblies_stale
+
+    mark_output_assemblies_stale(session, session_id)
+    session.flush()
+    return plan, {
+        "id": plan.id,
+        "status": plan.status,
+        "version": plan.version,
+        "plan_revision_id": plan.plan_revision_id,
+        "accepted_unchanged": 0,
     }
 
 

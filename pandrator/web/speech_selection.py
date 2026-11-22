@@ -22,14 +22,14 @@ from pandrator.logic.speech_markup_edits import (
 from pandrator.logic.speech_performance import resolve_capabilities
 
 from . import models as m
+from . import performance_entries, plan_blocks
 from . import performance_plans as plans
-from . import plan_blocks
 from .generation_controls import get_generation_controls
 from .performance_schemas import PerformancePlanCreateRequest
 from .settings_policy import RevisionConflict, stable_hash
 from .source_management import assert_session_idle
 from .speech_annotation_records import record_markup
-from .speech_plan_context import signature_matches
+from .speech_plan_context import plan_signature_parts, signature_matches
 from .speech_plan_preview import (
     PlanReads,
     _runtime_settings,
@@ -73,6 +73,7 @@ class _SelectionState:
     adopted: m.PerformancePlan | None
     adopted_record: dict[str, Any] | None
     signature: str
+    block_hashes: dict[str, str]
     tts: dict[str, Any]
     audio: dict[str, Any]
     runtime: dict[str, Any]
@@ -404,10 +405,12 @@ def _resolve_state(
         raise ValueError("The selected speech range exceeds the accepted text.")
     controls = get_generation_controls(session, session_id)
     characters = deepcopy(controls.get("characters") or [])
-    signature = plan_signature(session, revision.id)
+    signature, block_hashes = plan_signature_parts(session, revision.id)
     adopted = _current_adopted(session, revision.id, signature)
     adopted_record = (
-        plans._annotations(session, adopted).get(segment.id) if adopted else None
+        performance_entries.annotations(session, adopted, [segment.id]).get(segment.id)
+        if adopted
+        else None
     )
     source_xml = _source_markup(segment, adopted_record, characters, text)
     candidate_xml = _candidate_markup(
@@ -457,6 +460,7 @@ def _resolve_state(
         adopted=adopted,
         adopted_record=adopted_record,
         signature=signature,
+        block_hashes=block_hashes,
         tts=tts,
         audio=audio,
         runtime=runtime,
@@ -675,12 +679,22 @@ def preview_speech_selection(
 
 
 def apply_speech_selection(
-    services: Any, session, session_id: str, request: Mapping[str, Any]
+    services: Any,
+    session,
+    session_id: str,
+    request: Mapping[str, Any],
+    *,
+    state: _SelectionState | None = None,
 ) -> dict[str, Any]:
-    """Create, edit, and adopt one manual XML plan in the caller transaction."""
+    """Create, edit, and adopt one manual XML plan in the caller transaction.
+
+    ``state`` is the selection a caller already resolved in this transaction
+    from the same values; given one, nothing is resolved twice.
+    """
 
     model, values = _validated_request(request, apply=True)
-    state = _resolve_state(services, session, session_id, model, values)
+    if state is None:
+        state = _resolve_state(services, session, session_id, model, values)
     if values["expected_preview_revision"].lower() != state.guard:
         raise RevisionConflict(
             "The speech selection preview is stale. Review the current selection again."
@@ -700,31 +714,50 @@ def apply_speech_selection(
         context_max_chars=int(state.runtime.get("performance_context_max_chars", 4000)),
         copy_from_id=state.adopted.id if state.adopted else None,
     )
-    new_plan = plans.create_plan(
-        session,
-        session_id,
-        create_request,
-        state.tts,
+    items = [
+        {
+            "segment_id": state.segment.id,
+            "speech_xml": state.candidate_xml,
+            "locked": True,
+        }
+    ]
+    amended = (
+        plans.amend_adopted_plan(
+            session,
+            session_id,
+            create_request,
+            state.tts,
+            source=state.adopted,
+            signature=state.signature,
+            block_hashes=state.block_hashes,
+            items=items,
+            unlock_locked=bool(values.get("unlock_locked", False)),
+        )
+        if state.adopted is not None
+        else None
     )
-    edited = plans.edit_annotations(
-        session,
-        new_plan,
-        expected_version=new_plan.version,
-        items=[
-            {
-                "segment_id": state.segment.id,
-                "speech_xml": state.candidate_xml,
-                "locked": True,
-            }
-        ],
-        unlock_locked=bool(values.get("unlock_locked", False)),
-    )
-    adopted = plans.adopt_plan(
-        session,
-        new_plan,
-        expected_version=edited["version"],
-        accept_unanalysed=True,
-    )
+    if amended is not None:
+        new_plan, adopted = amended
+    else:
+        new_plan = plans.create_plan(
+            session,
+            session_id,
+            create_request,
+            state.tts,
+        )
+        edited = plans.edit_annotations(
+            session,
+            new_plan,
+            expected_version=new_plan.version,
+            items=items,
+            unlock_locked=bool(values.get("unlock_locked", False)),
+        )
+        adopted = plans.adopt_plan(
+            session,
+            new_plan,
+            expected_version=edited["version"],
+            accept_unanalysed=True,
+        )
 
     patch: dict[str, Any] = {}
     if values.get("enable_casting"):

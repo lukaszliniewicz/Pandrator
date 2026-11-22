@@ -21,8 +21,8 @@ from .performance_schemas import PerformancePlanCreateRequest
 from .settings_policy import RevisionConflict, stable_hash
 from .sound_project_commands import write_version
 from .source_management import assert_session_idle
+from .speech_plan_context import plan_signature_parts
 from .speech_plan_preview import _runtime_settings
-from .speech_plan_workspace import plan_signature
 from .speech_selection_batch_schemas import (
     SpeechSelectionBatchApplyRequest,
     SpeechSelectionBatchRequest,
@@ -37,6 +37,7 @@ class _BatchState:
     characters: list[dict[str, Any]]
     controls_revision: int
     signature: str
+    block_hashes: dict[str, str]
     tts: dict[str, Any]
     audio: dict[str, Any]
     runtime: dict[str, Any]
@@ -119,7 +120,7 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
     controls = get_generation_controls(session, session_id)
     characters = deepcopy(controls.get("characters") or [])
     controls_revision = int(controls.get("revision") or 0)
-    signature = plan_signature(session, revision_id)
+    signature, block_hashes = plan_signature_parts(session, revision_id)
     adopted = core._current_adopted(session, revision_id, signature)
     annotations = plans._annotations(session, adopted) if adopted else {}
     workspace = core._service(services, "workspace_settings")
@@ -217,9 +218,10 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
         "sound_candidate": sound_candidate,
     })
     return _BatchState(
-        revision_id, adopted, characters, controls_revision, signature, tts, audio,
-        runtime, segments, texts, sources, candidates, records, base_sound.plan,
-        base_sound.revision, base_sound.current, sound_candidate, sound_changes, guard,
+        revision_id, adopted, characters, controls_revision, signature, block_hashes,
+        tts, audio, runtime, segments, texts, sources, candidates, records,
+        base_sound.plan, base_sound.revision, base_sound.current, sound_candidate,
+        sound_changes, guard,
     )
 
 
@@ -327,18 +329,32 @@ def apply_speech_selection_batch(
         context_max_chars=int(state.runtime.get("performance_context_max_chars", 4000)),
         copy_from_id=state.adopted.id if state.adopted else None,
     )
-    new_plan = plans.create_plan(session, session_id, request_plan, state.tts)
-    edited = plans.edit_annotations(
-        session, new_plan, expected_version=new_plan.version,
-        items=[
-            {"segment_id": segment_id, "speech_xml": state.candidates[segment_id], "locked": True}
-            for segment_id in state.candidates
-        ],
-        unlock_locked=True,
+    items = [
+        {"segment_id": segment_id, "speech_xml": state.candidates[segment_id],
+         "locked": True}
+        for segment_id in state.candidates
+    ]
+    amended = (
+        plans.amend_adopted_plan(
+            session, session_id, request_plan, state.tts,
+            source=state.adopted, signature=state.signature,
+            block_hashes=state.block_hashes, items=items, unlock_locked=True,
+        )
+        if state.adopted is not None
+        else None
     )
-    adopted = plans.adopt_plan(
-        session, new_plan, expected_version=edited["version"], accept_unanalysed=True,
-    )
+    if amended is not None:
+        new_plan, adopted = amended
+    else:
+        new_plan = plans.create_plan(session, session_id, request_plan, state.tts)
+        edited = plans.edit_annotations(
+            session, new_plan, expected_version=new_plan.version,
+            items=items,
+            unlock_locked=True,
+        )
+        adopted = plans.adopt_plan(
+            session, new_plan, expected_version=edited["version"], accept_unanalysed=True,
+        )
     patch = {
         setting: True
         for request_key, setting in (

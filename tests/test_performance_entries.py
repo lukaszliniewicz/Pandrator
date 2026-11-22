@@ -443,6 +443,7 @@ def test_states_reports_what_an_entry_holds(case):
         source_hash="v2:abcd",
         canonical=True,
         has_structure=True,
+        unit_markup_is_record=True,
     )
     assert states[ids[1]] == performance_entries.EntryState(
         has_unit=True,
@@ -450,6 +451,7 @@ def test_states_reports_what_an_entry_holds(case):
         source_hash=None,
         canonical=False,
         has_structure=True,
+        unit_markup_is_record=False,
     )
     assert states[ids[2]] == performance_entries.EntryState(
         has_unit=True,
@@ -457,13 +459,16 @@ def test_states_reports_what_an_entry_holds(case):
         source_hash="v2:ef01",
         canonical=False,
         has_structure=True,
+        unit_markup_is_record=False,
     )
+    # A unit made without markup is not its record's markup.
     assert stripped == performance_entries.EntryState(
         has_unit=True,
         has_record=True,
         source_hash=None,
         canonical=True,
         has_structure=False,
+        unit_markup_is_record=False,
     )
     assert states[extra.id] == performance_entries.EntryState(
         has_unit=False,
@@ -471,6 +476,7 @@ def test_states_reports_what_an_entry_holds(case):
         source_hash=None,
         canonical=True,
         has_structure=False,
+        unit_markup_is_record=False,
     )
 
 
@@ -511,6 +517,47 @@ def test_a_null_structure_field_is_recorded_and_a_longer_root_is_not_its_own(cas
 
     assert states[ids[0]].has_structure and states[ids[0]].canonical
     assert states[ids[1]].has_structure and not states[ids[1]].canonical
+
+
+def test_states_tells_a_unit_that_is_its_records_markup_from_one_that_is_not(case):
+    """A unit holding its record's markup is what a copy of the entry builds.
+
+    The unit an apply leaves behind holds the markup the block had before the
+    edit, while the record holds the new one: such an entry must be written,
+    not listed, the next time the plan is copied.
+    """
+
+    ids = case["segment_ids"]
+    same = f'<segment id="{ids[0]}">{TEXTS[0]}</segment>'
+    other = f'<segment id="{ids[1]}">{TEXTS[1]}</segment>'
+    with case["services"]["database"].immediate_session() as session:
+        plan = stored_plan(session, case)
+        performance_entries.write_plan(
+            session,
+            plan,
+            [
+                {"id": ids[0], "ordinal": 0, "spoken_text": TEXTS[0],
+                 "speech_xml": same},
+                {"id": ids[1], "ordinal": 1, "spoken_text": TEXTS[1],
+                 "speech_xml": other},
+                # A unit with no markup at all, for a record with one.
+                {"id": ids[2], "ordinal": 2, "spoken_text": TEXTS[2]},
+            ],
+            {
+                ids[0]: {"decision": "none", "_speech_xml": same},
+                ids[1]: {"decision": "none", "_speech_xml": same},
+                ids[2]: {"decision": "none", "_speech_xml": other},
+            },
+        )
+        states = performance_entries.states(session, plan)
+        chosen = performance_entries.states(session, plan, [ids[1]])
+
+    assert states[ids[0]].unit_markup_is_record is True
+    assert states[ids[1]].unit_markup_is_record is False
+    assert states[ids[2]].unit_markup_is_record is False
+    # Without block IDs every entry the plan lists is read.
+    assert set(states) == set(ids)
+    assert chosen[ids[1]] == states[ids[1]]
 
 
 def test_a_purged_session_leaves_no_entry_behind(tmp_path):

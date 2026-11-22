@@ -152,11 +152,15 @@ def apply_speech_selection(
     values = _values(request)
     SpeechSelectionApplyRequest.model_validate(values)
     core_values, proposal, segment_id, text = _prepare(session, session_id, values)
-    preview = core.preview_speech_selection(services, session, session_id, core_values)
-    if values["expected_preview_revision"].lower() != _guard(preview["preview_revision"], proposal):
-        raise RevisionConflict("The speech and sound preview is stale. Review it again.")
     core_model, _ = core._validated_request(core_values, apply=False)
     state = core._resolve_state(services, session, session_id, core_model, core_values)
+    # No compile here: only a preview that compiled hands out a guard, and the
+    # guard pins the revision, controls, settings and request that compile
+    # read. Its output was never used. What it does not pin (the voice library,
+    # provider credentials) can change right after an apply just as well, and
+    # the run start checks them.
+    if values["expected_preview_revision"].lower() != _guard(state.guard, proposal):
+        raise RevisionConflict("The speech and sound preview is stale. Review it again.")
     speech_changed = (
         state.candidate_xml != state.source_xml
         or core_values.get("speaker", "unchanged") != "unchanged"
@@ -172,7 +176,8 @@ def apply_speech_selection(
     if speech_changed:
         result = core.apply_speech_selection(
             services, session, session_id,
-            {**core_values, "expected_preview_revision": preview["preview_revision"]},
+            {**core_values, "expected_preview_revision": state.guard},
+            state=state,
         )
     else:
         from .source_management import assert_session_idle
