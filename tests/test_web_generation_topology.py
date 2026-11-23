@@ -29,6 +29,56 @@ from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.workspace import GenerationService, RevisionConflict, stable_hash
 
 
+def written_values(
+    session: Session, parent_revision_id: str, revision_id: str
+) -> list[dict]:
+    """The values a revision stored for the blocks it wrote, in ordinal order.
+
+    A revision that lists blocks from its parent writes only the blocks its
+    parent does not list; the others are the parent's own blocks.
+    """
+
+    listed_by_parent = set(
+        session.scalars(
+            select(GenerationSegment.id).where(
+                GenerationSegment.plan_revision_id == parent_revision_id
+            )
+        )
+    )
+    rows = [
+        row
+        for row in session.scalars(
+            select(GenerationSegment)
+            .where(GenerationSegment.plan_revision_id == revision_id)
+            .order_by(GenerationSegment.ordinal)
+        )
+        if row.id not in listed_by_parent
+    ]
+    return [GenerationService._segment_copy_values(row) for row in rows]
+
+
+def split_hash(session: Session, revision: GenerationPlanRevision) -> str:
+    """The hash a split of the active revision stores for it.
+
+    Its parent, the operation it wrote (the lineage map is added afterwards, and
+    is derived from both), and the values of the rows it wrote.
+    """
+
+    return stable_hash(
+        {
+            "parent_revision_id": revision.parent_revision_id,
+            "operation": {
+                key: value
+                for key, value in (revision.operation_json or {}).items()
+                if key != "lineage"
+            },
+            "written": written_values(
+                session, str(revision.parent_revision_id), revision.id
+            ),
+        }
+    )
+
+
 class GenerationTopologyTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -1004,25 +1054,10 @@ class GenerationTopologyTests(unittest.TestCase):
                 "cancel_requested", session.get(Job, self.running_job_id).status
             )
             split_revision = session.get(GenerationPlanRevision, split_revision_id)
-            stored_segments = list(
-                session.scalars(
-                    select(GenerationSegment)
-                    .where(GenerationSegment.plan_revision_id == split_revision_id)
-                    .order_by(GenerationSegment.ordinal)
-                ).all()
-            )
+            # A split of the active revision lists the blocks it does not
+            # touch, so its hash covers the rows it writes, not the book.
             self.assertEqual(
-                stable_hash(
-                    {
-                        "parent_revision_id": split_revision.parent_revision_id,
-                        "operation": split_revision.operation_json,
-                        "segments": [
-                            GenerationService._segment_copy_values(segment)
-                            for segment in stored_segments
-                        ],
-                    }
-                ),
-                split_revision.content_hash,
+                split_hash(session, split_revision), split_revision.content_hash
             )
 
         merged = self._topology(
@@ -1158,25 +1193,10 @@ class GenerationTopologyTests(unittest.TestCase):
                 ],
             )
             split_revision = session.get(GenerationPlanRevision, split_revision_id)
-            persisted_segments = list(
-                session.scalars(
-                    select(GenerationSegment)
-                    .where(GenerationSegment.plan_revision_id == split_revision_id)
-                    .order_by(GenerationSegment.ordinal)
-                ).all()
-            )
+            # A split of the active revision lists the blocks it does not
+            # touch, so its hash covers the rows it writes, not the book.
             self.assertEqual(
-                stable_hash(
-                    {
-                        "parent_revision_id": split_revision.parent_revision_id,
-                        "operation": split_revision.operation_json,
-                        "segments": [
-                            GenerationService._segment_copy_values(segment)
-                            for segment in persisted_segments
-                        ],
-                    }
-                ),
-                split_revision.content_hash,
+                split_hash(session, split_revision), split_revision.content_hash
             )
 
         merged = self._topology(

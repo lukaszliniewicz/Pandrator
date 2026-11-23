@@ -59,6 +59,30 @@ class KeptBlock:
     source: GenerationSegment
 
 
+@dataclass(frozen=True, slots=True)
+class ListedRow:
+    """A block as one revision lists it, with what an edit of a neighbour reads."""
+
+    id: str
+    ordinal: int
+    alignment_group: str | None
+    removed: bool
+    status: str
+    source_segment_ids: tuple[Any, ...]
+
+
+@dataclass(frozen=True)
+class ListedBlock:
+    """A block a new revision lists under its own ID, as the source lists it.
+
+    Nothing of the block is written: the revision gets a list entry and the
+    block stays shared with every revision that lists it. A row read by
+    :func:`listed_rows` carries all a writer needs.
+    """
+
+    row: ListedRow
+
+
 @dataclass(frozen=True)
 class NewBlock:
     """A block that a new revision creates."""
@@ -67,7 +91,7 @@ class NewBlock:
     block_id: str | None = None   # an ID already handed to a caller
 
 
-RevisionItem = KeptBlock | NewBlock
+RevisionItem = KeptBlock | ListedBlock | NewBlock
 
 
 def block_values(segment: GenerationSegment) -> dict[str, Any]:
@@ -135,25 +159,86 @@ def list_blocks(
     """List existing blocks in this revision: block ID, ordinal, group, removed.
 
     Nothing is written to the blocks themselves: a revision that keeps a block
-    shares it with every other revision that lists it.
+    shares it with every other revision that lists it. One driver-level
+    executemany writes the whole list: a split of a long book lists thousands
+    of rows, and the statement costs one round trip whatever its length.
     """
 
-    for start in range(0, len(rows), _ROW_CHUNK):
-        session.execute(
-            insert(generation_revision_blocks_table),
-            [
-                {
-                    "revision_id": revision_id,
-                    "block_id": block_id,
-                    "ordinal": ordinal,
-                    "alignment_group": alignment_group,
-                    "removed": removed,
-                }
-                for block_id, ordinal, alignment_group, removed in rows[
-                    start : start + _ROW_CHUNK
-                ]
-            ],
+    if not rows:
+        return
+    statement = _listing_insert_statement()
+    session.connection().exec_driver_sql(
+        statement,
+        [
+            (revision_id, block_id, ordinal, alignment_group, removed)
+            for block_id, ordinal, alignment_group, removed in rows
+        ],
+    )
+
+
+# The columns list_blocks writes, in the order its own rows give them. The
+# statement is built from the table rather than spelled out, so a column that
+# moves or is renamed takes the insert with it.
+_LISTING_INSERT_COLUMNS = (
+    "revision_id",
+    "block_id",
+    "ordinal",
+    "alignment_group",
+    "removed",
+)
+
+
+def _listing_insert_statement() -> str:
+    """The INSERT list_blocks sends to the driver, one placeholder per column."""
+
+    listing = generation_revision_blocks_table
+    columns = ", ".join(
+        f'"{listing.c[name].name}"' for name in _LISTING_INSERT_COLUMNS
+    )
+    values = ", ".join("?" for _name in _LISTING_INSERT_COLUMNS)
+    return f'INSERT INTO "{listing.name}" ({columns}) VALUES ({values})'
+
+
+def listed_rows(session: Session, revision_id: str) -> list[ListedRow]:
+    """Return the blocks this revision lists, in ordinal order, removed included.
+
+    One Core select of the list joined to the block table, carrying what an
+    edit of a neighbouring block reads: the status the takes reuse turns on,
+    and the source cues the alignment groups are computed from.
+    """
+
+    listing = generation_revision_blocks_table
+    blocks = generation_blocks_table
+    return [
+        ListedRow(
+            id=block_id,
+            ordinal=int(ordinal),
+            alignment_group=alignment_group,
+            removed=bool(removed),
+            status=status,
+            source_segment_ids=tuple(source_segment_ids_json or []),
         )
+        for (
+            block_id,
+            ordinal,
+            alignment_group,
+            removed,
+            status,
+            source_segment_ids_json,
+        ) in session.execute(
+            select(
+                listing.c.block_id,
+                listing.c.ordinal,
+                listing.c.alignment_group,
+                listing.c.removed,
+                blocks.c.status,
+                blocks.c.source_segment_ids_json,
+            )
+            .select_from(listing.join(blocks, blocks.c.id == listing.c.block_id))
+            .where(listing.c.revision_id == revision_id)
+            .order_by(listing.c.ordinal)
+        )
+    ]
 
 
 # A block as one revision lists it, as a plain row. Guard hashes stored in the

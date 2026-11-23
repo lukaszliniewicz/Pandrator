@@ -10,15 +10,17 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Iterator
+from unittest.mock import patch
 
 import pytest
-from sqlalchemy import func, insert, select
+from sqlalchemy import func, insert, select, text
 
 from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks
+from pandrator.web import performance_entries, performance_plans, plan_blocks
 from pandrator.web.audiobook_resegmentation import copy_unchanged_annotations
 from pandrator.web.database import Database
 from pandrator.web.generation_review import revise_topology_batch_in_session
+from pandrator.web.generation_topology import GenerationTopologyService
 from pandrator.web.jobs import JobQueue
 from pandrator.web.models import (
     Artifact,
@@ -38,6 +40,7 @@ from pandrator.web.sessions import SessionService
 from pandrator.web.sound_mix_inputs import _take_data_in_session
 from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from pandrator.web.sound_resolution_freshness import active_rows
+from pandrator.web.speech_plan_context import plan_signature_parts
 from pandrator.web.workspace import GenerationService
 from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
@@ -809,3 +812,443 @@ def test_deleting_a_run_keeps_the_audio_a_later_revision_still_lists(book) -> No
         assert session.get(Artifact, artifacts[kept_take]) is not None
         assert session.get(AudioTake, gone_take) is None
         assert session.get(Artifact, artifacts[gone_take]) is None
+
+
+# The listed path of a split or merge: the revision is read as the rows its
+# list holds, the blocks an edit does not touch are neither read nor written.
+
+
+def book_with(tmp_path: Path, segments: list[dict[str, Any]]) -> SimpleNamespace:
+    """A plan built from these segments, through the service that creates one."""
+
+    paths = prepare_web_test_data_root(tmp_path / "book")
+    database = Database(paths.database)
+    record = SessionService(database).create("Shared blocks", source_language="en")
+    service = generation(database)
+    created = service.create_plan(
+        record.id, source_revision_id=None, segments=segments
+    )
+    revision_id = created["active_revision_id"]
+    return SimpleNamespace(
+        database=database,
+        paths=paths,
+        session_id=record.id,
+        service=service,
+        plan_id=created["id"],
+        revision_id=revision_id,
+        block_ids=block_ids(database, revision_id),
+    )
+
+
+@pytest.fixture
+def wide_book(tmp_path: Path) -> Iterator[SimpleNamespace]:
+    """A plan of sixty blocks."""
+
+    built = book_with(
+        tmp_path / "wide", [{"text": f"Block {number} sentence."} for number in range(1, 61)]
+    )
+    try:
+        yield built
+    finally:
+        built.database.dispose()
+
+
+def merge(book: SimpleNamespace, left_id: str, right_id: str) -> dict[str, Any]:
+    with book.database.immediate_session() as session:
+        result = book.service.revise_topology_in_session(
+            session,
+            book.session_id,
+            book.revision_id,
+            {
+                "action": "merge",
+                "left_segment_id": left_id,
+                "right_segment_id": right_id,
+            },
+        )
+    book.revision_id = result["plan_revision_id"]
+    return result
+
+
+def list_rows(
+    book: SimpleNamespace, revision_id: str
+) -> list[tuple[str, int, str | None, bool]]:
+    """The revision's list rows as they are stored: block, ordinal, group, removed."""
+
+    with book.database.snapshot_session() as session:
+        return list(
+            session.execute(
+                select(
+                    generation_revision_blocks_table.c.block_id,
+                    generation_revision_blocks_table.c.ordinal,
+                    generation_revision_blocks_table.c.alignment_group,
+                    generation_revision_blocks_table.c.removed,
+                )
+                .where(generation_revision_blocks_table.c.revision_id == revision_id)
+                .order_by(generation_revision_blocks_table.c.ordinal)
+            )
+        )
+
+
+def full_values(book: SimpleNamespace, revision_id: str) -> list[dict[str, Any]]:
+    """Every block of a revision as the values a writer would persist for it."""
+
+    with book.database.snapshot_session() as session:
+        return [
+            {"id": row.id, **plan_blocks.block_values(row)}
+            for row in session.scalars(
+                select(GenerationSegment)
+                .where(GenerationSegment.plan_revision_id == revision_id)
+                .order_by(GenerationSegment.ordinal)
+            )
+        ]
+
+
+def complete_plan(book: SimpleNamespace) -> str:
+    """An adopted plan that fits its revision and holds a record for every block.
+
+    Each unit carries the block's own hash, the four structure fields and
+    markup in the block's own root, so a carry lists it as it stands.
+    """
+
+    with book.database.immediate_session() as session:
+        signature, hashes = plan_signature_parts(session, book.revision_id)
+        rows = list(
+            session.scalars(
+                select(GenerationSegment)
+                .where(GenerationSegment.plan_revision_id == book.revision_id)
+                .order_by(GenerationSegment.ordinal)
+            )
+        )
+        plan = PerformancePlan(
+            session_id=book.session_id,
+            plan_revision_id=book.revision_id,
+            base_signature=signature,
+            settings_json={"character_dictionary": []},
+            status="adopted",
+        )
+        session.add(plan)
+        session.flush()
+        markup = {
+            row.id: f'<segment id="{row.id}">{row.text}</segment>' for row in rows
+        }
+        performance_entries.write_plan(
+            session,
+            plan,
+            [
+                {
+                    "id": row.id,
+                    "ordinal": row.ordinal,
+                    "spoken_text": row.optimized_text or row.text,
+                    "speaker": row.speaker,
+                    "language": row.language,
+                    "node_kind": row.node_kind,
+                    "section_id": str(
+                        (row.speech_block_provenance_json or {}).get("section_id") or ""
+                    ),
+                    "source_hash": hashes[row.id],
+                    "speech_xml": markup[row.id],
+                }
+                for row in rows
+            ],
+            {
+                row.id: {"locked": False, "_speech_xml": markup[row.id]}
+                for row in rows
+            },
+        )
+        return plan.id
+
+
+def test_a_split_reads_and_writes_only_the_block_it_replaces(wide_book) -> None:
+    book = wide_book
+    complete_plan(book)
+    before = book.revision_id
+    split_id = book.block_ids[0]
+    read: list[str] = []
+    spoken: list[set[str]] = []
+    real_block_values = plan_blocks.block_values
+    real_spoken_blocks = performance_plans._spoken_blocks
+
+    def recording_block_values(segment):
+        read.append(segment.id)
+        return real_block_values(segment)
+
+    def recording_spoken_blocks(session, revision_id, block_ids):
+        spoken.append(set(block_ids))
+        return real_spoken_blocks(session, revision_id, block_ids)
+
+    with (
+        patch.object(plan_blocks, "block_values", recording_block_values),
+        patch.object(
+            GenerationTopologyService,
+            "_recompute_alignment_groups",
+            side_effect=AssertionError("a listed block needs no second alignment pass"),
+        ),
+        patch.object(
+            performance_entries,
+            "states",
+            side_effect=AssertionError("the carry read every kept block's state"),
+        ),
+        patch.object(performance_plans, "_spoken_blocks", recording_spoken_blocks),
+    ):
+        result = split(book, split_id, cursor=6)
+
+    # The block the split replaces is the only one whose values are read: the
+    # fifty-nine it keeps are listed from their list rows.
+    assert set(read) == {split_id}, read
+    # Every kept block is listed with its record, so no kept block's text is
+    # read to judge whether the plan is complete.
+    assert spoken == [set()], spoken
+    assert result["carried_performance_plan_id"] is not None
+    assert list_rows(book, book.revision_id)[0][0] == result["segment_ids"][0]
+    assert len(list_rows(book, before)) == 60
+
+
+def test_a_merge_reads_and_writes_only_the_blocks_it_joins(wide_book) -> None:
+    book = wide_book
+    complete_plan(book)
+    left_id, right_id = book.block_ids[:2]
+    read: list[str] = []
+    spoken: list[set[str]] = []
+    real_block_values = plan_blocks.block_values
+    real_spoken_blocks = performance_plans._spoken_blocks
+
+    def recording_block_values(segment):
+        read.append(segment.id)
+        return real_block_values(segment)
+
+    def recording_spoken_blocks(session, revision_id, block_ids):
+        spoken.append(set(block_ids))
+        return real_spoken_blocks(session, revision_id, block_ids)
+
+    with (
+        patch.object(plan_blocks, "block_values", recording_block_values),
+        patch.object(
+            GenerationTopologyService,
+            "_recompute_alignment_groups",
+            side_effect=AssertionError("a listed block needs no second alignment pass"),
+        ),
+        patch.object(
+            performance_entries,
+            "states",
+            side_effect=AssertionError("the carry read every kept block's state"),
+        ),
+        patch.object(performance_plans, "_spoken_blocks", recording_spoken_blocks),
+    ):
+        result = merge(book, left_id, right_id)
+
+    merged_id = result["segment_ids"][0]
+    # The two blocks the merge joins, and the row it writes in their place.
+    assert set(read) == {left_id, merged_id}, read
+    assert spoken == [set()], spoken
+    assert result["carried_performance_plan_id"] is not None
+    assert len(list_rows(book, book.revision_id)) == 59
+    with book.database.snapshot_session() as session:
+        merged = plan_blocks.block_in_revision(session, book.revision_id, merged_id)
+        assert merged is not None
+        assert merged.text == "Block 1 sentence. Block 2 sentence."
+
+
+def cue(reference: str, start: int, end: int, text: str) -> dict[str, Any]:
+    """A source cue covering these characters of its block."""
+
+    return {
+        "reference": reference,
+        "start_ms": None,
+        "end_ms": None,
+        "display_text": None,
+        "speech_text": None,
+        "display_spans": [[start, end]],
+        "speech_spans": [[start, end]],
+    }
+
+
+def cue_run_book(tmp_path: Path) -> SimpleNamespace:
+    """A plan whose blocks carry source cues in runs of two to four.
+
+    One block covers two cues, so a split of it narrows each half to one cue
+    and starts a new alignment group.
+    """
+
+    two_cues = "One two. Three four."
+    # Runs of two to four blocks share a cue; ``None`` is the block that covers
+    # the cues c3 and c4 in one piece.
+    runs: tuple[str | None, ...] = (
+        "c1", "c1", "c2", "c2", "c2", None, "c3", "c4", "c4", "c4", "c5", "c5",
+    )
+    segments: list[dict[str, Any]] = []
+    for index, reference in enumerate(runs):
+        if reference is None:
+            segments.append(
+                {
+                    "text": two_cues,
+                    "source_segment_ids": ["c3", "c4"],
+                    "speech_block_provenance": {
+                        "schema_version": 1,
+                        "origin": "automatic",
+                        "source_reference_namespace": "document_segment_id",
+                        "source_cues": [
+                            cue("c3", 0, 8, two_cues),
+                            cue("c4", 9, len(two_cues), two_cues),
+                        ],
+                        "formation_events": [],
+                        "risk_flags": [],
+                    },
+                }
+            )
+            continue
+        segments.append(
+            {
+                "text": f"{reference} sentence number {index}.",
+                "source_segment_ids": [reference],
+            }
+        )
+    return book_with(tmp_path / "cues", segments)
+
+
+def test_a_split_and_a_merge_regroup_from_the_source_cues(tmp_path: Path) -> None:
+    book = cue_run_book(tmp_path)
+    try:
+        first = book.revision_id
+        old_values = full_values(book, first)
+        split_id = book.block_ids[5]
+        split_result = split(book, split_id, cursor=9)
+        left, right = split_result["lineage"][split_id]
+        halves = {
+            value["id"]: value
+            for value in full_values(book, book.revision_id)
+            if value["id"] in {left, right}
+        }
+        # The split narrows each half to one of the block's two cues, which is
+        # what starts a new group.
+        assert halves[left]["source_segment_ids_json"] == ["c3"]
+        assert halves[right]["source_segment_ids_json"] == ["c4"]
+        rows = list_rows(book, book.revision_id)
+        assert rows[5][2] != rows[6][2], rows[5:7]
+        # What the old writer's rule makes of the old revision's values with the
+        # same two halves in place of the block it split.
+        reference = [
+            halves[value["id"]] if value["id"] in halves else dict(value)
+            for value in old_values
+            if value["id"] != split_id
+        ]
+        reference.insert(5, halves[left])
+        reference.insert(6, halves[right])
+        GenerationTopologyService._recompute_alignment_group_values(reference)
+        assert [value["alignment_group"] for value in reference] == [
+            group for _block, _ordinal, group, _removed in rows
+        ]
+
+        # A merge of the two halves joins their two groups again: one group
+        # fewer than the split left.
+        before_merge = book.revision_id
+        merged = merge(book, left, right)
+        merged_id = merged["lineage"][left][0]
+        merged_value = {
+            value["id"]: value for value in full_values(book, book.revision_id)
+        }[merged_id]
+        reference = [
+            merged_value if value["id"] == left else dict(value)
+            for value in full_values(book, before_merge)
+            if value["id"] != right
+        ]
+        GenerationTopologyService._recompute_alignment_group_values(reference)
+        rows = list_rows(book, book.revision_id)
+        assert [value["alignment_group"] for value in reference] == [
+            group for _block, _ordinal, group, _removed in rows
+        ]
+        # The half that held the other cue and the block after it were in
+        # different groups; the merged block shares the group of the block it
+        # now runs into.
+        rows_before = list_rows(book, before_merge)
+        assert rows_before[6][2] != rows_before[7][2]
+        assert rows[5][2] == rows[6][2]
+        assert len({group for _b, _o, group, _r in rows}) < len(
+            {group for _b, _o, group, _r in rows_before}
+        )
+    finally:
+        book.database.dispose()
+
+
+def test_a_split_of_a_running_block_names_what_it_wrote(tmp_path: Path) -> None:
+    book = book_with(
+        tmp_path / "twenty", [{"text": f"Block {number} sentence."} for number in range(1, 21)]
+    )
+    try:
+        ids = book.block_ids
+        running = ids[7]
+        with book.database.immediate_session() as session:
+            block = plan_blocks.block_in_revision(session, book.revision_id, running)
+            assert block is not None
+            block.status = "running"
+        result = split(book, ids[0], cursor=6)
+        left, right = result["segment_ids"][:2]
+        untouched = ids[1:]
+        assert result["segment_ids"] == [left, right, *untouched]
+        assert result["lineage"] == {
+            ids[0]: [left, right],
+            **{block_id: [block_id] for block_id in untouched},
+        }
+        # A block a run is still synthesising is not paired for reuse, so it is
+        # not reported as unchanged.
+        assert result["unchanged_segment_ids"] == [
+            block_id for block_id in untouched if block_id != running
+        ]
+        assert result["affected_segment_ids"] == [left, right]
+        with book.database.snapshot_session() as session:
+            block = plan_blocks.block_in_revision(session, book.revision_id, running)
+            assert block is not None and block.status == "running"
+    finally:
+        book.database.dispose()
+
+
+def test_list_blocks_writes_a_long_list_in_one_call(tmp_path: Path) -> None:
+    book = book_with(
+        tmp_path / "long", [{"text": f"Block {number}."} for number in range(1, 1201)]
+    )
+    try:
+        ids = book.block_ids
+        rows = [
+            (block_id, index, f"a{index // 2:04d}", index % 7 == 0)
+            for index, block_id in enumerate(ids)
+        ]
+        with book.database.immediate_session() as session:
+            plan = session.scalar(
+                select(GenerationPlan).where(
+                    GenerationPlan.session_id == book.session_id
+                )
+            )
+            assert plan is not None
+            revision = GenerationPlanRevision(
+                plan_id=plan.id, revision_number=2, content_hash="hash-2"
+            )
+            session.add(revision)
+            session.flush()
+            plan_blocks.list_blocks(session, revision.id, rows)
+        with book.database.snapshot_session() as session:
+            stored = list(
+                session.execute(
+                    select(
+                        generation_revision_blocks_table.c.block_id,
+                        generation_revision_blocks_table.c.ordinal,
+                        generation_revision_blocks_table.c.alignment_group,
+                        generation_revision_blocks_table.c.removed,
+                    )
+                    .where(generation_revision_blocks_table.c.revision_id == revision.id)
+                    .order_by(generation_revision_blocks_table.c.ordinal)
+                )
+            )
+        assert stored == rows
+        # The removed flag is stored as the Boolean column stored it: 1 or 0.
+        with book.database.snapshot_session() as session:
+            raw = session.execute(
+                text(
+                    "SELECT removed, typeof(removed) FROM generation_revision_blocks "
+                    "WHERE revision_id = :revision ORDER BY ordinal LIMIT 8"
+                ),
+                {"revision": revision.id},
+            ).all()
+        assert raw == [(1, "integer"), (0, "integer")] + [
+            (int(index % 7 == 0), "integer") for index in range(2, 8)
+        ]
+    finally:
+        book.database.dispose()

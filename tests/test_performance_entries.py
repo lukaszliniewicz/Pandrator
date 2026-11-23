@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from pandrator.web import models as m
 from pandrator.web import performance_entries, plan_blocks, speech_plan_context, speech_plan_preview
@@ -1084,3 +1084,254 @@ def test_the_migration_moves_every_plan_to_entries(tmp_path):
     # rather than leaving the plans empty.
     with pytest.raises(RuntimeError, match="entries back into two documents"):
         command.downgrade(_config(path), BEFORE_ENTRIES)
+
+
+# What a carry asks about the entries of the blocks two revisions list: one
+# statement over both lists, and one listing of the entries it keeps.
+
+
+def second_revision(session, case) -> str:
+    """A revision that lists the case's blocks again, as an edit would."""
+
+    plan = session.scalar(
+        select(m.GenerationPlan).where(m.GenerationPlan.session_id == case["session_id"])
+    )
+    assert plan is not None
+    number = (
+        int(
+            session.scalar(
+                select(func.max(m.GenerationPlanRevision.revision_number)).where(
+                    m.GenerationPlanRevision.plan_id == plan.id
+                )
+            )
+            or 0
+        )
+        + 1
+    )
+    revision = m.GenerationPlanRevision(
+        plan_id=plan.id, revision_number=number, content_hash=f"hash-{number}"
+    )
+    session.add(revision)
+    session.flush()
+    plan_blocks.list_blocks(
+        session,
+        revision.id,
+        [
+            (block_id, index, f"a{index + 1:04d}", False)
+            for index, block_id in enumerate(case["segment_ids"])
+        ],
+    )
+    session.flush()
+    return revision.id
+
+
+def entry_shapes(case) -> tuple[str, str, list[str]]:
+    """A plan holding one entry of each shape a carry decides on, and its revision.
+
+    One entry is complete, one holds a unit without a record, one a record
+    without a unit, one markup naming another block, one no ``node_kind``, and
+    one block the plan holds nothing for.
+    """
+
+    texts = [f"Entry {index} stays as it is." for index in range(6)]
+    created = case["services"]["generation"].create_plan(
+        case["session_id"],
+        source_revision_id=None,
+        settings={},
+        segments=[{"text": text, "speaker": "A"} for text in texts],
+    )
+    revision_id = created["active_revision_id"]
+    with case["services"]["database"].immediate_session() as session:
+        ids = list(
+            session.scalars(
+                select(m.GenerationSegment.id)
+                .where(m.GenerationSegment.plan_revision_id == revision_id)
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        )
+        target = second_revision(session, {"session_id": case["session_id"], "segment_ids": ids})
+        plan = stored_plan(session, {**case, "revision_id": revision_id}, status="adopted")
+        unit = lambda block_id, ordinal, **extra: {  # noqa: E731
+            "id": block_id,
+            "ordinal": ordinal,
+            "spoken_text": texts[ordinal],
+            "speaker": "A",
+            "language": "",
+            "node_kind": "paragraph",
+            "section_id": "",
+            "speech_xml": f'<segment id="{block_id}">{texts[ordinal]}</segment>',
+            **extra,
+        }
+        performance_entries.write_plan(
+            session,
+            plan,
+            [
+                unit(ids[0], 0),
+                unit(ids[1], 1),
+                unit(
+                    ids[3],
+                    3,
+                    speech_xml=f'<segment id="{ids[0]}">another block</segment>',
+                ),
+                {
+                    key: value
+                    for key, value in unit(ids[4], 4).items()
+                    if key != "node_kind"
+                },
+            ],
+            {
+                ids[0]: {"locked": False, "_speech_xml": unit(ids[0], 0)["speech_xml"]},
+                ids[2]: {"locked": False},
+            },
+        )
+        return plan.id, revision_id, ids, target
+
+
+def test_kept_states_answers_as_states_does(case):
+    plan_id, revision_id, ids, target = entry_shapes(case)
+    with case["services"]["database"].immediate_session() as session:
+        plan = session.get_one(m.PerformancePlan, plan_id)
+        kept = set(ids)
+        whole = performance_entries.states(session, plan, kept)
+        mine = performance_entries.kept_states(session, plan, revision_id, target)
+    # One entry of each shape: a complete one, a unit without a record, a
+    # record without a unit, foreign markup, a unit without a structure field.
+    assert len(mine) == len(whole) == 5
+    for block_id, state in whole.items():
+        kept_state = mine[block_id]
+        assert (
+            kept_state.has_unit,
+            kept_state.has_record,
+            kept_state.source_hash,
+            kept_state.canonical,
+            kept_state.has_structure,
+        ) == (
+            state.has_unit,
+            state.has_record,
+            state.source_hash,
+            state.canonical,
+            state.has_structure,
+        )
+    assert mine[ids[0]].has_unit and mine[ids[0]].has_record
+    assert mine[ids[0]].canonical and mine[ids[0]].has_structure
+    assert mine[ids[1]].has_unit and not mine[ids[1]].has_record
+    assert not mine[ids[2]].has_unit and mine[ids[2]].has_record
+    assert not mine[ids[3]].canonical
+    assert not mine[ids[4]].has_structure
+
+
+def listings_of(session, plan_id: str) -> dict[str, str]:
+    """A plan's list rows: block ID to entry ID."""
+
+    return {
+        block_id: entry_id
+        for block_id, entry_id in session.execute(
+            select(
+                m.performance_plan_entries_table.c.block_id,
+                m.performance_plan_entries_table.c.entry_id,
+            ).where(m.performance_plan_entries_table.c.plan_id == plan_id)
+        )
+    }
+
+
+def source_with_units(case, session):
+    """An adopted source plan whose entries all hold a unit, and a target revision."""
+
+    ids = case["segment_ids"]
+    source = stored_plan(session, case, status="adopted")
+    performance_entries.write_plan(
+        session,
+        source,
+        [
+            {
+                "id": block_id,
+                "ordinal": ordinal,
+                "spoken_text": TEXTS[ordinal],
+                "speech_xml": f'<segment id="{block_id}">{TEXTS[ordinal]}</segment>',
+            }
+            for ordinal, block_id in enumerate(ids)
+        ],
+        {ids[1]: {"locked": False}},
+    )
+    return source, ids, second_revision(session, case)
+
+
+def test_share_kept_lists_what_share_lists(case):
+    with case["services"]["database"].immediate_session() as session:
+        source, ids, target = source_with_units(case, session)
+        shared = stored_plan(session, case)
+        direct = stored_plan(session, case)
+        listed = performance_entries.share_kept(
+            session, shared, source, case["revision_id"], target, []
+        )
+        expected = performance_entries.share(session, direct, source, ids)
+        assert listed == expected == set(ids)
+        assert listings_of(session, shared.id) == listings_of(session, direct.id)
+        assert set(listings_of(session, shared.id)) == set(ids)
+
+
+def test_share_kept_honours_what_the_edit_rewrote(case):
+    with case["services"]["database"].immediate_session() as session:
+        source, ids, target = source_with_units(case, session)
+        plan = stored_plan(session, case)
+        listed = performance_entries.share_kept(
+            session, plan, source, case["revision_id"], target, [ids[0], ids[1]]
+        )
+        assert listed == {ids[2]}
+        assert set(listings_of(session, plan.id)) == {ids[2]}
+
+
+def test_share_kept_lists_only_entries_that_hold_a_unit(case):
+    with case["services"]["database"].immediate_session() as session:
+        source, ids, target = source_with_units(case, session)
+        # A record without a unit is not carried, so it is not listed.
+        performance_entries.drop(session, source, [ids[2]])
+        performance_entries.set_annotations(
+            session, source, {ids[2]: {"locked": True}}, manual=True
+        )
+        plan = stored_plan(session, case)
+        listed = performance_entries.share_kept(
+            session, plan, source, case["revision_id"], target, []
+        )
+        direct = stored_plan(session, case)
+        everything = performance_entries.share(session, direct, source, ids)
+    assert everything == set(ids)
+    assert listed == {ids[0], ids[1]}
+
+
+def test_share_kept_takes_a_long_exclusion_list_as_blocks(case, monkeypatch):
+    """A long exclusion list lists what the short one does, and nothing more."""
+
+    calls: list[list[str]] = []
+    real_share = performance_entries.share
+
+    def counting(session, plan, source, block_ids):
+        calls.append(sorted(block_ids))
+        return real_share(session, plan, source, block_ids)
+
+    monkeypatch.setattr(performance_entries, "share", counting)
+    with case["services"]["database"].immediate_session() as session:
+        source, ids, target = source_with_units(case, session)
+        # A record without a unit is not carried, so no branch lists it.
+        performance_entries.drop(session, source, [ids[2]])
+        performance_entries.set_annotations(
+            session, source, {ids[2]: {"locked": True}}, manual=True
+        )
+        # More exclusions than one statement should name, one of them a kept
+        # block with a unit.
+        long_excluded = [ids[1], *(f"gone-{index}" for index in range(500))]
+        long_way = stored_plan(session, case)
+        listed_long = performance_entries.share_kept(
+            session, long_way, source, case["revision_id"], target, long_excluded
+        )
+        short_way = stored_plan(session, case)
+        listed_short = performance_entries.share_kept(
+            session, short_way, source, case["revision_id"], target, [ids[1]]
+        )
+        assert listings_of(session, long_way.id) == listings_of(
+            session, short_way.id
+        )
+    # The long way round asks the source's own entries for the blocks it keeps,
+    # which leaves out the block without a unit as well as the excluded one.
+    assert calls == [[ids[0]]]
+    assert listed_long == listed_short == {ids[0]}

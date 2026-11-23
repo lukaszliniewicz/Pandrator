@@ -395,6 +395,93 @@ def share(
     return listed
 
 
+def _kept_entries(
+    columns: Sequence[Any],
+    source: m.PerformancePlan,
+    source_revision_id: str,
+    revision_id: str,
+) -> Any:
+    """This plan's entries for the blocks two revisions both list, units only.
+
+    One select of the source plan's list and the two revisions' lists, narrowed
+    to entries that hold a unit: a block without one is not carried at all.
+    Both ways round :func:`share_kept` read their blocks from here, so the long
+    way cannot list what the short one leaves out.
+    """
+
+    listings = m.performance_plan_entries_table
+    entries = m.performance_entries_table
+    blocks = m.generation_revision_blocks_table
+    before = blocks.alias("source_listing")
+    after = blocks.alias("target_listing")
+    return (
+        select(*columns)
+        .select_from(
+            listings.join(entries, entries.c.id == listings.c.entry_id)
+            .join(before, before.c.block_id == listings.c.block_id)
+            .join(after, after.c.block_id == listings.c.block_id)
+        )
+        .where(
+            listings.c.plan_id == source.id,
+            before.c.revision_id == source_revision_id,
+            after.c.revision_id == revision_id,
+            entries.c.unit_json.is_not(None),
+        )
+    )
+
+
+def share_kept(
+    session: Session,
+    plan: m.PerformancePlan,
+    source: m.PerformancePlan,
+    source_revision_id: str,
+    revision_id: str,
+    exclude: Iterable[str],
+) -> set[str]:
+    """List the source plan's entries for the blocks both revisions keep.
+
+    One ``INSERT ... SELECT ... RETURNING``, over the two revisions' lists
+    instead of an ID per block: a carry of a long book lists thousands of
+    entries and names none of them. Only a block whose entry holds a unit is
+    listed, since a block without one is not carried at all, and the blocks in
+    ``exclude``, which the edit rewrote, are left out.
+
+    A statement can name only so many exclusions, so a large ``exclude`` asks
+    the source's own entries which blocks it holds a unit for, takes the
+    excluded ones out and lists the rest with :func:`share`.
+    """
+
+    listings = m.performance_plan_entries_table
+    excluded = {str(value) for value in exclude}
+    if len(excluded) > _ROW_CHUNK:
+        held = set(
+            session.scalars(
+                _kept_entries(
+                    (listings.c.block_id,),
+                    source,
+                    source_revision_id,
+                    revision_id,
+                )
+            )
+        )
+        return share(session, plan, source, sorted(held - excluded))
+    query = _kept_entries(
+        (literal(plan.id), listings.c.block_id, listings.c.entry_id),
+        source,
+        source_revision_id,
+        revision_id,
+    )
+    if excluded:
+        query = query.where(listings.c.block_id.not_in(sorted(excluded)))
+    return set(
+        session.execute(
+            insert(listings)
+            .from_select(["plan_id", "block_id", "entry_id"], query)
+            .returning(listings.c.block_id)
+        ).scalars()
+    )
+
+
 def _own_root(xml: Any, block_id: Any) -> Any:
     """Whether a markup value is NULL or starts with ``<segment id="{block}"``."""
 
@@ -427,6 +514,101 @@ class EntryState:
     unit_markup_is_record: bool
 
 
+@dataclass(frozen=True, slots=True)
+class KeptState:
+    """What one of a plan's entries holds for a block two revisions both list.
+
+    The five values :class:`EntryState` gives that a carry decides on; whether
+    the entry's markup and its record agree is not one of them, since a
+    carried plan lists the entry rather than copying it.
+    """
+
+    has_unit: bool
+    has_record: bool
+    source_hash: str | None
+    canonical: bool
+    has_structure: bool
+
+
+def _state_expressions(listings: Any, entries: Any) -> list[Any]:
+    """The five state values, read from any listing of a plan's entries.
+
+    Both readers of an entry's state build them here, so a carry that decides
+    whether to list an entry and a read that shows one ask the same question of
+    the same columns.
+    """
+
+    unit_xml = func.json_extract(entries.c.unit_json, "$.speech_xml")
+    record_xml = func.json_extract(entries.c.annotation_json, f"$.{SPEECH_XML_KEY}")
+    return [
+        entries.c.unit_json.is_not(None),
+        entries.c.annotation_json.is_not(None),
+        func.json_extract(entries.c.unit_json, "$.source_hash"),
+        and_(
+            _own_root(unit_xml, listings.c.block_id),
+            _own_root(record_xml, listings.c.block_id),
+        ),
+        # Present, as ``judge_block`` asks: ``json_type`` is NULL only for a
+        # missing key, and a block without a node kind stores JSON null.
+        and_(
+            *(
+                func.json_type(entries.c.unit_json, f"$.{name}").is_not(None)
+                for name in _STRUCTURE
+            )
+        ),
+    ]
+
+
+def kept_states(
+    session: Session,
+    plan: m.PerformancePlan,
+    source_revision_id: str,
+    revision_id: str,
+) -> dict[str, KeptState]:
+    """For each block both revisions list that the plan has an entry for, its state.
+
+    One select over the plan's list and the two revisions' lists, all in SQL,
+    and no ID chunks: a carry asks about every block it keeps, and the answer
+    is already in the two lists.
+    """
+
+    listings = m.performance_plan_entries_table
+    entries = m.performance_entries_table
+    blocks = m.generation_revision_blocks_table
+    before = blocks.alias("source_listing")
+    after = blocks.alias("target_listing")
+    statement = (
+        select(listings.c.block_id, *_state_expressions(listings, entries))
+        .select_from(
+            listings.join(entries, entries.c.id == listings.c.entry_id)
+            .join(before, before.c.block_id == listings.c.block_id)
+            .join(after, after.c.block_id == listings.c.block_id)
+        )
+        .where(
+            listings.c.plan_id == plan.id,
+            before.c.revision_id == source_revision_id,
+            after.c.revision_id == revision_id,
+        )
+    )
+    found: dict[str, KeptState] = {}
+    for (
+        block_id,
+        has_unit,
+        has_record,
+        source_hash,
+        canonical,
+        has_structure,
+    ) in session.execute(statement):
+        found[block_id] = KeptState(
+            has_unit=bool(has_unit),
+            has_record=bool(has_record),
+            source_hash=source_hash,
+            canonical=bool(canonical),
+            has_structure=bool(has_structure),
+        )
+    return found
+
+
 def states(
     session: Session,
     plan: m.PerformancePlan,
@@ -444,21 +626,7 @@ def states(
     record_xml = func.json_extract(entries.c.annotation_json, f"$.{SPEECH_XML_KEY}")
     statement = select(
         listings.c.block_id,
-        entries.c.unit_json.is_not(None),
-        entries.c.annotation_json.is_not(None),
-        func.json_extract(entries.c.unit_json, "$.source_hash"),
-        and_(
-            _own_root(unit_xml, listings.c.block_id),
-            _own_root(record_xml, listings.c.block_id),
-        ),
-        # Present, as ``judge_block`` asks: ``json_type`` is NULL only for a
-        # missing key, and a block without a node kind stores JSON null.
-        and_(
-            *(
-                func.json_type(entries.c.unit_json, f"$.{name}").is_not(None)
-                for name in _STRUCTURE
-            )
-        ),
+        *_state_expressions(listings, entries),
         # Both present and equal: NULL on either side is not equality.
         and_(
             unit_xml.is_not(None),

@@ -13,7 +13,7 @@ from contextlib import ExitStack
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from pandrator.web import models as m
 from pandrator.web import (
@@ -374,7 +374,11 @@ def test_an_edit_reads_only_the_blocks_it_touches(case, monkeypatch):
             text_layer="display",
         )
         assert all(block_ids is not None for _name, block_ids in calls), calls
-        assert max(parts_reads.values()) == 1 and max(signature_reads.values()) == 1
+        assert max(parts_reads.values()) == 1
+        # The split reads the edited revision's signature parts once, and the
+        # carry hands the one it read for the new revision to the review
+        # answer: nothing reads a revision's signature again.
+        assert not signature_reads, signature_reads
         calls.clear()
         parts_reads.clear()
         signature_reads.clear()
@@ -386,7 +390,8 @@ def test_an_edit_reads_only_the_blocks_it_touches(case, monkeypatch):
             right_segment_id=split["segment_ids"][1],
         )
         assert calls and all(block_ids is not None for _name, block_ids in calls), calls
-        assert max(parts_reads.values()) == 1 and max(signature_reads.values()) == 1
+        assert max(parts_reads.values()) == 1
+        assert not signature_reads, signature_reads
 
 
 @pytest.mark.parametrize("subset", ["all", "ends", "review"])
@@ -414,3 +419,111 @@ def test_a_restricted_judgement_matches_the_whole_one(case, subset):
         block for block in full.changed_ids if block in chosen
     )
     assert part.review == tuple(item for item in full.review if item[1] in chosen)
+
+
+def adopted_xml_except(case, skipped):
+    """The adopted XML plan of ``adopted_xml``, with items for every block but one."""
+
+    plan = create(case, annotation_format="xml")
+    texts = dict(zip(case["segment_ids"], (FIRST, MIDDLE, LAST), strict=True))
+    items = [
+        {
+            "segment_id": block_id,
+            "speech_xml": f'<segment id="{block_id}">{texts[block_id]}</segment>',
+            "locked": True,
+        }
+        for block_id in case["segment_ids"]
+        if block_id != skipped
+    ]
+    edited = case["post"](
+        "/" + plan["id"],
+        {"expected_version": plan["version"], "items": items},
+        method="patch",
+    )
+    assert edited.status_code == 200, edited.get_json()
+    return adopt(case, get(case, plan))
+
+
+def carried_fits(case, result) -> bool:
+    """Whether the plan a revision was carried with fits that revision."""
+
+    with case["services"]["database"].session() as session:
+        plan = session.get(m.PerformancePlan, result["carried_performance_plan_id"])
+        assert plan is not None
+        return plan.base_signature == speech_plan_context.plan_signature(
+            session, result["plan_revision_id"]
+        )
+
+
+def test_a_kept_spoken_block_without_a_record_holds_the_plan_back(case):
+    adopted = adopted_xml(case)
+    first, _middle, last = case["segment_ids"]
+    with case["services"]["database"].session() as session:
+        plan = session.get(m.PerformancePlan, adopted["id"])
+        unit = performance_entries.unit_map(session, plan)[first]
+        # The block keeps its unit and loses its record.
+        performance_entries.drop(session, plan, [first])
+        performance_entries.set_units(session, plan, [unit])
+    result = revise(
+        case,
+        case["revision_id"],
+        action="split",
+        segment_id=last,
+        cursor=18,
+        text_layer="display",
+    )
+    # A spoken block the plan lists without a record is a block a person has to
+    # look at, so the carried plan is not stamped with the new revision.
+    assert result["carried_performance_plan_id"] is not None
+    assert not carried_fits(case, result)
+
+
+def test_a_kept_blank_block_without_an_entry_does_not(case):
+    blank = case["segment_ids"][2]
+    change_text(case, blank, "")
+    adopted = adopted_xml_except(case, blank)
+    assert blocks_without_an_entry(case, adopted["id"]) == {blank}
+    result = revise(
+        case,
+        case["revision_id"],
+        action="split",
+        segment_id=case["segment_ids"][0],
+        cursor=11,
+        text_layer="display",
+    )
+    # A block with nothing to say needs no entry, so the plan is complete.
+    assert result["carried_performance_plan_id"] is not None
+    assert carried_fits(case, result)
+
+
+def blocks_without_an_entry(case, plan_id) -> set[str]:
+    """The blocks of the plan's revision the plan holds nothing at all for."""
+
+    with case["services"]["database"].session() as session:
+        plan = session.get_one(m.PerformancePlan, plan_id)
+        held = set(performance_entries.unit_map(session, plan)) | set(
+            performance_entries.annotations(session, plan)
+        )
+        listed = set(
+            session.scalars(
+                select(m.GenerationSegment.id).where(
+                    m.GenerationSegment.plan_revision_id == plan.plan_revision_id
+                )
+            )
+        )
+    return listed - held
+
+
+def test_a_handed_down_signature_is_checked_under_verify(case, monkeypatch):
+    adopted = adopted_xml(case)
+    monkeypatch.setenv(speech_plan_context.VERIFY_ENV, "1")
+    with case["services"]["database"].session() as session:
+        plan = session.get_one(m.PerformancePlan, adopted["id"])
+        with pytest.raises(AssertionError, match="handed-down signature"):
+            performance_plans.has_review_blocks(
+                session, plan, live="v2:not-this-revision"
+            )
+        live = speech_plan_context.plan_signature(session, case["revision_id"])
+        # The right signature is trusted, and a fitting plan still needs no
+        # review.
+        assert performance_plans.has_review_blocks(session, plan, live=live) is False

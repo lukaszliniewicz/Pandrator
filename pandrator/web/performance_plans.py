@@ -16,7 +16,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from time import perf_counter
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import select
 
@@ -1718,6 +1718,18 @@ def _derived_record(
         return None
 
 
+class CarriedPlan(NamedTuple):
+    """A plan carried onto a revision, and the signature the carry read for it.
+
+    The signature describes the new revision: the carry read it to stamp the
+    plan, and a caller that then asks whether the plan needs a review would
+    otherwise read it a second time.
+    """
+
+    plan: m.PerformancePlan
+    signature: str
+
+
 def carry_adopted_plan(
     session,
     source_revision_id: str,
@@ -1725,7 +1737,7 @@ def carry_adopted_plan(
     lineage: dict[str, list[str]],
     *,
     source_parts: tuple[str, dict[str, str]] | None = None,
-) -> m.PerformancePlan | None:
+) -> CarriedPlan | None:
     """Adopt the source revision's plan on a revision derived from it.
 
     ``lineage`` maps each source block to the blocks it became. The plan
@@ -1794,7 +1806,9 @@ def carry_adopted_plan(
             "A block the new revision keeps is not carried as itself: "
             + ", ".join(unmapped[:5])
         )
-    entry_states = performance_entries.states(session, source, kept)
+    entry_states = performance_entries.kept_states(
+        session, source, source_revision_id, revision_id
+    )
     listed: set[str] = set()
     rewritten: set[str] = set()
     for block_id, state in entry_states.items():
@@ -1962,9 +1976,15 @@ def carry_adopted_plan(
             continue
         units[target_id] = {**fresh, "speech_xml": record_markup(record)}
         records[target_id] = record
+    # A listed block that holds a record passes the old test whatever its text
+    # says, so only the other kept blocks need their text read.
     complete = not stale and all(
-        entry_states[block].has_record if block in listed else block in records
-        for block in _spoken_blocks(session, revision_id, kept)
+        block not in listed and block in records
+        for block in _spoken_blocks(
+            session,
+            revision_id,
+            kept - {block for block in listed if entry_states[block].has_record},
+        )
     )
     complete = complete and all(key in records for key in fresh_units)
     if not (listed or units) or (
@@ -1987,14 +2007,24 @@ def carry_adopted_plan(
     )
     session.add(plan)
     session.flush()
-    performance_entries.share(session, plan, source, sorted(listed))
+    # A kept block with a unit is either listed or rewritten, so the entries
+    # the listing leaves out are exactly the ones this carry writes again. The
+    # check costs two sets and is always made.
+    shared = performance_entries.share_kept(
+        session, plan, source, source_revision_id, revision_id, rewritten
+    )
+    if shared != listed:
+        raise AssertionError(
+            "A carry listed the wrong entries: "
+            + ", ".join(sorted(shared ^ listed)[:5])
+        )
     performance_entries.write_plan(
         session,
         plan,
         sorted(units.values(), key=lambda unit: unit["ordinal"]),
         records,
     )
-    return plan
+    return CarriedPlan(plan=plan, signature=signature)
 
 
 def _spoken_blocks(session, revision_id: str, block_ids: Iterable[str]) -> set[str]:
@@ -2124,14 +2154,30 @@ def _batch_mentions(batch: m.PerformanceBatch, renamed: Mapping[str, str]) -> bo
     )
 
 
-def has_review_blocks(session, plan: m.PerformancePlan) -> bool:
+def has_review_blocks(
+    session, plan: m.PerformancePlan, *, live: str | None = None
+) -> bool:
     """Whether a block of the plan's own revision needs a new review.
 
     A plan that fits its revision as a whole has none and is not judged, as
     every other read checks the signature first: judged, a plan whose units
     predate the structure fields would send every block to review.
+
+    ``live`` is the revision's signature as a caller read it in this
+    transaction, which saves the read here. Under ``VERIFY_ENV`` a handed-down
+    signature is checked against the revision before it is trusted.
     """
-    if signature_matches(session, plan.plan_revision_id, plan.base_signature):
+
+    if live is not None and os.environ.get(VERIFY_ENV) == "1":
+        if plan_signature(session, plan.plan_revision_id) != live:
+            raise AssertionError(
+                "The handed-down signature no longer describes revision "
+                f"{plan.plan_revision_id}: its blocks changed before the "
+                "review answer was read."
+            )
+    if signature_matches(
+        session, plan.plan_revision_id, plan.base_signature, live=live
+    ):
         return False
     return bool(plan_validity(session, plan, plan.plan_revision_id, counts_only=True).review)
 
