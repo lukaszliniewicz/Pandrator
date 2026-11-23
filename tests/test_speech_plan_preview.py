@@ -166,11 +166,13 @@ def _segment_read_scope_parity(
     # scoped section snapshot, which is fixed overhead. A directed-context sweep
     # of the reader over 3, 6 and 12 segments stayed at a constant 86 SELECTs,
     # so this budget still catches per-segment N+1 growth. Measured scoped
-    # counts after request-scoped read deduplication are 29/41/42; the budgets
+    # counts after request-scoped read deduplication are 29/49/50; the budgets
     # include only a small fixed-query margin, not a per-segment allowance. A
     # performance plan's units are rows now, so freezing its snapshot reads them
-    # once more than it did while they rode on the plan's own row.
-    [(False, False, "off", 32), (False, True, "both", 46), (True, False, "both", 47)],
+    # once more than it did while they rode on the plan's own row. The page's
+    # context window is read as one run of blocks: four selects whatever the
+    # page's size, where the whole revision was one.
+    [(False, False, "off", 32), (False, True, "both", 50), (True, False, "both", 51)],
     ids=["strict-single", "directed-context", "named-cast-context"],
 )
 def test_segment_reader_scoped_settings_preserve_rich_payload(

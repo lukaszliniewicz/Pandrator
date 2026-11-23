@@ -369,8 +369,15 @@ def window_blocks(
 
     Each target itself, and the ``before`` blocks immediately before it and the
     ``after`` immediately after it by ordinal, which is what
-    :func:`semantic_context_window` reads around a target. One select for the
-    targets and one indexed ``ORDER BY ... LIMIT`` select per side per target.
+    :func:`semantic_context_window` reads around a target.
+
+    Targets close together, as on a page, are read as one run: every block
+    from the first target to the last, and the sides of the two ends. That run
+    is a contiguous stretch of the revision holding every target's neighbours,
+    so the windows over it are the same, and it takes four selects whatever
+    the page's size. Targets far apart take one indexed ``ORDER BY ... LIMIT``
+    select per side per target instead, so a sparse set never reads the
+    stretches between them.
     """
 
     blocks = m.GenerationSegment
@@ -381,18 +388,31 @@ def window_blocks(
     if not ids:
         return []
     targets = list(session.scalars(base.where(blocks.id.in_(ids))))
+    if not targets:
+        return []
     found: dict[str, m.GenerationSegment] = {row.id: row for row in targets}
-    for target in targets:
+    low = min(row.ordinal for row in targets)
+    high = max(row.ordinal for row in targets)
+    if high - low < 4 * len(targets) + 32:
+        if high - low > 1:
+            for other in session.scalars(
+                base.where(blocks.ordinal > low, blocks.ordinal < high)
+            ):
+                found.setdefault(other.id, other)
+        ends = [(low, high)]
+    else:
+        ends = [(row.ordinal, row.ordinal) for row in targets]
+    for first, last in ends:
         if before > 0:
             for other in session.scalars(
-                base.where(blocks.ordinal < target.ordinal)
+                base.where(blocks.ordinal < first)
                 .order_by(blocks.ordinal.desc())
                 .limit(before)
             ):
                 found.setdefault(other.id, other)
         if after > 0:
             for other in session.scalars(
-                base.where(blocks.ordinal > target.ordinal)
+                base.where(blocks.ordinal > last)
                 .order_by(blocks.ordinal)
                 .limit(after)
             ):

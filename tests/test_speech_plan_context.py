@@ -139,3 +139,103 @@ def test_the_window_over_the_neighbours_is_the_window_over_the_whole(
     assert semantic_context_window(
         near, values, target_ids=around
     ) == semantic_context_window(whole, values, target_ids=around)
+
+
+@pytest.fixture
+def long_revision(tmp_path):
+    """A revision of 200 blocks: every seventh removed, a heading at 100 and a
+    language change at 150, so windows stop at boundaries."""
+
+    database_path = tmp_path / "long.db"
+    upgrade_database(database_path)
+    database = Database(database_path)
+    try:
+        with database.session() as session:
+            record = m.SessionRecord(id="session", name="Long context fixture")
+            create_session_project(session, record)
+            session.flush()
+            plan = m.GenerationPlan(session_id="session")
+            session.add(plan)
+            session.flush()
+            revision = m.GenerationPlanRevision(
+                plan_id=plan.id, revision_number=1, content_hash="fixture"
+            )
+            session.add(revision)
+            session.flush()
+            for ordinal in range(200):
+                session.add(
+                    m.GenerationSegment(
+                        id=f"b{ordinal}",
+                        plan_id=plan.id,
+                        plan_revision_id=revision.id,
+                        ordinal=ordinal,
+                        text=f"Block {ordinal}.",
+                        speaker="A" if ordinal % 3 else "B",
+                        language="en" if ordinal < 150 else "de",
+                        node_kind="heading" if ordinal == 100 else "paragraph",
+                        removed=ordinal % 7 == 3,
+                    )
+                )
+            session.flush()
+            yield session, revision.id
+    finally:
+        database.dispose()
+
+
+def _count_selects(session):
+    from sqlalchemy import event
+
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_args):
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement)
+
+    engine = session.get_bind()
+    event.listen(engine, "before_cursor_execute", record)
+    return statements, lambda: event.remove(engine, "before_cursor_execute", record)
+
+
+@pytest.mark.parametrize(
+    "around",
+    [
+        # A page: a run of neighbouring blocks across a removed one.
+        {f"b{ordinal}" for ordinal in range(40, 60)},
+        # A page that crosses the heading and one that crosses the language.
+        {f"b{ordinal}" for ordinal in range(95, 106)},
+        {f"b{ordinal}" for ordinal in range(146, 155)},
+        # The two ends of the book, and a sparse set far apart.
+        {"b0", "b1", "b2"},
+        {"b197", "b198", "b199"},
+        {"b0", "b99", "b199"},
+        {f"b{ordinal}" for ordinal in range(0, 200, 25)},
+    ],
+)
+@pytest.mark.parametrize("before, after", [(2, 1), (20, 20), (0, 3)])
+def test_the_window_over_a_page_or_a_sparse_set_is_the_window_over_the_whole(
+    long_revision, around, before, after
+):
+    session, revision_id = long_revision
+    whole = semantic_context_units(session, revision_id)
+    near = semantic_context_units(
+        session, revision_id, around=around, before=before, after=after
+    )
+    ids = [unit["id"] for unit in near]
+    assert ids == [unit["id"] for unit in whole if unit["id"] in set(ids)]
+    values = settings(before, after)
+    assert semantic_context_window(
+        near, values, target_ids=around
+    ) == semantic_context_window(whole, values, target_ids=around)
+
+
+def test_a_page_reads_its_window_in_a_fixed_number_of_selects(long_revision):
+    session, revision_id = long_revision
+    for size in (5, 50, 100):
+        page = {f"b{ordinal}" for ordinal in range(20, 20 + size)}
+        statements, stop = _count_selects(session)
+        try:
+            semantic_context_units(session, revision_id, around=page, before=2, after=1)
+        finally:
+            stop()
+        # The targets, the run between them, and one side at each end.
+        assert len(statements) == 4, (size, len(statements))

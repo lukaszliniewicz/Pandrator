@@ -56,7 +56,10 @@ from pandrator.logic import (
 from pandrator.web import (
     generation_audio_identity,
     generation_controls,
+    generation_performance_snapshot,
     generation_rendering,
+    performance_entries,
+    performance_plans,
     plan_blocks,
     speech_inputs,
 )
@@ -70,7 +73,12 @@ from pandrator.web.generation_audio_identity import (
     _hash,
     plan_audio_identities,
 )
-from pandrator.web.generation_performance_snapshot import performance_runtime_settings
+from pandrator.web.generation_performance_snapshot import (
+    freeze_generation_performance_snapshot,
+    performance_runtime_settings,
+    segment_performance_settings,
+)
+from pandrator.web.performance_validity import REVIEW_MESSAGE
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
 from tests.test_cast_retention_integration import cast_project as cast_project  # noqa: F401
@@ -155,6 +163,78 @@ def varied_plan(cast_project):  # noqa: F811
         )
         freeze_speech_snapshot(session, plan["active_revision_id"], snapshot)
     return Plan(c, plan["active_revision_id"], ids, snapshot), actor
+
+
+def _settings_patch(plan: Plan, section: str, values: dict[str, Any]) -> None:
+    """Patch one resolved settings section of the varied plan's session."""
+    service = plan.c.r.f.services.workspace_settings
+    sid = plan.c.p.source["id"]
+    current = service.get(sid, section)
+    service.patch(sid, section, current["revision"], values)
+
+
+def _adopt_performance_plan(plan: Plan) -> None:
+    """Create and adopt a speaker plan over the varied plan's revision."""
+    client, csrf = plan.c.r.f.users.alice, plan.c.r.f.users.ah
+    base = f"/api/v1/sessions/{plan.c.p.source['id']}/performance-plans"
+    created = body(
+        client.post(
+            base,
+            json={
+                "expected_plan_revision_id": plan.revision_id,
+                # XML plans carry the character dictionary a boundary pause
+                # parses the page's markup with.
+                "annotation_format": "xml",
+            },
+            headers=headers(csrf, "directed-plan"),
+        ),
+        201,
+    )
+    adopted = body(
+        client.post(
+            f"{base}/{created['id']}/adopt",
+            json={"expected_version": created["version"], "accept_unanalysed": True},
+            headers=headers(csrf, "directed-plan-adopt"),
+        )
+    )
+    assert adopted["status"] == "adopted"
+
+
+@pytest.fixture(params=["both", "before"])
+def directed_plan(varied_plan, request):
+    """The varied plan with casting, performance, a context window and a gap.
+
+    The adopted plan fits its revision; ``voice_change_silence_ms`` makes a
+    boundary pause read the successor's settings, and the context mode is
+    ``both`` once and ``before`` once.
+    """
+    plan, actor = varied_plan
+    _settings_patch(plan, "audio", {"voice_change_silence_ms": 300})
+    _settings_patch(
+        plan, "tts", {"performance_enabled": True, "tts_context_mode": request.param},
+    )
+    _adopt_performance_plan(plan)
+    return plan, actor
+
+
+def _review_block(plan: Plan, index: int) -> str:
+    """Give one block a structure its adopted unit does not hold, so it needs review."""
+    segment_id = plan.ids[index]
+    with plan.c.r.f.case.database.immediate_session() as session:
+        revision = plan_blocks.block_by_id(session, segment_id).revision
+    edited = plan.c.r.f.services.generation.update_segment(
+        segment_id, revision, {"node_kind": "heading"},
+    )
+    assert edited["id"] == segment_id
+    return segment_id
+
+
+@pytest.fixture
+def directed_edited_plan(directed_plan):
+    """A directed plan whose adopted plan no longer fits one block."""
+    plan, actor = directed_plan
+    _review_block(plan, 3)
+    return plan, actor
 
 
 def _uncached(*args, **kwargs):
@@ -510,14 +590,108 @@ def _whole_plan_identities(plan: Plan, actor) -> dict[str, dict[str, Any]]:
 
 @contextmanager
 def _whole_plan_scope():
-    """Listings as they were: every identity pass freezes the whole plan."""
+    """Listings as they were: every identity and boundary freeze covers the plan.
+
+    The identity pass is told to cast the whole plan, and the boundary freeze's
+    new ``block_ids`` is dropped, so both freezes are the whole revision again.
+    """
     real_init = AudioIdentityContext.__init__
+    real_freeze = performance_plans.freeze_performance_snapshot
 
     def init(self, *args, _cast_segment_ids=None, **kwargs):
         real_init(self, *args, _cast_segment_ids=None, **kwargs)
 
-    with patch.object(AudioIdentityContext, "__init__", init):
+    def freeze(*args, block_ids=None, **kwargs):
+        return real_freeze(*args, **kwargs)
+
+    with (
+        patch.object(AudioIdentityContext, "__init__", init),
+        patch.object(performance_plans, "freeze_performance_snapshot", freeze),
+    ):
         yield
+
+
+@contextmanager
+def _frozen_scopes():
+    """Record the scope and snapshot of every performance freeze a listing makes."""
+    recorded: list[tuple[list[str] | None, dict[str, Any]]] = []
+    real_freeze = performance_plans.freeze_performance_snapshot
+
+    def freeze(session, revision_id, snapshot, *args, block_ids=None, **kwargs):
+        real_freeze(session, revision_id, snapshot, *args, block_ids=block_ids, **kwargs)
+        recorded.append((None if block_ids is None else sorted(block_ids), snapshot))
+
+    with patch.object(performance_plans, "freeze_performance_snapshot", freeze):
+        yield recorded
+
+
+@dataclass
+class PlanReads:
+    """The block IDs each whole-table read of a page request received."""
+
+    units: list[Any]
+    unit_maps: list[Any]
+    annotations: list[Any]
+    # The arguments each ``semantic_context_units`` call received.
+    contexts: list[dict[str, Any]]
+
+
+@contextmanager
+def _count_plan_reads():
+    """Record the ``block_ids`` and ``around`` each plan read of a page request got."""
+    reads = PlanReads([], [], [], [])
+    real_contexts = generation_performance_snapshot.semantic_context_units
+
+    def recorder(name: str, calls: list[Any]) -> Callable:
+        real = getattr(performance_entries, name)
+
+        def call(*args, **kwargs):
+            calls.append(kwargs.get("block_ids", args[2] if len(args) > 2 else None))
+            return real(*args, **kwargs)
+
+        return call
+
+    def contexts(*args, **kwargs):
+        reads.contexts.append(kwargs)
+        return real_contexts(*args, **kwargs)
+
+    with ExitStack() as stack:
+        for name, calls in (
+            ("units", reads.units),
+            ("unit_map", reads.unit_maps),
+            ("annotations", reads.annotations),
+        ):
+            stack.enter_context(
+                patch.object(performance_entries, name, recorder(name, calls))
+            )
+        stack.enter_context(
+            patch.object(
+                generation_performance_snapshot, "semantic_context_units", contexts
+            )
+        )
+        yield reads
+
+
+def _read_scopes(plan: Plan, listing: dict[str, Any], freezes: list) -> None:
+    """Every freeze a page made covered the page and its boundary successor only."""
+    page = [item["id"] for item in listing["items"]]
+    assert page
+    allowed = set(page)
+    following = plan.ids.index(page[-1]) + 1
+    if following < len(plan.ids):
+        allowed.add(plan.ids[following])
+    assert freezes, listing
+    for scope, snapshot in freezes:
+        assert scope is not None
+        assert set(scope) <= allowed, scope
+        frozen = snapshot["performance_snapshot"]
+        # A scoped snapshot names its scope, so it can never pass for a whole one.
+        assert frozen["scope"] == scope
+        assert set(frozen["annotations"]) <= set(scope), frozen["annotations"]
+        context = snapshot.get("semantic_context_snapshot")
+        if context is not None:
+            assert context["targets"] == scope
+    assert any(set(scope) == set(page) for scope, _snapshot in freezes), freezes
 
 
 def _add_matching_takes(plan: Plan, actor) -> None:
@@ -546,11 +720,16 @@ def _reasons(payload: dict[str, Any]) -> list[Any]:
     return [item["audio_reuse_reason"] for item in payload["items"]]
 
 
-def test_scoped_identities_equal_the_whole_plan_identities(varied_plan):
-    plan, actor = varied_plan
+def test_scoped_identities_equal_the_whole_plan_identities(directed_plan):
+    plan, actor = directed_plan
     whole = _whole_plan_identities(plan, actor)
     assert all("performance_error" not in value for value in whole.values()), whole
     assert len({value["settings_hash"] for value in whole.values()}) >= 3
+    _whole, whole_context = _context_identities(plan, actor, plan.ids, scope=None)
+    [(whole_pinned, _whole_contexts)] = whole_context.performance_states.values()
+    # A whole freeze keeps the shape it always had.
+    assert "scope" not in whole_pinned["performance_snapshot"]
+    assert "targets" not in whole_pinned["semantic_context_snapshot"]
     pages = [[segment_id] for segment_id in plan.ids]
     pages += [plan.ids[start:start + 6] for start in range(6)]
     for page in pages:
@@ -559,28 +738,115 @@ def test_scoped_identities_equal_the_whole_plan_identities(varied_plan):
         # The freeze really covered the page and nothing else.
         [(pinned, _contexts)] = context.performance_states.values()
         assert set(pinned["generation_control_snapshot"]["segments"]) == set(page)
+        # So do the performance entries and the context targets: a block held
+        # only as a neighbour of the page gets no window of its own.
+        assert pinned["performance_snapshot"]["scope"] == sorted(page)
+        assert set(pinned["performance_snapshot"]["annotations"]) <= set(page)
+        assert pinned["semantic_context_snapshot"]["targets"] == sorted(page)
+        units = {unit["id"] for unit in pinned["semantic_context_snapshot"]["units"]}
+        assert units <= set(
+            plan.ids[max(0, plan.ids.index(page[0]) - 2):plan.ids.index(page[-1]) + 2]
+        )
 
 
 @pytest.mark.parametrize("view", ["full", "compact"])
-def test_default_and_compact_listings_equal_the_whole_plan_listing(varied_plan, view):
-    plan, actor = varied_plan
+def test_default_and_compact_listings_equal_the_whole_plan_listing(directed_plan, view):
+    plan, actor = directed_plan
     _add_matching_takes(plan, actor)
     service = plan.c.r.f.services.generation
     sid = plan.c.p.source["id"]
     pages = [*((index, 1) for index in range(len(KINDS))), (0, 50),
              *((index, 6) for index in range(6))]
     for cursor, limit in pages:
-        listing = service.list_segments(sid, cursor=cursor, limit=limit, view=view)
+        with _frozen_scopes() as freezes:
+            listing = service.list_segments(sid, cursor=cursor, limit=limit, view=view)
         with _whole_plan_scope():
             reference = service.list_segments(sid, cursor=cursor, limit=limit, view=view)
         assert listing == reference
         assert set(_reasons(listing)) == {"reusable"}, listing["items"]
+        _read_scopes(plan, listing, freezes)
     # A reuse field alone is answered the same way.
     fields = ["id", "ordinal", "audio_reuse_reason", "has_reusable_take"]
     listing = service.list_segments(sid, cursor=3, limit=4, fields=fields)
     with _whole_plan_scope():
         assert listing == service.list_segments(sid, cursor=3, limit=4, fields=fields)
     assert [item["has_reusable_take"] for item in listing["items"]] == [True] * 4
+
+
+def test_a_page_whose_plan_no_longer_fits_equals_the_whole_plan(directed_edited_plan):
+    plan, actor = directed_edited_plan
+    reviewed = plan.ids[3]
+    whole = _whole_plan_identities(plan, actor)
+    assert whole[reviewed]["performance_error"] == REVIEW_MESSAGE
+    assert all(
+        "performance_error" not in value
+        for segment_id, value in whole.items() if segment_id != reviewed
+    ), whole
+    pages = [[reviewed], plan.ids[2:5], plan.ids, plan.ids[5:]]
+    for page in pages:
+        scoped, context = _context_identities(plan, actor, page, scope=page)
+        assert scoped == {segment_id: whole[segment_id] for segment_id in page}
+        [(pinned, _contexts)] = context.performance_states.values()
+        performance = pinned["performance_snapshot"]
+        # Only the page's own blocks are judged and frozen, so the review list
+        # holds the page's review blocks and no other.
+        assert performance["scope"] == sorted(page)
+        assert set(performance.get("review_segment_ids") or []) == (
+            {reviewed} & set(page)
+        )
+        assert set(performance["annotations"]) <= set(page)
+        assert pinned["semantic_context_snapshot"]["targets"] == sorted(page)
+
+
+def test_a_scoped_snapshot_refuses_a_block_outside_its_scope(directed_plan):
+    plan, actor = directed_plan
+    with execution_actor_scope(actor), _factory(plan)() as session:
+        snapshot = copy.deepcopy(_live_snapshot(plan, actor))
+        scoped = copy.deepcopy(snapshot)
+        freeze_generation_performance_snapshot(
+            session, plan.revision_id, scoped, _freeze_segment_ids=plan.ids[:2],
+        )
+        # Performance entries are not at issue here: a block outside a scoped
+        # snapshot already has no entry, and the context window is what this
+        # test asks about.
+        settings = {**performance_runtime_settings(scoped), "performance_enabled": False}
+        assert "_semantic_context" in segment_performance_settings(
+            settings, scoped, plan.ids[0], "Line 0 here.",
+        )
+        with pytest.raises(RuntimeError, match="outside the frozen scope"):
+            segment_performance_settings(settings, scoped, plan.ids[2], "Line 2 here.")
+        # The same block has its window in a whole-revision snapshot.
+        whole = copy.deepcopy(snapshot)
+        freeze_generation_performance_snapshot(session, plan.revision_id, whole)
+        for segment_id in plan.ids:
+            assert "_semantic_context" in segment_performance_settings(
+                settings, whole, segment_id, "Line here.",
+            ), segment_id
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_a_page_reads_only_its_own_blocks(directed_plan, edited):
+    plan, _actor = directed_plan
+    if edited:
+        _review_block(plan, 3)
+    with _count_plan_reads() as reads:
+        listing = measured_listing(plan, cursor=2, limit=2)
+    page = [item["id"] for item in listing.payload["items"]]
+    assert page == plan.ids[2:4]
+    # The page freezes its rows and, for a boundary pause, their successor.
+    allowed = set(plan.ids[2:5])
+    assert reads.units and reads.annotations, reads
+    for calls in (reads.units, reads.unit_maps, reads.annotations):
+        assert all(block_ids is not None for block_ids in calls), calls
+        assert all(set(map(str, block_ids)) <= allowed for block_ids in calls), calls
+    if edited:
+        # A plan that no longer fits is judged block by block, never as a whole.
+        assert reads.unit_maps
+    assert reads.contexts, reads.contexts
+    assert all(call.get("around") is not None for call in reads.contexts), reads.contexts
+    assert all(
+        set(map(str, call["around"])) <= allowed for call in reads.contexts
+    ), reads.contexts
 
 
 def test_a_page_without_a_reuse_field_runs_no_identity_pass(varied_plan):

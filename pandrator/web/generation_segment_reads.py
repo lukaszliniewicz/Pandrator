@@ -466,8 +466,13 @@ class GenerationSegmentReader:
                                 if adopted_plan:
                                     from .performance_plans import freeze_performance_snapshot
 
+                                    # The page reads a row and, for a boundary
+                                    # pause, its successor: nothing else.
                                     freeze_performance_snapshot(
-                                        session, plan_revision_id, boundary_snapshot
+                                        session,
+                                        plan_revision_id,
+                                        boundary_snapshot,
+                                        block_ids=[row.id for row in boundary_rows],
                                     )
                         if selected_run is not None:
                             _freeze_legacy_boundaries(

@@ -2308,6 +2308,7 @@ def freeze_performance_snapshot(
     plan: m.PerformancePlan | None = None,
     annotations: dict[str, Any] | None = None,
     base_signature: str | None = None,
+    block_ids: Iterable[str] | None = None,
 ) -> None:
     """Freeze adopted performance, reusing guarded reads from the same snapshot.
 
@@ -2316,6 +2317,12 @@ def freeze_performance_snapshot(
     plan is judged per segment: unchanged and fitted entries are frozen, and
     the segments that need a new review are listed in ``review_segment_ids``.
     Refusing a run that includes one is the run-start freeze's job.
+
+    ``block_ids`` freezes those blocks only, for a listing page whose readers
+    take one row at a time. The fit check still reads the whole revision's
+    signature, because it decides whether the plan fits at all, and the frozen
+    snapshot carries its ``scope`` so a scoped one can never pass for a whole
+    one. Every caller that stores the snapshot passes no ``block_ids``.
     """
     if plan is not None and (
         plan.plan_revision_id != revision_id or plan.status != "adopted"
@@ -2335,11 +2342,22 @@ def freeze_performance_snapshot(
         if base_signature is not None
         else plan_signature(session, revision_id)
     )
+    scope = (
+        None
+        if block_ids is None
+        else list(dict.fromkeys(str(value) for value in block_ids))
+    )
     if annotations is None:
-        annotations = _annotations(session, plan)
+        annotations = (
+            _annotations(session, plan)
+            if scope is None
+            else performance_entries.annotations(session, plan, scope)
+        )
     review_ids: list[str] | None = None
     if not signature_matches(session, revision_id, plan.base_signature, live=signature):
-        validity = plan_validity(session, plan, revision_id, annotations=annotations)
+        validity = plan_validity(
+            session, plan, revision_id, annotations=annotations, block_ids=scope
+        )
         frozen_annotations = validity.entries
         review_ids = list(validity.review_ids)
     else:
@@ -2348,7 +2366,7 @@ def freeze_performance_snapshot(
                 "text_hash": unit["text_hash"],
                 "annotation": annotations[unit["id"]],
             }
-            for unit in _units(session, plan)
+            for unit in _units(session, plan, scope)
         }
     frozen: dict[str, Any] = {
         "schema_version": 1,
@@ -2369,6 +2387,9 @@ def freeze_performance_snapshot(
         # Only a changed plan carries the key, so an unchanged plan freezes
         # exactly as before.
         frozen["review_segment_ids"] = review_ids
+    if scope is not None:
+        # A scoped snapshot says which blocks it may speak for.
+        frozen["scope"] = sorted(scope)
     snapshot["performance_snapshot"] = frozen
 
 
