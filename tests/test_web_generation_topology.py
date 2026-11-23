@@ -322,7 +322,6 @@ class GenerationTopologyTests(unittest.TestCase):
                 ("_speech_plan_ids", ({"id": "speech-plan"},), {}),
                 ("_companion_offset", ("A🙂 B", "A🙂 B", 2), {"selected_layer": "display", "provenance": {}}),
                 ("_merge_provenance", ({}, {}), {"display_offset": 5, "speech_offset": 5, "event": {}}),
-                ("_clone_available_takes", (session, "missing-source", "missing-target"), {}),
                 ("_clone_available_takes_batch", (session, []), {}),
                 ("_recompute_alignment_groups", ([],), {}),
                 ("_recompute_alignment_group_values", ([],), {}),

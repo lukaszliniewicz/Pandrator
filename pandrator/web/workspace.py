@@ -7,9 +7,9 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
-from sqlalchemy import Table, func, insert, select, update
+from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY, REGROUP_MARKER_KEY
@@ -34,7 +34,6 @@ from .generation_scheduling import (
 from .generation_segment_reads import GenerationSegmentReader, updated_segment_payload
 from .generation_topology import GenerationTopologyService, TopologyBatch
 from .jobs import JobQueue
-from .model_base import new_id
 from .models import (
     Artifact,
     AudioTake,
@@ -48,6 +47,7 @@ from .models import (
     SessionRecord,
     SpeechPlanReview,
     Voice,
+    generation_run_takes_table,
     utcnow,
 )
 from .outcome_plans import OutcomePlanService as OutcomePlanService
@@ -1159,7 +1159,6 @@ class GenerationService(GenerationHistoryReader):
     _speech_plan_ids = staticmethod(GenerationTopologyService._speech_plan_ids)
     _companion_offset = staticmethod(GenerationTopologyService._companion_offset)
     _merge_provenance = GenerationTopologyService._merge_provenance
-    _clone_available_takes = staticmethod(GenerationTopologyService._clone_available_takes)
     _clone_available_takes_batch = staticmethod(GenerationTopologyService._clone_available_takes_batch)
     _recompute_alignment_groups = staticmethod(GenerationTopologyService._recompute_alignment_groups)
     _recompute_alignment_group_values = staticmethod(GenerationTopologyService._recompute_alignment_group_values)
@@ -2227,7 +2226,7 @@ class GenerationService(GenerationHistoryReader):
         preserved_items = dict(prepared.get("reusable_take_ids") or {})
         preserved_items.update(dict(prepared.get("preserved_take_ids") or {}))
         if preserved_items:
-            _clone_preserved_takes(
+            _list_preserved_takes(
                 session,
                 run_id=run.id,
                 plan_revision_id=plan_revision_id,
@@ -2688,6 +2687,23 @@ class GenerationService(GenerationHistoryReader):
             > run_numbers[take.generation_run_id]
         }
 
+    @staticmethod
+    def _takes_other_runs_list(session: Session, run_ids: list[str]) -> set[str]:
+        """The takes these runs produced that a run outside them lists."""
+
+        if not run_ids:
+            return set()
+        return set(
+            session.scalars(
+                select(generation_run_takes_table.c.take_id)
+                .join(AudioTake, AudioTake.id == generation_run_takes_table.c.take_id)
+                .where(
+                    AudioTake.generation_run_id.in_(run_ids),
+                    generation_run_takes_table.c.run_id.not_in(run_ids),
+                )
+            )
+        )
+
     def delete_run(self, run_id: str) -> dict[str, Any]:
         paths_to_remove: list[Path] = []
         with self.database.immediate_session() as session:
@@ -2748,9 +2764,12 @@ class GenerationService(GenerationHistoryReader):
                 ).all()
             )
             # A revision made after a run lists the blocks it leaves alone,
-            # takes and all, so such a take is now that plan's audio too. It
-            # stays, without a run, as the copy a derived revision used to get.
+            # takes and all, so such a take is now that plan's audio too. And a
+            # run that keeps a block's audio lists the take that made it, so a
+            # take another run lists is that run's audio. Either way it stays,
+            # without a run, as the copy a derived revision used to get.
             carried = self._takes_later_revisions_list(session, takes)
+            carried |= self._takes_other_runs_list(session, run_ids)
             for take in takes:
                 if take.id in carried:
                     take.generation_run_id = None
@@ -3065,10 +3084,10 @@ class ResourceClaimService:
         )
 
 
-_CLONE_CHUNK = 500
+_ARTIFACT_READ_CHUNK = 500
 
 
-def _clone_preserved_takes(
+def _list_preserved_takes(
     session: Session,
     *,
     run_id: str,
@@ -3078,18 +3097,26 @@ def _clone_preserved_takes(
     missing_only: bool,
     identities: dict[str, Any],
 ) -> None:
-    """Make each preserved take's copy the run's active take, in bulk.
+    """List each preserved take as this run's audio, in one bulk insert.
+
+    A stale-only or missing-only start renders a few blocks and keeps the audio
+    of the rest. It used to write a copy of every kept take into the new run, a
+    take row per kept block with the block's selection moved onto it: 5,000 rows
+    on a fully rendered book, seen by every revision that lists the blocks. The
+    run lists the takes instead, one row per kept block naming the take it
+    keeps, so a kept block's takes stop growing with every such start and the
+    selected take stays the one it was (plan 17.1, 17.2 rule 2). No take is
+    inserted, activated or deactivated.
 
     One read of the revision's active takes, made here after everything earlier in
     the write transaction (interrupting a run, publishing the speech preparation,
     inheriting edit-copy audio), gives the fresh values the checks use: each
-    take's segment, status, activity and artifact, its segment's status, and the
-    columns the copy takes over (kind, settings hash, duration). ``row_state``,
-    captured before the start and rechecked by the caller at the start of this
-    writer, supplies only which take was active per segment and each artifact's
-    state; stale-only also reads the artifacts' identity metadata here. The same
-    takes are deactivated and copied as by the per-take loop this replaced, with
-    one UPDATE per 500 takes and one INSERT executemany for all the copies.
+    take's segment, status, activity and artifact, and its segment's status.
+    ``row_state``, captured before the start and rechecked by the caller at the
+    start of this writer, supplies which take was active per segment and each
+    artifact's state; stale-only also reads the artifacts' identity metadata
+    here. The same conflict checks as the per-take copy this replaced fail the
+    start when any of them no longer holds.
     """
     if row_state is None:
         raise RevisionConflict("A preserved take changed while generation was being prepared.")
@@ -3099,8 +3126,7 @@ def _clone_preserved_takes(
         else "A reusable take changed while stale-only generation was being prepared."
     )
     artifacts = row_state["artifacts"]
-    take_ids = list(preserved_items.values())
-    wanted = set(take_ids)
+    wanted = set(preserved_items.values())
     # One read of the revision's active takes; a preserved take is always one.
     sources: dict[str, Any] = {
         row.id: row
@@ -3109,11 +3135,8 @@ def _clone_preserved_takes(
                 AudioTake.id,
                 AudioTake.generation_segment_id,
                 AudioTake.artifact_id,
-                AudioTake.kind,
                 AudioTake.status,
                 AudioTake.is_active,
-                AudioTake.settings_hash,
-                AudioTake.duration_ms,
                 GenerationSegment.status.label("segment_status"),
             )
             .join(GenerationSegment, GenerationSegment.id == AudioTake.generation_segment_id)
@@ -3127,16 +3150,15 @@ def _clone_preserved_takes(
     metadata: dict[str, Any] = {}
     if not missing_only:
         artifact_ids = sorted({row.artifact_id for row in sources.values() if row.artifact_id})
-        for offset in range(0, len(artifact_ids), _CLONE_CHUNK):
-            chunk = artifact_ids[offset : offset + _CLONE_CHUNK]
+        for offset in range(0, len(artifact_ids), _ARTIFACT_READ_CHUNK):
+            chunk = artifact_ids[offset : offset + _ARTIFACT_READ_CHUNK]
             for artifact_id, value in session.execute(
                 select(Artifact.id, Artifact.metadata_json).where(Artifact.id.in_(chunk))
             ):
                 metadata[artifact_id] = value
     from .generation_audio_identity import stored_take_reuse_reason
 
-    now = utcnow()
-    clones: list[dict[str, Any]] = []
+    listed: list[dict[str, Any]] = []
     for segment_id, take_id in preserved_items.items():
         source = sources.get(take_id)
         active = next(
@@ -3156,26 +3178,7 @@ def _clone_preserved_takes(
             metadata.get(source.artifact_id), identities[segment_id],
         ) != "reusable":
             raise RevisionConflict(conflict)
-        clones.append({
-            "id": new_id(),
-            "generation_segment_id": segment_id,
-            "generation_run_id": run_id,
-            "artifact_id": source.artifact_id,
-            "parent_take_id": take_id,
-            "kind": source.kind,
-            "status": "completed",
-            "settings_hash": source.settings_hash,
-            "duration_ms": source.duration_ms,
-            "is_active": True,
-            "revision": 1,
-            "created_at": now,
-        })
-    for offset in range(0, len(take_ids), _CLONE_CHUNK):
-        session.execute(
-            update(AudioTake)
-            .where(AudioTake.id.in_(take_ids[offset : offset + _CLONE_CHUNK]))
-            .values(is_active=False)
-        )
-    # A Core executemany: the ORM's bulk path costs more per row than SQLite does.
-    # No ORM object stands for a copy yet, so nothing in the session goes stale.
-    session.execute(insert(cast(Table, AudioTake.__table__)), clones)
+        listed.append({"run_id": run_id, "block_id": segment_id, "take_id": take_id})
+    # A Core executemany: the ORM's bulk path costs more per row than SQLite does,
+    # and no ORM object stands for a list row.
+    session.execute(insert(generation_run_takes_table), listed)

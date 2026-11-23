@@ -12,7 +12,7 @@ from pandrator.runtime import DataPaths, PathBoundaryError
 from .access.contracts import AccessContext
 from .database import Database
 from .generation_audio_versions import audio_version_take_ids
-from .generation_run_selection import resolve_generation_run_take_ids
+from .generation_run_selection import listed_take_ids, resolve_generation_run_take_ids
 from .models import (
     Artifact,
     AudioTake,
@@ -223,6 +223,7 @@ def _generation_run_coverage(
         raise ValueError("The selected audio version is invalid.") from error
 
     is_audio_version = version_selection is not None
+    listed_ids: set[str] = set()
     if is_audio_version:
         if any(
             not isinstance(segment_id, str)
@@ -253,6 +254,9 @@ def _generation_run_coverage(
         if audio_version_side == "before":
             raise ValueError("Before audio is available only for an audio-version run.")
         selected_take_ids = resolve_generation_run_take_ids(session, run)
+        # A take this run only lists is the run's own audio, as the copy was,
+        # though it keeps the run that made it.
+        listed_ids = listed_take_ids(session, run.id)
 
     included_count = len(segment_ordinals)
     take_ids = list(dict.fromkeys(selected_take_ids.values()))
@@ -352,7 +356,7 @@ def _generation_run_coverage(
             continue
 
         effective_audio_count += 1
-        if record[1] == run.id:
+        if record[1] == run.id or take_id in listed_ids:
             run_audio_count += 1
         parent_take_id = record[7]
         shares_parent_artifact = (

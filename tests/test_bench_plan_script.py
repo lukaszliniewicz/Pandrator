@@ -45,11 +45,17 @@ def test_bench_plan_reports_every_scenario(tmp_path):
     payload = json.loads(destination.read_text(encoding="utf-8"))
     # The split a speaker apply is followed by is timed on its own as well.
     assert set(payload["runs"]) == {*module.SCENARIO_FACTORIES, "split_after_apply"}
+    # The two start scenarios keep nearly every block's audio, so they need a
+    # book of at least fifty rendered blocks and skip on this small one.
+    needs_a_rendered_book = {"start_missing", "start_stale"}
     for name, records in payload["runs"].items():
         assert records, name
         for record in records:
             assert "error" not in record, (name, record)
-            assert "skipped" not in record, (name, record)
+            if name in needs_a_rendered_book:
+                assert record.get("skipped") == "fewer than 50 rendered blocks", (name, record)
+            else:
+                assert "skipped" not in record, (name, record)
     runs = payload["runs"]
     assert len(runs["split_after_apply"]) == 1
     # Reading the inspector's state writes nothing.

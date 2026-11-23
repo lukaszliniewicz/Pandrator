@@ -9,13 +9,21 @@ from datetime import datetime, timezone
 from typing import get_args
 from unittest.mock import patch
 
-from sqlalchemy import event
+from sqlalchemy import event, insert, select
 
 from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_review import PROJECTABLE_SEGMENT_FIELDS
-from pandrator.web.models import Artifact, AudioTake, GenerationRun
+from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
+from pandrator.web.models import (
+    Artifact,
+    AudioTake,
+    GenerationPlan,
+    GenerationPlanRevision,
+    GenerationRun,
+    generation_run_takes_table,
+)
 from pandrator.web.openapi import build_openapi_document
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.workspace_settings import WorkspaceSettingsService
@@ -353,6 +361,91 @@ class GenerationSelectedTakeTests(unittest.TestCase):
         self.assertIn(selected_artifact_id, repr(artifact_queries[0][1]))
         self.assertNotIn(unrelated_artifact_id, repr(artifact_queries[0][1]))
         self.assertNotIn(history_artifact_id, repr(artifact_queries[0][1]))
+
+    # --- a run's audio: what it produced and what it lists ---
+
+    def add_run(self, sequence: int, *, revision_id: str | None = None) -> str:
+        with self.database.session() as session:
+            run = GenerationRun(
+                session_id=self.session_id,
+                plan_revision_id=revision_id or self.revision_id,
+                sequence_number=sequence,
+                status="completed",
+            )
+            session.add(run)
+            session.flush()
+            return run.id
+
+    def add_revision(self, number: int) -> str:
+        with self.database.session() as session:
+            plan = session.scalar(
+                select(GenerationPlan).where(
+                    GenerationPlan.session_id == self.session_id
+                )
+            )
+            revision = GenerationPlanRevision(
+                plan_id=plan.id,
+                revision_number=number,
+                content_hash=f"another-revision-{number}",
+            )
+            session.add(revision)
+            session.flush()
+            return revision.id
+
+    def attribute_take(self, take_id: str, run_id: str, created_at: datetime) -> None:
+        with self.database.session() as session:
+            take = session.get(AudioTake, take_id)
+            take.generation_run_id = run_id
+            take.created_at = created_at
+
+    def list_take(self, run_id: str, block_id: str, take_id: str) -> None:
+        with self.database.session() as session:
+            session.execute(
+                insert(generation_run_takes_table).values(
+                    run_id=run_id, block_id=block_id, take_id=take_id
+                )
+            )
+
+    def resolved(self, run_id: str) -> dict[str, str]:
+        with self.database.session() as session:
+            return resolve_generation_run_take_ids(
+                session, session.get(GenerationRun, run_id)
+            )
+
+    def test_the_resolver_prefers_a_take_the_run_produced_over_one_it_lists(self):
+        earlier = self.add_run(1)
+        later = self.add_run(2)
+        listed_take, _ = self.add_take(self.segment_ids[0], active=False)
+        produced_take, _ = self.add_take(self.segment_ids[0], active=True)
+        self.attribute_take(listed_take, earlier, datetime(2026, 1, 2, tzinfo=timezone.utc))
+        self.attribute_take(produced_take, later, datetime(2026, 1, 1, tzinfo=timezone.utc))
+        self.list_take(later, self.segment_ids[0], listed_take)
+        # The listed take is the newer row; the run's own take still wins.
+        self.assertEqual({self.segment_ids[0]: produced_take}, self.resolved(later))
+
+    def test_a_later_runs_listed_take_wins_over_an_earlier_runs_take(self):
+        earlier = self.add_run(1)
+        later = self.add_run(2)
+        newer_take, _ = self.add_take(self.segment_ids[0], active=False)
+        listed_take, _ = self.add_take(self.segment_ids[0], active=False)
+        self.attribute_take(newer_take, earlier, datetime(2026, 1, 2, tzinfo=timezone.utc))
+        self.attribute_take(listed_take, earlier, datetime(2026, 1, 1, tzinfo=timezone.utc))
+        # Without the list the later run resolves to the newest take of the run
+        # before it; the take it kept is the one it lists.
+        self.assertEqual({self.segment_ids[0]: newer_take}, self.resolved(later))
+        self.list_take(later, self.segment_ids[0], listed_take)
+        self.assertEqual({self.segment_ids[0]: listed_take}, self.resolved(later))
+
+    def test_a_listed_take_made_by_a_run_of_another_revision_is_resolved(self):
+        other_run = self.add_run(1, revision_id=self.add_revision(2))
+        take_id, _ = self.add_take(self.segment_ids[0], active=True)
+        self.attribute_take(take_id, other_run, datetime(2026, 1, 1, tzinfo=timezone.utc))
+        keeping = self.add_run(2)
+        # The take belongs to another revision, so it is not a candidate until
+        # this run lists it.
+        self.assertEqual({}, self.resolved(keeping))
+        self.list_take(keeping, self.segment_ids[0], take_id)
+        self.assertEqual({self.segment_ids[0]: take_id}, self.resolved(keeping))
 
     def test_invalid_history_is_rejected_before_settings_lookup_and_openapi_documents_option(self):
         with patch.object(WorkspaceSettingsService, "resolve") as resolve:

@@ -3,14 +3,104 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import Any
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import CompoundSelect, Subquery, func, literal, select, tuple_, union_all
 from sqlalchemy.orm import Session
 
-from .models import AudioTake, GenerationRun, GenerationSegment
+from .models import (
+    AudioTake,
+    GenerationRun,
+    GenerationSegment,
+    generation_run_takes_table,
+)
 
 _AVAILABLE_TAKE_STATUSES = ("completed", "stale")
 _GUARDED_SELECTION_BATCH_SIZE = 250
+
+
+def run_take_candidates(
+    session_id: str, plan_revision_id: str, max_sequence: int
+) -> Subquery:
+    """Every take the runs of this session and revision used up to ``max_sequence``.
+
+    A run owns what it produced (``AudioTake.generation_run_id``) and lists what
+    it kept without making it. Both are candidates here, carrying the run they
+    belong to and whether the take is listed, so one ranking answers for the
+    resolver, the coverage counts and the comparison exports.
+    """
+    produced = (
+        select(
+            AudioTake.id.label("take_id"),
+            AudioTake.generation_segment_id.label("segment_id"),
+            GenerationRun.id.label("run_id"),
+            GenerationRun.sequence_number.label("run_sequence"),
+            literal(0).label("listed"),
+            AudioTake.created_at.label("created_at"),
+        )
+        .join(GenerationRun, GenerationRun.id == AudioTake.generation_run_id)
+        .where(
+            GenerationRun.session_id == session_id,
+            GenerationRun.plan_revision_id == plan_revision_id,
+            GenerationRun.sequence_number <= max_sequence,
+            AudioTake.status.in_(_AVAILABLE_TAKE_STATUSES),
+        )
+    )
+    listed = (
+        select(
+            AudioTake.id.label("take_id"),
+            AudioTake.generation_segment_id.label("segment_id"),
+            GenerationRun.id.label("run_id"),
+            GenerationRun.sequence_number.label("run_sequence"),
+            literal(1).label("listed"),
+            AudioTake.created_at.label("created_at"),
+        )
+        .select_from(generation_run_takes_table)
+        .join(AudioTake, AudioTake.id == generation_run_takes_table.c.take_id)
+        .join(GenerationRun, GenerationRun.id == generation_run_takes_table.c.run_id)
+        .where(
+            GenerationRun.session_id == session_id,
+            GenerationRun.plan_revision_id == plan_revision_id,
+            GenerationRun.sequence_number <= max_sequence,
+            AudioTake.status.in_(_AVAILABLE_TAKE_STATUSES),
+        )
+    )
+    return union_all(produced, listed).subquery("run_take_candidates")
+
+
+def candidate_order(candidates: Subquery) -> tuple[Any, ...]:
+    """Rank candidates per block: newest run first, then the newest take.
+
+    Within one run a take it produced wins over a take it lists. That is the
+    order the copies had: a clone was written at the start, before anything the
+    run produced, so the run's own take came first.
+    """
+    return (
+        candidates.c.run_sequence.desc(),
+        candidates.c.listed,
+        candidates.c.created_at.desc(),
+        candidates.c.take_id.desc(),
+    )
+
+
+def listed_take_ids(session: Session, run_id: str) -> set[str]:
+    """The takes one run lists."""
+    return set(
+        session.scalars(
+            select(generation_run_takes_table.c.take_id).where(
+                generation_run_takes_table.c.run_id == run_id
+            )
+        )
+    )
+
+
+def run_take_ids(run_id: str) -> CompoundSelect[tuple[str]]:
+    """The take IDs a run produced or lists, for readers of "the run's takes"."""
+    produced = select(AudioTake.id).where(AudioTake.generation_run_id == run_id)
+    listed = select(generation_run_takes_table.c.take_id).where(
+        generation_run_takes_table.c.run_id == run_id
+    )
+    return produced.union(listed)
 
 
 def resolve_generation_run_take_ids(
@@ -22,9 +112,10 @@ def resolve_generation_run_take_ids(
     """Return the selected take per current segment in ``run``'s plan.
 
     Normal selection is cumulative within the same session and plan, ending at
-    the selected run's sequence. Standalone partial regenerations can also
-    retain untouched edit-copy audio through the artifact identities captured
-    in that run's immutable settings snapshot.
+    the selected run's sequence, over the takes those runs produced and the
+    takes they list. Standalone partial regenerations can also retain untouched
+    edit-copy audio through the artifact identities captured in that run's
+    immutable settings snapshot.
     """
     scoped_ids = list(dict.fromkeys(segment_ids)) if segment_ids is not None else None
     if scoped_ids == []:
@@ -39,31 +130,23 @@ def resolve_generation_run_take_ids(
             GenerationSegment.id.in_(scoped_ids)
         )
 
+    candidates = run_take_candidates(
+        run.session_id, run.plan_revision_id, run.sequence_number
+    )
     ranked_takes = (
         select(
-            AudioTake.id.label("take_id"),
-            AudioTake.generation_segment_id.label("segment_id"),
+            candidates.c.take_id,
+            candidates.c.segment_id,
             func.row_number()
             .over(
-                partition_by=AudioTake.generation_segment_id,
-                order_by=(
-                    GenerationRun.sequence_number.desc(),
-                    AudioTake.created_at.desc(),
-                    AudioTake.id.desc(),
-                ),
+                partition_by=candidates.c.segment_id,
+                order_by=candidate_order(candidates),
             )
             .label("take_rank"),
         )
-        .join(GenerationRun, GenerationRun.id == AudioTake.generation_run_id)
-        .join(
-            GenerationSegment,
-            GenerationSegment.id == AudioTake.generation_segment_id,
-        )
+        .select_from(candidates)
+        .join(GenerationSegment, GenerationSegment.id == candidates.c.segment_id)
         .where(
-            GenerationRun.session_id == run.session_id,
-            GenerationRun.plan_revision_id == run.plan_revision_id,
-            GenerationRun.sequence_number <= run.sequence_number,
-            AudioTake.status.in_(_AVAILABLE_TAKE_STATUSES),
             GenerationSegment.plan_revision_id == run.plan_revision_id,
             GenerationSegment.removed.is_(False),
             GenerationSegment.id.in_(eligible_segments),

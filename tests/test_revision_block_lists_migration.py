@@ -21,7 +21,8 @@ MIGRATIONS = ROOT / "pandrator/web/migrations"
 FIXTURE = ROOT / "tests/fixtures/schema-0089-cast-book.sql.gz"
 PREVIOUS = "0089_job_progress_state"
 TARGET = "0090_revision_block_lists"
-HEAD = "0093_performance_plan_entries"
+HEAD = "0094_generation_run_takes"
+HEAD_REVISED_TO = "0093_performance_plan_entries"
 # Adds the parent table; a downgrade from head stops at 0093 once speaker
 # plans hold entries, so the parent table is tested from here.
 PARENTS = "0091_block_parents"
@@ -269,3 +270,65 @@ def test_0091_adds_the_block_parent_table_and_0090_downgrade_removes_it(
         "SELECT name FROM sqlite_master WHERE name = 'generation_block_parents'",
     ) == []
     assert rows(path, "SELECT version_num FROM alembic_version") == [(TARGET,)]
+
+
+def test_0094_adds_the_run_take_list_restartably_and_never_drops_a_used_one(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "run-takes.sqlite3"
+    command.upgrade(config(path), HEAD_REVISED_TO)
+
+    command.upgrade(config(path), HEAD)
+
+    assert rows(
+        path, "SELECT name FROM sqlite_master WHERE name = 'generation_run_takes'"
+    ) == [("generation_run_takes",)]
+    assert {
+        (row[2], row[3], row[4], row[6])
+        for row in rows(path, "PRAGMA foreign_key_list(generation_run_takes)")
+    } == {
+        ("generation_runs", "run_id", "id", "CASCADE"),
+        ("generation_segments", "block_id", "id", "CASCADE"),
+        ("audio_takes", "take_id", "id", "CASCADE"),
+    }
+    assert sorted(
+        row[1] for row in rows(path, "PRAGMA table_info(generation_run_takes)")
+    ) == ["block_id", "run_id", "take_id"]
+
+    # An upgrade interrupted after the table and the index were written, and
+    # after the table alone, completes on the next run.
+    command.stamp(config(path), HEAD_REVISED_TO)
+    command.upgrade(config(path), HEAD)
+    assert rows(path, "SELECT version_num FROM alembic_version") == [(HEAD,)]
+    with sqlite3.connect(path) as db:
+        db.execute("DROP INDEX ix_generation_run_takes_take_id")
+    command.stamp(config(path), HEAD_REVISED_TO)
+    command.upgrade(config(path), HEAD)
+    indexes = {
+        row[1]: [info[2] for info in rows(path, f"PRAGMA index_info({row[1]})")]
+        for row in rows(path, "PRAGMA index_list(generation_run_takes)")
+        if not row[1].startswith("sqlite_autoindex")
+    }
+    assert indexes == {"ix_generation_run_takes_take_id": ["take_id"]}
+
+    # The guard reads the rows, not their parents: a row is the only record of
+    # which take a run kept, so the table cannot be dropped while one exists.
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO generation_run_takes (run_id, block_id, take_id) "
+            "VALUES ('run-kept', 'block-kept', 'take-kept')"
+        )
+    with pytest.raises(RuntimeError, match="takes a run lists"):
+        command.downgrade(config(path), HEAD_REVISED_TO)
+    assert rows(path, "SELECT version_num FROM alembic_version") == [(HEAD,)]
+    assert rows(
+        path, "SELECT COUNT(*) FROM generation_run_takes"
+    ) == [(1,)]
+
+    with sqlite3.connect(path) as db:
+        db.execute("DELETE FROM generation_run_takes")
+    command.downgrade(config(path), HEAD_REVISED_TO)
+    assert rows(
+        path, "SELECT name FROM sqlite_master WHERE name = 'generation_run_takes'"
+    ) == []
+    assert rows(path, "SELECT version_num FROM alembic_version") == [(HEAD_REVISED_TO,)]

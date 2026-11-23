@@ -43,6 +43,7 @@ from .audio_assembly import (
     preferred_pcm_format,
 )
 from .generation_audio_identity import plan_audio_identities
+from .generation_run_selection import run_take_ids
 from .generation_start_preparation import snapshot_guard
 from .generation_topology import GenerationTopologyService
 from .models import (
@@ -149,7 +150,7 @@ def _load_groups(handler: Any, run_id: str) -> tuple[list[TimingGroup], dict[str
             .where(
                 GenerationSegment.plan_revision_id == run.plan_revision_id,
                 GenerationSegment.removed.is_(False),
-                AudioTake.generation_run_id == run_id,
+                AudioTake.id.in_(run_take_ids(run_id)),
                 AudioTake.status == "completed",
                 Artifact.state == "current",
             )

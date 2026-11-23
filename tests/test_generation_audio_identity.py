@@ -10,7 +10,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from pydub import AudioSegment
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
@@ -29,6 +29,7 @@ from pandrator.web.models import (
     Job,
     Voice,
     VoiceSample,
+    generation_run_takes_table,
     utcnow,
 )
 from pandrator.web.projects.identity import initial_personal_workspace
@@ -278,26 +279,45 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             stale_only=True,
         )
 
+    def _listed_takes(self, run_id):
+        """The takes this run keeps, by block."""
+        with self.database.session() as session:
+            return dict(
+                session.execute(
+                    select(
+                        generation_run_takes_table.c.block_id,
+                        generation_run_takes_table.c.take_id,
+                    ).where(generation_run_takes_table.c.run_id == run_id)
+                )
+                .tuples()
+                .all()
+            )
+
     def _job_segment_ids(self, job_id):
         with self.database.session() as session:
             return session.get(Job, job_id).payload_json["segment_ids"]
 
-    def test_completed_take_is_copied_while_missing_block_is_requested(self):
+    def test_completed_take_is_kept_while_missing_block_is_requested(self):
         session_id, _revision_id, segment_ids = self._create_case()
         take_ids = self._seed_takes(session_id, segment_ids[:1], self._override())
 
         result = self._start_stale(session_id, self._override())
 
         self.assertEqual(segment_ids[1:], self._job_segment_ids(result["job_id"]))
+        # The run keeps the completed take without copying it: it lists it.
+        self.assertEqual(
+            {segment_ids[0]: take_ids[segment_ids[0]]},
+            self._listed_takes(result["id"]),
+        )
         with self.database.session() as session:
-            copied = session.scalar(
-                select(AudioTake).where(
-                    AudioTake.generation_run_id == result["id"],
-                    AudioTake.generation_segment_id == segment_ids[0],
-                )
+            self.assertEqual(
+                0,
+                session.scalar(
+                    select(func.count())
+                    .select_from(AudioTake)
+                    .where(AudioTake.generation_run_id == result["id"])
+                ),
             )
-            self.assertIsNotNone(copied)
-            self.assertEqual(take_ids[segment_ids[0]], copied.parent_take_id)
 
     def test_voice_change_makes_all_completed_takes_stale(self):
         session_id, _revision_id, segment_ids = self._create_case()
@@ -347,18 +367,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         result = self._start_stale(session_id, self._override(language="pl"))
 
         self.assertEqual([segment_ids[0]], self._job_segment_ids(result["job_id"]))
-        with self.database.session() as session:
-            copied = list(
-                session.scalars(
-                    select(AudioTake).where(
-                        AudioTake.generation_run_id == result["id"]
-                    )
-                )
-            )
-            self.assertEqual(
-                {segment_ids[1], segment_ids[2]},
-                {take.generation_segment_id for take in copied},
-            )
+        self.assertEqual({segment_ids[1], segment_ids[2]}, set(self._listed_takes(result["id"])))
 
     def test_per_segment_voice_override_keeps_effective_voice_reusable(self):
         session_id, _revision_id, segment_ids = self._create_case(
@@ -372,14 +381,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         result = self._start_stale(session_id, self._override(voice="voice-b", voice_mode_version=0))
 
         self.assertEqual([segment_ids[1]], self._job_segment_ids(result["job_id"]))
-        with self.database.session() as session:
-            copied = session.scalar(
-                select(AudioTake).where(
-                    AudioTake.generation_run_id == result["id"],
-                    AudioTake.generation_segment_id == segment_ids[0],
-                )
-            )
-            self.assertIsNotNone(copied)
+        self.assertEqual({segment_ids[0]}, set(self._listed_takes(result["id"])))
 
     def test_strict_single_identity_ignores_stored_and_alternate_voice_assignments(self):
         session_id, revision_id, _ids = self._create_case()
@@ -433,14 +435,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         result = self._start_stale(session_id, self._override())
 
         self.assertCountEqual(children, self._job_segment_ids(result["job_id"]))
-        with self.database.session() as session:
-            copied = session.scalar(
-                select(AudioTake).where(
-                    AudioTake.generation_run_id == result["id"],
-                    AudioTake.generation_segment_id == untouched_id,
-                )
-            )
-            self.assertIsNotNone(copied)
+        # The untouched block is kept as the block it is, with its own take.
+        self.assertEqual({untouched_id}, set(self._listed_takes(result["id"])))
 
     def test_replaced_managed_voice_sample_hash_prevents_reuse(self):
         session_id, _revision_id, segment_ids = self._create_case(

@@ -1397,6 +1397,31 @@ generation_block_parents_table = Table(
 )
 
 
+# The takes a run uses without having made them. A stale-only or
+# missing-only start keeps the audio of the blocks it does not render by
+# listing the take here; it used to copy the take into the run.
+generation_run_takes_table = Table(
+    "generation_run_takes",
+    Base.metadata,
+    Column(
+        "run_id",
+        ForeignKey("generation_runs.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "block_id",
+        ForeignKey("generation_segments.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "take_id",
+        ForeignKey("audio_takes.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    ),
+)
+
+
 class GenerationSegment(Base):
     """A block as one revision lists it.
 

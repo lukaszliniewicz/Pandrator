@@ -14,14 +14,19 @@ from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import IDENTITY_KEY
+from pandrator.web.generation_operations import get_generation_run_coverage
+from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
 from pandrator.web.models import (
     Artifact,
     AudioTake,
     GenerationRun,
     GenerationSegment,
     Job,
+    SessionRecord,
+    generation_run_takes_table,
     utcnow,
 )
+from pandrator.web.session_purge import SessionPurgeService
 from pandrator.web.tts_providers import TtsCapabilities
 from pandrator.web.workspace import RevisionConflict
 
@@ -679,26 +684,34 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                     )
                 )
             )
+            # Only the edited block was rendered; the run lists the others.
             self.assertEqual(
-                set(segment_ids),
-                {take.generation_segment_id for take in run_takes},
+                [segment_ids[2]],
+                [take.generation_segment_id for take in run_takes],
             )
-            for take in run_takes:
-                self.assertEqual("completed", take.status)
-                self.assertTrue(take.is_active)
-            by_segment = {take.generation_segment_id: take for take in run_takes}
-            # Preserved rows keep their historical artifact and parent linkage.
-            for preserved_id in (segment_ids[0], segment_ids[1], segment_ids[3]):
-                self.assertEqual(
-                    before_artifacts[preserved_id], by_segment[preserved_id].artifact_id
-                )
-                self.assertEqual(
-                    old_take_ids[preserved_id], by_segment[preserved_id].parent_take_id
-                )
+            rendered = run_takes[0]
+            self.assertEqual("completed", rendered.status)
+            self.assertTrue(rendered.is_active)
+            listed = dict(session.execute(
+                select(
+                    generation_run_takes_table.c.block_id,
+                    generation_run_takes_table.c.take_id,
+                ).where(generation_run_takes_table.c.run_id == started["id"])
+            ).tuples().all())
+            # Preserved rows are the takes the blocks already had, listed.
+            self.assertEqual(
+                {
+                    segment_id: old_take_ids[segment_id]
+                    for segment_id in (segment_ids[0], segment_ids[1], segment_ids[3])
+                },
+                listed,
+            )
+            for take_id in listed.values():
+                self.assertTrue(session.get(AudioTake, take_id).is_active)
             # The edited row got fresh audio.
             self.assertNotEqual(
                 before_artifacts[segment_ids[2]],
-                by_segment[segment_ids[2]].artifact_id,
+                rendered.artifact_id,
             )
             # Old takes and artifacts survive untouched.
             for take_id in old_take_ids.values():
@@ -714,6 +727,301 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                     )
             edited = plan_blocks.block_by_id(session, segment_ids[2])
             self.assertEqual("completed", edited.status)
+
+    # --- what a run keeps, it lists ---
+
+    def _render(self, started):
+        """Run the queued generation job with the stubbed speech engine."""
+        from pydub import AudioSegment
+
+        payload = self._job_payload(started["job_id"])
+        calls = []
+        capabilities = TtsCapabilities(batch_synthesis=False, streaming_batch=False)
+
+        def synthesize(text, _settings, **_kwargs):
+            calls.append(text)
+            return AudioSegment.silent(duration=20)
+
+        with (
+            patch.object(self.handlers.tts_providers, "synthesize", side_effect=synthesize),
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=capabilities,
+            ),
+        ):
+            finished = self.handlers.run_generation(
+                {
+                    "generation_run_id": started["id"],
+                    "segment_ids": payload["segment_ids"],
+                    "operation": payload["operation"],
+                },
+                lambda *_: None,
+                threading.Event(),
+            )
+        # The queue settles the job when the handler returns; these tests call
+        # the handler directly, so the row is settled here.
+        with self.database.session() as session:
+            job = session.get(Job, started["job_id"])
+            if job is not None and job.status in {"queued", "running"}:
+                job.status = "succeeded"
+        return finished, calls
+
+    def _listed(self, run_id):
+        with self.database.session() as session:
+            return sorted(
+                session.execute(
+                    select(
+                        generation_run_takes_table.c.block_id,
+                        generation_run_takes_table.c.take_id,
+                    ).where(generation_run_takes_table.c.run_id == run_id)
+                ).tuples()
+            )
+
+    def _run_resolved(self, run_id, segment_ids):
+        with self.database.session() as session:
+            return resolve_generation_run_take_ids(
+                session,
+                session.get(GenerationRun, run_id),
+                segment_ids=list(segment_ids),
+            )
+
+    def _back_to_ready(self, segment_ids):
+        with self.database.session() as session:
+            for segment_id in segment_ids:
+                plan_blocks.block_by_id(session, segment_id).status = "ready"
+
+    def _run_missing_only(self, session_id, source_ids, rendered_ids):
+        """A missing-only start that keeps ``source_ids`` and renders the rest."""
+        self._back_to_ready(rendered_ids)
+        started = self.generation.start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        self.assertEqual(rendered_ids, self._job_payload(started["job_id"])["segment_ids"])
+        finished, calls = self._render(started)
+        self.assertEqual("completed", finished["status"])
+        self.assertEqual(len(rendered_ids), len(calls))
+        self.assertEqual(
+            sorted(self._kept(source_ids).items()),
+            self._listed(started["id"]),
+        )
+        return started
+
+    def _kept(self, segment_ids):
+        with self.database.session() as session:
+            return {
+                take.generation_segment_id: take.id
+                for take in session.scalars(
+                    select(AudioTake).where(
+                        AudioTake.generation_segment_id.in_(segment_ids),
+                        AudioTake.is_active.is_(True),
+                    )
+                )
+            }
+
+    def test_a_missing_only_run_that_renders_some_blocks_finishes_completed_and_adds_no_take(self):
+        session_id, _revision, segment_ids = self._create_case()
+        sources = self._seed_completed(session_id, segment_ids[:-1], self._override())
+        started = self._run_missing_only(session_id, segment_ids[:-1], [segment_ids[-1]])
+        with self.database.session() as session:
+            self.assertEqual(
+                "completed", session.get(GenerationRun, started["id"]).status
+            )
+            own = list(
+                session.scalars(
+                    select(AudioTake).where(
+                        AudioTake.generation_run_id == started["id"]
+                    )
+                )
+            )
+            # Only the block it rendered has a take of the run.
+            self.assertEqual(
+                [segment_ids[-1]], [take.generation_segment_id for take in own]
+            )
+            self.assertEqual(sorted(sources.items()), self._listed(started["id"]))
+            # A kept block still holds the take it had, active and unchanged.
+            for take_id in sources.values():
+                self.assertTrue(session.get(AudioTake, take_id).is_active)
+
+    def test_the_coverage_of_a_run_that_lists_takes_counts_them_as_its_own_audio(self):
+        session_id, revision, segment_ids = self._create_case()
+        self._seed_completed(session_id, segment_ids[:-1], self._override())
+        started = self._run_missing_only(session_id, segment_ids[:-1], [segment_ids[-1]])
+        self.assertEqual(
+            {
+                "run_id": started["id"],
+                "plan_revision_id": revision,
+                "audio_version_side": "after",
+                "included_count": 4,
+                "effective_audio_count": 4,
+                # The copies made this four of four before, three of them
+                # inherited from the take they shared an artifact with.
+                "run_audio_count": 4,
+                "inherited_audio_count": 3,
+                "generated_audio_count": 1,
+                "missing_audio_count": 0,
+                "unavailable_artifact_count": 0,
+                "missing_file_count": 0,
+                "missing_segment_ordinals": [],
+                "export_ready": True,
+            },
+            get_generation_run_coverage(self.database, started["id"]),
+        )
+
+    def test_selecting_another_take_after_the_run_leaves_its_audio_unchanged(self):
+        session_id, _revision, segment_ids = self._create_case()
+        sources = self._seed_completed(session_id, segment_ids[:-1], self._override())
+        started = self._run_missing_only(session_id, segment_ids[:-1], [segment_ids[-1]])
+        before = self._run_resolved(started["id"], segment_ids)
+        self.assertEqual(sources[segment_ids[0]], before[segment_ids[0]])
+        with self.database.session() as session:
+            original = session.get(AudioTake, sources[segment_ids[0]])
+            alternate = AudioTake(
+                generation_segment_id=segment_ids[0],
+                artifact_id=original.artifact_id,
+                settings_hash=original.settings_hash,
+                duration_ms=original.duration_ms,
+                status="completed",
+                is_active=False,
+            )
+            session.add(alternate)
+            session.flush()
+            alternate_id = alternate.id
+        self.generation.select_take(
+            segment_ids[0], alternate_id, self._segment_revision(segment_ids[0])
+        )
+        with self.database.session() as session:
+            self.assertEqual(
+                [alternate_id],
+                list(
+                    session.scalars(
+                        select(AudioTake.id).where(
+                            AudioTake.generation_segment_id == segment_ids[0],
+                            AudioTake.is_active.is_(True),
+                        )
+                    )
+                ),
+            )
+        # The run's audio is what it kept, not what the block selects now.
+        self.assertEqual(before, self._run_resolved(started["id"], segment_ids))
+
+    def test_deleting_the_run_that_made_a_listed_take_keeps_it_without_a_run(self):
+        session_id, _revision, segment_ids = self._create_case()
+        first = self.generation.start(session_id, run_override=self._override())
+        self._render(first)
+        kept_take_ids = self._kept(segment_ids[:-1])
+        second = self._run_missing_only(session_id, segment_ids[:-1], [segment_ids[-1]])
+        coverage = get_generation_run_coverage(self.database, second["id"])
+        resolved = self._run_resolved(second["id"], segment_ids)
+        self.assertEqual(kept_take_ids, {k: v for k, v in resolved.items() if k != segment_ids[-1]})
+
+        self.generation.delete_run(first["id"])
+
+        with self.database.session() as session:
+            for segment_id, take_id in kept_take_ids.items():
+                take = session.get(AudioTake, take_id)
+                self.assertIsNotNone(take, segment_id)
+                self.assertIsNone(take.generation_run_id)
+                path = self.services["paths"].managed_path(
+                    session.get(Artifact, take.artifact_id).relative_path
+                )
+                self.assertTrue(path.is_file())
+            # The take the second run rendered belonged to the deleted run only.
+            self.assertEqual(
+                {segment_ids[-1]},
+                {
+                    take.generation_segment_id
+                    for take in session.scalars(
+                        select(AudioTake).where(
+                            AudioTake.generation_segment_id == segment_ids[-1]
+                        )
+                    )
+                },
+            )
+        self.assertEqual(coverage, get_generation_run_coverage(self.database, second["id"]))
+        self.assertEqual(resolved, self._run_resolved(second["id"], segment_ids))
+
+    def test_deleting_a_run_that_only_listed_leaves_every_take_and_selection(self):
+        session_id, _revision, segment_ids = self._create_case()
+        first = self.generation.start(session_id, run_override=self._override())
+        self._render(first)
+        second = self._run_missing_only(session_id, segment_ids[:-1], [segment_ids[-1]])
+        listed = dict(self._listed(second["id"]))
+        self.assertEqual(set(segment_ids[:-1]), set(listed))
+        with self.database.session() as session:
+            before = sorted(
+                (
+                    take.id,
+                    take.generation_run_id,
+                    take.artifact_id,
+                    take.is_active,
+                    take.revision,
+                )
+                for take in session.scalars(
+                    select(AudioTake).where(
+                        AudioTake.generation_segment_id.in_(segment_ids[:-1])
+                    )
+                )
+            )
+
+        self.generation.delete_run(second["id"])
+
+        with self.database.session() as session:
+            after = sorted(
+                (
+                    take.id,
+                    take.generation_run_id,
+                    take.artifact_id,
+                    take.is_active,
+                    take.revision,
+                )
+                for take in session.scalars(
+                    select(AudioTake).where(
+                        AudioTake.generation_segment_id.in_(segment_ids[:-1])
+                    )
+                )
+            )
+            self.assertEqual(before, after)
+            for take_id in listed.values():
+                take = session.get(AudioTake, take_id)
+                self.assertEqual(first["id"], take.generation_run_id)
+                self.assertTrue(take.is_active)
+                self.assertTrue(
+                    self.services["paths"]
+                    .managed_path(session.get(Artifact, take.artifact_id).relative_path)
+                    .is_file()
+                )
+        self.assertEqual([], self._listed(second["id"]))
+
+    def test_purging_the_session_leaves_no_list_row(self):
+        session_id, _revision, segment_ids = self._create_case()
+        first = self.generation.start(session_id, run_override=self._override())
+        self._render(first)
+        started = self._run_missing_only(session_id, segment_ids[:-1], [segment_ids[-1]])
+        self.assertEqual(3, len(self._listed(started["id"])))
+        with self.database.session() as session:
+            record_revision = session.get(SessionRecord, session_id).revision
+        trashed = self.services["sessions"].trash(session_id, record_revision)
+        purge = SessionPurgeService(self.database, self.services["paths"])
+        preview = purge.preview(session_id)
+        self.assertTrue(preview["can_purge"], preview)
+        result = purge.purge(session_id, trashed.revision, preview["impact_token"])
+        self.assertEqual("complete", result["state"])
+        with self.database.session() as session:
+            self.assertEqual(
+                0,
+                session.scalar(
+                    select(func.count()).select_from(generation_run_takes_table)
+                ),
+            )
+            self.assertEqual(
+                0,
+                session.scalar(
+                    select(func.count())
+                    .select_from(GenerationRun)
+                    .where(GenerationRun.session_id == session_id)
+                ),
+            )
 
 
 if __name__ == "__main__":

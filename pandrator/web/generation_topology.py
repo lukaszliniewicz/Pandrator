@@ -724,43 +724,6 @@ class GenerationTopologyService:
 
 
     @staticmethod
-    def _clone_available_takes(
-        session: Session,
-        source_segment_id: str,
-        target_segment_id: str,
-    ) -> list[str]:
-        source_takes = list(
-            session.scalars(
-                select(AudioTake)
-                .where(
-                    AudioTake.generation_segment_id == source_segment_id,
-                    AudioTake.status.in_(("completed", "stale")),
-                    AudioTake.artifact_id.is_not(None),
-                )
-                .order_by(AudioTake.created_at, AudioTake.id)
-            ).all()
-        )
-        new_ids: list[str] = []
-        for source in source_takes:
-            target = AudioTake(
-                generation_segment_id=target_segment_id,
-                generation_run_id=None,
-                artifact_id=source.artifact_id,
-                parent_take_id=source.id,
-                kind=source.kind,
-                status=source.status,
-                settings_hash=source.settings_hash,
-                duration_ms=source.duration_ms,
-                is_active=source.is_active,
-                revision=source.revision,
-            )
-            session.add(target)
-            session.flush()
-            new_ids.append(target.id)
-        return new_ids
-
-
-    @staticmethod
     def _clone_available_takes_batch(
         session: Session, pairs: list[tuple[str, str]]
     ) -> None:

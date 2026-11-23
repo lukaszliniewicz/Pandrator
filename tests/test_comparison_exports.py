@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from flask import Flask, jsonify
-from sqlalchemy import select
+from sqlalchemy import insert, select
 
 from pandrator.runtime import DataPaths
 from pandrator.web.artifacts import ArtifactService, sha256_file
@@ -45,6 +45,7 @@ from pandrator.web.models import (
     GenerationSegment,
     Job,
     SessionRecord,
+    generation_run_takes_table,
     utcnow,
 )
 from pandrator.web.projects.identity import create_session_project
@@ -604,3 +605,80 @@ def test_queued_worker_fences_sqlite_loaded_lease(
                 assert len(list(session.scalars(select(Artifact)))) == 1
     finally:
         current_job_lease.reset(token)
+
+
+def list_take(rig: ComparisonRig, run_id: str, segment_id: str, take_id: str) -> None:
+    """Record that this run keeps this take without having made it."""
+    with rig.database.session() as session:
+        session.execute(
+            insert(generation_run_takes_table).values(
+                run_id=run_id, block_id=segment_id, take_id=take_id
+            )
+        )
+
+
+def test_a_listed_take_is_exported_with_the_run_that_lists_it_as_origin(
+    rig: ComparisonRig,
+) -> None:
+    first_run = rig.add_run(1)
+    listing_run = rig.add_run(2)
+    listed_take, _artifact_id, _path = rig.add_take(
+        rig.segment_ids[0], first_run, [123, 123, 123], active=True
+    )
+    list_take(rig, listing_run, rig.segment_ids[0], listed_take)
+
+    prepared = prepare_comparison_export(
+        rig.database,
+        rig.paths,
+        rig.session_id,
+        rig.request(
+            [{"generation_run_id": listing_run, "segment_id": rig.segment_ids[0]}]
+        ),
+    )
+
+    clip = prepared.clips[0]
+    assert clip["take_id"] == listed_take
+    # The origin is the run that lists the take, as it was the run that held
+    # the copy of it.
+    assert clip["origin_generation_run_id"] == listing_run
+    assert clip["origin_sequence_number"] == 2
+    result = render_comparison_export(
+        ComparisonExportContext(rig.database, rig.paths, rig.artifacts),
+        prepared.job_payload(),
+        lambda *_args: None,
+        threading.Event(),
+    )
+    _output, output_path = rig.artifacts.resolve(result["output_artifact_id"])
+    _rate, values = _read_pcm(output_path)
+    assert values == [123, 123, 123]
+
+
+def test_an_explicit_take_its_run_produced_and_a_later_run_lists_returns_one_row(
+    rig: ComparisonRig,
+) -> None:
+    first_run = rig.add_run(1)
+    listing_run = rig.add_run(2)
+    take_id, _artifact_id, _path = rig.add_take(
+        rig.segment_ids[0], first_run, [55, 55], active=True
+    )
+    list_take(rig, listing_run, rig.segment_ids[0], take_id)
+
+    # The take is a candidate twice: produced by the first run, listed by the
+    # second. Asking for it explicitly must return the one row the ranking
+    # picks, not raise on two.
+    prepared = prepare_comparison_export(
+        rig.database,
+        rig.paths,
+        rig.session_id,
+        rig.request(
+            [
+                {
+                    "generation_run_id": listing_run,
+                    "segment_id": rig.segment_ids[0],
+                    "take_id": take_id,
+                }
+            ]
+        ),
+    )
+    assert prepared.clips[0]["take_id"] == take_id
+    assert prepared.clips[0]["origin_generation_run_id"] == listing_run

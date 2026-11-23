@@ -14,6 +14,7 @@ from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
+from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
 from pandrator.web.models import (
     Artifact,
     AudioTake,
@@ -23,6 +24,7 @@ from pandrator.web.models import (
     GenerationSegment,
     Job,
     OutcomePlan,
+    generation_run_takes_table,
 )
 from pandrator.web.speech_plan_workspace import plan_signature
 from pandrator.web.workspace import GenerationService, RevisionConflict, stable_hash
@@ -413,16 +415,30 @@ class GenerationPlanReviewTests(unittest.TestCase):
             self.assertEqual(session.scalar(select(func.count()).select_from(GenerationRun)), 0)
             self.assertEqual(session.scalar(select(func.count()).select_from(Job).where(Job.kind == "generation.run")), 0)
 
-    def test_stale_only_copies_unchanged_take_into_new_output_run(self):
+    def test_stale_only_lists_the_unchanged_take_for_the_new_output_run(self):
         result = self.generation.start(self.session_id, speech_plan_revision_id=self.revision_id, stale_only=True)
         with self.database.session() as session:
             run = session.get(GenerationRun, result["id"])
             job = session.get(Job, run.job_id)
             self.assertEqual(set(job.payload_json["segment_ids"]), set(self.segment_ids[:-1]))
-            copied = session.scalar(select(AudioTake).where(AudioTake.generation_run_id == run.id))
-            self.assertEqual(copied.parent_take_id, self.take_id)
-            self.assertEqual(copied.generation_segment_id, self.segment_ids[-1])
-            self.assertTrue(copied.is_active)
+            listed = list(session.execute(
+                select(generation_run_takes_table.c.block_id, generation_run_takes_table.c.take_id)
+                .where(generation_run_takes_table.c.run_id == run.id)
+            ).tuples())
+            self.assertEqual([(self.segment_ids[-1], self.take_id)], listed)
+            # Nothing was copied, and the kept take is still the block's own.
+            self.assertEqual([], list(session.scalars(
+                select(AudioTake).where(AudioTake.generation_run_id == run.id)
+            )))
+            self.assertTrue(session.get(AudioTake, self.take_id).is_active)
+        # The run's assembly input, which workflow_output_assembly reads through
+        # the same resolver, is the unchanged take.
+        with self.database.session() as session:
+            selected = resolve_generation_run_take_ids(
+                session, session.get(GenerationRun, result["id"]),
+                segment_ids=[self.segment_ids[-1]],
+            )
+        self.assertEqual({self.segment_ids[-1]: self.take_id}, selected)
 
     def test_workflow_generation_preserves_reviewed_plan(self):
         result = self.split()

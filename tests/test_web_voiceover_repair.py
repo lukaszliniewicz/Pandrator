@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from pydub import AudioSegment
 from pydub.generators import Sine
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select
 
 from pandrator.logic.dubbing.audio_sync import align_audio_blocks
 from pandrator.logic.dubbing.models import AudioAlignmentBlock
@@ -25,6 +25,7 @@ from pandrator.web.models import (
     GenerationSegment,
     Job,
     Segment,
+    generation_run_takes_table,
 )
 from pandrator.web.sessions import SessionService
 from pandrator.web.voiceover_repair import _load_groups, advance_timing
@@ -1146,6 +1147,55 @@ class VoiceoverRepairTests(unittest.TestCase):
                     self.assertEqual(actual["original_audio_ms"], duration)
                     self.assertEqual(actual["start_delay_ms"], delay)
                     self.assertEqual(end + actual["drift_after_ms"], cursor)
+
+    def test_measuring_a_run_that_lists_takes_sees_every_block(self):
+        self.plan(enabled=False)
+        self.generate()
+        with self.database.session() as session:
+            produced = list(
+                session.scalars(
+                    select(AudioTake).where(AudioTake.generation_run_id == self.run_id)
+                )
+            )
+            self.assertEqual(len(self.segment_ids), len(produced))
+            keeping = GenerationRun(
+                session_id=self.record.id,
+                sequence_number=int(
+                    session.scalar(
+                        select(func.max(GenerationRun.sequence_number)).where(
+                            GenerationRun.session_id == self.record.id
+                        )
+                    )
+                    or 0
+                )
+                + 1,
+                plan_revision_id=self.revision_id,
+                status="completed",
+            )
+            session.add(keeping)
+            session.flush()
+            session.execute(
+                insert(generation_run_takes_table),
+                [
+                    {
+                        "run_id": keeping.id,
+                        "block_id": take.generation_segment_id,
+                        "take_id": take.id,
+                    }
+                    for take in produced
+                ],
+            )
+            keeping_id = keeping.id
+
+        groups, takes = _load_groups(self.handlers, keeping_id)
+
+        # A run that keeps the first pass without rendering it measures every
+        # block; a run that only counted its own takes would measure none and
+        # refuse.
+        self.assertEqual(set(self.segment_ids), set(takes))
+        self.assertEqual(len(self.segment_ids), len(groups))
+        for group in groups:
+            self.assertTrue(all(path.is_file() for path in group.paths))
 
     def test_timing_preview_measures_the_trimmed_block(self):
         self.plan(enabled=False)

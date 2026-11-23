@@ -8,6 +8,12 @@ time, process CPU time, SQL statements and database growth for each run.
 
 It replaces a throwaway profiling test and borrows its build steps and its
 stubbed speech engine. Nothing is imported from ``tests``.
+
+The ``start_missing`` and ``start_stale`` scenarios time a stale-only or
+missing-only start on a book where nearly every block already has its audio,
+so they need a book built with ``--takes 1.0``; with fewer takes every block
+counts as missing and there is nothing to keep. Building such a book at 5,000
+blocks takes about 33 minutes.
 """
 
 from __future__ import annotations
@@ -42,7 +48,7 @@ if str(REPO_ROOT) not in sys.path:
 
 # Keep this import block after the repository-root sys.path bootstrap above.
 from pydub import AudioSegment  # noqa: E402
-from sqlalchemy import event, select  # noqa: E402
+from sqlalchemy import event, func, select, update  # noqa: E402
 
 from pandrator.web import models as m  # noqa: E402
 from pandrator.web.api import create_app  # noqa: E402
@@ -784,6 +790,78 @@ def start_few(bench: Bench) -> Callable[[], dict[str, Any] | None]:
         }
 
     return run
+
+
+def _start_preserving(
+    bench: Bench, mode: str
+) -> Callable[[], dict[str, Any] | None]:
+    """A start that keeps the book's audio except for five spaced blocks.
+
+    Untimed, before each run: five spoken blocks spread over the active
+    revision go back to ``ready``, so they count as missing; every other block
+    keeps its take, which the start preserves.
+    """
+    listing = m.generation_revision_blocks_table
+    blocks = m.generation_blocks_table
+    with bench.database.immediate_session() as session:
+        ids = list(
+            session.scalars(
+                select(listing.c.block_id)
+                .join(blocks, blocks.c.id == listing.c.block_id)
+                .where(
+                    listing.c.revision_id == bench.revision,
+                    listing.c.removed.is_(False),
+                    blocks.c.status == "completed",
+                )
+                .order_by(listing.c.ordinal)
+            )
+        )
+        if len(ids) < 50:
+            raise ScenarioSkipped("fewer than 50 rendered blocks")
+        step = len(ids) // 5
+        chosen = [ids[index * step + 7] for index in range(5)]
+        session.execute(
+            update(blocks).where(blocks.c.id.in_(chosen)).values(status="ready")
+        )
+
+    def run() -> dict[str, Any]:
+        started = time.perf_counter()
+        bench.generation.start(
+            bench.session_id,
+            missing_only=mode == "missing",
+            stale_only=mode == "stale",
+            run_override=copy.deepcopy(TTS_OVERRIDE),
+        )
+        started_at = time.perf_counter()
+        with _stubbed_speech(bench.handlers):
+            worker = Worker(
+                bench.services["jobs"],
+                "bench-plan",
+                handlers=bench.handlers.handler_registry,
+                kinds={"generation.run"},
+            )
+            if not worker.run_once():
+                raise RuntimeError("the generation job could not be claimed")
+        finished_at = time.perf_counter()
+        with bench.database.session() as session:
+            takes = session.scalar(select(func.count()).select_from(m.AudioTake))
+        return {
+            "start_ms": round((started_at - started) * 1000, 3),
+            "job_ms": round((finished_at - started_at) * 1000, 3),
+            "takes_total": takes,
+        }
+
+    return run
+
+
+@scenario("start_missing")
+def start_missing(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    return _start_preserving(bench, "missing")
+
+
+@scenario("start_stale")
+def start_stale(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    return _start_preserving(bench, "stale")
 
 
 @scenario("prepare_same")

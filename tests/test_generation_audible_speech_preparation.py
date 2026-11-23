@@ -512,8 +512,19 @@ def test_partial_stale_generation_preserves_prior_take_and_full_identity_map(run
     with p.r.f.case.database.snapshot_session() as session:
         run = session.get_one(m.GenerationRun, second["id"])
         assert run.status == "completed", run.status
+        # Only the rendered block has a take of the run; the kept block's take
+        # is listed, not copied.
         takes = list(session.scalars(select(m.AudioTake).where(m.AudioTake.generation_run_id == run.id)))
-        assert len(takes) == 2
+        assert [ids[0]] == [take.generation_segment_id for take in takes]
+        listed = list(
+            session.execute(
+                select(
+                    m.generation_run_takes_table.c.block_id,
+                    m.generation_run_takes_table.c.take_id,
+                ).where(m.generation_run_takes_table.c.run_id == run.id)
+            ).tuples()
+        )
+        assert listed == [(ids[1], preserved_id)]
 
 
 @pytest.mark.parametrize("xml_body,text", [

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, insert
 
 from pandrator.runtime import DataPaths
 from pandrator.web import plan_blocks
@@ -28,6 +28,7 @@ from pandrator.web.models import (
     GenerationSegment,
     Job,
     SessionRecord,
+    generation_run_takes_table,
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
@@ -523,6 +524,30 @@ def test_coverage_keeps_historical_selection_and_ready_state_independent_of_acti
     assert result["generated_audio_count"] == 1
     assert result["unavailable_artifact_count"] == 0
     assert result["missing_file_count"] == 0
+    assert result["export_ready"] is True
+
+
+def test_coverage_counts_a_take_the_run_lists_as_its_own_audio_and_as_inherited(rig):
+    run_id = rig.create_run(sequence=2)
+    previous_id = rig.create_run(sequence=1)
+    kept_take_id, _kept_artifact_id = rig.add_take(rig.segment_ids[0], previous_id)
+    rig.add_take(rig.segment_ids[1], run_id)
+    with rig.database.session() as session:
+        session.execute(
+            insert(generation_run_takes_table).values(
+                run_id=run_id, block_id=rig.segment_ids[0], take_id=kept_take_id
+            )
+        )
+        for segment_id in rig.segment_ids[2:]:
+            plan_blocks.block_by_id(session, segment_id).removed = True
+    result = get_generation_run_coverage(rig.database, run_id)
+    assert result["included_count"] == 2
+    assert result["effective_audio_count"] == 2
+    # A listed take is the run's own audio, though it keeps the run that made
+    # it; the copy was counted the same way.
+    assert result["run_audio_count"] == 2
+    assert result["inherited_audio_count"] == 1
+    assert result["generated_audio_count"] == 1
     assert result["export_ready"] is True
 
 

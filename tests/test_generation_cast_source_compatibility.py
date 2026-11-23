@@ -219,16 +219,22 @@ def test_old_unretained_cast_take_is_preserved_by_partial_fresh_run(run_project,
     assert w.run_once()
     assert_job(g, fresh["id"])
     with p.r.f.case.database.snapshot_session() as session:
-        assert (
-            len(
-                list(
-                    session.scalars(
-                        select(m.AudioTake).where(m.AudioTake.generation_run_id == fresh["id"])
-                    )
-                )
+        # One take for the block the run rendered, one list row for the block
+        # whose old, unretained cast take it keeps.
+        takes = list(
+            session.scalars(
+                select(m.AudioTake).where(m.AudioTake.generation_run_id == fresh["id"])
             )
-            == 2
         )
+        assert [ids[0]] == [take.generation_segment_id for take in takes]
+        listed = list(
+            session.execute(
+                select(m.generation_run_takes_table.c.block_id).where(
+                    m.generation_run_takes_table.c.run_id == fresh["id"]
+                )
+            ).scalars()
+        )
+        assert listed == [ids[1]]
         assert plan_audio_identities(session, g.revision, old) == old["generation_audio_identities"]
         for segment in session.scalars(
             select(m.GenerationSegment).where(

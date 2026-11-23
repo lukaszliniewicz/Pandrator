@@ -11,7 +11,14 @@ from . import plan_blocks
 from .database import Database
 from .generation_audio_versions import audio_version_summary
 from .generation_run_selection import resolve_generation_run_take_ids
-from .models import Artifact, AudioTake, GenerationRun, GenerationSegment, utcnow
+from .models import (
+    Artifact,
+    AudioTake,
+    GenerationRun,
+    GenerationSegment,
+    generation_run_takes_table,
+    utcnow,
+)
 
 
 def finalize_generation_run(
@@ -72,6 +79,14 @@ def finalize_generation_run(
                     AudioTake.artifact_id.is_not(None),
                 )
                 .distinct()
+                .union(
+                    # A listed take was completed when the run listed it, as
+                    # the copy was: a missing-only run that rendered five blocks
+                    # of five thousand must not finish partial.
+                    select(generation_run_takes_table.c.block_id).where(
+                        generation_run_takes_table.c.run_id == output_run_id
+                    )
+                )
             )
             incomplete = int(
                 session.scalar(

@@ -12,7 +12,7 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from pandrator.web import models as m
 from pandrator.web import plan_blocks
@@ -1231,16 +1231,26 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             selected_ids = list((generation_job.payload_json or {}).get("segment_ids") or [])
             self.assertEqual([changed_target], selected_ids)
             self.assertEqual("queued", generation_job.status)
-            inherited_after_start = session.scalar(
-                select(m.AudioTake).where(
-                    m.AudioTake.generation_run_id == queued_run.id,
-                    m.AudioTake.generation_segment_id == unchanged_target,
+            # The run keeps that audio by listing the take, not by copying it.
+            listed = session.scalar(
+                select(m.generation_run_takes_table.c.take_id).where(
+                    m.generation_run_takes_table.c.run_id == queued_run.id,
+                    m.generation_run_takes_table.c.block_id == unchanged_target,
                 )
             )
-            self.assertIsNotNone(inherited_after_start)
-            self.assertEqual(inherited_after_start.parent_take_id, inherited.id)
-            self.assertEqual(inherited_after_start.artifact_id, inherited.artifact_id)
-            self.assertTrue(inherited_after_start.is_active)
+            self.assertEqual(inherited.id, listed)
+            self.assertEqual(
+                0,
+                session.scalar(
+                    select(func.count())
+                    .select_from(m.AudioTake)
+                    .where(
+                        m.AudioTake.generation_run_id == queued_run.id,
+                        m.AudioTake.generation_segment_id == unchanged_target,
+                    )
+                ),
+            )
+            self.assertTrue(session.get(m.AudioTake, inherited.id).is_active)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ from .access.comparison_export_policy import (
 from .artifacts import sha256_file
 from .comparison_export_schemas import ComparisonExportRequest
 from .generation_audio_version_assembly import audio_version_assembly_selection
+from .generation_run_selection import candidate_order, run_take_candidates
 from .jobs import JobQueue
 from .models import (
     Artifact,
@@ -146,25 +147,30 @@ def _select_regular_take(
     from .projects.models import Project
 
     workspace = select(Project.workspace_id).where(Project.id == target_project).scalar_subquery()
+    # The resolver's candidates, so a take the run only lists is a candidate
+    # too, and the origin run of a listed take is the run that lists it, as it
+    # was the run that held the copy. The segment's block is the same one.
+    candidates = run_take_candidates(
+        session_id, selected_run.plan_revision_id, selected_run.sequence_number
+    )
     statement = (select(AudioTake, GenerationRun, Artifact)
-        .join(GenerationRun, AudioTake.generation_run_id == GenerationRun.id)
+        .select_from(candidates)
+        .join(AudioTake, AudioTake.id == candidates.c.take_id)
+        .join(GenerationRun, GenerationRun.id == candidates.c.run_id)
         .outerjoin(Artifact, and_(
             Artifact.id == AudioTake.artifact_id, Artifact.session_id == session_id,
             Artifact.project_id == target_project, Artifact.workspace_id == workspace,
             Artifact.kind == "audio", Artifact.state == "current",
         ))
         .options(load_only(*COMPARISON_AUDIO_FIELDS, raiseload=True))
-        .where(AudioTake.generation_segment_id == segment.id,
-               AudioTake.status.in_(tuple(TERMINAL_TAKE_STATUSES)),
-               GenerationRun.session_id == session_id,
-               GenerationRun.plan_revision_id == selected_run.plan_revision_id,
-               GenerationRun.sequence_number <= selected_run.sequence_number))
+        .where(candidates.c.segment_id == segment.id))
     if explicit_take_id is not None:
-        statement = statement.where(AudioTake.id == explicit_take_id)
-    else:
-        statement = statement.order_by(GenerationRun.sequence_number.desc(),
-                                      AudioTake.created_at.desc(), AudioTake.id.desc()).limit(1)
-    selected = session.execute(statement).one_or_none()
+        statement = statement.where(candidates.c.take_id == explicit_take_id)
+    # One row in both cases: a take one run produced and a later run lists is
+    # two candidates, and the ranked order says which run is the origin.
+    selected = session.execute(
+        statement.order_by(*candidate_order(candidates)).limit(1)
+    ).one_or_none()
     if selected is None:
         if explicit_take_id is not None:
             raise ValueError(
