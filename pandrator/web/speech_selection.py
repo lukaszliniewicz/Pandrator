@@ -29,7 +29,7 @@ from .performance_schemas import PerformancePlanCreateRequest
 from .settings_policy import RevisionConflict, stable_hash
 from .source_management import assert_session_idle
 from .speech_annotation_records import record_markup
-from .speech_plan_context import plan_signature_parts, signature_matches
+from .speech_plan_context import plan_signature_parts, signature_matches, window_blocks
 from .speech_plan_preview import (
     PlanReads,
     _runtime_settings,
@@ -289,23 +289,22 @@ def _transient_plan(
     session,
     session_id: str,
     revision_id: str,
-    target_segment_id: str,
-    candidate_xml: str,
+    targets: Mapping[str, str],
     characters: list[dict[str, Any]],
     controls_revision: int,
     signature: str,
     runtime: Mapping[str, Any],
 ) -> plans.TransientPlan:
+    """An unsaved plan holding the units one preview can read.
+
+    ``targets`` maps each block the preview compiles to its candidate markup.
+    The units are those blocks and the neighbours their context window reads,
+    built as a stored plan's unit is; every other unit keeps its stored markup.
+    """
+
+    before, after = plans._context_sizes(runtime)
     units: list[dict[str, Any]] = []
-    rows = session.scalars(
-        select(m.GenerationSegment)
-        .where(
-            m.GenerationSegment.plan_revision_id == revision_id,
-            m.GenerationSegment.removed.is_(False),
-        )
-        .order_by(m.GenerationSegment.ordinal)
-    )
-    for row in rows:
+    for row in window_blocks(session, revision_id, list(targets), before, after):
         spoken = str(row.optimized_text or row.text or "")
         provenance = row.speech_block_provenance_json or {}
         unit = {
@@ -334,8 +333,8 @@ def _transient_plan(
             if isinstance(raw_xml, str) and raw_xml
             else plain_speech_markup(row.id, spoken)
         )
-        if row.id == target_segment_id:
-            unit["speech_xml"] = candidate_xml
+        if row.id in targets:
+            unit["speech_xml"] = targets[row.id]
         units.append(unit)
     context_before = runtime.get("performance_context_before", 2)
     context_after = runtime.get("performance_context_after", 1)
@@ -368,8 +367,7 @@ def _preview_compilation(
         session,
         state.plan.session_id,
         state.revision.id,
-        state.segment.id,
-        state.candidate_xml,
+        {state.segment.id: state.candidate_xml},
         state.characters,
         state.controls_revision,
         state.signature,
@@ -554,7 +552,11 @@ def get_speech_selection_context(
     adopted = _current_adopted(
         session, revision.id, signature, selected_plan=plan
     )
-    annotations = plans._annotations(session, adopted) if adopted else {}
+    annotations = (
+        performance_entries.annotations(session, adopted, [segment.id])
+        if adopted
+        else {}
+    )
     adopted_record = annotations.get(segment.id) if adopted else None
     legacy = bool(
         adopted_record and not record_markup(adopted_record) and (

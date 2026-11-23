@@ -514,6 +514,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_source_passage_backend.py",
         "tests/test_source_provisional_sentence_policy.py",
         "tests/test_speech_plan_history_summary.py",
+        "tests/test_speech_plan_context.py",
         "tests/test_speech_plan_preview.py",
         "tests/test_speech_annotation_view.py",
         "tests/test_speech_selection.py",

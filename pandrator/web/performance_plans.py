@@ -55,6 +55,7 @@ from .speech_plan_context import (
     SIGNATURE_PREFIX,
     STALE_SIGNATURE_PREFIX,
     VERIFY_ENV,
+    context_sizes,
     plan_signature,
     plan_signature_parts,
     semantic_context_unit,
@@ -245,6 +246,30 @@ def _unit_map(
     """The same units, by block ID."""
 
     return {str(unit["id"]): unit for unit in _units(session, plan, block_ids)}
+
+
+def _context_sizes(settings: Mapping[str, Any]) -> tuple[int, int]:
+    """The side sizes a preview's window uses, with the preview's mode default."""
+
+    return context_sizes(
+        {**settings, "tts_context_mode": settings.get("tts_context_mode") or "off"}
+    )
+
+
+def _context_units(
+    session, plan: PlanLike, target_ids: set[str], settings: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """The units a context window can read for these targets.
+
+    A stored plan reads its targets and the neighbours of each among its own
+    units; an unsaved plan already holds those and nothing else (see
+    ``speech_selection._transient_plan``).
+    """
+
+    if isinstance(plan, TransientPlan):
+        return plan.units
+    before, after = _context_sizes(settings)
+    return performance_entries.neighbour_units(session, plan, target_ids, before, after)
 
 
 def _annotation_format(plan: PlanLike) -> str:
@@ -898,22 +923,22 @@ def describe_plan(
         )
     if view not in PERFORMANCE_PLAN_VIEWS:
         raise ValueError("view must be one of summary, annotations, full.")
-    units = _units(session, plan)
-    known_ids = {str(unit["id"]) for unit in units}
     selected_ids: set[str] | None = None
     if segment_ids is not None:
         if not segment_ids or len(segment_ids) > 100:
             raise ValueError("segment_ids must contain between 1 and 100 segment IDs.")
         if len(set(segment_ids)) != len(segment_ids):
             raise ValueError("segment_ids must contain unique segment IDs.")
+        known_ids = performance_entries.unit_map(session, plan, segment_ids)
         unknown_ids = [segment_id for segment_id in segment_ids if segment_id not in known_ids]
         if unknown_ids:
             raise ValueError("Unknown segment ID(s) in performance plan: " + ", ".join(unknown_ids[:10]))
         selected_ids = set(segment_ids)
 
-    # The plan's entries hold every record; the batches are read once for the
-    # public batch summary.
-    annotations: dict[str, dict[str, Any]] = _annotations(session, plan)
+    # Counts come from the entries' columns and the batches are read once for
+    # the public batch summary: neither needs a unit or a record decoded.
+    counts = performance_entries.record_counts(session, plan)
+    total = performance_entries.unit_count(session, plan)
     batches = _batches(session, plan.id)
     selected_plan = session.scalar(
         select(m.GenerationPlan).where(m.GenerationPlan.session_id == plan.session_id)
@@ -941,8 +966,11 @@ def describe_plan(
         if not signature_matches(
             session, plan.plan_revision_id, plan.base_signature, live=signature
         ):
+            # Judging every block of the plan needs every record it holds, so
+            # this branch reads the whole plan; nothing else on this page does.
             validity = plan_validity(
-                session, plan, plan.plan_revision_id, annotations=annotations,
+                session, plan, plan.plan_revision_id,
+                annotations=_annotations(session, plan),
                 counts_only=True,
             )
             changed_count = len(validity.changed_ids)
@@ -952,18 +980,20 @@ def describe_plan(
                 for ordinal, segment_id in validity.review[:20]
             ]
     job = session.get(m.Job, plan.job_id) if plan.job_id else None
-    candidate_units = [
-        unit
-        for unit in units
-        if selected_ids is None or str(unit["id"]) in selected_ids
-    ]
+    build_units = include_units and view in {"annotations", "full"}
     structural_filter = filter in {"dialogue", "unresolved"}
     structures: dict[str, dict[str, Any] | None] = {}
-    filtered_units = []
-    for unit in candidate_units:
-        record = annotations.get(str(unit["id"]))
-        structure = None
-        if structural_filter:
+    if structural_filter:
+        # Deciding these two needs each unit's parsed markup, so they read
+        # every unit and every record and filter in Python. No SQL test can
+        # answer them without parsing, and they are rarely used.
+        annotations: dict[str, dict[str, Any]] = _annotations(session, plan)
+        filtered_units = []
+        for unit in _units(session, plan):
+            if selected_ids is not None and str(unit["id"]) not in selected_ids:
+                continue
+            record = annotations.get(str(unit["id"]))
+            structure = None
             xml = record_markup(record) or unit.get("speech_xml")
             if isinstance(xml, str):
                 structure = parse_speech_markup(
@@ -973,16 +1003,27 @@ def describe_plan(
                     characters=_characters(plan),
                 ).public()
             structures[str(unit["id"])] = structure
-        if _matches_filter(filter, unit, record, structure):
-            filtered_units.append(unit)
-
-    filtered_total = len(filtered_units)
-    build_units = include_units and view in {"annotations", "full"}
-    page_units = filtered_units[offset : offset + limit] if build_units else []
+            if _matches_filter(filter, unit, record, structure):
+                filtered_units.append(unit)
+        filtered_total = len(filtered_units)
+        page_units = filtered_units[offset : offset + limit] if build_units else []
+        page_records = annotations
+    else:
+        filtered_total, page_units = performance_entries.unit_page(
+            session,
+            plan,
+            filter=filter,
+            block_ids=selected_ids,
+            offset=offset,
+            limit=limit if build_units else None,
+        )
+        page_records = performance_entries.annotations(
+            session, plan, [str(unit["id"]) for unit in page_units]
+        )
     public_items = []
     for unit in page_units:
         key = str(unit["id"])
-        record = annotations.get(key)
+        record = page_records.get(key)
         structure = structures.get(key)
         if view == "annotations":
             if structure is None and not structural_filter:
@@ -1018,17 +1059,11 @@ def describe_plan(
         "review_segments": review_segments,
         "created_at": plan.created_at.isoformat(),
         "adopted_at": plan.adopted_at.isoformat() if plan.adopted_at else None,
-        "total": len(units),
+        "total": total,
         "filtered_total": filtered_total,
-        "analysed_count": len(annotations),
-        "steered_count": sum(
-            (record_annotation(a) or {}).get("decision") == "steer"
-            for a in annotations.values()
-        ),
-        "locked_count": sum(
-            bool((record_annotation(a) or {}).get("locked"))
-            for a in annotations.values()
-        ),
+        "analysed_count": counts.records,
+        "steered_count": counts.steered,
+        "locked_count": counts.locked,
         **(
             {
                 "copied_from_id": copied["plan_id"],
@@ -2396,23 +2431,28 @@ class _PreviewState:
 
 
 def _prepare_previews(session, plan: PlanLike, settings, segment_ids) -> _PreviewState:
-    """Share guarded database/context reads within one compilation-only batch."""
+    """Share guarded database/context reads within one compilation-only batch.
+
+    Every read is for the segments the batch previews: their units, their
+    records, and the neighbours their context window reads.
+    """
     if not isinstance(plan, TransientPlan):
         _assert_current(session, plan)
     controls = get_generation_controls(session, plan.session_id)
     characters = list({
         item["id"]: item for item in [*_characters(plan), *controls["characters"]]
     }.values())
+    targets = set(segment_ids)
     return _PreviewState(
         plan,
-        _unit_map(session, plan),
-        {} if isinstance(plan, TransientPlan) else _annotations(session, plan),
+        _unit_map(session, plan, list(targets)),
+        {} if isinstance(plan, TransientPlan) else performance_entries.annotations(session, plan, targets),
         characters,
         controls,
         semantic_context_window(
-            _units(session, plan),
+            _context_units(session, plan, targets, settings),
             {**settings, "tts_context_mode": settings.get("tts_context_mode") or "off"},
-            target_ids=set(segment_ids),
+            target_ids=targets,
         ),
     )
 
@@ -2445,7 +2485,7 @@ def preview_segment(
             _assert_current(session, plan)
             units, saved_annotations = (
                 _unit_map(session, plan, [segment_id]),
-                _annotations(session, plan),
+                performance_entries.annotations(session, plan, [segment_id]),
             )
     else:
         units, saved_annotations = _prepared.units, _prepared.annotations
@@ -2481,7 +2521,7 @@ def preview_segment(
         selected_record = {}
     stage("normalization")
     contexts = _prepared.contexts if _prepared else semantic_context_window(
-        _units(session, plan),
+        _context_units(session, plan, {segment_id}, settings),
         {
             **settings,
             "tts_context_mode": settings.get("tts_context_mode") or "off",

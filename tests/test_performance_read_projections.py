@@ -289,9 +289,7 @@ def test_unit_parse_work_is_page_bounded_and_queries_are_page_constant(
     ][1:]
 
 
-def test_read_projection_uses_one_batch_load_for_annotations_and_summary(
-    read_case, monkeypatch
-):
+def test_read_projection_reads_only_the_pages_records(read_case, monkeypatch):
     plan = create_plan(read_case, annotation_format="xml")
     original_batches = plans._batches
     batch_loads = 0
@@ -301,22 +299,22 @@ def test_read_projection_uses_one_batch_load_for_annotations_and_summary(
         batch_loads += 1
         return original_batches(*args, **kwargs)
 
-    original_annotations = plans._annotations
-    annotation_loads = 0
+    original_annotations = performance_entries.annotations
+    reads: list[list[str] | None] = []
 
-    def counted_annotations(*args, **kwargs):
-        nonlocal annotation_loads
-        annotation_loads += 1
-        return original_annotations(*args, **kwargs)
+    def counted_annotations(session, row, block_ids=None):
+        reads.append(None if block_ids is None else list(block_ids))
+        return original_annotations(session, row, block_ids)
 
     monkeypatch.setattr(plans, "_batches", counted_batches)
-    monkeypatch.setattr(plans, "_annotations", counted_annotations)
+    monkeypatch.setattr(performance_entries, "annotations", counted_annotations)
     response = get_plan(read_case, plan["id"], "?view=annotations")
 
     assert response.status_code == 200, response.get_json()
-    # One read of the plan's entries and one of its batches: the summary no
-    # longer needs a second annotation read, and the entries hold every record.
-    assert (annotation_loads, batch_loads) == (1, 1)
+    # One read of the plan's batches, and one of its own page's records: the
+    # counts come from the entries' columns and the page's items are its page.
+    assert batch_loads == 1
+    assert reads == [read_case["segment_ids"]]
 
 
 def test_structural_filter_parses_each_candidate_once(read_case, monkeypatch):

@@ -3,7 +3,7 @@
 from sqlalchemy import select
 
 from . import models as m
-from .performance_annotations import plan_annotations
+from . import performance_entries
 from .speech_annotation_records import record_annotation, record_markup
 
 
@@ -40,7 +40,10 @@ def annotation_view_by_segment(session, revision_id, rows, run=None):
     )
     if adopted is None:
         return {}
-    annotations = plan_annotations(session, adopted)
+    # Only the rows shown: a full segment page asks for its own blocks.
+    annotations = performance_entries.annotations(
+        session, adopted, [row.id for row in rows]
+    )
     return {row.id: _annotation_view(annotations.get(row.id)) for row in rows}
 
 

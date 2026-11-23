@@ -29,11 +29,10 @@ from pandrator.logic.speech_performance import (
 )
 
 from . import models as m
-from . import plan_blocks
+from . import performance_entries, plan_blocks
 from .generation_controls import get_generation_controls
 from .generation_rendering import is_strict_single_voice
 from .performance_plans import (
-    _annotations,
     _assert_same_revision,
     no_adopted_performance_plan_message,
     speech_markup_for_segment,
@@ -41,7 +40,7 @@ from .performance_plans import (
 from .performance_validity import REVIEW, REVIEW_MESSAGE, segment_entry
 from .settings_policy import RevisionConflict, adapt_runtime_settings
 from .speech_annotation_records import record_annotation, record_markup
-from .speech_plan_context import signature_matches
+from .speech_plan_context import context_sizes, signature_matches
 from .speech_plan_workspace import (
     frozen_semantic_contexts,
     plan_signature,
@@ -569,16 +568,19 @@ def preview_speech_segment_in_session(
                         session,
                         adopted,
                         segment,
-                        _annotations(session, adopted),
+                        performance_entries.annotations(session, adopted, [segment.id]),
                         plan_signature(session, revision_id),
                     )
                     adopted_xml = record_markup(annotation_record)
             if settings.get("performance_enabled") and annotation_record is not None:
                 settings["_performance"] = record_annotation(annotation_record) or {}
         _segment_overrides(settings, segment)
-        units = semantic_context_units(session, revision_id)
+        # The window of this one block: its neighbours are all it can read.
+        before, after = context_sizes(settings)
         contexts = semantic_context_window(
-            units,
+            semantic_context_units(
+                session, revision_id, around={segment_id}, before=before, after=after
+            ),
             settings,
             target_ids={segment_id},
         )

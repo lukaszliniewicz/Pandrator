@@ -12,15 +12,21 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks
+from pandrator.web import performance_entries, plan_blocks, speech_plan_context, speech_plan_preview
+from pandrator.web import performance_plans as plans
 from pandrator.web.database import Database, sqlite_url, upgrade_database
 from pandrator.web.session_purge import SessionPurgeService
 from pandrator.web.sessions import SessionService
+from pandrator.web.speech_plan_context import semantic_context_window
+from pandrator.web.speech_selection import (
+    get_speech_selection_context,
+    preview_speech_selection,
+)
+from tests.test_performance_plans import adopt, create, edit, get
 from tests.test_performance_plans import case as case  # noqa: F401
-from tests.test_performance_plans import create, edit, get
 from tests.web_test_support import prepare_web_test_data_root
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "pandrator/web/migrations"
@@ -610,6 +616,251 @@ def test_a_purged_session_leaves_no_entry_behind(tmp_path):
             ).scalar_one() == 0
     finally:
         database.dispose()
+
+
+def _more_block(session, case, ordinal: int, text: str) -> str:
+    """One more block in the case's revision, after the three it was built with."""
+
+    plan_id = session.scalar(
+        select(m.GenerationPlan.id).where(
+            m.GenerationPlan.session_id == case["session_id"]
+        )
+    )
+    block = m.GenerationSegment(
+        plan_id=plan_id,
+        plan_revision_id=case["revision_id"],
+        ordinal=ordinal,
+        text=text,
+        speaker="A",
+    )
+    session.add(block)
+    session.flush()
+    return block.id
+
+
+def _units(block_ids) -> list[dict]:
+    return [
+        {
+            "id": block_id,
+            "ordinal": ordinal,
+            "text": f"Block {ordinal}.",
+            "spoken_text": f"Block {ordinal}.",
+            "speech_xml": f'<segment id="{block_id}">Block {ordinal}.</segment>',
+        }
+        for ordinal, block_id in enumerate(block_ids)
+    ]
+
+
+def entries_case(case) -> tuple[str, list[str], str]:
+    """A plan over five blocks, with a record-only entry and an unlisted one.
+
+    Blocks 0 to 4 are listed by the revision. The plan has a unit for all but
+    the fourth, a record alone for the fourth, and a record for a block a split
+    created, which this revision does not list.
+    """
+
+    ids = [*case["segment_ids"]]
+    with case["services"]["database"].immediate_session() as session:
+        ids.append(_more_block(session, case, 3, "The fourth block."))
+        ids.append(_more_block(session, case, 4, "The fifth block."))
+    split = case["services"]["generation"].revise_topology(
+        case["session_id"],
+        case["revision_id"],
+        {
+            "action": "split",
+            "segment_id": ids[2],
+            "cursor": 10,
+            "text_layer": "display",
+        },
+    )
+    with case["services"]["database"].session() as session:
+        listed = set(
+            session.scalars(
+                select(m.GenerationSegment.id).where(
+                    m.GenerationSegment.plan_revision_id == case["revision_id"]
+                )
+            )
+        )
+    # A half of the split block that this revision does not list.
+    unlisted = next(
+        block for block in split["lineage"][ids[2]] if block not in listed
+    )
+    with case["services"]["database"].immediate_session() as session:
+        plan = stored_plan(session, case)
+        performance_entries.write_plan(
+            session,
+            plan,
+            _units([ids[0], ids[1], ids[2], ids[4]]),
+            {
+                ids[0]: {"decision": "steer", "locked": False},
+                ids[1]: {"decision": "none", "locked": True},
+                ids[2]: {"decision": "steer", "locked": True},
+                ids[3]: {"decision": "none", "locked": False},
+                unlisted: {"decision": "none", "locked": False},
+            },
+        )
+        return plan.id, ids, unlisted
+
+
+def test_counts_and_a_page_read_the_entries_columns(case):
+    plan_id, ids, unlisted = entries_case(case)
+    with case["services"]["database"].session() as session:
+        plan = session.get(m.PerformancePlan, plan_id)
+        counts = performance_entries.record_counts(session, plan)
+        whole = performance_entries.units(session, plan)
+        total, page = performance_entries.unit_page(session, plan, offset=0, limit=100)
+
+    # Every record, including the two the units do not give: one entry holds a
+    # record alone and one is for a block this revision does not list.
+    assert counts == performance_entries.RecordCounts(
+        records=5, steered=2, locked=2
+    )
+    assert [unit["id"] for unit in whole] == [ids[0], ids[1], ids[2], ids[4]]
+    assert total == len(whole) == 4
+    assert page == whole
+
+
+def test_each_filter_counts_and_pages_where_it_pages(case):
+    plan_id, ids, unlisted = entries_case(case)
+    with case["services"]["database"].session() as session:
+        plan = session.get(m.PerformancePlan, plan_id)
+        read = lambda **options: performance_entries.unit_page(  # noqa: E731
+            session, plan, **{"offset": 0, "limit": 100, **options}
+        )
+        assert read() == (4, performance_entries.units(session, plan))
+        assert [unit["id"] for unit in read(filter="directed")[1]] == [ids[0], ids[2]]
+        assert read(filter="directed")[0] == 2
+        assert [unit["id"] for unit in read(filter="unreviewed")[1]] == [ids[4]]
+        assert read(filter="unreviewed")[0] == 1
+        assert [unit["id"] for unit in read(filter="locked")[1]] == [ids[1], ids[2]]
+        assert read(filter="locked")[0] == 2
+        # A block whose entry holds a record alone, and one the revision does
+        # not list, match no unit whatever the filter.
+        assert read(block_ids=[ids[3]]) == (0, [])
+        assert read(block_ids=[unlisted]) == (0, [])
+        # Offsets page in the order units() uses, and past the end is empty.
+        assert [unit["id"] for unit in read(offset=1, limit=2)[1]] == [ids[1], ids[2]]
+        assert read(offset=9, limit=2) == (4, [])
+        # A page limited to blocks and to a filter at once.
+        assert [unit["id"] for unit in read(block_ids=[ids[0], ids[4]], filter="unreviewed")[1]] == [ids[4]]
+        assert read(block_ids=[ids[0], ids[4]], filter="directed")[0] == 1
+        # No page at all: a caller that needs only the count.
+        assert performance_entries.unit_page(
+            session, plan, filter="locked", offset=0, limit=None
+        ) == (2, [])
+
+
+def test_the_page_and_the_inspector_read_their_own_blocks(case, monkeypatch):
+    """No read on these paths may ask for a whole plan.
+
+    The plan page, the inspector's context and its preview each read what they
+    show: a page of units, one block's record and the neighbours of one block's
+    context window.
+    """
+
+    ids = case["segment_ids"]
+    plan = create(case, annotation_format="xml")
+    first = ids[0]
+    xml = f'<segment id="{first}"><em>cross</em>{TEXTS[0]}</segment>'
+    changed = case["post"](
+        "/" + plan["id"],
+        {
+            "expected_version": plan["version"],
+            "items": [{"segment_id": first, "speech_xml": xml}],
+        },
+        method="patch",
+    )
+    assert changed.status_code == 200, changed.get_json()
+    adopt(case, get(case, plan))
+    with case["services"]["database"].session() as session:
+        revision = plan_blocks.block_by_id(session, first).revision
+
+    reads: list[tuple[str, object]] = []
+    originals = {
+        name: getattr(performance_entries, name)
+        for name in ("units", "unit_map", "annotations")
+    }
+    for name, original in originals.items():
+
+        def counted(session, row, block_ids=None, *, name=name, original=original):
+            reads.append((name, block_ids))
+            return original(session, row, block_ids)
+
+        monkeypatch.setattr(performance_entries, name, counted)
+    contexts: list[object] = []
+    original_contexts = speech_plan_context.semantic_context_units
+
+    def counted_contexts(session, revision_id, *, around=None, before=0, after=0):
+        contexts.append(around)
+        return original_contexts(
+            session, revision_id, around=around, before=before, after=after
+        )
+
+    monkeypatch.setattr(plans, "semantic_context_units", counted_contexts)
+    monkeypatch.setattr(speech_plan_preview, "semantic_context_units", counted_contexts)
+
+    # The plan page, its default filter and view.
+    page = get(case, plan)
+    assert [item["id"] for item in page["items"]] == ids
+    # The inspector's context and its preview of one block.
+    request = {
+        "revision_id": case["revision_id"],
+        "segment_id": first,
+        "expected_segment_revision": revision,
+        "start": 0,
+        "end": 1,
+    }
+    with case["services"]["database"].session() as session:
+        context = get_speech_selection_context(
+            case["services"], session, case["session_id"], request
+        )
+        preview = preview_speech_selection(
+            case["services"], session, case["session_id"], request
+        )
+
+    assert context["speech_xml"] == xml
+    assert preview["speech_xml"]
+    assert reads and contexts
+    assert [block_ids for _name, block_ids in reads if block_ids is None] == []
+    assert [around for around in contexts if around is None] == []
+    # The page reads its page's records and the inspector its own block's.
+    assert [block_ids for name, block_ids in reads if name == "annotations"][0] == ids
+    assert [first] in [block_ids for name, block_ids in reads if name == "annotations"]
+
+
+def test_neighbour_units_read_the_plans_own_units(case):
+    plan_id, ids, _unlisted = entries_case(case)
+    settings = {
+        "performance_context_before": 2,
+        "performance_context_after": 1,
+        "tts_context_mode": "both",
+    }
+    with case["services"]["database"].session() as session:
+        plan = session.get(m.PerformancePlan, plan_id)
+        whole = performance_entries.units(session, plan)
+
+        def near(targets, before, after):
+            return [
+                unit["id"]
+                for unit in performance_entries.neighbour_units(
+                    session, plan, targets, before, after
+                )
+            ]
+
+        # The fourth block holds a record alone, so the unit before the fifth
+        # one is the second, not the fourth: neighbours are the plan's units.
+        assert near([ids[4]], 2, 1) == [ids[1], ids[2], ids[4]]
+        # The start of the book reads fewer, the end of it nothing after.
+        assert near([ids[0]], 2, 1) == [ids[0], ids[1]]
+        assert near([ids[4]], 0, 1) == [ids[4]]
+        assert near([ids[0], ids[4]], 1, 1) == [ids[0], ids[1], ids[2], ids[4]]
+        # The window over the neighbours is the window over the whole plan.
+        for targets in ([ids[4]], [ids[0], ids[2]]):
+            assert semantic_context_window(
+                performance_entries.neighbour_units(session, plan, targets, 2, 1),
+                settings,
+                target_ids=set(targets),
+            ) == semantic_context_window(whole, settings, target_ids=set(targets))
 
 
 def _config(path: Path) -> Config:

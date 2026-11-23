@@ -331,35 +331,127 @@ def semantic_context_unit(item) -> dict[str, Any]:
     }
 
 
-def semantic_context_units(session, revision_id: str) -> list[dict[str, Any]]:
-    """Read the full accepted plan, even for single-block regeneration."""
-    return [
-        semantic_context_unit(item)
-        for item in session.scalars(
-            select(m.GenerationSegment)
-            .where(m.GenerationSegment.plan_revision_id == revision_id, m.GenerationSegment.removed.is_(False))
-            .order_by(m.GenerationSegment.ordinal)
-        )
-    ]
+def _context_mode(settings: dict[str, Any]) -> str:
+    mode = str(settings.get("tts_context_mode") or "both")
+    if mode not in {"off", "before", "both"}:
+        raise ValueError("tts_context_mode must be off, before, or both.")
+    return mode
 
 
-def semantic_context_window(units: list[dict[str, Any]], settings: dict[str, Any], *, target_ids: set[str] | None = None) -> dict[str, dict[str, str]]:
-    """Bounded context without audio conditioning or whitespace tokenization."""
+def context_sizes(settings: dict[str, Any]) -> tuple[int, int]:
+    """How many blocks a window reads on each side of a target.
+
+    The sizes ``semantic_context_window`` uses, after its own validation and
+    its mode rules: ``off`` gives ``(0, 0)`` and ``before`` gives an ``after``
+    of 0. A reader that fetches only a target's neighbours fetches this many.
+    """
+
     sizes = {}
-    for name, default, maximum in (("before", 2, 20), ("after", 1, 20), ("max_chars", 4000, 16000)):
+    for name, default, maximum in (("before", 2, 20), ("after", 1, 20)):
         value = settings.get(f"performance_context_{name}", default)
         if value is None:
             value = default
         if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
             raise ValueError(f"Context {name} must be an integer between 0 and {maximum}.")
         sizes[name] = value
-    mode = str(settings.get("tts_context_mode") or "both")
-    if mode not in {"off", "before", "both"}:
-        raise ValueError("tts_context_mode must be off, before, or both.")
+    mode = _context_mode(settings)
     if mode == "off":
-        return {}
+        return 0, 0
     if mode == "before":
         sizes["after"] = 0
+    return sizes["before"], sizes["after"]
+
+
+def window_blocks(
+    session, revision_id: str, block_ids: Any, before: int, after: int
+) -> list[m.GenerationSegment]:
+    """The non-removed blocks a context window reads for these targets.
+
+    Each target itself, and the ``before`` blocks immediately before it and the
+    ``after`` immediately after it by ordinal, which is what
+    :func:`semantic_context_window` reads around a target. One select for the
+    targets and one indexed ``ORDER BY ... LIMIT`` select per side per target.
+    """
+
+    blocks = m.GenerationSegment
+    base = select(blocks).where(
+        blocks.plan_revision_id == revision_id, blocks.removed.is_(False)
+    )
+    ids = list(dict.fromkeys(str(value) for value in block_ids))
+    if not ids:
+        return []
+    targets = list(session.scalars(base.where(blocks.id.in_(ids))))
+    found: dict[str, m.GenerationSegment] = {row.id: row for row in targets}
+    for target in targets:
+        if before > 0:
+            for other in session.scalars(
+                base.where(blocks.ordinal < target.ordinal)
+                .order_by(blocks.ordinal.desc())
+                .limit(before)
+            ):
+                found.setdefault(other.id, other)
+        if after > 0:
+            for other in session.scalars(
+                base.where(blocks.ordinal > target.ordinal)
+                .order_by(blocks.ordinal)
+                .limit(after)
+            ):
+                found.setdefault(other.id, other)
+    return sorted(found.values(), key=lambda row: row.ordinal)
+
+
+def semantic_context_units(
+    session,
+    revision_id: str,
+    *,
+    around: Any = None,
+    before: int = 0,
+    after: int = 0,
+) -> list[dict[str, Any]]:
+    """The blocks of the revision a context window can read, in ordinal order.
+
+    Without ``around`` the full accepted plan is read, as before. With it, only
+    the blocks that can matter for those targets: each of them, the ``before``
+    non-removed blocks immediately before it and the ``after`` immediately
+    after it (see :func:`window_blocks`). Feed the result to
+    :func:`semantic_context_window` with the same ``target_ids`` and its output
+    is the output over the whole revision.
+    """
+
+    if around is None:
+        return [
+            semantic_context_unit(item)
+            for item in session.scalars(
+                select(m.GenerationSegment)
+                .where(m.GenerationSegment.plan_revision_id == revision_id, m.GenerationSegment.removed.is_(False))
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        ]
+    return [
+        semantic_context_unit(row)
+        for row in window_blocks(session, revision_id, around, before, after)
+    ]
+
+
+def semantic_context_window(units: list[dict[str, Any]], settings: dict[str, Any], *, target_ids: set[str] | None = None) -> dict[str, dict[str, str]]:
+    """Bounded context without audio conditioning or whitespace tokenization.
+
+    Each target reads at most ``before`` units immediately before it and
+    ``after`` immediately after it, stopping at a boundary, so the window over
+    a list that holds, for every target, the target and those neighbours is the
+    window over the whole list: the reduced list carries exactly what each
+    target's own window can reach, and no more.
+    """
+    sizes = {}
+    before, after = context_sizes(settings)
+    max_chars = settings.get("performance_context_max_chars", 4000)
+    if max_chars is None:
+        max_chars = 4000
+    if isinstance(max_chars, bool) or not isinstance(max_chars, int) or not 0 <= max_chars <= 16000:
+        raise ValueError("Context max_chars must be an integer between 0 and 16000.")
+    if _context_mode(settings) == "off":
+        return {}
+    sizes["before"], sizes["after"], sizes["max_chars"] = before, after, max_chars
     section_kinds = {"heading", "title", "chapter", "chapter_title", "section", "section_title"}
 
     def boundary(left, right):

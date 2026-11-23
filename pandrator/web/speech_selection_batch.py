@@ -13,8 +13,8 @@ from sqlalchemy import select
 from pandrator.logic.speech_sound_markup import insert_sound_markers, split_sound_markup
 
 from . import models as m
+from . import performance_entries, plan_blocks
 from . import performance_plans as plans
-from . import plan_blocks
 from . import speech_selection as core
 from .generation_controls import get_generation_controls
 from .performance_schemas import PerformancePlanCreateRequest
@@ -122,7 +122,9 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
     controls_revision = int(controls.get("revision") or 0)
     signature, block_hashes = plan_signature_parts(session, revision_id)
     adopted = core._current_adopted(session, revision_id, signature)
-    annotations = plans._annotations(session, adopted) if adopted else {}
+    annotations = (
+        performance_entries.annotations(session, adopted, ids) if adopted else {}
+    )
     workspace = core._service(services, "workspace_settings")
     tts = deepcopy(workspace.get_in_session(session, session_id, "tts")["effective"])
     audio = deepcopy(workspace.get_in_session(session, session_id, "audio")["effective"])
@@ -228,12 +230,9 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
 def _compile(services: Any, session, session_id: str, state: _BatchState, detailed: bool):
     ids = list(state.candidates)
     transient = core._transient_plan(
-        session, session_id, state.revision_id, ids[0], state.candidates[ids[0]],
+        session, session_id, state.revision_id, state.candidates,
         state.characters, state.controls_revision, state.signature, state.runtime,
     )
-    for unit in transient.units:
-        if unit["id"] in state.candidates:
-            unit["speech_xml"] = state.candidates[unit["id"]]
     summaries = []
     details = []
     profile = None

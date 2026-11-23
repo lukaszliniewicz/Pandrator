@@ -24,7 +24,19 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, bindparam, delete, func, insert, literal, or_, select, update
+from sqlalchemy import (
+    and_,
+    bindparam,
+    case,
+    delete,
+    func,
+    insert,
+    literal,
+    or_,
+    select,
+    true,
+    update,
+)
 from sqlalchemy.orm import Session
 
 from . import models as m
@@ -154,6 +166,54 @@ def _rows(
         )
     )
     return found
+
+
+def _unit_statement(plan: m.PerformancePlan):
+    """The joined statement a unit is read from, and the tables it joins."""
+
+    listings = m.generation_revision_blocks_table
+    plans = m.performance_plan_entries_table
+    entries = m.performance_entries_table
+    joined = plans.join(entries, entries.c.id == plans.c.entry_id).join(
+        listings,
+        and_(
+            listings.c.revision_id == plan.plan_revision_id,
+            listings.c.block_id == plans.c.block_id,
+        ),
+    )
+    statement = select(
+        plans.c.block_id,
+        listings.c.ordinal,
+        entries.c.unit_json,
+        entries.c.spoken_text,
+    ).select_from(joined)
+    return joined, statement
+
+
+def _unit_filter(filter: str) -> Any:
+    """The condition a named filter puts on a unit's entry."""
+
+    entries = m.performance_entries_table
+    if filter == "all":
+        return true()
+    if filter == "directed":
+        return entries.c.decision == "steer"
+    if filter == "unreviewed":
+        return entries.c.annotation_json.is_(None)
+    if filter == "locked":
+        return entries.c.locked.is_(True)
+    raise ValueError("filter must be one of all, directed, unreviewed, locked.")
+
+
+def _unit_row(row: Any) -> dict[str, Any]:
+    """One unit, shaped as :func:`units` shapes it."""
+
+    return {
+        **row["unit_json"],
+        "id": row["block_id"],
+        "ordinal": int(row["ordinal"]),
+        "spoken_text": row["spoken_text"],
+    }
 
 
 def _write_new_entries(
@@ -499,6 +559,122 @@ def unit(
     }
 
 
+def unit_page(
+    session: Session,
+    plan: m.PerformancePlan,
+    *,
+    filter: str = "all",
+    block_ids: Iterable[str] | None = None,
+    offset: int = 0,
+    limit: int | None = None,
+) -> tuple[int, list[dict[str, Any]]]:
+    """How many units match a filter, and one page of them.
+
+    The units are those :func:`units` would return, in its order, restricted to
+    ``block_ids`` when given and to the filter: every unit, one whose record
+    steers, one without a record, or one whose record is locked. ``limit``
+    ``None`` reads no page, for a caller that needs only the count.
+
+    One count and one page select, in SQL: no record is decoded to count a
+    decision, because the entry's ``decision`` and ``locked`` columns are the
+    record's own values.
+    """
+
+    plans = m.performance_plan_entries_table
+    entries = m.performance_entries_table
+    listings = m.generation_revision_blocks_table
+    joined, statement = _unit_statement(plan)
+    conditions = [
+        plans.c.plan_id == plan.id,
+        entries.c.unit_json.is_not(None),
+        _unit_filter(filter),
+    ]
+    ids = (
+        None
+        if block_ids is None
+        else list(dict.fromkeys(str(value) for value in block_ids))
+    )
+    if ids is not None:
+        if not ids:
+            return 0, []
+        conditions.append(plans.c.block_id.in_(ids))
+    total = int(
+        session.scalar(select(func.count()).select_from(joined).where(*conditions)) or 0
+    )
+    if limit is None:
+        return total, []
+    rows = session.execute(
+        statement.where(*conditions)
+        .order_by(listings.c.ordinal, plans.c.block_id)
+        .offset(offset)
+        .limit(limit)
+    ).mappings()
+    return total, [_unit_row(row) for row in rows]
+
+
+def neighbour_units(
+    session: Session,
+    plan: m.PerformancePlan,
+    block_ids: Iterable[str],
+    before: int,
+    after: int,
+) -> list[dict[str, Any]]:
+    """These units and the units a context window reads around them.
+
+    The neighbours are the plan's own units, in the order :func:`units` returns
+    them: a block the plan holds no unit for is not one, so the unit before a
+    target is the nearest one before it, not the block before it. The window
+    over this list is the window over the plan's whole list (see
+    ``speech_plan_context.semantic_context_window``).
+
+    One select for the targets and one indexed ``ORDER BY ... LIMIT`` select
+    per side per target: the ordinal is unique within the plan's revision, so
+    the nearest units are the ones nearest by ordinal.
+    """
+
+    plans = m.performance_plan_entries_table
+    entries = m.performance_entries_table
+    listings = m.generation_revision_blocks_table
+    _, statement = _unit_statement(plan)
+    ids = list(dict.fromkeys(str(value) for value in block_ids))
+    if not ids:
+        return []
+
+    def read(*conditions, order=None, count=None) -> list[Any]:
+        query = statement.where(
+            plans.c.plan_id == plan.id,
+            entries.c.unit_json.is_not(None),
+            *conditions,
+        )
+        if order is not None:
+            query = query.order_by(order).limit(count)
+        return [dict(row) for row in session.execute(query).mappings()]
+
+    found: dict[str, dict[str, Any]] = {}
+    targets = read(plans.c.block_id.in_(ids))
+    for target in targets:
+        found[target["block_id"]] = target
+        ordinal = target["ordinal"]
+        if before > 0:
+            for row in read(
+                listings.c.ordinal < ordinal,
+                order=listings.c.ordinal.desc(),
+                count=before,
+            ):
+                found.setdefault(row["block_id"], row)
+        if after > 0:
+            for row in read(
+                listings.c.ordinal > ordinal, order=listings.c.ordinal, count=after
+            ):
+                found.setdefault(row["block_id"], row)
+    return [
+        _unit_row(row)
+        for row in sorted(
+            found.values(), key=lambda row: (row["ordinal"], row["block_id"])
+        )
+    ]
+
+
 def unit_count(session: Session, plan: m.PerformancePlan) -> int:
     """How many units :func:`units` would return."""
 
@@ -520,6 +696,43 @@ def unit_count(session: Session, plan: m.PerformancePlan) -> int:
             .where(plans.c.plan_id == plan.id, entries.c.unit_json.is_not(None))
         )
         or 0
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RecordCounts:
+    """How many of a plan's entries hold a record, steer, or are locked."""
+
+    records: int
+    steered: int
+    locked: int
+
+
+def record_counts(session: Session, plan: m.PerformancePlan) -> RecordCounts:
+    """Count the plan's records in one select.
+
+    Over every entry the plan lists, as :func:`annotations` reads them: the
+    ones holding a record, the ones whose record steers, and the ones whose
+    record is locked. The ``decision`` and ``locked`` columns are the record's
+    own values, so no record is decoded in Python to count them.
+    """
+
+    plans = m.performance_plan_entries_table
+    entries = m.performance_entries_table
+    held = entries.c.annotation_json.is_not(None)
+    records, steered, locked = session.execute(
+        select(
+            func.sum(case((held, 1), else_=0)),
+            func.sum(case((and_(held, entries.c.decision == "steer"), 1), else_=0)),
+            func.sum(case((and_(held, entries.c.locked.is_(True)), 1), else_=0)),
+        )
+        .select_from(plans.join(entries, entries.c.id == plans.c.entry_id))
+        .where(plans.c.plan_id == plan.id)
+    ).one()
+    return RecordCounts(
+        records=int(records or 0),
+        steered=int(steered or 0),
+        locked=int(locked or 0),
     )
 
 
