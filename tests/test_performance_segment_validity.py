@@ -11,6 +11,7 @@ from __future__ import annotations
 import time
 import uuid
 from contextlib import contextmanager
+from copy import deepcopy
 
 import pytest
 from sqlalchemy import select
@@ -728,6 +729,260 @@ def test_review_lists_are_bounded(case, monkeypatch):
     assert read["review_segments"] == [
         {"ordinal": ordinal, "id": f"seg-{ordinal}"} for ordinal in range(20)
     ]
+
+
+# The whole-revision judgement against judging every unit -----------------------
+
+
+BOOK_TEXTS = (
+    DIALOGUE_TEXT,
+    "The request was rejected.",
+    "Yet this defeat would be temporary.",
+    "Membership doubled soon afterwards.",
+    "The morning was quiet and long.",
+    "A small house stood by the river.",
+    "She walked home in the rain.",
+    "The answer came at last.",
+    "He opened the letter slowly.",
+    "Nobody spoke for a while.",
+)
+
+
+def stored_book(case, count: int = len(BOOK_TEXTS)) -> tuple[str, str, list[str]]:
+    """A revision of hand-built plan entries, as a carry would leave them.
+
+    Returns the plan's ID, the revision's ID and its block IDs. Every unit
+    records its block's text hash and structure; the first block's markup is a
+    dialogue, which a change to its quotation marks no longer fits.
+    """
+
+    texts = [
+        BOOK_TEXTS[index] if index < len(BOOK_TEXTS) else f"Line {index} stays."
+        for index in range(count)
+    ]
+    seeded = case["services"]["generation"].create_plan(
+        case["session_id"],
+        source_revision_id=None,
+        settings={},
+        segments=[{"text": text, "speaker": "A"} for text in texts],
+    )
+    revision_id = seeded["active_revision_id"]
+    with case["services"]["database"].immediate_session() as session:
+        blocks = list(
+            session.scalars(
+                select(m.GenerationSegment)
+                .where(m.GenerationSegment.plan_revision_id == revision_id)
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        )
+        plan = m.PerformancePlan(
+            session_id=case["session_id"],
+            plan_revision_id=revision_id,
+            base_signature="stale-signature",
+            settings_json={"character_dictionary": CHARACTERS},
+            status="adopted",
+        )
+        session.add(plan)
+        session.flush()
+        units = []
+        records = {}
+        for index, block in enumerate(blocks):
+            spoken = block.optimized_text or block.text or ""
+            markup = (
+                DIALOGUE_XML.replace('id="s"', f'id="{block.id}"')
+                if index == 0
+                else f'<segment id="{block.id}">{spoken}</segment>'
+            )
+            units.append(
+                {
+                    "id": block.id,
+                    "ordinal": block.ordinal,
+                    "spoken_text": spoken,
+                    "text_hash": content_hash(spoken),
+                    "speech_xml": markup,
+                    "speaker": block.speaker or "",
+                    "language": block.language or "",
+                    "node_kind": block.node_kind,
+                    "section_id": str(
+                        (block.speech_block_provenance_json or {}).get("section_id")
+                        or ""
+                    ),
+                }
+            )
+            if index != len(blocks) - 1:
+                # The last block's unit holds no record: a text edit to it
+                # cannot fit, and the whole judgement must say so without
+                # reading a record that does not exist.
+                records[block.id] = normalized_record(
+                    spoken, block.id, {"speech_xml": markup}, CHARACTERS
+                )
+        performance_entries.write_plan(session, plan, units, records)
+        plan_id = plan.id
+        ids = [block.id for block in blocks]
+    return plan_id, revision_id, ids
+
+
+def set_block(case, block_id: str, **values) -> None:
+    with case["services"]["database"].session() as session:
+        segment = plan_blocks.block_by_id(session, block_id)
+        for name, value in values.items():
+            setattr(segment, name, value)
+
+
+def reference_judgement(case, plan_id: str, revision_id: str, *, counts_only: bool):
+    """The judgement as S3-4a made it: every row with its whole unit and record."""
+
+    with case["services"]["database"].session() as session:
+        plan = session.get(m.PerformancePlan, plan_id)
+        annotations = performance_entries.annotations(session, plan)
+        units = performance_entries.unit_map(session, plan)
+        characters = validity.plan_characters(plan)
+        rows = session.execute(
+            select(
+                m.GenerationSegment.id,
+                m.GenerationSegment.ordinal,
+                m.GenerationSegment.text,
+                m.GenerationSegment.optimized_text,
+                m.GenerationSegment.removed,
+                m.GenerationSegment.speaker,
+                m.GenerationSegment.language,
+                m.GenerationSegment.node_kind,
+                m.GenerationSegment.speech_block_provenance_json,
+            )
+            .where(m.GenerationSegment.plan_revision_id == revision_id)
+            .order_by(m.GenerationSegment.ordinal)
+        ).all()
+    entries: dict = {}
+    changed: list[str] = []
+    review: list[tuple[int, str]] = []
+    seen: set[str] = set()
+    for (
+        segment_id, ordinal, text, optimized_text, removed,
+        speaker, language, node_kind, provenance,
+    ) in rows:
+        unit = units.get(segment_id)
+        if unit is not None:
+            seen.add(segment_id)
+        spoken = optimized_text or text or ""
+        state, record = validity.judge_block(
+            unit,
+            annotations.get(segment_id),
+            spoken_text=spoken,
+            removed=bool(removed),
+            structure=validity.block_structure(speaker, language, node_kind, provenance),
+            segment_id=segment_id,
+            characters=characters,
+        )
+        if state == validity.SILENT:
+            if unit is not None:
+                changed.append(segment_id)
+            continue
+        if state != validity.UNCHANGED:
+            changed.append(segment_id)
+        if state == validity.REVIEW:
+            review.append((int(ordinal), segment_id))
+        elif record is not None and not counts_only:
+            entries[segment_id] = {
+                "text_hash": content_hash(spoken),
+                "annotation": deepcopy(dict(record)),
+            }
+    changed.extend(segment_id for segment_id in units if segment_id not in seen)
+    return entries, tuple(changed), tuple(review)
+
+
+def assert_same_judgement(case, plan_id: str, revision_id: str) -> None:
+    with case["services"]["database"].session() as session:
+        plan = session.get(m.PerformancePlan, plan_id)
+        for counts_only in (True, False):
+            judged = validity.plan_validity(
+                session, plan, revision_id, counts_only=counts_only
+            )
+            entries, changed, review = reference_judgement(
+                case, plan_id, revision_id, counts_only=counts_only
+            )
+            assert judged.changed_ids == changed
+            assert judged.review == review
+            assert judged.entries == entries
+            assert list(judged.entries) == list(entries)
+
+
+def test_the_whole_judgement_matches_judging_every_unit(case):
+    plan_id, revision_id, ids = stored_book(case)
+
+    # As adopted: every block unchanged.
+    assert_same_judgement(case, plan_id, revision_id)
+
+    # One text edit that fits, on a plain block.
+    set_block(case, ids[1], text="The request was rejected. Again.")
+    assert_same_judgement(case, plan_id, revision_id)
+
+    # One that no longer fits its markup: the quotation mark moved.
+    set_block(case, ids[0], text="He said, “Bah,” then left.")
+    assert_same_judgement(case, plan_id, revision_id)
+
+    # A structure change.
+    set_block(case, ids[2], node_kind="heading")
+    assert_same_judgement(case, plan_id, revision_id)
+
+    # A blank block, and a removed one.
+    set_block(case, ids[3], text="   ")
+    set_block(case, ids[4], removed=True)
+    assert_same_judgement(case, plan_id, revision_id)
+
+    # A unit made before units recorded a structure field.
+    with case["services"]["database"].immediate_session() as session:
+        plan = session.get(m.PerformancePlan, plan_id)
+        old = performance_entries.unit_map(session, plan, [ids[5]])[ids[5]]
+        old.pop("section_id")
+        performance_entries.set_units(session, plan, [old])
+
+    # A block with no unit.
+    with case["services"]["database"].immediate_session() as session:
+        plan = session.get(m.PerformancePlan, plan_id)
+        performance_entries.drop(session, plan, [ids[6]])
+
+    # A record without markup, on a block whose text then changes.
+    with case["services"]["database"].immediate_session() as session:
+        plan = session.get(m.PerformancePlan, plan_id)
+        performance_entries.set_annotations(
+            session, plan, {ids[7]: {"decision": "none", "locked": False}}, manual=True
+        )
+    set_block(case, ids[7], text="The answer came at last, in writing.")
+    assert_same_judgement(case, plan_id, revision_id)
+
+    # A text edit to a block whose unit holds no record: it cannot fit, and no
+    # record is read for it.
+    set_block(case, ids[-1], text="Nobody spoke for a while. Then rain came.")
+    assert_same_judgement(case, plan_id, revision_id)
+
+
+def test_the_whole_judgement_reads_only_the_changed_blocks(case, monkeypatch):
+    plan_id, revision_id, ids = stored_book(case, count=50)
+    changed_id = ids[25]
+    set_block(case, changed_id, text="Line 25 stays. Revised.")
+    calls: dict[str, list] = {"unit_map": [], "annotations": []}
+    real_unit_map = performance_entries.unit_map
+    real_annotations = performance_entries.annotations
+
+    def unit_map(session, plan, block_ids=None):
+        calls["unit_map"].append(None if block_ids is None else list(block_ids))
+        return real_unit_map(session, plan, block_ids)
+
+    def annotations(session, plan, block_ids=None):
+        calls["annotations"].append(None if block_ids is None else list(block_ids))
+        return real_annotations(session, plan, block_ids)
+
+    monkeypatch.setattr(performance_entries, "unit_map", unit_map)
+    monkeypatch.setattr(performance_entries, "annotations", annotations)
+    with case["services"]["database"].session() as session:
+        plan = session.get(m.PerformancePlan, plan_id)
+        judged = validity.plan_validity(
+            session, plan, revision_id, counts_only=True
+        )
+    assert judged.changed_ids == (changed_id,)
+    assert judged.review == ()
+    assert calls["unit_map"] == [[changed_id]]
+    assert calls["annotations"] == [[changed_id]]
 
 
 def test_run_refusal_names_five_blocks_from_one(case):

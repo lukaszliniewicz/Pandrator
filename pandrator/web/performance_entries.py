@@ -500,6 +500,83 @@ def states(
     return found
 
 
+@dataclass(frozen=True, slots=True)
+class UnitScalars:
+    """What a plan unit holds, as SQL can read it without decoding the JSON.
+
+    ``structure`` holds a field only when the unit stores it (a unit made
+    before the fields were recorded stores none of them), with the value
+    ``json_extract`` reads. A JSON null, as a block without a node kind
+    stores, reads as ``None``, which is what the decoded unit holds too.
+    """
+
+    has_record: bool
+    text_hash: Any
+    structure: Mapping[str, Any]
+
+    def minimal_unit(self) -> dict[str, Any]:
+        """The unit as ``judge_block`` reads it before it fits new text."""
+
+        return {"text_hash": self.text_hash, **self.structure}
+
+
+def unit_scalars(
+    session: Session, plan: m.PerformancePlan
+) -> dict[str, UnitScalars]:
+    """For each block :func:`unit_map` returns, its unit as scalar values.
+
+    One select, with no JSON decoded in Python: whether the entry holds a
+    record, the unit's ``text_hash``, and each structure field's presence and
+    value. ``performance_validity.plan_validity`` settles from these the blocks
+    it can and reads the whole unit only for the blocks whose text changed.
+    The keys are in the order :func:`units` returns them.
+    """
+
+    listings = m.generation_revision_blocks_table
+    plans = m.performance_plan_entries_table
+    entries = m.performance_entries_table
+    statement = (
+        select(
+            plans.c.block_id,
+            entries.c.annotation_json.is_not(None),
+            func.json_extract(entries.c.unit_json, "$.text_hash"),
+            # Present, as ``judge_block`` asks and ``states`` reads it:
+            # ``json_type`` is NULL only for a missing key.
+            *(
+                func.json_type(entries.c.unit_json, f"$.{name}").is_not(None)
+                for name in _STRUCTURE
+            ),
+            *(func.json_extract(entries.c.unit_json, f"$.{name}") for name in _STRUCTURE),
+        )
+        .select_from(
+            plans.join(entries, entries.c.id == plans.c.entry_id).join(
+                listings,
+                and_(
+                    listings.c.revision_id == plan.plan_revision_id,
+                    listings.c.block_id == plans.c.block_id,
+                ),
+            )
+        )
+        .where(plans.c.plan_id == plan.id, entries.c.unit_json.is_not(None))
+        .order_by(listings.c.ordinal, plans.c.block_id)
+    )
+    found: dict[str, UnitScalars] = {}
+    for row in session.execute(statement):
+        block_id, has_record, text_hash = row[0], row[1], row[2]
+        present = row[3 : 3 + len(_STRUCTURE)]
+        values = row[3 + len(_STRUCTURE) :]
+        found[str(block_id)] = UnitScalars(
+            has_record=bool(has_record),
+            text_hash=text_hash,
+            structure={
+                name: value
+                for name, here, value in zip(_STRUCTURE, present, values, strict=True)
+                if here
+            },
+        )
+    return found
+
+
 def units(
     session: Session,
     plan: m.PerformancePlan,

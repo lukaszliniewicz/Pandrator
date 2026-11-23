@@ -966,12 +966,11 @@ def describe_plan(
         if not signature_matches(
             session, plan.plan_revision_id, plan.base_signature, live=signature
         ):
-            # Judging every block of the plan needs every record it holds, so
-            # this branch reads the whole plan; nothing else on this page does.
+            # The judgement reads a whole unit only for the blocks whose text
+            # changed; this branch needs the counts and the first review
+            # blocks, so it passes no records of its own.
             validity = plan_validity(
-                session, plan, plan.plan_revision_id,
-                annotations=_annotations(session, plan),
-                counts_only=True,
+                session, plan, plan.plan_revision_id, counts_only=True
             )
             changed_count = len(validity.changed_ids)
             review_count = len(validity.review)
@@ -2347,20 +2346,23 @@ def freeze_performance_snapshot(
         if block_ids is None
         else list(dict.fromkeys(str(value) for value in block_ids))
     )
-    if annotations is None:
-        annotations = (
-            _annotations(session, plan)
-            if scope is None
-            else performance_entries.annotations(session, plan, scope)
-        )
     review_ids: list[str] | None = None
     if not signature_matches(session, revision_id, plan.base_signature, live=signature):
+        # The judgement reads the records it freezes (the unchanged entries
+        # and the fit candidates); a whole read here would decode every record
+        # of the revision to hand it on, and the whole freeze is its caller.
         validity = plan_validity(
             session, plan, revision_id, annotations=annotations, block_ids=scope
         )
         frozen_annotations = validity.entries
         review_ids = list(validity.review_ids)
     else:
+        if annotations is None:
+            annotations = (
+                _annotations(session, plan)
+                if scope is None
+                else performance_entries.annotations(session, plan, scope)
+            )
         frozen_annotations = {
             unit["id"]: {
                 "text_hash": unit["text_hash"],
