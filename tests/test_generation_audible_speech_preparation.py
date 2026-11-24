@@ -281,7 +281,7 @@ def test_multi_selection_publication_rejects_tampering_and_cleans(run_project, m
     assert created and all(not p.r.f.services.paths.managed_path(path).exists() for path in created)
 
 
-def test_subset_skips_missing_unrequested_choice_and_keeps_full_identity_map(run_project):
+def test_subset_skips_missing_unrequested_choice_and_stores_the_rendered_identity(run_project):
     g, p = run_project, run_project.p
     defaults(p, voice_mode_version=0)
     second = second_reference(p)
@@ -296,7 +296,9 @@ def test_subset_skips_missing_unrequested_choice_and_keeps_full_identity_map(run
     ids = segment_ids(g)
     prepared = freeze(g, segment_ids=[ids[0]])
     assert len(prepared["_speech_preparation"]._materials) == 1
-    assert set(prepared["frozen_snapshot"]["generation_audio_identities"]) == set(ids)
+    # The cast map still covers the whole revision; the identities are the
+    # rendered block's, because the job compares only those.
+    assert set(prepared["frozen_snapshot"]["generation_audio_identities"]) == {ids[0]}
     assert not prepared["frozen_snapshot"]["generation_control_snapshot"]["segments"][ids[1]].get("resolved_bindings")
     publish(g, prepared)
 
@@ -677,7 +679,12 @@ def test_shared_cast_metadata_cannot_bypass_requested_capture(run_project, monke
         session.delete(session.get_one(m.Voice, p.r.voice["id"]))
     p.r.path.unlink()
     with p.r.f.case.database.snapshot_session() as session:
-        assert plan_audio_identities(session, g.revision, snapshot) == snapshot["generation_audio_identities"]
+        stored = snapshot["generation_audio_identities"]
+        # Only the rendered block has a stored identity; it is the one the job
+        # compares, and the frozen pin keeps it equal after the live sources go.
+        assert set(stored) == {ids[requested_index]}
+        whole = plan_audio_identities(session, g.revision, snapshot)
+        assert {key: whole[key] for key in stored} == stored
     handlers = p.r.f.case.app.extensions["pandrator"]["workflow_handlers"]
     monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference",
         lambda *_a, **_k: pytest.fail("shared cast used live source bytes"))

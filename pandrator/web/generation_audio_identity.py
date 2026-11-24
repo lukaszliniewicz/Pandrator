@@ -342,6 +342,7 @@ class AudioIdentityContext:
         _live_cast_material: bool = True,
         _cast_segment_ids: Collection[str] | None = None,
         _isolate_segment_errors: bool = False,
+        _semantic_contexts: dict[str, dict[str, str]] | None = None,
     ):
         from .generation_cast_runtime import filter_segment_tts_override
         from .settings_policy import adapt_runtime_settings
@@ -356,6 +357,11 @@ class AudioIdentityContext:
         # A listing keeps a failure that comes after a successful freeze with
         # its own segment; other callers keep the first failure for the revision.
         self._isolate_segment_errors = _isolate_segment_errors
+        # The semantic context windows of a frozen snapshot a caller already
+        # decoded. They depend only on that snapshot, which a run never
+        # changes, so one set can serve every block of the job; voice
+        # references and identities are still rebuilt for every context.
+        self._semantic_contexts = _semantic_contexts
         self._live_cast_material = _live_cast_material and "generation_audio_identities" not in snapshot
         self._live_cast_references: dict[tuple[str, str, str, str], list[dict[str, Any]] | None] = {}
         self.session = session
@@ -591,7 +597,17 @@ class AudioIdentityContext:
                         _freeze_segment_ids=self._cast_segment_ids,
                         _parsed_markup=self._parsed_markup,
                     )
-                self.performance_states[revision_id] = (pinned, frozen_semantic_contexts(pinned))
+                    # This copy was frozen from the live database, so its
+                    # windows are not the caller's.
+                    contexts = frozen_semantic_contexts(pinned)
+                elif self._semantic_contexts is not None:
+                    # The windows depend only on the frozen snapshot, which a
+                    # run never changes; voice references and identities stay
+                    # fresh for every context, as the job's guard requires.
+                    contexts = self._semantic_contexts
+                else:
+                    contexts = frozen_semantic_contexts(pinned)
+                self.performance_states[revision_id] = (pinned, contexts)
             pinned, contexts = self.performance_states[revision_id]
             if pinned.get("_performance_error"):
                 raise ValueError(pinned["_performance_error"])
@@ -1051,14 +1067,26 @@ def stored_take_reuse_reason(
 def plan_audio_identities(
     session: Session, revision_id: str, snapshot: dict[str, Any], *, segment_ids: Collection[str] | None = None,
     _pending_proof: PendingSpeechProof | None = None,
+    _semantic_contexts: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, dict[str, Any]]:
+    """One identity per non-removed block, taken in the block's ordinal order.
+
+    After a block's performance fails to compile the pass marks every later
+    block of the revision unavailable (``_with_performance``), so the order is
+    part of the result: a pass over some blocks agrees with a pass over all of
+    them restricted to those blocks only when the earlier blocks come first.
+    """
     query = select(GenerationSegment).where(
         GenerationSegment.plan_revision_id == revision_id,
         GenerationSegment.removed.is_(False),
     )
     if segment_ids is not None:
         query = query.where(GenerationSegment.id.in_(segment_ids))
-    context = AudioIdentityContext(session, snapshot, _pending_proof=_pending_proof, _live_cast_material=False)
+    query = query.order_by(GenerationSegment.ordinal)
+    context = AudioIdentityContext(
+        session, snapshot, _pending_proof=_pending_proof, _live_cast_material=False,
+        _semantic_contexts=_semantic_contexts,
+    )
     return {
         segment.id: context.for_segment(segment)
         for segment in session.scalars(query)

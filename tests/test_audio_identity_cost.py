@@ -45,7 +45,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, update
 
 from pandrator.logic import (
     audio_cpp_catalogue,
@@ -747,6 +747,54 @@ def test_scoped_identities_equal_the_whole_plan_identities(directed_plan):
         assert units <= set(
             plan.ids[max(0, plan.ids.index(page[0]) - 2):plan.ids.index(page[-1]) + 2]
         )
+
+
+def _move_behind(plan: Plan, segment_ids: list[str], *, start: int = 100) -> None:
+    """Give these blocks ordinals of their own, after every other block."""
+    with plan.c.r.f.case.database.immediate_session() as session:
+        for offset, segment_id in enumerate(segment_ids):
+            session.execute(
+                update(m.generation_revision_blocks_table)
+                .where(
+                    m.generation_revision_blocks_table.c.revision_id == plan.revision_id,
+                    m.generation_revision_blocks_table.c.block_id == segment_id,
+                )
+                .values(ordinal=start + offset)
+            )
+
+
+def test_plan_audio_identities_takes_blocks_in_their_ordinal_order(directed_plan):
+    plan, actor = directed_plan
+    moved = plan.ids[:3]
+    _move_behind(plan, moved)
+    identities = measured_pass(plan, actor, _factory(plan))[0]
+    assert list(identities) == [*plan.ids[3:], *moved]
+
+
+def test_a_pass_from_the_failing_block_equals_the_whole_plan_pass(directed_plan):
+    """After one block's performance fails to compile, the blocks that follow it
+    are unavailable; a pass that starts there agrees with the whole one."""
+    plan, actor = directed_plan
+    moved = plan.ids[:3]
+    _move_behind(plan, moved)
+    ordered = [*plan.ids[3:], *moved]
+    failing, suffix_ids = ordered[2], ordered[2:]
+    with _factory(plan)() as session:
+        marker = plan_blocks.block_by_id(session, failing).text
+    real_compile = speech_performance.compile_performance
+
+    def guarded_compile(text, *args, **kwargs):
+        if marker in text:
+            raise ValueError("the performance does not compile")
+        return real_compile(text, *args, **kwargs)
+
+    with patch.object(speech_performance, "compile_performance", guarded_compile):
+        whole = measured_pass(plan, actor, _factory(plan))[0]
+        suffix = measured_pass(plan, actor, _factory(plan), segment_ids=suffix_ids)[0]
+    assert [
+        whole[segment_id]["performance_request_hash"] for segment_id in suffix_ids
+    ] == ["unavailable"] * len(suffix_ids)
+    assert suffix == {segment_id: whole[segment_id] for segment_id in suffix_ids}
 
 
 @pytest.mark.parametrize("view", ["full", "compact"])

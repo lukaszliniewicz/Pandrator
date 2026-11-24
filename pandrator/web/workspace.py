@@ -1621,8 +1621,17 @@ class GenerationService(GenerationHistoryReader):
                     _carried_cast_snapshot=carried_cast,
                     _missing_narrator_selection=(missing_narrator_selection if retain_speech_inputs else None),
                 )
+                # The job compares the identities of the blocks it renders
+                # (``resume_segment_ids`` resumes the same request), and only a
+                # stale-only start's listing check reads the kept blocks'.
+                identity_segment_ids = (
+                    None
+                    if stale_only or not requested_segment_ids
+                    else requested_segment_ids
+                )
                 snapshot["generation_audio_identities"] = plan_audio_identities(
                     session, revision_id, snapshot,
+                    segment_ids=identity_segment_ids,
                     _pending_proof=speech_preparation.pending_proof if speech_preparation is not None else None,
                 )
                 prepared["frozen_snapshot"] = snapshot

@@ -497,6 +497,68 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 expected_selection_hash=body["selection_hash"],
             )
 
+    # --- the snapshot holds the identities the run compares ---
+
+    def _stored_identities(self, run_id):
+        with self.database.session() as session:
+            return dict(
+                (session.get(GenerationRun, run_id).settings_snapshot_json or {}).get(
+                    "generation_audio_identities"
+                )
+                or {}
+            )
+
+    def test_a_missing_only_start_stores_the_identities_of_the_blocks_it_renders(self):
+        session_id, revision_id, segment_ids = self._create_case()
+        self._seed_completed(session_id, segment_ids[:-1], self._override())
+        started = self.generation.start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        stored = self._stored_identities(started["id"])
+        self.assertEqual([segment_ids[-1]], list(stored))
+        with self.database.session() as session:
+            from pandrator.web.generation_audio_identity import plan_audio_identities
+
+            snapshot = dict(
+                session.get(GenerationRun, started["id"]).settings_snapshot_json or {}
+            )
+            whole = plan_audio_identities(session, revision_id, snapshot)
+        self.assertEqual(segment_ids, list(whole))
+        for segment_id, identity in stored.items():
+            self.assertEqual(whole[segment_id], identity)
+
+    def test_an_explicit_start_stores_the_identities_of_the_blocks_it_renders(self):
+        session_id, revision_id, segment_ids = self._create_case()
+        self._seed_completed(session_id, segment_ids, self._override())
+        requested = [segment_ids[0], segment_ids[2]]
+        started = self.generation.start(
+            session_id, run_override=self._override(), segment_ids=requested
+        )
+        stored = self._stored_identities(started["id"])
+        self.assertEqual(requested, list(stored))
+        with self.database.session() as session:
+            from pandrator.web.generation_audio_identity import plan_audio_identities
+
+            snapshot = dict(
+                session.get(GenerationRun, started["id"]).settings_snapshot_json or {}
+            )
+            whole = plan_audio_identities(session, revision_id, snapshot)
+        self.assertEqual(segment_ids, list(whole))
+        for segment_id, identity in stored.items():
+            self.assertEqual(whole[segment_id], identity)
+
+    def test_a_stale_only_start_stores_the_identity_of_every_block(self):
+        session_id, revision_id, segment_ids = self._create_case()
+        self._seed_completed(session_id, segment_ids, self._override())
+        self._back_to_ready([segment_ids[-1]])
+        started = self.generation.start(
+            session_id, run_override=self._override(), stale_only=True
+        )
+        self.assertEqual(
+            [segment_ids[-1]], self._job_payload(started["job_id"])["segment_ids"]
+        )
+        self.assertEqual(segment_ids, list(self._stored_identities(started["id"])))
+
     def test_identity_context_stays_lazy_outside_stale_preview(self):
         session_id, _revision, segment_ids = self._create_case(texts=["A"])
         self._seed_completed(session_id, segment_ids, self._override())

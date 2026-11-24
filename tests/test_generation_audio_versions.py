@@ -372,7 +372,11 @@ def test_publication_records_produced_manifest_without_overwriting_manual_select
 
         publication = GenerationTakePublication(
             segment=plan_blocks.block_by_id(session, rig.segments[0]), session_id=rig.session_id,
-            run_id=run.id, output_run_id=run.id, path=Path("published.wav"), kind="tts",
+            run_id=run.id, output_run_id=run.id,
+            recast_controls_revision=(run.settings_snapshot_json or {}).get(
+                "generation_recast_controls_revision"
+            ),
+            path=Path("published.wav"), kind="tts",
             duration_ms=1200, parent_ids=[], parent_take_id=selected.id, settings={}, metadata={},
             prepared=None, expected_selection=expected, verification=None,
         )
@@ -439,6 +443,9 @@ def test_recast_copy_publication_retains_alternative_and_respects_adoption_races
 
         publication = GenerationTakePublication(
             segment=source, session_id=rig.session_id, run_id=run.id, output_run_id=run.id,
+            recast_controls_revision=(run.settings_snapshot_json or {}).get(
+                "generation_recast_controls_revision"
+            ),
             path=Path("copy-replacement.wav"), kind="tts", duration_ms=1200,
             parent_ids=[], parent_take_id=original.id, settings={}, metadata={},
             prepared=None, expected_selection=expected, verification=None,

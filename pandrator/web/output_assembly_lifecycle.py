@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -45,7 +47,15 @@ def mark_output_assemblies_stale(
     else:
         run_filter = OutputAssembly.generation_run_id == generation_run_id
         if include_later_runs:
-            selected_run = session.get(GenerationRun, generation_run_id)
+            # Only the three columns these filters need: a run row also carries
+            # its whole settings snapshot, which this invalidation never reads.
+            selected_run = session.execute(
+                select(
+                    GenerationRun.session_id,
+                    GenerationRun.plan_revision_id,
+                    GenerationRun.sequence_number,
+                ).where(GenerationRun.id == generation_run_id)
+            ).one_or_none()
             if selected_run is None or selected_run.session_id != session_id:
                 raise KeyError(generation_run_id)
             later_run_ids = select(GenerationRun.id).where(
@@ -56,12 +66,20 @@ def mark_output_assemblies_stale(
             run_filter = OutputAssembly.generation_run_id.in_(later_run_ids)
         filters.append((OutputAssembly.generation_run_id.is_(None)) | run_filter)
     records = list(session.scalars(select(OutputAssembly).where(*filters)).all())
-    for record in records:
-        assembly_run = (
-            session.get(GenerationRun, record.generation_run_id)
-            if record.generation_run_id else None
+    # One column read for every assembly's run, not one run row each: this runs
+    # once per published take, and a run row holds a whole settings snapshot.
+    audio_versions: dict[str, Any] = {}
+    run_ids = sorted({record.generation_run_id for record in records if record.generation_run_id})
+    for offset in range(0, len(run_ids), 500):
+        audio_versions.update(
+            session.execute(
+                select(GenerationRun.id, GenerationRun.audio_version_json).where(
+                    GenerationRun.id.in_(run_ids[offset : offset + 500])
+                )
+            ).tuples().all()
         )
-        if assembly_run is not None and assembly_run.audio_version_json:
+    for record in records:
+        if audio_versions.get(record.generation_run_id or ""):
             # A pinned version cannot inherit a later change to its old root.
             if record.generation_run_id != generation_run_id:
                 continue

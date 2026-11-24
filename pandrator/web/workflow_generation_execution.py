@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from pandrator.logic.local_audio_decode import load_local_audio_segment
 from pandrator.logic.tts_retry import (
@@ -295,7 +295,12 @@ def _run_generation(
         identity_matches,
         plan_audio_identities,
     )
+    from .generation_performance_snapshot import frozen_semantic_contexts
     from .speech_plan_context import signature_matches
+
+    # The semantic windows of the frozen snapshot, decoded once for the whole
+    # job: every identity context, the batch check and every block reuse them.
+    performance_contexts = frozen_semantic_contexts(settings_snapshot)
 
     # This can take minutes on a long plan. Holding a writer here would stop this
     # job's own heartbeats. Use a plain session, not a snapshot: voice checks prove
@@ -306,20 +311,40 @@ def _run_generation(
             stored_plan_signature
             and not signature_matches(session, plan_revision_id, stored_plan_signature)
         )
+        # This run proves the blocks it renders, the same scope a resume of it
+        # requests. Stored identities of other blocks are not compared; a block
+        # in scope without a stored identity counts as changed.
+        identity_scope = (
+            audio_version["target_segment_ids"]
+            if audio_version is not None
+            else sorted(selected_ids)
+            if selected_ids
+            else None
+        )
         audio_identities = plan_audio_identities(
             session, plan_revision_id, settings_snapshot,
-            segment_ids=audio_version["target_segment_ids"] if audio_version is not None else None,
+            segment_ids=identity_scope,
+            _semantic_contexts=performance_contexts,
         )
         frozen_identities = settings_snapshot.get("generation_audio_identities") or {}
+        stored_identities = (
+            dict(frozen_identities)
+            if identity_scope is None
+            else {
+                segment_id: frozen_identities[segment_id]
+                for segment_id in identity_scope
+                if segment_id in frozen_identities
+            }
+        )
         # Runs frozen before the derived timing key was excluded still carry the
         # pre-fix settings hash, so compare through the shared acceptance.
         audio_identity_changed = bool(
             frozen_identities
             and (
-                set(frozen_identities) != set(audio_identities)
+                set(stored_identities) != set(audio_identities)
                 or any(
                     not identity_matches(stored, audio_identities[segment_id])
-                    for segment_id, stored in frozen_identities.items()
+                    for segment_id, stored in stored_identities.items()
                 )
             )
         )
@@ -489,6 +514,7 @@ def _run_generation(
             if segment is None or AudioIdentityContext(
                 session, settings_snapshot,
                 _service_config_cache=identity_catalogue_cache,
+                _semantic_contexts=performance_contexts,
             ).for_segment(segment) != audio_identities[segment_id]:
                 raise ValueError("A voice reference or segment delivery setting changed during generation. Start a new run to keep its audio consistent.")
 
@@ -737,12 +763,8 @@ def _run_generation(
     # particular, a first-class service's explicit base URL must reach the
     # legacy synthesis boundary instead of the source provider's URL.
     tts_urls = context._tts_urls(selected_tts_runtime or tts_settings)
-    from .speech_plan_workspace import (
-        frozen_semantic_contexts,
-        segment_performance_settings,
-    )
+    from .speech_plan_workspace import segment_performance_settings
 
-    performance_contexts = frozen_semantic_contexts(settings_snapshot)
     if operation != "rvc":
         # The selected-only setting set may switch provider.  Do not reuse
         # the source provider's streaming/batching capabilities for it.
@@ -846,6 +868,7 @@ def _run_generation(
                         plan_revision_id,
                         settings_snapshot,
                         segment_ids=prepared_ids,
+                        _semantic_contexts=performance_contexts,
                     )
                 expected_audio_identities = {
                     segment_id: audio_identities.get(segment_id)
@@ -892,7 +915,12 @@ def _run_generation(
         ):
             raise parallel_wave_error
         with context.database.session() as session:
-            run = session.get(GenerationRun, run_id)
+            # The job holds the snapshot from its first load, so a per-block
+            # read of the run defers the 12 MB document rather than decoding it.
+            run = session.get(
+                GenerationRun, run_id,
+                options=[defer(GenerationRun.settings_snapshot_json, raiseload=True)],
+            )
             segment = plan_blocks.block_in_revision(session, plan_revision_id, segment_id)
             if run is None:
                 raise KeyError(run_id)
@@ -1145,8 +1173,14 @@ def _run_generation(
                         if cancel_event.is_set():
                             return True
                         with context.database.session() as db:
-                            current_run = db.get(GenerationRun, run_id)
-                            return current_run is None or current_run.cancel_requested
+                            # The flag alone: the row's snapshot is not needed
+                            # here, and a missing row counts as cancelled.
+                            flags = db.execute(
+                                select(GenerationRun.cancel_requested).where(
+                                    GenerationRun.id == run_id
+                                )
+                            ).one_or_none()
+                            return flags is None or bool(flags.cancel_requested)
                     assembled, render_manifest = execute_render_parts(
                         parts, synthesize=render_part, cancelled=cancelled,
                     )
@@ -1249,8 +1283,17 @@ def _run_generation(
             with context.database.immediate_session() as session:
                 prove(session)
                 if cast_render:
-                    current_run = session.get(GenerationRun, run_id)
-                    if cancel_event.is_set() or current_run is None or current_run.cancel_requested:
+                    # The cancel flag alone; a missing row counts as cancelled.
+                    cancel_flags = session.execute(
+                        select(GenerationRun.cancel_requested).where(
+                            GenerationRun.id == run_id
+                        )
+                    ).one_or_none()
+                    if (
+                        cancel_event.is_set()
+                        or cancel_flags is None
+                        or cancel_flags.cancel_requested
+                    ):
                         raise MediaProcessCancelled("Audio generation was canceled.")
                 segment = plan_blocks.block_in_revision(session, plan_revision_id, segment_id)
                 if segment is None:
@@ -1264,6 +1307,9 @@ def _run_generation(
                         session_id=session_id,
                         run_id=run_id,
                         output_run_id=output_run_id,
+                        recast_controls_revision=settings_snapshot.get(
+                            "generation_recast_controls_revision"
+                        ),
                         path=take_path,
                         kind=take_kind,
                         duration_ms=duration_ms,

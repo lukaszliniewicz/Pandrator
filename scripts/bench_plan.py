@@ -793,13 +793,14 @@ def start_few(bench: Bench) -> Callable[[], dict[str, Any] | None]:
 
 
 def _start_preserving(
-    bench: Bench, mode: str
+    bench: Bench, mode: str, count: int = 5
 ) -> Callable[[], dict[str, Any] | None]:
-    """A start that keeps the book's audio except for five spaced blocks.
+    """A start that keeps the book's audio except for ``count`` spaced blocks.
 
-    Untimed, before each run: five spoken blocks spread over the active
+    Untimed, before each run: ``count`` spoken blocks spread over the active
     revision go back to ``ready``, so they count as missing; every other block
-    keeps its take, which the start preserves.
+    keeps its take, which the start preserves. The job cost per rendered block
+    is ``(job_ms(start_missing_n50) - job_ms(start_missing)) / 45``.
     """
     listing = m.generation_revision_blocks_table
     blocks = m.generation_blocks_table
@@ -816,10 +817,10 @@ def _start_preserving(
                 .order_by(listing.c.ordinal)
             )
         )
-        if len(ids) < 50:
-            raise ScenarioSkipped("fewer than 50 rendered blocks")
-        step = len(ids) // 5
-        chosen = [ids[index * step + 7] for index in range(5)]
+        if len(ids) < 10 * count:
+            raise ScenarioSkipped(f"fewer than {10 * count} rendered blocks")
+        step = len(ids) // count
+        chosen = [ids[index * step + 7] for index in range(count)]
         session.execute(
             update(blocks).where(blocks.c.id.in_(chosen)).values(status="ready")
         )
@@ -857,6 +858,11 @@ def _start_preserving(
 @scenario("start_missing")
 def start_missing(bench: Bench) -> Callable[[], dict[str, Any] | None]:
     return _start_preserving(bench, "missing")
+
+
+@scenario("start_missing_n50")
+def start_missing_n50(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    return _start_preserving(bench, "missing", count=50)
 
 
 @scenario("start_stale")

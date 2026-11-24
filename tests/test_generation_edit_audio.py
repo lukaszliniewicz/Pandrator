@@ -1219,8 +1219,11 @@ def test_resume_reports_every_kept_block_from_the_first_estimate(case):
     assert len(segment_ids) == 100
     reusable = segment_ids[11:]
 
-    # One run synthesises blocks 12-100 only and keeps those takes.
-    first = case._start(session_id=session_id, segment_ids=reusable)
+    # One run requests every block but its job synthesises 12-100 only: the
+    # resume below then finds those takes and renders 1-11. The request covers
+    # the whole plan, so the run stores every block's audio identity and a
+    # resume that names no blocks compares the whole plan with them.
+    first = case._start(session_id=session_id, segment_ids=segment_ids)
     with case._fake_tts([], [], batch_size=1) as handlers:
         case._run_job(
             handlers,
