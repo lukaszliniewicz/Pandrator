@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping
+from copy import deepcopy
 
 from sqlalchemy import select
 
@@ -13,6 +15,8 @@ from pandrator.logic.speech_performance import content_hash
 from . import models as m
 from .generation_cast_runtime import remap_markup
 from .generation_controls import get_generation_controls
+
+logger = logging.getLogger(__name__)
 
 
 def effective_speech_boundary(parsed: ParsedSpeechMarkup) -> str | None:
@@ -121,7 +125,15 @@ def freeze_boundaries(
     snapshot: dict,
     *,
     segments: Iterable[m.GenerationSegment] | None = None,
+    strict_ids: Collection[str] | None = None,
 ) -> None:
+    """Freeze every given block's pause into ``snapshot["speech_boundaries"]``.
+
+    ``strict_ids=None`` keeps every row strict, as a whole-book freeze needs.
+    A collection makes every row outside it lenient: its unreadable markup is
+    frozen as if it had no boundary and its unresolved voices are left out, so
+    a block the run does not render cannot refuse the start.
+    """
     revision = session.get(m.GenerationPlanRevision, revision_id)
     plan = session.get(m.GenerationPlan, revision.plan_id) if revision else None
     record = session.get(m.SessionRecord, plan.session_id) if plan else None
@@ -142,7 +154,10 @@ def freeze_boundaries(
     voices = {}
     # One catalogue for this freeze; cast spans would otherwise each rebuild it.
     service_config_cache: dict = {}
+    # Built on the first row that needs voices, once for the whole freeze.
+    contexts: dict[str, dict[str, str]] | None = None
     voice_gap = int((snapshot.get("audio") or {}).get("voice_change_silence_ms") or 0)
+    strict_wanted = None if strict_ids is None else set(strict_ids)
     rows = (
         list(segments)
         if segments is not None
@@ -158,6 +173,7 @@ def freeze_boundaries(
         )
     )
     for row in rows:
+        strict = strict_wanted is None or row.id in strict_wanted
         text = row.optimized_text or row.text
         entry = annotations.get(row.id) or {}
         xml = (entry.get("annotation") or {}).get("_speech_xml") or (
@@ -172,14 +188,22 @@ def freeze_boundaries(
                         get_generation_controls(session, record.id)["characters"]
                     )
                 markup_characters = current_characters
-            xml = remap_markup(xml, row.id, text, markup_characters)
-            parsed = parse_speech_markup(
-                xml,
-                expected_segment_id=row.id,
-                expected_text=text,
-                characters=markup_characters,
-            )
-            boundary = effective_speech_boundary(parsed)
+            try:
+                xml = remap_markup(xml, row.id, text, markup_characters)
+                parsed = parse_speech_markup(
+                    xml,
+                    expected_segment_id=row.id,
+                    expected_text=text,
+                    characters=markup_characters,
+                )
+            except ValueError:
+                if strict:
+                    raise
+                # Its own markup cannot be read: frozen as if it had none, so
+                # its pause kind or stored pause decides, never a refusal.
+                boundary = None
+            else:
+                boundary = effective_speech_boundary(parsed)
         speech_plan = row.speech_plan_json or {}
         explicit = speech_plan.get("silence_override_ms")
         pause = boundary_pause(boundary, row.silence_after_ms, snapshot.get("audio") or {})
@@ -195,6 +219,7 @@ def freeze_boundaries(
         if voice_gap and row.node_kind != "subtitle_cue":
             from .generation_cast_runtime import segment_render_parts
             from .generation_performance_snapshot import (
+                frozen_semantic_contexts,
                 performance_runtime_settings,
                 segment_performance_settings,
             )
@@ -208,13 +233,29 @@ def freeze_boundaries(
                 # Its speaker plan entry no longer fits and is not frozen; only
                 # its voices matter here, and those come from the cast freeze.
                 settings["performance_enabled"] = False
-            settings = segment_performance_settings(
-                settings, snapshot, row.id, text, _service_config_cache=service_config_cache,
-            )
-            parts = segment_render_parts(
-                settings, snapshot, row.id, text, _service_config_cache=service_config_cache,
-            )
-            voices[row.id] = (parts[0]["voice_key"], parts[-1]["voice_key"])
+            try:
+                if contexts is None and str(
+                    settings.get("tts_context_mode") or "off"
+                ) != "off":
+                    # Every row would otherwise rebuild every block's windows.
+                    contexts = frozen_semantic_contexts(snapshot)
+                settings = segment_performance_settings(
+                    settings, snapshot, row.id, text,
+                    contexts=contexts,
+                    _service_config_cache=service_config_cache,
+                )
+                parts = segment_render_parts(
+                    settings, snapshot, row.id, text,
+                    _service_config_cache=service_config_cache,
+                )
+            except ValueError:
+                if strict:
+                    raise
+                # No voices entry, so no voice-change gap is judged on either
+                # side of this block.
+                pass
+            else:
+                voices[row.id] = (parts[0]["voice_key"], parts[-1]["voice_key"])
         result[row.id] = {
             "text_hash": content_hash(text) if xml else None,
             "boundary_after": boundary,
@@ -228,6 +269,70 @@ def freeze_boundaries(
                 result[left.id]["silence_after_ms"], voice_gap
             )
     snapshot["speech_boundaries"] = result
+
+
+def boundaries_cover_revision(session, revision_id: str, boundaries: dict) -> bool:
+    """Whether every active block of the revision has a frozen entry."""
+    active = set(
+        session.scalars(
+            select(m.GenerationSegment.id).where(
+                m.GenerationSegment.plan_revision_id == revision_id,
+                m.GenerationSegment.removed.is_(False),
+            )
+        )
+    )
+    return active.issubset(boundaries)
+
+
+def refreeze_snapshot(snapshot: dict) -> dict:
+    """A run snapshot copy for re-freezing without the current cast.
+
+    The run's own ``character_dictionary`` is kept, or an empty catalogue is
+    supplied, exactly as the selected-run block list does: a re-freeze must
+    never read a cast that has changed since the run was made.
+    """
+    clean = deepcopy(snapshot)
+    clean.pop("speech_boundaries", None)
+    performance = clean.get("performance_snapshot")
+    performance = dict(performance) if isinstance(performance, Mapping) else {}
+    if not isinstance(performance.get("character_dictionary"), list):
+        performance["character_dictionary"] = []
+    clean["performance_snapshot"] = performance
+    return clean
+
+
+def run_speech_boundaries(session, run: m.GenerationRun) -> dict:
+    """The pauses an assembly of ``run`` puts, block by block.
+
+    A run started before every block's pause was kept (0.15.0 and 0.15.1)
+    stored a map that leaves out the blocks it kept. That map is repaired here,
+    where it is read, and is never written back: the run's snapshot is frozen.
+    """
+    stored = run.settings_snapshot_json or {}
+    if "speech_boundaries" not in stored:
+        # Long-standing behaviour for a run frozen before boundary maps: read
+        # every block strictly, as that start did.
+        legacy = deepcopy(dict(stored))
+        freeze_boundaries(session, run.plan_revision_id, legacy)
+        return deepcopy(legacy.get("speech_boundaries") or {})
+    boundaries = stored.get("speech_boundaries") or {}
+    if boundaries_cover_revision(session, run.plan_revision_id, boundaries):
+        return deepcopy(boundaries)
+    repaired = refreeze_snapshot(dict(stored))
+    try:
+        # Every row lenient: a block whose markup or voices no longer resolve
+        # falls back to its pause kind or stored pause, as assembly did before.
+        freeze_boundaries(
+            session, run.plan_revision_id, repaired, strict_ids=(),
+        )
+    except ValueError:
+        logger.warning(
+            "Generation run %s keeps a partial pause map that cannot be "
+            "re-frozen; its stored pauses are used.",
+            run.id,
+        )
+        return deepcopy(boundaries)
+    return deepcopy(repaired.get("speech_boundaries") or {})
 
 
 def assembly_pause(segment, snapshot: dict) -> int:

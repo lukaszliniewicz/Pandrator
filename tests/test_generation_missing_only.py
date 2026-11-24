@@ -5,6 +5,7 @@ import threading
 import unittest
 import uuid
 import wave
+from copy import deepcopy
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -19,10 +20,15 @@ from pandrator.web.models import (
     GenerationRun,
     GenerationSegment,
     Job,
+    OutputAssembly,
     utcnow,
 )
 from pandrator.web.tts_providers import TtsCapabilities
-from pandrator.web.workspace import RevisionConflict
+from pandrator.web.workspace import (
+    RevisionConflict,
+    expected_output_assembly_snapshot,
+    stable_hash,
+)
 
 
 class GenerationMissingOnlyTests(unittest.TestCase):
@@ -716,6 +722,244 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             edited = session.get(GenerationSegment, segment_ids[2])
             self.assertEqual("completed", edited.status)
 
+
+    # --- running the queued job ---
+
+    def _render(self, started):
+        """Run the queued generation job with the stubbed speech engine."""
+        from pydub import AudioSegment
+
+        payload = self._job_payload(started["job_id"])
+        calls = []
+        capabilities = TtsCapabilities(batch_synthesis=False, streaming_batch=False)
+
+        def synthesize(text, _settings, **_kwargs):
+            calls.append(text)
+            return AudioSegment.silent(duration=20)
+
+        with (
+            patch.object(self.handlers.tts_providers, "synthesize", side_effect=synthesize),
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=capabilities,
+            ),
+        ):
+            finished = self.handlers.run_generation(
+                {
+                    "generation_run_id": started["id"],
+                    "segment_ids": payload["segment_ids"],
+                    "operation": payload["operation"],
+                },
+                lambda *_: None,
+                threading.Event(),
+            )
+        # The queue settles the job when the handler returns; these tests call
+        # the handler directly, so the row is settled here.
+        with self.database.session() as session:
+            job = session.get(Job, started["job_id"])
+            if job is not None and job.status in {"queued", "running"}:
+                job.status = "succeeded"
+        return finished, calls
+
+    # --- the pauses a run assembles ---
+
+    def _repaused_case(self):
+        """A book whose sentence pause was changed after its plan was made."""
+        session_id, _revision, ids = self._create_case(
+            texts=["One.", "Two.", "Three.", "Four."], name="pauses"
+        )
+        settings = self.services["workspace_settings"]
+        current = settings.get(session_id, "audio")
+        settings.patch(session_id, "audio", current["revision"], {"sentence_silence_ms": 400})
+        return session_id, ids
+
+    def _assembled_pauses(self, session_id, run_id):
+        """Assemble the run and return the pause the output put after each block."""
+        queued = self.generation.create_assembly(
+            session_id, generation_run_id=run_id, run_override={"output": {"format": "wav"}}
+        )
+        result = self.handlers.assemble_generation_output(
+            {"output_assembly_id": queued["id"]}, lambda *_: None, threading.Event()
+        )
+        with self.database.session() as session:
+            takes = session.get(Artifact, result["artifact_id"]).metadata_json["takes"]
+        return [item["silence_after_ms"] for item in takes]
+
+    def test_a_missing_only_run_assembles_the_pauses_a_full_run_assembles(self):
+        full_session, _full_ids = self._repaused_case()
+        full = self.generation.start(full_session, run_override=self._override())
+        finished, _calls = self._render(full)
+        self.assertEqual("completed", finished["status"])
+        full_pauses = self._assembled_pauses(full_session, full["id"])
+        # Every block takes the run's sentence pause; the last has none.
+        self.assertEqual([400, 400, 400, 0], full_pauses)
+
+        # The same book with its middle blocks already rendered: a
+        # missing-only run renders the first and the last, keeps the others.
+        partial_session, ids = self._repaused_case()
+        self._seed_completed(partial_session, ids[1:3], self._override())
+        partial = self.generation.start(
+            partial_session, run_override=self._override(), missing_only=True
+        )
+        self.assertEqual([ids[0], ids[3]], self._job_payload(partial["job_id"])["segment_ids"])
+        finished, _calls = self._render(partial)
+        self.assertEqual("completed", finished["status"])
+        self.assertEqual(full_pauses, self._assembled_pauses(partial_session, partial["id"]))
+
+    # --- a run frozen before every block kept its pause ---
+
+    def _run_with_partial_map(self):
+        """A completed run whose stored map leaves the blocks it kept out.
+
+        A 0.15 start for some blocks froze the rendered ones alone and paired
+        the voice gap over those alone, so the map covers the first and the
+        last block and the first carries a gap its neighbour does not warrant.
+        The whole book's pause is 400 ms.
+        """
+        session_id, ids = self._repaused_case()
+        self._seed_completed(session_id, ids[1:3], self._override())
+        started = self.generation.start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        finished, _calls = self._render(started)
+        self.assertEqual("completed", finished["status"])
+        with self.database.session() as session:
+            run = session.get(GenerationRun, started["id"])
+            whole = run.settings_snapshot_json["speech_boundaries"]
+            partial = {
+                ids[0]: {**whole[ids[0]], "silence_after_ms": 700},
+                ids[3]: dict(whole[ids[3]]),
+            }
+            run.settings_snapshot_json = {
+                **run.settings_snapshot_json,
+                "speech_boundaries": partial,
+            }
+        return session_id, ids, started["id"], partial
+
+    def _assembled(self, session_id, run_id):
+        """Assemble the run and return its assembly row and take silences."""
+        queued = self.generation.create_assembly(
+            session_id, generation_run_id=run_id,
+            run_override={"output": {"format": "wav"}},
+        )
+        result = self.handlers.assemble_generation_output(
+            {"output_assembly_id": queued["id"]}, lambda *_: None, threading.Event()
+        )
+        with self.database.session() as session:
+            assembly = session.get(OutputAssembly, queued["id"])
+            takes = session.get(Artifact, result["artifact_id"]).metadata_json["takes"]
+        return assembly, [item["silence_after_ms"] for item in takes]
+
+    def test_a_partial_run_map_is_repaired_for_assembly_and_export(self):
+        session_id, ids, run_id, _partial = self._run_with_partial_map()
+        assembly, pauses = self._assembled(session_id, run_id)
+        # The whole re-frozen map: the kept blocks take the run's 400 ms, the
+        # stored 700 ms on the first block is gone, the last has no pause.
+        self.assertEqual([400, 400, 400, 0], pauses)
+        resolved = self._resolved(session_id, {"output": {"format": "wav"}})
+        with self.database.session() as session:
+            run = session.get(GenerationRun, run_id)
+            expected = expected_output_assembly_snapshot(session, run, resolved)
+        self.assertEqual(set(ids), set(expected["speech_boundaries"]))
+        self.assertEqual(
+            expected["speech_boundaries"],
+            assembly.settings_json["resolved"]["speech_boundaries"],
+        )
+        # The expected and the stored map agree, so exporting the new assembly
+        # directly does not ask to reassemble it.
+        result = self.handlers.export(
+            {
+                "session_id": session_id,
+                "settings": {**dict(resolved["output"]), "generation_run_id": run_id},
+                "resolved_settings_snapshot": resolved,
+            },
+            lambda *_args: None,
+            threading.Event(),
+        )
+        self.assertTrue(result["artifact_ids"])
+
+    def test_an_assembly_of_a_partial_map_is_not_exported_as_it_stands(self):
+        session_id, _ids, run_id, partial = self._run_with_partial_map()
+        assembly, _pauses = self._assembled(session_id, run_id)
+        # What an assembly made before the fix stored: the partial map it was
+        # built from, and the hash of that snapshot.
+        with self.database.session() as session:
+            row = session.get(OutputAssembly, assembly.id)
+            resolved = deepcopy(row.settings_json["resolved"])
+            resolved["speech_boundaries"] = partial
+            row.settings_json = {**row.settings_json, "resolved": resolved}
+            row.settings_hash = stable_hash(resolved)
+        resolved = self._resolved(session_id, {"output": {"format": "wav"}})
+        with self.assertRaisesRegex(
+            ValueError,
+            "synchronization/output settings changed.*Reassemble",
+        ):
+            self.handlers.export(
+                {
+                    "session_id": session_id,
+                    "settings": {**dict(resolved["output"]), "generation_run_id": run_id},
+                    "resolved_settings_snapshot": resolved,
+                },
+                lambda *_args: None,
+                threading.Event(),
+            )
+
+    def test_a_partial_run_map_is_repaired_for_the_block_list(self):
+        session_id, ids, run_id, _partial = self._run_with_partial_map()
+        _assembly, pauses = self._assembled(session_id, run_id)
+        # A page that starts after the first block, so its rows are kept
+        # blocks the stored map leaves out.
+        listing = self.generation.list_segments(
+            session_id,
+            generation_run_id=run_id,
+            cursor=1,
+            limit=2,
+            fields=["id", "assembly_silence_after_ms"],
+            take_history="selected",
+        )
+        self.assertEqual([ids[1], ids[2]], [item["id"] for item in listing["items"]])
+        self.assertEqual(
+            [400, 400],
+            [item["assembly_silence_after_ms"] for item in listing["items"]],
+        )
+        self.assertEqual(
+            pauses[1:3],
+            [item["assembly_silence_after_ms"] for item in listing["items"]],
+        )
+
+    def test_a_partial_run_map_that_cannot_be_refrozen_is_still_read(self):
+        from pandrator.web import speech_boundaries
+
+        session_id, _ids, run_id, _partial = self._run_with_partial_map()
+
+        def failing(*_args, **_kwargs):
+            raise ValueError("the pause map cannot be rebuilt")
+
+        with (
+            patch.object(speech_boundaries, "freeze_boundaries", failing),
+            self.assertLogs(
+                "pandrator.web.speech_boundaries", level="WARNING"
+            ) as logs,
+        ):
+            _assembly, pauses = self._assembled(session_id, run_id)
+            listing = self.generation.list_segments(
+                session_id,
+                generation_run_id=run_id,
+                cursor=0,
+                limit=2,
+                fields=["id", "assembly_silence_after_ms"],
+                take_history="selected",
+            )
+        # The stored map as a pre-fix export read it, not the rebuilt one: the
+        # first block keeps its 700 ms and the blocks the map leaves out fall
+        # back to their stored pause.
+        self.assertEqual([700, 250, 250, 0], pauses)
+        self.assertEqual(
+            [700, 250],
+            [item["assembly_silence_after_ms"] for item in listing["items"]],
+        )
+        self.assertTrue(any(run_id in line for line in logs.output), logs.output)
 
 if __name__ == "__main__":
     unittest.main()

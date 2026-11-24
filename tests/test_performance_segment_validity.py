@@ -994,14 +994,19 @@ def test_a_review_block_naming_a_new_character_does_not_stop_a_run_without_it(ca
     assert started.status_code == 202, started.get_json()
 
 
-def test_a_selected_freeze_limits_boundaries_to_the_selected_blocks(cast_case, monkeypatch):
+def test_a_selected_freeze_covers_the_book_and_names_its_blocks(cast_case, monkeypatch):
     from pandrator.web import speech_boundaries
 
     case, _plan, _before, _work = cast_case
-    calls: list[list[str] | None] = []
+    calls: list[tuple[list[str] | None, list[str] | None]] = []
 
-    def capture(session, revision_id, snapshot, *, segments=None):
-        calls.append(None if segments is None else [row.id for row in segments])
+    def capture(session, revision_id, snapshot, *, segments=None, strict_ids=None):
+        calls.append(
+            (
+                None if segments is None else [row.id for row in segments],
+                None if strict_ids is None else list(strict_ids),
+            )
+        )
 
     monkeypatch.setattr(speech_boundaries, "freeze_boundaries", capture)
     selected = case["segment_ids"][2]
@@ -1010,7 +1015,88 @@ def test_a_selected_freeze_limits_boundaries_to_the_selected_blocks(cast_case, m
             session, case["revision_id"], live_snapshot(case), explicit=True,
             segment_ids=[selected],
         )
-    assert calls == [[selected]]
+        freeze_speech_snapshot(
+            session, case["revision_id"], live_snapshot(case), explicit=True,
+        )
+    # The map covers every block of the book, so assembly gives a kept block
+    # the pause the run's settings give it; only the run's own blocks may
+    # refuse the freeze. A whole-book freeze leaves every row strict.
+    assert calls == [
+        (case["segment_ids"], [selected]),
+        (case["segment_ids"], None),
+    ]
+
+
+def test_a_kept_block_whose_markup_cannot_be_read_keeps_its_pause_kind(
+    cast_case, monkeypatch
+):
+    # A lenient row whose markup names a character deleted since is frozen as
+    # if it had no boundary, so its pause kind decides and it cannot refuse.
+    from pandrator.web import generation_controls
+    from pandrator.web.speech_boundaries import freeze_boundaries
+
+    case, _plan, _before, _work = cast_case
+    monkeypatch.setattr(
+        generation_controls, "_refuse_characters_named_in_markup", lambda *_args: None
+    )
+    with case["services"]["database"].session() as session:
+        generation_controls.save_generation_controls(
+            session, case["session_id"], expected_revision=1, characters=[],
+            cast={"narrator": {"voice": "Kore"}, "characters": {}},
+        )
+    flagged = case["segment_ids"][0]
+    other = case["segment_ids"][2]
+    with case["services"]["database"].session() as session:
+        segment = session.get_one(m.GenerationSegment, flagged)
+        segment.speech_plan_json = {
+            **(segment.speech_plan_json or {}),
+            "pause_kind": "paragraph",
+            "speech_xml": (
+                f'<segment id="{flagged}">He said, <dialogue>'
+                '<speaker ref="c-scrooge">“Bah!”</speaker></dialogue> then left.'
+                "</segment>"
+            ),
+        }
+        rows = [
+            session.get_one(m.GenerationSegment, segment_id)
+            for segment_id in case["segment_ids"]
+        ]
+        audio = {"paragraph_silence_ms": 900, "sentence_silence_ms": 250}
+        with pytest.raises(ValueError, match="unresolved speaker reference"):
+            freeze_boundaries(
+                session, case["revision_id"], {"audio": dict(audio)}, segments=rows,
+            )
+        snapshot = {"audio": dict(audio)}
+        freeze_boundaries(
+            session, case["revision_id"], snapshot, segments=rows,
+            strict_ids=(other,),
+        )
+    entry = snapshot["speech_boundaries"][flagged]
+    assert entry["boundary_after"] is None
+    assert entry["silence_after_ms"] == 900
+
+
+def test_a_block_whose_markup_cannot_be_read_still_refuses_its_own_run(
+    cast_case, monkeypatch
+):
+    # The strict path is unchanged: the block a run renders is read as before.
+    from pandrator.web import generation_controls
+
+    case, _plan, _before, _work = cast_case
+    monkeypatch.setattr(
+        generation_controls, "_refuse_characters_named_in_markup", lambda *_args: None
+    )
+    with case["services"]["database"].session() as session:
+        generation_controls.save_generation_controls(
+            session, case["session_id"], expected_revision=1, characters=[],
+            cast={"narrator": {"voice": "Kore"}, "characters": {}},
+        )
+    refused = start_run(case, [case["segment_ids"][0]])
+    assert refused.status_code == 409, refused.get_json()
+    assert (
+        "unresolved speaker reference: 'c-scrooge'"
+        in refused.get_json()["error"]["message"]
+    )
 
 
 def test_a_character_that_speech_markup_names_cannot_be_deleted(cast_case):

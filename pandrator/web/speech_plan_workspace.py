@@ -60,8 +60,8 @@ def freeze_speech_snapshot(
     """Freeze plan metadata and language bindings for all or selected segments.
 
     ``segment_ids=None`` validates every active segment; an explicit collection
-    restricts the frozen boundaries and the language-binding records to those
-    requested for synthesis.
+    restricts the language-binding records to those requested for synthesis and
+    makes them the only blocks whose boundaries may refuse the freeze.
     ``cast_segment_ids`` restricts cast resolution while retaining whole-plan metadata.
     A segment in ``segment_ids`` (every segment when ``None``) that its adopted
     speaker plan no longer fits refuses the freeze, naming the block.
@@ -132,10 +132,29 @@ def freeze_speech_snapshot(
         session.scalars(segment_query.order_by(m.GenerationSegment.ordinal))
     )
     from .speech_boundaries import freeze_boundaries
-    # A run limited to selected blocks freezes their boundaries alone: a review
-    # block left out of the run may name a character removed since, which it
-    # would otherwise fail on.
-    freeze_boundaries(session, revision_id, snapshot, segments=segments)
+    # The map covers the whole book so that assembly gives a kept block the
+    # pause the run's settings give it, and pairs voice changes between real
+    # neighbours. A block outside the run is frozen leniently, so its stale
+    # markup or unresolved voices cannot refuse the start.
+    boundary_rows = segments
+    if segment_ids is not None:
+        boundary_rows = list(
+            session.scalars(
+                select(m.GenerationSegment)
+                .where(
+                    m.GenerationSegment.plan_revision_id == revision_id,
+                    m.GenerationSegment.removed.is_(False),
+                )
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        )
+    freeze_boundaries(
+        session,
+        revision_id,
+        snapshot,
+        segments=boundary_rows,
+        strict_ids=None if segment_ids is None else segment_ids,
+    )
     if revision is not None and (
         explicit or performance_frozen or session.get(m.SpeechPlanReview, revision_id)
         or (revision.settings_json or {}).get("_prepared_for_review")
