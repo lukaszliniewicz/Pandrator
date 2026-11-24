@@ -596,3 +596,154 @@ def test_resegmentation_retains_only_terminal_explicit_pause(case):
     assert "silence_override_ms" not in descendants[0].speech_plan_json
     assert descendants[1].speech_plan_json["silence_override_ms"] == 0
     assert rows(case, case["revision_id"])[1].speech_plan_json["silence_override_ms"] == 0
+
+
+def _voice_gap_book(case) -> list[str]:
+    """Three blocks, Scrooge on the first two and the narrator on the third."""
+    from pandrator.web.generation_controls import save_generation_controls
+    from tests.test_performance_plans import adopt, create, get
+    from tests.test_performance_segment_validity import cast_settings
+
+    ids = case["segment_ids"]
+    texts = ["“Bah!”", "“Humbug!”", "He left."]
+    with case["services"]["database"].session() as session:
+        save_generation_controls(
+            session, case["session_id"], expected_revision=0,
+            characters=[{"id": "c-scrooge", "display_name": "Scrooge", "voice_category": "male"}],
+            cast={"narrator": {"voice": "Kore"}, "characters": {"c-scrooge": {"voice": "Puck"}}},
+        )
+        for segment_id, text in zip(ids, texts, strict=True):
+            plan_blocks.block_by_id(session, segment_id).text = text
+    plan = create(case, annotation_format="xml")
+    edited = case["post"](
+        "/" + plan["id"],
+        {
+            "expected_version": plan["version"],
+            "items": [
+                {
+                    "segment_id": segment_id,
+                    "speech_xml": (
+                        f'<segment id="{segment_id}"><dialogue>'
+                        f'<speaker ref="c-scrooge">{text}</speaker></dialogue></segment>'
+                    ),
+                }
+                for segment_id, text in zip(ids[:2], texts[:2], strict=True)
+            ],
+        },
+        method="patch",
+    )
+    assert edited.status_code == 200, edited.get_json()
+    adopt(case, get(case, plan))
+    cast_settings(case)
+    settings = case["services"]["workspace_settings"]
+    current = settings.get(case["session_id"], "audio")
+    settings.patch(case["session_id"], "audio", current["revision"], {"voice_change_silence_ms": 300})
+    return ids
+
+
+def test_a_run_of_some_blocks_freezes_the_voice_gaps_of_the_whole_book(case):
+    """A voice-change gap belongs between neighbours in the book, not in the run."""
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    database = case["services"]["database"]
+    started = start_run(case, [ids[0], ids[2]])
+    assert started.status_code == 202, started.get_json()
+    with database.session() as session:
+        snapshot = deepcopy(
+            session.get(m.GenerationRun, started.get_json()["id"]).settings_snapshot_json
+        )
+        run_boundaries = snapshot.pop("speech_boundaries")
+        # What a start of every block freezes, from the same snapshot.
+        freeze_boundaries(session, case["revision_id"], snapshot)
+    book = snapshot["speech_boundaries"]
+    assert [book[segment_id]["silence_after_ms"] for segment_id in ids[:2]] == [250, 300]
+    # The run froze the whole book, not the blocks it renders: same keys, same
+    # entries, so assembly of either reads the pauses of real neighbours.
+    assert run_boundaries == book
+
+
+def test_a_kept_block_whose_voices_fail_is_left_out_of_the_voice_pairing(
+    case, monkeypatch
+):
+    """A kept block whose voices cannot resolve cannot refuse the start.
+
+    No voice-change gap is judged on either side of it; the start that renders
+    it still refuses.
+    """
+    from pandrator.web import generation_cast_runtime
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    real = generation_cast_runtime.segment_render_parts
+
+    def failing(settings, snapshot, segment_id, text, **options):
+        # Only the boundary freeze asks without the identity's inspection
+        # options; the run's own blocks must still resolve as they always did.
+        if segment_id == ids[1] and not options.get("_read_only_controls"):
+            raise ValueError("these voices are unavailable")
+        return real(settings, snapshot, segment_id, text, **options)
+
+    monkeypatch.setattr(generation_cast_runtime, "segment_render_parts", failing)
+    started = start_run(case, [ids[2]])
+    assert started.status_code == 202, started.get_json()
+    with case["services"]["database"].session() as session:
+        boundaries = session.get(
+            m.GenerationRun, started.get_json()["id"]
+        ).settings_snapshot_json["speech_boundaries"]
+    # Without the failure block 2 would take the 300 ms gap before the
+    # narrator; neither block 1 nor block 2 is paired across it here.
+    assert [boundaries[segment_id]["silence_after_ms"] for segment_id in ids[:2]] == [250, 250]
+
+
+def test_a_freeze_with_a_voice_gap_builds_the_context_windows_once(
+    case, monkeypatch
+):
+    """Every block's windows are built once for the freeze, not once per block."""
+    from pandrator.web import generation_performance_snapshot, speech_boundaries
+    from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
+    from tests.test_performance_plans import adopt, create
+    from tests.test_performance_segment_validity import cast_settings, live_snapshot
+
+    adopt(case, create(case))
+    cast_settings(case, tts_context_mode="before")
+    settings = case["services"]["workspace_settings"]
+    current = settings.get(case["session_id"], "audio")
+    settings.patch(case["session_id"], "audio", current["revision"], {"voice_change_silence_ms": 300})
+    snapshot = live_snapshot(case)
+    with case["services"]["database"].session() as session:
+        freeze_speech_snapshot(session, case["revision_id"], snapshot, explicit=True)
+    assert snapshot["semantic_context_snapshot"]["units"]
+    assert len(case["segment_ids"]) >= 3
+
+    calls = []
+    real = generation_performance_snapshot.frozen_semantic_contexts
+
+    def counted(value):
+        calls.append(1)
+        return real(value)
+
+    monkeypatch.setattr(generation_performance_snapshot, "frozen_semantic_contexts", counted)
+    book = deepcopy(snapshot)
+    with case["services"]["database"].session() as session:
+        speech_boundaries.freeze_boundaries(session, case["revision_id"], book)
+    assert len(book["speech_boundaries"]) == len(case["segment_ids"])
+    assert len(calls) == 1
+
+
+def test_a_rendered_block_whose_voices_fail_refuses_the_start(case, monkeypatch):
+    from pandrator.web import generation_cast_runtime
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    real = generation_cast_runtime.segment_render_parts
+
+    def failing(settings, snapshot, segment_id, text, **options):
+        if segment_id == ids[2] and not options.get("_read_only_controls"):
+            raise ValueError("these voices are unavailable")
+        return real(settings, snapshot, segment_id, text, **options)
+
+    monkeypatch.setattr(generation_cast_runtime, "segment_render_parts", failing)
+    refused = start_run(case, [ids[2]])
+    assert refused.status_code == 409, refused.get_json()
+    assert "these voices are unavailable" in refused.get_json()["error"]["message"]

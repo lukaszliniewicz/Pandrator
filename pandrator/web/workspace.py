@@ -312,14 +312,9 @@ def expected_output_assembly_snapshot(
     """Return the material assembly settings plus the selected run's pauses."""
 
     snapshot = output_assembly_settings_snapshot(resolved_settings_snapshot)
-    boundary_snapshot = deepcopy(run.settings_snapshot_json or {})
-    if "speech_boundaries" not in boundary_snapshot:
-        from .speech_boundaries import freeze_boundaries
+    from .speech_boundaries import run_speech_boundaries
 
-        freeze_boundaries(session, run.plan_revision_id, boundary_snapshot)
-    snapshot["speech_boundaries"] = deepcopy(
-        boundary_snapshot.get("speech_boundaries") or {}
-    )
+    snapshot["speech_boundaries"] = run_speech_boundaries(session, run)
     return snapshot
 
 
@@ -3002,17 +2997,21 @@ class GenerationService(GenerationHistoryReader):
         )
         if not plan_revision_id:
             raise ValueError("Create generation segments before assembling audio.")
-        from .speech_boundaries import freeze_boundaries
-        boundary_snapshot = deepcopy(run.settings_snapshot_json or {}) if run else {"audio": snapshot.get("audio") or {}}
-        if not run:
+        from .speech_boundaries import freeze_boundaries, run_speech_boundaries
+        if run is not None:
+            # A run frozen before every block's pause was kept needs its map
+            # rebuilt where it is read; see run_speech_boundaries.
+            snapshot["speech_boundaries"] = run_speech_boundaries(session, run)
+        else:
+            boundary_snapshot = {"audio": snapshot.get("audio") or {}}
             from .models import PerformancePlan
             from .performance_plans import freeze_performance_snapshot
             tts_settings = self.settings.get_in_session(session, session_id, "tts")["effective"]
             if (tts_settings.get("casting_enabled") or tts_settings.get("performance_enabled")) and session.scalar(select(PerformancePlan.id).where(PerformancePlan.plan_revision_id == plan_revision_id, PerformancePlan.status == "adopted")):
                 freeze_performance_snapshot(session, plan_revision_id, boundary_snapshot)
-        if "speech_boundaries" not in boundary_snapshot:
-            freeze_boundaries(session, plan_revision_id, boundary_snapshot)
-        snapshot["speech_boundaries"] = boundary_snapshot.get("speech_boundaries", {})
+            if "speech_boundaries" not in boundary_snapshot:
+                freeze_boundaries(session, plan_revision_id, boundary_snapshot)
+            snapshot["speech_boundaries"] = boundary_snapshot.get("speech_boundaries", {})
         settings_hash = stable_hash(snapshot)
         record = OutputAssembly(
             session_id=session_id,

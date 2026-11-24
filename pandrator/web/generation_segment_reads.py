@@ -401,6 +401,26 @@ class GenerationSegmentReader:
                         boundary_snapshot = {
                             "audio": deepcopy(audio_snapshot.get("audio") or {})
                         }
+                    stored_boundaries = None
+                    lenient_run_map = False
+                    if selected_run is not None and "speech_boundaries" in boundary_snapshot:
+                        from .speech_boundaries import boundaries_cover_revision
+
+                        if not boundaries_cover_revision(
+                            session,
+                            plan_revision_id,
+                            boundary_snapshot.get("speech_boundaries") or {},
+                        ):
+                            # A map frozen before every block's pause was kept:
+                            # drop it and re-freeze the page leniently, as its
+                            # assembly does, so the list shows what it puts.
+                            lenient_run_map = True
+                            stored_boundaries = boundary_snapshot.pop(
+                                "speech_boundaries"
+                            )
+                            from .speech_boundaries import refreeze_snapshot
+
+                            boundary_snapshot = refreeze_snapshot(boundary_snapshot)
                     if "speech_boundaries" not in boundary_snapshot:
                         if selected_run is not None:
                             performance_snapshot = boundary_snapshot.get(
@@ -475,12 +495,30 @@ class GenerationSegmentReader:
                                         block_ids=[row.id for row in boundary_rows],
                                     )
                         if selected_run is not None:
-                            _freeze_legacy_boundaries(
-                                session,
-                                plan_revision_id,
-                                boundary_snapshot,
-                                boundary_rows,
-                            )
+                            if lenient_run_map:
+                                from .speech_boundaries import freeze_boundaries
+
+                                try:
+                                    freeze_boundaries(
+                                        session,
+                                        plan_revision_id,
+                                        boundary_snapshot,
+                                        segments=boundary_rows,
+                                        strict_ids=(),
+                                    )
+                                except ValueError:
+                                    # Assembly falls back to the stored map, so
+                                    # the list must show those same pauses.
+                                    boundary_snapshot["speech_boundaries"] = (
+                                        stored_boundaries or {}
+                                    )
+                            else:
+                                _freeze_legacy_boundaries(
+                                    session,
+                                    plan_revision_id,
+                                    boundary_snapshot,
+                                    boundary_rows,
+                                )
                         else:
                             from .speech_boundaries import freeze_boundaries
 
