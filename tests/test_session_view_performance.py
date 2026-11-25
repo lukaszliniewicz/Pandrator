@@ -1153,6 +1153,113 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 {"tts": {"voice": "uncommitted-voice"}}, projected["settings_snapshot"]
             )
 
+    def _run_payload_parity_history(self):
+        """A history carrying every payload kind one run's read must reproduce.
+
+        Built from the compact-history fixture (plain runs, verified repair
+        and regroup children, a queued run, a recast audio version with its
+        before/after assemblies, and assemblies on several runs), plus a
+        regenerate that outputs into an earlier ordinary run.
+        """
+        session_id = self._compact_history_fixture()
+        with self.database.session() as session:
+            runs = list(session.scalars(
+                select(GenerationRun)
+                .where(GenerationRun.session_id == session_id)
+                .order_by(GenerationRun.sequence_number)
+            ))
+            source = runs[1]
+            job = Job(session_id=session_id, kind="generation", status="succeeded")
+            ownership = job_creation_ownership(session, session_id=session_id)
+            job.workspace_id = ownership.workspace_id
+            job.project_id = ownership.project_id
+            session.add(job)
+            session.flush()
+            regenerated = GenerationRun(
+                session_id=session_id,
+                plan_revision_id=source.plan_revision_id,
+                job_id=job.id,
+                sequence_number=(runs[-1].sequence_number or 0) + 1,
+                operation="regenerate",
+                status="completed",
+                source_generation_run_id=source.id,
+                output_generation_run_id=source.id,
+                settings_snapshot_json={
+                    "tts": {"voice": "regenerated-voice"},
+                    "selected_segment_override": {"tts": {"voice": "regenerated-voice"}},
+                },
+            )
+            session.add(regenerated)
+            session.flush()
+            run_ids = [run.id for run in runs] + [regenerated.id]
+        return session_id, run_ids
+
+    def test_one_run_payload_equals_the_whole_history_payload(self):
+        session_id, run_ids = self._run_payload_parity_history()
+        reader = GenerationHistoryReader(self.database)
+        with self.database.session() as session:
+            full = reader._run_history_context(session, session_id)
+            runs = list(full["runs"])
+            reasons = {
+                operation.get("reason")
+                for history in full["histories"].values()
+                for operation in history.repair_operations.values()
+            }
+            # The kinds this history proves, so a thinner fixture cannot make
+            # the parity check pass vacuously.
+            self.assertTrue(any(
+                run.operation == "regenerate" and run.output_generation_run_id
+                for run in runs
+            ))
+            self.assertTrue(any(run.audio_version_json for run in runs))
+            self.assertTrue(full["assemblies_by_run_id"])
+            self.assertTrue(any(
+                full["histories"][run.id].is_repair_child(run.id) for run in runs
+            ))
+            self.assertIn("passage_regroup", reasons)
+            self.assertTrue(any(run.status == "queued" for run in runs))
+        for run_id in run_ids:
+            with self.subTest(run=run_id), self.database.session() as session:
+                actual = reader._run_payload(session, session.get(GenerationRun, run_id))
+            with self.database.session() as session:
+                context = reader._run_history_context(session, session_id)
+                expected = reader._run_payload(
+                    session, context["runs_by_id"][run_id], _context=context
+                )
+            self.assertEqual(expected, actual)
+
+    def test_one_run_payload_loads_only_the_runs_it_needs(self):
+        reader = GenerationHistoryReader(self.database)
+        loaded = {}
+        for earlier in (2, 6):
+            session_id, run_ids = self._run_history_fixture(
+                earlier + 1, run_status="completed", job_status="succeeded"
+            )
+            selected = run_ids[-1]
+
+            def read(selected=selected):
+                with self.database.session() as session:
+                    return reader._run_payload(
+                        session, session.get(GenerationRun, selected)
+                    )
+
+            payload, seen, statements = self._record_settings_loads(read)
+            self.assertEqual(selected, payload["id"])
+            whole_runs = [
+                entry for entry in seen if entry[0] == "run" and entry[1]
+            ]
+            run_statements = [
+                statement for statement in statements
+                if "generation_runs.settings_snapshot_json" in statement
+            ]
+            loaded[earlier] = (len(whole_runs), len(run_statements))
+        # The selected run itself, in full, whatever the number of earlier
+        # runs; the unchanged tree loads every run of the session (three with
+        # two earlier runs, seven with six).
+        self.assertEqual(loaded[2], loaded[6])
+        self.assertLessEqual(loaded[2][0], 1)
+        self.assertLessEqual(loaded[2][1], 2)
+
     def test_queued_run_selects_earliest_live_same_session_blocker(self):
         session_id, run_ids = self._run_history_fixture(
             1, run_status="queued", job_status="queued"

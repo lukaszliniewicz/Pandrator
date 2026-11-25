@@ -658,3 +658,32 @@ def test_read_only_managed_narrator_normalization_never_fabricates_retained_pin(
     assert snapshot["tts"]["model"] == MODEL
     assert PROJECT_SPEECH_INPUT_KEY not in snapshot["tts"]
     assert input_paths(p) == []
+
+
+def test_start_response_equals_the_run_list_payload(run_project):
+    g, p = run_project, run_project.p
+
+    def start():
+        prepared = g.service.prepare_start(p.source["id"])
+        try:
+            with p.r.f.case.database.immediate_session() as session:
+                return g.service.start_in_session(session, p.source["id"], prepared=prepared)
+        finally:
+            g.service.cleanup_prepared_start(prepared)
+
+    start()
+    started = start()
+    listed = {item["id"]: item for item in g.service.list_runs(p.source["id"])}
+    added = {"reused_run", "settings_source_receipt", "settings_source_diff"}
+    assert added <= set(started)
+
+    def stored(payload):
+        # The start projects the instance it just flushed, whose UTC timestamps
+        # are still timezone-aware; SQLite hands them back naive. That is the
+        # only difference between a start's response and the stored run.
+        return {
+            key: value.replace("+00:00", "") if key in {"created_at", "updated_at"} else value
+            for key, value in payload.items() if key not in added
+        }
+
+    assert stored(started) == stored(listed[started["id"]])

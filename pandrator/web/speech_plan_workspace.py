@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import select
 
+from pandrator.logic.speech_performance import copy_record
+
 from . import models as m
 from . import plan_blocks
 from .generation_performance_snapshot import (
@@ -98,19 +100,34 @@ def freeze_speech_snapshot(
         or PROJECT_SPEECH_INPUT_KEY in tts or PROJECT_SPEECH_BINDING_KEY in tts
     )
     plan = None
+    # One binding per distinct input in this freeze. Within one freeze
+    # ``bind_project_tts_reference`` is a function of the settings it is given
+    # and of whether it may capture: it reads the project's saved reference and
+    # checks access in the same session, and a missing selection is prepared
+    # once per selector by the speech preparation and returned again
+    # afterwards. An exception is not stored, and every caller gets its own
+    # copy, so nothing it keeps can change a later binding.
+    bound_roots: dict[tuple[str, bool], dict[str, Any]] = {}
+
     def bind_root(current, settings, allow_capture):
         nonlocal plan
         if plan is None and revision is not None:
             plan = current.get(m.GenerationPlan, revision.plan_id)
         if plan is None:
             raise ValueError("The speech plan is unavailable.")
+        key = (stable_hash(settings), allow_capture)
+        remembered = bound_roots.get(key)
+        if remembered is not None:
+            return copy_record(remembered)
         local = {"tts": settings}
         bind_project_tts_reference(
             current, plan.session_id, local,
             _missing_selection=_missing_audible_selection if allow_capture else None,
             _resolve_missing_managed=not allow_capture,
         )
-        return local["tts"]
+        bound = local["tts"]
+        bound_roots[key] = copy_record(bound)
+        return bound
 
     defer_root = (root_eligible and _missing_audible_selection is not None
                   and not is_strict_single_voice(tts))

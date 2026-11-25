@@ -16,6 +16,8 @@ from pandrator.web.generation_controls import save_generation_controls
 from pandrator.web.generation_performance_snapshot import performance_runtime_settings
 from pandrator.web.jobs import Worker
 from pandrator.web.speech_input_contracts import (
+    BASE_VOICE_SETTING_KEYS,
+    PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_INPUT_KEY,
     PROJECT_SPEECH_SOURCE_KEY,
 )
@@ -241,6 +243,113 @@ def test_all_cast_never_captures_or_reads_unused_narrator(run_project, monkeypat
     prepared = freeze(g)
     assert calls and PROJECT_SPEECH_INPUT_KEY not in prepared["frozen_snapshot"]["tts"]
     publish(g, prepared)
+
+
+def narration_plan(g, languages):
+    """A cast book whose every block is narration, in the given languages."""
+    p = g.p
+    defaults(p, casting_enabled=True, performance_enabled=False)
+    plan = g.service.create_plan(p.source["id"], source_revision_id=None, settings={},
+        segments=[{"text": f"Narrated block {index}.", "language": language}
+                  for index, language in enumerate(languages, start=1)])
+    g.revision = plan["active_revision_id"]
+    return segment_ids(g)
+
+
+def narration_entry(snapshot, identifier):
+    return snapshot["generation_control_snapshot"]["segments"][identifier]["controls"]["_base_voice_settings"]
+
+
+def direct_binding(p, base, *, capture, carrier):
+    """Bind one block's own base settings as the freeze would, without the cache."""
+    from pandrator.web.project_tts_settings import bind_project_tts_reference
+
+    local = {"tts": deepcopy(base)}
+    with p.r.f.case.database.snapshot_session() as session:
+        bind_project_tts_reference(
+            session, p.source["id"], local,
+            _missing_selection=(carrier.missing_audible_selection if capture else None),
+            _resolve_missing_managed=not capture,
+        )
+    return {key: local["tts"].get(key) for key in BASE_VOICE_SETTING_KEYS}
+
+
+def test_narrator_reference_is_bound_once_per_distinct_input(run_project, monkeypatch):
+    from pandrator.web import project_tts_settings as binder
+
+    g = run_project
+    identifiers = narration_plan(g, ["en"] * 6)
+    rendered = identifiers[:2]
+    original = binder.bind_project_tts_reference
+    captured = []
+
+    def counting(session, session_id, snapshot, **kwargs):
+        captured.append(kwargs.get("_missing_selection") is not None)
+        return original(session, session_id, snapshot, **kwargs)
+
+    monkeypatch.setattr(binder, "bind_project_tts_reference", counting)
+    prepared = freeze(g, segment_ids=rendered)
+    try:
+        # Two rendered blocks and four kept ones, all with the same base
+        # settings: the unchanged tree binds once per block, so six calls.
+        assert len(captured) <= 2, captured
+        assert sorted(captured) == [False, True]
+    finally:
+        g.service.cleanup_prepared_start(prepared)
+
+
+@pytest.mark.parametrize("languages", [
+    pytest.param(["en"] * 6, id="one-language"),
+    pytest.param(["en"] * 3 + ["de"] * 3, id="two-languages"),
+])
+def test_narrator_entries_equal_a_direct_binding(run_project, languages):
+    g, p = run_project, run_project.p
+    identifiers = narration_plan(g, languages)
+    rendered = [identifiers[0], identifiers[3]]
+    prepared = freeze(g, segment_ids=rendered)
+    try:
+        snapshot = prepared["frozen_snapshot"]
+        carrier = prepared["_speech_preparation"]
+        base_settings = performance_runtime_settings(snapshot)
+        with p.r.f.case.database.snapshot_session() as session:
+            for identifier in identifiers:
+                segment = plan_blocks.block_by_id(session, identifier)
+                base = dict(base_settings)
+                if segment.voice:
+                    base["voice"] = base["speaker"] = segment.voice
+                if segment.language:
+                    base["language"] = segment.language
+                expected = direct_binding(p, base, capture=identifier in rendered,
+                    carrier=carrier)
+                assert narration_entry(snapshot, identifier) == expected, identifier
+    finally:
+        g.service.cleanup_prepared_start(prepared)
+
+
+def test_narrator_entries_bound_from_one_input_share_no_object(run_project):
+    g, p = run_project, run_project.p
+    identifiers = narration_plan(g, ["en"] * 3)
+    prepared = freeze(g, segment_ids=identifiers)
+    try:
+        snapshot = prepared["frozen_snapshot"]
+        carrier = prepared["_speech_preparation"]
+        first, second, third = (narration_entry(snapshot, identifier)
+                                for identifier in identifiers)
+        assert first == second == third
+        assert first[PROJECT_SPEECH_INPUT_KEY] is not None
+        # Two entries bound later from the same input keep their own values.
+        first[PROJECT_SPEECH_INPUT_KEY]["content_hash"] = "0" * 64
+        first[PROJECT_SPEECH_BINDING_KEY]["display_name"] = "Changed"
+        first["voice"] = "changed"
+        assert second[PROJECT_SPEECH_INPUT_KEY]["content_hash"] != "0" * 64
+        assert second[PROJECT_SPEECH_BINDING_KEY]["display_name"] != "Changed"
+        assert third == second
+        # And a later binding from that input still gives the unchanged one.
+        base = performance_runtime_settings(snapshot)
+        base["language"] = "en"
+        assert direct_binding(p, base, capture=True, carrier=carrier) == second
+    finally:
+        g.service.cleanup_prepared_start(prepared)
 
 
 @pytest.mark.parametrize("tamper", ["local", "fallback", "pending", "source", "service", "service_id", "preview_service_id", "preview_adapter", "alternate", "rollback"])

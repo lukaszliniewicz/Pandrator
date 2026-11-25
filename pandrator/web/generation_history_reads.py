@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
@@ -754,6 +754,7 @@ class GenerationHistoryReader:
         session: Session,
         session_id: str,
         *,
+        run_ids: Collection[str] | None = None,
         include_repairs: bool = True,
         limit: int | None = None,
         latest: bool = False,
@@ -761,7 +762,12 @@ class GenerationHistoryReader:
     ) -> tuple[RunHistoryContext | None, list[GenerationRun]]:
         index_runs, revisions = self._history_index(session, session_id)
         histories = build_generation_run_history(index_runs, revisions)
-        if latest:
+        if run_ids is not None:
+            # An explicit set of runs is the whole selection, in index order;
+            # the repair filter, the limit and the latest run do not apply.
+            wanted = set(run_ids)
+            selected = [run for run in index_runs if run.id in wanted]
+        elif latest:
             active_grouped = next(
                 (
                     candidate
@@ -1171,7 +1177,19 @@ class GenerationHistoryReader:
     ) -> dict[str, Any] | None:
         if run is None:
             return None
-        context = _context or self._run_history_context(session, run.session_id)
+        if _context is not None:
+            context = _context
+        else:
+            # One run's payload reads only the runs it needs. The narrow loader
+            # is not used: those rows are hydrated in full, exactly as the
+            # whole-history context loads them.
+            context, _ = self._selected_run_context(
+                session, run.session_id, run_ids=[run.id]
+            )
+            if context is None:
+                # The run is not in this session's index; read the history as
+                # before rather than inventing a context for it.
+                context = self._run_history_context(session, run.session_id)
         history = context["histories"].get(run.id)
         if history is None:
             history = GenerationRunHistory(
