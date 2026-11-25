@@ -209,10 +209,17 @@ def freeze_generation_performance_snapshot(
 
 def segment_performance_settings(
     settings: dict[str, Any], snapshot: dict[str, Any], segment_id: str, text: str,
-    *, contexts: dict[str, dict[str, str]] | None = None,
+    *, contexts: dict[str, dict[str, str]],
     _service_config_cache=None,
 ) -> dict[str, Any]:
-    """Supply request-only metadata without changing spoken or alignment text."""
+    """Supply request-only metadata without changing spoken or alignment text.
+
+    ``contexts`` are the semantic context windows for every block the caller
+    asks about, from one ``frozen_semantic_contexts`` call. They are required
+    because a default that built them here rebuilt every block's windows per
+    call, three times found in a loop (the job, the boundary freeze and the
+    language pass).
+    """
     from copy import deepcopy
 
     from .generation_cast_runtime import apply_segment_voice
@@ -237,7 +244,7 @@ def segment_performance_settings(
                 "The generation segment is outside the frozen scope of this "
                 "semantic context snapshot."
             )
-        lookup = contexts if contexts is not None else frozen_semantic_contexts(snapshot)
+        lookup = contexts
         if segment_id in lookup:
             result["_semantic_context"] = dict(lookup[segment_id])
     return result

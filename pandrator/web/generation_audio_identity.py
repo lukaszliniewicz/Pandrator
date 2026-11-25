@@ -343,6 +343,7 @@ class AudioIdentityContext:
         _cast_segment_ids: Collection[str] | None = None,
         _isolate_segment_errors: bool = False,
         _semantic_contexts: dict[str, dict[str, str]] | None = None,
+        _parsed_markup: ParsedMarkupMemo | None = None,
     ):
         from .generation_cast_runtime import filter_segment_tts_override
         from .settings_policy import adapt_runtime_settings
@@ -377,8 +378,13 @@ class AudioIdentityContext:
         self._material_settings_cache: dict[str, dict[str, Any]] = {}
         # Validated characters and cast of the pinned controls, for this pass.
         self._validated_controls: dict[str, tuple[object, Any]] = {}
-        # Speech XML this context's own cast freeze parsed, for its renders.
-        self._parsed_markup: ParsedMarkupMemo = {}
+        # Speech XML this context's own cast freeze parsed, for its renders. A
+        # caller that froze and then computes identities in one request shares
+        # its memo: a record is a pure function of its key and the characters,
+        # so sharing it keeps every identity fresh.
+        self._parsed_markup: ParsedMarkupMemo = (
+            _parsed_markup if _parsed_markup is not None else {}
+        )
         self._voice_reference_cache: dict[str, Any] = {}
         self._service_id_cache: dict[str, str] = {}
         self._inspection_catalogue_copies: dict[int, Any] = {}
@@ -1068,6 +1074,7 @@ def plan_audio_identities(
     session: Session, revision_id: str, snapshot: dict[str, Any], *, segment_ids: Collection[str] | None = None,
     _pending_proof: PendingSpeechProof | None = None,
     _semantic_contexts: dict[str, dict[str, str]] | None = None,
+    _parsed_markup: ParsedMarkupMemo | None = None,
 ) -> dict[str, dict[str, Any]]:
     """One identity per non-removed block, taken in the block's ordinal order.
 
@@ -1085,7 +1092,7 @@ def plan_audio_identities(
     query = query.order_by(GenerationSegment.ordinal)
     context = AudioIdentityContext(
         session, snapshot, _pending_proof=_pending_proof, _live_cast_material=False,
-        _semantic_contexts=_semantic_contexts,
+        _semantic_contexts=_semantic_contexts, _parsed_markup=_parsed_markup,
     )
     return {
         segment.id: context.for_segment(segment)

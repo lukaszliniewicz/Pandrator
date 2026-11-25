@@ -75,6 +75,7 @@ from pandrator.web.generation_audio_identity import (
 )
 from pandrator.web.generation_performance_snapshot import (
     freeze_generation_performance_snapshot,
+    frozen_semantic_contexts,
     performance_runtime_settings,
     segment_performance_settings,
 )
@@ -860,15 +861,20 @@ def test_a_scoped_snapshot_refuses_a_block_outside_its_scope(directed_plan):
         settings = {**performance_runtime_settings(scoped), "performance_enabled": False}
         assert "_semantic_context" in segment_performance_settings(
             settings, scoped, plan.ids[0], "Line 0 here.",
+            contexts=frozen_semantic_contexts(scoped),
         )
         with pytest.raises(RuntimeError, match="outside the frozen scope"):
-            segment_performance_settings(settings, scoped, plan.ids[2], "Line 2 here.")
+            segment_performance_settings(
+                settings, scoped, plan.ids[2], "Line 2 here.",
+                contexts=frozen_semantic_contexts(scoped),
+            )
         # The same block has its window in a whole-revision snapshot.
         whole = copy.deepcopy(snapshot)
         freeze_generation_performance_snapshot(session, plan.revision_id, whole)
         for segment_id in plan.ids:
             assert "_semantic_context" in segment_performance_settings(
                 settings, whole, segment_id, "Line here.",
+                contexts=frozen_semantic_contexts(whole),
             ), segment_id
 
 
@@ -1323,7 +1329,8 @@ def test_cast_freeze_repeats_no_lookup_or_copy_per_segment(varied_plan):
 
 @dataclass
 class SharedWork:
-    """XML parses in the render planner and provider registries built by the cast runtime."""
+    """XML parses in the cast freeze's remap and the render planner, and
+    provider registries built by the cast runtime."""
 
     parses: int = 0
     registries: int = 0
@@ -1333,11 +1340,16 @@ class SharedWork:
 def _count_shared_work():
     work = SharedWork()
     real_parse = generation_rendering.parse_speech_markup
+    real_cast_parse = cast_runtime.parse_speech_markup
     real_registry = cast_runtime.TtsProviderRegistry
 
     def parse(*args, **kwargs):
         work.parses += 1
         return real_parse(*args, **kwargs)
+
+    def cast_parse(*args, **kwargs):
+        work.parses += 1
+        return real_cast_parse(*args, **kwargs)
 
     def registry(*args, **kwargs):
         work.registries += 1
@@ -1345,6 +1357,7 @@ def _count_shared_work():
 
     with ExitStack() as stack:
         stack.enter_context(patch.object(generation_rendering, "parse_speech_markup", parse))
+        stack.enter_context(patch.object(cast_runtime, "parse_speech_markup", cast_parse))
         stack.enter_context(patch.object(cast_runtime, "TtsProviderRegistry", registry))
         yield work
 
@@ -1378,12 +1391,14 @@ def test_a_context_freeze_shares_its_parse_and_registry_without_changing_identit
     assert all("performance_error" not in value for value in identities.values()), identities
     assert len({value["settings_hash"] for value in identities.values()}) >= 3
     with_xml = sum(1 for segment_id in ids if KINDS[plan.ids.index(segment_id)] != "narration")
-    # Measured on the code before the sharing, whole plan: 20 parses (one by
-    # the freeze and one by the identity render for each of the 10 XML
-    # segments) and 14 provider registries (2 for each of the 2 cast keys the
-    # freeze resolved, 1 for each of the 10 retained pin checks of the identity
-    # render). Now 10 and 1. For the 6-segment page: 10 and 9, now 5 and 1.
-    assert work.parses == with_xml and reference_work.parses == 2 * with_xml, (work, reference_work)
+    # Measured before the sharing, whole plan: 20 planner parses (one by the
+    # cast freeze's render planning and one by the identity render for each of
+    # the 10 XML segments) and 14 provider registries (2 for each of the 2 cast
+    # keys the freeze resolved, 1 for each of the 10 retained pin checks of the
+    # identity render). Now one remap parse per XML block is all: 10 and 1. The
+    # unshared pass loses the memo for both renders, 30. For the 6-segment
+    # page: 5 and 15, and 1 registry either way.
+    assert work.parses == with_xml and reference_work.parses == 3 * with_xml, (work, reference_work)
     assert work.registries == 1, work
     assert reference_work.registries > len(ids), reference_work
 

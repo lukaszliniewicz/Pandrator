@@ -1,6 +1,7 @@
 """Casting reaches the real generation runner without splitting logical takes."""
 
 import threading
+import xml.etree.ElementTree as ET
 from copy import deepcopy
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ import pytest
 from pydub import AudioSegment
 from sqlalchemy import select
 
+from pandrator.logic.speech_markup import parse_speech_markup
 from pandrator.logic.speech_performance import compile_performance
 from pandrator.web import models as m
 from pandrator.web import plan_blocks
@@ -1228,3 +1230,140 @@ def test_configured_annotation_only_skips_word_rewriting_and_retains_srt_markup(
             )
         )
         assert cue.metadata_json["speech_xml"] == xml
+
+
+# The remap and its memo -----------------------------------------------------
+
+def _remap_twice(
+    xml: str, segment_id: str, text: str, characters: list[dict]
+) -> str:
+    """Keep the two-parse ``remap_markup`` of 7d192acf as the parity oracle."""
+    # Validate before ElementTree touches the input (DTD/entity guards and bounds).
+    import re
+
+    match = re.search(r'<segment\s[^>]*\bid\s*=\s*["\']([^"\']+)', xml)
+    if not match:
+        raise ValueError("Speech XML must have a segment ID.")
+    parsed = parse_speech_markup(
+        xml,
+        expected_segment_id=match.group(1),
+        expected_text=text,
+        characters=characters,
+    )
+    root = ET.fromstring(parsed.xml)
+    root.set("id", segment_id)
+    return parse_speech_markup(
+        ET.tostring(root, encoding="unicode"),
+        expected_segment_id=segment_id,
+        expected_text=text,
+        characters=characters,
+    ).xml
+
+
+def test_remap_markup_matches_the_two_parse_round_trip():
+    from pandrator.web.generation_cast_runtime import remap_markup
+    from tests.test_speech_markup import (
+        REMAP_CHARACTERS,
+        REMAP_DOCUMENTS,
+        REMAP_REFUSED_DOCUMENTS,
+    )
+
+    for label, xml, text in REMAP_DOCUMENTS:
+        for target in ("a", "b"):
+            assert remap_markup(xml, target, text, REMAP_CHARACTERS) == _remap_twice(
+                xml, target, text, REMAP_CHARACTERS
+            ), (label, target)
+    for _label, xml, text in REMAP_REFUSED_DOCUMENTS:
+        for target in ("a", "b"):
+            with pytest.raises(ValueError):
+                _remap_twice(xml, target, text, REMAP_CHARACTERS)
+            with pytest.raises(ValueError):
+                remap_markup(xml, target, text, REMAP_CHARACTERS)
+
+
+def test_a_carriage_return_now_remaps_where_the_round_trip_lost_it():
+    from pandrator.web.generation_cast_runtime import remap_markup
+
+    xml = '<segment id="a">one&#13;two</segment>'
+    text = "one\rtwo"
+    assert remap_markup(xml, "b", text, []) == '<segment id="b">one&#13;two</segment>'
+    with pytest.raises(ValueError):
+        _remap_twice(xml, "b", text, [])
+
+
+def test_the_remap_memo_reuses_a_parse_for_the_same_inputs(monkeypatch):
+    from pandrator.web import generation_cast_runtime, generation_rendering
+    from pandrator.web.generation_cast_runtime import remapped_markup
+    from tests.test_speech_markup import REMAP_CHARACTERS
+
+    parses: list[str] = []
+    for module in (generation_cast_runtime, generation_rendering):
+        real_parse = module.parse_speech_markup
+
+        def parse(*args, _real=real_parse, **kwargs):
+            parses.append(kwargs["expected_segment_id"])
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(module, "parse_speech_markup", parse)
+
+    text = "Plain text."
+    xml = '<segment id="a">Plain text.</segment>'
+    memo: dict = {}
+    first = remapped_markup(
+        xml, "a", text, REMAP_CHARACTERS, _parsed_markup=memo
+    )
+    assert parses == ["a"]
+    # The canonical XML under this block's own ID is what was remembered.
+    assert (
+        remapped_markup(xml, "a", text, REMAP_CHARACTERS, _parsed_markup=memo)
+        is first
+    )
+    assert parses == ["a"]
+    # A remap to another ID stores its own canonical XML, which then hits.
+    other = remapped_markup(
+        xml, "b", text, REMAP_CHARACTERS, _parsed_markup=memo
+    )
+    assert parses == ["a", "a"]
+    assert (
+        remapped_markup(
+            other.xml, "b", text, REMAP_CHARACTERS, _parsed_markup=memo
+        )
+        is other
+    )
+    assert parses == ["a", "a"]
+    # An equal but not identical characters list hits.
+    assert (
+        remapped_markup(
+            other.xml, "b", text, deepcopy(REMAP_CHARACTERS), _parsed_markup=memo
+        )
+        is other
+    )
+    assert parses == ["a", "a"]
+    # A different list parses for itself and leaves the first entry in place.
+    changed = deepcopy(REMAP_CHARACTERS)
+    changed[0]["display_name"] = "Someone Else"
+    own = remapped_markup(other.xml, "b", text, changed, _parsed_markup=memo)
+    assert own is not other
+    assert parses == ["a", "a", "b"]
+    assert memo[(other.xml, "b", text)] == (REMAP_CHARACTERS, other)
+    # A failed parse is never remembered, and raises again.
+    for _attempt in range(2):
+        with pytest.raises(ValueError, match="does not match expected_text"):
+            remapped_markup(
+                other.xml, "b", "Different text.", REMAP_CHARACTERS,
+                _parsed_markup=memo,
+            )
+    assert parses == ["a", "a", "b", "b", "b"]
+    # A render planning that receives the canonical XML finds the same record.
+    from pandrator.web.generation_rendering import build_render_parts
+
+    build_render_parts(
+        text,
+        {"casting_enabled": False, "performance_enabled": False},
+        speech_xml=other.xml,
+        segment_id="b",
+        controls={"characters": REMAP_CHARACTERS, "cast": {}},
+        _read_only_controls=True,
+        _parsed_markup=memo,
+    )
+    assert parses == ["a", "a", "b", "b", "b"]

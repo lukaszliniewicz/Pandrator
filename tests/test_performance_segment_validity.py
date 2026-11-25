@@ -24,6 +24,7 @@ from pandrator.web import performance_plans as plans
 from pandrator.web import performance_validity as validity
 from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.generation_performance_snapshot import (
+    frozen_semantic_contexts,
     refuse_review_segments,
     segment_performance_settings,
 )
@@ -1262,7 +1263,10 @@ def test_a_selected_freeze_covers_the_book_and_names_its_blocks(cast_case, monke
     case, _plan, _before, _work = cast_case
     calls: list[tuple[list[str] | None, list[str] | None]] = []
 
-    def capture(session, revision_id, snapshot, *, segments=None, strict_ids=None):
+    def capture(
+        session, revision_id, snapshot, *, segments=None, strict_ids=None,
+        _parsed_markup=None,
+    ):
         calls.append(
             (
                 None if segments is None else [row.id for row in segments],
@@ -1442,9 +1446,12 @@ def test_a_blank_unremoved_block_has_no_performance_settings(case):
     assert blank not in snapshot["performance_snapshot"]["annotations"]
     # The plan judge treats a blank block as silent, so a run holds no
     # speaker performance for it and must not fail looking one up.
-    assert "_performance" not in segment_performance_settings(settings, snapshot, blank, "   ")
+    assert "_performance" not in segment_performance_settings(
+        settings, snapshot, blank, "   ", contexts=frozen_semantic_contexts(snapshot)
+    )
     spoken = segment_performance_settings(
-        settings, snapshot, case["segment_ids"][0], "The request was rejected."
+        settings, snapshot, case["segment_ids"][0], "The request was rejected.",
+        contexts=frozen_semantic_contexts(snapshot),
     )
     assert "_performance" in spoken
 

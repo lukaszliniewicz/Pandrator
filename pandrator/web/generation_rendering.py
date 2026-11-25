@@ -24,7 +24,7 @@ from pandrator.logic.speech_markup import (
     markup_to_annotation,
     parse_speech_markup,
 )
-from pandrator.logic.speech_performance import Delivery, validate_annotation
+from pandrator.logic.speech_performance import Delivery, copy_record, validate_annotation
 
 from .speech_input_contracts import (
     PROJECT_SPEECH_INPUT_KEY,
@@ -586,7 +586,9 @@ def build_render_parts(
         )
     casting_enabled = bool(settings.get("casting_enabled", False))
     strict_single_voice = is_strict_single_voice(settings)
-    copy_settings = _settings_copy if _settings_copy is not None else deepcopy
+    # Equal to ``deepcopy``, without a call for each of the hundred or so flat
+    # values of a settings record.
+    copy_settings = _settings_copy if _settings_copy is not None else copy_record
     planned: list[_PlannedSpan] = []
     for span in parsed.spans:
         prepared = copy_settings(settings)

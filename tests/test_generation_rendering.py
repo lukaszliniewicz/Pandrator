@@ -707,3 +707,41 @@ def test_execution_rejects_missing_audio_without_returning_a_partial_result():
     with pytest.raises(RuntimeError, match=r"Speech part 1 produced no audio\."):
         execute_render_parts(parts, synthesize=synthesize, cancelled=lambda: False)
     assert synthesized == ["First.", "Second."]
+
+
+def test_the_planner_copies_nested_settings_like_deepcopy():
+    """The default copy is ``copy_record``; it must isolate nested values."""
+    from copy import deepcopy
+
+    settings = {
+        "casting_enabled": True,
+        "performance_enabled": False,
+        "voice": "base",
+        "_nested": {"a": [1, {"b": 2}]},
+        "extra_list": [{"x": 1}],
+    }
+    markup = (
+        '<segment id="s"><speaker g="female">Hello </speaker>'
+        '<speaker g="male">world</speaker></segment>'
+    )
+    planned = build_render_parts(
+        "Hello world", settings, speech_xml=markup, segment_id="s", controls=CONTROLS
+    )
+    expected = build_render_parts(
+        "Hello world", settings, speech_xml=markup, segment_id="s",
+        controls=CONTROLS, _settings_copy=deepcopy,
+    )
+    assert planned == expected
+    assert len(planned) == 2
+    first, second = planned
+    # No part shares a nested object with the input or with another part.
+    assert first["settings"]["_nested"] is not settings["_nested"]
+    assert first["settings"]["extra_list"] is not settings["extra_list"]
+    assert second["settings"]["_nested"] is not first["settings"]["_nested"]
+    # Changing one part's nested value leaves the input and the other part.
+    first["settings"]["_nested"]["a"][1]["b"] = 99
+    first["settings"]["extra_list"][0]["x"] = 99
+    assert settings["_nested"] == {"a": [1, {"b": 2}]}
+    assert settings["extra_list"] == [{"x": 1}]
+    assert second["settings"]["_nested"] == {"a": [1, {"b": 2}]}
+    assert second["settings"]["extra_list"] == [{"x": 1}]

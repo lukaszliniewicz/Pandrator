@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
@@ -86,6 +86,9 @@ from .source_library import SourceLibraryService as SourceLibraryService
 from .source_resolution import resolve_primary_source as resolve_primary_source
 from .speech_plan_workspace import SEGMENT_CHANGED_MESSAGE, SEGMENTS_CHANGED_MESSAGE
 from .workspace_settings import WorkspaceSettingsService as WorkspaceSettingsService
+
+if TYPE_CHECKING:
+    from .generation_rendering import ParsedMarkupMemo
 
 # Changes whenever assembly output changes for the same settings; it is part of
 # the stored assembly snapshot, so earlier assemblies no longer match. Bumping
@@ -1602,6 +1605,9 @@ class GenerationService(GenerationHistoryReader):
                     prepared["speaker_plan_waiver"] = (
                         waiver["plan_id"] if waiver is not None else None
                     )
+                # One parse per block for the whole start: the freeze and the
+                # identity pass share the records.
+                parsed_markup: ParsedMarkupMemo = {}
                 freeze_speech_snapshot(
                     session,
                     revision_id,
@@ -1615,6 +1621,7 @@ class GenerationService(GenerationHistoryReader):
                     _missing_audible_selection=(missing_audible_selection if retain_speech_inputs else None),
                     _carried_cast_snapshot=carried_cast,
                     _missing_narrator_selection=(missing_narrator_selection if retain_speech_inputs else None),
+                    _parsed_markup=parsed_markup,
                 )
                 # The job compares the identities of the blocks it renders
                 # (``resume_segment_ids`` resumes the same request), and only a
@@ -1628,6 +1635,7 @@ class GenerationService(GenerationHistoryReader):
                     session, revision_id, snapshot,
                     segment_ids=identity_segment_ids,
                     _pending_proof=speech_preparation.pending_proof if speech_preparation is not None else None,
+                    _parsed_markup=parsed_markup,
                 )
                 prepared["frozen_snapshot"] = snapshot
                 if speech_preparation is not None:

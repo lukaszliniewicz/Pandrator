@@ -870,6 +870,36 @@ def start_stale(bench: Bench) -> Callable[[], dict[str, Any] | None]:
     return _start_preserving(bench, "stale")
 
 
+@scenario("start_full")
+def start_full(bench: Bench) -> Callable[[], dict[str, Any] | None]:
+    """A start of every block; the queued run is cancelled afterwards.
+
+    ``start_ms`` is the start request; the table's wall time also holds the
+    cancel and the job that consumes it, both untimed, so the next repeat
+    finds an idle session.
+    """
+
+    def run() -> dict[str, Any]:
+        started = time.perf_counter()
+        result = bench.generation.start(
+            bench.session_id,
+            run_override=copy.deepcopy(TTS_OVERRIDE),
+        )
+        start_ms = round((time.perf_counter() - started) * 1000, 3)
+        bench.generation.cancel(result["id"])
+        with _stubbed_speech(bench.handlers):
+            worker = Worker(
+                bench.services["jobs"],
+                "bench-plan",
+                handlers=bench.handlers.handler_registry,
+                kinds={"generation.run"},
+            )
+            worker.run_once()
+        return {"start_ms": start_ms}
+
+    return run
+
+
 @scenario("prepare_same")
 def prepare_same(bench: Bench) -> Callable[[], dict[str, Any] | None]:
     records: list[dict[str, Any]] = []

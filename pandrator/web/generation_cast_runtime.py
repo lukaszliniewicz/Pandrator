@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Collection, Mapping
 from copy import deepcopy
@@ -9,7 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import select
 
-from pandrator.logic.speech_markup import parse_speech_markup
+from pandrator.logic.speech_markup import ParsedSpeechMarkup, parse_speech_markup
 from pandrator.logic.speech_performance import content_hash, resolve_capabilities
 from pandrator.logic.tts_service_identity import normalize_service_id
 
@@ -81,10 +82,32 @@ def filter_segment_tts_override(
     return result
 
 
-def remap_markup(xml: str, segment_id: str, text: str, characters: list[dict]) -> str:
-    # Validate before ElementTree touches the input (DTD/entity guards and bounds).
-    import re
+def remapped_markup(
+    xml: str, segment_id: str, text: str, characters: list[dict],
+    *, _parsed_markup: ParsedMarkupMemo | None = None,
+) -> ParsedSpeechMarkup:
+    """Parse one block's markup under another ID, optionally through a memo.
 
+    An entry under ``(xml, segment_id, text)`` is this block's parse of
+    exactly that XML: stored by ``build_render_parts`` after parsing it, or
+    stored here under the canonical XML this function returned, which parses
+    to an equal record. So a hit answers "remap this" as well as "parse
+    this": XML that already carries this block's ID is remapped to itself.
+    An entry is reused only for equal ``characters``, the only other thing
+    the parser reads. The first writer keeps its entry (``setdefault``): a
+    caller with other characters parses for itself and leaves the entry to
+    the callers that share the first one's characters, so two catalogues
+    cannot evict each other block after block. A failed parse is never
+    remembered.
+    """
+    memo = _parsed_markup
+    if memo is not None:
+        remembered = memo.get((xml, segment_id, text))
+        if remembered is not None and (
+            remembered[0] is characters or remembered[0] == characters
+        ):
+            return remembered[1]
+    # Validate before ElementTree touches the input (DTD/entity guards and bounds).
     match = re.search(r'<segment\s[^>]*\bid\s*=\s*["\']([^"\']+)', xml)
     if not match:
         raise ValueError("Speech XML must have a segment ID.")
@@ -93,15 +116,15 @@ def remap_markup(xml: str, segment_id: str, text: str, characters: list[dict]) -
         expected_segment_id=match.group(1),
         expected_text=text,
         characters=characters,
+        assign_segment_id=segment_id,
     )
-    root = ET.fromstring(parsed.xml)
-    root.set("id", segment_id)
-    return parse_speech_markup(
-        ET.tostring(root, encoding="unicode"),
-        expected_segment_id=segment_id,
-        expected_text=text,
-        characters=characters,
-    ).xml
+    if memo is not None:
+        memo.setdefault((parsed.xml, segment_id, text), (characters, parsed))
+    return parsed
+
+
+def remap_markup(xml: str, segment_id: str, text: str, characters: list[dict]) -> str:
+    return remapped_markup(xml, segment_id, text, characters).xml
 
 
 def _binding_key(binding: dict) -> str:
@@ -743,7 +766,10 @@ def freeze_cast_snapshot(
     ``_freeze_segment_ids`` limits the freeze itself to those segments (a page
     listing); ``validate_segment_ids`` only limits which entries must resolve.
     ``_parsed_markup`` keeps each segment's parsed XML for a later render in
-    the same request (see ``build_render_parts``).
+    the same request (see ``build_render_parts``): a segment's parse is
+    stored under the canonical XML it was remapped to, so the render planning
+    below and a later freeze in the same request find it (see
+    ``remapped_markup``).
     """
     from .generation_rendering import build_render_parts
 
@@ -818,7 +844,10 @@ def freeze_cast_snapshot(
         if carried_entry is not None:
             xml = carried_entry.get("speech_xml")
         if xml:
-            xml = remap_markup(xml, segment.id, text, scoped_controls["characters"])
+            xml = remapped_markup(
+                xml, segment.id, text, scoped_controls["characters"],
+                _parsed_markup=_parsed_markup,
+            ).xml
         voice_binding = segment_voice_binding(segment, snapshot)
         if carried_entry is not None:
             voice_binding = deepcopy(carried_entry.get("voice_binding"))

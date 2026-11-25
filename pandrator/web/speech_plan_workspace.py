@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import select
 
@@ -47,6 +47,9 @@ from .speech_plan_context import (
     signature_matches as signature_matches,
 )
 
+if TYPE_CHECKING:
+    from .generation_rendering import ParsedMarkupMemo
+
 
 def freeze_speech_snapshot(
     session,
@@ -60,6 +63,7 @@ def freeze_speech_snapshot(
     _missing_narrator_selection: MissingSpeechSelection | None = None,
     _missing_audible_selection: MissingSpeechSelection | None = None,
     _carried_cast_snapshot: dict[str, Any] | None = None,
+    _parsed_markup: ParsedMarkupMemo | None = None,
 ) -> None:
     """Freeze plan metadata and language bindings for all or selected segments.
 
@@ -72,7 +76,11 @@ def freeze_speech_snapshot(
     With casting on, a revision that lost its lineage's speaker plan refuses the
     freeze unless it was acknowledged (``allow_without_speaker_plan`` for the
     request that acknowledges it).
+    ``_parsed_markup`` is shared with the cast freeze and the boundary freeze,
+    so a block's markup is parsed once for both; without one each freeze keeps
+    its own memo.
     """
+    parsed_markup = _parsed_markup if _parsed_markup is not None else {}
     revision = session.get(m.GenerationPlanRevision, revision_id)
     if revision is not None and (revision.operation_json or {}).get("draft"):
         raise RevisionConflict("Adopt this resegmentation draft with a topology restore before generation.")
@@ -120,6 +128,7 @@ def freeze_speech_snapshot(
             _root_binding=bind_root if defer_root else None,
             _carried_snapshot=_carried_cast_snapshot,
             refuse_review=True, review_scope=segment_ids,
+            _parsed_markup=parsed_markup,
         )
     )
     if defer_root and not snapshot.get("generation_control_snapshot"):
@@ -158,6 +167,7 @@ def freeze_speech_snapshot(
         snapshot,
         segments=boundary_rows,
         strict_ids=None if segment_ids is None else segment_ids,
+        _parsed_markup=parsed_markup,
     )
     if revision is not None and (
         explicit or performance_frozen or session.get(m.SpeechPlanReview, revision_id)
@@ -193,10 +203,18 @@ def freeze_speech_snapshot(
         records: dict[tuple[str, str, str, str], dict[str, Any]] = {}
         bindings: dict[str, dict[str, Any]] = {}
         service_config_cache: dict = {}
+        # Every block's windows are built here once. Built per block, a start
+        # of every block cost the square of the book.
+        contexts = (
+            frozen_semantic_contexts(snapshot)
+            if str(effective_tts.get("tts_context_mode") or "off") != "off"
+            else {}
+        )
         for segment in segments:
             segment_text = segment.optimized_text or segment.text
             segment_settings = segment_performance_settings(
                 effective_tts, snapshot, segment.id, segment_text,
+                contexts=contexts,
                 _service_config_cache=service_config_cache,
             )
             segment_language = str(segment.language or "").strip()

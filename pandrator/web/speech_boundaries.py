@@ -6,15 +6,19 @@ import logging
 import re
 from collections.abc import Collection, Iterable, Mapping
 from copy import deepcopy
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from pandrator.logic.speech_markup import ParsedSpeechMarkup, parse_speech_markup
+from pandrator.logic.speech_markup import ParsedSpeechMarkup
 from pandrator.logic.speech_performance import content_hash
 
 from . import models as m
-from .generation_cast_runtime import remap_markup
+from .generation_cast_runtime import remapped_markup
 from .generation_controls import get_generation_controls
+
+if TYPE_CHECKING:
+    from .generation_rendering import ParsedMarkupMemo
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +130,7 @@ def freeze_boundaries(
     *,
     segments: Iterable[m.GenerationSegment] | None = None,
     strict_ids: Collection[str] | None = None,
+    _parsed_markup: ParsedMarkupMemo | None = None,
 ) -> None:
     """Freeze every given block's pause into ``snapshot["speech_boundaries"]``.
 
@@ -133,6 +138,9 @@ def freeze_boundaries(
     A collection makes every row outside it lenient: its unreadable markup is
     frozen as if it had no boundary and its unresolved voices are left out, so
     a block the run does not render cannot refuse the start.
+    ``_parsed_markup`` reuses a caller's parse of a block's markup, only for
+    the same XML, block, text and equal characters; without one the freeze
+    keeps its own memo.
     """
     revision = session.get(m.GenerationPlanRevision, revision_id)
     plan = session.get(m.GenerationPlan, revision.plan_id) if revision else None
@@ -155,7 +163,10 @@ def freeze_boundaries(
     # One catalogue for this freeze; cast spans would otherwise each rebuild it.
     service_config_cache: dict = {}
     # Built on the first row that needs voices, once for the whole freeze.
-    contexts: dict[str, dict[str, str]] | None = None
+    contexts: dict[str, dict[str, str]] = {}
+    contexts_built = False
+    memo = _parsed_markup if _parsed_markup is not None else {}
+    validated_controls: dict[str, tuple[object, Any]] = {}
     voice_gap = int((snapshot.get("audio") or {}).get("voice_change_silence_ms") or 0)
     strict_wanted = None if strict_ids is None else set(strict_ids)
     rows = (
@@ -189,12 +200,8 @@ def freeze_boundaries(
                     )
                 markup_characters = current_characters
             try:
-                xml = remap_markup(xml, row.id, text, markup_characters)
-                parsed = parse_speech_markup(
-                    xml,
-                    expected_segment_id=row.id,
-                    expected_text=text,
-                    characters=markup_characters,
+                parsed = remapped_markup(
+                    xml, row.id, text, markup_characters, _parsed_markup=memo,
                 )
             except ValueError:
                 if strict:
@@ -234,11 +241,13 @@ def freeze_boundaries(
                 # its voices matter here, and those come from the cast freeze.
                 settings["performance_enabled"] = False
             try:
-                if contexts is None and str(
-                    settings.get("tts_context_mode") or "off"
-                ) != "off":
+                if (
+                    not contexts_built
+                    and str(settings.get("tts_context_mode") or "off") != "off"
+                ):
                     # Every row would otherwise rebuild every block's windows.
                     contexts = frozen_semantic_contexts(snapshot)
+                    contexts_built = True
                 settings = segment_performance_settings(
                     settings, snapshot, row.id, text,
                     contexts=contexts,
@@ -247,6 +256,11 @@ def freeze_boundaries(
                 parts = segment_render_parts(
                     settings, snapshot, row.id, text,
                     _service_config_cache=service_config_cache,
+                    # The snapshot is shared by every row and only read here,
+                    # as in the identity pass.
+                    _read_only_controls=True,
+                    _validated_controls=validated_controls,
+                    _parsed_markup=memo,
                 )
             except ValueError:
                 if strict:

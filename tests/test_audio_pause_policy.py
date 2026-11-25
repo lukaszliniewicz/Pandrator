@@ -678,9 +678,10 @@ def test_a_kept_block_whose_voices_fail_is_left_out_of_the_voice_pairing(
     real = generation_cast_runtime.segment_render_parts
 
     def failing(settings, snapshot, segment_id, text, **options):
-        # Only the boundary freeze asks without the identity's inspection
-        # options; the run's own blocks must still resolve as they always did.
-        if segment_id == ids[1] and not options.get("_read_only_controls"):
+        # Only the boundary freeze asks without the identity pass's own
+        # binding check; the run's own blocks must still resolve as they
+        # always did.
+        if segment_id == ids[1] and "_validate_binding" not in options:
             raise ValueError("these voices are unavailable")
         return real(settings, snapshot, segment_id, text, **options)
 
@@ -739,7 +740,7 @@ def test_a_rendered_block_whose_voices_fail_refuses_the_start(case, monkeypatch)
     real = generation_cast_runtime.segment_render_parts
 
     def failing(settings, snapshot, segment_id, text, **options):
-        if segment_id == ids[2] and not options.get("_read_only_controls"):
+        if segment_id == ids[2] and "_validate_binding" not in options:
             raise ValueError("these voices are unavailable")
         return real(settings, snapshot, segment_id, text, **options)
 
@@ -747,3 +748,132 @@ def test_a_rendered_block_whose_voices_fail_refuses_the_start(case, monkeypatch)
     refused = start_run(case, [ids[2]])
     assert refused.status_code == 409, refused.get_json()
     assert "these voices are unavailable" in refused.get_json()["error"]["message"]
+
+
+def test_a_freeze_builds_the_context_windows_once_whatever_blocks_it_names(
+    case, monkeypatch
+):
+    """The language pass asks once for every block's windows, not once a block."""
+    from pandrator.web import generation_performance_snapshot
+    from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
+    from tests.test_performance_plans import adopt, create
+    from tests.test_performance_segment_validity import cast_settings, live_snapshot
+
+    adopt(case, create(case))
+    cast_settings(case, tts_context_mode="before")
+    assert len(case["segment_ids"]) > 1
+
+    calls: list[int] = []
+    real = generation_performance_snapshot.semantic_context_window
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(
+        generation_performance_snapshot, "semantic_context_window", counted
+    )
+    with case["services"]["database"].session() as session:
+        one = live_snapshot(case)
+        freeze_speech_snapshot(
+            session, case["revision_id"], one, explicit=True,
+            segment_ids=[case["segment_ids"][0]],
+        )
+    assert one["semantic_context_snapshot"]["units"]
+    one_block_builds = len(calls)
+    assert one_block_builds
+    assert set(one["tts_language_snapshot"]["bindings"]) == {case["segment_ids"][0]}
+    calls.clear()
+    with case["services"]["database"].session() as session:
+        every = live_snapshot(case)
+        freeze_speech_snapshot(session, case["revision_id"], every, explicit=True)
+    assert every["semantic_context_snapshot"]["units"]
+    # The same number of builds for one block and for the whole book.
+    assert len(calls) == one_block_builds
+    assert set(every["tts_language_snapshot"]["bindings"]) == set(case["segment_ids"])
+
+
+def _count_markup_parses(monkeypatch) -> list[str]:
+    """Count every XML parse below ``parse_speech_markup``."""
+    from pandrator.logic import speech_markup
+
+    parsed: list[str] = []
+    real = speech_markup._parse_xml
+
+    def counted(xml):
+        parsed.append(xml)
+        return real(xml)
+
+    monkeypatch.setattr(speech_markup, "_parse_xml", counted)
+    return parsed
+
+
+def test_a_start_of_every_block_parses_each_blocks_markup_once(case, monkeypatch):
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    parsed = _count_markup_parses(monkeypatch)
+    started = start_run(case)
+    assert started.status_code == 202, started.get_json()
+    assert len(parsed) == len(ids)
+
+
+def test_a_start_of_one_block_still_parses_each_blocks_markup_once(case, monkeypatch):
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    parsed = _count_markup_parses(monkeypatch)
+    started = start_run(case, [ids[0]])
+    assert started.status_code == 202, started.get_json()
+    # The cast freeze and the whole-book pause map still read every block.
+    assert len(parsed) == len(ids)
+
+
+def test_a_starting_pause_map_matches_a_standalone_boundary_freeze(case):
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    started = start_run(case, [ids[0]])
+    assert started.status_code == 202, started.get_json()
+    with case["services"]["database"].session() as session:
+        snapshot = deepcopy(
+            session.get(m.GenerationRun, started.get_json()["id"]).settings_snapshot_json
+        )
+        from_run = snapshot.pop("speech_boundaries")
+        freeze_boundaries(session, case["revision_id"], snapshot)
+    assert from_run == snapshot["speech_boundaries"]
+
+
+def test_a_character_edit_between_plan_and_cast_costs_one_more_parse(case, monkeypatch):
+    """The plan's dictionary and the current characters may differ.
+
+    The boundary freeze then reads with its own characters, so it parses each
+    block once more; the cast freeze's records still serve the render planning
+    and the identity pass, and the pauses an unedited start froze are the same.
+    """
+    from pandrator.web.generation_controls import (
+        get_generation_controls,
+        save_generation_controls,
+    )
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    with case["services"]["database"].session() as session:
+        controls = get_generation_controls(session, case["session_id"])
+        characters = deepcopy(controls["characters"])
+        characters[0]["notes"] = "A note added after the plan was adopted."
+        save_generation_controls(
+            session, case["session_id"],
+            expected_revision=controls["revision"], characters=characters,
+        )
+    parsed = _count_markup_parses(monkeypatch)
+    started = start_run(case)
+    assert started.status_code == 202, started.get_json()
+    assert len(parsed) == 2 * len(ids)
+    with case["services"]["database"].session() as session:
+        snapshot = deepcopy(
+            session.get(m.GenerationRun, started.get_json()["id"]).settings_snapshot_json
+        )
+        from_run = snapshot.pop("speech_boundaries")
+        freeze_boundaries(session, case["revision_id"], snapshot)
+    assert from_run == snapshot["speech_boundaries"]
