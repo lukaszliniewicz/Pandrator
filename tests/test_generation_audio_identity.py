@@ -1249,10 +1249,198 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             finished = self._run_job(payload, calls=calls)
         self.assertEqual("completed", finished["status"])
         self.assertEqual(1, finished["generated"])
+        with self.database.session() as session:
+            stored = session.get(GenerationRun, started["id"]).settings_snapshot_json
+        # The run froze the two blocks it renders and says so.
+        self.assertEqual(
+            sorted(segment_ids[1:]), stored["performance_snapshot"]["scope"]
+        )
         self.assertEqual(sorted(kept.items()), sorted(self._listed_takes(started["id"]).items()))
         with self.database.session() as session:
             for take_id in kept.values():
                 self.assertTrue(session.get(AudioTake, take_id).is_active)
+
+    def _partial_book(self, name):
+        """A four-block audiobook with an adopted speaker plan, nothing rendered."""
+        session_id, revision_id, segment_ids = self._create_case(
+            [{"text": f"Frozen line {index}."} for index in range(4)], name=name,
+        )
+        self._adopt_performance_plan(session_id, revision_id)
+        return session_id, revision_id, segment_ids
+
+    def test_a_start_of_some_blocks_stores_only_the_blocks_it_renders(self):
+        """A partial start narrows both per-block maps and keeps the rest whole."""
+        from copy import deepcopy
+
+        session_id, _revision, segment_ids = self._partial_book("partial-store")
+        override = self._override(performance_enabled=True, tts_context_mode="both")
+        rendered = [segment_ids[1], segment_ids[2]]
+        # The two blocks the start keeps already have their audio.
+        self._seed_takes(session_id, [segment_ids[0], segment_ids[3]], self._override())
+        whole = self.generation.prepare_start(session_id, run_override=override)
+        try:
+            annotated = deepcopy(
+                whole["frozen_snapshot"]["performance_snapshot"]["annotations"]
+            )
+        finally:
+            self.generation.cleanup_prepared_start(whole)
+        started = self.generation.start(
+            session_id, run_override=override, segment_ids=rendered
+        )
+        calls = []
+        finished = self._run_job(self._job_payload(started["job_id"]), calls=calls)
+        # The two blocks it kept already had audio before this run started, and
+        # its own two are the rest of the book, so it finishes partial.
+        self.assertEqual("partial", finished["status"])
+        with self.database.session() as session:
+            stored = deepcopy(
+                session.get(GenerationRun, started["id"]).settings_snapshot_json
+            )
+            takes = list(session.scalars(select(AudioTake).where(
+                AudioTake.generation_run_id == started["id"],
+            )))
+        cast = stored["generation_control_snapshot"]
+        self.assertEqual(set(rendered), set(cast["segments"]))
+        self.assertEqual(sorted(rendered), cast["scope"])
+        performance = stored["performance_snapshot"]
+        self.assertEqual(sorted(rendered), performance["scope"])
+        self.assertEqual(
+            {key: value for key, value in annotated.items() if key in rendered},
+            performance["annotations"],
+        )
+        # The pause map and the context units stay whole.
+        self.assertEqual(set(segment_ids), set(stored["speech_boundaries"]))
+        context = stored["semantic_context_snapshot"]
+        self.assertEqual(set(segment_ids), {unit["id"] for unit in context["units"]})
+        self.assertNotIn("targets", context)
+        self.assertEqual(set(rendered), set(stored["generation_audio_identities"]))
+        self.assertEqual(
+            sorted(rendered),
+            sorted(take.generation_segment_id for take in takes),
+        )
+        self.assertEqual({"completed"}, {take.status for take in takes})
+
+    def test_a_partial_start_freezes_its_blocks_as_a_whole_start_does(self):
+        """The oracle: one start of every block and one of two, compared."""
+        from copy import deepcopy
+
+        session_id, _revision, segment_ids = self._partial_book("partial-oracle")
+        override = self._override(performance_enabled=True, tts_context_mode="both")
+        rendered = [segment_ids[1], segment_ids[2]]
+        whole = self.generation.prepare_start(session_id, run_override=override)
+        partial = self.generation.prepare_start(
+            session_id, run_override=override, segment_ids=rendered
+        )
+        try:
+            every = deepcopy(whole["frozen_snapshot"])
+            some = deepcopy(partial["frozen_snapshot"])
+        finally:
+            self.generation.cleanup_prepared_start(whole)
+            self.generation.cleanup_prepared_start(partial)
+        for identifier in rendered:
+            self.assertEqual(
+                every["generation_control_snapshot"]["segments"][identifier],
+                some["generation_control_snapshot"]["segments"][identifier],
+            )
+            self.assertEqual(
+                every["performance_snapshot"]["annotations"][identifier],
+                some["performance_snapshot"]["annotations"][identifier],
+            )
+        self.assertEqual(every["speech_boundaries"], some["speech_boundaries"])
+        self.assertEqual(
+            every["semantic_context_snapshot"], some["semantic_context_snapshot"]
+        )
+        whole_cast = every["generation_control_snapshot"]
+        partial_cast = some["generation_control_snapshot"]
+        narrowed = {"segments", "scope", "resolved_bindings"}
+        self.assertEqual(
+            {key: value for key, value in whole_cast.items() if key not in narrowed},
+            {key: value for key, value in partial_cast.items() if key not in narrowed},
+        )
+        # The partial start holds the shared resolutions its blocks use, and
+        # each is the whole start's. This book pins none, so the map is empty.
+        for key, value in partial_cast["resolved_bindings"].items():
+            self.assertEqual(whole_cast["resolved_bindings"][key], value)
+        whole_performance = every["performance_snapshot"]
+        partial_performance = some["performance_snapshot"]
+        narrowed = {"annotations", "scope"}
+        self.assertEqual(
+            {
+                key: value
+                for key, value in whole_performance.items()
+                if key not in narrowed
+            },
+            {
+                key: value
+                for key, value in partial_performance.items()
+                if key not in narrowed
+            },
+        )
+
+    def test_a_start_of_every_block_stores_a_whole_unscoped_snapshot(self):
+        """A start that names every block is a start of every block."""
+        from copy import deepcopy
+
+        session_id, _revision, segment_ids = self._partial_book("every-block")
+        override = self._override(performance_enabled=True)
+        # Nothing is rendered yet, so missing-only names every block.
+        missing = self.generation.start(
+            session_id, run_override=override, missing_only=True
+        )
+        # And an explicit start listing every ID.
+        listed = self.generation.start(
+            session_id, run_override=override, segment_ids=list(segment_ids)
+        )
+        for run in (missing, listed):
+            with self.database.session() as session:
+                stored = deepcopy(
+                    session.get(GenerationRun, run["id"]).settings_snapshot_json
+                )
+            cast = stored["generation_control_snapshot"]
+            self.assertNotIn("scope", cast)
+            self.assertEqual(set(segment_ids), set(cast["segments"]))
+            performance = stored["performance_snapshot"]
+            self.assertNotIn("scope", performance)
+            self.assertEqual(set(segment_ids), set(performance["annotations"]))
+
+    def test_an_assembly_of_a_partial_run_puts_the_whole_books_pauses(self):
+        """Assembly reads the pause map, which a narrowed start stores whole."""
+        session_id, _revision, segment_ids = self._partial_book("assembly-pauses")
+        override = self._override(performance_enabled=True)
+        rendered = [segment_ids[1], segment_ids[2]]
+        # The two blocks the start keeps already have their audio.
+        self._seed_takes(session_id, [segment_ids[0], segment_ids[3]], self._override())
+        whole = self.generation.prepare_start(session_id, run_override=override)
+        try:
+            boundaries = whole["frozen_snapshot"]["speech_boundaries"]
+            expected = [
+                boundaries[identifier]["silence_after_ms"]
+                for identifier in segment_ids
+            ]
+        finally:
+            self.generation.cleanup_prepared_start(whole)
+        started = self.generation.start(
+            session_id, run_override=override, missing_only=True
+        )
+        calls = []
+        finished = self._run_job(self._job_payload(started["job_id"]), calls=calls)
+        self.assertEqual("completed", finished["status"])
+        with self.database.session() as session:
+            stored = session.get(GenerationRun, started["id"]).settings_snapshot_json
+        self.assertEqual(sorted(rendered), stored["generation_control_snapshot"]["scope"])
+        queued = self.generation.create_assembly(
+            session_id, generation_run_id=started["id"],
+            run_override={"output": {"format": "wav"}},
+        )
+        result = self.handlers.assemble_generation_output(
+            {"output_assembly_id": queued["id"]}, lambda *_: None, threading.Event()
+        )
+        with self.database.session() as session:
+            takes = session.get(Artifact, result["artifact_id"]).metadata_json["takes"]
+        pauses = [item["silence_after_ms"] for item in takes]
+        # Every block but the last takes the pause the pause map gives it.
+        self.assertEqual(expected[:-1], pauses[:-1])
+        self.assertEqual(0, pauses[-1])
 
     def test_a_job_decodes_the_frozen_context_windows_once(self):
         from pandrator.web import generation_performance_snapshot

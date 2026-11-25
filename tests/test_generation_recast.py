@@ -877,6 +877,74 @@ def test_completed_recast_null_provider_overlay_matches_desired_cast(recast_case
     assert different["generate_count"] == 1
 
 
+def test_a_recast_after_a_run_of_some_blocks_judges_each_block_by_its_own_run(
+    recast_case,
+):
+    """Fred's blocks are judged against the runs that rendered them.
+
+    The first run rendered every block; a start of the first block alone then
+    rendered it again, so that block's entry is in the second run and the
+    second block's in the first, which the second kept. Neither is unknown for
+    want of an entry.
+    """
+    import threading
+
+    from pydub import AudioSegment
+
+    from pandrator.web.tts_providers import TtsCapabilities
+
+    case = recast_case
+    services = case["services"]
+    database = services["database"]
+    ids = case["segment_ids"]
+    # Fred speaks in the first block and in the second, which the second run
+    # keeps.
+    with database.session() as session:
+        block = plan_blocks.block_by_id(session, ids[1])
+        block.text = "She said goodbye."
+        block.speech_plan_json = {
+            "speech_xml": (
+                f'<segment id="{ids[1]}">She said <dialogue>'
+                '<speaker ref="fred">goodbye.</speaker></dialogue></segment>'
+            )
+        }
+    record(case)
+    started = services["generation"].start(
+        case["session_id"],
+        speech_plan_revision_id=case["revision_id"],
+        segment_ids=[ids[0]],
+    )
+    with database.session() as session:
+        payload = dict(session.get(m.Job, started["job_id"]).payload_json or {})
+        stored = session.get(m.GenerationRun, started["id"]).settings_snapshot_json
+    assert stored["generation_control_snapshot"]["scope"] == [ids[0]]
+    handlers = services["workflow_handlers"]
+
+    def synthesize(text, _settings, **_kwargs):
+        return AudioSegment.silent(duration=40)
+
+    with (
+        patch.object(handlers.tts_providers, "synthesize", side_effect=synthesize),
+        patch.object(
+            handlers.tts_providers,
+            "synthesis_capabilities",
+            return_value=TtsCapabilities(default_batch_size=1, max_batch_size=1),
+        ),
+    ):
+        finished = handlers.run_generation(payload, lambda *_args: None, threading.Event())
+    assert finished["status"] == "partial"
+    with database.session() as session:
+        # This test runs the handler directly rather than a queue worker.
+        session.get(m.Job, started["job_id"]).status = "succeeded"
+    change(case)
+    preview = prepare(case, selector_keys=["character:fred"])["preview"]
+    assert preview["blocked_reason"] is None
+    fred = next(row for row in preview["selectors"] if row["key"] == "character:fred")
+    assert fred["affected_count"] == 2
+    assert fred["changed_count"] == 2
+    assert fred["unverified_count"] == 0 and fred["missing_count"] == 0
+
+
 def test_forced_unchanged_recast_resume_generates_before_clone_then_reuses_generated_take(
     recast_case,
 ):

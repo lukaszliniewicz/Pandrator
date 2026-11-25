@@ -98,6 +98,7 @@ def freeze_generation_performance_snapshot(
     _root_binding: RootSpeechBinding | None = None,
     _carried_snapshot: dict[str, Any] | None = None,
     _freeze_segment_ids: Collection[str] | None = None,
+    _cast_freeze_segment_ids: Collection[str] | None = None,
     _parsed_markup: ParsedMarkupMemo | None = None,
     refuse_review: bool = False,
     review_scope: Collection[str] | None = None,
@@ -113,8 +114,15 @@ def freeze_generation_performance_snapshot(
     them in the scope each per-block map carries: a listing page's readers take
     one row at a time, and each freeze is then restricted to what the page can
     read (a boundary pause also reads a row's successor, which the page's
-    boundary snapshot asks for separately), and a start that renders some
-    blocks freezes those. ``_parsed_markup`` is passed to the cast freeze (see
+    boundary snapshot asks for separately). ``_cast_freeze_segment_ids`` limits
+    the cast freeze alone, and is what a start that renders some blocks passes:
+    its pause map reads every block's adopted markup from the performance
+    snapshot and timing repair reads every block's context, so those two stay
+    whole and the stored performance snapshot is narrowed afterwards by
+    ``narrow_performance_snapshot``. The two cannot be combined: one narrows
+    every per-block freeze, and the other keeps two of them whole even when it
+    cuts the cast.
+    ``_parsed_markup`` is passed to the cast freeze (see
     ``build_render_parts``).
 
     ``refuse_review`` refuses, before the cast freeze, when a segment that
@@ -125,6 +133,10 @@ def freeze_generation_performance_snapshot(
     """
     if _service_config_cache is None:
         _service_config_cache = {}
+    if _freeze_segment_ids is not None and _cast_freeze_segment_ids is not None:
+        raise ValueError(
+            "A freeze cannot narrow the cast alone and every per-block map at once."
+        )
     settings = performance_runtime_settings(snapshot)
     mode = str(settings.get("tts_context_mode") or "off")
     if mode not in {"off", "before", "both"}:
@@ -180,7 +192,11 @@ def freeze_generation_performance_snapshot(
             _segment_references=segment_references,
             _missing_selection=_missing_selection, _root_binding=_root_binding,
             _carried_snapshot=_carried_snapshot,
-            _freeze_segment_ids=_freeze_segment_ids,
+            _freeze_segment_ids=(
+                _freeze_segment_ids
+                if _freeze_segment_ids is not None
+                else _cast_freeze_segment_ids
+            ),
             _parsed_markup=_parsed_markup,
         )
     if mode != "off":

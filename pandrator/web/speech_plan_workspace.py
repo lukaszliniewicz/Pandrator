@@ -24,7 +24,7 @@ from .generation_performance_snapshot import (
 from .generation_performance_snapshot import (
     segment_performance_settings as segment_performance_settings,
 )
-from .performance_plans import refuse_missing_speaker_plan
+from .performance_plans import narrow_performance_snapshot, refuse_missing_speaker_plan
 from .settings_policy import RevisionConflict, adapt_runtime_settings, stable_hash
 from .source_management import ACTIVE_JOB, DISPATCH_MODELS, TERMINAL, assert_session_idle
 from .speech_input_contracts import (
@@ -72,6 +72,15 @@ def freeze_speech_snapshot(
     ``segment_ids=None`` validates every active segment; an explicit collection
     restricts the language-binding records to those requested for synthesis and
     makes them the only blocks whose boundaries may refuse the freeze.
+    ``segment_ids`` also decides which blocks keep a cast entry and an adopted
+    annotation: a run that renders some of the book freezes the cast for those
+    blocks and stores their annotations, and both maps name them as their
+    scope. That narrowing happens only when ``segment_ids`` is given, the run
+    has no voice-change pause (its gap compares the voices of neighbours, and a
+    kept block's voices come from its cast entry), and the requested blocks are
+    fewer than the active ones. The pause map, the context units and the
+    selection guards stay whole: assembly reads every block's pause and timing
+    repair every block's context.
     ``cast_segment_ids`` restricts cast resolution while retaining whole-plan metadata.
     A segment in ``segment_ids`` (every segment when ``None``) that its adopted
     speaker plan no longer fits refuses the freeze, naming the block.
@@ -138,9 +147,36 @@ def freeze_speech_snapshot(
         bind_project_tts_reference(
             session, plan.session_id, snapshot, _missing_selection=_missing_narrator_selection,
         )
+    # The revision's active rows, read once: the requested ones keep their
+    # ordinal order, and the whole list is the pause map's.
+    active_rows = list(
+        session.scalars(
+            select(m.GenerationSegment)
+            .where(
+                m.GenerationSegment.plan_revision_id == revision_id,
+                m.GenerationSegment.removed.is_(False),
+            )
+            .order_by(m.GenerationSegment.ordinal)
+        )
+    )
+    if segment_ids is None:
+        segments = active_rows
+    else:
+        wanted = set(segment_ids)
+        segments = [row for row in active_rows if row.id in wanted]
+    requested_ids = [row.id for row in segments]
+    # A run of some blocks narrows the per-block freezes it stores. A voice
+    # change pause keeps the whole freeze, and a start that names every block
+    # is a start of every block.
+    narrowed = (
+        segment_ids is not None
+        and not int((snapshot.get("audio") or {}).get("voice_change_silence_ms") or 0)
+        and len(segments) < len(active_rows)
+    )
     performance_frozen = bool(
         revision is not None and freeze_generation_performance_snapshot(
             session, revision_id, snapshot, cast_segment_ids=cast_segment_ids,
+            _cast_freeze_segment_ids=requested_ids if narrowed else None,
             _missing_selection=_missing_audible_selection,
             _root_binding=bind_root if defer_root else None,
             _carried_snapshot=_carried_cast_snapshot,
@@ -150,42 +186,22 @@ def freeze_speech_snapshot(
     )
     if defer_root and not snapshot.get("generation_control_snapshot"):
         snapshot["tts"] = bind_root(session, tts, True)
-    segment_query = select(m.GenerationSegment).where(
-        m.GenerationSegment.plan_revision_id == revision_id,
-        m.GenerationSegment.removed.is_(False),
-    )
-    if segment_ids is not None:
-        segment_query = segment_query.where(
-            m.GenerationSegment.id.in_(tuple(segment_ids))
-        )
-    segments = list(
-        session.scalars(segment_query.order_by(m.GenerationSegment.ordinal))
-    )
     from .speech_boundaries import freeze_boundaries
     # The map covers the whole book so that assembly gives a kept block the
     # pause the run's settings give it, and pairs voice changes between real
     # neighbours. A block outside the run is frozen leniently, so its stale
     # markup or unresolved voices cannot refuse the start.
-    boundary_rows = segments
-    if segment_ids is not None:
-        boundary_rows = list(
-            session.scalars(
-                select(m.GenerationSegment)
-                .where(
-                    m.GenerationSegment.plan_revision_id == revision_id,
-                    m.GenerationSegment.removed.is_(False),
-                )
-                .order_by(m.GenerationSegment.ordinal)
-            )
-        )
     freeze_boundaries(
         session,
         revision_id,
         snapshot,
-        segments=boundary_rows,
+        segments=active_rows,
         strict_ids=None if segment_ids is None else segment_ids,
         _parsed_markup=parsed_markup,
     )
+    if narrowed:
+        # Cut after the pause map, which reads every block's adopted markup.
+        narrow_performance_snapshot(snapshot, requested_ids)
     if revision is not None and (
         explicit or performance_frozen or session.get(m.SpeechPlanReview, revision_id)
         or (revision.settings_json or {}).get("_prepared_for_review")

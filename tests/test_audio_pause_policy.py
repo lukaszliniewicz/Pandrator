@@ -661,6 +661,88 @@ def test_a_run_of_some_blocks_freezes_the_voice_gaps_of_the_whole_book(case):
     # The run froze the whole book, not the blocks it renders: same keys, same
     # entries, so assembly of either reads the pauses of real neighbours.
     assert run_boundaries == book
+    # The voice-change pause keeps both per-block maps whole as well, with no
+    # scope, because the gap compares the voices of neighbours.
+    cast = snapshot["generation_control_snapshot"]
+    assert set(cast["segments"]) == set(ids)
+    assert "scope" not in cast
+    assert "scope" not in snapshot["performance_snapshot"]
+
+
+def _paragraph_boundary_book(case) -> list[str]:
+    """Three narration blocks whose adopted annotation breaks after the first.
+
+    The block rows hold no markup of their own, so only the adopted plan's
+    annotation gives the first block its boundary.
+    """
+    from pandrator.web.generation_controls import save_generation_controls
+    from tests.test_performance_plans import adopt, create, get
+    from tests.test_performance_segment_validity import cast_settings
+
+    ids = case["segment_ids"]
+    texts = ["First paragraph.", "Second paragraph.", "Third paragraph."]
+    with case["services"]["database"].session() as session:
+        save_generation_controls(
+            session, case["session_id"], expected_revision=0,
+            characters=[], cast={"narrator": {"voice": "Kore"}},
+        )
+        for segment_id, text in zip(ids, texts, strict=True):
+            block = plan_blocks.block_by_id(session, segment_id)
+            block.text = text
+            block.speech_plan_json = {}
+    plan = create(case, annotation_format="xml")
+    edited = case["post"](
+        "/" + plan["id"],
+        {
+            "expected_version": plan["version"],
+            "items": [
+                {
+                    "segment_id": ids[0],
+                    "speech_xml": (
+                        f'<segment id="{ids[0]}" boundary_after="paragraph">'
+                        "First paragraph.</segment>"
+                    ),
+                }
+            ],
+        },
+        method="patch",
+    )
+    assert edited.status_code == 200, edited.get_json()
+    adopt(case, get(case, plan))
+    cast_settings(case)
+    return ids
+
+
+def test_a_partial_start_builds_the_pause_map_before_it_cuts_the_annotations(case):
+    """A kept block's boundary comes from the run's adopted plan, not its row."""
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _paragraph_boundary_book(case)
+    database = case["services"]["database"]
+    with database.session() as session:
+        row = plan_blocks.block_by_id(session, ids[0])
+        assert not (row.speech_plan_json or {}).get("speech_xml")
+    partial = start_run(case, [ids[2]])
+    assert partial.status_code == 202, partial.get_json()
+    with database.session() as session:
+        snapshot = deepcopy(
+            session.get(m.GenerationRun, partial.get_json()["id"]).settings_snapshot_json
+        )
+    every = start_run(case)
+    assert every.status_code == 202, every.get_json()
+    with database.session() as session:
+        whole = deepcopy(
+            session.get(m.GenerationRun, every.get_json()["id"]).settings_snapshot_json
+        )
+    # The block the start keeps takes the 700 ms paragraph break the adopted
+    # annotation gives it, as a start of every block does.
+    kept = snapshot["speech_boundaries"][ids[0]]
+    assert kept["boundary_after"] == "paragraph"
+    assert kept["silence_after_ms"] == 700
+    assert kept == whole["speech_boundaries"][ids[0]]
+    # And it stores no annotation of its own.
+    assert snapshot["performance_snapshot"]["scope"] == [ids[2]]
+    assert ids[0] not in snapshot["performance_snapshot"]["annotations"]
 
 
 def test_a_kept_block_whose_voices_fail_is_left_out_of_the_voice_pairing(

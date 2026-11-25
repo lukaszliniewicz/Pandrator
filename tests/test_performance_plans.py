@@ -829,6 +829,56 @@ def test_restore_carries_the_adopted_plan_without_a_new_review(case, annotation_
         assert (markup is not None) == (annotation_format == "xml")
 
 
+def test_a_stored_performance_snapshot_can_be_narrowed_after_its_pause_map(case):
+    """A run of some blocks cuts the annotations it stores and names them."""
+    from copy import deepcopy
+
+    from pandrator.web.generation_performance_snapshot import (
+        freeze_generation_performance_snapshot,
+    )
+
+    _adopted(case)
+    snapshot: dict = {"tts": {"performance_enabled": True}}
+    with case["services"]["database"].session() as session:
+        freeze_generation_performance_snapshot(
+            session, case["revision_id"], snapshot
+        )
+    frozen = snapshot["performance_snapshot"]
+    assert set(frozen["annotations"]) == set(case["segment_ids"])
+    assert "scope" not in frozen
+    before = deepcopy(frozen)
+    kept = [case["segment_ids"][1], case["segment_ids"][0], case["segment_ids"][1]]
+    plans.narrow_performance_snapshot(snapshot, kept)
+    assert frozen["scope"] == sorted(set(kept))
+    assert set(frozen["annotations"]) == set(kept)
+    assert frozen["annotations"][kept[0]] == before["annotations"][kept[0]]
+    narrowed = {"annotations", "scope"}
+    assert (
+        {key: value for key, value in frozen.items() if key not in narrowed}
+        == {key: value for key, value in before.items() if key not in narrowed}
+    )
+    # A snapshot without one changes nothing, and neither does a second cut.
+    empty: dict = {"tts": {"performance_enabled": True}}
+    plans.narrow_performance_snapshot(empty, kept)
+    assert "performance_snapshot" not in empty
+    plans.narrow_performance_snapshot(snapshot, [case["segment_ids"][0]])
+    assert frozen["scope"] == [case["segment_ids"][0]]
+    assert set(frozen["annotations"]) == {case["segment_ids"][0]}
+
+    # One freeze cannot narrow the cast alone and every per-block map at once.
+    snapshot = {"tts": {"performance_enabled": True}}
+    with case["services"]["database"].session() as session, pytest.raises(
+        ValueError, match="narrow the cast alone"
+    ):
+        freeze_generation_performance_snapshot(
+            session,
+            case["revision_id"],
+            snapshot,
+            _freeze_segment_ids=[case["segment_ids"][0]],
+            _cast_freeze_segment_ids=[case["segment_ids"][0]],
+        )
+
+
 def test_restore_of_a_current_plan_with_units_made_before_structure_fields_needs_no_review(case):
     # Judged per block, such units would all need review; a plan that fits its
     # revision as a whole is not judged, so the restore needs none.

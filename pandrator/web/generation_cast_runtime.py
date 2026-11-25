@@ -766,9 +766,12 @@ def freeze_cast_snapshot(
 
     By default every non-removed segment of the revision is frozen.
     ``_freeze_segment_ids`` limits the freeze itself to those segments and
-    names them in the snapshot's ``scope``, for a listing page and for a start
-    that renders some blocks; ``validate_segment_ids`` only limits which
-    entries must resolve.
+    names them in the snapshot's ``scope``: a listing page narrows every
+    per-block freeze it takes, and a start that renders some blocks narrows
+    only this one, through ``_cast_freeze_segment_ids``, because its pause map
+    and its context units read every block. The carried cast is checked, and
+    the entries' resolutions are read, for the frozen blocks alone.
+    ``validate_segment_ids`` only limits which entries must resolve.
     ``_parsed_markup`` keeps each segment's parsed XML for a later render in
     the same request (see ``build_render_parts``): a segment's parse is
     stored under the canonical XML it was remapped to, so the render planning

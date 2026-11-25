@@ -291,8 +291,19 @@ def test_narrator_reference_is_bound_once_per_distinct_input(run_project, monkey
     monkeypatch.setattr(binder, "bind_project_tts_reference", counting)
     prepared = freeze(g, segment_ids=rendered)
     try:
-        # Two rendered blocks and four kept ones, all with the same base
-        # settings: the unchanged tree binds once per block, so six calls.
+        # A start of some blocks freezes the cast for the blocks it renders
+        # only, so the four it keeps are never bound.
+        assert captured == [True]
+    finally:
+        g.service.cleanup_prepared_start(prepared)
+    captured.clear()
+    # With a voice-change pause every block is frozen, and the kept ones bind
+    # too: once without capture, beside the rendered blocks' one with it.
+    prepared = freeze(
+        g, segment_ids=rendered,
+        run_override={"audio": {"voice_change_silence_ms": 300}},
+    )
+    try:
         assert len(captured) <= 2, captured
         assert sorted(captured) == [False, True]
     finally:
@@ -307,24 +318,40 @@ def test_narrator_entries_equal_a_direct_binding(run_project, languages):
     g, p = run_project, run_project.p
     identifiers = narration_plan(g, languages)
     rendered = [identifiers[0], identifiers[3]]
-    prepared = freeze(g, segment_ids=rendered)
-    try:
-        snapshot = prepared["frozen_snapshot"]
-        carrier = prepared["_speech_preparation"]
-        base_settings = performance_runtime_settings(snapshot)
-        with p.r.f.case.database.snapshot_session() as session:
-            for identifier in identifiers:
-                segment = plan_blocks.block_by_id(session, identifier)
-                base = dict(base_settings)
-                if segment.voice:
-                    base["voice"] = base["speaker"] = segment.voice
-                if segment.language:
-                    base["language"] = segment.language
-                expected = direct_binding(p, base, capture=identifier in rendered,
-                    carrier=carrier)
-                assert narration_entry(snapshot, identifier) == expected, identifier
-    finally:
-        g.service.cleanup_prepared_start(prepared)
+
+    def compared(prepared, entries, rendered_only=False):
+        try:
+            snapshot = prepared["frozen_snapshot"]
+            cast = snapshot["generation_control_snapshot"]
+            if rendered_only:
+                assert set(cast["segments"]) == set(rendered)
+                assert cast["scope"] == sorted(rendered)
+            carrier = prepared["_speech_preparation"]
+            base_settings = performance_runtime_settings(snapshot)
+            with p.r.f.case.database.snapshot_session() as session:
+                for identifier in entries:
+                    segment = plan_blocks.block_by_id(session, identifier)
+                    base = dict(base_settings)
+                    if segment.voice:
+                        base["voice"] = base["speaker"] = segment.voice
+                    if segment.language:
+                        base["language"] = segment.language
+                    expected = direct_binding(p, base, capture=identifier in rendered,
+                        carrier=carrier)
+                    assert narration_entry(snapshot, identifier) == expected, identifier
+        finally:
+            g.service.cleanup_prepared_start(prepared)
+
+    # A start of some blocks stores the cast entries of the blocks it renders.
+    compared(freeze(g, segment_ids=rendered), rendered, rendered_only=True)
+    # With a voice-change pause every block is frozen, kept ones included.
+    compared(
+        freeze(
+            g, segment_ids=rendered,
+            run_override={"audio": {"voice_change_silence_ms": 300}},
+        ),
+        identifiers,
+    )
 
 
 def test_narrator_entries_bound_from_one_input_share_no_object(run_project):
@@ -406,10 +433,12 @@ def test_subset_skips_missing_unrequested_choice_and_stores_the_rendered_identit
     ids = segment_ids(g)
     prepared = freeze(g, segment_ids=[ids[0]])
     assert len(prepared["_speech_preparation"]._materials) == 1
-    # The cast map still covers the whole revision; the identities are the
+    # The cast map covers the blocks the start renders; the identities are the
     # rendered block's, because the job compares only those.
     assert set(prepared["frozen_snapshot"]["generation_audio_identities"]) == {ids[0]}
-    assert not prepared["frozen_snapshot"]["generation_control_snapshot"]["segments"][ids[1]].get("resolved_bindings")
+    cast = prepared["frozen_snapshot"]["generation_control_snapshot"]
+    assert set(cast["segments"]) == {ids[0]}
+    assert cast["scope"] == [ids[0]]
     publish(g, prepared)
 
 
@@ -752,7 +781,9 @@ def test_metadata_preview_keeps_complete_cast_metadata_without_staging(run_proje
     ids = segment_ids(g)
     monkeypatch.setattr(preparation, "capture_speech_selection",
         lambda *_a, **_k: pytest.fail("metadata preview captured"))
-    prepared = freeze(g, segment_ids=[ids[0]], retain_speech_inputs=False)
+    # What ``project_operations`` prepares: a start of every block, no staged
+    # speech inputs.
+    prepared = freeze(g, retain_speech_inputs=False)
     assert "_speech_preparation" not in prepared
     frozen = prepared["frozen_snapshot"]["generation_control_snapshot"]
     assert len(frozen["resolved_bindings"]) == 2
@@ -796,7 +827,9 @@ def test_shared_cast_metadata_cannot_bypass_requested_capture(run_project, monke
         # Only the rendered block has a stored identity; it is the one the job
         # compares, and the frozen pin keeps it equal after the live sources go.
         assert set(stored) == {ids[requested_index]}
-        whole = plan_audio_identities(session, g.revision, snapshot)
+        whole = plan_audio_identities(
+            session, g.revision, snapshot, segment_ids=list(stored)
+        )
         assert {key: whole[key] for key in stored} == stored
     handlers = p.r.f.case.app.extensions["pandrator"]["workflow_handlers"]
     monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference",
@@ -874,6 +907,10 @@ def _set_missing(g, identifiers):
             plan_blocks.block_by_id(session, identifier).status = "ready"
 
 
+# A run with this pause freezes the cast of every block, whatever it renders.
+_VOICE_CHANGE_PAUSE = {"audio": {"voice_change_silence_ms": 300}}
+
+
 def _start_from(g, monkeypatch, source_id):
     """Prepare and publish one missing-only start from a run's saved settings."""
     prepared = _prepare_from(g, monkeypatch, source_id)
@@ -929,9 +966,9 @@ def _started_run(g, monkeypatch, source_id, name):
     return _run(g, monkeypatch, _prepare_from(g, monkeypatch, source_id), name)
 
 
-def _started_missing(g, monkeypatch, name):
+def _started_missing(g, monkeypatch, name, run_override=None):
     """Prepare, publish and run one missing-only start from the current settings."""
-    return _run(g, monkeypatch, freeze(g, missing_only=True), name)
+    return _run(g, monkeypatch, freeze(g, missing_only=True, run_override=run_override), name)
 
 
 def _run(g, monkeypatch, prepared, name):
@@ -976,7 +1013,11 @@ def test_a_carried_narration_block_without_a_pin_binds_the_project_reference(
     narration = ids[:5]
 
     _set_missing(g, [narration[1], narration[2]])
-    carried_a, run_a = _started_missing(g, monkeypatch, "carried-absent-pin-a")
+    # With a voice-change pause the start freezes every block, so it stores an
+    # entry for the block B renders as well as for the ones it renders itself.
+    carried_a, run_a = _started_missing(
+        g, monkeypatch, "carried-absent-pin-a", _VOICE_CHANGE_PAUSE,
+    )
     # The shape this start depends on: A stored an entry for the block B will
     # render, and A never bound that block's narrator, so its four pin keys
     # are recorded as absent.
@@ -1019,7 +1060,7 @@ def test_a_carried_narration_block_with_a_pin_keeps_it(run_project, monkeypatch)
 
 
 def test_a_carried_start_raises_no_reference_binding_error(run_project, monkeypatch):
-    """Preparing B binds every kept narration block without a swallowed error."""
+    """Preparing B binds every block it renders without a swallowed error."""
     from pandrator.web import project_tts_settings
 
     g, _p = run_project, run_project.p
@@ -1027,7 +1068,14 @@ def test_a_carried_start_raises_no_reference_binding_error(run_project, monkeypa
     narration = ids[:5]
 
     _set_missing(g, [narration[1], narration[2]])
-    _carried_a, run_a = _started_missing(g, monkeypatch, "carried-no-error-a")
+    carried_a, run_a = _started_missing(
+        g, monkeypatch, "carried-no-error-a", _VOICE_CHANGE_PAUSE,
+    )
+    # B depends on this shape without saying so: A stored an entry for the
+    # block B renders whose narrator was never bound.
+    recorded = carried_a["segments"][narration[3]]["controls"]["_base_voice_settings"]
+    assert PROJECT_SPEECH_INPUT_KEY in recorded
+    assert recorded[PROJECT_SPEECH_INPUT_KEY] is None
     _set_missing(g, [narration[3]])
     raised = []
     real = project_tts_settings.bind_project_tts_reference
@@ -1089,13 +1137,31 @@ def test_a_start_from_a_narrowed_run_does_not_carry_a_block_it_kept(run_project,
     # The source's own shared map is what a by-slot carry would have taken.
     assert _pin_hashes(original["generation_control_snapshot"], ids[2])
 
-    # A source without a scope refuses a missing entry, as it always has.
+    # A source without a scope checks only the blocks the start renders: the
+    # kept block 3 is not looked at, so its missing entry changes nothing, and
+    # the rendered block 1's missing entry still refuses. With a voice-change
+    # pause every block is frozen, so block 3's missing entry refuses as well.
     unscoped = deepcopy(original)
     del unscoped["generation_control_snapshot"]["segments"][ids[3]]
     with database.immediate_session() as session:
         session.get_one(m.GenerationRun, source_id).settings_snapshot_json = unscoped
     try:
         _set_missing(g, [ids[1], ids[2]])
+        prepared = g.service.prepare_start(
+            p.source["id"], missing_only=True, settings_source_run_id=source_id,
+        )
+        g.service.cleanup_prepared_start(prepared)
+        with pytest.raises(ValueError, match="Carried cast text changed after freezing"):
+            g.service.prepare_start(
+                p.source["id"], missing_only=True, settings_source_run_id=source_id,
+                run_override=_VOICE_CHANGE_PAUSE,
+            )
+        without_rendered = deepcopy(original)
+        del without_rendered["generation_control_snapshot"]["segments"][ids[1]]
+        with database.immediate_session() as session:
+            session.get_one(m.GenerationRun, source_id).settings_snapshot_json = (
+                without_rendered
+            )
         with pytest.raises(ValueError, match="Carried cast text changed after freezing"):
             g.service.prepare_start(
                 p.source["id"], missing_only=True, settings_source_run_id=source_id,
@@ -1147,6 +1213,66 @@ def test_a_start_from_a_narrowed_run_renders_a_block_with_a_character_added_sinc
             m.AudioTake.generation_run_id == run_id,
         )))
     assert [take.generation_segment_id for take in takes] == [ids[2]]
+
+
+def test_a_start_from_a_run_of_some_blocks_carries_only_what_it_froze(
+    run_project, monkeypatch,
+):
+    """Run B carries block 1 from run A and freezes block 2, which A kept.
+
+    Run A renders blocks 0 and 1 and freezes those two; run B, started from A's
+    saved settings, renders blocks 1 and 2. Block 1 is carried as from A, and
+    block 2, which A never froze, is frozen as the cast and the plan are now.
+    A stale-only preview from B's settings judges blocks 1 and 2 as frozen and
+    names the block B did not freeze.
+    """
+    from pandrator.web.generation_cast_runtime import segment_cast_snapshot
+
+    def pins(snapshot, identifier):
+        resolutions = segment_cast_snapshot(snapshot, identifier)["resolved_bindings"] or {}
+        return {
+            key: value.get(PROJECT_SPEECH_INPUT_KEY)
+            for key, value in resolutions.items()
+        }
+
+    g, p = run_project, run_project.p
+    ids, _source = _carried_book(g, monkeypatch)
+
+    _set_missing(g, [ids[0], ids[1]])
+    carried_a, run_a = _started_missing(g, monkeypatch, "carried-of-some-a")
+    assert carried_a["scope"] == sorted([ids[0], ids[1]])
+
+    _set_missing(g, [ids[1], ids[2]])
+    carried_b, run_b = _started_run(g, monkeypatch, run_a, "carried-of-some-b")
+    assert carried_b["scope"] == sorted([ids[1], ids[2]])
+    # Block 1 is inside A's scope: its entry, and `a`'s pin, are A's.
+    assert pins(carried_b, ids[1]) == pins(carried_a, ids[1])
+    assert pins(carried_b, ids[1])
+
+    # B froze blocks 1 and 2, so a stale-only preview from its settings names
+    # the block it did not freeze.
+    _set_missing(g, [ids[3]])
+    preview = g.service.preview_selection(
+        p.source["id"], stale_only=True, settings_source_run_id=run_b,
+    )
+    assert preview["generate_count"] == 1
+    started = freeze(g, stale_only=True, settings_source_run_id=run_b)
+    try:
+        assert list(started["requested_segment_ids"]) == [ids[3]]
+    finally:
+        g.service.cleanup_prepared_start(started)
+
+    # Block 2 is outside A's scope: the entry a start with the current settings
+    # freezes for it on this state, and the source's controls are not stored.
+    _set_missing(g, [ids[1], ids[2]])
+    current = _start_from_current(g)
+    outside = carried_b["segments"][ids[2]]
+    live = current["segments"][ids[2]]
+    for key in ("speech_xml", "voice_binding", "source_speaker"):
+        assert outside.get(key) == live.get(key), key
+    assert _pin_hashes(carried_b, ids[2]) == _pin_hashes(current, ids[2])
+    assert _pin_hashes(current, ids[2])
+    assert "controls" not in outside and "controls" not in live
 
 
 def test_apply_base_voice_settings_follows_a_recorded_entry():

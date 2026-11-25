@@ -2368,7 +2368,9 @@ def freeze_performance_snapshot(
     take one row at a time. The fit check still reads the whole revision's
     signature, because it decides whether the plan fits at all, and the frozen
     snapshot carries its ``scope`` so a scoped one can never pass for a whole
-    one. Every caller that stores the snapshot passes no ``block_ids``.
+    one. Every caller that stores the snapshot passes no ``block_ids``; a
+    stored snapshot can still carry a scope, set by
+    ``narrow_performance_snapshot`` after the pause map is built.
     """
     if plan is not None and (
         plan.plan_revision_id != revision_id or plan.status != "adopted"
@@ -2440,6 +2442,31 @@ def freeze_performance_snapshot(
         # A scoped snapshot says which blocks it may speak for.
         frozen["scope"] = sorted(scope)
     snapshot["performance_snapshot"] = frozen
+
+
+def narrow_performance_snapshot(
+    snapshot: dict[str, Any], block_ids: Iterable[str]
+) -> None:
+    """Keep the frozen annotations of ``block_ids`` and name them as the scope.
+
+    A run of some blocks freezes the whole snapshot so that its pause map can
+    read every block's adopted markup, and cuts the stored annotations once the
+    map is built. A block without an entry, a blank one, simply has none. Every
+    other key stays as frozen, ``review_segment_ids`` included: that list is a
+    statement about the revision when the run started.
+    """
+    frozen = snapshot.get("performance_snapshot")
+    if not frozen:
+        return
+    scope = sorted({str(value) for value in block_ids})
+    wanted = set(scope)
+    annotations = frozen.get("annotations") or {}
+    frozen["annotations"] = {
+        block_id: value
+        for block_id, value in annotations.items()
+        if block_id in wanted
+    }
+    frozen["scope"] = scope
 
 
 def performance_for_segment(
