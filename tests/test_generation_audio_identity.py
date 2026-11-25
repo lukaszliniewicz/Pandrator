@@ -1289,8 +1289,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
         calls = []
         finished = self._run_job(self._job_payload(started["job_id"]), calls=calls)
-        # The two blocks it kept already had audio before this run started, and
-        # its own two are the rest of the book, so it finishes partial.
+        # An explicit start lists none of the takes it keeps, so this run
+        # covers two of the four blocks and finishes partial.
         self.assertEqual("partial", finished["status"])
         with self.database.session() as session:
             stored = deepcopy(
