@@ -100,6 +100,7 @@ def freeze_generation_performance_snapshot(
     _freeze_segment_ids: Collection[str] | None = None,
     _cast_freeze_segment_ids: Collection[str] | None = None,
     _parsed_markup: ParsedMarkupMemo | None = None,
+    _plan_signature: str | None = None,
     refuse_review: bool = False,
     review_scope: Collection[str] | None = None,
 ) -> bool:
@@ -123,7 +124,9 @@ def freeze_generation_performance_snapshot(
     every per-block freeze, and the other keeps two of them whole even when it
     cuts the cast.
     ``_parsed_markup`` is passed to the cast freeze (see
-    ``build_render_parts``).
+    ``build_render_parts``). ``_plan_signature`` is the revision's signature
+    read by the caller in this transaction; the speaker plan's fit check uses
+    it instead of reading it again, and reads its own when it is absent.
 
     ``refuse_review`` refuses, before the cast freeze, when a segment that
     needs a new speaker plan review is in ``review_scope`` (``None`` meaning
@@ -148,7 +151,10 @@ def freeze_generation_performance_snapshot(
     if settings.get("performance_enabled"):
         from .performance_plans import freeze_performance_snapshot
 
-        freeze_performance_snapshot(session, revision_id, snapshot, block_ids=scope)
+        freeze_performance_snapshot(
+            session, revision_id, snapshot, block_ids=scope,
+            base_signature=_plan_signature,
+        )
     elif settings.get("casting_enabled"):
         from .models import PerformancePlan
         from .performance_plans import freeze_performance_snapshot
@@ -156,7 +162,10 @@ def freeze_generation_performance_snapshot(
             PerformancePlan.plan_revision_id == revision_id,
             PerformancePlan.status == "adopted",
         )):
-            freeze_performance_snapshot(session, revision_id, snapshot, block_ids=scope)
+            freeze_performance_snapshot(
+                session, revision_id, snapshot, block_ids=scope,
+                base_signature=_plan_signature,
+            )
     if refuse_review:
         refuse_review_segments(session, snapshot, review_scope)
     has_block_voice = session.scalar(select(m.GenerationSegment.id).where(

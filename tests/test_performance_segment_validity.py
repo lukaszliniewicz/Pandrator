@@ -1265,7 +1265,7 @@ def test_a_selected_freeze_covers_the_book_and_names_its_blocks(cast_case, monke
 
     def capture(
         session, revision_id, snapshot, *, segments=None, strict_ids=None,
-        _parsed_markup=None,
+        _parsed_markup=None, store_keys=False, _known=None,
     ):
         calls.append(
             (

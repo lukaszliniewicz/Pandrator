@@ -34,6 +34,7 @@ RUN_REQUEST_KEYS = (
     "speech_plan_frozen",
     "speech_plan_signature",
     "speech_boundaries",
+    "speech_boundary_keys",
     "generation_audio_identities",
     "generation_selection_guards",
     "generation_request_segment_ids",

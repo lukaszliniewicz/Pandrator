@@ -1549,7 +1549,8 @@ class GenerationService(GenerationHistoryReader):
             PreparedNarratorSelection,
         )
         from .project_speech_reference_capture import _current_owner
-        from .speech_plan_workspace import freeze_speech_snapshot
+        from .speech_boundaries import latest_run_boundaries
+        from .speech_plan_workspace import freeze_speech_snapshot, plan_signature
 
         speech_preparation = None
         try:
@@ -1558,7 +1559,15 @@ class GenerationService(GenerationHistoryReader):
                 snapshot = self._start_snapshot(prepared, source_run)
                 prepared["snapshot_source_run_id"] = source_run.id if source_run else None
                 prepared["snapshot_input_hash"] = stable_hash(snapshot)
-                prepared["snapshot_guard"] = snapshot_guard(session, session_id, revision_id)
+                # One read of the revision's signature for this preparation:
+                # the guard carries it, and the freeze uses it for the
+                # snapshot's own signature and the speaker plan's fit check.
+                # The guard under the writer reads its own again, which is the
+                # check that an edit landing after this read is refused.
+                shared_plan_signature = plan_signature(session, revision_id)
+                prepared["snapshot_guard"] = snapshot_guard(
+                    session, session_id, revision_id, shared_plan_signature
+                )
                 if (
                     prepared["selection_snapshot_guard"] is not None
                     and prepared["selection_snapshot_guard"] != prepared["snapshot_guard"]
@@ -1631,6 +1640,16 @@ class GenerationService(GenerationHistoryReader):
                 # One parse per block for the whole start: the freeze and the
                 # identity pass share the records.
                 parsed_markup: ParsedMarkupMemo = {}
+                # A start of some blocks takes the boundaries the session's
+                # latest run found for the blocks it keeps, when their markup
+                # and characters are unchanged. One run is looked at, never a
+                # search back through the history; without a key map there,
+                # every block is parsed.
+                known_boundaries = (
+                    latest_run_boundaries(session, session_id)
+                    if requested_segment_ids
+                    else None
+                )
                 freeze_speech_snapshot(
                     session,
                     revision_id,
@@ -1645,6 +1664,8 @@ class GenerationService(GenerationHistoryReader):
                     _carried_cast_snapshot=carried_cast,
                     _missing_narrator_selection=(missing_narrator_selection if retain_speech_inputs else None),
                     _parsed_markup=parsed_markup,
+                    _known_boundaries=known_boundaries,
+                    _plan_signature=shared_plan_signature,
                 )
                 # The job compares the identities of the blocks it renders (a
                 # resume of it requests the same blocks), and no other reader

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
 from collections.abc import Collection, Iterable, Mapping
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from pandrator.logic.speech_markup import ParsedSpeechMarkup
 from pandrator.logic.speech_performance import content_hash
@@ -16,11 +18,63 @@ from pandrator.logic.speech_performance import content_hash
 from . import models as m
 from .generation_cast_runtime import remapped_markup
 from .generation_controls import get_generation_controls
+from .settings_policy import stable_hash
 
 if TYPE_CHECKING:
     from .generation_rendering import ParsedMarkupMemo
 
 logger = logging.getLogger(__name__)
+
+
+# Raise when remapped_markup or effective_speech_boundary would give another
+# boundary for the same markup, block, text and characters.
+BOUNDARY_RULES_VERSION = 1
+
+
+def boundary_key(xml: str, block_id: str, text: str, characters_key: str) -> str:
+    """What a block's markup boundary depends on, as a short hash."""
+    payload = json.dumps(
+        [BOUNDARY_RULES_VERSION, xml, block_id, text, characters_key],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def latest_run_boundaries(
+    session, session_id: str
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """A session's latest run's key map and pause map, if it holds both.
+
+    Both values are read with ``json_extract`` so that the run's snapshot is
+    never loaded and decoded whole. The latest run of the session is the only
+    one looked at, whatever its revision, operation or status: a block's key
+    names the block and everything its boundary depends on, and blocks are
+    shared between revisions. ``None`` when there is no run, either value is
+    absent, or either is not a JSON object.
+    """
+    row = session.execute(
+        select(
+            func.json_extract(
+                m.GenerationRun.settings_snapshot_json, "$.speech_boundary_keys"
+            ),
+            func.json_extract(
+                m.GenerationRun.settings_snapshot_json, "$.speech_boundaries"
+            ),
+        )
+        .where(m.GenerationRun.session_id == session_id)
+        .order_by(m.GenerationRun.sequence_number.desc())
+        .limit(1)
+    ).first()
+    if row is None or row[0] is None or row[1] is None:
+        return None
+    try:
+        keys, boundaries = json.loads(row[0]), json.loads(row[1])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(keys, dict) or not isinstance(boundaries, dict):
+        return None
+    return keys, boundaries
 
 
 def effective_speech_boundary(parsed: ParsedSpeechMarkup) -> str | None:
@@ -131,6 +185,8 @@ def freeze_boundaries(
     segments: Iterable[m.GenerationSegment] | None = None,
     strict_ids: Collection[str] | None = None,
     _parsed_markup: ParsedMarkupMemo | None = None,
+    store_keys: bool = False,
+    _known: tuple[Mapping[str, Any], Mapping[str, Any]] | None = None,
 ) -> None:
     """Freeze every given block's pause into ``snapshot["speech_boundaries"]``.
 
@@ -141,6 +197,23 @@ def freeze_boundaries(
     ``_parsed_markup`` reuses a caller's parse of a block's markup, only for
     the same XML, block, text and equal characters; without one the freeze
     keeps its own memo.
+
+    ``store_keys`` writes ``snapshot["speech_boundary_keys"]`` beside the pause
+    map: for every row whose markup was parsed without an error, or whose
+    boundary was reused from an earlier map, its ID mapped to the
+    ``boundary_key`` of what its boundary depends on. It is what lets a later
+    start take the boundary a block already had instead of parsing its markup,
+    and only a start reads it (``latest_run_boundaries``, then ``_known``
+    below); an assembly takes the pause map alone. Without ``store_keys`` any
+    key map is removed from the snapshot: no snapshot holds keys older than
+    the pause map beside them, whichever caller wrote that map.
+
+    ``_known`` is an earlier run's key map and pause map. A row is reused when
+    it is lenient, the run has no voice-change pause, its current key equals
+    the earlier key for its ID and the earlier map has an entry for it; then
+    its boundary is the earlier entry's, and nothing about its markup is
+    parsed. The pause is still computed for every row from this run's
+    settings.
     """
     revision = session.get(m.GenerationPlanRevision, revision_id)
     plan = session.get(m.GenerationPlan, revision.plan_id) if revision else None
@@ -169,6 +242,12 @@ def freeze_boundaries(
     validated_controls: dict[str, tuple[object, Any]] = {}
     voice_gap = int((snapshot.get("audio") or {}).get("voice_change_silence_ms") or 0)
     strict_wanted = None if strict_ids is None else set(strict_ids)
+    # The key map covers the rows this freeze parsed or reused, and an earlier
+    # run's maps are only read when a caller hands them over.
+    known_keys, known_boundaries = _known if _known is not None else ({}, {})
+    keys: dict[str, str] = {}
+    characters_key = stable_hash(characters)
+    current_characters_key = ""
     rows = (
         list(segments)
         if segments is not None
@@ -193,24 +272,43 @@ def freeze_boundaries(
         boundary = None
         if xml:
             markup_characters = characters
+            markup_key = characters_key
             if row.id in review_ids:
                 if current_characters is None:
                     current_characters = list(
                         get_generation_controls(session, record.id)["characters"]
                     )
+                    current_characters_key = stable_hash(current_characters)
                 markup_characters = current_characters
-            try:
-                parsed = remapped_markup(
-                    xml, row.id, text, markup_characters, _parsed_markup=memo,
-                )
-            except ValueError:
-                if strict:
-                    raise
-                # Its own markup cannot be read: frozen as if it had none, so
-                # its pause kind or stored pause decides, never a refusal.
-                boundary = None
+                markup_key = current_characters_key
+            key = boundary_key(xml, row.id, text, markup_key)
+            earlier = None
+            if (
+                _known is not None
+                and not strict
+                and not voice_gap
+                and known_keys.get(row.id) == key
+            ):
+                earlier = known_boundaries.get(row.id)
+            if isinstance(earlier, Mapping):
+                # The boundary this run would parse is the earlier run's: the
+                # pause below is still this run's own.
+                boundary = earlier.get("boundary_after")
+                keys[row.id] = key
             else:
-                boundary = effective_speech_boundary(parsed)
+                try:
+                    parsed = remapped_markup(
+                        xml, row.id, text, markup_characters, _parsed_markup=memo,
+                    )
+                except ValueError:
+                    if strict:
+                        raise
+                    # Its own markup cannot be read: frozen as if it had none, so
+                    # its pause kind or stored pause decides, never a refusal.
+                    boundary = None
+                else:
+                    boundary = effective_speech_boundary(parsed)
+                    keys[row.id] = key
         speech_plan = row.speech_plan_json or {}
         explicit = speech_plan.get("silence_override_ms")
         pause = boundary_pause(boundary, row.silence_after_ms, snapshot.get("audio") or {})
@@ -283,6 +381,10 @@ def freeze_boundaries(
                 result[left.id]["silence_after_ms"], voice_gap
             )
     snapshot["speech_boundaries"] = result
+    if store_keys:
+        snapshot["speech_boundary_keys"] = keys
+    else:
+        snapshot.pop("speech_boundary_keys", None)
 
 
 def boundaries_cover_revision(session, revision_id: str, boundaries: dict) -> bool:

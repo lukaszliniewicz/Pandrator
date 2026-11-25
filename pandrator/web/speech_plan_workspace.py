@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import select
@@ -66,6 +66,8 @@ def freeze_speech_snapshot(
     _missing_audible_selection: MissingSpeechSelection | None = None,
     _carried_cast_snapshot: dict[str, Any] | None = None,
     _parsed_markup: ParsedMarkupMemo | None = None,
+    _known_boundaries: tuple[Mapping[str, Any], Mapping[str, Any]] | None = None,
+    _plan_signature: str | None = None,
 ) -> None:
     """Freeze plan metadata and language bindings for all or selected segments.
 
@@ -90,6 +92,11 @@ def freeze_speech_snapshot(
     ``_parsed_markup`` is shared with the cast freeze and the boundary freeze,
     so a block's markup is parsed once for both; without one each freeze keeps
     its own memo.
+    ``_known_boundaries`` is an earlier run's key map and pause map, which lets
+    the pause map take a boundary it already found for a block whose markup is
+    unchanged; ``_plan_signature`` is the revision's signature read by the
+    caller in this transaction, used for the snapshot's own signature and for
+    the speaker plan's fit check instead of reading it again here.
     """
     parsed_markup = _parsed_markup if _parsed_markup is not None else {}
     revision = session.get(m.GenerationPlanRevision, revision_id)
@@ -182,6 +189,7 @@ def freeze_speech_snapshot(
             _carried_snapshot=_carried_cast_snapshot,
             refuse_review=True, review_scope=segment_ids,
             _parsed_markup=parsed_markup,
+            _plan_signature=_plan_signature,
         )
     )
     if defer_root and not snapshot.get("generation_control_snapshot"):
@@ -198,6 +206,8 @@ def freeze_speech_snapshot(
         segments=active_rows,
         strict_ids=None if segment_ids is None else segment_ids,
         _parsed_markup=parsed_markup,
+        store_keys=True,
+        _known=_known_boundaries,
     )
     if narrowed:
         # Cut after the pause map, which reads every block's adopted markup.
@@ -207,7 +217,11 @@ def freeze_speech_snapshot(
         or (revision.settings_json or {}).get("_prepared_for_review")
     ):
         snapshot["speech_plan_frozen"] = True
-        snapshot["speech_plan_signature"] = plan_signature(session, revision_id)
+        snapshot["speech_plan_signature"] = (
+            _plan_signature
+            if _plan_signature is not None
+            else plan_signature(session, revision_id)
+        )
         snapshot["text"] = {
             **dict(snapshot.get("text") or {}),
             "llm_tts_optimization": False,

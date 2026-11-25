@@ -1294,6 +1294,47 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         self.assertEqual("completed", finished["status"])
         self.assertEqual(full_pauses, self._assembled_pauses(partial_session, partial["id"]))
 
+    def test_an_assembly_of_each_run_stays_fresh_against_that_run(self):
+        """A later run's pause map is its own; neither assembly holds keys."""
+        from pandrator.web.workspace import find_matching_output_assembly
+
+        session_id, ids = self._repaused_case()
+        # Nothing is rendered yet, so the missing-only run names every block.
+        first = self.generation.start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        self.assertEqual(ids, self._job_payload(first["job_id"])["segment_ids"])
+        finished, _calls = self._render(first)
+        self.assertEqual("completed", finished["status"])
+        first_assembly, _pauses = self._assembled(session_id, first["id"])
+        # Block 0 alone is missing again: the others keep the run's takes.
+        self._back_to_ready([ids[0]])
+        second = self.generation.start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        self.assertEqual([ids[0]], self._job_payload(second["job_id"])["segment_ids"])
+        finished, _calls = self._render(second)
+        self.assertEqual("completed", finished["status"])
+        second_assembly, _pauses = self._assembled(session_id, second["id"])
+        resolved = self._resolved(session_id, {"output": {"format": "wav"}})
+        with self.database.session() as session:
+            for run_id, assembly_id in (
+                (first["id"], first_assembly.id),
+                (second["id"], second_assembly.id),
+            ):
+                match, _expected, _hash = find_matching_output_assembly(
+                    session,
+                    session_id=session_id,
+                    run=session.get(GenerationRun, run_id),
+                    resolved_settings_snapshot=resolved,
+                )
+                self.assertIsNotNone(match, run_id)
+                self.assertEqual(assembly_id, match.id)
+                resolved_settings = session.get(
+                    OutputAssembly, assembly_id
+                ).settings_json["resolved"]
+                self.assertNotIn("speech_boundary_keys", resolved_settings)
+
     # --- a run frozen before every block kept its pause ---
 
     def _run_with_partial_map(self):
