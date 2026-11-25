@@ -29,6 +29,7 @@ from .speech_input_contracts import (
     PROJECT_SPEECH_SOURCE_KEY,
     SHA256,
     PendingSpeechProof,
+    apply_base_voice_settings,
     validate_speech_input_pin,
     validate_speech_source_reference,
 )
@@ -813,11 +814,7 @@ class AudioIdentityContext:
             return self._with_performance(segment, self.cache[key], self.effective_settings_cache[key])
         root_settings = {**self.settings, **self.selected_tts}
         controls = entry.get("controls", frozen.get("controls") or {})
-        for name, value in (controls.get("_base_voice_settings") or {}).items():
-            if value is None and not (name == PROJECT_SPEECH_INPUT_KEY and (controls.get("_base_voice_settings") or {}).get(PROJECT_SPEECH_BINDING_KEY)):
-                root_settings.pop(name, None)
-            else:
-                root_settings[name] = deepcopy(value)
+        apply_base_voice_settings(root_settings, controls)
         root_error = None
         selected_voice_override = any(self.selected_tts.get(name) for name in ("voice", "speaker", "voice_id"))
         if strict_single_voice or (

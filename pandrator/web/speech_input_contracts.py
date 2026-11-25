@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -154,6 +154,28 @@ BASE_VOICE_SETTING_KEYS = (
     PROJECT_SPEECH_INPUT_KEY, PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_SELECTOR_KEY, PROJECT_SPEECH_SOURCE_KEY,
 )
+
+
+def apply_base_voice_settings(settings: dict[str, Any], controls: Mapping[str, Any]) -> None:
+    """Lay a cast entry's recorded narrator settings over ``settings``, in place.
+
+    Every key of ``controls["_base_voice_settings"]`` was written when the entry
+    was frozen; a missing or empty map changes nothing. A recorded ``None``
+    means the key was absent from the narrator's bound settings, so the value
+    ``settings`` inherited is removed; any other value replaces it as a deep
+    copy. The one exception is a pin recorded as ``None`` beside a binding:
+    that selection kept its binding without a copied input artifact, so the pin
+    key stays present and its marker keys remain the complete group their
+    validators require.
+    """
+    base = controls.get("_base_voice_settings") or {}
+    for key, value in base.items():
+        if value is None and not (
+            key == PROJECT_SPEECH_INPUT_KEY and base.get(PROJECT_SPEECH_BINDING_KEY)
+        ):
+            settings.pop(key, None)
+        else:
+            settings[key] = deepcopy(value)
 
 
 def retained_speech_selection(

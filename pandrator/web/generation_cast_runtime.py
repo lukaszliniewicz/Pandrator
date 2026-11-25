@@ -33,6 +33,7 @@ from .speech_input_contracts import (
     PendingSpeechProof,
     PreparedSpeechSelection,
     RootSpeechBinding,
+    apply_base_voice_settings,
     canonical_json,
     retained_speech_selection,
     validate_speech_source_reference,
@@ -899,7 +900,7 @@ def freeze_cast_snapshot(
         if not requested and not audible_preparation:
             continue
         base = dict(settings)
-        base.update(deepcopy(scoped_controls.get("_base_voice_settings") or {}))
+        apply_base_voice_settings(base, scoped_controls)
         if segment.voice and carried != "entry":
             base["voice"] = base["speaker"] = segment.voice
         if segment.language:
@@ -1176,11 +1177,7 @@ def segment_render_parts(
     controls = entry.get("controls", frozen["controls"])
     # A scoped recast retains recorded narrator fallback identity while using
     # the current run's provider, model, language and delivery settings.
-    for key, value in (controls.get("_base_voice_settings") or {}).items():
-        if value is None and not (key == PROJECT_SPEECH_INPUT_KEY and (controls.get("_base_voice_settings") or {}).get(PROJECT_SPEECH_BINDING_KEY)):
-            settings.pop(key, None)
-        else:
-            settings[key] = deepcopy(value)
+    apply_base_voice_settings(settings, controls)
     audio = snapshot.get("audio") or {}
     settings["in_segment_voice_change_silence_ms"] = int(
         audio.get("in_segment_voice_change_silence_ms", audio.get("voice_change_silence_ms", 0)) or 0

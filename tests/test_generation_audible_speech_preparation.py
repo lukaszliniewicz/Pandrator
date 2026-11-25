@@ -19,6 +19,7 @@ from pandrator.web.speech_input_contracts import (
     BASE_VOICE_SETTING_KEYS,
     PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_INPUT_KEY,
+    PROJECT_SPEECH_SELECTOR_KEY,
     PROJECT_SPEECH_SOURCE_KEY,
 )
 from tests.test_evidence_access_routes import body, headers
@@ -814,12 +815,14 @@ def test_shared_cast_metadata_cannot_bypass_requested_capture(run_project, monke
     assert len(calls) == 1
 
 
-def _carried_book(g, monkeypatch):
+def _carried_book(g, monkeypatch, *, texts=None, markups=None):
     """Four audio.cpp blocks with two retained characters, rendered once.
 
     Block 0 is the narrator's, block 1 has ``a`` alone, block 3 has ``b``
     alone, and the kept blocks hold no narrator part: their carried controls
     are the source's shared ones, untouched by the narrator's own binding.
+    ``texts`` and ``markups`` replace the default book when a test needs
+    another shape; a markup is keyed by its block's position.
     """
     p = g.p
     defaults(p, casting_enabled=True, performance_enabled=False)
@@ -832,17 +835,19 @@ def _carried_book(g, monkeypatch):
             cast={"characters": {"a": {"voice_id": p.r.voice["id"]},
                                  "b": {"voice": "workshop-reference"}}},
         )
-    texts = [
-        "The narrator opens the book.",
-        "Alpha speaks alone.",
-        "Beta speaks alone.",
-        "Alpha closes the chapter.",
-    ]
-    markups = {
-        1: '<dialogue><speaker ref="a">Alpha speaks alone.</speaker></dialogue>',
-        2: '<dialogue><speaker ref="b">Beta speaks alone.</speaker></dialogue>',
-        3: '<dialogue><speaker ref="a">Alpha closes the chapter.</speaker></dialogue>',
-    }
+    if texts is None:
+        texts = [
+            "The narrator opens the book.",
+            "Alpha speaks alone.",
+            "Beta speaks alone.",
+            "Alpha closes the chapter.",
+        ]
+    if markups is None:
+        markups = {
+            1: '<dialogue><speaker ref="a">Alpha speaks alone.</speaker></dialogue>',
+            2: '<dialogue><speaker ref="b">Beta speaks alone.</speaker></dialogue>',
+            3: '<dialogue><speaker ref="a">Alpha closes the chapter.</speaker></dialogue>',
+        }
     plan = g.service.create_plan(p.source["id"], source_revision_id=None, settings={}, segments=[
         {"text": text, "language": "en"} for text in texts
     ])
@@ -871,6 +876,15 @@ def _set_missing(g, identifiers):
 
 def _start_from(g, monkeypatch, source_id):
     """Prepare and publish one missing-only start from a run's saved settings."""
+    prepared = _prepare_from(g, monkeypatch, source_id)
+    result = publish(g, prepared)
+    with g.p.r.f.case.database.snapshot_session() as session:
+        stored = session.get_one(m.GenerationRun, result["id"]).settings_snapshot_json
+    return stored["generation_control_snapshot"]
+
+
+def _prepare_from(g, monkeypatch, source_id):
+    """Prepare one missing-only start from a run's saved settings, watching the carry."""
     from pandrator.web import speech_plan_workspace
 
     seen = {}
@@ -887,10 +901,128 @@ def _start_from(g, monkeypatch, source_id):
         )
     assert prepared["settings_source_mode"] in {"legacy_run", "run", "matching_run"}
     assert seen.get("carried") is not None
+    return prepared
+
+
+def _started_run(g, monkeypatch, source_id, name):
+    """Prepare, publish and run one missing-only start from a run's settings."""
+    return _run(g, monkeypatch, _prepare_from(g, monkeypatch, source_id), name)
+
+
+def _started_missing(g, monkeypatch, name):
+    """Prepare, publish and run one missing-only start from the current settings."""
+    return _run(g, monkeypatch, freeze(g, missing_only=True), name)
+
+
+def _run(g, monkeypatch, prepared, name):
+    """Publish one prepared start, run its job, return its cast snapshot and ID."""
     result = publish(g, prepared)
+    handlers = g.p.r.f.case.app.extensions["pandrator"]["workflow_handlers"]
+    transport(monkeypatch)
+    worker = Worker(g.p.r.f.services.jobs, name, handlers.handlers())
+    assert worker.run_once()
     with g.p.r.f.case.database.snapshot_session() as session:
-        stored = session.get_one(m.GenerationRun, result["id"]).settings_snapshot_json
-    return stored["generation_control_snapshot"]
+        run = session.get_one(m.GenerationRun, result["id"])
+        assert run.status == "completed", run.error_message
+        return run.settings_snapshot_json["generation_control_snapshot"], result["id"]
+
+
+def _narration_book(g, monkeypatch):
+    """Five narration blocks and one character alone, rendered once.
+
+    The last block is ``a``'s alone. The narration blocks are marked, started
+    and kept by the carried starts below. The project keeps no saved narrator
+    reference, so a start that keeps a narration block records the four pin
+    keys as absent: it binds the narrator for the blocks it renders only.
+    """
+    texts = [f"Narrated block {index}." for index in range(1, 6)]
+    texts.append("Alpha speaks alone.")
+    ids, run_id = _carried_book(g, monkeypatch, texts=texts, markups={
+        5: '<dialogue><speaker ref="a">Alpha speaks alone.</speaker></dialogue>',
+    })
+    with g.p.r.f.case.database.immediate_session() as session:
+        stored = session.get(m.ProjectSpeechReference, (g.p.source["id"], "tts"))
+        if stored is not None:
+            session.delete(stored)
+    return ids, run_id
+
+
+def test_a_carried_narration_block_without_a_pin_binds_the_project_reference(
+    run_project, monkeypatch,
+):
+    """A kept narration block's recorded absent pins no longer refuse the start."""
+    g, p = run_project, run_project.p
+    ids, _first = _narration_book(g, monkeypatch)
+    narration = ids[:5]
+
+    _set_missing(g, [narration[1], narration[2]])
+    carried_a, run_a = _started_missing(g, monkeypatch, "carried-absent-pin-a")
+    # The shape this start depends on: A stored an entry for the block B will
+    # render, and A never bound that block's narrator, so its four pin keys
+    # are recorded as absent.
+    kept = carried_a["segments"][narration[3]]
+    recorded = kept["controls"]["_base_voice_settings"]
+    assert PROJECT_SPEECH_INPUT_KEY in recorded
+    assert recorded[PROJECT_SPEECH_INPUT_KEY] is None
+
+    _set_missing(g, [narration[3]])
+    carried_b, run_b = _started_run(g, monkeypatch, run_a, "carried-absent-pin-b")
+    entry = carried_b["segments"][narration[3]]
+    base = entry["controls"]["_base_voice_settings"]
+    assert isinstance(base[PROJECT_SPEECH_INPUT_KEY], dict)
+    assert isinstance(base[PROJECT_SPEECH_BINDING_KEY], dict)
+    with p.r.f.case.database.snapshot_session() as session:
+        takes = list(session.scalars(select(m.AudioTake).where(
+            m.AudioTake.generation_run_id == run_b,
+        )))
+    assert [take.generation_segment_id for take in takes] == [narration[3]]
+
+
+def test_a_carried_narration_block_with_a_pin_keeps_it(run_project, monkeypatch):
+    """A block the source rendered carries the pin it recorded, unchanged."""
+    g, _p = run_project, run_project.p
+    ids, _first = _narration_book(g, monkeypatch)
+    narration = ids[:5]
+
+    _set_missing(g, [narration[1], narration[2]])
+    carried_a, run_a = _started_missing(g, monkeypatch, "carried-own-pin-a")
+    _set_missing(g, [narration[1]])
+    carried_c, _run_c = _started_run(g, monkeypatch, run_a, "carried-own-pin-c")
+
+    def pin(carried):
+        return carried["segments"][narration[1]]["controls"]["_base_voice_settings"][
+            PROJECT_SPEECH_INPUT_KEY
+        ]
+
+    assert pin(carried_a) is not None
+    assert pin(carried_c) == pin(carried_a)
+
+
+def test_a_carried_start_raises_no_reference_binding_error(run_project, monkeypatch):
+    """Preparing B binds every kept narration block without a swallowed error."""
+    from pandrator.web import project_tts_settings
+
+    g, _p = run_project, run_project.p
+    ids, _first = _narration_book(g, monkeypatch)
+    narration = ids[:5]
+
+    _set_missing(g, [narration[1], narration[2]])
+    _carried_a, run_a = _started_missing(g, monkeypatch, "carried-no-error-a")
+    _set_missing(g, [narration[3]])
+    raised = []
+    real = project_tts_settings.bind_project_tts_reference
+
+    def recording(*args, **kwargs):
+        try:
+            return real(*args, **kwargs)
+        except ValueError as error:
+            raised.append(str(error))
+            raise
+
+    with monkeypatch.context() as patch:
+        patch.setattr(project_tts_settings, "bind_project_tts_reference", recording)
+        _carried_b, _run_b = _started_run(g, monkeypatch, run_a, "carried-no-error-b")
+    assert raised == []
 
 
 def test_a_start_from_a_narrowed_run_carries_the_cast_by_slot(run_project, monkeypatch):
@@ -949,3 +1081,55 @@ def test_a_start_from_a_narrowed_run_carries_the_cast_by_slot(run_project, monke
     finally:
         with database.immediate_session() as session:
             session.get_one(m.GenerationRun, source_id).settings_snapshot_json = original
+
+
+def test_apply_base_voice_settings_follows_a_recorded_entry():
+    """One function lays an entry's recorded narrator settings over settings."""
+    from pandrator.web.speech_input_contracts import apply_base_voice_settings
+
+    binding = {"adapter": "audio_cpp", "model": "recorded", "voice": "recorded-voice"}
+    pin = {"version": 1, "artifact_id": "an-artifact", "content_hash": "0" * 64}
+    controls = {"_base_voice_settings": {
+        "voice": None, "speaker": "recorded-speaker", "model": "recorded",
+        "voice_id": None, "_cast_voice_id": {"nested": ["value"]},
+        PROJECT_SPEECH_INPUT_KEY: None,
+        PROJECT_SPEECH_BINDING_KEY: deepcopy(binding),
+        PROJECT_SPEECH_SELECTOR_KEY: "1" * 64,
+    }}
+    settings = {"voice": "inherited", "model": "inherited", "language": "en"}
+    apply_base_voice_settings(settings, controls)
+    # A recorded None removes the inherited key; a value replaces it.
+    assert "voice" not in settings and "voice_id" not in settings
+    assert settings["speaker"] == "recorded-speaker" and settings["model"] == "recorded"
+    assert settings["language"] == "en"
+    # A pin recorded as None beside a binding stays None, so the marker keys of
+    # a saved selection remain a complete group.
+    assert PROJECT_SPEECH_INPUT_KEY in settings
+    assert settings[PROJECT_SPEECH_INPUT_KEY] is None
+    assert settings[PROJECT_SPEECH_BINDING_KEY] == binding
+    # The value set is a copy: changing it leaves the entry's records alone.
+    settings["_cast_voice_id"]["nested"].append("changed")
+    assert controls["_base_voice_settings"]["_cast_voice_id"] == {"nested": ["value"]}
+    settings[PROJECT_SPEECH_BINDING_KEY]["display_name"] = "Changed"
+    assert "display_name" not in controls["_base_voice_settings"][PROJECT_SPEECH_BINDING_KEY]
+    # A pinned entry records its pin, and a None binding removes that key too.
+    pinned = {"_base_voice_settings": {
+        **controls["_base_voice_settings"], PROJECT_SPEECH_INPUT_KEY: deepcopy(pin),
+    }}
+    settings = {}
+    apply_base_voice_settings(settings, pinned)
+    assert settings[PROJECT_SPEECH_INPUT_KEY] == pin
+    unpinned = {"_base_voice_settings": {
+        PROJECT_SPEECH_INPUT_KEY: None, PROJECT_SPEECH_BINDING_KEY: None,
+    }}
+    settings = {"model": "inherited", PROJECT_SPEECH_INPUT_KEY: "inherited",
+                PROJECT_SPEECH_BINDING_KEY: "inherited"}
+    apply_base_voice_settings(settings, unpinned)
+    assert PROJECT_SPEECH_INPUT_KEY not in settings
+    assert PROJECT_SPEECH_BINDING_KEY not in settings
+    assert settings["model"] == "inherited"
+    # No map, or an empty one, changes nothing.
+    for controls_without_base in ({}, {"characters": []}, {"_base_voice_settings": {}}):
+        untouched = {"voice": "inherited", PROJECT_SPEECH_INPUT_KEY: "kept"}
+        apply_base_voice_settings(untouched, controls_without_base)
+        assert untouched == {"voice": "inherited", PROJECT_SPEECH_INPUT_KEY: "kept"}
