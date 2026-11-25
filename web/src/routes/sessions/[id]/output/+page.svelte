@@ -96,6 +96,9 @@
   let deleting = $state<Record<string, boolean>>({});
   let copiedPath = $state('');
   let loadRevision = 0;
+  // Version reads only: a load or an assembly removal starts one, and only
+  // the latest may set exportAudio. Removing an export starts none.
+  let exportAudioRevision = 0;
   let jobProgressRevision = 0;
   const jobProgressRevisions = new Map<string, number>();
   const outputContext = $derived(
@@ -243,26 +246,31 @@
   }
   async function load() {
     const revision = ++loadRevision;
+    const audioRevision = ++exportAudioRevision;
     const progressRevision = jobProgressRevision;
+    // Naming the version is a hint: the page does not wait for it, a failed
+    // read shows nothing, and it is published as soon as it answers, so a
+    // slow or failed sibling read neither delays nor holds it back.
+    void generationApi
+      .exportAudio(sessionId)
+      .catch(() => null)
+      .then((described) => {
+        if (audioRevision === exportAudioRevision) exportAudio = described;
+      });
     const [
       artifactPayload,
       runPayload,
       sessionPayload,
       settingsPayload,
-      jobPayload,
-      exportAudioPayload
+      jobPayload
     ] = await Promise.all([
       artifactApi.list({ sessionId, limit: 300, outputOnly: true }),
       generationApi.runs(sessionId),
       sessionApi.get(sessionId),
       sessionApi.settings(sessionId, 'output'),
-      jobApi.exports(sessionId),
-      // Naming the version is a hint: a failed read shows nothing and never
-      // blocks the page or the export.
-      generationApi.exportAudio(sessionId).catch(() => null)
+      jobApi.exports(sessionId)
     ]);
     if (revision !== loadRevision) return;
-    exportAudio = exportAudioPayload;
     artifacts = artifactPayload.items
       .filter(
         (item) =>
@@ -487,11 +495,15 @@
       artifacts = artifacts.filter((item) => item.id !== artifact.id);
       if (preview?.id === artifact.id) preview = null;
       message = assembly ? 'Assembly removed.' : 'Export removed.';
-      // Removing an assembly can settle which version an export uses.
-      if (assembly)
-        exportAudio = await generationApi
+      // Removing an assembly can settle which version an export uses. A
+      // later assembly removal or load supersedes this read.
+      if (assembly) {
+        const audioRevision = ++exportAudioRevision;
+        const described = await generationApi
           .exportAudio(sessionId)
           .catch(() => null);
+        if (audioRevision === exportAudioRevision) exportAudio = described;
+      }
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
