@@ -4,6 +4,7 @@ from sqlalchemy import select
 
 from . import models as m
 from . import performance_entries
+from .frozen_scope import frozen_block_scope
 from .speech_annotation_records import record_annotation, record_markup
 
 
@@ -16,22 +17,35 @@ def _annotation_view(record, *, frozen_xml=None):
 
 
 def annotation_view_by_segment(session, revision_id, rows, run=None):
-    """Project adopted or frozen annotation data for full segment display."""
+    """Project adopted or frozen annotation data for full segment display.
+
+    A run speaks for the blocks it froze. A block its scope leaves out shows
+    what the adopted plan says now, exactly as it does when no run is selected.
+    """
     if run is not None:
         snapshot = run.settings_snapshot_json or {}
+        scope = frozen_block_scope(snapshot)
+        frozen_rows = [row for row in rows if scope is None or row.id in scope]
+        outside = [row for row in rows if scope is not None and row.id not in scope]
         controls = (snapshot.get("generation_control_snapshot") or {}).get(
             "segments"
         ) or {}
         annotations = (snapshot.get("performance_snapshot") or {}).get(
             "annotations"
         ) or {}
-        return {
+        frozen_view = {
             row.id: _annotation_view(
                 (annotations.get(row.id) or {}).get("annotation"),
                 frozen_xml=(controls.get(row.id) or {}).get("speech_xml"),
             )
-            for row in rows
+            for row in frozen_rows
         }
+        if outside:
+            # Without a run: the adopted plan's entry, or nothing when the
+            # revision has no adopted plan. Every row still gets a key.
+            adopted = annotation_view_by_segment(session, revision_id, outside)
+            frozen_view.update({row.id: adopted.get(row.id, {}) for row in outside})
+        return frozen_view
     adopted = session.scalar(
         select(m.PerformancePlan).where(
             m.PerformancePlan.plan_revision_id == revision_id,

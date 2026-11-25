@@ -30,6 +30,7 @@ from pandrator.logic.speech_performance import (
 
 from . import models as m
 from . import performance_entries, plan_blocks
+from .frozen_scope import OUTSIDE_FROZEN_SCOPE, outside_frozen_scope
 from .generation_controls import get_generation_controls, merge_character_proposals
 from .performance_annotations import performance_batches as _batches
 from .performance_annotations import plan_annotations as _annotations
@@ -2451,6 +2452,9 @@ def performance_for_segment(
         )
     entry = (frozen.get("annotations") or {}).get(segment_id)
     if entry is None:
+        if outside_frozen_scope(frozen, segment_id):
+            # Absence in a scoped freeze is not a change: say which it is.
+            raise ValueError(OUTSIDE_FROZEN_SCOPE)
         raise ValueError(
             "The generation segment is absent from the adopted performance snapshot."
         )
@@ -2469,6 +2473,8 @@ def speech_markup_for_segment(
     frozen = snapshot.get("performance_snapshot") or {}
     entry = (frozen.get("annotations") or {}).get(segment_id)
     if entry is None:
+        if outside_frozen_scope(frozen, segment_id):
+            raise ValueError(OUTSIDE_FROZEN_SCOPE)
         raise ValueError(
             "The generation segment is absent from the adopted performance snapshot."
         )

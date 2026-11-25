@@ -1001,6 +1001,29 @@ def reuse_identity_basis(
     return dict(current_snapshot or {}), "current_settings"
 
 
+def frozen_by_run(
+    snapshot: Mapping[str, Any], scope: frozenset[str] | None, segment
+) -> bool:
+    """Whether the selected run's snapshot speaks for this block.
+
+    False only for a block of the revision that snapshot froze which its
+    scope leaves out. A block of another revision is judged under the run's
+    settings as before.
+    """
+    if scope is None or segment.id in scope:
+        return True
+    # The frozen revision, read as ``AudioIdentityContext._with_performance``
+    # reads it: a snapshot frozen for another revision is re-frozen live there.
+    pinned = (
+        snapshot.get("generation_control_snapshot")
+        or snapshot.get("performance_snapshot")
+        or snapshot.get("semantic_context_snapshot")
+        or {}
+    )
+    frozen_revision = pinned.get("plan_revision_id") if isinstance(pinned, Mapping) else None
+    return frozen_revision != segment.plan_revision_id
+
+
 def settings_hash_matches(expected: dict[str, Any], stored_hash: Any) -> bool:
     """Accept the pre-fix hash that still covered ``timing_context_enabled``."""
     if type(stored_hash) is not str:

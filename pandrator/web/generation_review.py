@@ -15,6 +15,7 @@ from . import plan_blocks
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
 from .access.generation_resource_policy import require_generation_content_write
+from .frozen_scope import frozen_block_scope
 from .models import (
     Artifact,
     AudioTake,
@@ -180,10 +181,19 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
             if include_audio_reuse:
                 from .generation_audio_identity import (
                     AudioIdentityContext,
+                    frozen_by_run,
                     take_reuse_reason,
                 )
 
                 audio_identity = AudioIdentityContext(session, _identity_snapshot)
+                # A run speaks for the blocks it froze; the rest are counted
+                # against the current settings, as they are without a run.
+                run_scope = (
+                    frozen_block_scope(_identity_snapshot)
+                    if selected_run is not None
+                    else None
+                )
+                current_identity = None
                 # Drive from the visible revision IDs: the three-table join lets
                 # SQLite lead with audio_takes via its status index and scan takes
                 # cross-session before filtering to these revisions. Segment-first
@@ -246,12 +256,15 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                         and take.status == "completed"
                         and artifact is not None
                     )
-                    reason = take_reuse_reason(
-                        segment,
-                        take,
-                        artifact,
-                        audio_identity.for_segment(segment) if complete else {},
-                    )
+                    if not complete:
+                        expected: dict[str, Any] = {}
+                    elif frozen_by_run(_identity_snapshot, run_scope, segment):
+                        expected = audio_identity.for_segment(segment)
+                    else:
+                        if current_identity is None:
+                            current_identity = AudioIdentityContext(session, dict(snapshot))
+                        expected = current_identity.for_segment(segment)
+                    reason = take_reuse_reason(segment, take, artifact, expected)
                     values = counts[segment.plan_revision_id]
                     bucket = _REUSE_BUCKET_BY_REASON.get(reason, "identity_unknown")
                     values[bucket] = values.get(bucket, 0) + 1

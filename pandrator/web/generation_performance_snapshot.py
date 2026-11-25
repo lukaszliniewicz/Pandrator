@@ -109,12 +109,13 @@ def freeze_generation_performance_snapshot(
 
     ``cast_segment_ids`` names the segments whose cast voices must resolve; the
     cast is still frozen for every segment. ``_freeze_segment_ids`` limits the
-    cast, performance and semantic context freezes to those segments, for a
-    listing page: its readers take one row at a time, and each freeze is then
-    restricted to what the page can read (a boundary pause also reads a row's
-    successor, which the page's boundary snapshot asks for separately). Every
-    caller that stores the snapshot freezes the whole revision.
-    ``_parsed_markup`` is passed to the cast freeze (see ``build_render_parts``).
+    cast, performance and semantic context freezes to those segments and names
+    them in the scope each per-block map carries: a listing page's readers take
+    one row at a time, and each freeze is then restricted to what the page can
+    read (a boundary pause also reads a row's successor, which the page's
+    boundary snapshot asks for separately), and a start that renders some
+    blocks freezes those. ``_parsed_markup`` is passed to the cast freeze (see
+    ``build_render_parts``).
 
     ``refuse_review`` refuses, before the cast freeze, when a segment that
     needs a new speaker plan review is in ``review_scope`` (``None`` meaning

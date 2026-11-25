@@ -708,3 +708,121 @@ def test_qwen_unsupported_direction_is_reported(case):
     )
     statuses = [item["status"] for part in result["parts"] for item in part["report"]]
     assert "unsupported" in statuses
+
+
+def _run_then_a_changed_plan(case):
+    """A stored run frozen on the first plan, then a new adopted plan.
+
+    Returns the run's ID, the markup each block shows in the run's snapshot and
+    the markup the plan has for each block now. Every block's entry changes, so
+    the two differ for every block.
+    """
+    services = case["services"]
+    session_id = case["session_id"]
+    ids = case["segment_ids"]
+    texts = {}
+    with services["database"].immediate_session() as session:
+        for identifier in ids:
+            segment = plan_blocks.block_by_id(session, identifier)
+            texts[identifier] = segment.optimized_text or segment.text
+            segment.speech_plan_json = {
+                "speech_xml": f'<segment id="{identifier}">{texts[identifier]}</segment>'
+            }
+    _cast(case)
+    first = adopt(case, create(case, annotation_format="xml"))
+    _set_tts(
+        case, service="gemini", model="gemini-2.5-flash-tts", voice="Kore",
+        voice_mode_version=1, casting_enabled=True, performance_enabled=True,
+        tts_context_mode="off",
+    )
+    snapshot, _ = services["workspace_settings"].resolve(session_id)
+    with services["database"].session() as session:
+        assert freeze_generation_performance_snapshot(
+            session, case["revision_id"], snapshot
+        )
+        run = m.GenerationRun(
+            session_id=session_id, plan_revision_id=case["revision_id"],
+            sequence_number=1, settings_snapshot_json=snapshot, status="completed",
+        )
+        session.add(run)
+        session.flush()
+        run_id = run.id
+
+    def markup(listing):
+        return {item["id"]: item.get("speech_annotation_xml") for item in listing["items"]}
+
+    frozen = markup(services["generation"].list_segments(
+        session_id, generation_run_id=run_id
+    ))
+    copied = create(case, copy_from_id=first["id"], annotation_format="xml")
+    edited = case["post"](
+        "/" + copied["id"],
+        {
+            "expected_version": copied["version"],
+            "items": [
+                {"segment_id": identifier,
+                 "speech_xml": f'<segment id="{identifier}">'
+                               f'<narrator>{texts[identifier]}</narrator></segment>'}
+                for identifier in ids
+            ],
+            "unlock_locked": True,
+        },
+        method="patch",
+    )
+    assert edited.status_code == 200, edited.get_json()
+    adopt(case, edited.get_json())
+    current = markup(services["generation"].list_segments(session_id))
+    for identifier in ids:
+        assert current[identifier] != frozen[identifier], identifier
+    return run_id, frozen, current
+
+
+def test_the_block_list_shows_a_kept_blocks_markup_as_the_plan_has_it_now(case):
+    from tests.web_test_support import narrow_stored_run
+
+    ids = case["segment_ids"]
+    rendered = [ids[0]]
+    run_id, frozen, current = _run_then_a_changed_plan(case)
+    narrow_stored_run(case["services"]["database"], run_id, rendered)
+    cut = {
+        item["id"]: item.get("speech_annotation_xml")
+        for item in case["services"]["generation"].list_segments(
+            case["session_id"], generation_run_id=run_id
+        )["items"]
+    }
+    # A kept block shows what the plan says now, as it does without a run.
+    for identifier in ids[1:]:
+        assert cut[identifier] == current[identifier]
+    # A block the run froze keeps the run's own markup.
+    assert cut[ids[0]] == frozen[ids[0]]
+
+
+def test_the_preview_of_a_kept_block_compiles_the_current_plan(case):
+    from tests.web_test_support import narrow_stored_run
+
+    ids = case["segment_ids"]
+    rendered = [ids[0]]
+    run_id, _frozen, _current = _run_then_a_changed_plan(case)
+
+    def preview(identifier, run_id=None):
+        return preview_speech_segment(
+            case["services"],
+            case["session_id"],
+            revision_id=case["revision_id"],
+            segment_id=identifier,
+            generation_run_id=run_id,
+        )
+
+    uncut = preview(ids[0], run_id)
+    narrow_stored_run(case["services"]["database"], run_id, rendered)
+
+    kept = ids[1]
+    with_run = preview(kept, run_id)
+    without = preview(kept)
+    assert with_run["source"] == "current_plan"
+    assert with_run["generation_run_id"] == run_id
+    assert {key: value for key, value in with_run.items() if key != "generation_run_id"} == without
+    # A block the run froze is still compiled from its snapshot, as stored.
+    inside = preview(ids[0], run_id)
+    assert inside["source"] == "run_snapshot"
+    assert inside == uncut

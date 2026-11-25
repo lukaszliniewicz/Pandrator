@@ -1835,3 +1835,41 @@ def test_a_staged_revision_carries_the_plan(case):
         assert [
             unit["id"] for unit in performance_entries.units(session, carried)
         ] == result["segment_ids"]
+
+
+def test_frozen_block_scope_reads_each_per_block_map_and_its_intersection():
+    from pandrator.web.frozen_scope import frozen_block_scope, outside_frozen_scope
+
+    # Neither map: the snapshot speaks for every block, as stored snapshots do.
+    assert frozen_block_scope({}) is None
+    assert frozen_block_scope({"tts": {"voice": "Kore"}}) is None
+    # One map, its own scope.
+    assert frozen_block_scope(
+        {"performance_snapshot": {"annotations": {}, "scope": ["b", "a"]}}
+    ) == frozenset({"a", "b"})
+    # Both maps: only a block each one froze can be read from both.
+    assert frozen_block_scope({
+        "generation_control_snapshot": {"segments": {"a": {}, "b": {}}, "scope": ["a", "b"]},
+        "performance_snapshot": {"annotations": {"b": {}}, "scope": ["b", "c"]},
+    }) == frozenset({"b"})
+    # A per-block freeze without a scope is not a scope to intersect with.
+    assert frozen_block_scope({
+        "generation_control_snapshot": {"segments": {}, "scope": ["a"]},
+        "performance_snapshot": {"annotations": {}},
+    }) == frozenset({"a"})
+    # A snapshot that is not a mapping speaks for every block.
+    assert frozen_block_scope(None) is None
+    assert frozen_block_scope([]) is None
+    for invalid in ("a", 1, {"a": 1}, ["a", 1], [None]):
+        with pytest.raises(ValueError, match="Invalid frozen scope"):
+            frozen_block_scope({"generation_control_snapshot": {"scope": invalid}})
+    with pytest.raises(ValueError, match="Invalid frozen scope"):
+        frozen_block_scope({"performance_snapshot": {"scope": "a"}})
+
+    # One per-block freeze: only a present scope leaves a block out.
+    assert outside_frozen_scope({"scope": ["a", "b"]}, "b") is False
+    assert outside_frozen_scope({"scope": ["a", "b"]}, "c") is True
+    assert outside_frozen_scope({"segments": {"a": {}}}, "c") is False
+    assert outside_frozen_scope(None, "c") is False
+    with pytest.raises(ValueError, match="Invalid frozen scope"):
+        outside_frozen_scope({"scope": 3}, "c")

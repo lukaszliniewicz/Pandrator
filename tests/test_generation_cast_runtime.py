@@ -1367,3 +1367,85 @@ def test_the_remap_memo_reuses_a_parse_for_the_same_inputs(monkeypatch):
         _parsed_markup=memo,
     )
     assert parses == ["a", "a", "b", "b", "b"]
+
+
+def test_a_stored_scope_says_a_block_was_not_frozen_rather_than_changed(case):
+    """A block a run's scope leaves out is absent from its snapshot, not changed."""
+    from pandrator.web.frozen_scope import OUTSIDE_FROZEN_SCOPE
+    from pandrator.web.generation_cast_runtime import segment_render_parts
+    from pandrator.web.generation_performance_snapshot import performance_runtime_settings
+    from pandrator.web.performance_plans import (
+        performance_for_segment,
+        speech_markup_for_segment,
+    )
+    from tests.web_test_support import narrow_stored_run
+
+    seed_cast(case)
+    started = case["services"]["generation"].start(
+        case["session_id"],
+        speech_plan_revision_id=case["revision_id"],
+        run_override=overrides(),
+    )
+    database = case["services"]["database"]
+    first, kept, third = case["segment_ids"]
+
+    def stored() -> dict:
+        with database.snapshot_session() as session:
+            return deepcopy(
+                session.get_one(m.GenerationRun, started["id"]).settings_snapshot_json
+            )
+
+    def text_of(identifier: str) -> str:
+        with database.snapshot_session() as session:
+            segment = plan_blocks.block_by_id(session, identifier)
+            return segment.optimized_text or segment.text
+
+    whole = stored()
+    assert "scope" not in whole["generation_control_snapshot"]
+    assert "scope" not in whole["performance_snapshot"]
+    original = narrow_stored_run(database, started["id"], [first])
+    try:
+        cut = stored()
+        assert cut["generation_control_snapshot"]["scope"] == [first]
+        assert cut["performance_snapshot"]["scope"] == [first]
+        assert set(cut["generation_control_snapshot"]["segments"]) == {first}
+        assert set(cut["performance_snapshot"]["annotations"]) == {first}
+        settings = performance_runtime_settings(cut)
+        with pytest.raises(ValueError, match=OUTSIDE_FROZEN_SCOPE):
+            segment_render_parts(settings, cut, kept, text_of(kept))
+        assert segment_render_parts(settings, cut, first, text_of(first)) == (
+            segment_render_parts(performance_runtime_settings(whole), whole, first, text_of(first))
+        )
+        with pytest.raises(ValueError, match=OUTSIDE_FROZEN_SCOPE):
+            performance_for_segment(cut, kept, text_of(kept))
+        with pytest.raises(ValueError, match=OUTSIDE_FROZEN_SCOPE):
+            speech_markup_for_segment(cut, kept, text_of(kept))
+        assert performance_for_segment(cut, first, text_of(first)) == performance_for_segment(
+            whole, first, text_of(first)
+        )
+        assert speech_markup_for_segment(cut, first, text_of(first)) == speech_markup_for_segment(
+            whole, first, text_of(first)
+        )
+    finally:
+        with database.immediate_session() as session:
+            session.get_one(
+                m.GenerationRun, started["id"]
+            ).settings_snapshot_json = original
+
+    # An unscoped snapshot with an entry gone still reports a changed text.
+    unscoped = deepcopy(original)
+    del unscoped["generation_control_snapshot"]["segments"][kept]
+    with pytest.raises(ValueError, match="Spoken text changed after the cast was frozen"):
+        segment_render_parts(
+            performance_runtime_settings(unscoped), unscoped, kept, text_of(kept)
+        )
+    unannotated = deepcopy(original)
+    del unannotated["performance_snapshot"]["annotations"][kept]
+    with pytest.raises(
+        ValueError, match="absent from the adopted performance snapshot"
+    ):
+        performance_for_segment(unannotated, kept, text_of(kept))
+    with pytest.raises(
+        ValueError, match="absent from the adopted performance snapshot"
+    ):
+        speech_markup_for_segment(unannotated, kept, text_of(kept))

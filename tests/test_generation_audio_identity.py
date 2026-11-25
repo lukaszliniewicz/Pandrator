@@ -1803,5 +1803,91 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             self.assertEqual(first, fresh.for_segment(segments[segment_ids[0]]))
 
 
+    def test_revision_history_counts_a_kept_block_as_the_live_view_does(self):
+        from copy import deepcopy
+
+        from pandrator.web.generation_cast_runtime import freeze_cast_snapshot
+        from pandrator.web.generation_controls import save_generation_controls
+        from pandrator.web.generation_review import revision_history
+        from pandrator.web.speech_plan_workspace import performance_runtime_settings
+        from tests.web_test_support import narrow_stored_run
+
+        session_id, revision_id, segment_ids = self._create_case(
+            [{"text": f"Cast line {index}."} for index in range(4)],
+            name="narrow-history",
+        )
+        base = {"tts": {"service": "gemini", "model": "gemini-2.5-flash-tts",
+                        "voice": "Kore", "casting_enabled": True}}
+        self._persist_tts(session_id, base["tts"])
+        with self.database.session() as session:
+            save_generation_controls(
+                session, session_id, expected_revision=0,
+                characters=[{"id": "c-scrooge", "display_name": "Scrooge"}],
+                cast={"narrator": {"voice": "Kore"},
+                      "characters": {"c-scrooge": {"voice": "Puck"}}},
+            )
+        snapshot = self._resolved(session_id, base)
+        with self.database.session() as session:
+            frozen = deepcopy(snapshot)
+            freeze_cast_snapshot(
+                session, revision_id, frozen, performance_runtime_settings(snapshot)
+            )
+            context = AudioIdentityContext(session, frozen)
+            identities = {
+                segment.id: context.for_segment(segment)
+                for segment in session.scalars(
+                    select(GenerationSegment).where(
+                        GenerationSegment.id.in_(segment_ids)
+                    )
+                )
+            }
+            run = GenerationRun(
+                session_id=session_id, plan_revision_id=revision_id,
+                status="completed", sequence_number=1,
+                settings_snapshot_json=frozen,
+            )
+            session.add(run)
+            session.flush()
+            run_id = run.id
+        for segment_id in segment_ids:
+            artifact = self.services["artifacts"].register(
+                self._wave_path(segment_id), kind="audio", role="generation_take",
+                session_id=session_id, metadata={IDENTITY_KEY: identities[segment_id]},
+            )
+            with self.database.session() as session:
+                plan_blocks.block_by_id(session, segment_id).status = "completed"
+                session.add(AudioTake(
+                    generation_segment_id=segment_id, artifact_id=artifact.id,
+                    status="completed", is_active=True, duration_ms=100,
+                ))
+
+        def counters(item):
+            return {
+                key: value for key, value in item.items()
+                if key.endswith("_count") and key != "segment_count"
+                and key != "active_segment_count"
+            }
+
+        live = counters(revision_history(self.database, session_id)["items"][0])
+        assert live["reusable_segment_count"] == len(segment_ids), live
+        # Stored whole, the run agrees with the live plan.
+        assert counters(
+            revision_history(self.database, session_id, generation_run_id=run_id)["items"][0]
+        ) == live
+
+        original = narrow_stored_run(self.database, run_id, segment_ids[:2])
+        try:
+            # Cut to the two blocks it froze, the run still counts the rest as
+            # the live plan does, rather than as an unknown identity.
+            assert counters(
+                revision_history(
+                    self.database, session_id, generation_run_id=run_id
+                )["items"][0]
+            ) == live
+        finally:
+            with self.database.session() as session:
+                session.get_one(GenerationRun, run_id).settings_snapshot_json = original
+
+
 if __name__ == "__main__":
     unittest.main()

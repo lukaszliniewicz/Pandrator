@@ -689,6 +689,11 @@ def _read_scopes(plan: Plan, listing: dict[str, Any], freezes: list) -> None:
         # A scoped snapshot names its scope, so it can never pass for a whole one.
         assert frozen["scope"] == scope
         assert set(frozen["annotations"]) <= set(scope), frozen["annotations"]
+        # The cast snapshot names the same blocks, and holds no other entry.
+        cast = snapshot.get("generation_control_snapshot")
+        if cast is not None:
+            assert cast["scope"] == scope
+            assert set(cast["segments"]) <= set(scope), cast["segments"]
         context = snapshot.get("semantic_context_snapshot")
         if context is not None:
             assert context["targets"] == scope
@@ -760,6 +765,7 @@ def test_scoped_identities_equal_the_whole_plan_identities(directed_plan):
     [(whole_pinned, _whole_contexts)] = whole_context.performance_states.values()
     # A whole freeze keeps the shape it always had.
     assert "scope" not in whole_pinned["performance_snapshot"]
+    assert "scope" not in whole_pinned["generation_control_snapshot"]
     assert "targets" not in whole_pinned["semantic_context_snapshot"]
     pages = [[segment_id] for segment_id in plan.ids]
     pages += [plan.ids[start:start + 6] for start in range(6)]
@@ -769,6 +775,8 @@ def test_scoped_identities_equal_the_whole_plan_identities(directed_plan):
         # The freeze really covered the page and nothing else.
         [(pinned, _contexts)] = context.performance_states.values()
         assert set(pinned["generation_control_snapshot"]["segments"]) == set(page)
+        # The page-scoped cast names the page, so it can never pass for a whole one.
+        assert pinned["generation_control_snapshot"]["scope"] == sorted(page)
         # So do the performance entries and the context targets: a block held
         # only as a neighbour of the page gets no window of its own.
         assert pinned["performance_snapshot"]["scope"] == sorted(page)

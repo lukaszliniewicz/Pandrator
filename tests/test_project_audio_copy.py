@@ -906,3 +906,57 @@ def test_signal_verification_rejects_malformed_duration_bounds(bounds):
     metadata["audio_verification"]["metrics"]["expected_duration_range_ms"] = bounds
     with pytest.raises(ValueError):
         copy_audio.audio_metadata(metadata, TEXT)
+
+
+def test_a_take_of_a_narrowed_run_copies_as_the_whole_run_does(
+    retained_editorial, monkeypatch
+):
+    """A copied take's cast entry is projected through a scoped source run."""
+    from tests.web_test_support import narrow_stored_run
+
+    p, f, users = retained_editorial, retained_editorial.f, retained_editorial.users
+    route_config(users.alice, users.ah)
+    native_transport(monkeypatch)
+    worker = worker_for(f)
+    run_id = generate(
+        f, users.alice, users.ah, p.source["id"], worker, "narrowed-copy-generation"
+    )
+    original = [row for row in active_rows(f, p.source["id"]) if row.take is not None]
+    assert len(original) == 1
+    block_id = original[0].segment.id
+    with f.case.database.snapshot_session() as session:
+        frozen = session.get_one(m.GenerationRun, run_id).settings_snapshot_json
+    assert block_id in frozen["generation_control_snapshot"]["segments"]
+
+    def entry(result):
+        rows = [row for row in active_rows(f, result["source_session_id"]) if row.take is not None]
+        assert len(rows) == 1
+        row = rows[0]
+        recorded = row.artifact.metadata_json[PROVENANCE_KEY]["segments"][row.segment.id]
+        copied = recorded["generation_control_snapshot"]["segments"][row.segment.id]
+        return {
+            "data": row.data,
+            "text_hash": copied["text_hash"],
+            # Each copy names its own block; the rest of the markup is evidence.
+            "speech_xml": (copied["speech_xml"] or "").replace(row.segment.id, "<block>"),
+            "voice_binding": copied["voice_binding"],
+            "source_speaker": copied["source_speaker"],
+            "pins": sorted(
+                pin["content_hash"] for pin in recorded_input_pins(recorded)
+            ),
+        }
+
+    _whole_snapshot, whole_result, _whole_id = registered_copy(
+        p, worker, "narrowed-whole-copy"
+    )
+    original_snapshot = narrow_stored_run(f.case.database, run_id, [block_id])
+    try:
+        _cut_snapshot, cut_result, _cut_id = registered_copy(
+            p, worker, "narrowed-cut-copy"
+        )
+    finally:
+        with f.case.database.immediate_session() as session:
+            session.get_one(m.GenerationRun, run_id).settings_snapshot_json = original_snapshot
+    cut, whole = entry(cut_result), entry(whole_result)
+    assert cut == whole
+    assert cut["data"] == original[0].data and cut["pins"]

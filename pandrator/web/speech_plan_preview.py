@@ -30,6 +30,7 @@ from pandrator.logic.speech_performance import (
 
 from . import models as m
 from . import performance_entries, plan_blocks
+from .frozen_scope import frozen_block_scope
 from .generation_controls import get_generation_controls
 from .generation_rendering import is_strict_single_voice
 from .performance_plans import (
@@ -502,6 +503,7 @@ def preview_speech_segment_in_session(
         )
     snapshot: dict[str, Any] = {}
     run = None
+    from_snapshot = False
     if generation_run_id is not None:
         run = session.get(m.GenerationRun, generation_run_id)
         if run is None or run.session_id != session_id:
@@ -512,6 +514,11 @@ def preview_speech_segment_in_session(
             )
         snapshot = deepcopy(run.settings_snapshot_json or {})
         _assert_snapshot_revision(snapshot, revision_id)
+        # A run speaks for the blocks it froze. A block its scope leaves out
+        # is previewed as the plan has it now, on the path without a run.
+        scope = frozen_block_scope(snapshot)
+        from_snapshot = scope is None or segment_id in scope
+    if from_snapshot:
         settings = _runtime_settings(snapshot)
         controls = (snapshot.get("generation_control_snapshot") or {}).get(
             "controls"
@@ -629,7 +636,7 @@ def preview_speech_segment_in_session(
         "spans": _public_spans(
             parsed,
             parts,
-            _character_dictionary(controls, snapshot if run else None),
+            _character_dictionary(controls, snapshot if from_snapshot else None),
         ),
         "parts": compiled_parts,
         "events": _public_events(parsed, parsed.transcript, annotation),

@@ -747,3 +747,142 @@ def test_missing_live_material_suppresses_mixed_alternate_without_database(monke
     fake_session.execute.assert_not_called()
     fake_session.scalar.assert_not_called()
     fake_session.get.assert_not_called()
+
+
+def cast_book(g: Any) -> list[str]:
+    """A six-block audio.cpp book with two characters; returns its block IDs.
+
+    Character ``a`` speaks in blocks 1 and 5,
+    ``b`` in 2 and 3, and block 3 puts ``b`` beside narration.
+    """
+    p = g.p
+    defaults(p, casting_enabled=True, performance_enabled=False)
+    with p.r.f.case.database.immediate_session() as session:
+        save_generation_controls(
+            session,
+            p.source["id"],
+            expected_revision=0,
+            characters=[{"id": "a", "display_name": "A"}, {"id": "b", "display_name": "B"}],
+            cast={
+                "characters": {
+                    "a": {"voice_id": p.r.voice["id"]},
+                    "b": {"voice": "workshop-reference"},
+                }
+            },
+        )
+    texts = [
+        "The narrator opens the book.",
+        "Alpha speaks alone.",
+        "Beta speaks alone.",
+        "Beta speaks beside narration. Then the narrator continues.",
+        "The narrator returns here.",
+        "Alpha closes the chapter.",
+    ]
+    markups = {
+        1: '<dialogue><speaker ref="a">Alpha speaks alone.</speaker></dialogue>',
+        2: '<dialogue><speaker ref="b">Beta speaks alone.</speaker></dialogue>',
+        3: '<dialogue><speaker ref="b">Beta speaks beside narration.</speaker></dialogue>'
+           ' Then the narrator continues.',
+        5: '<dialogue><speaker ref="a">Alpha closes the chapter.</speaker></dialogue>',
+    }
+    plan = g.service.create_plan(
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
+        segments=[{"text": text, "language": "en"} for text in texts],
+    )
+    g.revision = plan["active_revision_id"]
+    ids = segment_ids(g)
+    with p.r.f.case.database.immediate_session() as session:
+        for index, identifier in enumerate(ids):
+            plan_blocks.block_by_id(session, identifier).speech_plan_json = {
+                "speech_xml": f'<segment id="{identifier}">{markups.get(index, texts[index])}</segment>'
+            }
+    return ids
+
+
+def test_a_run_that_froze_some_blocks_is_read_as_the_live_plan_for_the_rest(
+    run_project, monkeypatch
+):
+    """A block a stored run's scope leaves out is judged as without a run."""
+    from tests.web_test_support import narrow_stored_run
+
+    g, p = run_project, run_project.p
+    ids = cast_book(g)
+    database = p.r.f.case.database
+    w, _calls = worker(g, monkeypatch)
+    first = publish(g, freeze(g))
+    assert w.run_once()
+    with database.snapshot_session() as session:
+        assert session.get_one(m.GenerationRun, first["id"]).status == "completed"
+    # Two narrator blocks go missing; the rest keep their takes.
+    rendered = [ids[0], ids[4]]
+    with database.immediate_session() as session:
+        for identifier in rendered:
+            plan_blocks.block_by_id(session, identifier).status = "ready"
+    prepared = freeze(g, missing_only=True)
+    assert sorted(prepared["requested_segment_ids"]) == sorted(rendered)
+    second = publish(g, prepared)
+    assert w.run_once()
+    with database.snapshot_session() as session:
+        assert session.get_one(m.GenerationRun, second["id"]).status == "completed"
+
+    def reasons(run_id: str | None) -> dict[str, Any]:
+        listing = g.service.list_segments(p.source["id"], generation_run_id=run_id)
+        return {item["id"]: item["audio_reuse_reason"] for item in listing["items"]}
+
+    live = reasons(None)
+    assert set(live) == set(ids)
+    assert set(live.values()) == {"reusable"}, live
+    # The control: stored whole, the run agrees with the live plan.
+    assert reasons(second["id"]) == live
+
+    original = narrow_stored_run(database, second["id"], rendered)
+    try:
+        narrowed = reasons(second["id"])
+        assert narrowed == live
+        assert set(narrowed.values()) == {"reusable"}, narrowed
+    finally:
+        with database.immediate_session() as session:
+            session.get_one(
+                m.GenerationRun, second["id"]
+            ).settings_snapshot_json = original
+
+    # A cast change moves the blocks of that character in both views alike.
+    from pandrator.web.generation_controls import (
+        get_generation_controls,
+    )
+    from tests.test_generation_audible_speech_preparation import second_reference
+
+    changed = second_reference(p)
+    with database.immediate_session() as session:
+        controls = get_generation_controls(session, p.source["id"])
+        save_generation_controls(
+            session,
+            p.source["id"],
+            expected_revision=controls["revision"],
+            cast={
+                **controls["cast"],
+                "characters": {**controls["cast"]["characters"], "b": {"voice_id": changed["id"]}},
+            },
+        )
+    original = narrow_stored_run(database, second["id"], rendered)
+    try:
+        live = reasons(None)
+        narrowed = reasons(second["id"])
+    finally:
+        with database.immediate_session() as session:
+            session.get_one(
+                m.GenerationRun, second["id"]
+            ).settings_snapshot_json = original
+    kept = [identifier for identifier in ids if identifier not in rendered]
+    assert {identifier: narrowed[identifier] for identifier in kept} == {
+        identifier: live[identifier] for identifier in kept
+    }
+    # ``b`` speaks in blocks 2 and 3; their takes no longer match the cast.
+    for identifier in (ids[2], ids[3]):
+        assert identifier in kept
+        assert live[identifier] != "reusable", live
+        assert narrowed[identifier] == live[identifier]
+    # ``a`` was not changed, so its kept block still matches.
+    assert live[ids[1]] == "reusable" and live[ids[5]] == "reusable"

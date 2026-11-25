@@ -812,3 +812,140 @@ def test_shared_cast_metadata_cannot_bypass_requested_capture(run_project, monke
         artifact = session.get_one(m.Artifact, takes[0].artifact_id)
         assert artifact.metadata_json[IDENTITY_KEY] == identity_for_storage(snapshot["generation_audio_identities"][ids[requested_index]])
     assert len(calls) == 1
+
+
+def _carried_book(g, monkeypatch):
+    """Four audio.cpp blocks with two retained characters, rendered once.
+
+    Block 0 is the narrator's, block 1 has ``a`` alone, block 3 has ``b``
+    alone, and the kept blocks hold no narrator part: their carried controls
+    are the source's shared ones, untouched by the narrator's own binding.
+    """
+    p = g.p
+    defaults(p, casting_enabled=True, performance_enabled=False)
+    with p.r.f.case.database.immediate_session() as session:
+        save_generation_controls(
+            session, p.source["id"], expected_revision=0,
+            characters=[{"id": "a", "display_name": "A"}, {"id": "b", "display_name": "B"}],
+            # Both characters resolve the project's own linked reference, so the
+            # offline transport answers either one; the pins stay per slot.
+            cast={"characters": {"a": {"voice_id": p.r.voice["id"]},
+                                 "b": {"voice": "workshop-reference"}}},
+        )
+    texts = [
+        "The narrator opens the book.",
+        "Alpha speaks alone.",
+        "Beta speaks alone.",
+        "Alpha closes the chapter.",
+    ]
+    markups = {
+        1: '<dialogue><speaker ref="a">Alpha speaks alone.</speaker></dialogue>',
+        2: '<dialogue><speaker ref="b">Beta speaks alone.</speaker></dialogue>',
+        3: '<dialogue><speaker ref="a">Alpha closes the chapter.</speaker></dialogue>',
+    }
+    plan = g.service.create_plan(p.source["id"], source_revision_id=None, settings={}, segments=[
+        {"text": text, "language": "en"} for text in texts
+    ])
+    g.revision = plan["active_revision_id"]
+    ids = segment_ids(g)
+    with p.r.f.case.database.immediate_session() as session:
+        for index, identifier in enumerate(ids):
+            plan_blocks.block_by_id(session, identifier).speech_plan_json = {
+                "speech_xml": f'<segment id="{identifier}">{markups.get(index, texts[index])}</segment>'
+            }
+    first = publish(g, freeze(g))
+    handlers = p.r.f.case.app.extensions["pandrator"]["workflow_handlers"]
+    transport(monkeypatch)
+    worker = Worker(p.r.f.services.jobs, "narrowed-carried-cast", handlers.handlers())
+    assert worker.run_once()
+    with p.r.f.case.database.snapshot_session() as session:
+        assert session.get_one(m.GenerationRun, first["id"]).status == "completed"
+    return ids, first["id"]
+
+
+def _set_missing(g, identifiers):
+    with g.p.r.f.case.database.immediate_session() as session:
+        for identifier in identifiers:
+            plan_blocks.block_by_id(session, identifier).status = "ready"
+
+
+def _start_from(g, monkeypatch, source_id):
+    """Prepare and publish one missing-only start from a run's saved settings."""
+    from pandrator.web import speech_plan_workspace
+
+    seen = {}
+    real = speech_plan_workspace.freeze_speech_snapshot
+
+    def spy(*args, **kwargs):
+        seen["carried"] = kwargs.get("_carried_cast_snapshot")
+        return real(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(speech_plan_workspace, "freeze_speech_snapshot", spy)
+        prepared = g.service.prepare_start(
+            g.p.source["id"], missing_only=True, settings_source_run_id=source_id,
+        )
+    assert prepared["settings_source_mode"] in {"legacy_run", "run", "matching_run"}
+    assert seen.get("carried") is not None
+    result = publish(g, prepared)
+    with g.p.r.f.case.database.snapshot_session() as session:
+        stored = session.get_one(m.GenerationRun, result["id"]).settings_snapshot_json
+    return stored["generation_control_snapshot"]
+
+
+def test_a_start_from_a_narrowed_run_carries_the_cast_by_slot(run_project, monkeypatch):
+    from pandrator.web.generation_cast_runtime import segment_cast_snapshot
+    from pandrator.web.speech_input_contracts import PROJECT_SPEECH_INPUT_KEY
+    from tests.web_test_support import narrow_stored_run
+
+    g, p = run_project, run_project.p
+    database = p.r.f.case.database
+    ids, source_id = _carried_book(g, monkeypatch)
+    original = narrow_stored_run(database, source_id, ids[:2])
+    try:
+        _set_missing(g, [ids[1], ids[2]])
+        narrowed = _start_from(g, monkeypatch, source_id)
+    finally:
+        with database.immediate_session() as session:
+            session.get_one(m.GenerationRun, source_id).settings_snapshot_json = original
+    _set_missing(g, [ids[1], ids[2]])
+    whole = _start_from(g, monkeypatch, source_id)
+
+    # A block the source still froze is carried exactly as from the whole source.
+    for identifier in ids[:2]:
+        entry = narrowed["segments"][identifier]
+        reference = whole["segments"][identifier]
+        for key in ("controls", "speech_xml", "voice_binding", "source_speaker"):
+            assert entry.get(key) == reference.get(key), (identifier, key)
+        if "resolved_bindings" in reference:
+            assert entry.get("resolved_bindings") == reference["resolved_bindings"]
+    assert narrowed["segments"][ids[1]]["resolved_bindings"]
+
+    # A block the source kept takes the source's shared map, pin for pin.
+    source = original["generation_control_snapshot"]
+    shared = segment_cast_snapshot(source, ids[2])["resolved_bindings"]
+    assert shared
+    for identifier in ids[2:]:
+        selected = segment_cast_snapshot(narrowed, identifier)["resolved_bindings"]
+        assert selected
+        for key, value in selected.items():
+            assert key in shared, (identifier, key)
+            assert value.get(PROJECT_SPEECH_INPUT_KEY) == shared[key].get(
+                PROJECT_SPEECH_INPUT_KEY
+            ), (identifier, key)
+        assert narrowed["segments"][identifier]["controls"] == source["controls"]
+
+    # A source without a scope refuses a missing entry, as it always has.
+    unscoped = deepcopy(original)
+    del unscoped["generation_control_snapshot"]["segments"][ids[3]]
+    with database.immediate_session() as session:
+        session.get_one(m.GenerationRun, source_id).settings_snapshot_json = unscoped
+    try:
+        _set_missing(g, [ids[1], ids[2]])
+        with pytest.raises(ValueError, match="Carried cast text changed after freezing"):
+            g.service.prepare_start(
+                p.source["id"], missing_only=True, settings_source_run_id=source_id,
+            )
+    finally:
+        with database.immediate_session() as session:
+            session.get_one(m.GenerationRun, source_id).settings_snapshot_json = original
