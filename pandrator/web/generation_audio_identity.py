@@ -19,6 +19,7 @@ from .abandoned_requests import raise_if_abandoned
 from .access.contracts import AccessDenied, WorkspaceNotFound
 from .access.voice_policy import require_current_voice_library_read
 from .accounts.models import Workspace
+from .frozen_scope import PLAN_FREEZES
 from .generation_voice_references import voice_reference_index
 from .models import Artifact, AudioTake, GenerationPlan, GenerationPlanRevision, GenerationSegment
 from .projects.identity import session_project
@@ -1011,12 +1012,7 @@ def frozen_by_run(
         return True
     # The frozen revision, read as ``AudioIdentityContext._with_performance``
     # reads it: a snapshot frozen for another revision is re-frozen live there.
-    pinned = (
-        snapshot.get("generation_control_snapshot")
-        or snapshot.get("performance_snapshot")
-        or snapshot.get("semantic_context_snapshot")
-        or {}
-    )
+    pinned = next((snapshot[key] for key in PLAN_FREEZES if snapshot.get(key)), {})
     frozen_revision = pinned.get("plan_revision_id") if isinstance(pinned, Mapping) else None
     return frozen_revision != segment.plan_revision_id
 

@@ -15,7 +15,7 @@ from . import plan_blocks
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
 from .access.generation_resource_policy import require_generation_content_write
-from .frozen_scope import frozen_block_scope
+from .frozen_scope import frozen_block_scope, settings_beyond_scope
 from .models import (
     Artifact,
     AudioTake,
@@ -187,7 +187,8 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
 
                 audio_identity = AudioIdentityContext(session, _identity_snapshot)
                 # A run speaks for the blocks it froze; the rest are counted
-                # against the current settings, as they are without a run.
+                # under the run's settings with the cast and the speaker plan
+                # as they are now, as the block list judges them.
                 run_scope = (
                     frozen_block_scope(_identity_snapshot)
                     if selected_run is not None
@@ -262,7 +263,9 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                         expected = audio_identity.for_segment(segment)
                     else:
                         if current_identity is None:
-                            current_identity = AudioIdentityContext(session, dict(snapshot))
+                            current_identity = AudioIdentityContext(
+                                session, settings_beyond_scope(_identity_snapshot)
+                            )
                         expected = current_identity.for_segment(segment)
                     reason = take_reuse_reason(segment, take, artifact, expected)
                     values = counts[segment.plan_revision_id]

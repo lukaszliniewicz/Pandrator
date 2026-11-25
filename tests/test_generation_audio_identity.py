@@ -1884,9 +1884,29 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                     self.database, session_id, generation_run_id=run_id
                 )["items"][0]
             ) == live
+            # A later change of the session's own delivery setting moves the
+            # live view only: the cut run and the whole one keep counting every
+            # block reusable, because a block they did not freeze is judged
+            # under their own settings, with the cast and the speaker plan as
+            # they are now.
+            self._persist_tts(session_id, {**base["tts"], "generation_prompt": "Read quietly."})
+            assert counters(
+                revision_history(self.database, session_id)["items"][0]
+            )["reusable_segment_count"] == 0
+            assert counters(
+                revision_history(
+                    self.database, session_id, generation_run_id=run_id
+                )["items"][0]
+            ) == live
         finally:
             with self.database.session() as session:
                 session.get_one(GenerationRun, run_id).settings_snapshot_json = original
+        # Stored whole, the run counts the same blocks as before.
+        assert counters(
+            revision_history(
+                self.database, session_id, generation_run_id=run_id
+            )["items"][0]
+        ) == live
 
 
 if __name__ == "__main__":

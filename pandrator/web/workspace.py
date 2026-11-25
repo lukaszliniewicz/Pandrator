@@ -23,6 +23,7 @@ from .access.generation_resource_policy import (
 )
 from .access.voice_policy import require_current_voice_library_read
 from .database import Database
+from .frozen_scope import RUN_REQUEST_KEYS
 from .generation_history_reads import GenerationHistoryReader
 from .generation_scheduling import (
     canonical_regeneration_root,
@@ -2089,25 +2090,7 @@ class GenerationService(GenerationHistoryReader):
         )
         if settings_source_mode in {"run", "matching_run", "legacy_run"}:
             snapshot = deepcopy(prepared.get("settings_source_snapshot") or {})
-            for key in (
-                "selected_segment_override",
-                "speech_plan_revision_id",
-                "speech_plan_frozen",
-                "speech_plan_signature",
-                "speech_boundaries",
-                "generation_audio_identities",
-                "generation_selection_guards",
-                "generation_request_segment_ids",
-                "generation_selection_hash",
-                "generation_selection_mode",
-                "selection_hash",
-                "selection_mode",
-                "selection_settings_hash",
-                "expected_selection_hash",
-                "interrupted_generation_run_id",
-                "stale_only",
-                "missing_only",
-            ):
+            for key in RUN_REQUEST_KEYS:
                 snapshot.pop(key, None)
             snapshot = _merge(snapshot, run_override)
         elif source_run is not None and settings_source_mode != "current":

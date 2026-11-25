@@ -886,3 +886,125 @@ def test_a_run_that_froze_some_blocks_is_read_as_the_live_plan_for_the_rest(
         assert narrowed[identifier] == live[identifier]
     # ``a`` was not changed, so its kept block still matches.
     assert live[ids[1]] == "reusable" and live[ids[5]] == "reusable"
+
+
+def narrator_run(g: Any, monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], str, dict]:
+    """Render a cast book, then cut a partial run to the blocks it rendered.
+
+    Every block is rendered once, the narrator's two blocks alone are rendered
+    by a missing-only run, and that run is cut to them, so the four blocks it
+    kept fall outside its scope. Returns the block IDs, the run's ID and the
+    snapshot as it was stored.
+    """
+    from tests.web_test_support import narrow_stored_run
+
+    p = g.p
+    database = p.r.f.case.database
+    ids = cast_book(g)
+    w, _calls = worker(g, monkeypatch)
+    publish(g, freeze(g))
+    assert w.run_once()
+    rendered = [ids[0], ids[4]]
+    with database.immediate_session() as session:
+        for identifier in rendered:
+            plan_blocks.block_by_id(session, identifier).status = "ready"
+    prepared = freeze(g, missing_only=True)
+    assert sorted(prepared["requested_segment_ids"]) == sorted(rendered)
+    run = publish(g, prepared)
+    assert w.run_once()
+    with database.snapshot_session() as session:
+        assert session.get_one(m.GenerationRun, run["id"]).status == "completed"
+    return ids, run["id"], narrow_stored_run(database, run["id"], rendered)
+
+
+def restore_run(g: Any, run_id: str, snapshot: dict) -> None:
+    with g.p.r.f.case.database.immediate_session() as session:
+        session.get_one(m.GenerationRun, run_id).settings_snapshot_json = snapshot
+
+
+def test_a_stale_only_start_names_a_kept_blocks_take_of_a_cut_run(
+    run_project, monkeypatch
+):
+    """One block a cut run kept needs audio: only it is selected, cut or whole.
+
+    A run cut to the two blocks it rendered leaves the rest outside its scope.
+    A stale-only preview and start from its saved settings judge those blocks
+    under the run's settings with the cast and the speaker plan as they are
+    now, so the kept blocks that still have their take are reusable.
+    """
+    g, p = run_project, run_project.p
+    database = p.r.f.case.database
+    ids, run_id, original = narrator_run(g, monkeypatch)
+    with database.immediate_session() as session:
+        block = plan_blocks.block_by_id(session, ids[1])
+        block.status = "ready"
+        ordinal = block.ordinal
+
+    def named() -> tuple[int, Any, list[str]]:
+        preview = g.service.preview_selection(
+            p.source["id"], stale_only=True, settings_source_run_id=run_id
+        )
+        started = freeze(g, stale_only=True, settings_source_run_id=run_id)
+        try:
+            requested = list(started["requested_segment_ids"])
+        finally:
+            g.service.cleanup_prepared_start(started)
+        return preview["generate_count"], preview["first_generate_ordinal"], requested
+
+    # Cut to the two blocks it froze, the run still names the one block that
+    # lost its audio, not the four it kept.
+    assert named() == (1, ordinal, [ids[1]])
+    # Stored whole again, the same run names the same block.
+    restore_run(g, run_id, original)
+    assert named() == (1, ordinal, [ids[1]])
+
+
+def test_the_list_and_a_stale_only_start_name_the_same_blocks_of_a_cut_run(
+    run_project, monkeypatch
+):
+    """A cast change since a cut run judges its kept blocks in both views alike.
+
+    The block list with the run selected and a stale-only start from its saved
+    settings answer the same blocks as each other, and the same as without a
+    run for the blocks the run did not freeze.
+    """
+    from pandrator.web.generation_controls import get_generation_controls
+    from pandrator.web.generation_controls import save_generation_controls as save_controls
+    from tests.test_generation_audible_speech_preparation import second_reference
+
+    g, p = run_project, run_project.p
+    database = p.r.f.case.database
+    ids, run_id, original = narrator_run(g, monkeypatch)
+    changed = second_reference(p)
+    # A cast change moves the takes of that character, and a session delivery
+    # setting the run froze moves none of them: both views read the kept
+    # blocks under the run's settings.
+    defaults(p, generation_prompt="Read this quietly.")
+    with database.immediate_session() as session:
+        controls = get_generation_controls(session, p.source["id"])
+        save_controls(
+            session,
+            p.source["id"],
+            expected_revision=controls["revision"],
+            cast={
+                **controls["cast"],
+                "characters": {**controls["cast"]["characters"], "b": {"voice_id": changed["id"]}},
+            },
+        )
+    try:
+        listing = g.service.list_segments(p.source["id"], generation_run_id=run_id)
+        not_reusable = {
+            item["id"]
+            for item in listing["items"]
+            if item["audio_reuse_reason"] != "reusable"
+        }
+        started = freeze(g, stale_only=True, settings_source_run_id=run_id)
+        try:
+            generated = set(started["requested_segment_ids"])
+        finally:
+            g.service.cleanup_prepared_start(started)
+    finally:
+        restore_run(g, run_id, original)
+    # ``b`` speaks in blocks 2 and 3, and their takes no longer match its voice.
+    assert not_reusable == {ids[2], ids[3]}
+    assert generated == not_reusable

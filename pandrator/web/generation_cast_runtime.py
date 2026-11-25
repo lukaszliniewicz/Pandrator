@@ -821,36 +821,23 @@ def freeze_cast_snapshot(
         segment_query = segment_query.where(m.GenerationSegment.id.in_(list(_freeze_segment_ids)))
     for segment in session.scalars(segment_query):
         raise_if_abandoned()
-        # How this block is carried: "entry" keeps the source entry whole,
-        # "slot" takes the source's shared controls and resolutions for a block
-        # the source run did not freeze, and None is not carried at all.
-        carried: str | None = None
-        carried_entry: dict[str, Any] = {}
+        carried_entry = None
         if _carried_snapshot is not None:
             if (cast_snapshot_version(_carried_snapshot) != 2
                     or _carried_snapshot.get("plan_revision_id") != revision_id):
                 raise ValueError("Carried cast snapshot belongs to another revision.")
-            source_entry = (_carried_snapshot.get("segments") or {}).get(segment.id)
-            if source_entry is None:
-                if outside_frozen_scope(_carried_snapshot, segment.id):
-                    # The source run did not freeze this block: carry its cast
-                    # per slot, so a start from a narrowed run's settings still
-                    # reuses every pinned reference the source shares.
-                    carried = "slot"
-                else:
+            carried_entry = (_carried_snapshot.get("segments") or {}).get(segment.id)
+            if carried_entry is None:
+                if not outside_frozen_scope(_carried_snapshot, segment.id):
                     raise ValueError("Carried cast text changed after freezing.")
-            elif source_entry.get("text_hash") != content_hash(segment.optimized_text or segment.text):
+                # The source run did not freeze this block. Nothing of it is
+                # carried: the block is frozen as the cast and the plan are now.
+            elif carried_entry.get("text_hash") != content_hash(segment.optimized_text or segment.text):
                 raise ValueError("Carried cast text changed after freezing.")
-            else:
-                carried = "entry"
-                carried_entry = source_entry
         scoped_controls: Any
-        if carried is not None:
+        if carried_entry is not None:
             assert _carried_snapshot is not None
-            if carried == "entry":
-                scoped_controls = deepcopy(carried_entry.get("controls", _carried_snapshot["controls"]))
-            else:
-                scoped_controls = deepcopy(_carried_snapshot["controls"])
+            scoped_controls = deepcopy(carried_entry.get("controls", _carried_snapshot["controls"]))
             scoped_controls["_retained_cast_resolutions"] = segment_cast_snapshot(
                 _carried_snapshot, segment.id,
             )["resolved_bindings"]
@@ -863,7 +850,7 @@ def freeze_cast_snapshot(
         xml = record.get("_speech_xml") or (segment.speech_plan_json or {}).get(
             "speech_xml"
         )
-        if carried == "entry":
+        if carried_entry is not None:
             xml = carried_entry.get("speech_xml")
         if xml:
             xml = remapped_markup(
@@ -871,10 +858,10 @@ def freeze_cast_snapshot(
                 _parsed_markup=_parsed_markup,
             ).xml
         voice_binding = segment_voice_binding(segment, snapshot)
-        if carried == "entry":
+        if carried_entry is not None:
             voice_binding = deepcopy(carried_entry.get("voice_binding"))
         saved_segment = segment_references.get(f"segment:{segment.id}")
-        if saved_segment is not None and carried != "entry" and not has_selected_voice_override(snapshot):
+        if saved_segment is not None and carried_entry is None and not has_selected_voice_override(snapshot):
             if (
                 saved_segment.slot_key != f"segment:{segment.id}"
                 or saved_segment.owner.session_id != plan.session_id
@@ -886,12 +873,12 @@ def freeze_cast_snapshot(
         entry = {
             "text_hash": content_hash(text),
             "speech_xml": xml,
-            "source_speaker": carried_entry.get("source_speaker") if carried == "entry" else segment.speaker,
-            "subtitle_timed": carried_entry.get("subtitle_timed", False) if carried == "entry" else segment.node_kind == "subtitle_cue",
+            "source_speaker": carried_entry.get("source_speaker") if carried_entry is not None else segment.speaker,
+            "subtitle_timed": carried_entry.get("subtitle_timed", False) if carried_entry is not None else segment.node_kind == "subtitle_cue",
             "voice_binding": voice_binding,
         }
         entries[segment.id] = entry
-        if carried is not None or (controls_by_segment is not None and segment.id in controls_by_segment):
+        if carried_entry is not None or (controls_by_segment is not None and segment.id in controls_by_segment):
             stored_controls = deepcopy(scoped_controls)
             stored_controls.pop("_retained_cast_resolutions", None)
             entry["controls"] = stored_controls
@@ -901,7 +888,7 @@ def freeze_cast_snapshot(
             continue
         base = dict(settings)
         apply_base_voice_settings(base, scoped_controls)
-        if segment.voice and carried != "entry":
+        if segment.voice and carried_entry is None:
             base["voice"] = base["speaker"] = segment.voice
         if segment.language:
             base["language"] = segment.language

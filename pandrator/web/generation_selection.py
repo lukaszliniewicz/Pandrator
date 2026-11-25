@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import select
 
 from . import plan_blocks
+from .frozen_scope import frozen_block_scope, settings_beyond_scope
 
 REASON_KEYS = (
     "missing_audio",
@@ -270,11 +271,18 @@ def compute_selection(
     if mode == "stale":
         from .generation_audio_identity import (
             AudioIdentityContext,
+            frozen_by_run,
             take_reuse_reason,
         )
         from .models import Artifact, AudioTake
 
         context = AudioIdentityContext(session, resolved_snapshot)
+        # The settings may be a run's, and a run speaks for the blocks it
+        # froze. A block it did not freeze is judged under the same settings
+        # with the cast and the speaker plan as they are now, by a context of
+        # its own: that is what a start with these settings freezes for it.
+        scope = frozen_block_scope(resolved_snapshot)
+        beyond: AudioIdentityContext | None = None
         segment_ids = list(state["segments"])
         orm_segments: dict[str, Any] = {}
         # Without a bound revision the captured state has no segments at all.
@@ -313,7 +321,14 @@ def compute_selection(
                 reuse_by_id[segment_id] = "audio_unavailable"
                 expected_fp_by_id[segment_id] = "none"
                 continue
-            expected = context.for_segment(segment)
+            if frozen_by_run(resolved_snapshot, scope, segment):
+                expected = context.for_segment(segment)
+            else:
+                if beyond is None:
+                    beyond = AudioIdentityContext(
+                        session, settings_beyond_scope(resolved_snapshot)
+                    )
+                expected = beyond.for_segment(segment)
             expected_fp_by_id[segment_id] = _stable_hash(expected)
             orm_take = orm_takes.get(candidate["id"]) if candidate else None
             orm_artifact = (

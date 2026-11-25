@@ -15,7 +15,7 @@ from sqlalchemy.sql.elements import ColumnElement, TextClause
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
 from .database import Database
-from .frozen_scope import frozen_block_scope
+from .frozen_scope import frozen_block_scope, settings_beyond_scope
 from .generation_run_selection import resolve_generation_run_take_ids
 from .models import (
     Artifact,
@@ -791,8 +791,9 @@ class GenerationSegmentReader:
             )
 
             # A run speaks for the blocks it froze. A block it did not freeze
-            # is judged against the current settings, exactly as it is when no
-            # run is selected, by a context of its own.
+            # is judged under the run's settings with the cast and the speaker
+            # plan as they are now, by a context of its own, as a stale-only
+            # start from the run's saved settings judges it.
             run_scope = (
                 frozen_block_scope(identity_snapshot) if selected_run is not None else None
             )
@@ -809,7 +810,8 @@ class GenerationSegmentReader:
                 _isolate_segment_errors=True,
             ) if needs_reuse and inside else None
             live_identity = AudioIdentityContext(
-                session, dict(audio_snapshot), _segment_references=segment_reference_index,
+                session, settings_beyond_scope(identity_snapshot),
+                _segment_references=segment_reference_index,
                 _cast_segment_ids=outside,
                 _isolate_segment_errors=True,
             ) if needs_reuse and outside else None
