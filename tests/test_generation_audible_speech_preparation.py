@@ -483,7 +483,9 @@ def test_v2_source_evidence_cannot_broaden_reuse(change):
         _ = malformed.source
 
 
-def test_partial_stale_generation_preserves_prior_take_and_full_identity_map(run_project, monkeypatch):
+def test_partial_stale_generation_preserves_prior_take_and_stores_the_rendered_identity(
+    run_project, monkeypatch
+):
     g, p = run_project, run_project.p
     defaults(p, voice_mode_version=0)
     plan = g.service.create_plan(p.source["id"], source_revision_id=None, settings={}, segments=[
@@ -508,12 +510,13 @@ def test_partial_stale_generation_preserves_prior_take_and_full_identity_map(run
     prepared = freeze(g, stale_only=True)
     assert prepared["requested_segment_ids"] == [ids[0]]
     assert prepared["reusable_take_ids"] == {ids[1]: preserved_id}
-    assert set(prepared["frozen_snapshot"]["generation_audio_identities"]) == set(ids)
+    assert set(prepared["frozen_snapshot"]["generation_audio_identities"]) == {ids[0]}
     second = publish(g, prepared)
     assert worker.run_once()
     with p.r.f.case.database.snapshot_session() as session:
         run = session.get_one(m.GenerationRun, second["id"])
         assert run.status == "completed", run.status
+        assert set(run.settings_snapshot_json["generation_audio_identities"]) == {ids[0]}
         # Only the rendered block has a take of the run; the kept block's take
         # is listed, not copied.
         takes = list(session.scalars(select(m.AudioTake).where(m.AudioTake.generation_run_id == run.id)))

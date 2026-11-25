@@ -717,6 +717,36 @@ def _add_matching_takes(plan: Plan, actor) -> None:
             ))
 
 
+def _counted_stale_only_start(plan: Plan, actor) -> tuple[dict[str, Any], int]:
+    """Prepare one stale-only start of the whole book, counting ``for_segment``."""
+    calls = [0]
+    real_for_segment = AudioIdentityContext.for_segment
+
+    def counting_for_segment(self, segment):
+        calls[0] += 1
+        return real_for_segment(self, segment)
+
+    service = plan.c.r.f.services.generation
+    with patch.object(AudioIdentityContext, "for_segment", counting_for_segment), \
+            execution_actor_scope(actor):
+        prepared = service.prepare_start(plan.c.p.source["id"], stale_only=True)
+    service.cleanup_prepared_start(prepared)
+    return prepared, calls[0]
+
+
+def test_a_stale_only_start_computes_the_identities_it_stores_once(varied_plan):
+    plan, actor = varied_plan
+    _add_matching_takes(plan, actor)
+    rendered = plan.ids[-1]
+    with plan.c.r.f.case.database.immediate_session() as session:
+        plan_blocks.block_by_id(session, rendered).status = "pending"
+    prepared, calls = _counted_stale_only_start(plan, actor)
+    assert prepared["requested_segment_ids"] == [rendered]
+    # One identity per block in the stale selection, and one more for the
+    # single block the start renders; the kept blocks are not judged again.
+    assert calls == len(plan.ids) + 1
+
+
 def _reasons(payload: dict[str, Any]) -> list[Any]:
     return [item["audio_reuse_reason"] for item in payload["items"]]
 

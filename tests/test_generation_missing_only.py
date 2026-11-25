@@ -505,6 +505,99 @@ class GenerationMissingOnlyTests(unittest.TestCase):
 
     # --- the snapshot holds the identities the run compares ---
 
+    def _late_character(self, session_id):
+        from pandrator.web.generation_controls import save_generation_controls
+
+        with self.database.immediate_session() as edit:
+            save_generation_controls(
+                edit, session_id, expected_revision=0,
+                characters=[{"id": "late", "display_name": "Late"}],
+            )
+
+    def _stale_case(self):
+        session_id, _revision, segment_ids = self._create_case()
+        self._seed_completed(session_id, segment_ids, self._override())
+        self._back_to_ready([segment_ids[-1]])
+        return session_id
+
+    def test_a_cast_edit_around_the_selection_refuses_a_stale_start(self):
+        """The guard is taken before the selection and compared at the freeze.
+
+        The selection's session holds no read snapshot (SQLite's legacy mode
+        does not BEGIN for SELECTs), so an edit can land before the selection
+        reads, while it reads or after it; all three lie between the two
+        guards. The two ends of that window are driven here.
+        """
+        import pandrator.web.generation_selection as selection_module
+        from pandrator.web.generation_start_preparation import SNAPSHOT_GUARD_CONFLICT
+
+        real = selection_module.compute_selection
+        for when in ("before", "after"):
+            with self.subTest(edit=when):
+                session_id = self._stale_case()
+                seen = []
+
+                def then_edit(*args, _when=when, _session_id=session_id, _seen=seen, **kwargs):
+                    if _when == "before":
+                        self._late_character(_session_id)
+                    selection = real(*args, **kwargs)
+                    if _when == "after":
+                        self._late_character(_session_id)
+                    _seen.append(selection["mode"])
+                    return selection
+
+                with patch.object(selection_module, "compute_selection", then_edit):
+                    with self.assertRaisesRegex(RevisionConflict, SNAPSHOT_GUARD_CONFLICT):
+                        self.generation.prepare_start(
+                            session_id, run_override=self._override(), stale_only=True
+                        )
+                self.assertEqual(["stale"], seen)
+
+    def test_a_cast_edit_between_the_two_guards_refuses_a_stale_start(self):
+        import pandrator.web.generation_start_preparation as preparation
+        from pandrator.web.generation_start_preparation import SNAPSHOT_GUARD_CONFLICT
+
+        session_id = self._stale_case()
+        real = preparation.snapshot_guard
+        calls = []
+
+        def then_edit(session, *args, **kwargs):
+            value = real(session, *args, **kwargs)
+            if not calls:
+                self._late_character(session_id)
+            calls.append(value)
+            return value
+
+        with patch.object(preparation, "snapshot_guard", then_edit):
+            with self.assertRaisesRegex(RevisionConflict, SNAPSHOT_GUARD_CONFLICT):
+                self.generation.prepare_start(
+                    session_id, run_override=self._override(), stale_only=True
+                )
+        # The selection's guard and the freeze's, and the edit between them.
+        self.assertEqual(2, len(calls))
+        self.assertNotEqual(calls[0], calls[1])
+        # Its control, without the edit landing in between, prepares.
+        prepared = self.generation.prepare_start(
+            session_id, run_override=self._override(), stale_only=True
+        )
+        try:
+            self.assertIsNotNone(prepared["selection_snapshot_guard"])
+            self.assertEqual(prepared["selection_snapshot_guard"], prepared["snapshot_guard"])
+        finally:
+            self.generation.cleanup_prepared_start(prepared)
+
+    def test_a_missing_only_start_takes_no_selection_guard(self):
+        session_id, _revision, segment_ids = self._create_case()
+        self._seed_completed(session_id, segment_ids[:-1], self._override())
+        prepared = self.generation.prepare_start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        try:
+            self.assertIsNone(prepared["selection_snapshot_guard"])
+            self.assertEqual({}, prepared["reusable_take_identities"])
+        finally:
+            self.generation.cleanup_prepared_start(prepared)
+
     def _stored_identities(self, run_id):
         with self.database.session() as session:
             return dict(
@@ -553,7 +646,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         for segment_id, identity in stored.items():
             self.assertEqual(whole[segment_id], identity)
 
-    def test_a_stale_only_start_stores_the_identity_of_every_block(self):
+    def test_a_stale_only_start_stores_the_identities_of_the_blocks_it_renders(self):
         session_id, revision_id, segment_ids = self._create_case()
         self._seed_completed(session_id, segment_ids, self._override())
         self._back_to_ready([segment_ids[-1]])
@@ -563,7 +656,72 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         self.assertEqual(
             [segment_ids[-1]], self._job_payload(started["job_id"])["segment_ids"]
         )
-        self.assertEqual(segment_ids, list(self._stored_identities(started["id"])))
+        stored = self._stored_identities(started["id"])
+        self.assertEqual([segment_ids[-1]], list(stored))
+        with self.database.session() as session:
+            from pandrator.web.generation_audio_identity import plan_audio_identities
+
+            snapshot = dict(
+                session.get(GenerationRun, started["id"]).settings_snapshot_json or {}
+            )
+            whole = plan_audio_identities(session, revision_id, snapshot)
+        self.assertEqual(segment_ids, list(whole))
+        for segment_id, identity in stored.items():
+            self.assertEqual(whole[segment_id], identity)
+
+    def _distinct_stored_identities(self, take_ids) -> None:
+        """Give each take's artifact its own identity, so equality is no accident.
+
+        The marker sits beside the compared fields, so every blocked take stays
+        reusable: the identity covers settings, voice and performance, and two
+        takes of the same settings are otherwise identical.
+        """
+        from pandrator.web.generation_audio_identity import IDENTITY_KEY
+
+        with self.database.immediate_session() as session:
+            for index, take_id in enumerate(take_ids):
+                artifact = session.get_one(
+                    Artifact, session.get_one(AudioTake, take_id).artifact_id
+                )
+                metadata = dict(artifact.metadata_json or {})
+                artifact.metadata_json = {
+                    **metadata,
+                    IDENTITY_KEY: {
+                        **metadata[IDENTITY_KEY],
+                        "test_marker": f"identity-{index}",
+                    },
+                }
+
+    def test_a_stale_selection_hands_over_the_fingerprints_it_judged(self):
+        from pandrator.web.generation_selection import (
+            compute_selection,
+            stored_identity_fingerprint,
+        )
+
+        session_id, revision_id, segment_ids = self._create_case()
+        takes = self._seed_completed(session_id, segment_ids, self._override())
+        self._back_to_ready([segment_ids[-1]])
+        self._distinct_stored_identities([takes[sid] for sid in segment_ids[:3]])
+        snapshot = self._resolved(session_id, self._override())
+        with self.database.session() as session:
+            stale = compute_selection(session, revision_id, snapshot, "stale")
+            missing = compute_selection(session, revision_id, snapshot, "missing")
+            expected = {
+                segment_id: stored_identity_fingerprint(
+                    session.get_one(
+                        Artifact, session.get_one(AudioTake, take_id).artifact_id
+                    ).metadata_json
+                )
+                for segment_id, take_id in stale["preserve_take_ids"].items()
+            }
+        self.assertEqual(segment_ids[:3], list(stale["preserve_take_ids"]))
+        self.assertEqual(expected, stale["preserve_identity_fingerprints"])
+        self.assertEqual(3, len(set(expected.values())))
+        self.assertEqual({}, missing["preserve_identity_fingerprints"])
+        preview = self.generation.preview_selection(
+            session_id, run_override=self._override(), stale_only=True
+        )
+        self.assertNotIn("preserve_identity_fingerprints", preview)
 
     def test_identity_context_stays_lazy_outside_stale_preview(self):
         session_id, _revision, segment_ids = self._create_case(texts=["A"])

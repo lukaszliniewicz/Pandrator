@@ -1448,11 +1448,15 @@ class GenerationService(GenerationHistoryReader):
             self.plan_refresher(session_id, resolved_for_new[0])
             resolved_for_new = (resolved_for_new[0], stable_hash(resolved_for_new[0]))
         reusable_take_ids: dict[str, str] = {}
+        reusable_take_identities: dict[str, str] = {}
         preserved_take_ids: dict[str, str] = {}
         selection_hash: str | None = None
         selection_mode = "all"
         selection_state: dict[str, Any] | None = None
         selection_settings_hash: str | None = None
+        selection_guard: str | None = None
+        from .generation_start_preparation import SNAPSHOT_GUARD_CONFLICT, snapshot_guard
+
         with self.database.session() as session:
             require_current_session_access(session, session_id, ProjectAction.RUN)
             plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
@@ -1478,6 +1482,12 @@ class GenerationService(GenerationHistoryReader):
                 from .generation_selection import compute_selection, resolve_mode
 
                 selection_mode = resolve_mode(stale_only=stale_only, missing_only=missing_only)
+                if automatic and selection_mode == "stale" and bound_revision_id is not None:
+                    # Taken before the judgement it protects: this session
+                    # holds no read snapshot, so an edit can land while the
+                    # selection reads, and the freeze session reads the cast
+                    # and the voices later still.
+                    selection_guard = snapshot_guard(session, session_id, bound_revision_id)
                 selection = compute_selection(session, bound_revision_id, resolved_for_new[0], selection_mode)
                 selection_hash = selection["selection_hash"]
                 selection_state = selection["row_state"]
@@ -1490,6 +1500,9 @@ class GenerationService(GenerationHistoryReader):
                     requested_segment_ids.extend(selection["generate_segment_ids"])
                     if selection_mode == "stale":
                         reusable_take_ids = dict(selection["preserve_take_ids"])
+                        reusable_take_identities = dict(
+                            selection["preserve_identity_fingerprints"]
+                        )
                     else:
                         preserved_take_ids = dict(selection["preserve_take_ids"])
                 elif selection["total_count"] == 0:
@@ -1517,7 +1530,9 @@ class GenerationService(GenerationHistoryReader):
             "selection_state": selection_state,
             "selection_settings_hash": selection_settings_hash,
             "reusable_take_ids": reusable_take_ids,
+            "reusable_take_identities": reusable_take_identities,
             "preserved_take_ids": preserved_take_ids,
+            "selection_snapshot_guard": selection_guard,
         }
         from pandrator.runtime import DataPaths
 
@@ -1532,7 +1547,6 @@ class GenerationService(GenerationHistoryReader):
             GenerationSpeechPreparation,
             PreparedNarratorSelection,
         )
-        from .generation_start_preparation import snapshot_guard
         from .project_speech_reference_capture import _current_owner
         from .speech_plan_workspace import freeze_speech_snapshot
 
@@ -1544,6 +1558,14 @@ class GenerationService(GenerationHistoryReader):
                 prepared["snapshot_source_run_id"] = source_run.id if source_run else None
                 prepared["snapshot_input_hash"] = stable_hash(snapshot)
                 prepared["snapshot_guard"] = snapshot_guard(session, session_id, revision_id)
+                if (
+                    prepared["selection_snapshot_guard"] is not None
+                    and prepared["selection_snapshot_guard"] != prepared["snapshot_guard"]
+                ):
+                    # The selection judged the kept takes after its guard and
+                    # before this session read the cast and the voices; nothing
+                    # else compares the two.
+                    raise RevisionConflict(SNAPSHOT_GUARD_CONFLICT)
                 snapshot["speech_plan_revision_id"] = revision_id
                 def carrier(current: Session) -> GenerationSpeechPreparation:
                     nonlocal speech_preparation
@@ -1623,17 +1645,12 @@ class GenerationService(GenerationHistoryReader):
                     _missing_narrator_selection=(missing_narrator_selection if retain_speech_inputs else None),
                     _parsed_markup=parsed_markup,
                 )
-                # The job compares the identities of the blocks it renders
-                # (``resume_segment_ids`` resumes the same request), and only a
-                # stale-only start's listing check reads the kept blocks'.
-                identity_segment_ids = (
-                    None
-                    if stale_only or not requested_segment_ids
-                    else requested_segment_ids
-                )
+                # The job compares the identities of the blocks it renders (a
+                # resume of it requests the same blocks), and no other reader
+                # of a stored run indexes a block the run did not render.
                 snapshot["generation_audio_identities"] = plan_audio_identities(
                     session, revision_id, snapshot,
-                    segment_ids=identity_segment_ids,
+                    segment_ids=requested_segment_ids or None,
                     _pending_proof=speech_preparation.pending_proof if speech_preparation is not None else None,
                     _parsed_markup=parsed_markup,
                 )
@@ -2245,7 +2262,7 @@ class GenerationService(GenerationHistoryReader):
                 preserved_items=preserved_items,
                 row_state=prepared.get("selection_state"),
                 missing_only=bool(prepared.get("missing_only")),
-                identities=snapshot.get("generation_audio_identities") or {},
+                judged=prepared.get("reusable_take_identities") or {},
             )
         job_payload = {
             "generation_run_id": run.id,
@@ -3111,7 +3128,7 @@ def _list_preserved_takes(
     preserved_items: dict[str, str],
     row_state: dict[str, Any] | None,
     missing_only: bool,
-    identities: dict[str, Any],
+    judged: dict[str, str],
 ) -> None:
     """List each preserved take as this run's audio, in one bulk insert.
 
@@ -3133,6 +3150,11 @@ def _list_preserved_takes(
     artifact's state; stale-only also reads the artifacts' identity metadata
     here. The same conflict checks as the per-take copy this replaced fail the
     start when any of them no longer holds.
+
+    The stale-only start judges the keeps nowhere else: ``judged`` holds, per
+    kept block, the fingerprint of the identity the selection found on that
+    take when it decided to keep it. A take whose stored identity is not that
+    one any more has changed, and the start is refused.
     """
     if row_state is None:
         raise RevisionConflict("A preserved take changed while generation was being prepared.")
@@ -3172,7 +3194,7 @@ def _list_preserved_takes(
                 select(Artifact.id, Artifact.metadata_json).where(Artifact.id.in_(chunk))
             ):
                 metadata[artifact_id] = value
-    from .generation_audio_identity import stored_take_reuse_reason
+    from .generation_selection import stored_identity_fingerprint
 
     listed: list[dict[str, Any]] = []
     for segment_id, take_id in preserved_items.items():
@@ -3189,10 +3211,11 @@ def _list_preserved_takes(
                 or source.artifact_id != active["artifact_id"]
                 or artifact["state"] == "deleted"):
             raise RevisionConflict(conflict)
-        if not missing_only and stored_take_reuse_reason(
-            source.segment_status, source.status, artifact["state"],
-            metadata.get(source.artifact_id), identities[segment_id],
-        ) != "reusable":
+        if not missing_only and (
+            segment_id not in judged
+            or judged[segment_id]
+            != stored_identity_fingerprint(metadata.get(source.artifact_id))
+        ):
             raise RevisionConflict(conflict)
         listed.append({"run_id": run_id, "block_id": segment_id, "take_id": take_id})
     # A Core executemany: the ORM's bulk path costs more per row than SQLite does,

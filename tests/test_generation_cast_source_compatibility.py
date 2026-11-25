@@ -22,6 +22,7 @@ from pandrator.web.generation_audio_identity import (
     take_reuse_reason,
 )
 from pandrator.web.generation_cast_runtime import segment_render_parts
+from pandrator.web.generation_controls import save_generation_controls
 from pandrator.web.generation_performance_snapshot import performance_runtime_settings
 from pandrator.web.jobs import Worker
 from pandrator.web.speech_input_contracts import (
@@ -86,15 +87,18 @@ def source_nodes(value: Any) -> list[dict[str, Any]]:
     return result
 
 
-def assert_job(g: Any, run_id: str) -> None:
+def assert_job(g: Any, run_id: str, *, rendered_only: bool = False) -> None:
     with g.p.r.f.case.database.snapshot_session() as session:
         run = session.get_one(m.GenerationRun, run_id)
         job = session.get_one(m.Job, run.job_id)
         assert job.status == "succeeded", job.error_message
-        assert (
-            plan_audio_identities(session, g.revision, run.settings_snapshot_json)
-            == run.settings_snapshot_json["generation_audio_identities"]
-        )
+        stored = run.settings_snapshot_json["generation_audio_identities"]
+        whole = plan_audio_identities(session, g.revision, run.settings_snapshot_json)
+        if rendered_only:
+            # A partial run stores the identities of the blocks it renders.
+            assert stored == {identifier: whole[identifier] for identifier in stored}
+        else:
+            assert whole == stored
 
 
 @pytest.mark.parametrize("change", ["audio", "transcript"])
@@ -217,7 +221,7 @@ def test_old_unretained_cast_take_is_preserved_by_partial_fresh_run(run_project,
     )
     fresh = publish(g, prepared)
     assert w.run_once()
-    assert_job(g, fresh["id"])
+    assert_job(g, fresh["id"], rendered_only=True)
     with p.r.f.case.database.snapshot_session() as session:
         # One take for the block the run rendered, one list row for the block
         # whose old, unretained cast take it keeps.
@@ -246,6 +250,66 @@ def test_old_unretained_cast_take_is_preserved_by_partial_fresh_run(run_project,
                 AudioIdentityContext(session, old).for_segment(segment)
                 == old["generation_audio_identities"][segment.id]
             )
+
+
+def test_a_stale_only_start_keeps_a_block_where_a_character_shares_the_narrators_voice(
+    run_project, monkeypatch
+):
+    """The kept take was rendered as one part; the new snapshot plans two."""
+    g, p = run_project, run_project.p
+    defaults(p, casting_enabled=True, performance_enabled=False)
+    with p.r.f.case.database.immediate_session() as session:
+        save_generation_controls(
+            session, p.source["id"], expected_revision=0,
+            characters=[{"id": "b", "display_name": "B"}],
+            cast={"characters": {"b": {"voice": "workshop-reference"}}},
+        )
+    plan = g.service.create_plan(
+        p.source["id"], source_revision_id=None, settings={},
+        segments=[{"text": "Beta speaks alone."}, {"text": "Beta replies. Narrator closes."}],
+    )
+    g.revision = plan["active_revision_id"]
+    ids = segment_ids(g)
+    with p.r.f.case.database.immediate_session() as session:
+        plan_blocks.block_by_id(session, ids[0]).speech_plan_json = {"speech_xml":
+            f'<segment id="{ids[0]}"><dialogue><speaker ref="b">Beta speaks alone.</speaker></dialogue></segment>'}
+        plan_blocks.block_by_id(session, ids[1]).speech_plan_json = {"speech_xml":
+            f'<segment id="{ids[1]}"><dialogue><speaker ref="b">Beta replies.</speaker></dialogue> Narrator closes.</segment>'}
+    first = publish(g, freeze(g))
+    w, _calls = worker(g, monkeypatch)
+    assert w.run_once()
+    with p.r.f.case.database.snapshot_session() as session:
+        assert session.get_one(m.GenerationRun, first["id"]).status == "completed"
+    with p.r.f.case.database.immediate_session() as session:
+        plan_blocks.block_by_id(session, ids[0]).status = "pending"
+        kept = session.scalar(select(m.AudioTake).where(
+            m.AudioTake.generation_segment_id == ids[1], m.AudioTake.is_active.is_(True),
+        ))
+        assert kept is not None
+        kept_id = kept.id
+    prepared = freeze(g, stale_only=True)
+    assert prepared["requested_segment_ids"] == [ids[0]]
+    assert list(prepared["reusable_take_ids"]) == [ids[1]]
+    second = publish(g, prepared)
+    assert w.run_once()
+    assert_job(g, second["id"], rendered_only=True)
+    with p.r.f.case.database.snapshot_session() as session:
+        run = session.get_one(m.GenerationRun, second["id"])
+        assert run.status == "completed", run.status
+        takes = list(session.scalars(select(m.AudioTake).where(
+            m.AudioTake.generation_run_id == run.id,
+        )))
+        assert [ids[0]] == [take.generation_segment_id for take in takes]
+        listed = list(session.execute(select(
+            m.generation_run_takes_table.c.block_id,
+            m.generation_run_takes_table.c.take_id,
+        ).where(m.generation_run_takes_table.c.run_id == run.id)).tuples())
+        assert listed == [(ids[1], kept_id)]
+        active = session.scalar(select(m.AudioTake.id).where(
+            m.AudioTake.generation_segment_id == ids[1], m.AudioTake.is_active.is_(True),
+        ))
+        assert active == kept_id
+        assert set(run.settings_snapshot_json["generation_audio_identities"]) == {ids[0]}
 
 
 @pytest.mark.parametrize(

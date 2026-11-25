@@ -554,7 +554,13 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             frozen = run.settings_snapshot_json
             self.assertIsNotNone(frozen["tts"]["_project_speech_input"])
             frozen_identities = plan_audio_identities(session, run.plan_revision_id, frozen)
-            self.assertEqual(frozen["generation_audio_identities"], frozen_identities)
+            stored = frozen["generation_audio_identities"]
+            # A stale-only run stores the identities of the blocks it renders,
+            # from the same frozen snapshot.
+            self.assertEqual(
+                {segment_id: frozen_identities[segment_id] for segment_id in stored},
+                stored,
+            )
             live_identities = plan_audio_identities(session, run.plan_revision_id, live_snapshot)
             for segment_id in segment_ids:
                 self.assertNotEqual(
