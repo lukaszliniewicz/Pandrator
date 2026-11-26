@@ -320,11 +320,18 @@ def test_committed_prepared_rows_are_not_inserted_again(case):  # noqa: F811
     assert (first_parses, first_ids) == (0, [row["id"] for row in prepared.rows])
     assert prepared.consumed
     # A second, forced store would reuse segment ids that now exist.
+    with case["services"]["database"].session() as session:
+        before = session.scalar(select(func.count()).select_from(m.generation_blocks_table))
     second, second_ids, second_parses = _store(case, session_id, records, prepared, force_new=True)
     assert second != first
     assert second_parses == 3
-    assert not set(second_ids) & set(first_ids)
+    # Nothing changed, so the second revision lists the first's blocks: its IDs
+    # equal the first's and no block row was written again.
+    assert second_ids == first_ids
     assert _rows(case, second) == _rows(case, first)
+    with case["services"]["database"].session() as session:
+        after = session.scalar(select(func.count()).select_from(m.generation_blocks_table))
+    assert after == before
 
 
 def test_prepared_rows_stay_usable_after_a_rolled_back_store(case):  # noqa: F811

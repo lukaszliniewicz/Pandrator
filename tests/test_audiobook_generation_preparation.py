@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import func, select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.accounts.execution_actor import UserActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
@@ -145,6 +146,80 @@ def state(case):
                 for row in unit.scalars(select(m.SessionSetting))
             ],
         }
+
+
+def test_preparing_narration_again_keeps_the_unchanged_blocks(case):
+    current = case.settings.get(case.record.id, "text")
+    case.settings.patch(
+        case.record.id,
+        "text",
+        current["revision"],
+        {"audiobook_chunking": "manual", "max_sentence_length": 74},
+    )
+    first_text = (
+        "The first passage describes the quiet river beside the old mill. "
+        "The second passage turns to the miller and his long working day. "
+        "The third passage closes with the village asleep under a clear sky."
+    )
+    second_text = first_text.replace(
+        "The second passage turns to the miller and his long working day.",
+        "The second passage now follows the miller through a stormy night.",
+    )
+    assert first_text != second_text
+    directory = case.source_path.parent
+    payload = case.services.workflows.resolve_stage(case.record.id, "prepare_text").payload
+
+    def run(name, text):
+        path = directory / name
+        path.write_text(text, encoding="utf-8")
+        artifact = case.handlers.artifacts.register(
+            path, kind="text", role="clean_text", session_id=case.record.id
+        )
+        result = case.handlers.prepare_text(
+            {**payload, "source_artifact_id": artifact.id},
+            lambda *_: None,
+            threading.Event(),
+        )
+        with case.database.session() as unit:
+            blocks = list(
+                unit.scalars(
+                    select(m.GenerationSegment)
+                    .where(
+                        m.GenerationSegment.plan_revision_id
+                        == result["generation_plan_revision_id"]
+                    )
+                    .order_by(m.GenerationSegment.ordinal)
+                )
+            )
+        return result, blocks
+
+    first, first_blocks = run("first.txt", first_text)
+    assert len(first_blocks) == 3
+    with case.database.session() as unit:
+        plan_blocks.block_by_id(unit, first_blocks[0].id).status = "completed"
+        unit.add(
+            m.AudioTake(
+                generation_segment_id=first_blocks[0].id,
+                kind="tts",
+                status="completed",
+                is_active=True,
+            )
+        )
+    second, second_blocks = run("second.txt", second_text)
+    assert second["generation_plan_revision_id"] != first["generation_plan_revision_id"]
+    assert [block.id for block in second_blocks] == [
+        first_blocks[0].id,
+        second_blocks[1].id,
+        first_blocks[2].id,
+    ]
+    assert second_blocks[1].id != first_blocks[1].id
+    with case.database.session() as unit:
+        assert plan_blocks.block_by_id(unit, first_blocks[0].id).status == "completed"
+        assert unit.scalar(
+            select(m.AudioTake.id).where(
+                m.AudioTake.generation_segment_id == first_blocks[0].id
+            )
+        )
 
 
 def test_qwen_breeze_vox_transitions_refresh_to_real_budget_without_synthesis(case):

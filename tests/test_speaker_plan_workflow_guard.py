@@ -42,17 +42,28 @@ def _source(case, name, records, *, role="tts_optimized"):
     )
 
 
-def _records(xml, *, second_marked):
-    """A dialogue block with cast markup, a narration block, and a blank one."""
-    narration = "Membership doubled soon afterwards."
-    second = {"text": narration, "original_sentence": narration}
+NEW_FIRST = "A wholly new line, said “Bah!” aloud."
+NEW_SECOND = "Nothing in this source matches the earlier speech plan."
+
+
+def _records(*, second_marked):
+    """Two new blocks, the first with cast markup, and a blank one.
+
+    The text matches nothing in the adopted plan, so storing the source again
+    leaves the plan behind and the guard has something to refuse.
+    """
+    second = {"text": NEW_SECOND, "original_sentence": NEW_SECOND}
     if second_marked:
-        second["speech_xml"] = f'<segment id="2">{narration}</segment>'
+        second["speech_xml"] = f'<segment id="2">{NEW_SECOND}</segment>'
     return [
         {
-            "text": "He said, “Bah!” Then left.",
-            "original_sentence": "He said, “Bah!” Then left.",
-            "speech_xml": xml,
+            "text": NEW_FIRST,
+            "original_sentence": NEW_FIRST,
+            "speech_xml": (
+                '<segment id="1">A wholly new line, said '
+                '<dialogue><speaker ref="c-scrooge">“Bah!”</speaker></dialogue>'
+                " aloud.</segment>"
+            ),
         },
         second,
         {"text": "   ", "original_sentence": "   "},
@@ -114,8 +125,8 @@ def _count(case, model):
 
 
 def test_a_source_with_markup_on_every_spoken_block_still_needs_the_choice(case):
-    adopted, xml = seed_cast(case)
-    artifact = _source(case, "marked.json", _records(xml, second_marked=True))
+    adopted, _xml = seed_cast(case)
+    artifact = _source(case, "marked.json", _records(second_marked=True))
 
     generated = []
     with pytest.raises(ValueError, match="no adopted speaker plan"):
@@ -131,8 +142,8 @@ def test_a_source_with_markup_on_every_spoken_block_still_needs_the_choice(case)
 
 
 def test_a_source_stored_from_new_text_is_refused_with_the_one_message(case):
-    adopted, xml = seed_cast(case)
-    artifact = _source(case, "mixed.json", _records(xml, second_marked=False))
+    adopted, _xml = seed_cast(case)
+    artifact = _source(case, "mixed.json", _records(second_marked=False))
 
     generated = []
     with pytest.raises(ValueError) as refused:

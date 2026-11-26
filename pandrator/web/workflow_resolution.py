@@ -24,6 +24,7 @@ from .models import (
     SpeechPlanReview,
 )
 from .outcome_plans import resolve_workflow_inputs
+from .plan_revision_operations import written_by_an_edit
 from .source_resolution import PrimarySourceResolution
 from .workflow_resolution_types import ResolvedWorkflowStage
 from .workflow_stage_types import StageDefinition, stage_settings_from_input
@@ -462,7 +463,7 @@ def resolve_workflow_stage_in_session(
     if stage_key == "generate_audio":
         generation_plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
         generation_revision = session.get(GenerationPlanRevision, generation_plan.active_revision_id) if generation_plan and generation_plan.active_revision_id else None
-        if generation_input_selected and generation_revision is not None and (session.get(SpeechPlanReview, generation_revision.id) or generation_revision.operation_json or (generation_revision.settings_json or {}).get("_prepared_for_review") or session.scalar(
+        if generation_input_selected and generation_revision is not None and (session.get(SpeechPlanReview, generation_revision.id) or written_by_an_edit(generation_revision.operation_json) or (generation_revision.settings_json or {}).get("_prepared_for_review") or session.scalar(
             select(GenerationSegment.id).where(GenerationSegment.plan_revision_id == generation_revision.id, GenerationSegment.revision > 1).limit(1)
         )):
             payload["speech_plan_revision_id"] = generation_revision.id

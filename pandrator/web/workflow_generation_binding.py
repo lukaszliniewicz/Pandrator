@@ -26,6 +26,7 @@ from .models import (
     SpeechPlanReview,
 )
 from .outcome_plans import resolve_workflow_inputs
+from .plan_revision_operations import written_by_an_edit
 from .settings_policy import RevisionConflict
 from .workflow_inputs import workflow_transformations
 
@@ -426,7 +427,7 @@ def _subtitle_plan_state(
         active_revision
         and (
             session.get(SpeechPlanReview, active_revision.id)
-            or active_revision.operation_json
+            or written_by_an_edit(active_revision.operation_json)
             or (active_revision.settings_json or {}).get("_prepared_for_review")
             or session.scalar(
                 select(GenerationSegment.id)

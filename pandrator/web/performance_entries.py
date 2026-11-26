@@ -497,7 +497,7 @@ class EntryState:
 
     ``canonical`` is true when every markup the entry holds starts with its own
     block's root: such markup needs no remap when the entry is carried, which
-    is the test ``performance_plans._moved_markup`` makes. ``has_structure`` is
+    is the test ``generation_cast_runtime.moved_markup`` makes. ``has_structure`` is
     true when the unit holds all four structure fields: a unit made before they
     were recorded cannot show that its block's speaker, language, node kind or
     section is unchanged (``performance_validity.judge_block``).

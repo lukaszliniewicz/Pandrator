@@ -11,7 +11,7 @@ import json
 import os
 import secrets
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -31,6 +31,7 @@ from pandrator.logic.speech_performance import (
 from . import models as m
 from . import performance_entries, plan_blocks
 from .frozen_scope import OUTSIDE_FROZEN_SCOPE, outside_frozen_scope
+from .generation_cast_runtime import moved_markup
 from .generation_controls import get_generation_controls, merge_character_proposals
 from .performance_annotations import performance_batches as _batches
 from .performance_annotations import plan_annotations as _annotations
@@ -1666,22 +1667,6 @@ def adopted_plan_id(session, revision_id: str) -> str | None:
     return plan.id if plan is not None else None
 
 
-def _moved_markup(
-    xml: str, old_id: str, new_id: str, text: str, characters: list[dict[str, Any]]
-) -> str:
-    """Give markup validated for ``text`` its block's new id.
-
-    Canonical markup only needs its root id changed; anything else is parsed
-    and remapped in full.
-    """
-    from .generation_cast_runtime import remap_markup
-
-    prefix = f'<segment id="{old_id}"'
-    if xml.startswith(prefix):
-        return f'<segment id="{new_id}"' + xml[len(prefix) :]
-    return remap_markup(xml, new_id, text, characters)
-
-
 def _derived_record(
     target: m.GenerationSegment,
     spoken: str,
@@ -1738,6 +1723,8 @@ def carry_adopted_plan(
     lineage: dict[str, list[str]],
     *,
     source_parts: tuple[str, dict[str, str]] | None = None,
+    created_without_source: Collection[str] = (),
+    own_markup_decides: bool = False,
 ) -> CarriedPlan | None:
     """Adopt the source revision's plan on a revision derived from it.
 
@@ -1767,6 +1754,27 @@ def carry_adopted_plan(
     ``source_parts`` is the source revision's signature and block shares as
     the edit path read them, which save a second read of a long revision.
     Under ``VERIFY_ENV`` the carry recomputes them and fails when they differ.
+
+    ``created_without_source`` names blocks the new revision creates that no
+    source block's lineage maps to. The plan store passes it when it stores a
+    plan again: an edit never creates a block without a source, but a
+    preparation does when text is added, and without it such a block would get
+    no unit and the carried plan would still read as fitting its revision.
+
+    ``own_markup_decides`` is set by the plan store too. An edit writes a
+    successor's own markup from its source's, so a block that replaced one
+    block with the same spoken text keeps that block's entry whatever its own
+    markup says. A preparation takes each block's markup from the records it
+    is given, and they may say something else than they said before. With
+    this set, such a block keeps the entry only while its own markup is its
+    predecessor's. Otherwise the entry is not carried: when it holds on the
+    source revision, is unlocked and says what the predecessor's own markup
+    said, the plan had followed the source there, and the block takes its
+    entry from its own markup as a block made from other blocks does; in
+    every other case (an entry someone set or locked, one that needed review
+    already, a block that had no markup or has none now) the block gets no
+    entry and needs review. A carry that leaves no block with an entry
+    carries nothing, as ever.
     """
     source = _adopted_plan(session, source_revision_id)
     if source is None:
@@ -1839,7 +1847,10 @@ def carry_adopted_plan(
     for old, children in lineage.items():
         for child in children:
             parents.setdefault(child, []).append(old)
-    created = {child for children in lineage.values() for child in children} - kept
+    created = (
+        {child for children in lineage.values() for child in children}
+        | set(created_without_source)
+    ) - kept
     # Read units and records only for what is rewritten and for the blocks the
     # edit created a block from.
     read_ids = sorted(
@@ -1878,6 +1889,22 @@ def carry_adopted_plan(
             )
         )
     }
+    # A preparation's records decide each block's own markup, so what the
+    # predecessors' own markup said is read as well.
+    source_own_markup: dict[str, str | None] = {}
+    if own_markup_decides and read_ids:
+        source_own_markup = {
+            block_id: (speech_plan or {}).get("speech_xml") or None
+            for block_id, speech_plan in session.execute(
+                select(
+                    m.GenerationSegment.id,
+                    m.GenerationSegment.speech_plan_json,
+                ).where(
+                    m.GenerationSegment.plan_revision_id == source_revision_id,
+                    m.GenerationSegment.id.in_(read_ids),
+                )
+            )
+        }
     targets = {
         row.id: row
         for row in session.scalars(
@@ -1898,6 +1925,22 @@ def carry_adopted_plan(
         spoken = target.optimized_text or target.text or ""
         return olds[0] if source_spoken.get(olds[0]) == spoken else None
 
+    def own_markup_kept(target: m.GenerationSegment, old: str) -> bool:
+        """Whether ``target``'s own markup is what ``old``'s own markup was."""
+        if old == target.id:
+            # A kept block whose unit is rewritten: the same row.
+            return True
+        own = (target.speech_plan_json or {}).get("speech_xml") or None
+        before = source_own_markup.get(old)
+        if own is None or before is None:
+            return own is None and before is None
+        try:
+            return own == moved_markup(
+                before, old, target.id, target.optimized_text or target.text or "", characters
+            )
+        except ValueError:
+            return False
+
     # A unit for each spoken block this carry writes, as a new plan would
     # build it, without markup.
     fresh_units: dict[str, dict[str, Any]] = {
@@ -1916,6 +1959,25 @@ def carry_adopted_plan(
     for target in targets.values():
         old = moved_from(target)
         if old is None:
+            continue
+        if own_markup_decides and not own_markup_kept(target, old):
+            # The records gave this block other markup than its predecessor
+            # had, so the old entry no longer says what the source says.
+            entry = usable.get(old)
+            before = source_own_markup.get(old)
+            if (
+                entry is not None
+                and entry.get("locked") is not True
+                and before is not None
+                and record_markup(entry) == before
+            ):
+                # The plan had followed the source here, and follows it again:
+                # the entry comes from the block's own markup, below, when it
+                # has any.
+                continue
+            # The plan and the source disagree: no entry, so the block needs
+            # review.
+            copies.add(target.id)
             continue
         copies.add(target.id)
         unit = source_units.get(old)
@@ -1947,14 +2009,14 @@ def carry_adopted_plan(
         record = source_annotations.get(old)
         try:
             if isinstance(unit.get("speech_xml"), str):
-                moved["speech_xml"] = _moved_markup(
+                moved["speech_xml"] = moved_markup(
                     unit["speech_xml"], old, target.id, spoken, characters
                 )
             if record is not None and (xml := record_markup(record)):
                 # A new record: ``usable`` is a filtered view of this one.
                 record = {
                     **record,
-                    SPEECH_XML_KEY: _moved_markup(xml, old, target.id, spoken, characters),
+                    SPEECH_XML_KEY: moved_markup(xml, old, target.id, spoken, characters),
                 }
         except ValueError:
             # Markup that no longer validates is not carried; the edit that
@@ -2108,13 +2170,13 @@ def rename_blocks(
                 if unit is not None:
                     unit = {**unit, "id": new_id}
                     if isinstance(unit.get("speech_xml"), str):
-                        unit["speech_xml"] = _moved_markup(
+                        unit["speech_xml"] = moved_markup(
                             unit["speech_xml"], old_id, new_id, text, characters
                         )
                 if record is not None and (xml := record_markup(record)) is not None:
                     record = {
                         **record,
-                        SPEECH_XML_KEY: _moved_markup(
+                        SPEECH_XML_KEY: moved_markup(
                             xml, old_id, new_id, text, characters
                         ),
                     }
@@ -2213,8 +2275,9 @@ def _lineage_ancestors(session, revision_id: str) -> Iterator[str]:
 
 # Set on a revision once its user chose to generate without the speaker plan
 # its lineage adopted. Topology edits copy a revision's settings to the
-# revision they write, so the choice follows the blocks; a revision stored
-# from a new source starts without it.
+# revision they write, and the plan store copies the choice when it stores a
+# plan again and some block's text lives on, so the choice follows the blocks;
+# a revision stored from wholly new text starts without it.
 SPEAKER_PLAN_WAIVER_KEY = "_speaker_plan_waiver"
 
 

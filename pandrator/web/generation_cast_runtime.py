@@ -129,6 +129,21 @@ def remap_markup(xml: str, segment_id: str, text: str, characters: list[dict]) -
     return remapped_markup(xml, segment_id, text, characters).xml
 
 
+def moved_markup(
+    xml: str, old_id: str, new_id: str, text: str, characters: list[dict[str, Any]]
+) -> str:
+    """Give markup validated for ``text`` its block's new id.
+
+    Canonical markup only needs its root id changed; anything else is parsed
+    and remapped in full.
+    """
+
+    prefix = f'<segment id="{old_id}"'
+    if xml.startswith(prefix):
+        return f'<segment id="{new_id}"' + xml[len(prefix) :]
+    return remap_markup(xml, new_id, text, characters)
+
+
 def _binding_key(binding: dict) -> str:
     return content_hash(VoiceBinding.model_validate(binding).model_dump(mode="json"))
 

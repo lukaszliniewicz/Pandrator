@@ -1253,5 +1253,63 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             self.assertTrue(session.get(m.AudioTake, inherited.id).is_active)
 
 
+    def test_a_kept_block_counts_its_own_audio_as_reused(self):
+        session_id = self._new_session("kept audio")
+        handlers = self.services["workflow_handlers"]
+        records = [
+            {"text": "The first block keeps its recording."},
+            {"text": "The second block has no recording yet."},
+            {"text": "The third block changes."},
+        ]
+        first, first_ids = handlers._store_generation_plan(
+            session_id, records, settings={}
+        )
+        source_path = self.root / "kept-audio-source.txt"
+        source_path.write_text("The first block keeps its recording.\n", encoding="utf-8")
+        source = self.services["artifacts"].register(
+            source_path, kind="text", role="clean_text", session_id=session_id
+        )
+        first, first_ids = handlers._store_generation_plan(
+            session_id, records, settings={}, source_artifact_id=source.id
+        )
+        with self.database.session() as session:
+            plan_blocks.block_by_id(session, first_ids[0]).status = "completed"
+            session.add(
+                m.AudioTake(
+                    generation_segment_id=first_ids[0],
+                    kind="tts",
+                    status="completed",
+                    is_active=True,
+                )
+            )
+        second_records = [*records[:2], {"text": "The third block has changed."}]
+        second, second_ids = handlers._store_generation_plan(
+            session_id,
+            second_records,
+            settings={},
+            source_artifact_id=source.id,
+            force_new=True,
+        )
+        self.assertEqual(first_ids[:2], second_ids[:2])
+        self.assertNotEqual(first_ids[2], second_ids[2])
+        with self.database.session() as session:
+            receipt = inherit_rebuilt_plan_audio(session, first, second, {})
+            self.assertEqual(1, receipt["reused_audio_count"])
+            self.assertNotIn("target_has_take", receipt["reason_counts"])
+            self.assertEqual(1, receipt["reason_counts"]["not_completed"])
+            self.assertEqual(
+                1,
+                session.scalar(
+                    select(func.count())
+                    .select_from(m.AudioTake)
+                    .where(m.AudioTake.generation_segment_id == first_ids[0])
+                ),
+            )
+        with self.database.session() as session:
+            receipt = inherit_rebuilt_plan_audio(session, first, second, {"rvc": {"enabled": True}})
+            self.assertEqual(1, receipt["reused_audio_count"])
+            self.assertEqual(1, receipt["reason_counts"]["rvc_enabled"])
+
+
 if __name__ == "__main__":
     unittest.main()

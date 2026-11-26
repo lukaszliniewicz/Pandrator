@@ -1711,9 +1711,18 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         changed_voice = {**settings, "voice": "bob", "service": "Kokoro", "model": "other"}
         reused = store_generation_plan(context, self.session.id, records, settings=changed_voice)
         self.assertEqual((original_id, original_segments), reused)
-        forced_id, forced_segments = store_generation_plan(context, self.session.id, records, settings=changed_voice, force_new=True)
+        forced_id, forced_segments = store_generation_plan(
+            context,
+            self.session.id,
+            [records[0], {"text": "Second narration, changed."}],
+            settings=changed_voice,
+            force_new=True,
+        )
         self.assertNotEqual(original_id, forced_id)
-        self.assertTrue(set(original_segments).isdisjoint(forced_segments))
+        # The block that did not change is the same block; only the changed one
+        # is new.
+        self.assertEqual(original_segments[0], forced_segments[0])
+        self.assertNotIn(forced_segments[1], original_segments)
         with self.database.session() as db:
             plan = db.scalar(select(GenerationPlan).where(GenerationPlan.session_id == self.session.id))
             original = db.get(GenerationPlanRevision, original_id)
@@ -1722,7 +1731,10 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             self.assertEqual(original_id, forced.parent_revision_id)
             self.assertEqual(original.revision_number + 1, forced.revision_number)
             self.assertEqual(2, db.scalar(select(func.count()).select_from(GenerationPlanRevision)))
-            self.assertEqual(set(original_segments + forced_segments), set(db.scalars(select(GenerationSegment.id))))
+            self.assertEqual(
+                set(original_segments) | {forced_segments[1]},
+                set(db.scalars(select(GenerationSegment.id))),
+            )
 
     def test_generation_plan_store_caller_session_stages_then_rolls_back(self):
         records = [{"text": "Original narration."}]

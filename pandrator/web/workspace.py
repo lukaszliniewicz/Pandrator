@@ -57,6 +57,7 @@ from .outcome_plans import resolve_pipeline as resolve_pipeline
 
 # Compatibility exports; new callers import from the domain owners.
 from .output_assembly_lifecycle import mark_output_assemblies_stale as mark_output_assemblies_stale
+from .plan_revision_operations import written_by_an_edit
 from .project_segment_settings import PreparedSegmentSpeechWrite
 from .project_segment_speech import retained_voice_projection
 from .project_settings_policy import validate_project_speech_preferences
@@ -1424,7 +1425,7 @@ class GenerationService(GenerationHistoryReader):
                 )
                 prepared_source["settings_source_snapshot"] = source_snapshot
                 prepared_source["settings_source_identity"] = source_identity
-            reviewed = bool(current and (session.get(SpeechPlanReview, current.id) or current.operation_json or (current.settings_json or {}).get("_prepared_for_review") or session.scalar(
+            reviewed = bool(current and (session.get(SpeechPlanReview, current.id) or written_by_an_edit(current.operation_json) or (current.settings_json or {}).get("_prepared_for_review") or session.scalar(
                 select(GenerationSegment.id).where(GenerationSegment.plan_revision_id == current_id, GenerationSegment.revision > 1).limit(1)
             )))
             if speech_plan_revision_id and speech_plan_revision_id != current_id:

@@ -23,6 +23,7 @@ from .models import (
     GenerationSegment,
     utcnow,
 )
+from .plan_revision_operations import PREPARE_ACTION
 
 
 class DefaultSilenceProtocol(Protocol):
@@ -250,6 +251,13 @@ def store_generation_plan(
     settings no longer match their fingerprint (another list, or the same list
     changed since), when the cast characters changed, or when an earlier store
     already committed them. The segments are inserted in one bulk statement.
+
+    A revision written over an active one keeps the blocks that did not change:
+    a record whose block is the same is listed under the old block's own ID,
+    with everything attached to it, and only changed and new blocks are
+    written. The revision's operation records where each block came from, so
+    per-block voice selections and the speaker plan follow as they follow an
+    edit.
     """
     clean = _clean_records(records)
     if prepared_rows is not None and (
@@ -333,9 +341,171 @@ def store_generation_plan(
             {**row, "plan_revision_id": revision.id, "created_at": now, "updated_at": now}
             for row in prepared_rows.rows
         ]
+        previous_id = plan.active_revision_id
+        kept: dict[int, str] = {}
+        lineage: dict[str, list[str]] = {}
+        if previous_id is not None and rows:
+            kept, lineage = _kept_rows_and_lineage(
+                session, previous_id, rows, characters
+            )
+        fresh = [row for index, row in enumerate(rows) if index not in kept]
+        if fresh:
+            plan_blocks.insert_block_rows(session, fresh)
+        if kept:
+            plan_blocks.list_blocks(
+                session,
+                revision.id,
+                [
+                    (kept[index], row["ordinal"], row["alignment_group"], False)
+                    for index, row in enumerate(rows)
+                    if index in kept
+                ],
+            )
         if rows:
-            plan_blocks.insert_block_rows(session, rows)
             _consume_on_commit(session, prepared_rows)
+        if previous_id is not None and rows:
+            from .generation_topology import _propagate_segment_speech_references
+            from .performance_plans import SPEAKER_PLAN_WAIVER_KEY, carry_adopted_plan
+
+            revision.operation_json = {"action": PREPARE_ACTION, "lineage": lineage}
+            previous = session.get(GenerationPlanRevision, previous_id)
+            waiver = (
+                (previous.settings_json or {}).get(SPEAKER_PLAN_WAIVER_KEY)
+                if previous is not None
+                else None
+            )
+            # The acknowledgement of going without a speaker plan was given
+            # for this text: it follows while something of the old plan lives
+            # on, and a plan of wholly new text is asked again.
+            if waiver is not None and any(lineage.values()):
+                revision.settings_json = {
+                    **(revision.settings_json or {}),
+                    SPEAKER_PLAN_WAIVER_KEY: waiver,
+                }
+            plan_blocks.add_parents(
+                session,
+                [
+                    (child, source)
+                    for source, children in lineage.items()
+                    for child in children
+                ],
+            )
+            session.flush()
+            # A block made from several old blocks takes no selection: the edit
+            # path refuses a merge whose selections differ, but a preparation
+            # cannot refuse, and this function has one rule.
+            parents_of: dict[str, list[str]] = {}
+            for source, children in lineage.items():
+                for child in children:
+                    parents_of.setdefault(child, []).append(source)
+            _propagate_segment_speech_references(
+                session,
+                session_id,
+                {
+                    source: [child for child in children if len(parents_of[child]) == 1]
+                    for source, children in lineage.items()
+                },
+            )
+            sourced = {child for children in lineage.values() for child in children}
+            carry_adopted_plan(
+                session,
+                previous_id,
+                revision.id,
+                lineage,
+                created_without_source=[
+                    row["id"] for row in fresh if row["id"] not in sourced
+                ],
+                own_markup_decides=True,
+            )
         plan.active_revision_id = revision.id
         plan.updated_at = utcnow()
-        return revision.id, [str(row["id"]) for row in rows]
+        return revision.id, [
+            str(kept.get(index, row["id"])) for index, row in enumerate(rows)
+        ]
+
+
+def _kept_rows_and_lineage(
+    session: Session,
+    previous_revision_id: str,
+    rows: list[dict[str, Any]],
+    characters: Any,
+) -> tuple[dict[int, str], dict[str, list[str]]]:
+    """Which prepared rows are blocks of the previous revision, and the lineage.
+
+    One read of the previous revision's blocks, removed ones included, in its
+    ordinal order. A row is the old block when its text matches the block
+    unchanged and its whole content, with the root of its markup moved onto the
+    old block's ID, its voice and its mark agree; such a row is not written and
+    the new revision lists the old block under its own ID.
+
+    The lineage maps every old block to the blocks of the new revision that it
+    became, in this revision's order: a kept block to itself; a changed block,
+    or one whose content differs in more than its text, to the block that holds
+    its place; a block cut or joined into another to that block; a block
+    nothing came from to none.
+    """
+    from pandrator.logic.speech_block_match import SAME, match_blocks
+
+    from .block_content import block_content_hash
+    from .generation_cast_runtime import moved_markup
+    from .models import generation_blocks_table, generation_revision_blocks_table
+
+    listing = generation_revision_blocks_table
+    blocks = generation_blocks_table
+    old = session.execute(
+        select(
+            blocks.c.id,
+            blocks.c.text,
+            blocks.c.content_hash,
+            blocks.c.voice,
+            blocks.c.voice_id,
+            blocks.c.marked,
+        )
+        .select_from(listing.join(blocks, blocks.c.id == listing.c.block_id))
+        .where(listing.c.revision_id == previous_revision_id)
+        .order_by(listing.c.ordinal)
+    ).all()
+    # A block written before the content hash column existed carries none; it
+    # is hashed from its content row, as a block without one is read.
+    hashes = {row.id: row.content_hash for row in old}
+    missing = [block_id for block_id, value in hashes.items() if not value]
+    if missing:
+        for content in plan_blocks.content_rows(session, missing):
+            hashes[content["id"]] = block_content_hash(content)
+    kept: dict[int, str] = {}
+    lineage: dict[str, list[str]] = {row.id: [] for row in old}
+    for match in match_blocks(
+        [row.text for row in old], [row["text"] for row in rows]
+    ):
+        row = rows[match.new]
+        if match.kind == SAME:
+            block = old[match.parents[0]]
+            speech_plan = row["speech_plan_json"]
+            xml = speech_plan.get("speech_xml")
+            if isinstance(xml, str) and xml:
+                # The row's markup was written for the row's new ID; canonical
+                # markup differs in that prefix alone.
+                speech_plan = {
+                    **speech_plan,
+                    "speech_xml": moved_markup(
+                        xml,
+                        row["id"],
+                        block.id,
+                        row["optimized_text"] or row["text"],
+                        characters,
+                    ),
+                }
+            if (
+                block_content_hash({**row, "speech_plan_json": speech_plan})
+                == hashes[block.id]
+                and row["voice"] in (None, block.voice)
+                and row["voice_id"] in (None, block.voice_id)
+                and (not row["marked"] or block.marked)
+            ):
+                kept[match.new] = block.id
+                lineage[block.id] = [block.id]
+                continue
+        for parent in match.parents:
+            lineage[old[parent].id].append(row["id"])
+    assert len(set(kept.values())) == len(kept), "An old block is kept twice."
+    return kept, lineage

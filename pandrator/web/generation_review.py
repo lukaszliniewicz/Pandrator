@@ -25,6 +25,7 @@ from .models import (
     GenerationSegment,
     SessionRecord,
 )
+from .plan_revision_operations import PREPARE_ACTION
 
 COMPACT_SEGMENT_FIELDS = (
     "id", "ordinal", "revision", "text", "source_segment_ids", "status", "removed",
@@ -276,7 +277,7 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
             operation = dict(revision.operation_json or {})
             action = str(operation.get("action") or "automatic")
             batch = operation.get("batch") or {}
-            summary = {"automatic": "Automatic speech plan", "split": "Split speech block", "merge": "Merge adjacent speech blocks", "restore": "Restore earlier speech plan"}.get(action, action.replace("_", " ").capitalize())
+            summary = {"automatic": "Automatic speech plan", "split": "Split speech block", "merge": "Merge adjacent speech blocks", "restore": "Restore earlier speech plan", PREPARE_ACTION: "Prepare speech plan again"}.get(action, action.replace("_", " ").capitalize())
             if action == "batch":
                 count = len(operation.get("operations") or [])
                 summary = f"Batch of {count} speech-block edit{'' if count == 1 else 's'}"
@@ -336,7 +337,7 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                 "source_revision_id": revision.source_revision_id,
                 "source_artifact_id": (revision.settings_json or {}).get("_source_artifact_id"),
                 "is_active": revision.id == plan.active_revision_id,
-                "origin": "automatic" if action == "automatic" or operation.get("reason") == EARLY_REPAIR_REASON else "manual",
+                "origin": "automatic" if action in {"automatic", PREPARE_ACTION} or operation.get("reason") == EARLY_REPAIR_REASON else "manual",
                 "action": action, "summary": summary,
                 "reason": operation.get("reason"),
                 "repair_status": operation.get("repair_status", "unknown") if operation.get("reason") == EARLY_REPAIR_REASON else None,

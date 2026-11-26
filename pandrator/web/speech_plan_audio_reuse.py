@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import models as m
+from . import plan_blocks
 
 _BATCH_SIZE = 500
 # How far back one inheritance pass looks along the plan's own parent chain.
@@ -463,6 +464,13 @@ def inherit_rebuilt_plan_audio(
     their windows move; ``matching`` records the immediate parent's mode,
     ``"timing_tolerant"`` or ``"exact_bounds"``, and ``revisions_checked`` and
     ``reused_from_older_revisions`` report the walk itself.
+
+    A block both revisions list is a kept block: it is the same block, with
+    its own takes, so nothing about it is compared and it never becomes a
+    candidate. A kept block whose status is ``completed`` counts as reused
+    audio and any other kept block is counted as not completed; the block list
+    and the start preview report whether its audio still matches the settings,
+    as they do for any block.
     """
     target_revision = session.get(m.GenerationPlanRevision, target_revision_id)
     if target_revision is None:
@@ -482,6 +490,28 @@ def inherit_rebuilt_plan_audio(
     if not targets:
         return _receipt(0, 0, reasons)
 
+    # A block both revisions list is the same block, with the takes it already
+    # has, so nothing about it is compared and it is never a candidate for a
+    # take from an ancestor. Its own status alone says whether it is settled;
+    # whether its audio still matches the settings is the block list's and the
+    # start preview's to say, as for any block.
+    kept = (
+        plan_blocks.kept_blocks(session, source_revision_id, target_revision_id)
+        if source_revision_id
+        else set()
+    )
+    reused_count = 0
+    for target in targets:
+        if target.id not in kept:
+            continue
+        if target.status == "completed":
+            reused_count += 1
+        else:
+            reasons["not_completed"] += 1
+    pending = [target for target in targets if target.id not in kept]
+    if not pending:
+        return _receipt(target_count, reused_count, reasons)
+
     plan = session.get(m.GenerationPlan, target_revision.plan_id)
     source_revision = (
         session.get(m.GenerationPlanRevision, source_revision_id)
@@ -495,8 +525,8 @@ def inherit_rebuilt_plan_audio(
         or source_revision.plan_id != target_revision.plan_id
         or target_revision.parent_revision_id != source_revision_id
     ):
-        reasons["source_revision_unavailable"] += target_count
-        return _receipt(target_count, 0, reasons)
+        reasons["source_revision_unavailable"] += len(pending)
+        return _receipt(target_count, reused_count, reasons)
 
     from .speech_plan_source import plan_source_compatibility, stored_signatures
 
@@ -551,10 +581,10 @@ def inherit_rebuilt_plan_audio(
     if _rvc_requested(snapshot):
         reasons[
             "rvc_enabled" if parent_document[0] else "source_document_changed"
-        ] += target_count
-        return _receipt(target_count, 0, reasons, matching)
+        ] += len(pending)
+        return _receipt(target_count, reused_count, reasons, matching)
 
-    target_ids = [segment.id for segment in targets]
+    target_ids = [segment.id for segment in pending]
     existing_target_ids: set[str] = set()
     for chunk in _chunks(target_ids):
         existing_target_ids.update(
@@ -566,7 +596,6 @@ def inherit_rebuilt_plan_audio(
             ).all()
         )
 
-    pending = list(targets)
     # The immediate parent's answer for each block, kept only for blocks that
     # find no take anywhere; it is what the receipt has always counted.
     provisional: dict[str, str] = {}
@@ -574,7 +603,6 @@ def inherit_rebuilt_plan_audio(
     cue_cache: dict[str, tuple[dict[str, m.Segment], dict[int, m.Segment]]] = {}
     identity_context: Any = None
     identity_failed = False
-    reused_count = 0
     reused_from_older = 0
     revisions_checked = 0
     for position, (ancestor, timing_tolerant, other_document) in enumerate(ancestors):
@@ -611,9 +639,13 @@ def inherit_rebuilt_plan_audio(
                 # Only an older ancestor got this far; the parent's own reason
                 # for each block still stands and is counted below.
                 break
-            reasons["audio_identity_unknown"] += target_count
+            reasons["audio_identity_unknown"] += len(pending)
             return _receipt(
-                target_count, 0, reasons, matching, revisions_checked=revisions_checked
+                target_count,
+                reused_count,
+                reasons,
+                matching,
+                revisions_checked=revisions_checked,
             )
         cue_rows: dict[str, tuple[dict[str, m.Segment], dict[int, m.Segment]]] = {}
         if ancestor.source_revision_id is not None:
@@ -627,7 +659,7 @@ def inherit_rebuilt_plan_audio(
         index = _ancestor_index(
             session,
             ancestor,
-            targets,
+            pending,
             document_id=document[1],
             cues=cue_rows,
             timing_tolerant=timing_tolerant,
