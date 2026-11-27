@@ -36,6 +36,20 @@ def test_identical_lists_match_block_for_block():
     ]
 
 
+def test_a_short_line_after_a_change_is_still_the_same_text():
+    long_one = "A long sentence that anchors the first place firmly."
+    long_two = "Another long sentence that anchors the second place firmly."
+    old = ["Yes.", long_one, "Yes.", long_two, "Yes."]
+    new = ["Yes.", long_one, "Yes.", long_two.replace("anchors", "holds"), "Yes."]
+    assert _found(old, new) == [
+        (SAME, (0,), 0),
+        (SAME, (1,), 1),
+        (SAME, (2,), 2),
+        (EDITED, (3,), 3),
+        (SAME, (4,), 4),
+    ]
+
+
 def test_repeated_lines_are_matched_by_position():
     # Three identical lines, with the last one dropped from the new cut.
     old = ["“Yes.”", "A long sentence that anchors the place firmly.", "“Yes.”", "“Yes.”"]

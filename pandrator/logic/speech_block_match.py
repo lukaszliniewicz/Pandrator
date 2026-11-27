@@ -200,7 +200,10 @@ def match_blocks(old: Sequence[str], new: Sequence[str]) -> list[BlockMatch]:
             continue
         for i, j in zip(range(i1, i2), range(j1, j2), strict=True):
             if new_at[j] not in matches:
-                matches[new_at[j]] = BlockMatch(new_at[j], EDITED, (old_at[i],))
+                # A short line after a change, too short to find again, can
+                # stand here with its text as it was.
+                kind = SAME if old[old_at[i]] == new[new_at[j]] else EDITED
+                matches[new_at[j]] = BlockMatch(new_at[j], kind, (old_at[i],))
     return [matches[index] for index in sorted(matches)]
 
 

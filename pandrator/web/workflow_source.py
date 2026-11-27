@@ -23,6 +23,7 @@ from .accounts.execution_actor import current_execution_actor
 from .accounts.model_acquisition import require_model_acquisition
 from .models import (
     Artifact,
+    GenerationPlan,
     SourceRecord,
     new_id,
 )
@@ -882,6 +883,11 @@ def prepare_text(
         )
         artifact_id = str(artifact.id)
         relative_path = str(artifact.relative_path)
+        previous_revision_id = unit.scalar(
+            select(GenerationPlan.active_revision_id).where(
+                GenerationPlan.session_id == session_id
+            )
+        )
         generation_revision_id, _segment_ids = context._store_generation_plan(
             session_id,
             prepared,
@@ -891,6 +897,11 @@ def prepare_text(
             db_session=unit,
             **({"prepared_rows": prepared_rows} if prepared_rows is not None else {}),
         )
+        from .speech_plan_audio_reuse import inherit_after_store
+
+        audio_reuse = inherit_after_store(
+            unit, context.database, session_id, previous_revision_id, generation_revision_id
+        )
         result = {
             "artifact_id": artifact_id,
             "path": relative_path,
@@ -898,6 +909,7 @@ def prepare_text(
             "generation_plan_revision_id": generation_revision_id,
             "segmentation": segmentation,
             "segmentation_budget": budget,
+            **({"audio_reuse": audio_reuse} if audio_reuse is not None else {}),
         }
 
     progress(1.0, "Narration segments ready")

@@ -502,6 +502,13 @@ def materialize_subtitle_generation_plan(
             source_artifact_id=source_artifact.id,
             db_session=publication_session,
         )
+        # A cue that only moved is a new block; its audio comes across as it
+        # does when the plan is prepared again by hand.
+        from .speech_plan_audio_reuse import inherit_after_store
+
+        inherit_after_store(
+            publication_session, context.database, session_id, previous_revision_id, revision_id
+        )
     if revision_id != previous_revision_id:
         destination = context._next_available_path(
             context._operation_dir(session_id, "speech-blocks")

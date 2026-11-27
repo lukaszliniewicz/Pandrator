@@ -18,6 +18,9 @@ _BATCH_SIZE = 500
 # How far back one inheritance pass looks along the plan's own parent chain.
 # A take older than this is still in history; it is only out of reach here.
 _ANCESTOR_LIMIT = 20
+# The identity pass is narrowed to the pending blocks while they are at most
+# one in this many of the revision's blocks (see ``_identity_scope``).
+_SCOPED_IDENTITY_SHARE = 5
 _IDENTITY_REASONS = frozenset(
     {
         "audio_unavailable",
@@ -392,8 +395,6 @@ def _candidate_take(
     identity_context: Any,
 ) -> tuple[m.AudioTake | None, str | None]:
     """The take this ancestor can give ``target``, or the reason it cannot."""
-    from .generation_audio_identity import take_reuse_reason
-
     key = index.target_keys.get(target.id)
     if key is None:
         return None, "provenance_unavailable"
@@ -404,18 +405,46 @@ def _candidate_take(
         return None, "provenance_unavailable"
     if len(source_matches) > 1:
         return None, "provenance_ambiguous"
+    return _source_take(
+        source_matches[0],
+        target,
+        takes_by_segment=index.takes_by_segment,
+        artifacts_by_id=index.artifacts_by_id,
+        plan=plan,
+        existing_target_ids=existing_target_ids,
+        identity_context=identity_context,
+    )
+
+
+def _source_take(
+    source: m.GenerationSegment,
+    target: m.GenerationSegment,
+    *,
+    takes_by_segment: dict[str, list[m.AudioTake]],
+    artifacts_by_id: dict[str, m.Artifact],
+    plan: m.GenerationPlan,
+    existing_target_ids: set[str],
+    identity_context: Any,
+) -> tuple[m.AudioTake | None, str | None]:
+    """The take of ``source`` that ``target`` can have, or the reason it cannot.
+
+    However the two blocks were paired, the audio is judged the same way: one
+    completed take whose file is there, made from the words both blocks speak,
+    with the identity the target would be rendered with now.
+    """
+    from .generation_audio_identity import take_reuse_reason
+
     if target.id in existing_target_ids:
         return None, "target_has_take"
-    source = source_matches[0]
     if source.status != "completed":
         return None, "not_completed"
-    source_takes = index.takes_by_segment.get(source.id) or []
+    source_takes = takes_by_segment.get(source.id) or []
     if not source_takes:
         return None, "audio_unavailable"
     if len(source_takes) != 1:
         return None, "source_take_ambiguous"
     source_take = source_takes[0]
-    artifact = index.artifacts_by_id.get(source_take.artifact_id or "")
+    artifact = artifacts_by_id.get(source_take.artifact_id or "")
     if (
         artifact is None
         or artifact.state != "current"
@@ -439,6 +468,82 @@ def _candidate_take(
     if reason != "reusable":
         return None, reason if reason in _IDENTITY_REASONS else "audio_identity_unknown"
     return source_take, None
+
+
+def _replaced_blocks(
+    session: Session,
+    target_revision: m.GenerationPlanRevision,
+    source_revision_id: str,
+    pending: list[m.GenerationSegment],
+) -> dict[str, m.GenerationSegment]:
+    """For each pending block written in place of one parent block, that block.
+
+    The store records which blocks of the parent revision each new block came
+    from. A new block with one source, whose source has no other successor,
+    is that block written again: its words may be the same while a pause, a
+    paragraph flag, its markup or its cue window changed. A removed source
+    counts, as a kept block comes back with its take too.
+    """
+    lineage = (target_revision.operation_json or {}).get("lineage") or {}
+    wanted = {target.id for target in pending}
+    sources: dict[str, list[str]] = defaultdict(list)
+    for old, children in lineage.items():
+        for child in children:
+            if child in wanted:
+                sources[child].append(old)
+    pairs = {
+        child: olds[0]
+        for child, olds in sources.items()
+        if len(olds) == 1 and len(lineage[olds[0]]) == 1
+    }
+    rows: dict[str, m.GenerationSegment] = {}
+    for chunk in _chunks(sorted(set(pairs.values()))):
+        rows.update(
+            (row.id, row)
+            for row in session.scalars(
+                select(m.GenerationSegment).where(
+                    m.GenerationSegment.plan_revision_id == source_revision_id,
+                    m.GenerationSegment.id.in_(chunk),
+                )
+            )
+        )
+    return {child: rows[old] for child, old in pairs.items() if old in rows}
+
+
+def _identity_scope(
+    pending: list[m.GenerationSegment], target_count: int
+) -> list[str] | None:
+    """The blocks to freeze the cast for, or ``None`` for the whole revision.
+
+    Only pending blocks are ever judged. Freezing for them alone keeps one
+    block written again from costing the book's freeze (five blocks among
+    5,000 with a cast: 0.5 s against 3 s), but it costs more per block, and
+    from about a quarter of the book on the whole revision is cheaper (every
+    block: 9 s against 13 s).
+    """
+    if _SCOPED_IDENTITY_SHARE * len(pending) > target_count:
+        return None
+    return [target.id for target in pending]
+
+
+def _give_take(
+    session: Session, target: m.GenerationSegment, source_take: m.AudioTake
+) -> None:
+    session.add(
+        m.AudioTake(
+            generation_segment_id=target.id,
+            generation_run_id=None,
+            artifact_id=source_take.artifact_id,
+            parent_take_id=source_take.id,
+            kind="tts",
+            status="completed",
+            settings_hash=source_take.settings_hash,
+            duration_ms=source_take.duration_ms,
+            is_active=True,
+            revision=source_take.revision,
+        )
+    )
+    target.status = "completed"
 
 
 def inherit_rebuilt_plan_audio(
@@ -471,6 +576,17 @@ def inherit_rebuilt_plan_audio(
     audio and any other kept block is counted as not completed; the block list
     and the start preview report whether its audio still matches the settings,
     as they do for any block.
+
+    A block the new revision wrote in place of exactly one block of its
+    immediate parent is paired with that block by the store's lineage before
+    anything is matched by provenance: the store knows which block it replaced,
+    where provenance only infers it from cue references and bounds, and
+    narration has none at all. The pairing comes first because it is the
+    stronger evidence, and the audio is then judged by the same rule as any
+    take. A paired block the pass cannot serve stays pending for the walk; if
+    an older ancestor serves it by provenance it counts as reused there, and
+    otherwise the receipt counts it under the reason this pass gave, not the
+    walk's.
     """
     target_revision = session.get(m.GenerationPlanRevision, target_revision_id)
     if target_revision is None:
@@ -605,6 +721,54 @@ def inherit_rebuilt_plan_audio(
     identity_failed = False
     reused_from_older = 0
     revisions_checked = 0
+
+    # A block written in place of one parent block is paired with it before
+    # anything is looked up by provenance: the store knows which block it
+    # replaced, where provenance only infers it, and narration has none. Its
+    # reason, when the take cannot be had, is the one the receipt counts.
+    replaced = _replaced_blocks(session, target_revision, source_revision.id, pending)
+    replaced_reasons: dict[str, str] = {}
+    if replaced:
+        revisions_checked = 1
+        try:
+            from .generation_audio_identity import AudioIdentityContext
+
+            identity_context = AudioIdentityContext(
+                session, snapshot, _cast_segment_ids=_identity_scope(pending, target_count)
+            )
+        except Exception:
+            reasons["audio_identity_unknown"] += len(pending)
+            return _receipt(
+                target_count, reused_count, reasons, matching, revisions_checked=1
+            )
+        replaced_takes = _active_takes(
+            session, sorted({source.id for source in replaced.values()})
+        )
+        replaced_artifacts = _artifacts(session, replaced_takes)
+        still_pending: list[m.GenerationSegment] = []
+        for target in pending:
+            source = replaced.get(target.id)
+            if source is None:
+                still_pending.append(target)
+                continue
+            source_take, reason = _source_take(
+                source,
+                target,
+                takes_by_segment=replaced_takes,
+                artifacts_by_id=replaced_artifacts,
+                plan=plan,
+                existing_target_ids=existing_target_ids,
+                identity_context=identity_context,
+            )
+            if source_take is None:
+                replaced_reasons[target.id] = reason or "audio_unavailable"
+                if reason != "target_has_take":
+                    still_pending.append(target)
+                continue
+            _give_take(session, target, source_take)
+            reused_ids.add(target.id)
+            reused_count += 1
+        pending = still_pending
     for position, (ancestor, timing_tolerant, other_document) in enumerate(ancestors):
         if not pending:
             break
@@ -619,7 +783,8 @@ def inherit_rebuilt_plan_audio(
                 other_document=other_document,
             )
         )
-        revisions_checked += 1
+        if position > 0 or not replaced:
+            revisions_checked += 1
         if not document[0]:
             # An ancestor that fails the document check is skipped as a whole.
             if position == 0:
@@ -631,7 +796,11 @@ def inherit_rebuilt_plan_audio(
             try:
                 from .generation_audio_identity import AudioIdentityContext
 
-                identity_context = AudioIdentityContext(session, snapshot)
+                identity_context = AudioIdentityContext(
+                    session,
+                    snapshot,
+                    _cast_segment_ids=_identity_scope(pending, target_count),
+                )
             except Exception:
                 identity_failed = True
         if identity_failed:
@@ -685,27 +854,13 @@ def inherit_rebuilt_plan_audio(
             resolved.append((target, source_take))
         pending = unresolved
         for target, source_take in resolved:
-            session.add(
-                m.AudioTake(
-                    generation_segment_id=target.id,
-                    generation_run_id=None,
-                    artifact_id=source_take.artifact_id,
-                    parent_take_id=source_take.id,
-                    kind="tts",
-                    status="completed",
-                    settings_hash=source_take.settings_hash,
-                    duration_ms=source_take.duration_ms,
-                    is_active=True,
-                    revision=source_take.revision,
-                )
-            )
-            target.status = "completed"
+            _give_take(session, target, source_take)
             reused_ids.add(target.id)
             reused_count += 1
             if position > 0:
                 reused_from_older += 1
 
-    for segment_id, reason in provisional.items():
+    for segment_id, reason in {**provisional, **replaced_reasons}.items():
         if segment_id not in reused_ids:
             reasons[reason] += 1
 
@@ -717,3 +872,26 @@ def inherit_rebuilt_plan_audio(
         revisions_checked=revisions_checked,
         reused_from_older_revisions=reused_from_older,
     )
+
+
+def inherit_after_store(
+    session: Session,
+    database: Any,
+    session_id: str,
+    previous_revision_id: str | None,
+    revision_id: str,
+) -> dict[str, Any] | None:
+    """Inherit audio for a plan a workflow stored again, or ``None``.
+
+    ``None`` when the store wrote no new revision or there was none before.
+    The settings are read as the start would read them now, inside the
+    caller's transaction.
+    """
+    if previous_revision_id is None or previous_revision_id == revision_id:
+        return None
+    from .workspace_settings import WorkspaceSettingsService
+
+    snapshot, _snapshot_hash = WorkspaceSettingsService(database).resolve_in_session(
+        session, session_id
+    )
+    return inherit_rebuilt_plan_audio(session, previous_revision_id, revision_id, snapshot)

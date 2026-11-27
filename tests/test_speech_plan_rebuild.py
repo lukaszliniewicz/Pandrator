@@ -228,6 +228,28 @@ def test_repeated_lines_stay_at_their_own_positions(case):
         ids[3]: [ids[3]],
         ids[4]: [ids[4]],
     }
+    # The last long sentence changes instead: every repeated line keeps its
+    # place again, even the short one that follows the edit.
+    changed_last = [
+        "Yes.",
+        long_one,
+        "Yes.",
+        long_two.replace("second", "later"),
+        "Yes.",
+    ]
+    last_revision, last_ids = _rebuild(case, changed_last, force_new=True)
+    assert last_ids[0] == new_ids[0]
+    assert last_ids[2] == new_ids[2]
+    assert last_ids[4] == new_ids[4]
+    assert last_ids[1] not in new_ids
+    assert last_ids[3] not in new_ids
+    assert _lineage(case, last_revision) == {
+        new_ids[0]: [new_ids[0]],
+        new_ids[1]: [last_ids[1]],
+        new_ids[2]: [new_ids[2]],
+        new_ids[3]: [last_ids[3]],
+        new_ids[4]: [new_ids[4]],
+    }
 
 
 def test_markup_for_another_id_is_the_same_block(case):

@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+import uuid
 import warnings
 from copy import deepcopy
 from pathlib import Path
@@ -29,6 +30,7 @@ from pandrator.web.credentials import (
     upsert_credential,
 )
 from pandrator.web.database import Database
+from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.jobs import JobQueue
 from pandrator.web.models import (
     Artifact,
@@ -47,6 +49,7 @@ from pandrator.web.models import (
     UsageEvent,
     WorkspaceSetting,
 )
+from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.pronunciations import PronunciationLibrary
 from pandrator.web.sessions import SessionService
 from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
@@ -2765,6 +2768,92 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         with self.database.session() as db:
             self.assertEqual(selected, db.scalar(select(GenerationPlan.active_revision_id).where(GenerationPlan.session_id == self.session.id)))
             self.assertEqual(2, db.scalar(select(func.count()).select_from(GenerationPlanRevision)))
+
+    def _stamp_plan_block(self, db, block):
+        """Give ``block`` a completed take with a real artifact and file."""
+        snapshot, _ = WorkspaceSettingsService(self.database).resolve_in_session(
+            db, self.session.id
+        )
+        context = AudioIdentityContext(db, snapshot)
+        ownership = resolve_artifact_ownership(db, session_id=self.session.id)
+        identity = context.for_segment(block)
+        relative_path = f"artifacts/audio-{uuid.uuid4().hex}.wav"
+        path = self.paths.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture audio bytes")
+        artifact = Artifact(
+            workspace_id=ownership.workspace_id,
+            project_id=ownership.project_id,
+            session_id=self.session.id,
+            kind="audio",
+            role="tts",
+            relative_path=relative_path,
+            mime_type="audio/wav",
+            state="current",
+            metadata_json={
+                IDENTITY_KEY: identity,
+                "synthesized_text": block.optimized_text or block.text,
+            },
+        )
+        db.add(artifact)
+        db.flush()
+        take = AudioTake(
+            generation_segment_id=block.id,
+            artifact_id=artifact.id,
+            kind="tts",
+            status="completed",
+            settings_hash=identity["settings_hash"],
+            duration_ms=1000,
+            is_active=True,
+        )
+        db.add(take)
+        db.flush()
+        block.status = "completed"
+        return take
+
+    def test_materialize_retimed_cues_keep_their_predecessors_audio(self):
+        # The store runs after _subtitle_plan_state here twice: once in the
+        # fixture, and once for the retimed source.
+        path, _source_bytes, _source, initial, segment_id, _revision, _service = (
+            self._subtitle_publication_fixture()
+        )
+        with self.database.session() as db:
+            take = self._stamp_plan_block(db, plan_blocks.block_by_id(db, segment_id))
+            take_id, artifact_id = take.id, take.artifact_id
+        retimed_path = self.session_dir / "publication-source-retimed.srt"
+        retimed_path.write_bytes(
+            b"1\n00:00:01,000 --> 00:00:04,500\nHello world. A second phrase.\n"
+        )
+        retimed = self.artifacts.register(
+            retimed_path,
+            kind="srt",
+            role="transcription",
+            session_id=self.session.id,
+        )
+        selected = self.handlers._materialize_subtitle_generation_plan(
+            self.session.id, retimed, retimed_path, {"speech_block_max_chars": 220}, "en"
+        )
+        self.assertNotEqual(initial, selected)
+        with self.database.session() as db:
+            blocks = list(
+                db.scalars(
+                    select(GenerationSegment)
+                    .where(GenerationSegment.plan_revision_id == selected)
+                    .order_by(GenerationSegment.ordinal)
+                )
+            )
+            self.assertEqual(1, len(blocks))
+            self.assertEqual("completed", blocks[0].status)
+            takes = list(
+                db.scalars(
+                    select(AudioTake).where(
+                        AudioTake.generation_segment_id == blocks[0].id
+                    )
+                )
+            )
+        self.assertEqual(1, len(takes))
+        self.assertEqual(take_id, takes[0].parent_take_id)
+        self.assertEqual(artifact_id, takes[0].artifact_id)
 
     def test_materialize_subtitle_plan_rejects_changed_active_revision_before_publication(self):
         from pandrator.web.settings_policy import RevisionConflict

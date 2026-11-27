@@ -156,6 +156,7 @@ def test_remaining_member_prepares_through_normal_stage_with_read_run_credential
         "generation_plan_revision_id",
         "segmentation",
         "segmentation_budget",
+        "audio_reuse",
     }
     assert result["generation_plan_revision_id"] != first_revision
     assert active_revision(f, record["id"]) == result["generation_plan_revision_id"]
