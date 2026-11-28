@@ -4,6 +4,11 @@ import logging
 import os
 import re
 import threading
+from collections.abc import Callable
+from functools import partial
+from importlib import metadata
+
+from . import text_pipeline_cache
 
 NEMO_TEXT_NORMALIZATION_LANGUAGES = frozenset(
     {
@@ -56,6 +61,19 @@ _MAX_WORDS_PER_NORMALIZATION_UNIT = 300
 _NORMALIZER_CACHE = {}
 _FAILED_LANGUAGES = set()
 _NORMALIZER_LOCK = threading.RLock()
+# Every option ``_create_normalizer`` and ``_call_normalizer`` pass that
+# shapes NeMo's answer; the text pipeline cache keys on them.
+_NORMALIZER_OPTIONS = {
+    "input_case": "cased",
+    "deterministic": True,
+    "post_process": True,
+    "punct_pre_process": False,
+    "punct_post_process": False,
+}
+
+
+class _NormalizerUnavailable(RuntimeError):
+    """NeMo could not be loaded for a unit the cache did not hold."""
 
 
 def normalize_nemo_language(language: str) -> str | None:
@@ -98,12 +116,12 @@ def _create_normalizer(language: str):
     from nemo_text_processing.text_normalization.normalize import Normalizer
 
     return Normalizer(
-        input_case="cased",
+        input_case=_NORMALIZER_OPTIONS["input_case"],
         lang=language,
-        deterministic=True,
+        deterministic=_NORMALIZER_OPTIONS["deterministic"],
         cache_dir=_get_cache_dir(),
         overwrite_cache=False,
-        post_process=True,
+        post_process=_NORMALIZER_OPTIONS["post_process"],
     )
 
 
@@ -144,7 +162,19 @@ def _split_long_unit(text: str) -> list[str]:
     return units
 
 
-def _normalize_body_segment(normalizer, body: str) -> str:
+def _call_normalizer(normalizer, core: str) -> str:
+    return str(
+        normalizer.normalize(
+            core,
+            verbose=False,
+            punct_pre_process=_NORMALIZER_OPTIONS["punct_pre_process"],
+            punct_post_process=_NORMALIZER_OPTIONS["punct_post_process"],
+        )
+        or ""
+    )
+
+
+def _normalize_body_segment(normalize_core: Callable[[str], str], body: str) -> str:
     if not body or not body.strip():
         return body
 
@@ -156,12 +186,9 @@ def _normalize_body_segment(normalizer, body: str) -> str:
         return body
 
     try:
-        normalized = normalizer.normalize(
-            core,
-            verbose=False,
-            punct_pre_process=False,
-            punct_post_process=False,
-        )
+        normalized = normalize_core(core)
+    except _NormalizerUnavailable:
+        return body
     except Exception as exc:
         logging.warning("NeMo text normalization skipped a text segment: %s", exc)
         return body
@@ -175,26 +202,28 @@ def _normalize_body_segment(normalizer, body: str) -> str:
     return f"{leading}{normalized}{trailing}"
 
 
-def _normalize_body_with_literal_apostrophes(normalizer, body: str) -> str:
+def _normalize_body_with_literal_apostrophes(
+    normalize_core: Callable[[str], str], body: str
+) -> str:
     matches = [
         match
         for match in _LEADING_APOSTROPHE_WORD_RE.finditer(body)
         if match.group(2) and match.group(2)[0].islower()
     ]
     if not matches:
-        return _normalize_body_segment(normalizer, body)
+        return _normalize_body_segment(normalize_core, body)
 
     normalized_parts = []
     cursor = 0
     for match in matches:
-        normalized_parts.append(_normalize_body_segment(normalizer, body[cursor:match.start()]))
+        normalized_parts.append(_normalize_body_segment(normalize_core, body[cursor:match.start()]))
         normalized_parts.append(match.group(0))
         cursor = match.end()
-    normalized_parts.append(_normalize_body_segment(normalizer, body[cursor:]))
+    normalized_parts.append(_normalize_body_segment(normalize_core, body[cursor:]))
     return "".join(normalized_parts)
 
 
-def _normalize_unit(normalizer, text: str) -> str:
+def _normalize_unit(normalize_core: Callable[[str], str], text: str) -> str:
     if not text or not text.strip():
         return text
 
@@ -205,8 +234,35 @@ def _normalize_unit(normalizer, text: str) -> str:
     if not body:
         return text
 
-    normalized = _normalize_body_with_literal_apostrophes(normalizer, body)
+    normalized = _normalize_body_with_literal_apostrophes(normalize_core, body)
     return f"{leading}{normalized}{trailing}"
+
+
+def _cache_identity(language: str) -> dict[str, object] | None:
+    """What besides the text decides NeMo's answer; None when NeMo is absent."""
+    try:
+        versions = {
+            "nemo_text_processing": metadata.version("nemo_text_processing"),
+            "pynini": metadata.version("pynini"),
+        }
+    except metadata.PackageNotFoundError:
+        return None
+    return {"language": language, "options": _NORMALIZER_OPTIONS, **versions}
+
+
+def _cached_core_normalizer(
+    cache: text_pipeline_cache.TextPipelineCache, language: str, identity: dict[str, object]
+) -> Callable[[str], str]:
+    """Answer each core from the cache, loading NeMo only for the first miss."""
+    digest = text_pipeline_cache.identity_digest("nemo", identity)
+
+    def compute(core: str) -> str:
+        normalizer = _get_normalizer(language)
+        if normalizer is None:
+            raise _NormalizerUnavailable(language)
+        return _call_normalizer(normalizer, core)
+
+    return lambda core: cache.answer("nemo", digest, core, compute)
 
 
 def normalize_text_for_tts(text: str, language: str) -> str:
@@ -215,9 +271,15 @@ def normalize_text_for_tts(text: str, language: str) -> str:
     if not text or nemo_language is None:
         return text
 
-    normalizer = _get_normalizer(nemo_language)
-    if normalizer is None:
-        return text
+    cache = text_pipeline_cache.active()
+    identity = _cache_identity(nemo_language) if cache is not None else None
+    if cache is not None and identity is not None:
+        normalize_core = _cached_core_normalizer(cache, nemo_language, identity)
+    else:
+        normalizer = _get_normalizer(nemo_language)
+        if normalizer is None:
+            return text
+        normalize_core = partial(_call_normalizer, normalizer)
 
     output = []
     with _NORMALIZER_LOCK:
@@ -227,6 +289,6 @@ def normalize_text_for_tts(text: str, language: str) -> str:
             if protected_piece == _CHAPTER_MARKER or protected_piece.lstrip("\r\n") == "":
                 output.append(protected_piece)
                 continue
-            output.extend(_normalize_unit(normalizer, unit) for unit in _split_long_unit(protected_piece))
+            output.extend(_normalize_unit(normalize_core, unit) for unit in _split_long_unit(protected_piece))
 
     return "".join(output)

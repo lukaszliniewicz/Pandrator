@@ -12,6 +12,7 @@ from .model_acquisition import require_model_acquisition
 __all__ = [
     "WTPSPLIT_MODEL",
     "SentenceSegmenterAssets",
+    "cached_sentence_segmenter_identity",
     "resolve_sentence_segmenter_assets",
 ]
 
@@ -129,3 +130,27 @@ def resolve_sentence_segmenter_assets() -> SentenceSegmenterAssets:
         model_directory=model_directory,
         tokenizer_path=tokenizer_path,
     )
+
+
+def cached_sentence_segmenter_identity() -> dict[str, object] | None:
+    """The model and tokenizer the local cache holds, without acquiring any.
+
+    None when either is not cached: the caller then asks the model, which
+    acquires it as it always has.
+    """
+    try:
+        onnx_path = _cached_file(_MODEL_REPOSITORY, _MODEL_FILENAME)
+        tokenizer_path = _cached_file(_TOKENIZER_REPOSITORY, _TOKENIZER_FILENAME)
+        if onnx_path is None or tokenizer_path is None:
+            return None
+        _model_directory, commit = _model_snapshot(onnx_path)
+        size = onnx_path.stat().st_size
+    except (OSError, RuntimeError):
+        return None
+    return {
+        "model": _MODEL_REPOSITORY,
+        "model_commit": commit,
+        "model_bytes": size,
+        "tokenizer": _TOKENIZER_REPOSITORY,
+        "tokenizer_commit": tokenizer_path.parent.name,
+    }

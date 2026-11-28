@@ -378,6 +378,8 @@ def preprocess_text(text: str, settings: dict, progress_callback=None) -> list[d
     """
     Main entry point for text preprocessing. Chooses parallel or sequential.
     'settings' is a dictionary containing all necessary parameters.
+    Inside ``text_pipeline_cache.using(cache)``, the normaliser and the
+    segmenter answer what they have answered before from that cache.
     """
     if settings.get("enable_nemo_normalization", True):
         if progress_callback:
@@ -390,10 +392,12 @@ def preprocess_text(text: str, settings: dict, progress_callback=None) -> list[d
         settings.get("audiobook_preparation") is True
         and settings.get("audiobook_dialogue_flow") == "auto"
     )
+    # The availability check loads the model, so it is asked last: a book
+    # whose paragraphs the cache holds then never loads it.
     if (
         len(text) > CHUNK_SIZE
-        and not sentence_segmenter.is_available()
         and not preserve_dialogue_context
+        and not sentence_segmenter.is_available()
     ):
         processed_sentences = _parallel_preprocess_text(
             text,

@@ -121,6 +121,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_language_registry_data.py",
         "tests/test_media_edit_logic.py",
         "tests/test_nemo_normalizer.py",
+        "tests/test_text_pipeline_cache.py",
         "tests/test_pdf_ingestion.py",
         "tests/test_rvc_handler.py",
         "tests/test_sentence_segmenter.py",

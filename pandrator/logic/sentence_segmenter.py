@@ -3,14 +3,17 @@
 import logging
 import re
 import threading
-from importlib import import_module
+from collections.abc import Callable
+from importlib import import_module, metadata
 from typing import TYPE_CHECKING, cast
 
+from . import text_pipeline_cache
 from .model_acquisition import ModelAcquisitionDenied
 from .sentence_segmenter_assets import (
     WTPSPLIT_MODEL as WTPSPLIT_MODEL,
 )
 from .sentence_segmenter_assets import (
+    cached_sentence_segmenter_identity,
     resolve_sentence_segmenter_assets,
 )
 
@@ -22,6 +25,15 @@ if TYPE_CHECKING:
 
 WTPSPLIT_THRESHOLD = 0.05
 WTPSPLIT_BOUNDARY_THRESHOLD = 0.25
+# Every argument of ``SaT.split`` that shapes its answer in ``split_text``;
+# the text pipeline cache keys on them.
+_SPLIT_OPTIONS = {
+    "threshold": WTPSPLIT_THRESHOLD,
+    "stride": 128,
+    "block_size": 256,
+    "weighting": "hat",
+    "treat_newline_as_space": True,
+}
 _PARAGRAPH_BOUNDARY_RE = re.compile(r"\r?\n+")
 _SEGMENTER = None
 _SEGMENTER_FAILED = False
@@ -79,13 +91,59 @@ def is_available() -> bool:
     return _get_segmenter() is not None
 
 
+class _SegmenterUnavailable(RuntimeError):
+    """The model could not be loaded for a paragraph the cache did not hold."""
+
+
+def _split_paragraph(segmenter, paragraph: str) -> list[str]:
+    # Scalar text with default paragraph mode returns flat strings.
+    return list(cast(list[str], segmenter.split(paragraph, **_SPLIT_OPTIONS)))
+
+
+def _cache_identity() -> dict[str, object] | None:
+    """What besides the text decides the model's answer; None if not all local."""
+    if _ONNX_RUNTIME_IMPORT_ERROR is not None:
+        return None
+    assets = cached_sentence_segmenter_identity()
+    if assets is None:
+        return None
+    try:
+        versions = {
+            "wtpsplit_lite": metadata.version("wtpsplit-lite"),
+            "onnxruntime": metadata.version("onnxruntime"),
+        }
+    except metadata.PackageNotFoundError:
+        return None
+    return {**assets, **versions, "options": _SPLIT_OPTIONS}
+
+
+def _paragraph_splitter() -> Callable[[str], list[str]] | None:
+    cache = text_pipeline_cache.active()
+    identity = _cache_identity() if cache is not None else None
+    if cache is None or identity is None:
+        segmenter = _get_segmenter()
+        if segmenter is None:
+            return None
+        return lambda paragraph: _split_paragraph(segmenter, paragraph)
+
+    digest = text_pipeline_cache.identity_digest("wtpsplit", identity)
+
+    def compute(paragraph: str) -> list[str]:
+        segmenter = _get_segmenter()
+        if segmenter is None:
+            raise _SegmenterUnavailable()
+        return _split_paragraph(segmenter, paragraph)
+
+    return lambda paragraph: cache.answer("wtpsplit", digest, paragraph, compute)
+
+
 def split_text(text: str) -> list[str] | None:
     """Return robust sentence segments, or None when wtpsplit-lite is unavailable."""
     if not text:
         return []
 
-    segmenter = _get_segmenter()
-    if segmenter is None:
+    split = _paragraph_splitter()
+    if split is None:
         return None
 
     segments = []
@@ -94,19 +152,9 @@ def split_text(text: str) -> list[str] | None:
             for paragraph in _PARAGRAPH_BOUNDARY_RE.split(text):
                 if not paragraph.strip():
                     continue
-                # Scalar text with default paragraph mode returns flat strings.
-                paragraph_segments = cast(
-                    list[str],
-                    segmenter.split(
-                        paragraph,
-                        threshold=WTPSPLIT_THRESHOLD,
-                        stride=128,
-                        block_size=256,
-                        weighting="hat",
-                        treat_newline_as_space=True,
-                    ),
-                )
-                segments.extend(segment.strip() for segment in paragraph_segments if segment.strip())
+                segments.extend(segment.strip() for segment in split(paragraph) if segment.strip())
+    except _SegmenterUnavailable:
+        return None
     except Exception as exc:
         logging.warning("wtpsplit-lite skipped sentence segmentation: %s", exc)
         return None

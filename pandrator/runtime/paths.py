@@ -94,6 +94,11 @@ class DataPaths:
         return self.root / "models"
 
     @property
+    def text_pipeline_cache(self) -> Path:
+        """The normaliser's and segmenter's answers: disposable, only time to rebuild."""
+        return self.root / "cache" / "text-pipeline.sqlite3"
+
+    @property
     def logs(self) -> Path:
         return self.root / "logs"
 
