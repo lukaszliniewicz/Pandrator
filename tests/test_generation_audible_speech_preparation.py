@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from copy import deepcopy
 
 import pytest
@@ -1325,3 +1327,117 @@ def test_apply_base_voice_settings_follows_a_recorded_entry():
         untouched = {"voice": "inherited", PROJECT_SPEECH_INPUT_KEY: "kept"}
         apply_base_voice_settings(untouched, controls_without_base)
         assert untouched == {"voice": "inherited", PROJECT_SPEECH_INPUT_KEY: "kept"}
+
+
+def run_job(p, name):
+    handlers = p.r.f.case.app.extensions["pandrator"]["workflow_handlers"]
+    worker = Worker(p.r.f.services.jobs, name, handlers.handlers())
+    assert worker.run_once()
+    with p.r.f.case.database.snapshot_session() as session:
+        job = session.scalar(select(m.Job).where(m.Job.kind == "generation.run"))
+        assert job is not None and job.status == "succeeded", (
+            job.error_message if job else "missing"
+        )
+    return worker
+
+
+def refused_write(value) -> None:
+    """One in-place change of a frozen value, whatever container it is."""
+    from pandrator.logic.frozen import FrozenList
+
+    if isinstance(value, FrozenList):
+        value.append(None)
+    else:
+        value["changed"] = None
+
+
+def test_a_cast_job_shares_the_frozen_catalogue_and_cannot_change_it(run_project, monkeypatch):
+    p = run_project.p
+    cast_setup(run_project)
+    publish(run_project, freeze(run_project))
+    from pandrator.web import workflow_generation_execution as execution
+
+    shared_fields = ("voice_metadata", "expressive_capabilities", "voice_catalogues")
+    received: list[dict] = []
+    before: dict[str, str] = {}
+    send = execution.synthesize_with_optional_timing
+
+    def recording(provider, text, settings, **options):
+        received.append(settings)
+        if len(received) == 1:
+            # The catalogue as the job first reads it, before its second block.
+            profile = settings["provider_configs"][0]
+            for field in shared_fields:
+                if field in profile:
+                    before[field] = json.dumps(profile[field], sort_keys=True, default=str)
+        return send(provider, text, settings, **options)
+
+    monkeypatch.setattr(execution, "synthesize_with_optional_timing", recording)
+    calls = transport(monkeypatch)
+    run_job(p, "shared-catalogue-worker")
+
+    assert len(calls) == 2 and len(received) == 2
+    first, second = (item["provider_configs"][0] for item in received)
+    assert before
+    for field, value in before.items():
+        assert first[field] is second[field], field
+        # A write into the catalogue a job shares is still refused.
+        with pytest.raises(TypeError, match="read-only"):
+            refused_write(first[field])
+        # Nothing the job read changed: the JSON is what it was before it.
+        assert json.dumps(first[field], sort_keys=True, default=str) == value, field
+
+    # Those are the catalogue's own shared values, not copies of them.
+    from pandrator.logic import tts_service_catalogue as catalogue
+
+    records = [
+        record
+        for built in list(catalogue._service_catalogue_memo.values())
+        for record in built
+    ]
+    for field in before:
+        assert any(record.get(field) is first[field] for record in records), field
+
+
+def test_a_take_settings_hash_is_the_hash_of_the_thawed_settings(run_project, monkeypatch):
+    p = run_project.p
+    cast_setup(run_project)
+    from pandrator.web.artifacts import ArtifactService
+
+    original = ArtifactService.prepare_registration
+    recorded: list[dict] = []
+
+    def prepare(self, path, *, calculate_hash=True, settings=None):
+        if settings is not None:
+            recorded.append(settings)
+        return original(self, path, calculate_hash=calculate_hash, settings=settings)
+
+    monkeypatch.setattr(ArtifactService, "prepare_registration", prepare)
+    result = publish(run_project, freeze(run_project))
+    calls = transport(monkeypatch)
+    run_job(p, "settings-hash-worker")
+
+    assert calls and len(recorded) == 1
+    stored = recorded[0]
+    from pandrator.logic.frozen import FrozenDict
+
+    assert isinstance(
+        stored["provider_configs"][0]["voice_metadata"], FrozenDict
+    ), "the take's settings share the catalogue"
+    thawed = deepcopy(stored)
+    assert not isinstance(thawed["provider_configs"][0]["voice_metadata"], FrozenDict)
+    expected = hashlib.sha256(
+        json.dumps(
+            thawed,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")
+    ).hexdigest()
+    with p.r.f.case.database.snapshot_session() as session:
+        take = session.scalar(
+            select(m.AudioTake).where(m.AudioTake.generation_run_id == result["id"])
+        )
+        assert take is not None
+        assert take.settings_hash == expected

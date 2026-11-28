@@ -21,6 +21,7 @@ from sqlalchemy import select
 
 from pandrator.logic.dubbing.settings import normalize_correction_style
 from pandrator.logic.dubbing.transcript_normalization import load_transcript
+from pandrator.logic.frozen import copy_sharing_frozen
 from pandrator.logic.tts_retry import DEFAULT_TTS_MAX_ATTEMPTS, retry_reason_suffix
 from pandrator.runtime import DataPaths
 
@@ -451,7 +452,7 @@ def _normalized_provider_registration_id(value: object) -> str:
 
 def _secret_free_tts_settings(settings: dict[str, Any]) -> dict[str, Any]:
     """Keep useful runtime settings while excluding inline audio references."""
-    result = deepcopy(settings or {})
+    result = copy_sharing_frozen(settings or {})
     for key in (
         "audio_cpp_voice_ref",
         "audio_cpp_voice_ref_hash",

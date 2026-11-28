@@ -19,24 +19,53 @@ class ArtifactOwnership:
     project_id: str | None
 
 
-def _session_ownership(session: Session, session_id: str) -> ArtifactOwnership:
+class OwnershipReads:
+    """The session and project roots one check has resolved, in its transaction.
+
+    A check that resolves the same roots several times (a speech input's
+    owner, then each of its artifacts, which must have that owner) reads
+    each once. Keep one for a single check only: it never sees a write made
+    after it read.
+    """
+
+    __slots__ = ("projects", "sessions")
+
+    def __init__(self) -> None:
+        self.sessions: dict[str, ArtifactOwnership] = {}
+        self.projects: dict[str, ArtifactOwnership] = {}
+
+
+def _session_ownership(
+    session: Session, session_id: str, reads: OwnershipReads | None = None
+) -> ArtifactOwnership:
+    if reads is not None and session_id in reads.sessions:
+        return reads.sessions[session_id]
     try:
         project = session_project(session, session_id)
     except KeyError as exc:
         raise ValueError(f"Session {session_id!r} or its project is missing.") from exc
     workspace = _active_workspace(session, project.workspace_id, f"Session {session_id!r} project")
-    return ArtifactOwnership(workspace.id, project.id)
+    ownership = ArtifactOwnership(workspace.id, project.id)
+    if reads is not None:
+        reads.sessions[session_id] = ownership
+    return ownership
 
 
-def _project_ownership(session: Session, project_id: str) -> ArtifactOwnership:
+def _project_ownership(
+    session: Session, project_id: str, reads: OwnershipReads | None = None
+) -> ArtifactOwnership:
+    if reads is not None and project_id in reads.projects:
+        return reads.projects[project_id]
     project = session.get(Project, project_id)
     if project is None:
         raise ValueError(f"Project {project_id!r} does not exist.")
     if project.source_session_id is None:
         raise ValueError(f"Project {project_id!r} has no source session.")
-    root_ownership = _session_ownership(session, project.source_session_id)
+    root_ownership = _session_ownership(session, project.source_session_id, reads)
     if root_ownership.project_id != project.id:
         raise ValueError(f"Project {project_id!r} has an inconsistent source-session assignment.")
+    if reads is not None:
+        reads.projects[project_id] = root_ownership
     return root_ownership
 
 
@@ -46,9 +75,14 @@ def _requested_ownership(
     session_id: str | None,
     project_id: str | None,
     workspace_id: str | None,
+    reads: OwnershipReads | None = None,
 ) -> ArtifactOwnership:
-    by_session = _session_ownership(session, session_id) if session_id is not None else None
-    by_project = _project_ownership(session, project_id) if project_id is not None else None
+    by_session = (
+        _session_ownership(session, session_id, reads) if session_id is not None else None
+    )
+    by_project = (
+        _project_ownership(session, project_id, reads) if project_id is not None else None
+    )
 
     if (
         by_session is not None
@@ -77,7 +111,9 @@ def _requested_ownership(
     return owner
 
 
-def _stored_artifact_ownership(session: Session, artifact: Artifact) -> ArtifactOwnership:
+def _stored_artifact_ownership(
+    session: Session, artifact: Artifact, reads: OwnershipReads | None = None
+) -> ArtifactOwnership:
     if artifact.workspace_id is None:
         raise ValueError(f"Artifact {artifact.id!r} has no stored workspace ownership.")
     workspace = _active_workspace(
@@ -85,12 +121,12 @@ def _stored_artifact_ownership(session: Session, artifact: Artifact) -> Artifact
     )
 
     session_owner = (
-        _session_ownership(session, artifact.session_id)
+        _session_ownership(session, artifact.session_id, reads)
         if artifact.session_id is not None
         else None
     )
     project_owner = (
-        _project_ownership(session, artifact.project_id)
+        _project_ownership(session, artifact.project_id, reads)
         if artifact.project_id is not None
         else None
     )
@@ -131,8 +167,12 @@ def resolve_artifact_ownership(
     session_id: str | None = None,
     project_id: str | None = None,
     workspace_id: str | None = None,
+    reads: OwnershipReads | None = None,
 ) -> ArtifactOwnership:
-    """Resolve and validate persisted artifact ownership without granting access."""
+    """Resolve and validate persisted artifact ownership without granting access.
+
+    ``reads`` lets one check resolve each session and project root once.
+    """
     with session.no_autoflush:
         if artifact is None:
             return _requested_ownership(
@@ -140,9 +180,10 @@ def resolve_artifact_ownership(
                 session_id=session_id,
                 project_id=project_id,
                 workspace_id=workspace_id,
+                reads=reads,
             )
 
-        stored = _stored_artifact_ownership(session, artifact)
+        stored = _stored_artifact_ownership(session, artifact, reads)
         if session_id is None and project_id is None and workspace_id is None:
             return stored
 
@@ -151,6 +192,7 @@ def resolve_artifact_ownership(
             session_id=session_id,
             project_id=project_id,
             workspace_id=workspace_id,
+            reads=reads,
         )
         if requested.workspace_id != stored.workspace_id:
             raise ValueError(

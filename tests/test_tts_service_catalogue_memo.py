@@ -1,12 +1,13 @@
 """One finished speech service catalogue is shared per distinct input build."""
 
+import copy
 import json
 from datetime import date
 
 import pytest
 
 from pandrator.logic import tts_service_catalogue as catalogue
-from pandrator.logic.frozen import FrozenDict, FrozenList
+from pandrator.logic.frozen import FrozenDict, FrozenList, freeze
 
 _INPUT_VALUES = {
     "openai_audio_endpoints_json": json.dumps([
@@ -193,3 +194,76 @@ def test_looked_up_records_are_plain_outside_the_four_shared_fields():
     for field in catalogue._SHARED_READ_ONLY_FIELDS:
         assert isinstance(first[field], (FrozenDict, FrozenList))
         assert first[field] is second[field]
+
+
+def frozen_catalogue_settings():
+    """A job's settings whose provider record carries frozen catalogue fields."""
+    return {
+        "provider_configs": [
+            {
+                "id": "audio_cpp",
+                "api_base": "http://fixture.invalid",
+                "model_catalog": freeze(
+                    [{"id": "fixture-model", "family": "qwen3_tts", "nested": {"rows": [1]}}]
+                ),
+                "voice_metadata": freeze(
+                    {"fixture-model": {"voice_id": "fixture-voice", "labels": ["a"]}}
+                ),
+                "expressive_capabilities": freeze(
+                    {"fixture-model": {"styles": ["neutral"]}}
+                ),
+                "voice_catalogues": freeze({"fixture-model": ["fixture-voice"]}),
+            }
+        ],
+        "service_configs": [],
+    }
+
+
+def _frozen_values(settings):
+    record = settings["provider_configs"][0]
+    return [record[field] for field in catalogue._SHARED_READ_ONLY_FIELDS if field in record]
+
+
+def _count_dumps_of(monkeypatch, values):
+    """Count the JSON dumps whose argument is one of ``values``."""
+    dumps: list[object] = []
+    original = json.dumps
+
+    def counted(value, *args, **kwargs):
+        if any(value is item for item in values):
+            dumps.append(value)
+        return original(value, *args, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", counted)
+    return dumps
+
+
+def test_frozen_catalogue_inputs_are_dumped_once_and_still_match_the_thawed_records(
+    monkeypatch,
+):
+    catalogue.clear_service_catalogue_memo()
+    builds = count_builds(monkeypatch)
+    settings = frozen_catalogue_settings()
+    frozen = _frozen_values(settings)
+    assert len(frozen) == 4
+    dumps = _count_dumps_of(monkeypatch, frozen)
+
+    first = catalogue.get_service_config(settings, "audio_cpp")
+    second = catalogue.get_service_config(settings, "audio_cpp")
+
+    assert first == second
+    assert len(builds) == 1
+    # Each frozen value is digested once, however often its key is asked for.
+    assert len(dumps) == len(frozen)
+
+    # A plain field of the record is part of the key, so it builds again.
+    changed = frozen_catalogue_settings()
+    changed["provider_configs"][0]["api_base"] = "http://fixture2.invalid"
+    catalogue.get_service_config(changed, "audio_cpp")
+    assert len(builds) == 2
+
+    # The same settings thawed give equal records: the key differs, the answer does not.
+    thawed = copy.deepcopy(settings)
+    assert not holds_frozen(thawed["provider_configs"][0]["voice_metadata"])
+    assert catalogue.get_service_config(thawed, "audio_cpp") == first
+    assert len(builds) == 3

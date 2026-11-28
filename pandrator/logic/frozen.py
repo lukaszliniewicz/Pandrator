@@ -11,11 +11,18 @@ They stay ordinary ``dict`` and ``list`` subclasses, so ``isinstance`` checks,
 plain containers all keep working. Copying them gives plain containers back:
 ``copy.copy`` a shallow one, ``copy.deepcopy`` a deep one, and pickle an
 ordinary ``dict`` or ``list``.
+
+A value that only needs its own top-level keys, such as a settings record
+that carries a catalogue record, is copied with ``copy_sharing_frozen``: the
+frozen values in it are shared as they are instead of thawed, and anything
+that tries to change one in place still gets the error.
 """
 
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 from typing import Any
 
 READ_ONLY_MESSAGE = (
@@ -58,8 +65,10 @@ class FrozenDict(dict):
         """Return an ordinary shallow copy, with the shared values as they are."""
         return dict(self)
 
-    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> dict:
-        """Return an ordinary deep copy, thawed at every level."""
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Any:
+        """Return an ordinary deep copy, thawed at every level; itself under a sharing memo."""
+        if isinstance(memo, SharingMemo):
+            return self
         if memo is None:
             memo = {}
         clone: dict[Any, Any] = {}
@@ -116,8 +125,10 @@ class FrozenList(list):
         """Return an ordinary shallow copy, with the shared values as they are."""
         return list(self)
 
-    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> list:
-        """Return an ordinary deep copy, thawed at every level."""
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Any:
+        """Return an ordinary deep copy, thawed at every level; itself under a sharing memo."""
+        if isinstance(memo, SharingMemo):
+            return self
         if memo is None:
             memo = {}
         clone: list[Any] = []
@@ -145,3 +156,32 @@ def freeze(value: Any) -> Any:
     if isinstance(value, list):
         return FrozenList(freeze(item) for item in value)
     return value
+
+
+class SharingMemo(dict):
+    """A ``copy.deepcopy`` memo under which frozen containers copy as themselves.
+
+    Everything else is copied as ``deepcopy`` copies it, with this memo, so
+    aliasing inside the value is kept. Pass a new one to each copy.
+    """
+
+
+def copy_sharing_frozen(value: Any) -> Any:
+    """``copy.deepcopy(value)``, sharing the frozen containers in it instead of thawing them."""
+    return copy.deepcopy(value, SharingMemo())
+
+
+def frozen_digest(value: FrozenDict | FrozenList) -> str:
+    """The SHA-256 of a frozen value's sorted JSON, computed once per value.
+
+    The frozen values are catalogue JSON: every container in one is frozen
+    and every leaf immutable, so its digest cannot change, and it is kept on
+    the value itself.
+    """
+    digest = value.__dict__.get("_frozen_digest")
+    if digest is None:
+        digest = hashlib.sha256(
+            json.dumps(value, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()
+        value.__dict__["_frozen_digest"] = digest
+    return digest

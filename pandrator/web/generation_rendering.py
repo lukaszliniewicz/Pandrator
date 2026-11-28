@@ -17,6 +17,7 @@ from uuid import UUID
 
 from pydub import AudioSegment
 
+from pandrator.logic.frozen import SharingMemo, copy_sharing_frozen
 from pandrator.logic.speech_markup import (
     ParsedSpeechMarkup,
     SpeechMarkupSpan,
@@ -587,8 +588,12 @@ def build_render_parts(
     casting_enabled = bool(settings.get("casting_enabled", False))
     strict_single_voice = is_strict_single_voice(settings)
     # Equal to ``deepcopy``, without a call for each of the hundred or so flat
-    # values of a settings record.
-    copy_settings = _settings_copy if _settings_copy is not None else copy_record
+    # values of a settings record, and sharing the catalogue's frozen fields.
+    copy_settings = (
+        _settings_copy
+        if _settings_copy is not None
+        else lambda record: copy_record(record, SharingMemo())
+    )
     planned: list[_PlannedSpan] = []
     for span in parsed.spans:
         prepared = copy_settings(settings)
@@ -710,7 +715,7 @@ def execute_render_parts(
         if cancelled():
             raise RuntimeError("Speech rendering was cancelled.")
         result = synthesize(
-            str(part.get("text") or ""), deepcopy(part.get("settings") or {})
+            str(part.get("text") or ""), copy_sharing_frozen(part.get("settings") or {})
         )
         audio = result.audio if isinstance(result, TtsSynthesisResult) else result
         timing = result.speech_timing if isinstance(result, TtsSynthesisResult) else None

@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Callable
-from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy.orm import Session
 
+from pandrator.logic.frozen import copy_sharing_frozen
 from pandrator.runtime import DataPaths
 
 from .database import Database
@@ -119,7 +119,7 @@ class GenerationSpeechInputs:
             return legacy_prepare(settings)
         with self._lock:
             self.before_io()
-            result = deepcopy(settings)
+            result = copy_sharing_frozen(settings)
             for name in _MATERIAL_KEYS:
                 result.pop(name, None)
             pin = retained.pin

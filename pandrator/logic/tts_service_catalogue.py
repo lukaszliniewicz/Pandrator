@@ -13,7 +13,7 @@ from datetime import date
 from ..constants import MAGPIE_TTS_MODELS, magpie_voice_catalog
 from . import audio_cpp_model_metadata as _audio_cpp_model_metadata_owner
 from .audio_cpp_voice_catalogue_compat import merge_audio_cpp_voice_catalogues
-from .frozen import FrozenDict, FrozenList, freeze
+from .frozen import FrozenDict, FrozenList, freeze, frozen_digest
 from .preset_voice_metadata import decorate_preset_voices
 from .tts_openai_http_policy import _normalize_base_url
 from .tts_provider_profiles import (
@@ -1142,6 +1142,24 @@ _CATALOGUE_INPUT_KEYS = (
 )
 
 
+def _keyable(value):
+    """``value`` with each frozen catalogue value in it replaced by its digest.
+
+    A job's settings carry the catalogue's frozen fields in their provider
+    profiles (1.5 MB on audio.cpp), and this key is asked for some sixty
+    times a block: the digest of a frozen value is computed once. A frozen
+    value and an equal plain one give different keys, which costs one more
+    build, never a wrong one.
+    """
+    if isinstance(value, (FrozenDict, FrozenList)):
+        return {"frozen-sha256": frozen_digest(value)}
+    if type(value) is dict:
+        return {key: _keyable(item) for key, item in value.items()}
+    if type(value) is list:
+        return [_keyable(item) for item in value]
+    return value
+
+
 def _service_config_cache_key(tts_settings) -> str:
     """Hash the settings inputs merged into the provider catalogue.
 
@@ -1157,7 +1175,7 @@ def _service_config_cache_key(tts_settings) -> str:
             key: _read_setting(tts_settings, key) for key in _CATALOGUE_INPUT_KEYS
         }
     try:
-        normalized = json.dumps(relevant, sort_keys=True, default=str)
+        normalized = json.dumps(_keyable(relevant), sort_keys=True, default=str)
     except (TypeError, ValueError):
         normalized = repr(relevant)
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
