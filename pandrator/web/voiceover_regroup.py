@@ -44,7 +44,7 @@ from pandrator.logic.dubbing.text_units import fragment_separator
 
 from . import plan_blocks
 from .generation_audio_identity import plan_audio_identities
-from .generation_run_selection import run_take_ids
+from .generation_run_selection import resolve_generation_run_take_ids
 from .generation_start_preparation import snapshot_guard
 from .models import (
     Artifact,
@@ -143,7 +143,12 @@ def _load_first_pass(handler: Any, run_id: str) -> _FirstPassState | None:
             .where(
                 GenerationSegment.plan_revision_id == run.plan_revision_id,
                 GenerationSegment.removed.is_(False),
-                AudioTake.id.in_(run_take_ids(run_id)),
+                # The takes assembly would use: a run that wrote into another
+                # answers as that run, and a standalone regenerate keeps the
+                # audio its guards pin.
+                AudioTake.id.in_(
+                    list(resolve_generation_run_take_ids(session, run).values())
+                ),
                 AudioTake.status == "completed",
                 Artifact.state == "current",
             )

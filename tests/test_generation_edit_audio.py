@@ -4,10 +4,14 @@ from unittest.mock import patch
 
 import pytest
 from pydub import AudioSegment
-from sqlalchemy import event, insert, select, text, update
+from sqlalchemy import event, func, insert, select, text, update
 
 from pandrator.logic.tts_retry import TtsNoAudioError
 from pandrator.web import plan_blocks
+from pandrator.web.comparison_exports import (
+    prepare_comparison_export,
+    revalidate_comparison_export_in_session,
+)
 from pandrator.web.generation_edit_audio import capture_selection_guards
 from pandrator.web.generation_operations import get_generation_run_coverage
 from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
@@ -980,6 +984,133 @@ def test_a_regenerate_written_into_a_full_run_still_finalizes_by_its_list(case):
     with case.database.session() as session:
         assert session.get(GenerationRun, original["id"]).status == "completed"
         assert session.get(GenerationRun, regenerate["id"]).status == "completed"
+
+
+def test_comparison_exports_agree_with_assembly_for_a_writer_and_its_output_run(case):
+    """Every block exports the take each run's assembly holds, guarded ones too."""
+    current, first, other = _standalone_after_an_edit(case)
+    second = case._start(
+        operation="regenerate",
+        segment_ids=[other],
+        speech_plan_revision_id=current["plan_revision_id"],
+    )
+    execute(case, second, [other], "regenerate")
+    paths = case.app.extensions["pandrator"]["paths"]
+    manifests = {run["id"]: _assemble(case, run["id"]) for run in (first, second)}
+    assert manifests[first["id"]] == manifests[second["id"]]
+    # The third block is kept by both regenerates, so its take was made before
+    # the edit by the original full run.
+    guarded = current["items"][2]["id"]
+    with case.database.session() as session:
+        maker_take = session.get(AudioTake, manifests[first["id"]][guarded])
+        maker = session.get(GenerationRun, maker_take.generation_run_id)
+        maker_sequence = maker.sequence_number
+        assert maker.id not in (first["id"], second["id"])
+
+    for run in (first, second):
+        for item in current["items"]:
+            prepared = prepare_comparison_export(
+                case.database,
+                paths,
+                case.session_id,
+                {"clips": [{"generation_run_id": run["id"], "segment_id": item["id"]}]},
+            )
+            clip = prepared.clips[0]
+            assert clip["take_id"] == manifests[run["id"]][item["id"]]
+            if item["id"] == guarded:
+                assert clip["origin_sequence_number"] == maker_sequence
+            with case.database.session() as session:
+                revalidate_comparison_export_in_session(session, prepared)
+
+
+def test_a_guarded_take_exports_explicitly_and_a_later_take_is_refused(case):
+    current, first, other = _standalone_after_an_edit(case)
+    second = case._start(
+        operation="regenerate",
+        segment_ids=[other],
+        speech_plan_revision_id=current["plan_revision_id"],
+    )
+    execute(case, second, [other], "regenerate")
+    paths = case.app.extensions["pandrator"]["paths"]
+    guarded = current["items"][2]["id"]
+    with case.database.session() as session:
+        selection = resolve_generation_run_take_ids(
+            session, session.get(GenerationRun, first["id"])
+        )
+        guarded_take = session.get(AudioTake, selection[guarded])
+        maker = session.get(GenerationRun, guarded_take.generation_run_id)
+        maker_sequence = maker.sequence_number
+
+    prepared = prepare_comparison_export(
+        case.database,
+        paths,
+        case.session_id,
+        {
+            "clips": [
+                {
+                    "generation_run_id": first["id"],
+                    "segment_id": guarded,
+                    "take_id": guarded_take.id,
+                }
+            ]
+        },
+    )
+    implicit = prepare_comparison_export(
+        case.database,
+        paths,
+        case.session_id,
+        {"clips": [{"generation_run_id": first["id"], "segment_id": guarded}]},
+    )
+    assert prepared.clips[0]["take_id"] == implicit.clips[0]["take_id"] == guarded_take.id
+    assert prepared.clips[0]["origin_generation_run_id"] == maker.id
+    assert prepared.clips[0]["origin_sequence_number"] == maker_sequence
+    with case.database.session() as session:
+        revalidate_comparison_export_in_session(session, prepared)
+
+    # A take of the block that a run after the pair made: neither a candidate
+    # at the pair's cutoff nor the guarded take the snapshot pins.
+    with case.database.session() as session:
+        later_run = GenerationRun(
+            session_id=case.session_id,
+            plan_revision_id=current["plan_revision_id"],
+            sequence_number=int(
+                session.scalar(select(func.max(GenerationRun.sequence_number))) or 0
+            )
+            + 1,
+            status="completed",
+            operation="regenerate",
+        )
+        session.add(later_run)
+        session.flush()
+        later_take = AudioTake(
+            generation_segment_id=guarded,
+            generation_run_id=later_run.id,
+            artifact_id=None,
+            status="completed",
+            is_active=False,
+        )
+        session.add(later_take)
+        session.flush()
+        later_take_id = later_take.id
+
+    with pytest.raises(
+        ValueError,
+        match="The explicit take must be a completed or stale take for this segment, session, and run cutoff",
+    ):
+        prepare_comparison_export(
+            case.database,
+            paths,
+            case.session_id,
+            {
+                "clips": [
+                    {
+                        "generation_run_id": first["id"],
+                        "segment_id": guarded,
+                        "take_id": later_take_id,
+                    }
+                ]
+            },
+        )
 
 
 def test_failed_requested_regeneration_is_missing_and_finalizes_partial(case):
