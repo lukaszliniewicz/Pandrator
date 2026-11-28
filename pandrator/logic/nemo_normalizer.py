@@ -1,11 +1,12 @@
 """Lazy NeMo text normalization for TTS input."""
 
+import concurrent.futures
 import logging
+import multiprocessing
 import os
 import re
 import threading
 from collections.abc import Callable
-from functools import partial
 from importlib import metadata
 
 from . import text_pipeline_cache
@@ -72,8 +73,23 @@ _NORMALIZER_OPTIONS = {
 }
 
 
+# A text is normalised in worker processes when at least this many of its
+# cores are still to be answered: NeMo is pure Python on one core, about a
+# quarter of a second per core of a book, and a worker costs a second or two
+# to start and load the grammars. Each worker holds its own grammars, about
+# 300 MB, so there are at most four. One worker is no faster than the job
+# doing the work itself, so there are never fewer than two.
+_PARALLEL_MIN_CORES = 64
+_MAX_WORKERS = 4
+_CORES_PER_TASK = 8
+
+
 class _NormalizerUnavailable(RuntimeError):
     """NeMo could not be loaded for a unit the cache did not hold."""
+
+
+class _WorkerFailure(RuntimeError):
+    """NeMo raised for a core in a worker process; the message says what."""
 
 
 def normalize_nemo_language(language: str) -> str | None:
@@ -238,6 +254,110 @@ def _normalize_unit(normalize_core: Callable[[str], str], text: str) -> str:
     return f"{leading}{normalized}{trailing}"
 
 
+def _cores_of(pieces: list[str]) -> list[str]:
+    """Every core the normalising pass over ``pieces`` will ask NeMo for, in order.
+
+    The same functions as the real pass walk the text, with a stand-in that
+    records each core and answers a placeholder, so the two cannot disagree.
+    """
+    cores: list[str] = []
+
+    def record(core: str) -> str:
+        cores.append(core)
+        return "-"
+
+    for piece in pieces:
+        if piece == _CHAPTER_MARKER or piece.lstrip("\r\n") == "":
+            continue
+        for unit in _split_long_unit(piece):
+            _normalize_unit(record, unit)
+    return cores
+
+
+def _worker_count(missing: int) -> int:
+    if missing < _PARALLEL_MIN_CORES:
+        return 0
+    available = (os.cpu_count() or 1) - 1
+    workers = max(0, min(available, _MAX_WORKERS, missing // _CORES_PER_TASK))
+    return workers if workers >= 2 else 0
+
+
+_WORKER_NORMALIZER = None
+
+
+def _exit_with_parent() -> None:
+    """End this worker process when the process that started it ends.
+
+    A pool's workers wait for work until the pool tells them to stop. If
+    the job's process is killed, nothing tells them, and each would keep
+    NeMo's grammars in memory for good. The parent's sentinel is ready once
+    the parent has gone, on every platform.
+    """
+    parent = multiprocessing.parent_process()
+    if parent is None:
+        return
+
+    def watch() -> None:
+        parent.join()
+        os._exit(0)
+
+    threading.Thread(target=watch, name="nemo-worker-parent-watch", daemon=True).start()
+
+
+def _worker_start(language: str) -> None:
+    global _WORKER_NORMALIZER
+    _exit_with_parent()
+    _WORKER_NORMALIZER = _create_normalizer(language)
+
+
+def _worker_normalize(cores: list[str]) -> list[tuple[bool, str]]:
+    answers: list[tuple[bool, str]] = []
+    for core in cores:
+        try:
+            answers.append((True, _call_normalizer(_WORKER_NORMALIZER, core)))
+        except Exception as exc:
+            answers.append((False, f"{type(exc).__name__}: {exc}"))
+    return answers
+
+
+def _answers_in_workers(
+    language: str, cores: list[str], workers: int
+) -> dict[str, tuple[bool, str]]:
+    """NeMo's answer for each core, from ``workers`` spawned processes.
+
+    Spawned, not forked: the caller is a worker with threads and open
+    database connections. Each process loads the grammars from the cache
+    the caller's normaliser has already written. If the processes cannot
+    be started or one dies, what they answered is kept and the caller
+    answers the rest itself.
+    """
+    # The longest first, so no worker is left with a long tail.
+    ordered = sorted(cores, key=len, reverse=True)
+    tasks = [
+        ordered[start : start + _CORES_PER_TASK]
+        for start in range(0, len(ordered), _CORES_PER_TASK)
+    ]
+    answers: dict[str, tuple[bool, str]] = {}
+    try:
+        with concurrent.futures.ProcessPoolExecutor(
+            max_workers=workers,
+            mp_context=multiprocessing.get_context("spawn"),
+            initializer=_worker_start,
+            initargs=(language,),
+        ) as pool:
+            futures = {pool.submit(_worker_normalize, task): task for task in tasks}
+            for future in concurrent.futures.as_completed(futures):
+                answers.update(zip(futures[future], future.result(), strict=True))
+    except Exception as exc:
+        logging.warning(
+            "NeMo text normalization could not use worker processes (%s); "
+            "normalizing the remaining %d segments here.",
+            exc,
+            len(cores) - len(answers),
+        )
+    return answers
+
+
 def _cache_identity(language: str) -> dict[str, object] | None:
     """What besides the text decides NeMo's answer; None when NeMo is absent."""
     try:
@@ -250,42 +370,80 @@ def _cache_identity(language: str) -> dict[str, object] | None:
     return {"language": language, "options": _NORMALIZER_OPTIONS, **versions}
 
 
-def _cached_core_normalizer(
-    cache: text_pipeline_cache.TextPipelineCache, language: str, identity: dict[str, object]
+def _core_normalizer(
+    language: str, answered: dict[str, tuple[bool, str]], normalizer=None
 ) -> Callable[[str], str]:
-    """Answer each core from the cache, loading NeMo only for the first miss."""
-    digest = text_pipeline_cache.identity_digest("nemo", identity)
+    """NeMo's answer for a core: a worker's, or computed here.
+
+    ``normalizer`` is the one already loaded, if any; otherwise it is loaded
+    on the first core that needs it.
+    """
 
     def compute(core: str) -> str:
-        normalizer = _get_normalizer(language)
-        if normalizer is None:
+        found = answered.get(core)
+        if found is not None:
+            ok, value = found
+            if ok:
+                return value
+            raise _WorkerFailure(value)
+        loaded = normalizer if normalizer is not None else _get_normalizer(language)
+        if loaded is None:
             raise _NormalizerUnavailable(language)
-        return _call_normalizer(normalizer, core)
+        return _call_normalizer(loaded, core)
 
-    return lambda core: cache.answer("nemo", digest, core, compute)
+    return compute
 
 
 def normalize_text_for_tts(text: str, language: str) -> str:
-    """Convert written text to spoken form while preserving Pandrator structure."""
+    """Convert written text to spoken form while preserving Pandrator structure.
+
+    The cores the cache does not hold are normalised in worker processes
+    when there are many of them; the pass that builds the text is the same
+    either way, and so is its answer.
+    """
     nemo_language = normalize_nemo_language(language)
     if not text or nemo_language is None:
         return text
 
     cache = text_pipeline_cache.active()
     identity = _cache_identity(nemo_language) if cache is not None else None
-    if cache is not None and identity is not None:
-        normalize_core = _cached_core_normalizer(cache, nemo_language, identity)
-    else:
-        normalizer = _get_normalizer(nemo_language)
-        if normalizer is None:
-            return text
-        normalize_core = partial(_call_normalizer, normalizer)
+    digest = (
+        text_pipeline_cache.identity_digest("nemo", identity)
+        if cache is not None and identity is not None
+        else None
+    )
 
     output = []
     with _NORMALIZER_LOCK:
-        for protected_piece in _PROTECTED_BOUNDARY_RE.split(text):
-            if not protected_piece:
-                continue
+        pieces = [piece for piece in _PROTECTED_BOUNDARY_RE.split(text) if piece]
+        missing = list(dict.fromkeys(_cores_of(pieces)))
+        normalizer = None
+        if cache is not None and digest is not None:
+            missing = [core for core in missing if not cache.holds(digest, core)]
+        else:
+            normalizer = _get_normalizer(nemo_language)
+            if normalizer is None:
+                return text
+        answered: dict[str, tuple[bool, str]] = {}
+        workers = _worker_count(len(missing))
+        if workers:
+            # The grammars are loaded (and on the first run compiled into the
+            # cache folder) here first, so the workers only read them.
+            if normalizer is None:
+                normalizer = _get_normalizer(nemo_language)
+            if normalizer is not None:
+                answered = _answers_in_workers(nemo_language, missing, workers)
+        compute = _core_normalizer(nemo_language, answered, normalizer)
+        normalize_core = compute
+        if cache is not None and digest is not None:
+            kept, kept_digest = cache, digest
+
+            def cached(core: str) -> str:
+                return kept.answer("nemo", kept_digest, core, compute)
+
+            normalize_core = cached
+
+        for protected_piece in pieces:
             if protected_piece == _CHAPTER_MARKER or protected_piece.lstrip("\r\n") == "":
                 output.append(protected_piece)
                 continue

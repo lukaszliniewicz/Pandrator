@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -93,6 +94,33 @@ class TextPipelineCacheTests(unittest.TestCase):
         self.assertEqual(["first", "second"], computed)
         self.assertEqual(1, len(logs.output))
         self.assertIn(str(self.path), logs.output[0])
+
+    def test_holds_reports_what_is_kept_without_counting_or_marking_it_used(self):
+        cache = TextPipelineCache(self.path)
+        self.assertFalse(cache.holds("digest", "text"))
+        self.assertEqual((0, 0), (cache.hits, cache.misses))
+
+        self.assertEqual("TEXT", cache.answer("nemo", "digest", "text", self.compute_upper))
+        self.assertEqual((0, 1), (cache.hits, cache.misses))
+        self.assertTrue(cache.holds("digest", "text"))
+        self.assertFalse(cache.holds("digest", "another text"))
+        self.assertFalse(cache.holds("another digest", "text"))
+        self.assertEqual((0, 1), (cache.hits, cache.misses))
+        cache.close()
+
+        with sqlite3.connect(self.path) as connection:
+            connection.execute("UPDATE entries SET used_at = 1.0")
+
+        stored = TextPipelineCache(self.path)
+        self.assertTrue(stored.holds("digest", "text"))
+        self.assertEqual((0, 0), (stored.hits, stored.misses))
+        stored.close()
+
+        with sqlite3.connect(self.path) as connection:
+            self.assertEqual(
+                [(1.0,)],
+                connection.execute("SELECT used_at FROM entries").fetchall(),
+            )
 
     def test_the_least_recently_used_answers_go_beyond_the_cap(self):
         first = TextPipelineCache(self.path, max_entries=2)

@@ -107,6 +107,26 @@ class TextPipelineCache:
         self._connection = connection
         return connection
 
+    def _key(self, digest: str, text: str) -> str:
+        return hashlib.sha256(f"{digest}\0{text}".encode()).hexdigest()
+
+    def holds(self, digest: str, text: str) -> bool:
+        """Whether an answer for ``text`` under ``digest`` is kept; counts nothing."""
+        key = self._key(digest, text)
+        if key in self._pending:
+            return True
+        connection = self._connect()
+        if connection is None:
+            return False
+        try:
+            row = connection.execute(
+                "SELECT 1 FROM entries WHERE key = ?", (key,)
+            ).fetchone()
+        except sqlite3.Error:
+            self._disable("be read")
+            return False
+        return row is not None
+
     def answer(
         self,
         stage: str,
@@ -118,7 +138,7 @@ class TextPipelineCache:
 
         ``compute`` may raise; nothing is kept then.
         """
-        key = hashlib.sha256(f"{digest}\0{text}".encode()).hexdigest()
+        key = self._key(digest, text)
         pending = self._pending.get(key)
         if pending is not None:
             self.hits += 1
