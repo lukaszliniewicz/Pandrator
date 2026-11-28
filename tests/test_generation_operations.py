@@ -114,6 +114,7 @@ def rig(tmp_path):
         operation: str = "generate",
         status: str = "completed",
         audio_version_json: dict | None = None,
+        output_run_id: str | None = None,
     ) -> str:
         with database.session() as session:
             run = GenerationRun(
@@ -124,6 +125,7 @@ def rig(tmp_path):
                 operation=operation,
                 status=status,
                 audio_version_json=audio_version_json,
+                output_generation_run_id=output_run_id,
             )
             session.add(run)
             session.flush()
@@ -523,6 +525,43 @@ def test_coverage_keeps_historical_selection_and_ready_state_independent_of_acti
     assert result["unavailable_artifact_count"] == 0
     assert result["missing_file_count"] == 0
     assert result["export_ready"] is True
+
+
+def test_a_writers_coverage_is_its_output_runs_coverage(rig):
+    previous_id = rig.create_run(sequence=1)
+    output_id = rig.create_run(sequence=2, operation="regenerate")
+    rig.add_take(rig.segment_ids[0], previous_id)
+    rig.add_take(rig.segment_ids[1], output_id)
+    with rig.database.session() as session:
+        for segment_id in rig.segment_ids[2:]:
+            session.get(GenerationSegment, segment_id).removed = True
+    writer_id = rig.create_run(
+        sequence=3, operation="regenerate", output_run_id=output_id
+    )
+
+    writer = get_generation_run_coverage(rig.database, writer_id)
+    output = get_generation_run_coverage(rig.database, output_id)
+    counters = (
+        "included_count",
+        "effective_audio_count",
+        "run_audio_count",
+        "inherited_audio_count",
+        "generated_audio_count",
+        "missing_audio_count",
+        "export_ready",
+    )
+    assert {key: writer[key] for key in counters} == {
+        key: output[key] for key in counters
+    }
+    # The output run made one block's take and inherited the other's: both are
+    # its audio, so both are the writer's, and only the one it made is new.
+    assert writer["included_count"] == 2
+    assert writer["effective_audio_count"] == 2
+    assert writer["run_audio_count"] == 1
+    assert writer["generated_audio_count"] == 1
+    assert writer["inherited_audio_count"] == 1
+    assert writer["missing_audio_count"] == 0
+    assert writer["export_ready"] is True
 
 
 def test_coverage_counts_run_owned_shared_artifact_as_inherited_and_new_artifact_as_generated(

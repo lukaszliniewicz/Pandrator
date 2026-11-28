@@ -6,7 +6,9 @@ import pytest
 from pydub import AudioSegment
 from sqlalchemy import event, select, text
 
+from pandrator.logic.tts_retry import TtsNoAudioError
 from pandrator.web.generation_edit_audio import capture_selection_guards
+from pandrator.web.generation_operations import get_generation_run_coverage
 from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
 from pandrator.web.jobs import Worker
 from pandrator.web.models import (
@@ -806,6 +808,173 @@ def test_standalone_partial_run_pins_guarded_audio_through_later_selection(case)
             for entry in assembly.settings_json["takes"]
         }
     assert manifest_ids == frozen_ids
+
+
+def _assemble(case, run_id):
+    """Assemble one run through the real queue and handler; return its manifest."""
+    generation = case.app.extensions["pandrator"]["generation"]
+    handlers = case.app.extensions["pandrator"]["workflow_handlers"]
+    queued = generation.create_assembly(
+        case.session_id,
+        generation_run_id=run_id,
+        run_override={"output": {"format": "wav"}},
+    )
+    assembled = handlers.assemble_generation_output(
+        {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event()
+    )
+    assert assembled["artifact_id"]
+    with case.database.session() as session:
+        assembly = session.get(OutputAssembly, queued["id"])
+        assert assembly.status == "completed"
+        return {
+            entry["segment_id"]: entry["take_id"]
+            for entry in assembly.settings_json["takes"]
+        }
+
+
+def _standalone_after_an_edit(case):
+    """A full run, one edited block, and a completed standalone regenerate of it."""
+    original = case._start()
+    execute(case, original)
+    edited = edit(case, 0, "Edited one")
+    current = page(case)
+    first = case._start(
+        operation="regenerate",
+        segment_ids=[edited["id"]],
+        speech_plan_revision_id=current["plan_revision_id"],
+    )
+    execute(case, first, [edited["id"]], "regenerate")
+    other = next(item["id"] for item in current["items"] if item["id"] != edited["id"])
+    return current, first, other
+
+
+def test_a_regenerate_written_into_a_standalone_regenerate_completes(case):
+    current, first, other = _standalone_after_an_edit(case)
+    second = case._start(
+        operation="regenerate",
+        segment_ids=[other],
+        speech_plan_revision_id=current["plan_revision_id"],
+    )
+    assert second["output_generation_run_id"] == first["id"]
+    result, calls = execute(case, second, [other], "regenerate")
+    assert result["status"] == "completed"
+    assert calls == ["Two"]
+
+    with case.database.session() as session:
+        r1 = session.get(GenerationRun, first["id"])
+        r2 = session.get(GenerationRun, second["id"])
+        assert r1.output_generation_run_id is None
+        assert r2.output_generation_run_id == r1.id
+        assert (r1.status, r2.status) == ("completed", "completed")
+        r1_selection = resolve_generation_run_take_ids(session, r1)
+        r2_selection = resolve_generation_run_take_ids(session, r2)
+        assert set(r1_selection) == {item["id"] for item in current["items"]}
+        assert r2_selection == r1_selection
+        rendered = session.get(AudioTake, r2_selection[other])
+        assert rendered.generation_run_id == r1.id
+        assert rendered.generation_segment_id == other
+
+    r1_manifest = _assemble(case, first["id"])
+    r2_manifest = _assemble(case, second["id"])
+    assert r1_manifest == r2_manifest == r1_selection
+
+
+def test_a_writers_coverage_and_page_agree_with_its_output_runs_selection(case):
+    current, first, other = _standalone_after_an_edit(case)
+    second = case._start(
+        operation="regenerate",
+        segment_ids=[other],
+        speech_plan_revision_id=current["plan_revision_id"],
+    )
+    execute(case, second, [other], "regenerate")
+    generation = case.app.extensions["pandrator"]["generation"]
+    with case.database.session() as session:
+        expected = resolve_generation_run_take_ids(
+            session, session.get(GenerationRun, first["id"])
+        )
+
+    for run in (first, second):
+        coverage = get_generation_run_coverage(case.database, run["id"])
+        assert coverage["included_count"] == len(current["items"])
+        assert coverage["effective_audio_count"] == len(expected)
+        assert coverage["missing_audio_count"] == 0
+        assert coverage["export_ready"] is True
+
+    for run in (first, second):
+        selected_page = generation.list_segments(
+            case.session_id,
+            generation_run_id=run["id"],
+            take_history="selected",
+        )
+        effective = {
+            item["id"]: item["effective_take"]["id"]
+            for item in selected_page["items"]
+            if item["effective_take"] is not None
+        }
+        assert effective == expected
+
+
+def test_a_failed_writers_block_still_makes_the_pair_partial(case):
+    current, first, other = _standalone_after_an_edit(case)
+    second = case._start(
+        operation="regenerate",
+        segment_ids=[other],
+        speech_plan_revision_id=current["plan_revision_id"],
+    )
+    handlers = case.app.extensions["pandrator"]["workflow_handlers"]
+    with patch.object(
+        handlers.tts_providers,
+        "synthesize",
+        side_effect=TtsNoAudioError("The provider returned no audio."),
+    ):
+        result = case._run_job(
+            handlers,
+            {
+                "generation_run_id": second["id"],
+                "segment_ids": [other],
+                "operation": "regenerate",
+            },
+        )
+    # The pair is partial because one block was declined, not because the
+    # blocks the first regenerate kept were counted as remaining.
+    assert (result["status"], result["remaining"]) == ("partial", 0)
+    with case.database.session() as session:
+        session.get(Job, second["job_id"]).status = "succeeded"
+        assert session.get(GenerationRun, second["id"]).status == "partial"
+        assert session.get(GenerationRun, first["id"]).status == "partial"
+
+    generation = case.app.extensions["pandrator"]["generation"]
+    for run in (first, second):
+        with pytest.raises(
+            ValueError, match="Only a completed generation run can be assembled"
+        ):
+            generation.create_assembly(
+                case.session_id,
+                generation_run_id=run["id"],
+                run_override={"output": {"format": "wav"}},
+            )
+
+
+def test_a_regenerate_written_into_a_full_run_still_finalizes_by_its_takes(case):
+    original = case._start()
+    execute(case, original)
+    row = page(case)["items"][1]
+    regenerate = case._start(
+        operation="regenerate",
+        segment_ids=[row["id"]],
+        speech_plan_revision_id=page(case)["plan_revision_id"],
+    )
+    assert regenerate["output_generation_run_id"] == original["id"]
+    with patch(
+        "pandrator.web.workflow_generation_finalization.resolve_generation_run_take_ids"
+    ) as resolver:
+        result, calls = execute(case, regenerate, [row["id"]], "regenerate")
+    assert resolver.call_count == 0
+    assert result["status"] == "completed"
+    assert calls == ["Two"]
+    with case.database.session() as session:
+        assert session.get(GenerationRun, original["id"]).status == "completed"
+        assert session.get(GenerationRun, regenerate["id"]).status == "completed"
 
 
 def test_failed_requested_regeneration_is_missing_and_finalizes_partial(case):
