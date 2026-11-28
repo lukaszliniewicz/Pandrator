@@ -9,11 +9,11 @@ word alignment are involved). The individual first-pass takes are never
 deleted and stay the safe fallback: any unsuitable or failed group retains
 its originals.
 
-Only passage-mode voiceover runs are eligible here. Legacy mode keeps the old
-early split repair instead; the two passes never run together, so a
-split/regenerate loop is impossible. Regenerated groups are never regrouped
-again (staged snapshots carry ``regroup_parent_run_id``, and selection runs
-once on first-pass evidence).
+Only passage-mode voiceover runs are eligible here. Early-finish repair, when
+enabled, takes priority in either planning mode; the two passes never run
+together, so a split/regenerate loop is impossible. Regenerated groups are
+never regrouped again (staged snapshots carry ``regroup_parent_run_id``, and
+selection runs once on first-pass evidence).
 
 Original passage IDs, boundaries, and takes remain inspectable through the
 immutable plan history: every accepted group is one (or, for triples, two)

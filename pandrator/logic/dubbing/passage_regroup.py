@@ -234,8 +234,8 @@ def select_second_pass(
     """Select the optional post-generation pass: repair, regroup, or neither.
 
     Single wiring point shared by the generation runner and run-status
-    reporting. Legacy planning keeps the old early split repair;
-    passage-first planning uses the optional regroup second pass instead. The
+    reporting. Early-finish repair runs in either planning mode when enabled
+    and takes priority; the optional regroup pass is passage-first only. The
     two never run together, and staged child runs (marked with either parent
     id) never trigger another pass, so at most two passes exist per
     first-pass run.
