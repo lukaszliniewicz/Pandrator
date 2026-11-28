@@ -15,7 +15,10 @@ from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_review import PROJECTABLE_SEGMENT_FIELDS
-from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
+from pandrator.web.generation_run_selection import (
+    answering_run,
+    resolve_generation_run_take_ids,
+)
 from pandrator.web.models import (
     Artifact,
     AudioTake,
@@ -364,12 +367,19 @@ class GenerationSelectedTakeTests(unittest.TestCase):
 
     # --- a run's audio: what it produced and what it lists ---
 
-    def add_run(self, sequence: int, *, revision_id: str | None = None) -> str:
+    def add_run(
+        self,
+        sequence: int,
+        *,
+        revision_id: str | None = None,
+        output_run_id: str | None = None,
+    ) -> str:
         with self.database.session() as session:
             run = GenerationRun(
                 session_id=self.session_id,
                 plan_revision_id=revision_id or self.revision_id,
                 sequence_number=sequence,
+                output_generation_run_id=output_run_id,
                 status="completed",
             )
             session.add(run)
@@ -411,6 +421,54 @@ class GenerationSelectedTakeTests(unittest.TestCase):
             return resolve_generation_run_take_ids(
                 session, session.get(GenerationRun, run_id)
             )
+
+    def test_answering_run_follows_one_link_within_one_session_and_plan(self):
+        plain = self.add_run(1)
+        output = self.add_run(2)
+        writer = self.add_run(3, output_run_id=output)
+        cross_revision = self.add_run(4, revision_id=self.add_revision(2))
+        cross_revision_writer = self.add_run(5, output_run_id=cross_revision)
+        other_session_id = self.client.post(
+            "/api/v1/sessions",
+            json={"name": "Another session", "workflow_kind": "voiceover"},
+            headers=self.headers,
+        ).get_json()["id"]
+        other_plan = self.generation.create_plan(
+            other_session_id,
+            source_revision_id=None,
+            settings={},
+            segments=[{"text": "Elsewhere."}],
+        )
+        with self.database.session() as session:
+            foreign = GenerationRun(
+                session_id=other_session_id,
+                plan_revision_id=other_plan["active_revision_id"],
+                sequence_number=1,
+                status="completed",
+            )
+            session.add(foreign)
+            session.flush()
+            foreign_id = foreign.id
+        cross_session_writer = self.add_run(6, output_run_id=foreign_id)
+
+        with self.database.session() as session:
+            def answered(run_id: str) -> str:
+                return answering_run(session, session.get(GenerationRun, run_id)).id
+
+            self.assertEqual(plain, answered(plain))
+            self.assertEqual(output, answered(writer))
+            self.assertEqual(cross_revision_writer, answered(cross_revision_writer))
+            self.assertEqual(cross_session_writer, answered(cross_session_writer))
+            # A link whose output run is gone answers as itself. Deleting the
+            # output row would cascade, so the writer is built unsaved here.
+            orphan = GenerationRun(
+                session_id=self.session_id,
+                plan_revision_id=self.revision_id,
+                sequence_number=7,
+                output_generation_run_id=uuid.uuid4().hex,
+                status="completed",
+            )
+            self.assertIs(orphan, answering_run(session, orphan))
 
     def test_the_resolver_prefers_a_take_the_run_produced_over_one_it_lists(self):
         earlier = self.add_run(1)

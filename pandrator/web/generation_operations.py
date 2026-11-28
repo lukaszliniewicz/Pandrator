@@ -12,7 +12,11 @@ from pandrator.runtime import DataPaths, PathBoundaryError
 from .access.contracts import AccessContext
 from .database import Database
 from .generation_audio_versions import audio_version_take_ids
-from .generation_run_selection import listed_take_ids, resolve_generation_run_take_ids
+from .generation_run_selection import (
+    answering_run,
+    listed_take_ids,
+    resolve_generation_run_take_ids,
+)
 from .models import (
     Artifact,
     AudioTake,
@@ -256,7 +260,7 @@ def _generation_run_coverage(
         selected_take_ids = resolve_generation_run_take_ids(session, run)
         # A take this run only lists is the run's own audio, as the copy was,
         # though it keeps the run that made it.
-        listed_ids = listed_take_ids(session, run.id)
+        listed_ids = listed_take_ids(session, answering_run(session, run).id)
 
     included_count = len(segment_ordinals)
     take_ids = list(dict.fromkeys(selected_take_ids.values()))

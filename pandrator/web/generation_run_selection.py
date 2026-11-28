@@ -103,6 +103,26 @@ def run_take_ids(run_id: str) -> CompoundSelect[tuple[str]]:
     return produced.union(listed)
 
 
+def answering_run(session: Session, run: GenerationRun) -> GenerationRun:
+    """The run whose audio ``run`` answers for: its output run, if it has one.
+
+    A regenerate of some blocks writes its takes into its source run, so the
+    two have one selection, the output run's, with that run's own guards when
+    it is a standalone regenerate. A link to another session or plan is not
+    followed.
+    """
+    if run.output_generation_run_id is None:
+        return run
+    output = session.get(GenerationRun, run.output_generation_run_id)
+    if (
+        output is None
+        or output.session_id != run.session_id
+        or output.plan_revision_id != run.plan_revision_id
+    ):
+        return run
+    return output
+
+
 def resolve_generation_run_take_ids(
     session: Session,
     run: GenerationRun,
@@ -115,8 +135,10 @@ def resolve_generation_run_take_ids(
     the selected run's sequence, over the takes those runs produced and the
     takes they list. Standalone partial regenerations can also retain untouched
     edit-copy audio through the artifact identities captured in that run's
-    immutable settings snapshot.
+    immutable settings snapshot. A run that wrote into another answers as that
+    run (``answering_run``).
     """
+    run = answering_run(session, run)
     scoped_ids = list(dict.fromkeys(segment_ids)) if segment_ids is not None else None
     if scoped_ids == []:
         return {}

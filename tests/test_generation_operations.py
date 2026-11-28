@@ -116,6 +116,7 @@ def rig(tmp_path):
         operation: str = "generate",
         status: str = "completed",
         audio_version_json: dict | None = None,
+        output_run_id: str | None = None,
     ) -> str:
         with database.session() as session:
             run = GenerationRun(
@@ -126,6 +127,7 @@ def rig(tmp_path):
                 operation=operation,
                 status=status,
                 audio_version_json=audio_version_json,
+                output_generation_run_id=output_run_id,
             )
             session.add(run)
             session.flush()
@@ -548,6 +550,34 @@ def test_coverage_counts_a_take_the_run_lists_as_its_own_audio_and_as_inherited(
     assert result["run_audio_count"] == 2
     assert result["inherited_audio_count"] == 1
     assert result["generated_audio_count"] == 1
+    assert result["export_ready"] is True
+
+
+def test_writer_coverage_lists_what_its_output_run_lists(rig):
+    previous_id = rig.create_run(sequence=1)
+    output_id = rig.create_run(sequence=2, operation="regenerate")
+    kept_take_id, _kept_artifact_id = rig.add_take(rig.segment_ids[0], previous_id)
+    rig.add_take(rig.segment_ids[1], output_id)
+    with rig.database.session() as session:
+        session.execute(
+            insert(generation_run_takes_table).values(
+                run_id=output_id, block_id=rig.segment_ids[0], take_id=kept_take_id
+            )
+        )
+        for segment_id in rig.segment_ids[2:]:
+            plan_blocks.block_by_id(session, segment_id).removed = True
+    writer_id = rig.create_run(
+        sequence=3, operation="regenerate", output_run_id=output_id
+    )
+
+    result = get_generation_run_coverage(rig.database, writer_id)
+    assert result["included_count"] == 2
+    assert result["effective_audio_count"] == 2
+    # The take the output run lists is the writer's own audio, as the resolver
+    # selects it for the writer.
+    assert result["run_audio_count"] == 1
+    assert result["inherited_audio_count"] == 2
+    assert result["generated_audio_count"] == 0
     assert result["export_ready"] is True
 
 

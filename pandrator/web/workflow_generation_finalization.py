@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import Any, TypeGuard
 
 from sqlalchemy import func, select
 
@@ -19,6 +19,14 @@ from .models import (
     generation_run_takes_table,
     utcnow,
 )
+
+
+def _standalone_regenerate(run: GenerationRun | None) -> TypeGuard[GenerationRun]:
+    return (
+        run is not None
+        and run.operation == "regenerate"
+        and run.output_generation_run_id is None
+    )
 
 
 def finalize_generation_run(
@@ -57,8 +65,16 @@ def finalize_generation_run(
                 )
                 or 0
             )
-        elif operation == "regenerate" and run.output_generation_run_id is None:
-            selected_take_ids = resolve_generation_run_take_ids(session, run)
+        elif operation == "regenerate" and _standalone_regenerate(
+            output_run := (
+                run
+                if output_run_id == run_id
+                else session.get(GenerationRun, output_run_id)
+            )
+        ):
+            # The output run is what a person assembles, so it is judged as its
+            # own selection judges it, guards included, whichever run wrote last.
+            selected_take_ids = resolve_generation_run_take_ids(session, output_run)
             segment_states = session.execute(
                 select(GenerationSegment.id, GenerationSegment.status).where(
                     GenerationSegment.plan_revision_id == plan_revision_id,
