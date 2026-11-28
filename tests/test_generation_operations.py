@@ -553,7 +553,7 @@ def test_coverage_counts_a_take_the_run_lists_as_its_own_audio_and_as_inherited(
     assert result["export_ready"] is True
 
 
-def test_writer_coverage_lists_what_its_output_run_lists(rig):
+def test_a_writers_coverage_is_its_output_runs_coverage(rig):
     previous_id = rig.create_run(sequence=1)
     output_id = rig.create_run(sequence=2, operation="regenerate")
     kept_take_id, _kept_artifact_id = rig.add_take(rig.segment_ids[0], previous_id)
@@ -570,15 +570,26 @@ def test_writer_coverage_lists_what_its_output_run_lists(rig):
         sequence=3, operation="regenerate", output_run_id=output_id
     )
 
-    result = get_generation_run_coverage(rig.database, writer_id)
-    assert result["included_count"] == 2
-    assert result["effective_audio_count"] == 2
-    # The take the output run lists is the writer's own audio, as the resolver
-    # selects it for the writer.
-    assert result["run_audio_count"] == 1
-    assert result["inherited_audio_count"] == 2
-    assert result["generated_audio_count"] == 0
-    assert result["export_ready"] is True
+    writer = get_generation_run_coverage(rig.database, writer_id)
+    output = get_generation_run_coverage(rig.database, output_id)
+    counters = (
+        "included_count",
+        "effective_audio_count",
+        "run_audio_count",
+        "inherited_audio_count",
+        "generated_audio_count",
+        "missing_audio_count",
+        "export_ready",
+    )
+    assert {key: writer[key] for key in counters} == {
+        key: output[key] for key in counters
+    }
+    # The output run made one block's take and lists the other's: both are
+    # its audio, so both are the writer's, and only the one it made is new.
+    assert writer["run_audio_count"] == 2
+    assert writer["generated_audio_count"] == 1
+    assert writer["inherited_audio_count"] == 1
+    assert writer["export_ready"] is True
 
 
 def test_coverage_counts_run_owned_shared_artifact_as_inherited_and_new_artifact_as_generated(

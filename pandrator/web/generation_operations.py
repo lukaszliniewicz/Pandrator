@@ -228,6 +228,7 @@ def _generation_run_coverage(
 
     is_audio_version = version_selection is not None
     listed_ids: set[str] = set()
+    owner_id = run.id
     if is_audio_version:
         if any(
             not isinstance(segment_id, str)
@@ -258,9 +259,12 @@ def _generation_run_coverage(
         if audio_version_side == "before":
             raise ValueError("Before audio is available only for an audio-version run.")
         selected_take_ids = resolve_generation_run_take_ids(session, run)
-        # A take this run only lists is the run's own audio, as the copy was,
-        # though it keeps the run that made it.
-        listed_ids = listed_take_ids(session, answering_run(session, run).id)
+        # A run that wrote into another answers as that run: its audio is the
+        # audio of the run it wrote into, whose ID its takes carry. A take the
+        # owner only lists is its own audio, as the copy was, though it keeps
+        # the run that made it.
+        owner_id = answering_run(session, run).id
+        listed_ids = listed_take_ids(session, owner_id)
 
     included_count = len(segment_ordinals)
     take_ids = list(dict.fromkeys(selected_take_ids.values()))
@@ -360,7 +364,7 @@ def _generation_run_coverage(
             continue
 
         effective_audio_count += 1
-        if record[1] == run.id or take_id in listed_ids:
+        if record[1] == owner_id or take_id in listed_ids:
             run_audio_count += 1
         parent_take_id = record[7]
         shares_parent_artifact = (
@@ -368,7 +372,7 @@ def _generation_run_coverage(
             and record[3] is not None
             and parent_artifacts.get(parent_take_id) == record[3]
         )
-        if record[1] != run.id or shares_parent_artifact:
+        if record[1] != owner_id or shares_parent_artifact:
             inherited_audio_count += 1
         else:
             generated_audio_count += 1
