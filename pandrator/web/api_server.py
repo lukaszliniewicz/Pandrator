@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import signal
+import threading
 from collections.abc import Callable
 from types import FrameType
 from typing import Any, cast
@@ -88,6 +89,8 @@ def serve_api(
     port: int,
     threads: int,
     url_scheme: str,
+    on_listening: Callable[[], None] | None = None,
+    stop_event: threading.Event | None = None,
 ) -> None:
     """Disconnect clients and wait for active native tasks to finish on shutdown."""
 
@@ -102,6 +105,10 @@ def serve_api(
         threads=threads,
         url_scheme=url_scheme,
     )
+    if on_listening is not None:
+        # The port is held from here on, so the caller can say so and start the
+        # work that will answer on it.
+        on_listening()
     server.print_listen("Serving on http://{}:{}")
     requested = False
 
@@ -112,7 +119,11 @@ def serve_api(
     previous = signal.signal(signal.SIGTERM, request_stop)
     try:
         try:
-            while socket_map and not requested:
+            while (
+                socket_map
+                and not requested
+                and not (stop_event is not None and stop_event.is_set())
+            ):
                 wasyncore.loop(
                     timeout=0.1,
                     map=socket_map,

@@ -19,6 +19,16 @@ from .http_lifecycle import (
 from .repair_batch_routes import register_repair_batch_routes
 from .route_context import RouteContext
 
+# The hosts a loopback request may name when the caller configures none. The
+# holding application applies the same rule before the app exists.
+DEFAULT_TRUSTED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
+
+
+def static_directory() -> Path:
+    """The built frontend's folder, which the API and the holding page serve."""
+
+    return Path(__file__).with_name("static")
+
 
 def create_app(
     *,
@@ -48,7 +58,7 @@ def create_app(
         # Repair interrupted job/domain transitions once at startup. Normal API
         # reads stay lock-free; terminal transitions update only their owner.
         services.jobs.reconcile()
-        static_dir = Path(__file__).with_name("static")
+        static_dir = static_directory()
         app = Flask(
             __name__,
             static_folder=str(static_dir),
@@ -64,7 +74,7 @@ def create_app(
             SESSION_COOKIE_HTTPONLY=True,
             SESSION_COOKIE_SAMESITE="Lax",
             SESSION_COOKIE_SECURE=secure_cookies,
-            TRUSTED_HOSTS=trusted_hosts or ["localhost", "127.0.0.1", "[::1]"],
+            TRUSTED_HOSTS=trusted_hosts or list(DEFAULT_TRUSTED_HOSTS),
             PANDRATOR_PROXY_HOPS=proxy_hops,
         )
         if proxy_hops:

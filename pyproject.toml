@@ -74,6 +74,7 @@ Releases = "https://github.com/lukaszliniewicz/Pandrator/releases"
 packages = ["pandrator"]
 include = [
   "pandrator/web/static/**",
+  "pandrator/web/startup_page.html",
 ]
 
 [tool.hatch.build.targets.sdist]

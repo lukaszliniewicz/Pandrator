@@ -12,9 +12,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -162,6 +164,48 @@ def server_preparing(paths: DataPaths) -> dict[str, Any] | None:
     if not _is_its_process(record):
         return None
     return record
+
+
+def wait_while_server_prepares(
+    paths: DataPaths,
+    *,
+    poll_s: float = 2.0,
+    say: Callable[[str], None] | None = None,
+) -> None:
+    """Wait for a server that is preparing this data folder to finish.
+
+    A worker that opened the database itself would run the same upgrade and
+    queue on the server's write lock, so it waits instead. A failed record
+    waits too: going on would run that same upgrade again.
+    """
+
+    announce = say if say is not None else _say_to_stderr
+    next_say = 0.0
+    while True:
+        record = server_preparing(paths)
+        if record is None:
+            return
+        now = time.monotonic()
+        if now >= next_say:
+            announce(_waiting_message(record))
+            next_say = now + 60.0
+        time.sleep(poll_s)
+
+
+def _waiting_message(record: dict[str, Any]) -> str:
+    message = (
+        f"Waiting for the Pandrator server (PID {record.get('pid')}) "
+        f"to finish getting ready: {record.get('phase')}"
+    )
+    step_index = record.get("step_index")
+    step_count = record.get("step_count")
+    if isinstance(step_index, int) and isinstance(step_count, int):
+        message += f", step {step_index} of {step_count}"
+    return message + "."
+
+
+def _say_to_stderr(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
 
 
 def _process_created_at() -> float | None:

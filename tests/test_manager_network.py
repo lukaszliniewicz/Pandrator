@@ -1,5 +1,6 @@
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -426,6 +427,18 @@ class RemoteRecoveryBoundaryTests(unittest.TestCase):
         self.assertEqual(18197, persisted.application.port)
 
 
+def wait_for_the_opened_app(gate, **kwargs):
+    """Listen as the real server does, then wait for the prepared app."""
+
+    listening = kwargs.get("on_listening")
+    if listening is not None:
+        listening()
+    deadline = time.monotonic() + 60
+    while gate.app is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return gate.app
+
+
 class PandratorServeNetworkTests(unittest.TestCase):
     @staticmethod
     def _args(**overrides):
@@ -502,7 +515,10 @@ class PandratorServeNetworkTests(unittest.TestCase):
                 "pandrator.web.cli.create_app",
                 return_value=application,
             ) as create_app,
-            mock.patch("pandrator.web.cli.waitress_serve") as serve,
+            mock.patch(
+                "pandrator.web.cli.waitress_serve",
+                side_effect=wait_for_the_opened_app,
+            ) as serve,
         ):
             result = command_serve(args)
             password_still_present = "PANDRATOR_OWNER_PASSWORD" in os.environ

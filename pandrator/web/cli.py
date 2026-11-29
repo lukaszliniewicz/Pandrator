@@ -10,6 +10,7 @@ import shutil
 import socket
 import sys
 import threading
+import traceback
 import uuid
 import webbrowser
 from collections.abc import Iterator
@@ -17,7 +18,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit, urlunsplit
 
 import requests
@@ -25,7 +26,7 @@ from sqlalchemy import select
 
 from pandrator.runtime import DataPaths, startup_status
 
-from .api import create_app
+from .api import create_app, static_directory
 from .api_server import ApiShutdownIncomplete
 from .api_server import serve_api as waitress_serve
 from .artifacts import ArtifactService, sha256_file
@@ -55,6 +56,7 @@ from .sound_project_service import ProjectSoundService
 from .sound_registration import register_sound_jobs
 from .sound_resolution_service import SoundResolutionService
 from .sound_service import SoundService
+from .startup_gate import StartupGate
 from .subtitle_review import SubtitleReviewService
 from .training_lifecycle import TrainingService
 from .tts_providers import TtsProviderRegistry
@@ -427,6 +429,16 @@ def serve_network_profile(args) -> ServeNetworkProfile:
     )
 
 
+REMOTE_OWNER_REQUIRED = (
+    "Remote mode requires an initialized owner password. Run "
+    "'pandrator auth init' first or provide PANDRATOR_OWNER_PASSWORD "
+    "for first startup."
+)
+STOPPED_WHILE_PREPARING = (
+    "Stopped while preparing; the upgrade runs again from the start next time."
+)
+
+
 def command_serve(args) -> int:
     owner_password = str(
         os.environ.pop("PANDRATOR_OWNER_PASSWORD", "") or ""
@@ -438,60 +450,77 @@ def command_serve(args) -> int:
         print(str(error), file=sys.stderr)
         return 3
 
-    # The record must exist before the database work, which is the slow part.
-    startup_status.activate(_paths(args))
-    try:
-        paths, database = _database(args)
-    except Exception as error:
-        startup_status.fail(str(error))
-        raise
-    startup_status.report(startup_status.STARTING)
-    initialized = False
-    try:
-        auth = AuthService(database)
-        initialized = auth.initialized()
-        if network.remote and not initialized and owner_password:
-            try:
-                auth.initialize_owner(owner_password)
-            except ValueError as error:
-                print(str(error), file=sys.stderr)
-                startup_status.fail(str(error))
-                return 3
-            initialized = True
-    finally:
-        database.dispose()
-        owner_password = ""
-    if network.remote and not initialized:
-        message = (
-            "Remote mode requires an initialized owner password. Run "
-            "'pandrator auth init' first or provide PANDRATOR_OWNER_PASSWORD "
-            "for first startup."
-        )
-        print(message, file=sys.stderr)
-        startup_status.fail(message)
-        return 3
-
+    # The record must exist before the database work, which is the slow part,
+    # and the store before the first request can ask for a token.
+    paths = _paths(args)
+    startup_status.activate(paths)
     bootstrap = BootstrapTokenStore()
     initial = str(os.environ.get("PANDRATOR_BOOTSTRAP_TOKEN") or "").strip()
     if initial:
         bootstrap.add(initial)
-    try:
-        app = create_app(
-            data_root=paths.root,
-            trusted_hosts=list(network.trusted_hosts),
-            proxy_hops=args.proxy_hops,
-            secure_cookies=network.public_scheme == "https",
-            bootstrap_tokens=bootstrap,
-            public_origin=network.browser_url,
-        )
-    except Exception as error:
-        startup_status.fail(str(error))
-        raise
-    retire_resources = True
-    try:
-        if args.open_browser:
-            token = bootstrap.issue()
-            webbrowser.open(f"{network.browser_url}/#bootstrap={token}")
+    gate = StartupGate(
+        trusted_hosts=list(network.trusted_hosts),
+        remote=network.remote,
+        static_dir=static_directory(),
+        database_name=paths.database.name,
+    )
+    stop = threading.Event()
+    exit_code = 0
+
+    def refuse(message: str) -> None:
+        """Record why the server cannot serve, and stop it listening."""
+
+        nonlocal exit_code
+        print(message, file=sys.stderr)
+        startup_status.fail(message)
+        exit_code = 3
+        stop.set()
+
+    def prepare() -> None:
+        """Open and upgrade the database, then build and hand over the app."""
+
+        nonlocal exit_code, owner_password
+        try:
+            # The paths were made already, before the port was bound.
+            _, database = _database(args)
+            startup_status.report(startup_status.STARTING)
+            initialized = False
+            try:
+                auth = AuthService(database)
+                initialized = auth.initialized()
+                if network.remote and not initialized and owner_password:
+                    try:
+                        auth.initialize_owner(owner_password)
+                    except ValueError as error:
+                        refuse(str(error))
+                        return
+                    initialized = True
+            finally:
+                database.dispose()
+                owner_password = ""
+            if network.remote and not initialized:
+                refuse(REMOTE_OWNER_REQUIRED)
+                return
+            app = create_app(
+                data_root=paths.root,
+                trusted_hosts=list(network.trusted_hosts),
+                proxy_hops=args.proxy_hops,
+                secure_cookies=network.public_scheme == "https",
+                bootstrap_tokens=bootstrap,
+                public_origin=network.browser_url,
+            )
+        except Exception as error:
+            # The process stays up showing this: a restart would only run the
+            # same preparation into the same failure.
+            traceback.print_exc()
+            startup_status.fail(f"{type(error).__name__}: {error}")
+            exit_code = 3
+            return
+        # Ready first, then the app: the health that says ready is its own.
+        startup_status.finish()
+        gate.open(app)
+
+    def on_listening() -> None:
         print(
             f"Pandrator API listening on http://{args.host}:{args.port}"
             + (
@@ -499,23 +528,40 @@ def command_serve(args) -> int:
                 if network.public_url
                 else ""
             )
+            + " (getting ready)"
         )
-        startup_status.finish()
+        if args.open_browser:
+            token = bootstrap.issue()
+            webbrowser.open(f"{network.browser_url}/#bootstrap={token}")
+        thread.start()
+
+    thread = threading.Thread(target=prepare, name="pandrator-prepare", daemon=True)
+    retire_resources = True
+    try:
         waitress_serve(
-            app,
+            gate,
             host=args.host,
             port=args.port,
             threads=max(6, args.threads),
             url_scheme="http",
+            on_listening=on_listening,
+            stop_event=stop,
         )
     except ApiShutdownIncomplete:
         retire_resources = False
         raise
     finally:
+        prepared = gate.app
         # Retire application-owned resources only after request shutdown completes.
-        if retire_resources:
-            app.extensions["pandrator"]["services"].close()
-    return 0
+        if retire_resources and prepared is not None:
+            # The gate hands over the Flask app that create_app built.
+            cast(Any, prepared).extensions["pandrator"]["services"].close()
+    if thread.is_alive() and prepared is None and exit_code == 0:
+        # Only an interrupt of the work leaves it running; a refusal sets stop
+        # too, and has said why already.
+        print(STOPPED_WHILE_PREPARING, file=sys.stderr)
+        exit_code = 3
+    return exit_code
 
 
 def _delivery_lane(
@@ -542,6 +588,9 @@ def _delivery_lane(
 
 
 def command_worker(args) -> int:
+    # A server preparing this folder is upgrading the same database, so going
+    # on would run that upgrade again and queue on its write lock.
+    startup_status.wait_while_server_prepares(_paths(args))
     paths, database = _database(args)
     tts_providers: TtsProviderRegistry | None = None
     try:

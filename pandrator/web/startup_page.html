@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex" />
+    <title>Pandrator is getting ready</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <style>
+      :root {
+        color-scheme: light;
+        --page: #f2ede3;
+        --paper: #fffdf8;
+        --ink: #302b28;
+        --muted: #756d66;
+        --line: #ded3c2;
+        --accent: #7858a6;
+        --track: #ede4f7;
+        --warning: #9b6c2f;
+        --shadow: 0 18px 45px rgb(64 46 31 / 0.09);
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        font-synthesis: none;
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --page: #232127;
+        --paper: #34313a;
+        --ink: #f2eff6;
+        --muted: #aaa3b3;
+        --line: #47424f;
+        --accent: #a486d1;
+        --track: #453a55;
+        --warning: #d5a667;
+        --shadow: 0 20px 52px rgb(0 0 0 / 0.24);
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; min-height: 100%; }
+      body {
+        background: var(--page);
+        color: var(--ink);
+        display: grid;
+        place-items: center;
+        min-height: 100vh;
+        padding: 24px 16px;
+        line-height: 1.5;
+      }
+      main {
+        width: 100%;
+        max-width: 34rem;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        box-shadow: var(--shadow);
+        padding: 28px 28px 24px;
+      }
+      header { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+      header img { width: 28px; height: 28px; }
+      header span { font-weight: 600; letter-spacing: 0.01em; }
+      h1 { font-size: 1.35rem; line-height: 1.3; margin: 0 0 8px; font-weight: 650; }
+      p { margin: 0 0 10px; }
+      .muted { color: var(--muted); }
+      .small { font-size: 0.875rem; }
+      .progress { margin: 18px 0 6px; }
+      .bar {
+        height: 6px;
+        border-radius: 3px;
+        background: var(--track);
+        overflow: hidden;
+      }
+      .bar > div {
+        height: 100%;
+        width: 0;
+        background: var(--accent);
+        border-radius: 3px;
+        transition: width 400ms ease;
+      }
+      .bar.indeterminate > div {
+        width: 30%;
+        animation: slide 1.6s ease-in-out infinite;
+      }
+      @keyframes slide {
+        from { transform: translateX(-100%); }
+        to { transform: translateX(340%); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .bar.indeterminate > div { animation: none; width: 100%; opacity: 0.45; }
+        .bar > div { transition: none; }
+      }
+      .step { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; }
+      .note { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 14px; }
+      .failed h1 { color: var(--warning); }
+      pre {
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.8rem;
+        background: var(--page);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin: 12px 0;
+        max-height: 14rem;
+        overflow: auto;
+      }
+      [hidden] { display: none !important; }
+    </style>
+    <script>
+      // The app's own theme choice, kept by the app under this key.
+      try {
+        var stored = localStorage.getItem('pandrator-theme');
+        var dark = stored ? stored === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+        if (dark) document.documentElement.dataset.theme = 'dark';
+      } catch (error) {}
+    </script>
+  </head>
+  <body>
+    <main id="card">
+      <header>
+        <img src="/pandrator-logo.webp" alt="" onerror="this.remove()" />
+        <span>Pandrator</span>
+      </header>
+      <div aria-live="polite">
+        <h1 id="title">Getting ready</h1>
+        <p id="lead">Pandrator is checking its data before it opens.</p>
+        <div class="progress" id="progress">
+          <div class="bar indeterminate" id="bar"><div></div></div>
+          <div class="step small muted">
+            <span id="step"></span>
+            <span id="elapsed"></span>
+          </div>
+        </div>
+        <p class="small muted" id="detail" hidden></p>
+        <pre id="error" hidden></pre>
+      </div>
+      <p class="note small muted" id="note">This page opens Pandrator by itself when it is ready.</p>
+    </main>
+    <script>
+      (function () {
+        var POLL_MS = 2000;
+        var el = function (id) { return document.getElementById(id); };
+        var TEXT = {
+          preparing: {
+            title: 'Getting ready',
+            lead: 'Pandrator is checking its data before it opens.',
+            note: 'This page opens Pandrator by itself when it is ready.'
+          },
+          backup: {
+            title: 'Backing up your library',
+            lead: 'This version of Pandrator changes how your library is stored, so it first makes a copy of the database as it is now.',
+            note: 'This page opens Pandrator by itself when it is ready.'
+          },
+          migrating: {
+            title: 'Upgrading your library',
+            lead: 'Your books, takes and speaker plans are being converted to the new format. This happens once, and on a large library it can take several minutes.',
+            note: 'Please keep Pandrator running. If it is stopped now, nothing is lost, but the upgrade starts again from the beginning next time. This page opens Pandrator by itself when it is ready.'
+          },
+          starting: {
+            title: 'Starting Pandrator',
+            lead: 'Your library is ready. Opening the app.',
+            note: 'This page opens Pandrator by itself when it is ready.'
+          },
+          failed: {
+            title: 'Pandrator could not start',
+            lead: 'Something went wrong while it was getting ready.',
+            note: 'Restart Pandrator to try again. If it stops at the same point, the details above and the log will show why.'
+          },
+          // A failure during the upgrade itself keeps its step counts.
+          failedUpgrade: {
+            title: 'The upgrade did not finish',
+            lead: 'Your library was left as it was before the upgrade started, and the copy made beforehand is kept.',
+            note: 'Restart Pandrator to try again. If it stops at the same point, the details above and the log will show why.'
+          },
+          waiting: {
+            title: 'Waiting for Pandrator',
+            lead: 'The server is not answering at the moment. It may be restarting.',
+            note: 'This page keeps trying and opens Pandrator when it answers.'
+          }
+        };
+
+        function duration(seconds) {
+          if (typeof seconds !== 'number' || !isFinite(seconds) || seconds < 0) return '';
+          var s = Math.floor(seconds);
+          if (s < 60) return s + ' s';
+          var m = Math.floor(s / 60);
+          if (m < 60) return m + ' min ' + (s % 60) + ' s';
+          return Math.floor(m / 60) + ' h ' + (m % 60) + ' min';
+        }
+
+        function render(phase, startup) {
+          var upgradeFailed = phase === 'failed' && startup && typeof startup.step_count === 'number';
+          var text = upgradeFailed ? TEXT.failedUpgrade : (TEXT[phase] || TEXT.preparing);
+          el('card').className = phase === 'failed' ? 'failed' : '';
+          el('title').textContent = text.title;
+          el('lead').textContent = text.lead;
+          el('note').textContent = text.note;
+          document.title = phase === 'failed' ? 'Pandrator: ' + text.title.toLowerCase() : 'Pandrator is getting ready';
+
+          var bar = el('bar');
+          var fill = bar.firstElementChild;
+          var index = startup && startup.step_index;
+          var count = startup && startup.step_count;
+          var counted = phase === 'migrating' && typeof index === 'number' && typeof count === 'number' && count > 0;
+          el('progress').hidden = phase === 'failed';
+          if (counted) {
+            bar.className = 'bar';
+            // A step counts as done once the next one starts.
+            fill.style.width = Math.max(4, Math.round(((index - 1) / count) * 100)) + '%';
+            el('step').textContent = 'Step ' + index + ' of ' + count;
+          } else {
+            bar.className = 'bar indeterminate';
+            fill.style.width = '';
+            el('step').textContent = '';
+          }
+          el('elapsed').textContent = startup && phase !== 'waiting'
+            ? 'Running for ' + duration(startup.elapsed_s)
+            : '';
+
+          var detail = startup && phase === 'migrating' ? startup.detail : null;
+          el('detail').hidden = !detail;
+          el('detail').textContent = detail || '';
+
+          var error = startup && phase === 'failed' ? startup.error : null;
+          el('error').hidden = !error;
+          el('error').textContent = error || '';
+        }
+
+        function poll() {
+          fetch('/api/v1/health', { cache: 'no-store', headers: { Accept: 'application/json' } })
+            .then(function (response) {
+              if (!response.ok) throw new Error('HTTP ' + response.status);
+              return response.json();
+            })
+            .then(function (health) {
+              if (health && health.ready === true) {
+                // The app answers now; the address, with any sign-in
+                // token after the #, is kept.
+                window.location.reload();
+                return;
+              }
+              var startup = (health && health.startup) || {};
+              render(startup.phase || 'preparing', startup);
+              setTimeout(poll, POLL_MS);
+            })
+            .catch(function () {
+              render('waiting', null);
+              setTimeout(poll, POLL_MS);
+            });
+        }
+
+        poll();
+      })();
+    </script>
+  </body>
+</html>

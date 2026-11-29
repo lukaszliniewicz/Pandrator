@@ -403,6 +403,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 "protocol_version": "v1",
                 "database": paths.database.name,
                 "migration": migration.get("status"),
+                "ready": True,
             }
         )
 
