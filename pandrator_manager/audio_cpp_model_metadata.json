@@ -4768,9 +4768,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/tencent/AuK"
       },
       "package_availability": {
         "reason": "Generator weights can be downloaded, but AuK also needs a Qwen2.5-Omni conditioning component and its VAE in a shared model directory. Manager does not install or bind those dependencies automatically.",
@@ -4826,6 +4826,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/tencent/AuK",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/auk.md"
       ],
       "supported_languages": [],
@@ -4982,9 +4983,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/tencent/AuK"
       },
       "package_availability": {
         "reason": "Generator weights can be downloaded, but AuK also needs a Qwen2.5-Omni conditioning component and its VAE in a shared model directory. Manager does not install or bind those dependencies automatically.",
@@ -5040,6 +5041,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/tencent/AuK",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/auk.md"
       ],
       "supported_languages": [],
@@ -5196,9 +5198,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/tencent/AuK"
       },
       "package_availability": {
         "reason": "Generator weights can be downloaded, but AuK also needs a Qwen2.5-Omni conditioning component and its VAE in a shared model directory. Manager does not install or bind those dependencies automatically.",
@@ -5254,6 +5256,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/tencent/AuK",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/auk.md"
       ],
       "supported_languages": [],
@@ -5410,9 +5413,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/tencent/AuK-Flash"
       },
       "package_availability": {
         "reason": "Generator weights can be downloaded, but AuK also needs a Qwen2.5-Omni conditioning component and its VAE in a shared model directory. Manager does not install or bind those dependencies automatically.",
@@ -5455,6 +5458,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/tencent/AuK-Flash",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/auk.md"
       ],
       "supported_languages": [],
@@ -5611,9 +5615,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/tencent/AuK-Flash"
       },
       "package_availability": {
         "reason": "Generator weights can be downloaded, but AuK also needs a Qwen2.5-Omni conditioning component and its VAE in a shared model directory. Manager does not install or bind those dependencies automatically.",
@@ -5656,6 +5660,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/tencent/AuK-Flash",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/auk.md"
       ],
       "supported_languages": [],
@@ -5812,9 +5817,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/tencent/AuK-Flash"
       },
       "package_availability": {
         "reason": "Generator weights can be downloaded, but AuK also needs a Qwen2.5-Omni conditioning component and its VAE in a shared model directory. Manager does not install or bind those dependencies automatically.",
@@ -5857,6 +5862,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/tencent/AuK-Flash",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/auk.md"
       ],
       "supported_languages": [],
@@ -12104,9 +12110,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/netease-youdao/Confucius4-TTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -12215,6 +12221,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/netease-youdao/Confucius4-TTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -12757,9 +12764,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -12837,6 +12844,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -13033,9 +13041,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -13113,6 +13121,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -16336,9 +16345,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/dots-studio/dots.tts-mf"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -16425,6 +16434,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/dots-studio/dots.tts-mf",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -16669,9 +16679,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/dots-studio/dots.tts-mf"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -16758,6 +16768,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/dots-studio/dots.tts-mf",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -17002,9 +17013,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/dots-studio/dots.tts-soar"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -17091,6 +17102,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/dots-studio/dots.tts-soar",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -17335,9 +17347,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/dots-studio/dots.tts-soar"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -17424,6 +17436,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/dots-studio/dots.tts-soar",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -17591,9 +17604,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "LTX-2 Community License",
+        "url": "https://huggingface.co/ResembleAI/Dramabox/blob/main/LICENSE"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -17681,6 +17694,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ResembleAI/Dramabox/blob/main/LICENSE",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -17817,9 +17831,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "noncommercial",
+        "name": "CC-BY-NC-SA-4.0",
+        "url": "https://huggingface.co/jordand/echo-tts-base"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -17914,6 +17928,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/jordand/echo-tts-base",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/echo_tts.md"
       ],
       "supported_languages": [
@@ -18049,9 +18064,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "noncommercial",
+        "name": "CC-BY-NC-SA-4.0",
+        "url": "https://huggingface.co/jordand/echo-tts-base"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -18146,6 +18161,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/jordand/echo-tts-base",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/echo_tts.md"
       ],
       "supported_languages": [
@@ -19053,9 +19069,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/FireRedTeam/FireRedAudio"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -19144,6 +19160,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/FireRedTeam/FireRedAudio",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/firered_audio.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -19396,9 +19413,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/FireRedTeam/FireRedAudio"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -19487,6 +19504,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/FireRedTeam/FireRedAudio",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/firered_audio.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -26283,9 +26301,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/zai-org/GLM-TTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -26352,6 +26370,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/zai-org/GLM-TTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/glm_tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/reports/glm_tts_validation.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -28126,8 +28145,8 @@
       },
       "license": {
         "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "name": "Apache-2.0 in the card text, CC-BY-NC-SA-4.0 in its metadata",
+        "url": "https://huggingface.co/SWivid/Habibi-TTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -28194,6 +28213,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/SWivid/Habibi-TTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/f5_tts.md"
       ],
       "supported_languages": [
@@ -28336,8 +28356,8 @@
       },
       "license": {
         "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "name": "Apache-2.0 in the card text, CC-BY-NC-SA-4.0 in its metadata",
+        "url": "https://huggingface.co/SWivid/Habibi-TTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -28404,6 +28424,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/SWivid/Habibi-TTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/f5_tts.md"
       ],
       "supported_languages": [
@@ -28546,8 +28567,8 @@
       },
       "license": {
         "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "name": "Apache-2.0 in the card text, CC-BY-NC-SA-4.0 in its metadata",
+        "url": "https://huggingface.co/SWivid/Habibi-TTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -28614,6 +28635,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/SWivid/Habibi-TTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/f5_tts.md"
       ],
       "supported_languages": [
@@ -28756,8 +28778,8 @@
       },
       "license": {
         "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "name": "Apache-2.0 in the card text, CC-BY-NC-SA-4.0 in its metadata",
+        "url": "https://huggingface.co/SWivid/Habibi-TTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -28824,6 +28846,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/SWivid/Habibi-TTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/f5_tts.md"
       ],
       "supported_languages": [
@@ -28966,8 +28989,8 @@
       },
       "license": {
         "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "name": "Apache-2.0 in the card text, CC-BY-NC-SA-4.0 in its metadata",
+        "url": "https://huggingface.co/SWivid/Habibi-TTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -29034,6 +29057,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/SWivid/Habibi-TTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/f5_tts.md"
       ],
       "supported_languages": [
@@ -29175,9 +29199,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "noncommercial",
+        "name": "CC-BY-NC-SA-4.0",
+        "url": "https://huggingface.co/SWivid/Habibi-TTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -29244,6 +29268,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/SWivid/Habibi-TTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/f5_tts.md"
       ],
       "supported_languages": [
@@ -29385,9 +29410,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "noncommercial",
+        "name": "CC-BY-NC-SA-4.0",
+        "url": "https://huggingface.co/SWivid/Habibi-TTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -29454,6 +29479,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/SWivid/Habibi-TTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/f5_tts.md"
       ],
       "supported_languages": [
@@ -29595,9 +29621,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "noncommercial",
+        "name": "CC-BY-NC-SA-4.0",
+        "url": "https://huggingface.co/SWivid/Habibi-TTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -29664,6 +29690,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/SWivid/Habibi-TTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/f5_tts.md"
       ],
       "supported_languages": [
@@ -30771,9 +30798,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "Boson Higgs TTS 3 Research and Non-Commercial License, with a free Creator Use Grant",
+        "url": "https://huggingface.co/bosonai/higgs-tts-3-4b/blob/main/LICENSE"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -30865,6 +30892,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/bosonai/higgs-tts-3-4b/blob/main/LICENSE",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/higgs_audio_tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -31352,9 +31380,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "Boson Higgs TTS 3 Research and Non-Commercial License, with a free Creator Use Grant",
+        "url": "https://huggingface.co/bosonai/higgs-tts-3-4b/blob/main/LICENSE"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -31446,6 +31474,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/bosonai/higgs-tts-3-4b/blob/main/LICENSE",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/higgs_audio_tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -34144,9 +34173,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "bilibili Model Use License Agreement",
+        "url": "https://huggingface.co/IndexTeam/IndexTTS-2.5/blob/main/LICENSE"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -34277,6 +34306,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/IndexTeam/IndexTTS-2.5/blob/main/LICENSE",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/index_tts2.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -34464,9 +34494,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "bilibili Model Use License Agreement",
+        "url": "https://huggingface.co/IndexTeam/IndexTTS-2.5/blob/main/LICENSE"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -34597,6 +34627,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/IndexTeam/IndexTTS-2.5/blob/main/LICENSE",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/index_tts2.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -34784,9 +34815,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "bilibili Model Use License Agreement",
+        "url": "https://huggingface.co/IndexTeam/IndexTTS-2.5/blob/main/LICENSE"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -34917,6 +34948,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/IndexTeam/IndexTTS-2.5/blob/main/LICENSE",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/index_tts2.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -35092,9 +35124,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "bilibili Model Use License Agreement",
+        "url": "https://huggingface.co/IndexTeam/IndexTTS-2/blob/main/LICENSE.txt"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -35225,6 +35257,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/IndexTeam/IndexTTS-2/blob/main/LICENSE.txt",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/index_tts2.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -35397,9 +35430,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "bilibili Model Use License Agreement",
+        "url": "https://huggingface.co/IndexTeam/IndexTTS-2/blob/main/LICENSE.txt"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -35530,6 +35563,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/IndexTeam/IndexTTS-2/blob/main/LICENSE.txt",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/index_tts2.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -35702,9 +35736,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "bilibili Model Use License Agreement",
+        "url": "https://huggingface.co/IndexTeam/IndexTTS-2/blob/main/LICENSE.txt"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -35835,6 +35869,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/IndexTeam/IndexTTS-2/blob/main/LICENSE.txt",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/index_tts2.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -36290,9 +36325,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/owensong/Inflect-Micro-v2"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -36355,6 +36390,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/owensong/Inflect-Micro-v2",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/inflect_v2.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -36499,9 +36535,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/Aratako/Irodori-TTS-500M-v3"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -36630,6 +36666,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/Aratako/Irodori-TTS-500M-v3",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -36774,9 +36811,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/Aratako/Irodori-TTS-500M-v3"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -36905,6 +36942,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/Aratako/Irodori-TTS-500M-v3",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -37091,9 +37129,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/Aratako/Irodori-TTS-600M-v3-VoiceDesign"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -37224,6 +37262,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/Aratako/Irodori-TTS-600M-v3-VoiceDesign",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -37411,9 +37450,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/Aratako/Irodori-TTS-600M-v3-VoiceDesign"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -37544,6 +37583,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/Aratako/Irodori-TTS-600M-v3-VoiceDesign",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -37907,9 +37947,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -38040,6 +38080,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -38227,9 +38268,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -38360,6 +38401,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -38547,9 +38589,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -38680,6 +38722,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -38867,9 +38910,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "MIT",
+        "url": "https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -39000,6 +39043,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -41057,9 +41101,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/KittenML/kitten-tts-mini-0.8"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -41116,6 +41160,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/KittenML/kitten-tts-mini-0.8",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/kitten_tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -43544,9 +43589,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "LFM Open License v1.0",
+        "url": "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B/blob/main/LICENSE"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -43614,6 +43659,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B/blob/main/LICENSE",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/lfm2_audio.md"
       ],
       "supported_languages": [
@@ -43806,9 +43852,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "LFM Open License v1.0",
+        "url": "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B/blob/main/LICENSE"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -43876,6 +43922,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B/blob/main/LICENSE",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/lfm2_audio.md"
       ],
       "supported_languages": [
@@ -44068,9 +44115,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "LFM Open License v1.0",
+        "url": "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B/blob/main/LICENSE"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -44138,6 +44185,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B/blob/main/LICENSE",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/lfm2_audio.md"
       ],
       "supported_languages": [
@@ -44330,9 +44378,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "LFM Open License v1.0",
+        "url": "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B/blob/main/LICENSE"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -44400,6 +44448,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B/blob/main/LICENSE",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/lfm2_audio.md"
       ],
       "supported_languages": [
@@ -44592,9 +44641,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "LFM Open License v1.0",
+        "url": "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B/blob/main/LICENSE"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -44662,6 +44711,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B/blob/main/LICENSE",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/lfm2_audio.md"
       ],
       "supported_languages": [
@@ -44854,9 +44904,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "LFM Open License v1.0",
+        "url": "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B/blob/main/LICENSE"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -44924,6 +44974,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B/blob/main/LICENSE",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/lfm2_audio.md"
       ],
       "supported_languages": [
@@ -45116,9 +45167,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "LFM Open License v1.0",
+        "url": "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B/blob/main/LICENSE"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -45186,6 +45237,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B/blob/main/LICENSE",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/lfm2_audio.md"
       ],
       "supported_languages": [
@@ -50389,9 +50441,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/maya-research/maya1"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -50470,6 +50522,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/maya-research/maya1",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/maya1.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -50661,9 +50714,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/maya-research/maya1"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -50742,6 +50795,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/maya-research/maya1",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/maya1.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -55065,9 +55119,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/Aratako/MioTTS-1.7B"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager, which also installs its MioCodec decoder (299 MB); installation and a compatible runtime are required.",
@@ -55160,6 +55214,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/Aratako/MioTTS-1.7B",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/miotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -55319,9 +55374,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/Aratako/MioTTS-1.7B"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager, which also installs its MioCodec decoder (299 MB); installation and a compatible runtime are required.",
@@ -55414,6 +55469,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/Aratako/MioTTS-1.7B",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/miotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -55573,9 +55629,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/Aratako/MioTTS-1.7B"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager, which also installs its MioCodec decoder (299 MB); installation and a compatible runtime are required.",
@@ -55668,6 +55724,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/Aratako/MioTTS-1.7B",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/miotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -58391,9 +58448,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -58484,6 +58541,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/moss_tts_local.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -58788,9 +58846,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -58881,6 +58939,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/moss_tts_local.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -59137,9 +59196,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano-100M"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -59239,6 +59298,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano-100M",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/moss_tts_nano.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -59483,9 +59543,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano-100M"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -59585,6 +59645,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano-100M",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/moss_tts_nano.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -59769,9 +59830,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-v1.5"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -59857,6 +59918,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-v1.5",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/moss_tts_v15.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -60024,9 +60086,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-v1.5"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -60112,6 +60174,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-v1.5",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/moss_tts_v15.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -60279,9 +60342,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-v1.5"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -60367,6 +60430,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-v1.5",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/moss_tts_v15.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -60531,9 +60595,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-TTSD-v1.0"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -60596,6 +60660,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/OpenMOSS-Team/MOSS-TTSD-v1.0",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/moss_ttsd.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -60760,9 +60825,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-TTSD-v1.0"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -60825,6 +60890,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/OpenMOSS-Team/MOSS-TTSD-v1.0",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/moss_ttsd.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -60989,9 +61055,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-TTSD-v1.0"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -61054,6 +61120,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/OpenMOSS-Team/MOSS-TTSD-v1.0",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/moss_ttsd.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -61260,9 +61327,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-VoiceGenerator"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -61353,6 +61420,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/OpenMOSS-Team/MOSS-VoiceGenerator",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/moss_voicegen.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -65359,9 +65427,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "NeuTTS Open License 1.0",
+        "url": "https://github.com/neuphonic/neutts/blob/main/LICENSE"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -65447,6 +65515,7 @@
         }
       },
       "sources": [
+        "https://github.com/neuphonic/neutts/blob/main/LICENSE",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/neutts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -86445,9 +86514,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "noncommercial",
+        "name": "CC-BY-NC-SA-4.0 and Llama 3.2 Community License",
+        "url": "https://huggingface.co/OuteAI/Llama-OuteTTS-1.0-1B"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -86525,6 +86594,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/OuteAI/Llama-OuteTTS-1.0-1B",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/outetts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/reports/outetts_validation.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -97009,8 +97079,8 @@
       },
       "license": {
         "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "name": "MIT for the voice repository; its Lessac training data is licensed for research only",
+        "url": "https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/lessac/medium/MODEL_CARD"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -97083,6 +97153,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/lessac/medium/MODEL_CARD",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/piper_tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -113437,9 +113508,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -113496,6 +113567,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -113648,9 +113720,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -113707,6 +113779,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -113859,9 +113932,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -113918,6 +113991,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -114070,9 +114144,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -114129,6 +114203,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -114281,9 +114356,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -114340,6 +114415,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -114492,9 +114568,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -114551,6 +114627,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -114703,9 +114780,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -114762,6 +114839,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -114914,9 +114992,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -114973,6 +115051,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -115125,9 +115204,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -115184,6 +115263,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -115336,9 +115416,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -115395,6 +115475,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -115547,9 +115628,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -115606,6 +115687,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -115758,9 +115840,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -115817,6 +115899,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -115969,9 +116052,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -116028,6 +116111,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -116180,9 +116264,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -116239,6 +116323,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -116391,9 +116476,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -116450,6 +116535,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -116602,9 +116688,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -116661,6 +116747,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -116813,9 +116900,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -116872,6 +116959,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -117024,9 +117112,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "GPL-3.0",
+        "url": "https://huggingface.co/ampixa/sanoTTS"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -117083,6 +117171,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ampixa/sanoTTS",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sanotts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -118970,9 +119059,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/ekwek/Soprano-1.1-80M"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -119033,6 +119122,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ekwek/Soprano-1.1-80M",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/soprano_tts.md"
       ],
       "supported_languages": [
@@ -119167,9 +119257,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/ekwek/Soprano-1.1-80M"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -119230,6 +119320,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/ekwek/Soprano-1.1-80M",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/soprano_tts.md"
       ],
       "supported_languages": [
@@ -119377,9 +119468,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/samuel-vitorino/sopro-v2-turbo"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -119444,6 +119535,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/samuel-vitorino/sopro-v2-turbo",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/sopro_tts.md"
       ],
       "supported_languages": [
@@ -128031,9 +128123,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "MIT; the model card limits use to research",
+        "url": "https://huggingface.co/microsoft/VibeVoice-1.5B"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -128108,6 +128200,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/microsoft/VibeVoice-1.5B",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -128257,9 +128350,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "MIT; the model card limits use to research",
+        "url": "https://huggingface.co/microsoft/VibeVoice-1.5B"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -128334,6 +128427,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/microsoft/VibeVoice-1.5B",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -128483,9 +128577,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "conditional",
+        "name": "MIT; a third-party upload of VibeVoice 7B, whose maker limits use to research",
+        "url": "https://huggingface.co/vibevoice/VibeVoice-7B"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -128560,6 +128654,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/vibevoice/VibeVoice-7B",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
@@ -132348,9 +132443,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "permitted",
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/openbmb/VoxCPM-0.5B"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -132418,6 +132513,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/openbmb/VoxCPM-0.5B",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/voxcpm1.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/tts.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
@@ -138385,9 +138481,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "noncommercial",
+        "name": "CC-BY-NC (model weights); Apache-2.0 (code)",
+        "url": "https://huggingface.co/k2-fsa/ZipVoice"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -138462,6 +138558,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/k2-fsa/ZipVoice",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/zipvoice.md"
       ],
       "supported_languages": [
@@ -138603,9 +138700,9 @@
         }
       },
       "license": {
-        "commercial_use": "unknown",
-        "name": "Not verified",
-        "url": ""
+        "commercial_use": "noncommercial",
+        "name": "CC-BY-NC (model weights); Apache-2.0 (code)",
+        "url": "https://huggingface.co/k2-fsa/ZipVoice"
       },
       "package_availability": {
         "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
@@ -138680,6 +138777,7 @@
         }
       },
       "sources": [
+        "https://huggingface.co/k2-fsa/ZipVoice",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/zipvoice.md"
       ],
       "supported_languages": [

@@ -209,3 +209,30 @@ def test_miotts_is_installable_with_its_codec_as_a_component():
     for codec in ("miocodec_q8_0", "miocodec_f16", "miocodec_orig"):
         assert package_metadata(codec)["entry_role"] == "component"
 
+
+def test_every_offered_speech_model_names_its_licence():
+    unverified = [
+        package["id"]
+        for package in inventory()["packages"]
+        if (metadata := package_metadata(package["id"]))["entry_role"] == "model"
+        and metadata["voice_mode"] != "none"
+        and metadata["package_availability"]["status"] in {"installable", "manual_setup"}
+        and metadata["license"]["name"] == "Not verified"
+    ]
+    assert unverified == []
+    # Read from the authors' own cards and licences on 29 November 2026.
+    expected = {
+        "echo_tts_q8_0": "noncommercial",
+        "zipvoice_distill_q8_0": "noncommercial",
+        "outetts_1_0_1b_q8_0": "noncommercial",
+        "habibi_unified": "noncommercial",
+        "habibi_alg": "unknown",
+        "higgs_audio_tts_4b_q8_0": "conditional",
+        "index_tts2_5_q8_0": "conditional",
+        "neutts_2e_orig": "conditional",
+        "miotts_1_7b_q8_0": "permitted",
+    }
+    for model, commercial_use in expected.items():
+        assert package_metadata(model)["license"]["commercial_use"] == commercial_use, model
+    # A variant nobody could read stays unverified rather than inheriting its family's.
+    assert package_metadata("irodori_tts_v4_1_anime_q8_0")["license"]["name"] == "Not verified"
