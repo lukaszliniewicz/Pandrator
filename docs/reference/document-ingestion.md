@@ -388,7 +388,7 @@ audiobook chapter markers.
 | `audiobook_chunking` | `model` | Use the captured TTS model's narration budget, or select `manual` for a custom limit. |
 | `max_sentence_length` | `200` | Custom limit in manual mode; ignored by model mode. Previously saved explicit lengths remain manual until changed. |
 | `enable_sentence_appending` | `true` | Appends short neighboring sentences when the combined segment remains within the length policy. |
-| `enable_nemo_normalization` | `true` | Applies deterministic written-to-spoken normalization only when the selected source language is supported. `auto` no longer silently means English. |
+| `enable_nemo_normalization` | `true` | Applies deterministic written-to-spoken normalization only when the selected source language is supported. `auto` no longer silently means English. NeMo is not installed on Windows, where this step is skipped. |
 | `normalize_all_caps` | `true` | Normalizes likely all-caps words while protecting common acronyms, Roman numerals, and chapter structure. |
 | `remove_diacritics` | `false` | Transliterate/remove diacritics only when explicitly requested; this can damage names and meaning. |
 | `remove_quotation_marks` | `false` | Strips quotation marks only when explicitly requested. |
@@ -409,7 +409,7 @@ deleting it while Pandrator is stopped costs only time, and the oldest entries
 go when it passes about 450 MB. When at least 64 pieces of a text are not in
 the cache, NeMo normalizes them in up to four worker processes, each with its
 own copy of the grammars (about 300 MB of memory); the workers end with the
-preparation. If NeMo or the sentence segmenter fails to load, the text is
+preparation. On Windows, which has no NeMo, nothing is started. If NeMo or the sentence segmenter fails to load, the text is
 prepared without normalization or with rule-based sentence splitting, a
 warning is logged, and a preparation a minute or more later tries the model
 again.

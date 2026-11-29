@@ -289,7 +289,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.15.1",
+            "default": "0.16.0",
             "title": "Application Version",
             "type": "string"
           },

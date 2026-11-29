@@ -38,7 +38,9 @@ start upgrades the database before the app opens. It first copies the
 databases and settings to `backups/pre-web-<date and time>` in the data folder,
 then upgrades in a single step: if the process is stopped or the machine loses
 power part way, the library is left as it was, and the next start begins again
-with a new backup. On a large library this takes minutes.
+with a new backup. On a large library this takes minutes, up to a quarter of
+an hour; the last of them check every reference in the database, and the
+progress page says so.
 
 Pandrator answers meanwhile. The browser shows a progress page naming the step
 (backing up, upgrading, step 3 of 5, starting) and opens the app by
