@@ -1241,7 +1241,7 @@ def test_a_preview_or_refused_start_does_not_store_the_choice(case):
     finally:
         generation.cleanup_prepared_start(prepared)
     with case["services"]["database"].session() as session:
-        assert not plans.speaker_plan_waived(session, revision_id)
+        assert plans.speaker_plan_waiver(session, revision_id) is None
 
 
 def test_the_choice_follows_topology_edits(case):
@@ -1254,7 +1254,9 @@ def test_the_choice_follows_topology_edits(case):
         segment_id=_first_segment_id(case, revision_id), cursor=3, text_layer="display",
     )
     with case["services"]["database"].session() as session:
-        assert plans.speaker_plan_waived(session, split["plan_revision_id"])
+        assert plans.speaker_plan_waiver(
+            session, split["plan_revision_id"]
+        ) == adopted["id"]
     with case["services"]["database"].immediate_session() as session:
         staged = case["services"]["generation"].revise_topology_in_session(
             session,
@@ -1268,7 +1270,9 @@ def test_the_choice_follows_topology_edits(case):
             },
             activate=False,
         )
-        assert plans.speaker_plan_waived(session, staged["plan_revision_id"])
+        assert plans.speaker_plan_waiver(
+            session, staged["plan_revision_id"]
+        ) == adopted["id"]
 
 
 def test_restoring_an_unacknowledged_revision_is_not_acknowledged(case):
@@ -1285,7 +1289,7 @@ def test_restoring_an_unacknowledged_revision_is_not_acknowledged(case):
     )["plan_revision_id"]
     with case["services"]["database"].session() as session:
         # The restore writes the target's settings, which never held the choice.
-        assert not plans.speaker_plan_waived(session, restored)
+        assert plans.speaker_plan_waiver(session, restored) is None
         with pytest.raises(ValueError, match="no adopted speaker plan"):
             plans.refuse_missing_speaker_plan(
                 session, restored, {"casting_enabled": True}
@@ -1454,6 +1458,81 @@ def test_start_route_names_the_lost_speaker_plan_and_accepts_the_acknowledgement
         headers=case["headers"],
     )
     assert started.status_code == 202, started.get_json()
+
+
+def test_the_acknowledgement_holds_only_for_the_plan_it_names(case):
+    earlier = _adopted(case)
+    revision_id = _lost_plan_revision(case)
+    generation = case["services"]["generation"]
+    # A real start records the plan this revision went without.
+    started = generation.start(
+        case["session_id"], run_override=_cast_override(), allow_without_speaker_plan=True
+    )
+    assert started["id"]
+    _cancel_run(case, started["id"])
+    with case["services"]["database"].session() as session:
+        assert plans.speaker_plan_waiver(session, revision_id) == earlier["id"]
+    # A later plan is made and adopted on that revision.
+    later = adopt(case, create(case, expected_plan_revision_id=revision_id))
+    assert later["status"] == "adopted"
+    split = _revise(
+        case, revision_id, action="split",
+        segment_id=_first_segment_id(case, revision_id), cursor=3, text_layer="display",
+    )
+    later_revision = split["plan_revision_id"]
+    if _has_plan(case, later_revision):
+        # No entry survives this edit: the plan rows the edit carried are
+        # dropped, which stands for an edit that keeps none of them.
+        _drop_carried_plan(case, later_revision)
+    with case["services"]["database"].session() as session:
+        # The edit copied the acknowledgement, which named the earlier plan.
+        assert plans.speaker_plan_waiver(session, later_revision) == earlier["id"]
+    with pytest.raises(ValueError) as refused:
+        generation.start(case["session_id"], run_override=_cast_override())
+    assert f"(performance plan {later['id']})" in str(refused.value)
+    retried = generation.start(
+        case["session_id"], run_override=_cast_override(), allow_without_speaker_plan=True
+    )
+    assert retried["id"]
+    with case["services"]["database"].session() as session:
+        settings = session.get(m.GenerationPlanRevision, later_revision).settings_json
+        assert settings[plans.SPEAKER_PLAN_WAIVER_KEY] == {"plan_id": later["id"]}
+
+
+def _cancel_run(case, run_id):
+    """Leave the session idle: no worker runs in the test to finish the run."""
+    with case["services"]["database"].session() as session:
+        run = session.get(m.GenerationRun, run_id)
+        run.status = "cancelled"
+        if run.job_id is not None:
+            session.get(m.Job, run.job_id).status = "cancelled"
+
+
+def test_an_acknowledgement_for_another_plan_does_not_count(case):
+    adopted = _adopted(case)
+    revision_id = _lost_plan_revision(case)
+    settings = {"casting_enabled": True}
+    with case["services"]["database"].session() as session:
+        plans.waive_speaker_plan(session, revision_id, "some-earlier-plan")
+        assert plans.speaker_plan_waiver(session, revision_id) == "some-earlier-plan"
+        notice = plans.missing_speaker_plan(session, revision_id, settings)
+        assert notice is not None and notice["plan_id"] == adopted["id"]
+        # A value that names no plan is no acknowledgement at all.
+        revision = session.get(m.GenerationPlanRevision, revision_id)
+        revision.settings_json = {**revision.settings_json, plans.SPEAKER_PLAN_WAIVER_KEY: True}
+        assert plans.speaker_plan_waiver(session, revision_id) is None
+        assert plans.missing_speaker_plan(session, revision_id, settings) is not None
+        plans.waive_speaker_plan(session, revision_id, adopted["id"])
+        assert plans.missing_speaker_plan(session, revision_id, settings) is None
+
+
+def _has_plan(case, revision_id):
+    with case["services"]["database"].session() as session:
+        return session.scalar(
+            select(m.PerformancePlan.id).where(
+                m.PerformancePlan.plan_revision_id == revision_id
+            )
+        ) is not None
 
 
 def test_a_stale_ancestor_plan_can_still_be_copied_across_a_split(case):

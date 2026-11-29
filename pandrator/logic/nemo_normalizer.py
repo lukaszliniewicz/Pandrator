@@ -6,6 +6,7 @@ import multiprocessing
 import os
 import re
 import threading
+import time
 from collections.abc import Callable
 from importlib import metadata
 
@@ -60,7 +61,11 @@ _LEADING_APOSTROPHE_WORD_RE = re.compile(r"(?<!\w)(['’])([^\W\d_]+)")
 _MAX_WORDS_PER_NORMALIZATION_UNIT = 300
 
 _NORMALIZER_CACHE = {}
-_FAILED_LANGUAGES = set()
+# A failure to load NeMo's grammars is remembered for a minute per language,
+# not for the life of the process: a download that failed, or a cache another
+# process was still writing, is tried again by a later text.
+_FAILED_AT: dict[str, float] = {}
+_RETRY_AFTER_S = 60.0
 _NORMALIZER_LOCK = threading.RLock()
 # Every option ``_create_normalizer`` and ``_call_normalizer`` pass that
 # shapes NeMo's answer; the text pipeline cache keys on them.
@@ -143,22 +148,25 @@ def _create_normalizer(language: str):
 
 def _get_normalizer(language: str):
     with _NORMALIZER_LOCK:
-        if language in _FAILED_LANGUAGES:
-            return None
         if language in _NORMALIZER_CACHE:
             return _NORMALIZER_CACHE[language]
+        failed_at = _FAILED_AT.get(language)
+        if failed_at is not None and time.monotonic() - failed_at < _RETRY_AFTER_S:
+            return None
 
         try:
             normalizer = _create_normalizer(language)
         except Exception as exc:
-            _FAILED_LANGUAGES.add(language)
+            _FAILED_AT[language] = time.monotonic()
             logging.warning(
-                "NeMo text normalization is unavailable for language '%s': %s",
+                "NeMo text normalization is unavailable for language '%s' "
+                "(tried again after a minute): %s",
                 language,
                 exc,
             )
             return None
 
+        _FAILED_AT.pop(language, None)
         _NORMALIZER_CACHE[language] = normalizer
         return normalizer
 
@@ -376,17 +384,24 @@ def _core_normalizer(
     """NeMo's answer for a core: a worker's, or computed here.
 
     ``normalizer`` is the one already loaded, if any; otherwise it is loaded
-    on the first core that needs it.
+    on the first core that needs it. What that load answered is kept for the
+    rest of this text, ``None`` included, so a text is never part normalised
+    and part not.
     """
+    looked_up = normalizer is not None
+    loaded = normalizer
 
     def compute(core: str) -> str:
+        nonlocal looked_up, loaded
         found = answered.get(core)
         if found is not None:
             ok, value = found
             if ok:
                 return value
             raise _WorkerFailure(value)
-        loaded = normalizer if normalizer is not None else _get_normalizer(language)
+        if not looked_up:
+            looked_up = True
+            loaded = _get_normalizer(language)
         if loaded is None:
             raise _NormalizerUnavailable(language)
         return _call_normalizer(loaded, core)

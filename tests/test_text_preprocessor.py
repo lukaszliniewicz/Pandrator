@@ -983,7 +983,7 @@ class TextPipelineCacheSeamTests(unittest.TestCase):
             patch("pandrator.logic.nemo_normalizer._get_normalizer", return_value=normalizer),
             patch("pandrator.logic.sentence_segmenter._create_segmenter", return_value=segmenter),
             patch.object(sentence_segmenter, "_SEGMENTER", None),
-            patch.object(sentence_segmenter, "_SEGMENTER_FAILED", False),
+            patch.object(sentence_segmenter, "_SEGMENTER_FAILED_AT", None),
         ):
             uncached = preprocess_text(text, settings)
             cold_cache = self._cache()

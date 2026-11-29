@@ -2277,17 +2277,27 @@ def _lineage_ancestors(session, revision_id: str) -> Iterator[str]:
 # its lineage adopted. Topology edits copy a revision's settings to the
 # revision they write, and the plan store copies the choice when it stores a
 # plan again and some block's text lives on, so the choice follows the blocks;
-# a revision stored from wholly new text starts without it.
+# a revision stored from wholly new text starts without it. The choice names
+# the plan it was made for, and holds only while that plan is the one the
+# revision would go without: once a later plan is adopted in the lineage, a
+# revision without it is asked again.
 SPEAKER_PLAN_WAIVER_KEY = "_speaker_plan_waiver"
 
 
-def speaker_plan_waived(session, revision_id: str) -> bool:
+def speaker_plan_waiver(session, revision_id: str) -> str | None:
+    """The plan ``revision_id`` was acknowledged to go without, if it names one."""
     settings = session.scalar(
         select(m.GenerationPlanRevision.settings_json).where(
             m.GenerationPlanRevision.id == revision_id
         )
     )
-    return isinstance(settings, dict) and bool(settings.get(SPEAKER_PLAN_WAIVER_KEY))
+    if not isinstance(settings, dict):
+        return None
+    acknowledgement = settings.get(SPEAKER_PLAN_WAIVER_KEY)
+    if not isinstance(acknowledgement, dict):
+        return None
+    plan_id = acknowledgement.get("plan_id")
+    return plan_id if isinstance(plan_id, str) else None
 
 
 def waive_speaker_plan(session, revision_id: str, plan_id: str) -> None:
@@ -2310,14 +2320,18 @@ def missing_speaker_plan(
     markup, so a revision that lost its plan voices its dialogue as narration.
     ``None`` when casting is off, performance is on (which refuses on its
     own), this revision has an adopted plan, or no ancestor adopted one.
-    ``None`` too when the revision was acknowledged to go without it
-    (``waive_speaker_plan``).
+    ``None`` too when the revision was acknowledged to go without that plan
+    (``waive_speaker_plan``); an acknowledgement given for another plan does
+    not count.
     """
     if not settings.get("casting_enabled") or settings.get("performance_enabled"):
         return None
-    if speaker_plan_waived(session, revision_id):
+    notice = ancestor_adopted_plan(session, revision_id)
+    if notice is None:
         return None
-    return ancestor_adopted_plan(session, revision_id)
+    if speaker_plan_waiver(session, revision_id) == notice["plan_id"]:
+        return None
+    return notice
 
 
 def ancestor_adopted_plan(

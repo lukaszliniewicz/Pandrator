@@ -624,7 +624,7 @@ def test_the_speaker_plan_acknowledgement_follows(case):
         case, [SENTENCES[0], SENTENCES[1], "Membership doubled."], force_new=True
     )
     with case["services"]["database"].session() as session:
-        assert plans.speaker_plan_waived(session, new_revision)
+        assert plans.speaker_plan_waiver(session, new_revision) == adopted["id"]
 
 
 def test_the_speaker_plan_acknowledgement_is_asked_again_for_new_text(case):
@@ -648,7 +648,7 @@ def test_the_speaker_plan_acknowledgement_is_asked_again_for_new_text(case):
     )
     assert not any(_lineage(case, new_revision).values())
     with case["services"]["database"].session() as session:
-        assert not plans.speaker_plan_waived(session, new_revision)
+        assert plans.speaker_plan_waiver(session, new_revision) is None
 
 
 def test_written_by_an_edit(case):

@@ -25,7 +25,7 @@ def _pipeline_version(name: str) -> str:
 
 class SentenceSegmenterTests(unittest.TestCase):
     def setUp(self):
-        for name, value in (("_SEGMENTER", None), ("_SEGMENTER_FAILED", False)):
+        for name, value in (("_SEGMENTER", None), ("_SEGMENTER_FAILED_AT", None)):
             patched = patch.object(sentence_segmenter, name, value)
             patched.start()
             self.addCleanup(patched.stop)
@@ -65,6 +65,26 @@ class SentenceSegmenterTests(unittest.TestCase):
         self.assertIsNone(sentence_segmenter.split_text("One. Two."))
         self.assertFalse(sentence_segmenter.is_available())
 
+    def test_a_failed_model_is_tried_again_after_a_minute(self):
+        stand_in = MagicMock()
+        clock = {"now": 0.0}
+        with (
+            patch.object(
+                sentence_segmenter,
+                "_create_segmenter",
+                side_effect=[RuntimeError("download failed"), stand_in],
+            ) as create_segmenter,
+            patch.object(sentence_segmenter.time, "monotonic", lambda: clock["now"]),
+        ):
+            self.assertIsNone(sentence_segmenter._get_segmenter())
+            clock["now"] = 30.0
+            self.assertIsNone(sentence_segmenter._get_segmenter())
+            self.assertEqual(1, create_segmenter.call_count)
+            clock["now"] = 61.0
+            self.assertIs(sentence_segmenter._get_segmenter(), stand_in)
+            self.assertEqual(2, create_segmenter.call_count)
+            self.assertIsNone(sentence_segmenter._SEGMENTER_FAILED_AT)
+
     @patch("pandrator.logic.sentence_segmenter._create_segmenter")
     def test_predict_boundaries_preserves_probabilities_and_character_indices(self, create_segmenter):
         segmenter = MagicMock()
@@ -96,7 +116,7 @@ class SentenceSegmenterTests(unittest.TestCase):
 
 class ScalarSentenceBoundaryContractTests(unittest.TestCase):
     def setUp(self):
-        for name, value in (("_SEGMENTER", None), ("_SEGMENTER_FAILED", False)):
+        for name, value in (("_SEGMENTER", None), ("_SEGMENTER_FAILED_AT", None)):
             patched = patch.object(sentence_segmenter, name, value)
             patched.start()
             self.addCleanup(patched.stop)
@@ -144,7 +164,7 @@ class ScalarSentenceBoundaryContractTests(unittest.TestCase):
 
 class SentenceSegmenterCacheTests(unittest.TestCase):
     def setUp(self):
-        for name, value in (("_SEGMENTER", None), ("_SEGMENTER_FAILED", False)):
+        for name, value in (("_SEGMENTER", None), ("_SEGMENTER_FAILED_AT", None)):
             patched = patch.object(sentence_segmenter, name, value)
             patched.start()
             self.addCleanup(patched.stop)

@@ -358,13 +358,13 @@ def test_transient_acquisition_denial_does_not_poison_loader_or_reload_model(
     monkeypatch.setitem(sys.modules, "wtpsplit_lite", fake_module)
     monkeypatch.setattr(sentence_segmenter, "_ONNX_RUNTIME_IMPORT_ERROR", None)
     monkeypatch.setattr(sentence_segmenter, "_SEGMENTER", None)
-    monkeypatch.setattr(sentence_segmenter, "_SEGMENTER_FAILED", False)
+    monkeypatch.setattr(sentence_segmenter, "_SEGMENTER_FAILED_AT", None)
     resolve = Mock(side_effect=[ModelAcquisitionDenied(), bundle])
     monkeypatch.setattr(sentence_segmenter, "resolve_sentence_segmenter_assets", resolve)
 
     with model_acquisition_scope(None):
         assert sentence_segmenter.is_available() is False
-    assert sentence_segmenter._SEGMENTER_FAILED is False
+    assert sentence_segmenter._SEGMENTER_FAILED_AT is None
 
     with model_acquisition_scope(lambda: None):
         assert sentence_segmenter.is_available() is True

@@ -1,6 +1,8 @@
 """Queue declarations for local execution resources."""
 
+import math
 import socket
+import time
 
 import pytest
 
@@ -216,7 +218,8 @@ def test_implicit_continuation_transcription_claims_stt_resources(tmp_path, monk
     from pandrator.logic import sentence_segmenter
 
     monkeypatch.setattr(sentence_segmenter, "_SEGMENTER", None)
-    monkeypatch.setattr(sentence_segmenter, "_SEGMENTER_FAILED", True)
+    monkeypatch.setattr(sentence_segmenter, "_SEGMENTER_FAILED_AT", time.monotonic())
+    monkeypatch.setattr(sentence_segmenter, "_RETRY_AFTER_S", math.inf)
 
     paths = prepare_web_test_data_root(tmp_path)
     database = Database(paths.database)

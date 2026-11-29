@@ -3,6 +3,7 @@
 import logging
 import re
 import threading
+import time
 from collections.abc import Callable
 from importlib import import_module, metadata
 from typing import TYPE_CHECKING, cast
@@ -21,7 +22,7 @@ if TYPE_CHECKING:
     from typing import Any
 
     from numpy import floating
-    from numpy.typing import NDArray
+    from numpy.typing import NDArray  # noqa: F401  (read in a cast string)
 
 WTPSPLIT_THRESHOLD = 0.05
 WTPSPLIT_BOUNDARY_THRESHOLD = 0.25
@@ -36,7 +37,11 @@ _SPLIT_OPTIONS = {
 }
 _PARAGRAPH_BOUNDARY_RE = re.compile(r"\r?\n+")
 _SEGMENTER = None
-_SEGMENTER_FAILED = False
+# A failure to load the model is remembered for a minute, not for the life of
+# the process: a download that failed, or a cache another process was still
+# writing, is tried again by a later text.
+_SEGMENTER_FAILED_AT: float | None = None
+_RETRY_AFTER_S = 60.0
 _SEGMENTER_LOCK = threading.RLock()
 
 # Load ONNX Runtime before SciPy-family native libraries
@@ -65,13 +70,16 @@ def _create_segmenter():
 
 
 def _get_segmenter():
-    global _SEGMENTER, _SEGMENTER_FAILED
+    global _SEGMENTER, _SEGMENTER_FAILED_AT
 
     with _SEGMENTER_LOCK:
-        if _SEGMENTER_FAILED:
-            return None
         if _SEGMENTER is not None:
             return _SEGMENTER
+        if (
+            _SEGMENTER_FAILED_AT is not None
+            and time.monotonic() - _SEGMENTER_FAILED_AT < _RETRY_AFTER_S
+        ):
+            return None
 
         try:
             _SEGMENTER = _create_segmenter()
@@ -79,10 +87,15 @@ def _get_segmenter():
             logging.debug("wtpsplit-lite sentence segmentation is unavailable: %s", exc)
             return None
         except Exception as exc:
-            _SEGMENTER_FAILED = True
-            logging.warning("wtpsplit-lite sentence segmentation is unavailable: %s", exc)
+            _SEGMENTER_FAILED_AT = time.monotonic()
+            logging.warning(
+                "wtpsplit-lite sentence segmentation is unavailable "
+                "(tried again after a minute): %s",
+                exc,
+            )
             return None
 
+        _SEGMENTER_FAILED_AT = None
         return _SEGMENTER
 
 

@@ -303,6 +303,67 @@ class NeMoNormalizerCacheTests(unittest.TestCase):
         self.assertEqual(0, again.hits)
 
 
+class NeMoNormalizerRetryTests(unittest.TestCase):
+    """A failed load is remembered for a minute, and asked for once per text."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.cache_path = Path(self.temporary.name) / "cache" / "text-pipeline.sqlite3"
+        for name in ("_NORMALIZER_CACHE", "_FAILED_AT"):
+            patched = patch.dict(getattr(nemo_normalizer, name), clear=True)
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def test_a_language_that_failed_to_load_is_tried_again_after_a_minute(self):
+        normalizer = MagicMock()
+        clock = {"now": 0.0}
+        with (
+            patch.object(
+                nemo_normalizer,
+                "_create_normalizer",
+                side_effect=[RuntimeError("cache still being written"), normalizer],
+            ) as create_normalizer,
+            patch.object(nemo_normalizer.time, "monotonic", lambda: clock["now"]),
+        ):
+            self.assertIsNone(nemo_normalizer._get_normalizer("en"))
+            clock["now"] = 30.0
+            self.assertIsNone(nemo_normalizer._get_normalizer("en"))
+            self.assertEqual(1, create_normalizer.call_count)
+            clock["now"] = 61.0
+            self.assertIs(nemo_normalizer._get_normalizer("en"), normalizer)
+            self.assertEqual(2, create_normalizer.call_count)
+
+        self.assertNotIn("en", nemo_normalizer._FAILED_AT)
+        self.assertIs(nemo_normalizer._NORMALIZER_CACHE["en"], normalizer)
+
+    @patch(
+        "pandrator.logic.nemo_normalizer._create_normalizer",
+        side_effect=RuntimeError("no grammars"),
+    )
+    def test_a_text_asks_for_the_normalizer_once_even_when_it_fails(self, create_normalizer):
+        text = "Pay 5 dollars.\n\nIt costs $12.\n\nSee you on 3 May."
+        clock = {"now": 0.0}
+
+        def advancing() -> float:
+            clock["now"] += 61.0
+            return clock["now"]
+
+        cache = TextPipelineCache(self.cache_path)
+        self.addCleanup(cache.close)
+        with (
+            patch.object(nemo_normalizer, "_cache_identity", return_value={"language": "en"}),
+            patch.object(nemo_normalizer, "_worker_count", return_value=0),
+            patch.object(nemo_normalizer.time, "monotonic", advancing),
+            using(cache),
+        ):
+            result = nemo_normalizer.normalize_text_for_tts(text, "en")
+        cache.close()
+
+        self.assertEqual(text, result)
+        self.assertEqual(1, create_normalizer.call_count)
+
+
 class NeMoNormalizerWorkerTests(unittest.TestCase):
     """The real NeMo: the same answers whether workers or this process run it."""
 

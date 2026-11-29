@@ -302,7 +302,7 @@ class AudiobookChunkingIntegrationTests(unittest.TestCase):
             mock.patch("pandrator.logic.sentence_segmenter._create_segmenter", return_value=segmenter) as create_segmenter,
             mock.patch.dict("pandrator.logic.nemo_normalizer._NORMALIZER_CACHE", clear=True),
             mock.patch.object(sentence_segmenter_module, "_SEGMENTER", None),
-            mock.patch.object(sentence_segmenter_module, "_SEGMENTER_FAILED", False),
+            mock.patch.object(sentence_segmenter_module, "_SEGMENTER_FAILED_AT", None),
         ):
             _result, _artifact, cold_rows = self._prepare(source, settings)
             cache_file = self.paths.root / "cache" / "text-pipeline.sqlite3"
