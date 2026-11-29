@@ -2038,7 +2038,7 @@
     if (!selectedHistoryRun || outputRunBusy(selectedHistoryRun.id)) return;
     if (
       !window.confirm(
-        `Delete ${selectedHistoryRun.label}, including its audio takes, assembled audio, timing repairs, and regeneration history? This cannot be undone.`
+        `Delete ${selectedHistoryRun.label}, with its assembled audio, timing repairs, regeneration history and the audio takes it made? Takes that a later speech plan or another run uses are kept. This cannot be undone.`
       )
     )
       return;
@@ -3379,7 +3379,7 @@
                 outputRunBusy(selectedHistoryRun?.id ?? selectedRun.id)}
               class="action text-red-500"
               title={selectedRun
-                ? 'Delete this run and its generated audio'
+                ? 'Delete this run and the audio only it uses'
                 : 'Choose a run from Audio view to delete it'}
               ><Trash2 size={14} /> Delete run</button
             >

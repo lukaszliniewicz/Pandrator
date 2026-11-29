@@ -31,6 +31,30 @@ For a native installation, downloading and running a newer Manager executable
 or AppImage updates the entry point. It should discover the remembered
 workspace; if prompted, select the same parent directory as before.
 
+## The first start after an upgrade
+
+When a new version changes how the library is stored, as 0.16 does, its first
+start upgrades the database before the app opens. It first copies the
+databases and settings to `backups/pre-web-<date and time>` in the data folder,
+then upgrades in a single step: if the process is stopped or the machine loses
+power part way, the library is left as it was, and the next start begins again
+with a new backup. On a large library this takes minutes.
+
+Pandrator answers meanwhile. The browser shows a progress page naming the step
+(backing up, upgrading, step 3 of 5, starting) and opens the app by
+itself when it is ready; a tab of the app left open moves to that page and
+back. **Open** in Manager shows the same page and signs you in once the app
+opens. Leave Pandrator and Manager running while it is shown. If the upgrade
+fails, the page stays up with the reason (on the computer running Pandrator,
+also where the log and the backup are), and the library is as it was before
+the upgrade started. Background work started meanwhile waits for the upgrade
+to finish.
+
+For scripts and agents, `GET /api/v1/health` answers 200 with `ready: false`
+and a `startup` object (phase, step and step count) while the server prepares,
+and `ready: true` once the app serves. Every other API route answers 503 with
+the code `starting` until then.
+
 ## Jobs survive the browser
 
 Closing a browser tab does not stop transcription, generation, assembly,

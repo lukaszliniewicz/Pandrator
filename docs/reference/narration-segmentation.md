@@ -22,10 +22,21 @@ settings dialog, or **Save narration settings** in Speech plan.
 When starting generation with current settings, Pandrator checks the effective
 length before showing the recording preview. If it changed, untouched automatic
 narration is resegmented into a new plan first; the preview uses that new plan.
-The previous plan and recordings remain in history. Plans with edits, annotations, optimized text, or sound placements keep their
-boundaries and show an explanation. Explicitly
-selected historical run settings keep their frozen plan. Changing sentence-packing
-or dialogue settings still requires rerunning **Segment narration**.
+The new plan keeps every block whose content did not change, with its
+recordings; earlier plans remain in history. Plans with edits, annotations,
+optimized text, or sound placements keep their boundaries and show an
+explanation. Explicitly selected historical run settings keep their frozen plan.
+Changing sentence-packing or dialogue settings still requires rerunning
+**Segment narration**.
+
+Rerunning **Segment narration**, like **Prepare speech plan**, stores the plan
+again rather than starting over. Every block whose content did not change is
+kept with its recordings, voice, marks and speaker-plan entry. A block with the
+same words but another pause or paragraph flag is a new block, and it takes its
+predecessor's recording when that recording was made from the same words with
+the voice and settings it would use now. Blocks whose words changed, and blocks
+cut from or joined out of others, need new audio. Version history names the
+revision "Prepare speech plan again".
 
 Custom limits can exceed automatic targets. Actual model input and output limits
 still apply. Irodori requests that cannot be shown to fit its text window fail
@@ -98,7 +109,9 @@ adds the selected boundary and voice-change gaps. Changing pause settings can
 therefore reuse these raw takes. Playlist playback follows the assembly pause
 metadata, including internal voice-change gaps; individual auditions play raw
 takes. Browser playback timing is approximate, while exported PCM assembly uses
-frame positions. Neither adds a gap after the last playable block.
+frame positions. Neither adds a gap after the last playable block. A run that
+renders only some blocks (missing or stale audio) is assembled with every
+block's pause, taken from the whole book, so the blocks it kept keep theirs.
 
 Unmarked historical takes may already contain voice-change padding; they retain
 that audio and are not padded internally again. Existing frozen generation runs

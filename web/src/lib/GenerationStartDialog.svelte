@@ -696,7 +696,7 @@
         <span
           >Generate without the speaker plan. Characters it assigned will not
           get their own voices. The choice is kept for this revision and the
-          revisions edited from it.</span
+          revisions edited or prepared again from it.</span
         >
       </label>
     {/if}

@@ -22,8 +22,9 @@ available selected audio, not artistic quality or rendering success.
 `audio_version_side="before"` selects the pinned baseline of a recast audio
 version. Ordinary runs, including RVC runs, use `after`; they have no separate
 before/after recast manifest. The generated and inherited counts partition
-effective selections. Run-owned takes can be inherited shared-artifact copies,
-so `run_audio_count` overlaps those counts.
+effective selections. A run that renders only missing or stale blocks lists
+the takes it keeps instead of copying them, and those listed takes still show
+the run that made them, so `run_audio_count` overlaps the inherited count.
 
 The operation ID is the durable admission job ID. Cancellation through
 `pandrator_cancel_work` also follows its validated child after preparation succeeds.

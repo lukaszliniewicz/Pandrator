@@ -510,6 +510,37 @@ def test_no_plan_is_carried_when_no_entry_is(case):
     assert missing is not None and missing["plan_id"] == adopted["id"]
 
 
+def test_a_copy_onto_a_revision_prepared_again_judges_as_the_store_did(case):
+    # docs/speech-performance.md says so: preparing again carries every entry
+    # that still holds, so a revision it left without a plan has none that a
+    # copy could carry either, though its blocks have a lineage. The copy
+    # starts unanalysed, whether the text was kept or is wholly new.
+    revision, ids = _rebuild(case, [_record(index, "<em>cross</em>") for index in range(3)])
+    case["revision_id"], case["segment_ids"] = revision, ids
+    adopted = _adopt_xml_plan(case, dict.fromkeys(range(3), "<em>cross</em>"), locked=True)
+    new_revision, new_ids = _rebuild(
+        case, [_record(index, "<em>calm</em>") for index in range(3)], force_new=True
+    )
+    assert _plan_on(case, new_revision) is None
+    assert all(_lineage(case, new_revision).values())
+    case["revision_id"], case["segment_ids"] = new_revision, new_ids
+    copied = create(case, annotation_format="xml", copy_from_id=adopted["id"])
+    assert (copied["copied_count"], copied["skipped_count"]) == (0, 3)
+
+    other_revision, other_ids = _rebuild(
+        case,
+        [
+            "A wholly new line, said aloud.",
+            "Nothing in this source matches the earlier speech plan.",
+        ],
+        force_new=True,
+    )
+    assert not any(_lineage(case, other_revision).values())
+    case["revision_id"], case["segment_ids"] = other_revision, other_ids
+    fresh = create(case, annotation_format="xml", copy_from_id=adopted["id"])
+    assert fresh["copied_count"] == 0
+
+
 @pytest.mark.parametrize("own", ["<em>cross</em>", None])
 def test_a_block_whose_markup_stayed_keeps_its_entry_under_its_new_id(case, own):
     revision, ids = _rebuild(case, _first_with(own))

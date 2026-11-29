@@ -104,6 +104,10 @@ than a silent remap.
 A stale plan is not lost work. An adopted plan stays in use after an edit,
 judged block by block (see below): only a block whose markup no longer fits,
 or whose speaker, language, node kind or section changed, needs a new review.
+When every block an edit changed still fits, the plan takes their new text and
+is current again, so the speech inspector, adoption and analysis go on working.
+An edit to a plan that earlier edits left stale judges every block of the
+revision, so it brings that plan up to date as soon as all of them fit.
 That judgement keeps an unlocked neighbour of an edited block in use, though
 the planner read the edited text as its context; copying the plan is the way
 to have such neighbours reviewed again. Copying it (`copy_from_id`) onto its own
@@ -123,14 +127,15 @@ to read there as it did when the plan was made. The response reports `copied_cou
 record a hash of each block, so for them a block counts as unchanged when its
 recorded words, speaker, voice, language, structure and timing match.
 Restoring a speech-plan revision, including the copy an edit makes of a
-reviewed or used revision, carries that revision's adopted plan over unchanged,
-because the restored blocks are exact copies. A plan already stale on its own
+reviewed or used revision, carries that revision's adopted plan over unchanged:
+the restored revision lists the same blocks, so each entry stays on its block.
+A plan already stale on its own
 revision is carried stale in the same way: each entry moves with its block and
 is judged on the new revision, so the carried plan reports the same changed and
 review blocks, and the restore asks for a performance review only when one of
-them needs it. On an edit copy the edit then makes the carried plan stale, and
-only the edited block is judged again; a cast run is refused only when it
-includes a block that needs review. A new plan made without `copy_from_id`
+them needs it. On an edit copy the edit is then judged like any other: only the
+edited block is judged again, the plan stays current when that block fits, and
+a cast run is refused only when it includes a block that needs review. A new plan made without `copy_from_id`
 starts each block from the adopted plan's entry while that entry still holds
 (unchanged or fitted), and passive and LLM plans keep those entries that are
 locked.
@@ -281,12 +286,22 @@ for those, copy the stale speaker plan and adopt that copy.
 
 With casting on and performance off, a revision without an adopted plan voices
 each block from its own markup, which usually means the narrator reads the
-dialogue. When an earlier revision on the same lineage adopted a plan (for
-example before a split, merge, re-segmentation or batch edit), generation is
-refused and names that plan, so it can be copied and adopted first. The start
-preview reports it as `missing_speaker_plan`, the plan list as
+dialogue. When an earlier revision on the same lineage adopted a plan that this
+one lacks, generation is refused and names that plan, so it can be copied and
+adopted first. Edits, splits, merges, re-segmentation and preparing the plan
+again all carry the entries that still apply, so a revision lacks the plan only
+when none could be carried: preparing it again from wholly new text, for
+example, or a preparation that sends every block to review. The start preview
+reports it as `missing_speaker_plan`, the plan list as
 `ancestor_adopted_plan`, and a caller that really wants the block markup passes
 `allow_without_speaker_plan`.
+
+The start asks once. "Generate without the speaker plan" is kept for that
+revision, for the revisions edited from it, and for a revision prepared again
+from it while some of its blocks' words live on; a plan prepared from wholly
+new text asks again. It also records which plan it went without and holds only
+while that is still the plan the revision lacks: if a later plan is adopted and
+an edit then leaves a revision without it, the start asks about that plan.
 
 The workflow audio stage (reviewable and direct audiobook audio jobs), its
 preflight when the request names the revision, and recast refuse such a
@@ -308,9 +323,13 @@ the workflow stage or recast while a spoken block would fall back to the
 narrator: copy and adopt the named plan, or generate from the generation start.
 A workflow stage that takes its input from a new source stores that source's
 revision first, so a refused source leaves its revision active, beside the
-adopted one. That revision has no edit lineage, so copying the plan to it
-(`copy_from_id`) carries no entries: the copy needs analysis and review before
-it is adopted. A retry from the same source reuses the revision.
+adopted one. Storing it is preparing the plan again: the blocks whose content
+did not change are kept with their entries, so a stored revision is refused
+only when none of the plan could be carried. Copying the plan to it
+(`copy_from_id`) follows the same blocks and applies the same test (words,
+speaker, voice, language, pause and markup alike at both ends), so it carries
+nothing the store did not: the copy needs analysis and review before it is
+adopted. A retry from the same source reuses the revision.
 
 With performance on, the "no adopted performance plan" error names the earlier
 revision's plan too.

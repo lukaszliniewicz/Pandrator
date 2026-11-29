@@ -80,7 +80,14 @@ For up to 100 edits, `pandrator_update_generation_segments` accepts
 `updates: [{id, revision, changes}]` and applies them atomically. Read current
 row revisions first. These edits preserve source subtitles and audio history,
 and invalidate the speech-plan review. Re-read the content signature and review
-the exact resulting plan before generation.
+the exact resulting plan before generation. Blocks you did not edit keep their
+IDs, through splits and merges too. An edited block can come back with a new ID,
+named by `previous_segment_id`, and a warning says why:
+`speech_plan_revision_forked` means the revision was reviewed or used, so the
+edit was written to a new revision; `speech_plan_segment_replaced` means an
+earlier revision still lists the block, so the edit wrote a successor in the
+same revision. The speaker plan is judged on its own: its entry follows the
+edited block, and the plan stays current when every edited block still fits.
 
 For dependent split/merge edits, use `pandrator_revise_speech_block_plan_batch`
 with references to preceding results. If an application response times out,

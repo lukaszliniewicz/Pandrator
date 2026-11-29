@@ -1170,7 +1170,7 @@ def test_speaker_plan_refusal_has_one_rule(case):
     assert f"Speech plan revision {notice['revision_number']} adopted one" in message
     assert f"(performance plan {adopted['id']})" in message
     assert '"Generate without the speaker plan" (allow_without_speaker_plan)' in message
-    assert "that choice is kept for this revision and the revisions edited from it" in message
+    assert "that choice is kept for this revision and the revisions edited or prepared again from it" in message
 
 
 def _lost_plan_revision(case):

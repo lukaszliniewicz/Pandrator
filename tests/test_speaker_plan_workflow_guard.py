@@ -153,7 +153,7 @@ def test_a_source_stored_from_new_text_is_refused_with_the_one_message(case):
     assert "no adopted speaker plan" in message
     assert adopted["id"] in message
     assert "(allow_without_speaker_plan)" in message
-    assert "that choice is kept for this revision and the revisions edited from it" in message
+    assert "that choice is kept for this revision and the revisions edited or prepared again from it" in message
     # One rule: the message no longer names blocks that would be narrated.
     assert "spoken block" not in message
     assert _count(case, m.AudioTake) == 0

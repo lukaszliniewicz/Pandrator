@@ -145,12 +145,20 @@ retrying. Dictionary changes retain existing recordings and manual speech text;
 prepare speech text again and refresh changed audio. A one-off respelling can use
 `update_generation_segments.optimized_text` without changing display/subtitle text.
 
-Explicit speech-plan preparation reports `audio_reuse` counts. Unchanged timed
-blocks can inherit completed recordings from the immediately preceding plan when
-the same document, exact cue boundaries, spoken text, model, voice and delivery
-identity agree. Changed or uncertain inputs need new audio. Narration without
-document provenance also requires the same source artifact and exact source
-references. Historical recordings and sound-cue placement remain separate.
+Explicit speech-plan preparation and Segment narration report `audio_reuse`
+counts. A block whose content did not change is kept: it is the same block with
+its recordings, counted whenever it has audio, without comparing that audio with
+the current settings (the start preview says whether it still matches). A block
+written in place of exactly one earlier block (the same words with another
+pause, paragraph flag, markup or cue window) is offered that block's recording,
+which it gets when the recording is a completed take of the same spoken text
+made with the identity the new block would be rendered with now. Other new
+blocks can still inherit a recording by provenance from an earlier plan, when
+the source, spoken text, model, voice and delivery identity agree; narration
+without document provenance also requires the same source artifact and source
+references. A refused pair is counted under its reason (a changed word is
+`synthesized_text_changed`). Blocks cut from or joined out of others need new
+audio. Historical recordings and sound-cue placement remain separate.
 
 Plan status and revision history return revision summaries. Reuse counts are
 checked only for the active revision, and only when it is listed: in the returned

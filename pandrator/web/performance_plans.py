@@ -2496,7 +2496,8 @@ def refuse_missing_speaker_plan(session, revision_id: str, settings: dict[str, A
         f"{_lineage_plan_clause(notice)} Copy it to this revision and adopt it, "
         'or start generation once with "Generate without the speaker plan" '
         "(allow_without_speaker_plan) to voice each block from its own markup; "
-        "that choice is kept for this revision and the revisions edited from it."
+        "that choice is kept for this revision and the revisions edited or "
+        "prepared again from it."
     )
 
 
