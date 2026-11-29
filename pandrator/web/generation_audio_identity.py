@@ -343,7 +343,6 @@ class AudioIdentityContext:
         _pending_proof: PendingSpeechProof | None = None,
         _live_cast_material: bool = True,
         _cast_segment_ids: Collection[str] | None = None,
-        _isolate_segment_errors: bool = False,
         _semantic_contexts: dict[str, dict[str, str]] | None = None,
         _parsed_markup: ParsedMarkupMemo | None = None,
     ):
@@ -357,9 +356,6 @@ class AudioIdentityContext:
         # applies to every revision this context freezes, so pass it only for
         # a page of one revision, as the segment listing does.
         self._cast_segment_ids = frozenset(_cast_segment_ids) if _cast_segment_ids is not None else None
-        # A listing keeps a failure that comes after a successful freeze with
-        # its own segment; other callers keep the first failure for the revision.
-        self._isolate_segment_errors = _isolate_segment_errors
         # The semantic context windows of a frozen snapshot a caller already
         # decoded. They depend only on that snapshot, which a run never
         # changes, so one set can serve every block of the job; voice
@@ -740,9 +736,12 @@ class AudioIdentityContext:
                 baseline_settings.pop(key, None)
             baseline = compile_performance(text, baseline_settings, None, self._service_config_cache)
         except (ValueError, AccessDenied, WorkspaceNotFound) as error:
+            # A failure after a clean freeze belongs to its block, as the job's
+            # own per-block check (a fresh context per block) sees it; a failed
+            # freeze belongs to the whole revision.
             state = self.performance_states.get(revision_id)
             frozen_cleanly = state is not None and not state[0].get("_performance_error")
-            if not (self._isolate_segment_errors and frozen_cleanly):
+            if not frozen_cleanly:
                 self.performance_states[revision_id] = ({"_performance_error": str(error)}, {})
             return {**identity, "performance_request_hash": "unavailable", "performance_error": str(error)}
         if compiled.fingerprint == baseline.fingerprint:
@@ -1094,10 +1093,11 @@ def plan_audio_identities(
 ) -> dict[str, dict[str, Any]]:
     """One identity per non-removed block, taken in the block's ordinal order.
 
-    After a block's performance fails to compile the pass marks every later
-    block of the revision unavailable (``_with_performance``), so the order is
-    part of the result: a pass over some blocks agrees with a pass over all of
-    them restricted to those blocks only when the earlier blocks come first.
+    A block whose performance fails to compile after the revision froze cleanly
+    keeps that failure to itself, as the job's own per-block check (a fresh
+    context per block) sees it; only a freeze that fails marks every block of
+    the revision unavailable. A pass over some blocks therefore agrees with a
+    pass over all of them restricted to those blocks.
     """
     query = select(GenerationSegment).where(
         GenerationSegment.plan_revision_id == revision_id,

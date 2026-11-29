@@ -545,8 +545,9 @@ def test_deleted_pin_fails_identically_for_every_user_of_it(varied_plan):
     one_at_a_time = reference_pass(plan, actor, _factory(plan))
     whole = reference_pass(plan, actor, _factory(plan), one_at_a_time=False)
     identities, _builds, _statements = measured_pass(plan, actor, _factory(plan))
-    # A shared context keeps the first failure for the whole revision, exactly
-    # as before; the change must not alter which segments carry the error.
+    # A shared context gives every user of the deleted pin its own failure, as
+    # a fresh context per segment does; the segments that do not use it keep
+    # their identity.
     assert identities == whole
     users = [
         segment_id for segment_id, kind in zip(plan.ids, KINDS, strict=True)
@@ -560,6 +561,7 @@ def test_deleted_pin_fails_identically_for_every_user_of_it(varied_plan):
     for segment_id, kind in zip(plan.ids, KINDS, strict=True):
         if kind in {"narration", "wilma", "uncast"}:
             assert "performance_error" not in one_at_a_time[segment_id]
+            assert "performance_error" not in identities[segment_id]
 
 
 def _live_snapshot(plan: Plan, actor) -> dict[str, Any]:
@@ -811,8 +813,8 @@ def test_plan_audio_identities_takes_blocks_in_their_ordinal_order(directed_plan
 
 
 def test_a_pass_from_the_failing_block_equals_the_whole_plan_pass(directed_plan):
-    """After one block's performance fails to compile, the blocks that follow it
-    are unavailable; a pass that starts there agrees with the whole one."""
+    """One block's compile failure stays with it, and a pass that starts there
+    agrees with the whole one."""
     plan, actor = directed_plan
     moved = plan.ids[:3]
     _move_behind(plan, moved)
@@ -830,9 +832,14 @@ def test_a_pass_from_the_failing_block_equals_the_whole_plan_pass(directed_plan)
     with patch.object(speech_performance, "compile_performance", guarded_compile):
         whole = measured_pass(plan, actor, _factory(plan))[0]
         suffix = measured_pass(plan, actor, _factory(plan), segment_ids=suffix_ids)[0]
-    assert [
-        whole[segment_id]["performance_request_hash"] for segment_id in suffix_ids
-    ] == ["unavailable"] * len(suffix_ids)
+    assert whole[failing]["performance_error"] == "the performance does not compile"
+    # The blocks after the failing one compile for themselves, as a fresh
+    # context per block finds.
+    assert all(
+        whole[segment_id]["performance_request_hash"] != "unavailable"
+        for segment_id in suffix_ids
+        if segment_id != failing
+    )
     assert suffix == {segment_id: whole[segment_id] for segment_id in suffix_ids}
 
 

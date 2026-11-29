@@ -1149,13 +1149,14 @@ def test_fitting_edit_keeps_every_other_reuse_reason(cast_case):
     others = [sid for sid in case["segment_ids"] if sid != case["segment_ids"][1]]
     assert {sid: after[sid] for sid in others} == {sid: before[sid] for sid in others}
     assert after[case["segment_ids"][1]] == "not_completed"
-    # The judgement is made once per listing pass, never once per segment.
+    # The freeze is made once per listing pass, never once per segment, and a
+    # plan that followed the edit fits its revision: nothing is judged.
     assert work["freeze"] == LISTING_FREEZES
     assert work_after["freeze"] == work["freeze"]
-    assert work_after["validity"] == work_after["freeze"]
+    assert work_after["validity"] == 0
     read = get(case, plan)
-    assert read["stale"] is True
-    assert (read["changed_segment_count"], read["review_segment_count"]) == (1, 0)
+    assert read["stale"] is False
+    assert (read["changed_segment_count"], read["review_segment_count"]) == (0, 0)
     current = identities(case)
     assert all("performance_error" not in value for value in current.values())
 
@@ -1568,24 +1569,26 @@ def test_an_edit_copy_keeps_every_other_identity_and_reason(cast_case):
         assert after[new] == before[old], index
         assert current[new] == recorded[old], index
     assert "performance_error" not in current[new_ids[1]]
-    # The copy's carried plan is judged once per listing pass, as in place.
+    # The copy's carried plan follows the edit and fits its revision, so the
+    # listing freezes it once and judges no block.
     assert work_after["freeze"] == work["freeze"] == LISTING_FREEZES
-    assert work_after["validity"] == work_after["freeze"]
+    assert work_after["validity"] == 0
     read = adopted_read(case, copy_id)
-    assert read["stale"] is True
-    assert (read["changed_segment_count"], read["review_segment_count"]) == (1, 0)
+    assert read["stale"] is False
+    assert (read["changed_segment_count"], read["review_segment_count"]) == (0, 0)
 
 
-def test_a_second_edit_copy_after_a_run_judges_both_edited_blocks(cast_case):
+def test_a_second_edit_copy_after_a_run_judges_only_the_second_edit(cast_case):
     case, _plan, _before, _work = cast_case
     copy_id, copy_ids = edit_copy(case, 1, "Yet this defeat would be brief.")
     run = start_run({**case, "revision_id": copy_id}, [copy_ids[2]])
     assert run.status_code == 202, run.get_json()
-    # The second edit lands on a revision whose carried plan is already stale.
+    # The first copy's plan fits the revision the second edit copies, so only
+    # the block the second edit changed is judged.
     second_id, second_ids = edit_copy(case, 0, "He said, “Bah,” then left.")
     assert second_id != copy_id
     read = adopted_read(case, second_id)
-    assert (read["changed_segment_count"], read["review_segment_count"]) == (2, 1)
+    assert (read["changed_segment_count"], read["review_segment_count"]) == (1, 1)
     assert read["review_segments"] == [{"ordinal": 0, "id": second_ids[0]}]
     after, work = reasons(case)
     assert after[second_ids[2]] == "reusable"

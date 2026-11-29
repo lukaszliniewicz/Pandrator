@@ -57,6 +57,7 @@ from .speech_plan_context import (
     SIGNATURE_PREFIX,
     STALE_SIGNATURE_PREFIX,
     VERIFY_ENV,
+    block_hashes,
     context_sizes,
     plan_signature,
     plan_signature_parts,
@@ -2217,6 +2218,94 @@ def _batch_mentions(batch: m.PerformanceBatch, renamed: Mapping[str, str]) -> bo
     )
 
 
+def adopted_plan_fits(session, revision_id: str) -> bool | None:
+    """Whether the revision's adopted plan fits it now, or ``None`` without one."""
+
+    plan = _adopted_plan(session, revision_id)
+    if plan is None:
+        return None
+    return signature_matches(session, revision_id, plan.base_signature)
+
+
+def follow_block_edits(
+    session,
+    revision_id: str,
+    block_ids: Iterable[str],
+    *,
+    fitted_before: bool | None,
+) -> None:
+    """Rewrite a fitted plan's entries for the blocks an edit changed.
+
+    A block's content can change without the plan going stale: the plan fits
+    its revision while its ``base_signature`` equals the revision's signature,
+    and until then nothing is judged block by block. So after an edit that
+    changed block content, a plan that fits every block it is judged against
+    takes the blocks' new units and the entries the judgement rebased onto
+    them, and is stamped with the revision's new signature, so it fits again.
+
+    ``fitted_before`` says whether the plan fitted the revision just before the
+    edit, read there because the edit changes that fact. The judgement then
+    covers the edited blocks alone; a plan that did not fit is judged on the
+    whole revision, so one edit heals a plan an earlier edit left stale. A block
+    that needs review leaves the plan as it was: it stays stale and is judged
+    block by block, as before.
+    """
+
+    if fitted_before is None:
+        return
+    plan = _adopted_plan(session, revision_id)
+    if plan is None:
+        return
+    edited = [str(value) for value in block_ids]
+    validity = plan_validity(
+        session, plan, revision_id, block_ids=edited if fitted_before else None
+    )
+    if validity.review:
+        return
+    targets = [
+        block_id
+        for block_id in validity.changed_ids
+        if block_id in validity.entries
+    ]
+    targets.extend(
+        block_id
+        for block_id in edited
+        if block_id in validity.entries and block_id not in targets
+    )
+    if not targets:
+        return
+    rows = {
+        row.id: row
+        for row in session.scalars(
+            select(m.GenerationSegment)
+            .where(
+                m.GenerationSegment.plan_revision_id == revision_id,
+                m.GenerationSegment.id.in_(targets),
+            )
+            .order_by(m.GenerationSegment.ordinal)
+        )
+    }
+    if not rows:
+        return
+    hashes = block_hashes(session, revision_id, list(rows))
+    units = {
+        row.id: unit
+        for row, unit in _block_units(
+            session, revision_id, list(rows.values()), hashes, check_size=False
+        )
+    }
+    for block_id, fresh in units.items():
+        record = validity.entries[block_id]["annotation"]
+        unit = dict(fresh)
+        markup = record_markup(record)
+        if markup is not None:
+            unit["speech_xml"] = markup
+        performance_entries.replace_entry(session, plan, block_id, unit, record)
+    plan.base_signature = plan_signature(session, revision_id)
+    plan.version += 1
+    session.flush()
+
+
 def has_review_blocks(
     session, plan: m.PerformancePlan, *, live: str | None = None
 ) -> bool:
@@ -2496,6 +2585,18 @@ def freeze_performance_snapshot(
             }
             for unit in _units(session, plan, scope)
         }
+    if "character_dictionary" in plan.settings_json:
+        dictionary = deepcopy(plan.settings_json.get("character_dictionary") or [])
+        dictionary_revision = plan.settings_json.get(
+            "character_dictionary_revision", 0
+        )
+    else:
+        # A block's own markup was written against the project's characters,
+        # and a plan with no dictionary of its own has nothing else to read it
+        # with; the run keeps what it froze.
+        controls = get_generation_controls(session, plan.session_id)
+        dictionary = deepcopy(controls["characters"])
+        dictionary_revision = controls["revision"]
     frozen: dict[str, Any] = {
         "schema_version": 1,
         "id": plan.id,
@@ -2503,12 +2604,8 @@ def freeze_performance_snapshot(
         "plan_revision_id": revision_id,
         "base_signature": plan.base_signature,
         "annotation_format": _annotation_format(plan),
-        "character_dictionary": deepcopy(
-            plan.settings_json.get("character_dictionary") or []
-        ),
-        "character_dictionary_revision": plan.settings_json.get(
-            "character_dictionary_revision", 0
-        ),
+        "character_dictionary": dictionary,
+        "character_dictionary_revision": dictionary_revision,
         "annotations": frozen_annotations,
     }
     if review_ids is not None:

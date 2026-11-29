@@ -10,11 +10,12 @@ An entry may be listed by more than one plan, which is how a plan derived from
 another keeps what it does not change: :func:`share` lists the source plan's
 entries for the blocks a carried plan keeps. The rule that follows from it is
 that a writer never changes a row another plan lists. ``set_annotations``,
-``set_units`` and ``move`` find which of the entries they touch another plan
-also lists (:func:`states` shows the carry the same rows): an entry this plan
-alone lists is updated in place, a shared one is copied into a new row and this
-plan's list row is pointed at the copy. ``drop`` and ``delete_plans`` remove a
-plan's list rows and then only those entries that no list row names any more.
+``set_units``, ``move`` and ``replace_entry`` find which of the entries they
+touch another plan also lists (:func:`states` shows the carry the same rows):
+an entry this plan alone lists is updated in place, a shared one is copied into
+a new row and this plan's list row is pointed at the copy. ``drop`` and
+``delete_plans`` remove a plan's list rows and then only those entries that no
+list row names any more.
 
 Every call returns new dictionaries, which the caller owns, and no row or table
 is handed out. ``IN`` lists are chunked, as ``plan_blocks`` chunks them.
@@ -1123,27 +1124,82 @@ def move(
     row = rows.get(old)
     if row is None:
         return
-    changes = {
-        "block_id": new,
-        "unit_json": _unit_json(unit),
-        **_unit_columns(unit),
-        **_record_columns(record),
-        "manual": bool(row["manual"]) and record is not None,
-    }
-    entry_id = row["entry_id"]
+    _write_entry(
+        session,
+        plan,
+        row,
+        {
+            "block_id": new,
+            "unit_json": _unit_json(unit),
+            **_unit_columns(unit),
+            **_record_columns(record),
+            "manual": bool(row["manual"]) and record is not None,
+        },
+        new_id=new,
+    )
+
+
+def replace_entry(
+    session: Session,
+    plan: m.PerformancePlan,
+    block_id: str,
+    unit: Mapping[str, Any] | None,
+    record: Mapping[str, Any] | None,
+) -> None:
+    """Write this unit and this record on the plan's entry for ``block_id``.
+
+    The entry keeps its ``manual`` flag: a block's own words changing is not a
+    batch replacing what a person wrote.
+    """
+
+    key = str(block_id)
+    rows = {row["block_id"]: row for row in _rows(session, plan, [key])}
+    row = rows.get(key)
+    if row is None:
+        return
+    _write_entry(
+        session,
+        plan,
+        row,
+        {
+            "unit_json": _unit_json(unit),
+            **_unit_columns(unit),
+            **_record_columns(record),
+            "manual": bool(row["manual"]),
+        },
+        new_id=key,
+    )
+
+
+def _write_entry(
+    session: Session,
+    plan: m.PerformancePlan,
+    row: Mapping[str, Any],
+    changes: dict[str, Any],
+    *,
+    new_id: str,
+) -> None:
+    """Write these columns on one entry and list it for ``new_id``.
+
+    An entry another plan also lists is copied first, so the other plans keep
+    their own.
+    """
+
+    entry_id, old_id = row["entry_id"], row["block_id"]
     if _shared_entries(session, plan, [entry_id]):
-        _detach(session, plan, [(entry_id, old, changes, new)])
+        _detach(session, plan, [(entry_id, old_id, changes, new_id)])
         return
     entries = m.performance_entries_table
-    listings = m.performance_plan_entries_table
     session.execute(
         update(entries).where(entries.c.id == entry_id).values(**changes)
     )
-    session.execute(
-        update(listings)
-        .where(listings.c.plan_id == plan.id, listings.c.block_id == old)
-        .values(block_id=new)
-    )
+    if new_id != old_id:
+        listings = m.performance_plan_entries_table
+        session.execute(
+            update(listings)
+            .where(listings.c.plan_id == plan.id, listings.c.block_id == old_id)
+            .values(block_id=new_id)
+        )
 
 
 def drop(session: Session, plan: m.PerformancePlan, block_ids: Iterable[str]) -> None:

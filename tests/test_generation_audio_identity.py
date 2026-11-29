@@ -36,6 +36,23 @@ from pandrator.web.models import (
 from pandrator.web.projects.identity import initial_personal_workspace
 from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities
 
+# Vertex AI's native TTS limit, in UTF-8 bytes of input plus instructions. The
+# route is configured in the run override below; nothing is sent anywhere.
+VERTEX_ROUTE = {
+    "id": "vertex_ai",
+    "name": "vertex_ai",
+    "provider": "vertex_ai",
+    "api_key": "fixture-key",
+    "vertex_project": "project/fixture",
+    "vertex_location": "global",
+    "default_model": "gemini-2.5-flash-preview-tts",
+    "default_voice": "Kore",
+}
+VERTEX_MODEL = "gemini-2.5-flash-preview-tts"
+# 14,999 bytes: accepted by the interface and frozen cleanly, because nothing
+# compiles at the freeze, and refused only when the block itself is compiled.
+OVERLONG_TEXT = " ".join(["word"] * 3000)
+
 
 class GenerationAudioIdentityTests(unittest.TestCase):
     def test_retry_policy_changes_preserve_audio_compatibility(self):
@@ -2095,6 +2112,203 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 self.database, session_id, generation_run_id=run_id
             )["items"][0]
         ) == live
+
+    # A block that fails to compile after a clean freeze keeps its failure for
+    # itself. One block over the route's request limit is the only per-block
+    # compile failure a person can produce that the freeze does not catch
+    # first: the interface accepts the text, the freeze parses markup without
+    # compiling, and only the block's own compile refuses it.
+
+    @staticmethod
+    def _vertex_override(*, prompt="Read warmly."):
+        tts = {
+            "service": "vertex_ai",
+            "model": VERTEX_MODEL,
+            "xtts_model": VERTEX_MODEL,
+            "voice": "Kore",
+            "language": "en",
+            "provider_configs": [dict(VERTEX_ROUTE)],
+        }
+        if prompt is not None:
+            tts["generation_prompt"] = prompt
+        return {"tts": tts}
+
+    def _overlong_case(self, *, name="overlong-block"):
+        """Six blocks where only block 3 (index 2) is over the route's limit."""
+        texts = [f"Block {index} line." for index in range(6)]
+        texts[2] = OVERLONG_TEXT
+        session_id, revision_id, segment_ids = self._create_case(
+            [{"text": text} for text in texts], name=name
+        )
+        return session_id, revision_id, segment_ids, texts
+
+    def _run_identities(self, run_id):
+        with self.database.session() as session:
+            run = session.get(GenerationRun, run_id)
+            return dict(run.settings_snapshot_json["generation_audio_identities"])
+
+    def _rendered_identity(self, segment_id):
+        with self.database.session() as session:
+            take = session.scalar(
+                select(AudioTake).where(
+                    AudioTake.generation_segment_id == segment_id,
+                    AudioTake.status == "completed",
+                )
+            )
+            self.assertIsNotNone(take, "block has no completed take")
+            artifact = session.get(Artifact, take.artifact_id)
+            return dict((artifact.metadata_json or {}).get(IDENTITY_KEY) or {})
+
+    def _segment_statuses(self, segment_ids):
+        with self.database.session() as session:
+            return [
+                plan_blocks.block_by_id(session, segment_id).status
+                for segment_id in segment_ids
+            ]
+
+    def test_only_the_overlong_block_is_stored_unavailable(self):
+        """The start stores real hashes for every block but the overlong one.
+
+        Block 3 alone is over the route's limit, so block 3 alone is stored as
+        ``unavailable`` with its own error. Blocks 4 to 6 come after it in
+        ordinal order and compile for themselves, as the job's per-block check
+        (a fresh context per block) computes them.
+        """
+        session_id, _revision_id, segment_ids, _texts = self._overlong_case()
+        result = self.generation.start(session_id, run_override=self._vertex_override())
+        self.assertEqual("queued", result["status"])
+        stored = self._run_identities(result["id"])
+        self.assertEqual(set(segment_ids), set(stored))
+        failing = segment_ids[2]
+        self.assertEqual("unavailable", stored[failing]["performance_request_hash"])
+        self.assertIn("maximum is 8000 bytes", stored[failing]["performance_error"])
+        for segment_id in (segment_ids[0], segment_ids[1], *segment_ids[3:]):
+            self.assertNotEqual(
+                "unavailable", stored[segment_id]["performance_request_hash"]
+            )
+            self.assertNotIn("performance_error", stored[segment_id])
+
+    def test_a_run_renders_the_block_after_the_failing_one(self):
+        """Block 4's own check passes against the start's stored hash, and it renders.
+
+        The run-level pass and the start's pass are the same pass over the
+        whole revision, so they agree; block 4's per-block check compares two
+        real hashes and continues. Only block 3's take is non-reusable.
+        """
+        session_id, _revision_id, segment_ids, texts = self._overlong_case(
+            name="overlong-run"
+        )
+        result = self.generation.start(session_id, run_override=self._vertex_override())
+        calls = []
+        capabilities = TtsCapabilities(batch_synthesis=False, streaming_batch=False)
+
+        def synthesize(text, _settings, **_kwargs):
+            calls.append(text)
+            return AudioSegment.silent(duration=20)
+
+        with (
+            patch.object(self.handlers.tts_providers, "synthesize", side_effect=synthesize),
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=capabilities,
+            ),
+        ):
+            finished = self.handlers.run_generation(
+                self._job_payload(result["job_id"]),
+                lambda *_args: None,
+                threading.Event(),
+            )
+        self.assertEqual(texts, calls)
+        self.assertEqual("completed", finished["status"])
+        self.assertEqual(["completed"] * 6, self._segment_statuses(segment_ids))
+        self.assertNotEqual(
+            "unavailable",
+            self._rendered_identity(segment_ids[3])["performance_request_hash"],
+        )
+        self.assertEqual(
+            "unavailable",
+            self._rendered_identity(segment_ids[2])["performance_request_hash"],
+        )
+
+    def test_a_grouped_run_stores_real_hashes_after_the_failing_block(self):
+        """A grouped batch never runs the per-block check, so the stored hashes decide.
+
+        The batch's one identity pass agrees with the start's, and each later
+        block is stamped with its own identity: only block 3's take is
+        non-reusable.
+        """
+        session_id, _revision_id, segment_ids, _texts = self._overlong_case(
+            name="overlong-grouped"
+        )
+        result = self.generation.start(session_id, run_override=self._vertex_override())
+        payload = self._job_payload(result["job_id"])
+        capabilities = TtsCapabilities(
+            batch_synthesis=True, streaming_batch=True, max_batch_size=8
+        )
+        synthesized = []
+
+        def start_batch(items, **_kwargs):
+            synthesized.extend(item[0] for item in items)
+            return iter(
+                TtsBatchResult(id=segment_id, audio=AudioSegment.silent(duration=20))
+                for segment_id, _text, _settings in items
+            )
+
+        with (
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=capabilities,
+            ),
+            patch.object(
+                self.handlers, "_start_streaming_tts_batch", side_effect=start_batch
+            ),
+        ):
+            finished = self.handlers.run_generation(
+                payload, lambda *_args: None, threading.Event()
+            )
+        self.assertEqual(6, len(synthesized))
+        self.assertEqual("completed", finished["status"])
+        self.assertEqual(["completed"] * 6, self._segment_statuses(segment_ids))
+        for segment_id in segment_ids[3:]:
+            self.assertNotEqual(
+                "unavailable",
+                self._rendered_identity(segment_id)["performance_request_hash"],
+            )
+        self.assertEqual(
+            "unavailable",
+            self._rendered_identity(segment_ids[2])["performance_request_hash"],
+        )
+
+    def test_a_failed_freeze_marks_every_block_unavailable(self):
+        """A freeze that fails belongs to the revision, not to one block.
+
+        There is then nothing for any block to compile against, so every block
+        is stored with the revision's failure, whatever its own text is.
+        """
+        from pandrator.web import generation_performance_snapshot
+
+        session_id, _revision_id, segment_ids, _texts = self._overlong_case(
+            name="failed-freeze"
+        )
+        snapshot = self._resolved(session_id, self._vertex_override())
+        message = "This revision cannot be frozen for performance."
+        with self.database.session() as session:
+            blocks = [
+                plan_blocks.block_by_id(session, segment_id)
+                for segment_id in segment_ids
+            ]
+            with patch.object(
+                generation_performance_snapshot,
+                "freeze_generation_performance_snapshot",
+                side_effect=ValueError(message),
+            ):
+                context = AudioIdentityContext(session, snapshot)
+                identities = [context.for_segment(block) for block in blocks]
+        for identity in identities:
+            self.assertEqual("unavailable", identity["performance_request_hash"])
+            self.assertEqual(message, identity["performance_error"])
 
 
 if __name__ == "__main__":

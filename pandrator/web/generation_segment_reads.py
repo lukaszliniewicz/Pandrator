@@ -807,13 +807,11 @@ class GenerationSegmentReader:
             audio_identity = AudioIdentityContext(
                 session, identity_snapshot, _segment_references=segment_reference_index,
                 _cast_segment_ids=inside,
-                _isolate_segment_errors=True,
             ) if needs_reuse and inside else None
             live_identity = AudioIdentityContext(
                 session, settings_beyond_scope(identity_snapshot),
                 _segment_references=segment_reference_index,
                 _cast_segment_ids=outside,
-                _isolate_segment_errors=True,
             ) if needs_reuse and outside else None
             outside_ids = set(outside)
 

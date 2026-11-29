@@ -57,6 +57,7 @@ from .outcome_plans import resolve_pipeline as resolve_pipeline
 
 # Compatibility exports; new callers import from the domain owners.
 from .output_assembly_lifecycle import mark_output_assemblies_stale as mark_output_assemblies_stale
+from .performance_plans import adopted_plan_fits, follow_block_edits
 from .plan_revision_operations import written_by_an_edit
 from .project_segment_settings import PreparedSegmentSpeechWrite
 from .project_segment_speech import retained_voice_projection
@@ -967,13 +968,22 @@ class GenerationService(GenerationHistoryReader):
         targets = prepare_segment_edit_targets(
             self, session, {original_id: segment}, [{"id": original_id, "changes": changes}]
         )
-        if self._changes_block_content(changes):
+        writes_content = self._changes_block_content(changes)
+        if writes_content:
             # Another revision may list this block; its content is written on a
             # successor this revision alone lists.
             targets = {
                 key: block_successors.own_block(session, value)
                 for key, value in targets.items()
             }
+        # Whether the plan fitted is read before the write: the edit changes
+        # the revision's signature, and only a plan that fitted just before the
+        # edit follows the blocks it changed.
+        fitted_before = (
+            adopted_plan_fits(session, targets[original_id].plan_revision_id)
+            if writes_content
+            else None
+        )
         references = (
             _speech_write.publish_for_targets(session, targets) if _speech_write is not None else {}
         )
@@ -987,6 +997,14 @@ class GenerationService(GenerationHistoryReader):
         retained = references.get(original_id)
         if retained is not None:
             result["retained_voice"] = retained_voice_projection(retained)
+        if fitted_before is not None:
+            session.flush()
+            follow_block_edits(
+                session,
+                targets[original_id].plan_revision_id,
+                [targets[original_id].id],
+                fitted_before=fitted_before,
+            )
         if result["id"] != original_id:
             # A new ID in the same revision is a successor in place; in another
             # revision it is the block's copy in an edit copy of the plan.
@@ -1096,6 +1114,13 @@ class GenerationService(GenerationHistoryReader):
             )
             for old_id, successor_id in succeeded.items():
                 segments[old_id] = successors[successor_id]
+        # Whether each revision's plan fitted is read before the write: the
+        # edit changes that revision's signature, and only a plan that fitted
+        # just before the edit follows the blocks it changed.
+        fitted_before = {
+            revision_id: adopted_plan_fits(session, revision_id)
+            for revision_id in by_revision
+        }
         references = (
             _speech_write.publish_for_targets(session, segments)
             if _speech_write is not None
@@ -1147,6 +1172,21 @@ class GenerationService(GenerationHistoryReader):
             if result["id"] != str(request_item["id"]):
                 result["previous_segment_id"] = str(request_item["id"])
                 result["previous_plan_revision_id"] = listed_by[str(request_item["id"])]
+        edited_by_revision: dict[str, list[str]] = {}
+        for block_id in replaced:
+            segment = segments[block_id]
+            edited_by_revision.setdefault(segment.plan_revision_id, []).append(
+                segment.id
+            )
+        if edited_by_revision:
+            session.flush()
+        for revision_id, block_ids in edited_by_revision.items():
+            follow_block_edits(
+                session,
+                revision_id,
+                block_ids,
+                fitted_before=fitted_before[revision_id],
+            )
         if assembly_changed:
             mark_output_assemblies_stale(session, session_id)
         session.flush()

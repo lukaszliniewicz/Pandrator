@@ -1089,9 +1089,9 @@ def test_a_text_edit_forks_the_book_and_the_kept_blocks_are_still_reused(
     parsed = _count_markup_parses(monkeypatch)
     second = start_run(case, [ids[0]])
     assert second.status_code == 202, second.get_json()
-    # The rendered block once; the edited block twice, once as the plan's fit
-    # is judged for the new revision and once by the pause map.
-    assert len(parsed) == 3
+    # The rendered block once, and the edited one once by the pause map: the
+    # carried plan followed the edit and fits, so its blocks are not judged.
+    assert len(parsed) == 2
     kept = _stored_snapshot(database, second.get_json()["id"])
     assert kept["speech_boundary_keys"][ids[1]] == earlier["speech_boundary_keys"][ids[1]]
     assert kept["speech_boundaries"][ids[1]] == earlier["speech_boundaries"][ids[1]]

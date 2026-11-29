@@ -10,13 +10,14 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.logic.speech_markup import parse_speech_markup
-from pandrator.logic.speech_performance import compile_performance
+from pandrator.logic.speech_performance import compile_performance, content_hash
 from pandrator.web import models as m
 from pandrator.web import performance_entries, plan_blocks
 from pandrator.web import performance_plans as plans
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import AudioIdentityContext
+from pandrator.web.speech_annotation_records import record_markup
 from pandrator.web.speech_plan_preview import preview_speech_segment
 from pandrator.web.speech_plan_workspace import (
     freeze_speech_snapshot,
@@ -2002,3 +2003,541 @@ def test_frozen_block_scope_reads_each_per_block_map_and_its_intersection():
     assert outside_frozen_scope(None, "c") is False
     with pytest.raises(ValueError, match="Invalid frozen scope"):
         outside_frozen_scope({"scope": 3}, "c")
+
+
+# The characters a plan freezes ------------------------------------------------
+#
+# A plan with no character dictionary of its own (every pSSML plan made without
+# a markup-carrying copy) has to freeze the project's characters: a block's own
+# markup was written against them, and the freeze reads it with them.
+
+
+def _characters(case, characters):
+    from pandrator.web.generation_controls import save_generation_controls
+
+    with case["services"]["database"].session() as session:
+        return save_generation_controls(
+            session,
+            case["session_id"],
+            expected_revision=len(characters) - 1,
+            characters=characters,
+        )
+
+
+def _add_characters(case, characters, *, expected_revision=0):
+    from pandrator.web.generation_controls import save_generation_controls
+
+    with case["services"]["database"].session() as session:
+        save_generation_controls(
+            session,
+            case["session_id"],
+            expected_revision=expected_revision,
+            characters=characters,
+        )
+
+
+def _give_block_dialogue_markup(case, index=0, *, character="fred", by_name=None):
+    """Store a source markup naming ``character`` around the block's own text."""
+
+    segment_id = case["segment_ids"][index]
+    with case["services"]["database"].session() as session:
+        block = plan_blocks.block_by_id(session, segment_id)
+        text = block.optimized_text or block.text
+        speaker = f'n="{by_name}"' if by_name is not None else f'ref="{character}"'
+        block.speech_plan_json = {
+            "speech_xml": (
+                f'<segment id="{segment_id}"><dialogue>'
+                f"<speaker {speaker}>{text}</speaker>"
+                "</dialogue></segment>"
+            )
+        }
+    return segment_id
+
+
+def _project_characters(case):
+    from pandrator.web.generation_controls import get_generation_controls
+
+    with case["services"]["database"].session() as session:
+        controls = get_generation_controls(session, case["session_id"])
+    return controls["characters"], controls["revision"]
+
+
+def _frozen_performance(case, revision_id=None):
+    """Freeze the revision as a start does, with performance on."""
+    _set_tts(
+        case,
+        service="gemini",
+        model="gemini-2.5-flash-tts",
+        voice="Kore",
+        language="en",
+        performance_enabled=True,
+    )
+    snapshot = case["services"]["workspace_settings"].resolve(
+        case["session_id"], sections=["tts", "audio"]
+    )[0]
+    with case["services"]["database"].session() as session:
+        freeze_speech_snapshot(session, revision_id or case["revision_id"], snapshot)
+    return snapshot["performance_snapshot"]
+
+
+def test_a_pssml_plan_lists_a_book_with_speaker_markup(case):
+    """The page of blocks reads each block's own markup against the project's cast."""
+    _add_characters(case, [{"id": "fred", "display_name": "Fred"}])
+    _give_block_dialogue_markup(case)
+    _set_tts(case, performance_enabled=True)
+    adopted = adopt(case, create(case))
+    # The plan stores no dictionary of its own; the freeze supplies the project's.
+    with case["services"]["database"].session() as session:
+        row = session.get(m.PerformancePlan, adopted["id"])
+        assert "character_dictionary" not in row.settings_json
+
+    listing = case["services"]["generation"].list_segments(case["session_id"])
+    assert len(listing["items"]) == 3
+    response = case["client"].get(
+        f"/api/v1/sessions/{case['session_id']}/generation-segments",
+        headers=case["headers"],
+    )
+    assert response.status_code == 200, response.get_json()
+
+
+def test_a_pssml_plan_freezes_the_projects_characters(case):
+    _add_characters(case, [{"id": "fred", "display_name": "Fred"}])
+    _give_block_dialogue_markup(case)
+    adopt(case, create(case))
+    characters, revision = _project_characters(case)
+    frozen = _frozen_performance(case)
+    assert frozen["character_dictionary"] == characters
+    assert frozen["character_dictionary_revision"] == revision
+
+
+def test_an_xml_plan_freezes_its_own_characters(case):
+    """A later change of the project's cast does not reach a frozen XML plan."""
+    _add_characters(case, [{"id": "fred", "display_name": "Fred"}])
+    _give_block_dialogue_markup(case)
+    adopt(case, create(case, annotation_format="xml"))
+    _add_characters(
+        case,
+        [
+            {"id": "fred", "display_name": "Fred"},
+            {"id": "wilma", "display_name": "Wilma"},
+        ],
+        expected_revision=1,
+    )
+    frozen = _frozen_performance(case)
+    assert [item["id"] for item in frozen["character_dictionary"]] == ["fred"]
+
+
+def test_a_pssml_plan_copied_from_markup_freezes_its_own_characters(case):
+    """A pSSML plan that stores a dictionary keeps it, as the XML plan does."""
+    _add_characters(case, [{"id": "fred", "display_name": "Fred"}])
+    first = case["segment_ids"][0]
+    draft = create(case, annotation_format="xml")
+    edited = case["post"](
+        "/" + draft["id"],
+        {
+            "expected_version": draft["version"],
+            "items": [
+                {
+                    "segment_id": first,
+                    "speech_xml": (
+                        f'<segment id="{first}"><dialogue>'
+                        '<speaker ref="fred">The request was rejected.</speaker>'
+                        "</dialogue></segment>"
+                    ),
+                }
+            ],
+        },
+        method="patch",
+    )
+    assert edited.status_code == 200, edited.get_json()
+    adopt(case, edited.get_json())
+    copied = create(
+        case,
+        annotation_format="pssml",
+        mode="manual",
+        copy_from_id=edited.get_json()["id"],
+    )
+    with case["services"]["database"].session() as session:
+        row = session.get(m.PerformancePlan, copied["id"])
+        assert "character_dictionary" in row.settings_json
+    _add_characters(
+        case,
+        [
+            {"id": "fred", "display_name": "Fred"},
+            {"id": "wilma", "display_name": "Wilma"},
+        ],
+        expected_revision=1,
+    )
+    adopt(case, copied)
+    frozen = _frozen_performance(case)
+    assert [item["id"] for item in frozen["character_dictionary"]] == ["fred"]
+
+
+# An edit that fits keeps the plan current -------------------------------------
+#
+# A plan fits its revision while its base signature equals the revision's. An
+# edit of a block's content changes that signature, and when every block the
+# judgement covers still fits, the plan's entries for the changed blocks are
+# rewritten and the plan is stamped with the new signature.
+
+STALE_PLAN = (
+    "The accepted words or speech-block structure changed. "
+    "This performance plan is stale."
+)
+
+
+def _block_markup(segment_id: str, text: str, *, speaker: bool) -> str:
+    inner = f'<speaker ref="alice">{text}</speaker>' if speaker else text
+    return f'<segment id="{segment_id}">{inner}</segment>'
+
+
+def _segment_texts(case) -> list[str]:
+    with case["services"]["database"].session() as session:
+        return [
+            plan_blocks.block_by_id(session, segment_id).text
+            for segment_id in case["segment_ids"]
+        ]
+
+
+def _review_plan(case) -> None:
+    """Approve the revision, so an editorial edit takes the edit-copy path."""
+    with case["services"]["database"].session() as session:
+        signature = plans.plan_signature(session, case["revision_id"])
+    response = case["client"].post(
+        f"/api/v1/sessions/{case['session_id']}/generation-plan/review",
+        json={"revision_id": case["revision_id"], "content_signature": signature},
+        headers={**case["headers"], "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert response.status_code in (200, 201), response.get_json()
+
+
+def _planned_book(case, *, locked_index=None, reviewed=False):
+    """An adopted XML speaker plan with an entry for every block.
+
+    Block 0 carries dialogue markup for a character, the others narration.
+    """
+    from pandrator.web.generation_controls import save_generation_controls
+
+    with case["services"]["database"].session() as session:
+        save_generation_controls(
+            session,
+            case["session_id"],
+            expected_revision=0,
+            characters=[{"id": "alice", "display_name": "Alice"}],
+        )
+    texts = _segment_texts(case)
+    plan = create(case, annotation_format="xml")
+    items = [
+        {
+            "segment_id": segment_id,
+            "speech_xml": _block_markup(segment_id, texts[index], speaker=index == 0),
+            **({"locked": True} if index == locked_index else {}),
+        }
+        for index, segment_id in enumerate(case["segment_ids"])
+    ]
+    response = case["post"](
+        "/" + plan["id"],
+        {"expected_version": plan["version"], "items": items},
+        method="patch",
+    )
+    assert response.status_code == 200, response.get_json()
+    adopted = adopt(case, response.get_json())
+    assert adopted["status"] == "adopted" and adopted["analysed_count"] == 3
+    if reviewed:
+        _review_plan(case)
+    return adopted
+
+
+def _active_plan(case):
+    """The active revision, its blocks and the plan adopted on it."""
+    with case["services"]["database"].session() as session:
+        plan = session.scalar(
+            select(m.GenerationPlan).where(
+                m.GenerationPlan.session_id == case["session_id"]
+            )
+        )
+        revision = plan.active_revision_id
+        blocks = list(
+            session.scalars(
+                select(m.GenerationSegment)
+                .where(m.GenerationSegment.plan_revision_id == revision)
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        )
+        return revision, blocks, plans._adopted_plan(session, revision)
+
+
+def _text_edit(case, block, text: str):
+    """One plain text edit through the function the PATCH route calls."""
+    from pandrator.web.project_segment_settings import write_project_segment_settings
+
+    return write_project_segment_settings(
+        case["services"]["database"],
+        case["services"]["paths"],
+        case["services"]["workspace_settings"],
+        case["services"]["generation"],
+        segment_id=block.id,
+        expected_revision=block.revision,
+        changes={"text": text},
+        idempotency=None,
+        principal=None,
+        idempotency_key=None,
+    )
+
+
+def _entry(case, plan_id: str, block_id: str):
+    """The plan's stored unit and annotation for one block."""
+    with case["services"]["database"].session() as session:
+        plan = session.get(m.PerformancePlan, plan_id)
+        return (
+            performance_entries.unit(session, plan, block_id),
+            performance_entries.annotations(session, plan, [block_id]).get(block_id),
+        )
+
+
+def _fits(case, revision_id: str):
+    with case["services"]["database"].session() as session:
+        return plans.adopted_plan_fits(session, revision_id)
+
+
+def _inspector_works(
+    case, revision_id: str, block, end: int, *, apply=True, unlock_locked=False
+):
+    """The inspector's context, preview and apply for one block's range."""
+    from pandrator.web.speech_selection import (
+        apply_speech_selection,
+        get_speech_selection_context,
+        preview_speech_selection,
+    )
+
+    services = case["services"]
+    request = {
+        "revision_id": revision_id,
+        "segment_id": block.id,
+        "expected_segment_revision": block.revision,
+        "start": 0,
+        "end": end,
+    }
+    with services["database"].session() as session:
+        context = get_speech_selection_context(
+            services, session, case["session_id"], dict(request)
+        )
+        preview = preview_speech_selection(
+            services,
+            session,
+            case["session_id"],
+            {**request, "speaker": "character", "character_id": "alice"},
+        )
+        applied = None
+        if apply:
+            applied = apply_speech_selection(
+                services,
+                session,
+                case["session_id"],
+                {
+                    **request,
+                    "speaker": "character",
+                    "character_id": "alice",
+                    "expected_preview_revision": preview["preview_revision"],
+                    "unlock_locked": unlock_locked,
+                },
+            )
+    assert context["segment_id"] == block.id
+    assert preview["preview_revision"]
+    return applied
+
+
+def test_an_edit_that_fits_keeps_the_plan_current(case):
+    adopted = _planned_book(case)
+    revision = case["revision_id"]
+    blocks = _active_plan(case)[1]
+    narration = blocks[1]
+    new_text = "Yet this reverse would be temporary."
+    result = _text_edit(case, narration, new_text)
+    assert result.value["id"] == narration.id
+
+    revision_now, blocks_now, plan = _active_plan(case)
+    assert revision_now == revision and plan.id == adopted["id"]
+    assert _fits(case, revision_now)
+    unit, record = _entry(case, plan.id, narration.id)
+    assert unit["spoken_text"] == new_text
+    assert unit["text_hash"] == content_hash(new_text)
+    assert new_text in record_markup(record)
+
+    page = get(case, {"id": plan.id})
+    assert page["stale"] is False
+    assert page["review_segment_count"] == 0
+
+    # The inspector reads the plan again, on an untouched block and on the
+    # edited one.
+    for block, end in (
+        (blocks_now[2], len(blocks_now[2].text)),
+        (blocks_now[1], len(new_text)),
+    ):
+        _inspector_works(case, revision_now, block, end)
+
+
+def test_an_edit_that_fits_on_an_edit_copy_detaches_the_shared_entry(case):
+    adopted = _planned_book(case, reviewed=True)
+    blocks = _active_plan(case)[1]
+    narration = blocks[1]
+    old_text = narration.text
+    new_text = "Yet this reverse would be temporary."
+    result = _text_edit(case, narration, new_text)
+
+    forked, blocks_now, plan = _active_plan(case)
+    assert forked != case["revision_id"]
+    assert plan.settings_json["carried_from_plan_id"] == adopted["id"]
+    assert _fits(case, forked)
+    edited_id = result.value["id"]
+    assert edited_id != narration.id
+    unit, record = _entry(case, plan.id, edited_id)
+    assert unit["spoken_text"] == new_text and unit["text_hash"] == content_hash(new_text)
+    assert new_text in record_markup(record)
+    # The source revision's plan keeps the entry the two shared, unchanged.
+    source_unit, _record = _entry(case, adopted["id"], narration.id)
+    assert source_unit["spoken_text"] == old_text
+    assert source_unit["text_hash"] == content_hash(old_text)
+
+
+def test_an_edit_inside_a_voiced_string_keeps_the_plan_and_its_markup(case):
+    _planned_book(case)
+    blocks = _active_plan(case)[1]
+    dialogue = blocks[0]
+    new_text = dialogue.text.replace("rejected", "refused")
+    result = _text_edit(case, dialogue, new_text)
+    edited_id = result.value["id"]
+
+    revision_now, blocks_now, plan = _active_plan(case)
+    assert _fits(case, revision_now)
+    unit, record = _entry(case, plan.id, edited_id)
+    assert unit["spoken_text"] == new_text
+    assert 'speaker ref="alice"' in record_markup(record)
+    assert new_text in record_markup(record)
+    _inspector_works(case, revision_now, blocks_now[0], len(new_text))
+
+
+def test_a_change_at_the_edge_of_a_voiced_string_leaves_the_plan_stale(case):
+    _planned_book(case)
+    blocks = _active_plan(case)[1]
+    dialogue = blocks[0]
+    before = _entry(case, _active_plan(case)[2].id, dialogue.id)
+    new_text = dialogue.text + " Indeed."
+    result = _text_edit(case, dialogue, new_text)
+    edited_id = result.value["id"]
+
+    revision_now, _blocks_now, plan = _active_plan(case)
+    assert _fits(case, revision_now) is False
+    with case["services"]["database"].session() as session:
+        validity = plans.plan_validity(session, plan, revision_now)
+    assert [segment_id for _ordinal, segment_id in validity.review] == [edited_id]
+    # Nothing about the plan changed: the entries are as they were.
+    assert _entry(case, plan.id, edited_id) == before
+    page = get(case, {"id": plan.id})
+    assert page["stale"] is True and page["review_segment_count"] == 1
+
+    # A start is refused, naming the block, as before.
+    with case["services"]["database"].session() as session:
+        with pytest.raises(ValueError) as refused:
+            freeze_speech_snapshot(
+                session,
+                revision_now,
+                {"tts": {
+                    "service": "gemini",
+                    "model": "gemini-2.5-flash-tts",
+                    "voice": "Kore",
+                    "language": "en",
+                    "performance_enabled": True,
+                }},
+            )
+    assert "1 block changed after the speaker plan was adopted" in str(refused.value)
+    assert edited_id in str(refused.value)
+
+
+def test_an_edit_that_fits_keeps_a_locked_entry_locked(case):
+    _planned_book(case, locked_index=1)
+    blocks = _active_plan(case)[1]
+    narration = blocks[1]
+    new_text = "Yet this reverse would be temporary."
+    result = _text_edit(case, narration, new_text)
+
+    revision_now, blocks_now, plan = _active_plan(case)
+    assert _fits(case, revision_now)
+    unit, record = _entry(case, plan.id, result.value["id"])
+    assert unit["spoken_text"] == new_text
+    assert record["locked"] is True
+    _inspector_works(
+        case, revision_now, blocks_now[1], len(new_text), unlock_locked=True
+    )
+
+
+def test_a_later_edit_heals_a_plan_an_earlier_edit_left_stale(case):
+    from pandrator.web import workspace
+
+    _planned_book(case)
+    revision = case["revision_id"]
+    blocks = _active_plan(case)[1]
+    first_text = "Yet this reverse would be temporary."
+    second_text = "Membership tripled soon afterwards."
+    with patch.object(workspace, "follow_block_edits", lambda *args, **kwargs: None):
+        _text_edit(case, blocks[1], first_text)
+    revision_now, blocks_now, plan = _active_plan(case)
+    assert revision_now == revision
+    assert _fits(case, revision_now) is False
+
+    _text_edit(case, blocks_now[2], second_text)
+    revision_now, blocks_now, plan = _active_plan(case)
+    assert _fits(case, revision_now)
+    for block, text in ((blocks_now[1], first_text), (blocks_now[2], second_text)):
+        unit, record = _entry(case, plan.id, block.id)
+        assert unit["spoken_text"] == text
+        assert unit["text_hash"] == content_hash(text)
+        assert text in record_markup(record)
+
+
+def test_a_batch_edit_that_fits_keeps_the_plan_current(case):
+    _planned_book(case)
+    blocks = _active_plan(case)[1]
+    texts = {
+        blocks[1].id: "Yet this reverse would be temporary.",
+        blocks[2].id: "Membership tripled soon afterwards.",
+    }
+    updates = [
+        {"id": block.id, "revision": block.revision, "changes": {"text": text}}
+        for block in (blocks[1], blocks[2])
+        for text in [texts[block.id]]
+    ]
+    case["services"]["generation"].update_segments(case["session_id"], updates)
+    revision_now, blocks_now, plan = _active_plan(case)
+    assert _fits(case, revision_now)
+    for block in blocks_now[1:]:
+        unit, record = _entry(case, plan.id, block.id)
+        assert unit["spoken_text"] == texts[block.id]
+        assert texts[block.id] in record_markup(record)
+
+
+def test_a_pause_only_edit_keeps_the_plan_current_with_the_new_block_hash(case):
+    from pandrator.web.speech_plan_context import block_hashes
+
+    _planned_book(case)
+    blocks = _active_plan(case)[1]
+    narration = blocks[1]
+    assert _text_edit(case, narration, narration.text).value["id"] == narration.id
+    revision_now, blocks_now, plan = _active_plan(case)
+    edited = blocks_now[1]
+    case["services"]["generation"].update_segment(
+        edited.id, edited.revision, {"silence_after_ms": 900}
+    )
+    revision_now, blocks_now, plan = _active_plan(case)
+    assert _fits(case, revision_now)
+    unit, _record = _entry(case, plan.id, edited.id)
+    with case["services"]["database"].session() as session:
+        hashes = block_hashes(session, revision_now, [edited.id])
+    assert unit["source_hash"] == hashes[edited.id]
+
+
+def test_an_edit_without_an_adopted_plan_writes_no_plan(case):
+    blocks = _active_plan(case)[1]
+    _text_edit(case, blocks[1], "Yet this reverse would be temporary.")
+    with case["services"]["database"].session() as session:
+        assert list(session.scalars(select(m.PerformancePlan))) == []

@@ -415,11 +415,22 @@ def plan_copy(client, csrf, session_id, revision_id, source_id):
         "annotation_format": "xml", "copy_from_id": source_id}, status=201)
 
 
+def write_text_without_following_the_plan(f, segment_id, text):
+    """Change a block's words as the edit path writes them, leaving the plan stale.
+
+    The plan follows an edit that fits (``follow_block_edits``), so this test
+    writes the content a step lower to reach the stale plan its copy is about.
+    """
+    with f.case.database.immediate_session() as unit:
+        segment = plan_blocks.block_by_id(unit, segment_id)
+        f.services.generation._apply_segment_changes(unit, segment, {"text": text})
+
+
 def test_a_speaker_plan_copy_in_the_copied_project_sees_a_fitted_block_as_unchanged(performance):
     p, f, u = performance, performance.f, performance.u
     # Segment 1 changes inside its plain entry: the source plan is stale with
     # nothing to review, and the copy carries it fresh on the current text.
-    edit_in_place(p, 1, "The second, better line.")
+    write_text_without_following_the_plan(f, p.ids[1], "The second, better line.")
     copied, _preview = _copy(f, p.source, u.alice, u.ah, u.workspace_id, "copy-fitted-only")
     target = copied["source_session_id"]
     with f.case.database.snapshot_session() as unit:
@@ -451,7 +462,7 @@ def test_a_speaker_plan_copy_in_the_copied_project_sees_a_fitted_block_as_unchan
 
     # After an edit in the copied project, the copied units (no block hash) are
     # compared field by field: the unchanged locked block keeps its entry.
-    edit_segment(f, u.alice, target_ids[2], "The final, closing line.")
+    write_text_without_following_the_plan(f, target_ids[2], "The final, closing line.")
     assert body(u.alice.get(f"/api/v1/sessions/{target}/performance-plans/{plan_id}"))[
         "stale"] is True
     edited_copy = plan_copy(u.alice, u.ah, target, revision_id, plan_id)
