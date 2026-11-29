@@ -1983,7 +1983,11 @@ test('selecting a take from history returns to Active mix without changing anoth
   await expect(deleteRun).toBeEnabled();
   page.once('dialog', async (dialog) => {
     expect(dialog.message()).toContain(
-      'audio takes, assembled audio, timing repairs, and regeneration history'
+      'assembled audio, timing repairs, regeneration history and the audio takes it made'
+    );
+    // Shared takes stay: the confirmation says so before anything is deleted.
+    expect(dialog.message()).toContain(
+      'Takes that a later speech plan or another run uses are kept.'
     );
     await dialog.dismiss();
   });
