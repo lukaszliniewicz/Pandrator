@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from pandrator.logic.text_pipeline_cache import (
@@ -108,7 +109,9 @@ class TextPipelineCacheTests(unittest.TestCase):
         self.assertEqual((0, 1), (cache.hits, cache.misses))
         cache.close()
 
-        with sqlite3.connect(self.path) as connection:
+        # A connection's own context commits but does not close it, and
+        # Windows cannot remove the folder of a file still open.
+        with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute("UPDATE entries SET used_at = 1.0")
 
         stored = TextPipelineCache(self.path)
@@ -116,7 +119,7 @@ class TextPipelineCacheTests(unittest.TestCase):
         self.assertEqual((0, 0), (stored.hits, stored.misses))
         stored.close()
 
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection:
             self.assertEqual(
                 [(1.0,)],
                 connection.execute("SELECT used_at FROM entries").fetchall(),
