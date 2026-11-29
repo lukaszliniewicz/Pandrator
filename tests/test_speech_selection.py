@@ -4,6 +4,7 @@ from sqlalchemy import select
 
 from pandrator.logic.speech_markup import parse_speech_markup
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.generation_controls import save_generation_controls
 from pandrator.web.speech_selection import (
     apply_speech_selection,
@@ -27,7 +28,7 @@ def test_selection_preview_is_read_only_and_apply_preserves_other_units(case):
                 {"id": "bob", "display_name": "Bob", "voice_category": "male"},
             ],
         )
-        first = session.get(m.GenerationSegment, first_id)
+        first = plan_blocks.block_by_id(session, first_id)
         first.text = "Hello 👋 world."
         first.speech_plan_json = {
             "speech_xml": (
@@ -69,7 +70,7 @@ def test_selection_preview_is_read_only_and_apply_preserves_other_units(case):
         assert result["adopted"]["status"] == "adopted"
         assert result["selection"]["text"] == "👋 "
         assert result["current_flags"]["casting_enabled"] is True
-        assert session.get(m.GenerationSegment, second_id).text == "Yet this defeat would be temporary."
+        assert plan_blocks.block_by_id(session, second_id).text == "Yet this defeat would be temporary."
         plans = list(
             session.scalars(
                 select(m.PerformancePlan).where(
@@ -90,7 +91,7 @@ def test_unnamed_dialogue_range_keeps_adjacent_markup_and_events(case):
             session, session_id, expected_revision=0,
             characters=[{"id": "alice", "display_name": "Alice"}],
         )
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         segment.text = "A 👋 B"
         segment.speech_plan_json = {"speech_xml": (
             f'<segment id="{segment_id}" boundary_after="paragraph">'

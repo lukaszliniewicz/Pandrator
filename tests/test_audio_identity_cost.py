@@ -45,7 +45,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, update
 
 from pandrator.logic import (
     audio_cpp_catalogue,
@@ -56,7 +56,11 @@ from pandrator.logic import (
 from pandrator.web import (
     generation_audio_identity,
     generation_controls,
+    generation_performance_snapshot,
     generation_rendering,
+    performance_entries,
+    performance_plans,
+    plan_blocks,
     speech_inputs,
 )
 from pandrator.web import generation_cast_runtime as cast_runtime
@@ -69,7 +73,13 @@ from pandrator.web.generation_audio_identity import (
     _hash,
     plan_audio_identities,
 )
-from pandrator.web.generation_performance_snapshot import performance_runtime_settings
+from pandrator.web.generation_performance_snapshot import (
+    freeze_generation_performance_snapshot,
+    frozen_semantic_contexts,
+    performance_runtime_settings,
+    segment_performance_settings,
+)
+from pandrator.web.performance_validity import REVIEW_MESSAGE
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
 from tests.test_cast_retention_integration import cast_project as cast_project  # noqa: F401
@@ -143,7 +153,7 @@ def varied_plan(cast_project):  # noqa: F811
     assert len(ids) == len(KINDS)
     with r.f.case.database.immediate_session() as session:
         for segment_id, kind, text in zip(ids, KINDS, texts, strict=True):
-            segment = session.get_one(m.GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             xml = _speech_xml(segment_id, kind, text)
             if xml is not None:
                 segment.speech_plan_json = {"speech_xml": xml}
@@ -154,6 +164,78 @@ def varied_plan(cast_project):  # noqa: F811
         )
         freeze_speech_snapshot(session, plan["active_revision_id"], snapshot)
     return Plan(c, plan["active_revision_id"], ids, snapshot), actor
+
+
+def _settings_patch(plan: Plan, section: str, values: dict[str, Any]) -> None:
+    """Patch one resolved settings section of the varied plan's session."""
+    service = plan.c.r.f.services.workspace_settings
+    sid = plan.c.p.source["id"]
+    current = service.get(sid, section)
+    service.patch(sid, section, current["revision"], values)
+
+
+def _adopt_performance_plan(plan: Plan) -> None:
+    """Create and adopt a speaker plan over the varied plan's revision."""
+    client, csrf = plan.c.r.f.users.alice, plan.c.r.f.users.ah
+    base = f"/api/v1/sessions/{plan.c.p.source['id']}/performance-plans"
+    created = body(
+        client.post(
+            base,
+            json={
+                "expected_plan_revision_id": plan.revision_id,
+                # XML plans carry the character dictionary a boundary pause
+                # parses the page's markup with.
+                "annotation_format": "xml",
+            },
+            headers=headers(csrf, "directed-plan"),
+        ),
+        201,
+    )
+    adopted = body(
+        client.post(
+            f"{base}/{created['id']}/adopt",
+            json={"expected_version": created["version"], "accept_unanalysed": True},
+            headers=headers(csrf, "directed-plan-adopt"),
+        )
+    )
+    assert adopted["status"] == "adopted"
+
+
+@pytest.fixture(params=["both", "before"])
+def directed_plan(varied_plan, request):
+    """The varied plan with casting, performance, a context window and a gap.
+
+    The adopted plan fits its revision; ``voice_change_silence_ms`` makes a
+    boundary pause read the successor's settings, and the context mode is
+    ``both`` once and ``before`` once.
+    """
+    plan, actor = varied_plan
+    _settings_patch(plan, "audio", {"voice_change_silence_ms": 300})
+    _settings_patch(
+        plan, "tts", {"performance_enabled": True, "tts_context_mode": request.param},
+    )
+    _adopt_performance_plan(plan)
+    return plan, actor
+
+
+def _review_block(plan: Plan, index: int) -> str:
+    """Give one block a structure its adopted unit does not hold, so it needs review."""
+    segment_id = plan.ids[index]
+    with plan.c.r.f.case.database.immediate_session() as session:
+        revision = plan_blocks.block_by_id(session, segment_id).revision
+    edited = plan.c.r.f.services.generation.update_segment(
+        segment_id, revision, {"node_kind": "heading"},
+    )
+    assert edited["id"] == segment_id
+    return segment_id
+
+
+@pytest.fixture
+def directed_edited_plan(directed_plan):
+    """A directed plan whose adopted plan no longer fits one block."""
+    plan, actor = directed_plan
+    _review_block(plan, 3)
+    return plan, actor
 
 
 def _uncached(*args, **kwargs):
@@ -241,6 +323,21 @@ def _reference_patches(stack: ExitStack) -> None:
     stack.enter_context(
         patch.object(cast_runtime, "validate_retained_cast_resolution", _without_proof_memo)
     )
+    # The reference models a process whose catalogue memo does not serve a
+    # second read, so its builds are the pre-memo ones.
+    stack.enter_context(patch.object(
+        tts_service_catalogue, "_service_catalogue_memo", ForgetfulCatalogueMemo(),
+    ))
+
+
+class ForgetfulCatalogueMemo(dict):
+    """The catalogue memo as if it never remembered a finished build."""
+
+    def __setitem__(self, key, value) -> None:
+        return None
+
+    def move_to_end(self, key) -> None:
+        return None
 
 
 def _count_builds():
@@ -313,7 +410,7 @@ def reference_pass(plan: Plan, actor, session_factory, *, one_at_a_time=True):
         if not one_at_a_time:
             return plan.run(session)
         for segment_id in plan.ids:
-            segment = session.get_one(m.GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             context = AudioIdentityContext(
                 session, plan.snapshot, _live_cast_material=False,
             )
@@ -409,7 +506,7 @@ def test_cast_identities_match_the_uncached_reference(varied_plan):
     with execution_actor_scope(actor), _factory(plan)() as session:
         context = AudioIdentityContext(session, plan.snapshot)
         live = {
-            segment_id: context.for_segment(session.get_one(m.GenerationSegment, segment_id))
+            segment_id: context.for_segment(plan_blocks.block_by_id(session, segment_id))
             for segment_id in plan.ids
         }
     assert live == identities
@@ -448,8 +545,9 @@ def test_deleted_pin_fails_identically_for_every_user_of_it(varied_plan):
     one_at_a_time = reference_pass(plan, actor, _factory(plan))
     whole = reference_pass(plan, actor, _factory(plan), one_at_a_time=False)
     identities, _builds, _statements = measured_pass(plan, actor, _factory(plan))
-    # A shared context keeps the first failure for the whole revision, exactly
-    # as before; the change must not alter which segments carry the error.
+    # A shared context gives every user of the deleted pin its own failure, as
+    # a fresh context per segment does; the segments that do not use it keep
+    # their identity.
     assert identities == whole
     users = [
         segment_id for segment_id, kind in zip(plan.ids, KINDS, strict=True)
@@ -463,6 +561,7 @@ def test_deleted_pin_fails_identically_for_every_user_of_it(varied_plan):
     for segment_id, kind in zip(plan.ids, KINDS, strict=True):
         if kind in {"narration", "wilma", "uncast"}:
             assert "performance_error" not in one_at_a_time[segment_id]
+            assert "performance_error" not in identities[segment_id]
 
 
 def _live_snapshot(plan: Plan, actor) -> dict[str, Any]:
@@ -481,7 +580,7 @@ def _context_identities(plan: Plan, actor, ids, *, scope) -> tuple[dict, AudioId
     with execution_actor_scope(actor), _factory(plan)() as session:
         context = AudioIdentityContext(session, snapshot, _cast_segment_ids=scope)
         identities = {
-            segment_id: context.for_segment(session.get_one(m.GenerationSegment, segment_id))
+            segment_id: context.for_segment(plan_blocks.block_by_id(session, segment_id))
             for segment_id in ids
         }
     return identities, context
@@ -494,14 +593,113 @@ def _whole_plan_identities(plan: Plan, actor) -> dict[str, dict[str, Any]]:
 
 @contextmanager
 def _whole_plan_scope():
-    """Listings as they were: every identity pass freezes the whole plan."""
+    """Listings as they were: every identity and boundary freeze covers the plan.
+
+    The identity pass is told to cast the whole plan, and the boundary freeze's
+    new ``block_ids`` is dropped, so both freezes are the whole revision again.
+    """
     real_init = AudioIdentityContext.__init__
+    real_freeze = performance_plans.freeze_performance_snapshot
 
     def init(self, *args, _cast_segment_ids=None, **kwargs):
         real_init(self, *args, _cast_segment_ids=None, **kwargs)
 
-    with patch.object(AudioIdentityContext, "__init__", init):
+    def freeze(*args, block_ids=None, **kwargs):
+        return real_freeze(*args, **kwargs)
+
+    with (
+        patch.object(AudioIdentityContext, "__init__", init),
+        patch.object(performance_plans, "freeze_performance_snapshot", freeze),
+    ):
         yield
+
+
+@contextmanager
+def _frozen_scopes():
+    """Record the scope and snapshot of every performance freeze a listing makes."""
+    recorded: list[tuple[list[str] | None, dict[str, Any]]] = []
+    real_freeze = performance_plans.freeze_performance_snapshot
+
+    def freeze(session, revision_id, snapshot, *args, block_ids=None, **kwargs):
+        real_freeze(session, revision_id, snapshot, *args, block_ids=block_ids, **kwargs)
+        recorded.append((None if block_ids is None else sorted(block_ids), snapshot))
+
+    with patch.object(performance_plans, "freeze_performance_snapshot", freeze):
+        yield recorded
+
+
+@dataclass
+class PlanReads:
+    """The block IDs each whole-table read of a page request received."""
+
+    units: list[Any]
+    unit_maps: list[Any]
+    annotations: list[Any]
+    # The arguments each ``semantic_context_units`` call received.
+    contexts: list[dict[str, Any]]
+
+
+@contextmanager
+def _count_plan_reads():
+    """Record the ``block_ids`` and ``around`` each plan read of a page request got."""
+    reads = PlanReads([], [], [], [])
+    real_contexts = generation_performance_snapshot.semantic_context_units
+
+    def recorder(name: str, calls: list[Any]) -> Callable:
+        real = getattr(performance_entries, name)
+
+        def call(*args, **kwargs):
+            calls.append(kwargs.get("block_ids", args[2] if len(args) > 2 else None))
+            return real(*args, **kwargs)
+
+        return call
+
+    def contexts(*args, **kwargs):
+        reads.contexts.append(kwargs)
+        return real_contexts(*args, **kwargs)
+
+    with ExitStack() as stack:
+        for name, calls in (
+            ("units", reads.units),
+            ("unit_map", reads.unit_maps),
+            ("annotations", reads.annotations),
+        ):
+            stack.enter_context(
+                patch.object(performance_entries, name, recorder(name, calls))
+            )
+        stack.enter_context(
+            patch.object(
+                generation_performance_snapshot, "semantic_context_units", contexts
+            )
+        )
+        yield reads
+
+
+def _read_scopes(plan: Plan, listing: dict[str, Any], freezes: list) -> None:
+    """Every freeze a page made covered the page and its boundary successor only."""
+    page = [item["id"] for item in listing["items"]]
+    assert page
+    allowed = set(page)
+    following = plan.ids.index(page[-1]) + 1
+    if following < len(plan.ids):
+        allowed.add(plan.ids[following])
+    assert freezes, listing
+    for scope, snapshot in freezes:
+        assert scope is not None
+        assert set(scope) <= allowed, scope
+        frozen = snapshot["performance_snapshot"]
+        # A scoped snapshot names its scope, so it can never pass for a whole one.
+        assert frozen["scope"] == scope
+        assert set(frozen["annotations"]) <= set(scope), frozen["annotations"]
+        # The cast snapshot names the same blocks, and holds no other entry.
+        cast = snapshot.get("generation_control_snapshot")
+        if cast is not None:
+            assert cast["scope"] == scope
+            assert set(cast["segments"]) <= set(scope), cast["segments"]
+        context = snapshot.get("semantic_context_snapshot")
+        if context is not None:
+            assert context["targets"] == scope
+    assert any(set(scope) == set(page) for scope, _snapshot in freezes), freezes
 
 
 def _add_matching_takes(plan: Plan, actor) -> None:
@@ -519,22 +717,58 @@ def _add_matching_takes(plan: Plan, actor) -> None:
             )
             session.add(artifact)
             session.flush()
-            session.get_one(m.GenerationSegment, segment_id).status = "completed"
+            plan_blocks.block_by_id(session, segment_id).status = "completed"
             session.add(m.AudioTake(
                 generation_segment_id=segment_id, artifact_id=artifact.id,
                 status="completed", is_active=True, duration_ms=100,
             ))
 
 
+def _counted_stale_only_start(plan: Plan, actor) -> tuple[dict[str, Any], int]:
+    """Prepare one stale-only start of the whole book, counting ``for_segment``."""
+    calls = [0]
+    real_for_segment = AudioIdentityContext.for_segment
+
+    def counting_for_segment(self, segment):
+        calls[0] += 1
+        return real_for_segment(self, segment)
+
+    service = plan.c.r.f.services.generation
+    with patch.object(AudioIdentityContext, "for_segment", counting_for_segment), \
+            execution_actor_scope(actor):
+        prepared = service.prepare_start(plan.c.p.source["id"], stale_only=True)
+    service.cleanup_prepared_start(prepared)
+    return prepared, calls[0]
+
+
+def test_a_stale_only_start_computes_the_identities_it_stores_once(varied_plan):
+    plan, actor = varied_plan
+    _add_matching_takes(plan, actor)
+    rendered = plan.ids[-1]
+    with plan.c.r.f.case.database.immediate_session() as session:
+        plan_blocks.block_by_id(session, rendered).status = "pending"
+    prepared, calls = _counted_stale_only_start(plan, actor)
+    assert prepared["requested_segment_ids"] == [rendered]
+    # One identity per block in the stale selection, and one more for the
+    # single block the start renders; the kept blocks are not judged again.
+    assert calls == len(plan.ids) + 1
+
+
 def _reasons(payload: dict[str, Any]) -> list[Any]:
     return [item["audio_reuse_reason"] for item in payload["items"]]
 
 
-def test_scoped_identities_equal_the_whole_plan_identities(varied_plan):
-    plan, actor = varied_plan
+def test_scoped_identities_equal_the_whole_plan_identities(directed_plan):
+    plan, actor = directed_plan
     whole = _whole_plan_identities(plan, actor)
     assert all("performance_error" not in value for value in whole.values()), whole
     assert len({value["settings_hash"] for value in whole.values()}) >= 3
+    _whole, whole_context = _context_identities(plan, actor, plan.ids, scope=None)
+    [(whole_pinned, _whole_contexts)] = whole_context.performance_states.values()
+    # A whole freeze keeps the shape it always had.
+    assert "scope" not in whole_pinned["performance_snapshot"]
+    assert "scope" not in whole_pinned["generation_control_snapshot"]
+    assert "targets" not in whole_pinned["semantic_context_snapshot"]
     pages = [[segment_id] for segment_id in plan.ids]
     pages += [plan.ids[start:start + 6] for start in range(6)]
     for page in pages:
@@ -543,28 +777,175 @@ def test_scoped_identities_equal_the_whole_plan_identities(varied_plan):
         # The freeze really covered the page and nothing else.
         [(pinned, _contexts)] = context.performance_states.values()
         assert set(pinned["generation_control_snapshot"]["segments"]) == set(page)
+        # The page-scoped cast names the page, so it can never pass for a whole one.
+        assert pinned["generation_control_snapshot"]["scope"] == sorted(page)
+        # So do the performance entries and the context targets: a block held
+        # only as a neighbour of the page gets no window of its own.
+        assert pinned["performance_snapshot"]["scope"] == sorted(page)
+        assert set(pinned["performance_snapshot"]["annotations"]) <= set(page)
+        assert pinned["semantic_context_snapshot"]["targets"] == sorted(page)
+        units = {unit["id"] for unit in pinned["semantic_context_snapshot"]["units"]}
+        assert units <= set(
+            plan.ids[max(0, plan.ids.index(page[0]) - 2):plan.ids.index(page[-1]) + 2]
+        )
+
+
+def _move_behind(plan: Plan, segment_ids: list[str], *, start: int = 100) -> None:
+    """Give these blocks ordinals of their own, after every other block."""
+    with plan.c.r.f.case.database.immediate_session() as session:
+        for offset, segment_id in enumerate(segment_ids):
+            session.execute(
+                update(m.generation_revision_blocks_table)
+                .where(
+                    m.generation_revision_blocks_table.c.revision_id == plan.revision_id,
+                    m.generation_revision_blocks_table.c.block_id == segment_id,
+                )
+                .values(ordinal=start + offset)
+            )
+
+
+def test_plan_audio_identities_takes_blocks_in_their_ordinal_order(directed_plan):
+    plan, actor = directed_plan
+    moved = plan.ids[:3]
+    _move_behind(plan, moved)
+    identities = measured_pass(plan, actor, _factory(plan))[0]
+    assert list(identities) == [*plan.ids[3:], *moved]
+
+
+def test_a_pass_from_the_failing_block_equals_the_whole_plan_pass(directed_plan):
+    """One block's compile failure stays with it, and a pass that starts there
+    agrees with the whole one."""
+    plan, actor = directed_plan
+    moved = plan.ids[:3]
+    _move_behind(plan, moved)
+    ordered = [*plan.ids[3:], *moved]
+    failing, suffix_ids = ordered[2], ordered[2:]
+    with _factory(plan)() as session:
+        marker = plan_blocks.block_by_id(session, failing).text
+    real_compile = speech_performance.compile_performance
+
+    def guarded_compile(text, *args, **kwargs):
+        if marker in text:
+            raise ValueError("the performance does not compile")
+        return real_compile(text, *args, **kwargs)
+
+    with patch.object(speech_performance, "compile_performance", guarded_compile):
+        whole = measured_pass(plan, actor, _factory(plan))[0]
+        suffix = measured_pass(plan, actor, _factory(plan), segment_ids=suffix_ids)[0]
+    assert whole[failing]["performance_error"] == "the performance does not compile"
+    # The blocks after the failing one compile for themselves, as a fresh
+    # context per block finds.
+    assert all(
+        whole[segment_id]["performance_request_hash"] != "unavailable"
+        for segment_id in suffix_ids
+        if segment_id != failing
+    )
+    assert suffix == {segment_id: whole[segment_id] for segment_id in suffix_ids}
 
 
 @pytest.mark.parametrize("view", ["full", "compact"])
-def test_default_and_compact_listings_equal_the_whole_plan_listing(varied_plan, view):
-    plan, actor = varied_plan
+def test_default_and_compact_listings_equal_the_whole_plan_listing(directed_plan, view):
+    plan, actor = directed_plan
     _add_matching_takes(plan, actor)
     service = plan.c.r.f.services.generation
     sid = plan.c.p.source["id"]
     pages = [*((index, 1) for index in range(len(KINDS))), (0, 50),
              *((index, 6) for index in range(6))]
     for cursor, limit in pages:
-        listing = service.list_segments(sid, cursor=cursor, limit=limit, view=view)
+        with _frozen_scopes() as freezes:
+            listing = service.list_segments(sid, cursor=cursor, limit=limit, view=view)
         with _whole_plan_scope():
             reference = service.list_segments(sid, cursor=cursor, limit=limit, view=view)
         assert listing == reference
         assert set(_reasons(listing)) == {"reusable"}, listing["items"]
+        _read_scopes(plan, listing, freezes)
     # A reuse field alone is answered the same way.
     fields = ["id", "ordinal", "audio_reuse_reason", "has_reusable_take"]
     listing = service.list_segments(sid, cursor=3, limit=4, fields=fields)
     with _whole_plan_scope():
         assert listing == service.list_segments(sid, cursor=3, limit=4, fields=fields)
     assert [item["has_reusable_take"] for item in listing["items"]] == [True] * 4
+
+
+def test_a_page_whose_plan_no_longer_fits_equals_the_whole_plan(directed_edited_plan):
+    plan, actor = directed_edited_plan
+    reviewed = plan.ids[3]
+    whole = _whole_plan_identities(plan, actor)
+    assert whole[reviewed]["performance_error"] == REVIEW_MESSAGE
+    assert all(
+        "performance_error" not in value
+        for segment_id, value in whole.items() if segment_id != reviewed
+    ), whole
+    pages = [[reviewed], plan.ids[2:5], plan.ids, plan.ids[5:]]
+    for page in pages:
+        scoped, context = _context_identities(plan, actor, page, scope=page)
+        assert scoped == {segment_id: whole[segment_id] for segment_id in page}
+        [(pinned, _contexts)] = context.performance_states.values()
+        performance = pinned["performance_snapshot"]
+        # Only the page's own blocks are judged and frozen, so the review list
+        # holds the page's review blocks and no other.
+        assert performance["scope"] == sorted(page)
+        assert set(performance.get("review_segment_ids") or []) == (
+            {reviewed} & set(page)
+        )
+        assert set(performance["annotations"]) <= set(page)
+        assert pinned["semantic_context_snapshot"]["targets"] == sorted(page)
+
+
+def test_a_scoped_snapshot_refuses_a_block_outside_its_scope(directed_plan):
+    plan, actor = directed_plan
+    with execution_actor_scope(actor), _factory(plan)() as session:
+        snapshot = copy.deepcopy(_live_snapshot(plan, actor))
+        scoped = copy.deepcopy(snapshot)
+        freeze_generation_performance_snapshot(
+            session, plan.revision_id, scoped, _freeze_segment_ids=plan.ids[:2],
+        )
+        # Performance entries are not at issue here: a block outside a scoped
+        # snapshot already has no entry, and the context window is what this
+        # test asks about.
+        settings = {**performance_runtime_settings(scoped), "performance_enabled": False}
+        assert "_semantic_context" in segment_performance_settings(
+            settings, scoped, plan.ids[0], "Line 0 here.",
+            contexts=frozen_semantic_contexts(scoped),
+        )
+        with pytest.raises(RuntimeError, match="outside the frozen scope"):
+            segment_performance_settings(
+                settings, scoped, plan.ids[2], "Line 2 here.",
+                contexts=frozen_semantic_contexts(scoped),
+            )
+        # The same block has its window in a whole-revision snapshot.
+        whole = copy.deepcopy(snapshot)
+        freeze_generation_performance_snapshot(session, plan.revision_id, whole)
+        for segment_id in plan.ids:
+            assert "_semantic_context" in segment_performance_settings(
+                settings, whole, segment_id, "Line here.",
+                contexts=frozen_semantic_contexts(whole),
+            ), segment_id
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_a_page_reads_only_its_own_blocks(directed_plan, edited):
+    plan, _actor = directed_plan
+    if edited:
+        _review_block(plan, 3)
+    with _count_plan_reads() as reads:
+        listing = measured_listing(plan, cursor=2, limit=2)
+    page = [item["id"] for item in listing.payload["items"]]
+    assert page == plan.ids[2:4]
+    # The page freezes its rows and, for a boundary pause, their successor.
+    allowed = set(plan.ids[2:5])
+    assert reads.units and reads.annotations, reads
+    for calls in (reads.units, reads.unit_maps, reads.annotations):
+        assert all(block_ids is not None for block_ids in calls), calls
+        assert all(set(map(str, block_ids)) <= allowed for block_ids in calls), calls
+    if edited:
+        # A plan that no longer fits is judged block by block, never as a whole.
+        assert reads.unit_maps
+    assert reads.contexts, reads.contexts
+    assert all(call.get("around") is not None for call in reads.contexts), reads.contexts
+    assert all(
+        set(map(str, call["around"])) <= allowed for call in reads.contexts
+    ), reads.contexts
 
 
 def test_a_page_without_a_reuse_field_runs_no_identity_pass(varied_plan):
@@ -638,9 +1019,9 @@ def test_a_segment_outside_the_cast_scope_is_a_programming_error(varied_plan):
     snapshot = copy.deepcopy(_live_snapshot(plan, actor))
     with execution_actor_scope(actor), _factory(plan)() as session:
         context = AudioIdentityContext(session, snapshot, _cast_segment_ids=plan.ids[:2])
-        assert context.for_segment(session.get_one(m.GenerationSegment, plan.ids[0]))
+        assert context.for_segment(plan_blocks.block_by_id(session, plan.ids[0]))
         with pytest.raises(RuntimeError, match="cast scope"):
-            context.for_segment(session.get_one(m.GenerationSegment, plan.ids[2]))
+            context.for_segment(plan_blocks.block_by_id(session, plan.ids[2]))
 
 
 def test_a_cast_voice_failing_elsewhere_does_not_mark_the_page_unknown(varied_plan):
@@ -674,7 +1055,7 @@ def test_a_removed_row_never_marks_the_rest_of_its_page_unknown(varied_plan):
     sid = plan.c.p.source["id"]
     removed = plan.ids[1]
     with plan.c.r.f.case.database.immediate_session() as session:
-        session.get_one(m.GenerationSegment, removed).removed = True
+        plan_blocks.block_by_id(session, removed).removed = True
     for cursor, limit in ((1, 1), (0, 3), (0, 50)):
         for view in ("full", "compact"):
             page = service.list_segments(sid, cursor=cursor, limit=limit, view=view)
@@ -700,7 +1081,7 @@ def test_a_failure_after_a_past_runs_freeze_stays_with_its_own_rows(varied_plan)
     with execution_actor_scope(actor), _factory(plan)() as session:
         context = AudioIdentityContext(session, copy.deepcopy(plan.snapshot))
         identities = {
-            segment_id: context.for_segment(session.get_one(m.GenerationSegment, segment_id))
+            segment_id: context.for_segment(plan_blocks.block_by_id(session, segment_id))
             for segment_id in plan.ids
         }
     assert all("performance_error" not in value for value in identities.values()), identities
@@ -719,7 +1100,7 @@ def test_a_failure_after_a_past_runs_freeze_stays_with_its_own_rows(varied_plan)
             )
             session.add(artifact)
             session.flush()
-            session.get_one(m.GenerationSegment, segment_id).status = "completed"
+            plan_blocks.block_by_id(session, segment_id).status = "completed"
             session.add(m.AudioTake(
                 generation_segment_id=segment_id, artifact_id=artifact.id,
                 status="completed", is_active=True, duration_ms=100,
@@ -834,6 +1215,9 @@ def _freeze_fresh(
     ``work_out`` receives the lookups and controls copies the freeze made."""
     r = plan.c.r
     with ExitStack() as stack:
+        # Each freeze is measured from a cold catalogue memo, so its builds are
+        # its own rather than an earlier freeze's.
+        tts_service_catalogue.clear_service_catalogue_memo()
         stack.enter_context(execution_actor_scope(actor))
         session = stack.enter_context(r.f.case.database.immediate_session())
         snapshot, _digest = r.f.services.workspace_settings.resolve_in_session(
@@ -869,8 +1253,9 @@ def test_cast_freeze_matches_the_uncached_reference(varied_plan, carry):
     assert frozen["generation_control_snapshot"]["resolved_bindings"]
     for key in frozen:
         assert frozen[key] == reference[key], key
-    # Measured: 3 builds against 18 (fresh) and 32 (carried) in the reference,
-    # and 2 pin proofs against 10 in the carried reference.
+    # The freeze builds the catalogue only for the distinct inputs it reads,
+    # and the process memo serves the build the settings resolve already made;
+    # the reference, with no memo, rebuilds per read.
     assert builds <= 4 and builds < reference_builds, (builds, reference_builds)
     if carry:
         # Each carried pin (Fred's and Wilma's) is proven once, not once per segment.
@@ -989,7 +1374,8 @@ def test_cast_freeze_repeats_no_lookup_or_copy_per_segment(varied_plan):
 
 @dataclass
 class SharedWork:
-    """XML parses in the render planner and provider registries built by the cast runtime."""
+    """XML parses in the cast freeze's remap and the render planner, and
+    provider registries built by the cast runtime."""
 
     parses: int = 0
     registries: int = 0
@@ -999,11 +1385,16 @@ class SharedWork:
 def _count_shared_work():
     work = SharedWork()
     real_parse = generation_rendering.parse_speech_markup
+    real_cast_parse = cast_runtime.parse_speech_markup
     real_registry = cast_runtime.TtsProviderRegistry
 
     def parse(*args, **kwargs):
         work.parses += 1
         return real_parse(*args, **kwargs)
+
+    def cast_parse(*args, **kwargs):
+        work.parses += 1
+        return real_cast_parse(*args, **kwargs)
 
     def registry(*args, **kwargs):
         work.registries += 1
@@ -1011,6 +1402,7 @@ def _count_shared_work():
 
     with ExitStack() as stack:
         stack.enter_context(patch.object(generation_rendering, "parse_speech_markup", parse))
+        stack.enter_context(patch.object(cast_runtime, "parse_speech_markup", cast_parse))
         stack.enter_context(patch.object(cast_runtime, "TtsProviderRegistry", registry))
         yield work
 
@@ -1044,12 +1436,14 @@ def test_a_context_freeze_shares_its_parse_and_registry_without_changing_identit
     assert all("performance_error" not in value for value in identities.values()), identities
     assert len({value["settings_hash"] for value in identities.values()}) >= 3
     with_xml = sum(1 for segment_id in ids if KINDS[plan.ids.index(segment_id)] != "narration")
-    # Measured on the code before the sharing, whole plan: 20 parses (one by
-    # the freeze and one by the identity render for each of the 10 XML
-    # segments) and 14 provider registries (2 for each of the 2 cast keys the
-    # freeze resolved, 1 for each of the 10 retained pin checks of the identity
-    # render). Now 10 and 1. For the 6-segment page: 10 and 9, now 5 and 1.
-    assert work.parses == with_xml and reference_work.parses == 2 * with_xml, (work, reference_work)
+    # Measured before the sharing, whole plan: 20 planner parses (one by the
+    # cast freeze's render planning and one by the identity render for each of
+    # the 10 XML segments) and 14 provider registries (2 for each of the 2 cast
+    # keys the freeze resolved, 1 for each of the 10 retained pin checks of the
+    # identity render). Now one remap parse per XML block is all: 10 and 1. The
+    # unshared pass loses the memo for both renders, 30. For the 6-segment
+    # page: 5 and 15, and 1 registry either way.
+    assert work.parses == with_xml and reference_work.parses == 3 * with_xml, (work, reference_work)
     assert work.registries == 1, work
     assert reference_work.registries > len(ids), reference_work
 
@@ -1073,7 +1467,7 @@ def test_revision_detail_reuses_takes_stamped_by_the_unshared_pass(varied_plan):
             )
             session.add(artifact)
             session.flush()
-            session.get_one(m.GenerationSegment, segment_id).status = "completed"
+            plan_blocks.block_by_id(session, segment_id).status = "completed"
             session.add(m.AudioTake(
                 generation_segment_id=segment_id, artifact_id=artifact.id,
                 status="completed", is_active=True, duration_ms=100,
@@ -1209,7 +1603,7 @@ class _NoCatalogueKey:
         return getattr(tts_service_catalogue, name)
 
     @staticmethod
-    def _service_config_cache_key(_settings) -> str:
+    def _service_config_cache_key(_settings, _cache=None) -> str:
         return ""
 
 

@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import event, text
 
 from pandrator.web import models as m
+from pandrator.web import performance_entries, plan_blocks
 from pandrator.web.access.contracts import (
     AccessContext,
     AccessDenied,
@@ -606,15 +607,30 @@ def test_saved_unsupported_domains_are_counted_without_their_bodies(copy_case):
         )
         session.add(revision)
         session.flush()
+        performance = m.PerformancePlan(
+            session_id=sid,
+            plan_revision_id=revision.id,
+            base_signature="saved",
+        )
+        session.add(performance)
+        session.flush()
+        # A body of its own: it lives in the plan's entries, which is where the
+        # capture must not look for a plan it does not include.
+        (block,) = plan_blocks.add_blocks(
+            session,
+            revision.id,
+            [({"ordinal": 0, "text": "Never copied.", "alignment_group": None}, None)],
+        )
+        session.flush()
+        performance_entries.write_plan(
+            session,
+            performance,
+            [{"id": block.id, "ordinal": 0, "body": "never-copy-performance"}],
+            {},
+        )
         session.add_all(
             [
                 ProjectSoundPlan(session_id=sid, revision=1),
-                m.PerformancePlan(
-                    session_id=sid,
-                    plan_revision_id=revision.id,
-                    base_signature="saved",
-                    units_json=[{"body": "never-copy-performance"}],
-                ),
                 m.PronunciationEntry(
                     workspace_id=case.source_workspace,
                     project_id=case.source.project_id,

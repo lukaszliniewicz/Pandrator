@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import event, select
 
 from pandrator.web import models as m
+from pandrator.web import performance_entries, plan_blocks
 from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.generation_controls import (
     get_generation_controls,
@@ -62,7 +63,7 @@ def _markup(case, text):
     )
     assert text == "Scrooge said: 👋 then Scrooge Scrooge."
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, sid)
+        segment = plan_blocks.block_by_id(session, sid)
         segment.text = text
         segment.speech_plan_json = {"speech_xml": xml}
     return sid
@@ -89,7 +90,7 @@ def _seed_segment_read_takes(case, snapshot, *, generation_run_id=None):
             session_id=case["session_id"], metadata={IDENTITY_KEY: identities[segment_id]},
         )
         with database.session() as session:
-            session.get(m.GenerationSegment, segment_id).status = "completed"
+            plan_blocks.block_by_id(session, segment_id).status = "completed"
             session.add(m.AudioTake(
                 generation_segment_id=segment_id, generation_run_id=generation_run_id,
                 artifact_id=artifact.id, status="completed", is_active=True, duration_ms=100,
@@ -100,7 +101,7 @@ def _adopt_segment_read_markup(case):
     plan = create(case, annotation_format="xml")
     segment_id = case["segment_ids"][0]
     with case["services"]["database"].session() as session:
-        markup = session.get(m.GenerationSegment, segment_id).speech_plan_json["speech_xml"]
+        markup = plan_blocks.block_by_id(session, segment_id).speech_plan_json["speech_xml"]
     adopted_xml = markup.replace(
         '<speaker ref="c-scrooge">', '<speaker ref="c-scrooge"><em>dry</em>', 1
     )
@@ -165,9 +166,13 @@ def _segment_read_scope_parity(
     # scoped section snapshot, which is fixed overhead. A directed-context sweep
     # of the reader over 3, 6 and 12 segments stayed at a constant 86 SELECTs,
     # so this budget still catches per-segment N+1 growth. Measured scoped
-    # counts after request-scoped read deduplication are 29/41/42; the budgets
-    # include only a small fixed-query margin, not a per-segment allowance.
-    [(False, False, "off", 32), (False, True, "both", 44), (True, False, "both", 45)],
+    # counts after request-scoped read deduplication are 29/49/50; the budgets
+    # include only a small fixed-query margin, not a per-segment allowance. A
+    # performance plan's units are rows now, so freezing its snapshot reads them
+    # once more than it did while they rode on the plan's own row. The page's
+    # context window is read as one run of blocks: four selects whatever the
+    # page's size, where the whole revision was one.
+    [(False, False, "off", 32), (False, True, "both", 50), (True, False, "both", 51)],
     ids=["strict-single", "directed-context", "named-cast-context"],
 )
 def test_segment_reader_scoped_settings_preserve_rich_payload(
@@ -290,7 +295,7 @@ def test_block_voice_wins_when_casting_is_disabled_and_include_request_is_bounde
     sid = case["segment_ids"][0]
     text = "A block voice overrides the cast."
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, sid)
+        segment = plan_blocks.block_by_id(session, sid)
         segment.text = text
         segment.voice = "BlockVoice"
         segment.speech_plan_json = {"speech_xml": f'<segment id="{sid}">{text}</segment>'}
@@ -344,7 +349,7 @@ def test_strict_single_preview_ignores_inactive_block_binding_and_keeps_language
         )
         session.add(voice)
         session.flush()
-        segment = session.get(m.GenerationSegment, sid)
+        segment = plan_blocks.block_by_id(session, sid)
         segment.text = text
         segment.voice = "BlockVoice"
         segment.voice_id = voice.id
@@ -436,7 +441,7 @@ def test_adopted_markup_remains_visible_with_runtime_flags_disabled(case, castin
     sid = case["segment_ids"][0]
     text = "Scrooge."
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, sid)
+        segment = plan_blocks.block_by_id(session, sid)
         segment.text = text
         segment.speech_plan_json = {"speech_xml": f'<segment id="{sid}">{text}</segment>'}
     _cast(case, narrator="Kore", character="Puck")
@@ -508,12 +513,18 @@ def test_segment_reader_displays_legacy_annotation_and_frozen_version(case):
         session.flush()
         run_id = run.id
         plan = session.get(m.PerformancePlan, adopted["id"])
-        annotations = dict(plan.manual_annotations_json)
-        annotations[segment_id] = {
-            **annotations[segment_id],
-            "delivery": {"instruction": "Current direction"},
-        }
-        plan.manual_annotations_json = annotations
+        annotations = performance_entries.annotations(session, plan)
+        performance_entries.set_annotations(
+            session,
+            plan,
+            {
+                segment_id: {
+                    **annotations[segment_id],
+                    "delivery": {"instruction": "Current direction"},
+                }
+            },
+            manual=True,
+        )
 
     current = services["generation"].list_segments(case["session_id"])["items"][0]
     frozen = services["generation"].list_segments(
@@ -583,7 +594,7 @@ def test_frozen_preview_keeps_character_delivery_after_current_default_edit(case
     services = case["services"]
     sid = case["segment_ids"][0]
     with services["database"].session() as session:
-        segment = session.get(m.GenerationSegment, sid)
+        segment = plan_blocks.block_by_id(session, sid)
         segment.text = "Hello."
         save_generation_controls(
             session, case["session_id"], expected_revision=0,
@@ -676,7 +687,7 @@ def test_qwen_unsupported_direction_is_reported(case):
     sid = case["segment_ids"][0]
     text = "A restrained direction remains visible."
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, sid)
+        segment = plan_blocks.block_by_id(session, sid)
         segment.text = text
     plan = create(case)
     plan = edit(case, plan, index=0, instruction="Read this with a restrained pause.")
@@ -697,3 +708,121 @@ def test_qwen_unsupported_direction_is_reported(case):
     )
     statuses = [item["status"] for part in result["parts"] for item in part["report"]]
     assert "unsupported" in statuses
+
+
+def _run_then_a_changed_plan(case):
+    """A stored run frozen on the first plan, then a new adopted plan.
+
+    Returns the run's ID, the markup each block shows in the run's snapshot and
+    the markup the plan has for each block now. Every block's entry changes, so
+    the two differ for every block.
+    """
+    services = case["services"]
+    session_id = case["session_id"]
+    ids = case["segment_ids"]
+    texts = {}
+    with services["database"].immediate_session() as session:
+        for identifier in ids:
+            segment = plan_blocks.block_by_id(session, identifier)
+            texts[identifier] = segment.optimized_text or segment.text
+            segment.speech_plan_json = {
+                "speech_xml": f'<segment id="{identifier}">{texts[identifier]}</segment>'
+            }
+    _cast(case)
+    first = adopt(case, create(case, annotation_format="xml"))
+    _set_tts(
+        case, service="gemini", model="gemini-2.5-flash-tts", voice="Kore",
+        voice_mode_version=1, casting_enabled=True, performance_enabled=True,
+        tts_context_mode="off",
+    )
+    snapshot, _ = services["workspace_settings"].resolve(session_id)
+    with services["database"].session() as session:
+        assert freeze_generation_performance_snapshot(
+            session, case["revision_id"], snapshot
+        )
+        run = m.GenerationRun(
+            session_id=session_id, plan_revision_id=case["revision_id"],
+            sequence_number=1, settings_snapshot_json=snapshot, status="completed",
+        )
+        session.add(run)
+        session.flush()
+        run_id = run.id
+
+    def markup(listing):
+        return {item["id"]: item.get("speech_annotation_xml") for item in listing["items"]}
+
+    frozen = markup(services["generation"].list_segments(
+        session_id, generation_run_id=run_id
+    ))
+    copied = create(case, copy_from_id=first["id"], annotation_format="xml")
+    edited = case["post"](
+        "/" + copied["id"],
+        {
+            "expected_version": copied["version"],
+            "items": [
+                {"segment_id": identifier,
+                 "speech_xml": f'<segment id="{identifier}">'
+                               f'<narrator>{texts[identifier]}</narrator></segment>'}
+                for identifier in ids
+            ],
+            "unlock_locked": True,
+        },
+        method="patch",
+    )
+    assert edited.status_code == 200, edited.get_json()
+    adopt(case, edited.get_json())
+    current = markup(services["generation"].list_segments(session_id))
+    for identifier in ids:
+        assert current[identifier] != frozen[identifier], identifier
+    return run_id, frozen, current
+
+
+def test_the_block_list_shows_a_kept_blocks_markup_as_the_plan_has_it_now(case):
+    from tests.web_test_support import narrow_stored_run
+
+    ids = case["segment_ids"]
+    rendered = [ids[0]]
+    run_id, frozen, current = _run_then_a_changed_plan(case)
+    narrow_stored_run(case["services"]["database"], run_id, rendered)
+    cut = {
+        item["id"]: item.get("speech_annotation_xml")
+        for item in case["services"]["generation"].list_segments(
+            case["session_id"], generation_run_id=run_id
+        )["items"]
+    }
+    # A kept block shows what the plan says now, as it does without a run.
+    for identifier in ids[1:]:
+        assert cut[identifier] == current[identifier]
+    # A block the run froze keeps the run's own markup.
+    assert cut[ids[0]] == frozen[ids[0]]
+
+
+def test_the_preview_of_a_kept_block_compiles_the_current_plan(case):
+    from tests.web_test_support import narrow_stored_run
+
+    ids = case["segment_ids"]
+    rendered = [ids[0]]
+    run_id, _frozen, _current = _run_then_a_changed_plan(case)
+
+    def preview(identifier, run_id=None):
+        return preview_speech_segment(
+            case["services"],
+            case["session_id"],
+            revision_id=case["revision_id"],
+            segment_id=identifier,
+            generation_run_id=run_id,
+        )
+
+    uncut = preview(ids[0], run_id)
+    narrow_stored_run(case["services"]["database"], run_id, rendered)
+
+    kept = ids[1]
+    with_run = preview(kept, run_id)
+    without = preview(kept)
+    assert with_run["source"] == "current_plan"
+    assert with_run["generation_run_id"] == run_id
+    assert {key: value for key, value in with_run.items() if key != "generation_run_id"} == without
+    # A block the run froze is still compiled from its snapshot, as stored.
+    inside = preview(ids[0], run_id)
+    assert inside["source"] == "run_snapshot"
+    assert inside == uncut

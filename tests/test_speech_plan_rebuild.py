@@ -1,0 +1,758 @@
+"""A plan stored again keeps the blocks that did not change.
+
+Every test starts from a plan stored through the handlers' own store, because
+the fixture's plan is made by ``create_plan`` and its blocks differ in their
+defaults. The fixture and its performance-plan helpers are imported.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from sqlalchemy import func, select, update
+
+from pandrator.web import models as m
+from pandrator.web import performance_plans as plans
+from pandrator.web import plan_blocks
+from pandrator.web.generation_review import revision_history
+from pandrator.web.plan_revision_operations import written_by_an_edit
+from pandrator.web.project_speech_references import (
+    get_project_speech_reference,
+    put_project_speech_reference,
+)
+from tests.test_performance_plans import (
+    _adopted,
+    _adopted_xml,
+    adopt,
+    create,
+    get,
+)
+from tests.test_performance_plans import (
+    case as case,
+)
+
+SENTENCES = [
+    "The request was rejected.",
+    "Yet this defeat would be temporary.",
+    "Membership doubled soon afterwards.",
+]
+
+
+def _rebuild(case, records, *, force_new=False):
+    handlers = case["services"]["workflow_handlers"]
+    return handlers._store_generation_plan(
+        case["session_id"],
+        [
+            {"speaker": "A", **(record if isinstance(record, dict) else {"text": record})}
+            for record in records
+        ],
+        settings={},
+        force_new=force_new,
+    )
+
+
+def _revision(case, revision_id):
+    with case["services"]["database"].session() as session:
+        return session.get(m.GenerationPlanRevision, revision_id)
+
+
+def _lineage(case, revision_id):
+    return _revision(case, revision_id).operation_json["lineage"]
+
+
+def _block_count(case):
+    with case["services"]["database"].session() as session:
+        return session.scalar(select(func.count()).select_from(m.generation_blocks_table))
+
+
+def _set_block(case, block_id, **values):
+    with case["services"]["database"].session() as session:
+        block = plan_blocks.block_by_id(session, block_id)
+        for key, value in values.items():
+            setattr(block, key, value)
+
+
+def _plan_on(case, revision_id):
+    with case["services"]["database"].session() as session:
+        plan = session.scalar(
+            select(m.PerformancePlan).where(
+                m.PerformancePlan.plan_revision_id == revision_id,
+                m.PerformancePlan.status == "adopted",
+            )
+        )
+    return get(case, {"id": plan.id}) if plan is not None else None
+
+
+def _parent_links(case, block_id):
+    with case["services"]["database"].session() as session:
+        return set(
+            session.scalars(
+                select(m.generation_block_parents_table.c.parent_id).where(
+                    m.generation_block_parents_table.c.block_id == block_id
+                )
+            )
+        )
+
+
+def _save_selection(case, block_id, alias="Saved native voice"):
+    binding = {
+        "adapter": "audio_cpp",
+        "model": "qwen3_tts_1_7b_base_q8_0",
+        "voice": alias,
+        "display_name": alias,
+    }
+    with case["services"]["database"].session() as session:
+        return put_project_speech_reference(
+            session,
+            case["session_id"],
+            f"segment:{block_id}",
+            selector={"voice": alias},
+            binding=binding,
+            pin=None,
+            expected_revision=0,
+            authorization_guard=lambda _session: None,
+        )
+
+
+def _selection(case, block_id):
+    with case["services"]["database"].session() as session:
+        return get_project_speech_reference(
+            session,
+            case["session_id"],
+            f"segment:{block_id}",
+            authorization_guard=lambda _session: None,
+        )
+
+
+def test_unchanged_records_keep_the_same_blocks(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    # The digest still keeps an unchanged store on its revision.
+    same, same_ids = _rebuild(case, SENTENCES)
+    assert (same, same_ids) == (revision, ids)
+    before = _block_count(case)
+    new_revision, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    assert new_revision != revision
+    assert new_ids == ids
+    assert _block_count(case) == before
+    assert _revision(case, new_revision).operation_json == {
+        "action": "prepare",
+        "lineage": {block_id: [block_id] for block_id in ids},
+    }
+
+
+def test_one_word_changed_writes_one_new_block(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    before = _block_count(case)
+    changed = [SENTENCES[0].replace("rejected", "refused"), *SENTENCES[1:]]
+    new_revision, new_ids = _rebuild(case, changed, force_new=True)
+    assert new_ids[1:] == ids[1:]
+    assert new_ids[0] not in ids
+    assert _block_count(case) == before + 1
+    assert _parent_links(case, new_ids[0]) == {ids[0]}
+    assert _lineage(case, new_revision) == {
+        ids[0]: [new_ids[0]],
+        ids[1]: [ids[1]],
+        ids[2]: [ids[2]],
+    }
+
+
+def test_two_blocks_joined_are_one_new_block(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    joined = SENTENCES[0] + " " + SENTENCES[1]
+    new_revision, new_ids = _rebuild(case, [joined, SENTENCES[2]], force_new=True)
+    assert new_ids[1] == ids[2]
+    assert _parent_links(case, new_ids[0]) == {ids[0], ids[1]}
+    assert _lineage(case, new_revision) == {
+        ids[0]: [new_ids[0]],
+        ids[1]: [new_ids[0]],
+        ids[2]: [ids[2]],
+    }
+
+
+def test_one_block_cut_in_two_keeps_the_rest(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    new_revision, new_ids = _rebuild(
+        case,
+        [SENTENCES[0], SENTENCES[1], "Membership doubled", "soon afterwards."],
+        force_new=True,
+    )
+    assert new_ids[:2] == ids[:2]
+    assert _lineage(case, new_revision) == {
+        ids[0]: [ids[0]],
+        ids[1]: [ids[1]],
+        ids[2]: [new_ids[2], new_ids[3]],
+    }
+
+
+def test_an_added_block_has_no_source_and_a_removed_one_none_left(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    before = _block_count(case)
+    added = [*SENTENCES, "A new closing sentence was added by the editor."]
+    new_revision, new_ids = _rebuild(case, added, force_new=True)
+    assert new_ids[:3] == ids
+    assert _block_count(case) == before + 1
+    assert _lineage(case, new_revision) == {
+        ids[0]: [ids[0]],
+        ids[1]: [ids[1]],
+        ids[2]: [ids[2]],
+    }
+    dropped_revision, dropped_ids = _rebuild(
+        case, [SENTENCES[0], SENTENCES[2]], force_new=True
+    )
+    assert dropped_ids == [ids[0], ids[2]]
+    lineage = _lineage(case, dropped_revision)
+    assert lineage[ids[0]] == [ids[0]]
+    assert lineage[ids[1]] == []
+    assert lineage[ids[2]] == [ids[2]]
+    assert lineage[new_ids[3]] == []
+
+
+def test_repeated_lines_stay_at_their_own_positions(case):
+    long_one = "A long sentence that anchors the first place firmly."
+    long_two = "Another long sentence that anchors the second place firmly."
+    records = ["Yes.", long_one, "Yes.", long_two, "Yes."]
+    revision, ids = _rebuild(case, records)
+    # The first long sentence changes; every repeated line keeps its place.
+    changed = ["Yes.", long_one.replace("anchors", "holds"), "Yes.", long_two, "Yes."]
+    new_revision, new_ids = _rebuild(case, changed, force_new=True)
+    assert new_ids[0] == ids[0]
+    assert new_ids[2] == ids[2]
+    assert new_ids[4] == ids[4]
+    assert new_ids[1] not in ids
+    assert _lineage(case, new_revision) == {
+        ids[0]: [ids[0]],
+        ids[1]: [new_ids[1]],
+        ids[2]: [ids[2]],
+        ids[3]: [ids[3]],
+        ids[4]: [ids[4]],
+    }
+    # The last long sentence changes instead: every repeated line keeps its
+    # place again, even the short one that follows the edit.
+    changed_last = [
+        "Yes.",
+        long_one,
+        "Yes.",
+        long_two.replace("second", "later"),
+        "Yes.",
+    ]
+    last_revision, last_ids = _rebuild(case, changed_last, force_new=True)
+    assert last_ids[0] == new_ids[0]
+    assert last_ids[2] == new_ids[2]
+    assert last_ids[4] == new_ids[4]
+    assert last_ids[1] not in new_ids
+    assert last_ids[3] not in new_ids
+    assert _lineage(case, last_revision) == {
+        new_ids[0]: [new_ids[0]],
+        new_ids[1]: [last_ids[1]],
+        new_ids[2]: [new_ids[2]],
+        new_ids[3]: [last_ids[3]],
+        new_ids[4]: [new_ids[4]],
+    }
+
+
+def test_markup_for_another_id_is_the_same_block(case):
+    def markup(root, inner):
+        return f'<segment id="{root}">{inner}{SENTENCES[0]}</segment>'
+
+    revision, ids = _rebuild(
+        case,
+        [{"text": SENTENCES[0], "speech_xml": markup("1", "<em>calm</em>")}, *SENTENCES[1:]],
+    )
+    _, same_ids = _rebuild(
+        case,
+        [
+            {"text": SENTENCES[0], "speech_xml": markup("999", "<em>calm</em>")},
+            *SENTENCES[1:],
+        ],
+        force_new=True,
+    )
+    assert same_ids[0] == ids[0]
+    _, other_ids = _rebuild(
+        case,
+        [
+            {
+                "text": SENTENCES[0],
+                "speech_xml": markup("999", "<emphasis>strong</emphasis>"),
+            },
+            *SENTENCES[1:],
+        ],
+        force_new=True,
+    )
+    assert other_ids[0] not in ids
+
+
+def test_a_kept_block_keeps_its_state(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    with case["services"]["database"].session() as session:
+        block = plan_blocks.block_by_id(session, ids[0])
+        block.status = "completed"
+        block.marked = True
+        block.voice = "saved-voice"
+        block.optimization_reviewed = True
+        take = m.AudioTake(
+            generation_segment_id=ids[0], kind="tts", status="completed", is_active=True
+        )
+        session.add(take)
+        session.flush()
+        take_id = take.id
+    new_revision, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    assert new_ids == ids
+    with case["services"]["database"].session() as session:
+        block = plan_blocks.block_by_id(session, ids[0])
+        assert (
+            block.status,
+            block.marked,
+            block.voice,
+            block.optimization_reviewed,
+        ) == ("completed", True, "saved-voice", True)
+        assert session.get(m.AudioTake, take_id).generation_segment_id == ids[0]
+    # A record that names another voice makes a new block.
+    _, voice_ids = _rebuild(
+        case,
+        [{"text": SENTENCES[0], "voice": "other-voice"}, *SENTENCES[1:]],
+        force_new=True,
+    )
+    assert voice_ids[0] not in ids
+
+
+def test_a_removed_block_comes_back_listed_with_its_take(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    with case["services"]["database"].session() as session:
+        block = plan_blocks.block_by_id(session, ids[1])
+        block.status = "completed"
+        session.add(
+            m.AudioTake(
+                generation_segment_id=ids[1], kind="tts", status="completed", is_active=True
+            )
+        )
+        session.execute(
+            update(m.generation_revision_blocks_table)
+            .where(
+                m.generation_revision_blocks_table.c.revision_id == revision,
+                m.generation_revision_blocks_table.c.block_id == ids[1],
+            )
+            .values(removed=True)
+        )
+    new_revision, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    assert new_ids == ids
+    with case["services"]["database"].session() as session:
+        listed = plan_blocks.block_in_revision(session, new_revision, ids[1])
+        assert listed is not None and listed.removed is False
+        assert listed.status == "completed"
+        assert session.scalar(
+            select(m.AudioTake.id).where(m.AudioTake.generation_segment_id == ids[1])
+        )
+
+
+def test_a_block_without_a_stored_hash_is_still_recognised(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    with case["services"]["database"].session() as session:
+        session.execute(
+            update(m.generation_blocks_table)
+            .where(m.generation_blocks_table.c.id == ids[0])
+            .values(content_hash=None)
+        )
+    _, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    assert new_ids[0] == ids[0]
+
+
+def test_a_kept_block_keeps_its_speaker_plan(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    case["revision_id"], case["segment_ids"] = revision, ids
+    adopted = _adopted_xml(case)
+    new_revision, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    assert new_ids == ids
+    payload = _plan_on(case, new_revision)
+    assert payload is not None
+    assert payload["stale"] is False
+    assert payload["review_segment_count"] == 0
+    assert payload["carried_from_id"] == adopted["id"]
+    with case["services"]["database"].session() as session:
+        old_plan = session.get(m.PerformancePlan, adopted["id"])
+        new_plan = session.get(m.PerformancePlan, payload["id"])
+        old_entries = dict(
+            session.execute(
+                select(
+                    m.performance_plan_entries_table.c.block_id,
+                    m.performance_plan_entries_table.c.entry_id,
+                ).where(m.performance_plan_entries_table.c.plan_id == old_plan.id)
+            ).all()
+        )
+        new_entries = dict(
+            session.execute(
+                select(
+                    m.performance_plan_entries_table.c.block_id,
+                    m.performance_plan_entries_table.c.entry_id,
+                ).where(m.performance_plan_entries_table.c.plan_id == new_plan.id)
+            ).all()
+        )
+    assert new_entries == old_entries
+
+
+def test_a_changed_block_alone_needs_review(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    case["revision_id"], case["segment_ids"] = revision, ids
+    _adopted_xml(case)
+    new_revision, new_ids = _rebuild(
+        case, [SENTENCES[0].replace("rejected", "refused"), *SENTENCES[1:]], force_new=True
+    )
+    payload = _plan_on(case, new_revision)
+    assert payload["review_segment_count"] == 1
+    assert [item["id"] for item in payload["review_segments"]] == [new_ids[0]]
+
+
+def _record(index, inner, **fields):
+    """A sentence's record, with markup around its unchanged words when given."""
+    text = SENTENCES[index]
+    markup = {} if inner is None else {"speech_xml": f'<segment id="1">{inner}{text}</segment>'}
+    return {"text": text, **markup, **fields}
+
+
+def _first_with(inner, **fields):
+    return [_record(0, inner, **fields), *SENTENCES[1:]]
+
+
+def _adopt_xml_plan(case, entries=None, *, locked=False):
+    """An adopted XML plan.
+
+    ``entries`` gives a block's entry by the block's index; every other entry
+    is its block's own markup, as a new plan starts.
+    """
+    plan = create(case, annotation_format="xml")
+    if not entries:
+        return adopt(case, plan)
+    ids = case["segment_ids"]
+    edited = case["post"](
+        "/" + plan["id"],
+        {
+            "expected_version": plan["version"],
+            "items": [
+                {
+                    "segment_id": ids[index],
+                    "speech_xml": f'<segment id="{ids[index]}">{inner}{SENTENCES[index]}</segment>',
+                    "locked": locked,
+                }
+                for index, inner in entries.items()
+            ],
+        },
+        method="patch",
+    )
+    assert edited.status_code == 200, edited.get_json()
+    return adopt(case, get(case, plan))
+
+
+def test_markup_the_source_changed_is_followed_where_the_plan_followed_it(case):
+    revision, ids = _rebuild(case, _first_with("<em>cross</em>"))
+    case["revision_id"], case["segment_ids"] = revision, ids
+    adopted = _adopt_xml_plan(case)
+    assert "<em>cross</em>" in {item["id"]: item for item in adopted["items"]}[ids[0]]["speech_xml"]
+    new_revision, new_ids = _rebuild(case, _first_with("<em>calm</em>"), force_new=True)
+    assert new_ids[0] != ids[0] and new_ids[1:] == ids[1:]
+    payload = _plan_on(case, new_revision)
+    assert (payload["stale"], payload["review_segment_count"]) == (False, 0)
+    entry = {item["id"]: item for item in payload["items"]}[new_ids[0]]
+    assert entry["annotation"] is not None
+    assert entry["speech_xml"] == (
+        f'<segment id="{new_ids[0]}"><em>calm</em>{SENTENCES[0]}</segment>'
+    )
+
+
+@pytest.mark.parametrize(
+    ("entry", "locked"),
+    [
+        # Someone gave the block another delivery in the plan.
+        ("<em>warm</em>", False),
+        # The plan says what the source said, and was told to keep it.
+        ("<em>cross</em>", True),
+    ],
+)
+def test_markup_the_source_changed_needs_review_where_the_plan_said_otherwise(
+    case, entry, locked
+):
+    revision, ids = _rebuild(case, _first_with("<em>cross</em>"))
+    case["revision_id"], case["segment_ids"] = revision, ids
+    _adopt_xml_plan(case, {0: entry}, locked=locked)
+    new_revision, new_ids = _rebuild(case, _first_with("<em>calm</em>"), force_new=True)
+    assert new_ids[0] != ids[0] and new_ids[1:] == ids[1:]
+    payload = _plan_on(case, new_revision)
+    assert [item["id"] for item in payload["review_segments"]] == [new_ids[0]]
+    # Neither the old entry nor the source's new markup became the entry.
+    assert new_ids[0] not in {item["id"] for item in payload["items"]}
+
+
+@pytest.mark.parametrize(
+    ("before", "after"), [(None, "<em>calm</em>"), ("<em>cross</em>", None)]
+)
+def test_markup_the_source_added_or_dropped_needs_review(case, before, after):
+    revision, ids = _rebuild(case, _first_with(before))
+    case["revision_id"], case["segment_ids"] = revision, ids
+    _adopt_xml_plan(case)
+    new_revision, new_ids = _rebuild(case, _first_with(after), force_new=True)
+    assert new_ids[0] != ids[0] and new_ids[1:] == ids[1:]
+    payload = _plan_on(case, new_revision)
+    assert [item["id"] for item in payload["review_segments"]] == [new_ids[0]]
+
+
+def test_no_plan_is_carried_when_no_entry_is(case):
+    revision, ids = _rebuild(case, [_record(index, "<em>cross</em>") for index in range(3)])
+    case["revision_id"], case["segment_ids"] = revision, ids
+    adopted = _adopt_xml_plan(case, dict.fromkeys(range(3), "<em>cross</em>"), locked=True)
+    new_revision, new_ids = _rebuild(
+        case, [_record(index, "<em>calm</em>") for index in range(3)], force_new=True
+    )
+    assert not set(new_ids) & set(ids)
+    assert _plan_on(case, new_revision) is None
+    # The start then asks about the plan the earlier revision adopted.
+    with case["services"]["database"].session() as session:
+        missing = plans.missing_speaker_plan(session, new_revision, {"casting_enabled": True})
+    assert missing is not None and missing["plan_id"] == adopted["id"]
+
+
+def test_a_copy_onto_a_revision_prepared_again_judges_as_the_store_did(case):
+    # docs/speech-performance.md says so: preparing again carries every entry
+    # that still holds, so a revision it left without a plan has none that a
+    # copy could carry either, though its blocks have a lineage. The copy
+    # starts unanalysed, whether the text was kept or is wholly new.
+    revision, ids = _rebuild(case, [_record(index, "<em>cross</em>") for index in range(3)])
+    case["revision_id"], case["segment_ids"] = revision, ids
+    adopted = _adopt_xml_plan(case, dict.fromkeys(range(3), "<em>cross</em>"), locked=True)
+    new_revision, new_ids = _rebuild(
+        case, [_record(index, "<em>calm</em>") for index in range(3)], force_new=True
+    )
+    assert _plan_on(case, new_revision) is None
+    assert all(_lineage(case, new_revision).values())
+    case["revision_id"], case["segment_ids"] = new_revision, new_ids
+    copied = create(case, annotation_format="xml", copy_from_id=adopted["id"])
+    assert (copied["copied_count"], copied["skipped_count"]) == (0, 3)
+
+    other_revision, other_ids = _rebuild(
+        case,
+        [
+            "A wholly new line, said aloud.",
+            "Nothing in this source matches the earlier speech plan.",
+        ],
+        force_new=True,
+    )
+    assert not any(_lineage(case, other_revision).values())
+    case["revision_id"], case["segment_ids"] = other_revision, other_ids
+    fresh = create(case, annotation_format="xml", copy_from_id=adopted["id"])
+    assert fresh["copied_count"] == 0
+
+
+@pytest.mark.parametrize("own", ["<em>cross</em>", None])
+def test_a_block_whose_markup_stayed_keeps_its_entry_under_its_new_id(case, own):
+    revision, ids = _rebuild(case, _first_with(own))
+    case["revision_id"], case["segment_ids"] = revision, ids
+    _adopt_xml_plan(case, {0: "<em>warm</em>"}, locked=True)
+    # Only the paragraph break changed, so the block is new and says the same.
+    new_revision, new_ids = _rebuild(
+        case, _first_with(own, paragraph_break_after=True), force_new=True
+    )
+    assert new_ids[0] != ids[0] and new_ids[1:] == ids[1:]
+    payload = _plan_on(case, new_revision)
+    assert (payload["stale"], payload["review_segment_count"]) == (False, 0)
+    entry = {item["id"]: item for item in payload["items"]}[new_ids[0]]
+    assert entry["annotation"]["locked"] is True
+    assert entry["speech_xml"] == (
+        f'<segment id="{new_ids[0]}"><em>warm</em>{SENTENCES[0]}</segment>'
+    )
+
+
+def test_an_added_block_needs_review_and_leaves_the_plan_stale(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    case["revision_id"], case["segment_ids"] = revision, ids
+    _adopted_xml(case)
+    new_revision, new_ids = _rebuild(
+        case,
+        [*SENTENCES, "A new closing sentence was added by the editor."],
+        force_new=True,
+    )
+    payload = _plan_on(case, new_revision)
+    assert payload["stale"] is True
+    assert payload["review_segment_count"] == 1
+    assert [item["id"] for item in payload["review_segments"]] == [new_ids[3]]
+
+
+def test_a_removed_block_needs_no_review(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    case["revision_id"], case["segment_ids"] = revision, ids
+    _adopted_xml(case)
+    new_revision, new_ids = _rebuild(case, [SENTENCES[0], SENTENCES[2]], force_new=True)
+    payload = _plan_on(case, new_revision)
+    assert payload["stale"] is False
+    assert payload["review_segment_count"] == 0
+
+
+def test_a_block_cut_in_two_needs_review_on_both_halves(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    case["revision_id"], case["segment_ids"] = revision, ids
+    _adopted_xml(case)
+    new_revision, new_ids = _rebuild(
+        case,
+        [SENTENCES[0], SENTENCES[1], "Membership doubled", "soon afterwards."],
+        force_new=True,
+    )
+    payload = _plan_on(case, new_revision)
+    assert {item["id"] for item in payload["review_segments"]} == set(new_ids[2:])
+
+
+def test_a_legacy_plan_keeps_its_annotations_on_kept_blocks(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    case["revision_id"], case["segment_ids"] = revision, ids
+    adopted = _adopted(case)
+    new_revision, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    assert new_ids == ids
+    payload = _plan_on(case, new_revision)
+    items = {item["id"]: item for item in payload["items"]}
+    source = {item["id"]: item for item in adopted["items"]}
+    for block_id in ids:
+        assert items[block_id]["annotation"] == source[block_id]["annotation"]
+
+
+def test_a_saved_selection_stays_on_a_kept_block(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    saved = _save_selection(case, ids[0])
+    new_revision, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    assert new_ids == ids
+    current = _selection(case, ids[0])
+    assert current is not None and current.revision == saved.revision
+
+
+def test_a_saved_selection_follows_a_changed_block(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    saved = _save_selection(case, ids[0], alias="First voice")
+    new_revision, new_ids = _rebuild(
+        case, [SENTENCES[0].replace("rejected", "refused"), *SENTENCES[1:]], force_new=True
+    )
+    copied = _selection(case, new_ids[0])
+    assert copied is not None and copied.binding == saved.binding
+
+
+def test_a_block_joined_from_two_selections_takes_none(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    _save_selection(case, ids[0], alias="First voice")
+    _save_selection(case, ids[1], alias="Second voice")
+    new_revision, new_ids = _rebuild(
+        case, [SENTENCES[0] + " " + SENTENCES[1], SENTENCES[2]], force_new=True
+    )
+    assert _selection(case, new_ids[0]) is None
+
+
+def test_the_speaker_plan_acknowledgement_follows(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    case["revision_id"], case["segment_ids"] = revision, ids
+    adopted = _adopted_xml(case)
+    with case["services"]["database"].session() as session:
+        for plan in session.scalars(
+            select(m.PerformancePlan).where(m.PerformancePlan.plan_revision_id == revision)
+        ):
+            session.delete(plan)
+    with case["services"]["database"].session() as session:
+        plans.waive_speaker_plan(session, revision, adopted["id"])
+    new_revision, _ = _rebuild(
+        case, [SENTENCES[0], SENTENCES[1], "Membership doubled."], force_new=True
+    )
+    with case["services"]["database"].session() as session:
+        assert plans.speaker_plan_waiver(session, new_revision) == adopted["id"]
+
+
+def test_the_speaker_plan_acknowledgement_is_asked_again_for_new_text(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    case["revision_id"], case["segment_ids"] = revision, ids
+    adopted = _adopted_xml(case)
+    with case["services"]["database"].session() as session:
+        for plan in session.scalars(
+            select(m.PerformancePlan).where(m.PerformancePlan.plan_revision_id == revision)
+        ):
+            session.delete(plan)
+    with case["services"]["database"].session() as session:
+        plans.waive_speaker_plan(session, revision, adopted["id"])
+    new_revision, _ = _rebuild(
+        case,
+        [
+            "A wholly new line, said “Bah!” aloud.",
+            "Nothing in this source matches the earlier speech plan.",
+        ],
+        force_new=True,
+    )
+    assert not any(_lineage(case, new_revision).values())
+    with case["services"]["database"].session() as session:
+        assert plans.speaker_plan_waiver(session, new_revision) is None
+
+
+def test_written_by_an_edit(case):
+    assert not written_by_an_edit({})
+    assert not written_by_an_edit(None)
+    assert not written_by_an_edit({"action": "prepare"})
+    assert written_by_an_edit({"action": "split"})
+    assert written_by_an_edit({"reason": "edit_copy"})
+
+
+def _fresh_session(case, name):
+    response = case["client"].post(
+        "/api/v1/sessions",
+        json={"name": name, "workflow_kind": "audiobook"},
+        headers=case["headers"],
+    )
+    assert response.status_code == 201, response.get_json()
+    return response.get_json()["id"]
+
+
+def test_a_plan_stored_twice_is_judged_as_a_plan_stored_once(case):
+    from pandrator.web.audiobook_generation_preparation import _preservation_reason
+    from pandrator.web.workflow_generation_binding import _subtitle_plan_state
+
+    records = [{"text": text} for text in SENTENCES]
+    judged = {}
+    for label, stores in (("once", 1), ("twice", 2)):
+        session_id = _fresh_session(case, f"Judged {label} {case['session_id']}")
+        revision_id = None
+        for _ in range(stores):
+            revision_id, _ids = case["services"]["workflow_handlers"]._store_generation_plan(
+                session_id, records, settings={}, force_new=revision_id is not None
+            )
+        source = SimpleNamespace(
+            role="prepared_text",
+            state="current",
+            session_id=session_id,
+            metadata_json={"segmentation": {"policy_applied": True}},
+        )
+        with case["services"]["database"].session() as session:
+            revision = session.get(m.GenerationPlanRevision, revision_id)
+            preservation = _preservation_reason(session, revision, source)
+            subtitle = _subtitle_plan_state(session, session_id, "", "")
+        path = case["services"]["paths"].uploads / f"{session_id}.json"
+        path.write_text("[]", encoding="utf-8")
+        case["services"]["artifacts"].register(
+            path, kind="json", role="prepared_text", session_id=session_id
+        )
+        resolved = case["services"]["workflows"].resolve_stage(session_id, "generate_audio")
+        generation = case["services"]["generation"]
+        calls = []
+        with patch.object(
+            generation,
+            "plan_refresher",
+            side_effect=lambda *args, seen=calls: seen.append(args),
+        ):
+            prepared = generation.prepare_start(session_id)
+        generation.cleanup_prepared_start(prepared)
+        judged[label] = (
+            preservation,
+            subtitle[1],
+            resolved.payload.get("speech_plan_revision_id"),
+            bool(calls),
+        )
+        revision_seen = subtitle[0]
+    assert judged["twice"] == judged["once"] == (None, None, None, True)
+    assert revision_seen
+
+
+def test_history_names_a_preparation_and_keeps_its_origin(case):
+    revision, ids = _rebuild(case, SENTENCES)
+    new_revision, _ = _rebuild(case, SENTENCES, force_new=True)
+    history = revision_history(case["services"]["database"], case["session_id"])
+    entry = next(item for item in history["items"] if item["id"] == new_revision)
+    assert entry["summary"] == "Prepare speech plan again"
+    assert entry["origin"] == "automatic"

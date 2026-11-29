@@ -18,6 +18,7 @@ from .auth import Principal
 from .idempotency import IdempotencyConflict
 from .multilingual_setup import canonical_language
 from .settings_policy import RevisionConflict, stable_hash
+from .speech_plan_context import signature_matches
 from .speech_plan_workspace import plan_signature, selected_text, speech_plan_status
 from .workflow_plans import WorkflowPlanError
 
@@ -191,7 +192,9 @@ class TranslationProjectOperationService:
                     "The reviewed speech plan does not match the current input ID and hash."
                 )
             review = db.get(m.SpeechPlanReview, revision_id)
-            if review is None or review.content_hash != status["content_signature"]:
+            if review is None or not signature_matches(
+                db, revision_id, review.content_hash, live=status["content_signature"]
+            ):
                 raise RevisionConflict(
                     "The current speech-plan review no longer matches its content."
                 )
@@ -660,7 +663,10 @@ class TranslationProjectOperationService:
                             plan is None
                             or plan.active_revision_id != guard["revision_id"]
                             or review is None
-                            or review.content_hash != guard["content_signature"]
+                            or not signature_matches(
+                                db, guard["revision_id"], review.content_hash,
+                                live=guard["content_signature"],
+                            )
                             or plan_signature(db, guard["revision_id"])
                             != guard["content_signature"]
                             or {

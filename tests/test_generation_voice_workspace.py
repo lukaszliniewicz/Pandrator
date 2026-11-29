@@ -7,7 +7,6 @@ import json
 import threading
 import wave
 from dataclasses import dataclass, replace
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -15,6 +14,7 @@ from pydub import AudioSegment
 
 from pandrator.logic import tts_handler
 from pandrator.runtime import DataPaths
+from pandrator.web import plan_blocks
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
@@ -177,8 +177,8 @@ def test_identity_initializes_before_cache_and_keeps_legacy_hash_shape(case):
     with case.database.session() as session:
         context = AudioIdentityContext(session, {"tts": settings})
         assert context.workspace_id is None and context.voices == {}
-        first = session.get(GenerationSegment, case.segments[0])
-        foreign = session.get(GenerationSegment, case.segments[1])
+        first = plan_blocks.block_by_id(session, case.segments[0])
+        foreign = plan_blocks.block_by_id(session, case.segments[1])
         identity = context.for_segment(first)
         # The stored shape is unchanged; the legacy hashes are comparison-only.
         assert len(identity["legacy_settings_hashes"]) == 2
@@ -201,7 +201,7 @@ def test_recast_inventory_can_initialize_without_performance_compilation(case, m
     with case.database.session() as session:
         context = AudioIdentityContext(session, {"tts": {"service": "Silero"}})
         monkeypatch.setattr(context, "_with_performance", Mock(side_effect=AssertionError))
-        context._ensure_segment_workspace(session.get(GenerationSegment, case.segments[0]))
+        context._ensure_segment_workspace(plan_blocks.block_by_id(session, case.segments[0]))
         assert context.workspace_id == case.owners[0]
         assert context.voices == {}
         context._ensure_voice_references()
@@ -345,7 +345,6 @@ def test_preview_forwards_owner_and_publishes_owned_artifact(case, monkeypatch):
     monkeypatch.setattr(
         case.handlers.tts_providers, "synthesize", Mock(return_value=AudioSegment.silent(40))
     )
-    monkeypatch.setattr(case.handlers, "_record_tts_usage", Mock())
     payload = {
         "text": "Preview.",
         "settings": {"service": "Silero"},
@@ -383,12 +382,10 @@ def test_preview_forwards_owner_and_publishes_owned_artifact(case, monkeypatch):
         case.handlers.preview_tts_voice(payload, lambda *_args: None, threading.Event())
 
 
-@pytest.mark.parametrize("runner", ["automatic", "resumable"])
 @pytest.mark.parametrize("batch_size", [1, 2])
 @execution_actor_scope(HostActor("pandrator-cli"))
-def test_generation_callbacks_receive_persisted_owner(case, monkeypatch, runner, batch_size):
+def test_generation_callbacks_receive_persisted_owner(case, monkeypatch, batch_size):
     from pandrator.web import speech_plan_workspace
-    from pandrator.web.workflow_generation_automatic import generate_audio
     from pandrator.web.workflow_generation_execution import run_generation
 
     class ReachedScopedCallback(Exception):
@@ -406,56 +403,37 @@ def test_generation_callbacks_receive_persisted_owner(case, monkeypatch, runner,
     monkeypatch.setattr(
         speech_plan_workspace, "freeze_speech_snapshot", lambda *_args, **_kwargs: None
     )
-    if runner == "automatic":
-        context = replace(
-            case.handlers._automatic_generation_context(),
-            **common,
-            _optimize_generation_texts=lambda _sid, _ids, texts, *_args, **_kwargs: (texts, ""),
+    with case.database.session() as session:
+        run = GenerationRun(
+            session_id=case.sessions[1],
+            plan_revision_id=case.revisions[1],
+            settings_snapshot_json={"tts": settings, "speech_plan_frozen": True},
         )
-        source = case.paths.uploads / "prepared.json"
-        source.write_text(json.dumps([{"text": "Test text."}]))
-        artifact = Artifact(id=case.artifacts[1].id, role="prepared_text", metadata_json={})
-
-        def invoke():
-            return generate_audio(
-                context,
-                case.sessions[1],
-                artifact,
-                source,
-                settings,
-                lambda *_args: None,
-                threading.Event(),
-                role="audiobook_audio",
-            )
-    else:
-        with case.database.session() as session:
-            run = GenerationRun(
-                session_id=case.sessions[1],
-                plan_revision_id=case.revisions[1],
-                settings_snapshot_json={"tts": settings, "speech_plan_frozen": True},
-            )
-            session.add(run)
-            session.flush()
-            run_id = run.id
-        context = replace(
-            case.handlers._generation_execution_context(),
-            **common,
-            _voiceover_second_pass=lambda *_args, **_kwargs: None,
-        )
-
-        def invoke():
-            return run_generation(
-                context, {"generation_run_id": run_id}, lambda *_args: None, threading.Event()
-            )
+        session.add(run)
+        session.flush()
+        run_id = run.id
+    context = replace(
+        case.handlers._generation_execution_context(),
+        **common,
+        _voiceover_second_pass=lambda *_args, **_kwargs: None,
+    )
 
     with pytest.raises(ReachedScopedCallback):
-        invoke()
+        run_generation(
+            context, {"generation_run_id": run_id}, lambda *_args: None, threading.Event()
+        )
     assert prepare.call_args.kwargs["workspace_id"] == case.owners[1]
     assert ensure.call_args.kwargs["workspace_id"] == case.owners[1]
 
 
+@execution_actor_scope(HostActor("pandrator-cli"))
 def test_invalid_roots_fail_before_identity_cache_and_generation_hydration(case, monkeypatch):
-    from pandrator.web.workflow_generation_automatic import generate_audio
+    from pandrator.web import speech_plan_workspace
+    from pandrator.web.access.contracts import AccessDenied
+    from pandrator.web.workflow_generation_execution import run_generation
+
+    class ReachedHydration(Exception):
+        pass
 
     with case.database.session() as session:
         context = AudioIdentityContext(session, {"tts": {"service": "Silero"}})
@@ -463,20 +441,49 @@ def test_invalid_roots_fail_before_identity_cache_and_generation_hydration(case,
         segment = GenerationSegment(plan_revision_id="missing", ordinal=1, text="Missing root.")
         with pytest.raises(ValueError, match="speech plan"):
             context.for_segment(segment)
-        session.get(Workspace, case.owners[0]).state = "archived"
-    hydrate = Mock(side_effect=AssertionError("Provider hydration must not run"))
-    context = replace(case.handlers._automatic_generation_context(), _hydrate_tts_settings=hydrate)
-    with pytest.raises(ValueError, match="inactive"):
-        generate_audio(
-            context,
-            case.sessions[0],
-            case.artifacts[0],
-            Path("unused.json"),
-            {},
-            lambda *_args: None,
-            threading.Event(),
-            role="audiobook_audio",
+
+    monkeypatch.setattr(
+        speech_plan_workspace, "freeze_speech_snapshot", lambda *_args, **_kwargs: None
+    )
+
+    def queued_run(sequence_number: int) -> str:
+        with case.database.session() as session:
+            run = GenerationRun(
+                session_id=case.sessions[0],
+                plan_revision_id=case.revisions[0],
+                sequence_number=sequence_number,
+                settings_snapshot_json={
+                    "tts": {"service": "Silero", "voice": "en_0", "model": "v3_en"},
+                    "speech_plan_frozen": True,
+                },
+            )
+            session.add(run)
+            session.flush()
+            return run.id
+
+    hydrate = Mock(side_effect=ReachedHydration)
+    execution = replace(
+        case.handlers._generation_execution_context(),
+        _hydrate_tts_settings=hydrate,
+        _voiceover_second_pass=lambda *_args, **_kwargs: None,
+    )
+
+    def run(run_id: str) -> None:
+        run_generation(
+            execution, {"generation_run_id": run_id}, lambda *_args: None, threading.Event()
         )
+
+    # Control: in an active workspace the run gets as far as provider hydration.
+    active_run, archived_run = queued_run(1), queued_run(2)
+    with pytest.raises(ReachedHydration):
+        run(active_run)
+    hydrate.reset_mock()
+    with case.database.session() as session:
+        session.get(Workspace, case.owners[0]).state = "archived"
+    # The runner proves the run's workspace first, so an archived one is
+    # denied before any provider secret is hydrated.
+    with pytest.raises(AccessDenied):
+        run(archived_run)
     hydrate.assert_not_called()
 
 
@@ -489,7 +496,7 @@ def test_freeze_and_render_preview_pass_the_persisted_session_owner(case, monkey
     monkeypatch.setattr(generation_voice_references, "voice_reference_index", index)
     settings = {"service": "Silero", "casting_enabled": True, "voice": "en_0"}
     with case.database.session() as session:
-        segment = session.get(GenerationSegment, case.segments[1])
+        segment = plan_blocks.block_by_id(session, case.segments[1])
         segment.voice_id = case.voices[1]
         snapshot = {}
         freeze_cast_snapshot(session, case.revisions[1], snapshot, settings)
@@ -512,7 +519,7 @@ def test_audio_cpp_identity_resolves_own_sample_for_identical_alias(case):
     with case.database.session() as session:
         contexts = [AudioIdentityContext(session, snapshot) for _ in (0, 1)]
         identities = [
-            context.for_segment(session.get(GenerationSegment, case.segments[index]))
+            context.for_segment(plan_blocks.block_by_id(session, case.segments[index]))
             for index, context in enumerate(contexts)
         ]
         assert identities[0]["voice_reference_hash"] != identities[1]["voice_reference_hash"]

@@ -23,7 +23,7 @@ import pytest
 from sqlalchemy import select
 from waitress import wasyncore
 
-from pandrator.web import abandoned_requests, api_server, generation_rendering
+from pandrator.web import abandoned_requests, api_server, generation_rendering, plan_blocks
 from pandrator.web import generation_cast_runtime as cast_runtime
 from pandrator.web import models as m
 from pandrator.web.abandoned_requests import (
@@ -137,7 +137,7 @@ def test_identity_pass_stops_at_the_first_checkpoint_after_the_client_leaves(var
         with bound(probe), pytest.raises(RequestAbandoned):
             for segment_id in plan.ids:
                 visited.append(segment_id)
-                context.for_segment(session.get_one(m.GenerationSegment, segment_id))
+                context.for_segment(plan_blocks.block_by_id(session, segment_id))
     assert len(visited) == 4 and probe.calls == 4
 
 
@@ -231,7 +231,7 @@ def test_a_worker_thread_never_sees_the_request_threads_probe(varied_plan):  # n
             ):
                 context = AudioIdentityContext(session, plan.snapshot)
                 for segment_id in plan.ids:
-                    context.for_segment(session.get_one(m.GenerationSegment, segment_id))
+                    context.for_segment(plan_blocks.block_by_id(session, segment_id))
             outcome.append(len(plan.ids))
         except BaseException as error:  # reported to the test thread below
             outcome.append(error)

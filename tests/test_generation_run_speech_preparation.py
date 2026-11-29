@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 
 from pandrator.web import generation_speech_preparation as preparation
 from pandrator.web import models as m
+from pandrator.web import performance_entries
 from pandrator.web.speech_input_contracts import PROJECT_SPEECH_INPUT_KEY
 from tests.test_evidence_access_routes import body, headers
 from tests.test_project_tts_retention import admit_generation, input_paths, reference, save
@@ -78,10 +79,17 @@ def test_inherited_or_whole_run_capture_is_atomic_and_does_not_save(run_project,
         with p.r.f.case.database.immediate_session() as session:
             segment = session.scalar(select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == g.revision))
             assert segment is not None
-            session.add(m.PerformancePlan(session_id=p.source["id"], plan_revision_id=g.revision,
-                base_signature=plan_signature(session, g.revision), status="adopted",
-                units_json=[{"id": segment.id, "text_hash": content_hash(segment.text)}],
-                manual_annotations_json={segment.id: {"decision": "none"}}))
+            plan = m.PerformancePlan(session_id=p.source["id"], plan_revision_id=g.revision,
+                base_signature=plan_signature(session, g.revision), status="adopted")
+            session.add(plan)
+            session.flush()
+            performance_entries.write_plan(
+                session,
+                plan,
+                [{"id": segment.id, "ordinal": segment.ordinal,
+                  "spoken_text": segment.text, "text_hash": content_hash(segment.text)}],
+                {segment.id: {"decision": "none"}},
+            )
     before = state(p)
     override = {"voice_mode_version": 0 if legacy else 1, "performance_enabled": performance}
     if managed:
@@ -650,3 +658,32 @@ def test_read_only_managed_narrator_normalization_never_fabricates_retained_pin(
     assert snapshot["tts"]["model"] == MODEL
     assert PROJECT_SPEECH_INPUT_KEY not in snapshot["tts"]
     assert input_paths(p) == []
+
+
+def test_start_response_equals_the_run_list_payload(run_project):
+    g, p = run_project, run_project.p
+
+    def start():
+        prepared = g.service.prepare_start(p.source["id"])
+        try:
+            with p.r.f.case.database.immediate_session() as session:
+                return g.service.start_in_session(session, p.source["id"], prepared=prepared)
+        finally:
+            g.service.cleanup_prepared_start(prepared)
+
+    start()
+    started = start()
+    listed = {item["id"]: item for item in g.service.list_runs(p.source["id"])}
+    added = {"reused_run", "settings_source_receipt", "settings_source_diff"}
+    assert added <= set(started)
+
+    def stored(payload):
+        # The start projects the instance it just flushed, whose UTC timestamps
+        # are still timezone-aware; SQLite hands them back naive. That is the
+        # only difference between a start's response and the stored run.
+        return {
+            key: value.replace("+00:00", "") if key in {"created_at", "updated_at"} else value
+            for key, value in payload.items() if key not in added
+        }
+
+    assert stored(started) == stored(listed[started["id"]])

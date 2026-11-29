@@ -9,6 +9,7 @@ from unittest.mock import patch
 from sqlalchemy import select
 
 from pandrator.logic import tts_handler
+from pandrator.web import plan_blocks
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
 from pandrator.web.artifacts import ArtifactService
@@ -1893,7 +1894,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
         with database.session() as session:
             session.get(GenerationRun, source["id"]).status = "failed"
             session.get(Job, source["job_id"]).status = "failed"
-            untouched = session.get(GenerationSegment, segments[2]["id"])
+            untouched = plan_blocks.block_by_id(session, segments[2]["id"])
             session.add(
                 AudioTake(
                     generation_segment_id=untouched.id,

@@ -7,6 +7,7 @@ from pydub import AudioSegment
 from sqlalchemy import select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.generation_audio_identity import AudioIdentityContext
 from pandrator.web.generation_cast_runtime import freeze_cast_snapshot, segment_render_parts
 from pandrator.web.generation_rendering import build_render_parts, execute_render_parts
@@ -138,7 +139,7 @@ def test_default_clause_sentence_paragraph_explicit_zero_and_legacy_fallback():
 @pytest.mark.parametrize("pause", [0, 123])
 def test_manual_pause_survives_xml_and_performance_boundary_and_freezes(case, boundary, pause):
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, case["segment_ids"][0])
+        row = plan_blocks.block_by_id(session, case["segment_ids"][0])
         case["services"]["generation"]._apply_segment_changes(
             session, row, {"silence_after_ms": pause}
         )
@@ -324,7 +325,7 @@ def test_explicit_silence_override_wins_and_old_frozen_snapshot_stays_fixed(case
 def test_manual_pause_survives_text_reset_split_and_merge(case):
     generation = case["services"]["generation"]
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, case["segment_ids"][0])
+        row = plan_blocks.block_by_id(session, case["segment_ids"][0])
         generation._apply_segment_changes(
             session, row, {"text": "A long sentence.", "silence_after_ms": 0}
         )
@@ -444,7 +445,7 @@ def test_voice_gap_settings_do_not_change_multi_voice_provider_request_identity(
         lambda session, binding, settings, cache, **kwargs: dict(binding),
     )
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, case["segment_ids"][0])
+        row = plan_blocks.block_by_id(session, case["segment_ids"][0])
         first, rest = row.text[:3], row.text[3:]
         row.speech_plan_json = {
             "speech_xml": f'<segment id="{row.id}"><speaker ref="c-one">{first}</speaker><speaker ref="c-two">{rest}</speaker></segment>'
@@ -577,7 +578,7 @@ def test_api_omitted_pause_follows_defaults_but_explicit_zero_survives_split(cas
 
 def test_resegmentation_retains_only_terminal_explicit_pause(case):
     with case["services"]["database"].session() as session:
-        terminal = session.get(m.GenerationSegment, case["segment_ids"][1])
+        terminal = plan_blocks.block_by_id(session, case["segment_ids"][1])
         case["services"]["generation"]._apply_segment_changes(
             session,
             terminal,
@@ -595,3 +596,853 @@ def test_resegmentation_retains_only_terminal_explicit_pause(case):
     assert "silence_override_ms" not in descendants[0].speech_plan_json
     assert descendants[1].speech_plan_json["silence_override_ms"] == 0
     assert rows(case, case["revision_id"])[1].speech_plan_json["silence_override_ms"] == 0
+
+
+def _voice_gap_book(case, *, voice_gap: int = 300) -> list[str]:
+    """Three blocks, Scrooge on the first two and the narrator on the third.
+
+    ``voice_gap`` sets the run's voice-change pause; 0 is the same book
+    without one, where a start of some blocks is narrowed and takes the
+    boundaries an earlier run found.
+    """
+    from pandrator.web.generation_controls import save_generation_controls
+    from tests.test_performance_plans import adopt, create, get
+    from tests.test_performance_segment_validity import cast_settings
+
+    ids = case["segment_ids"]
+    texts = ["“Bah!”", "“Humbug!”", "He left."]
+    with case["services"]["database"].session() as session:
+        save_generation_controls(
+            session, case["session_id"], expected_revision=0,
+            characters=[{"id": "c-scrooge", "display_name": "Scrooge", "voice_category": "male"}],
+            cast={"narrator": {"voice": "Kore"}, "characters": {"c-scrooge": {"voice": "Puck"}}},
+        )
+        for segment_id, text in zip(ids, texts, strict=True):
+            plan_blocks.block_by_id(session, segment_id).text = text
+    plan = create(case, annotation_format="xml")
+    edited = case["post"](
+        "/" + plan["id"],
+        {
+            "expected_version": plan["version"],
+            "items": [
+                {
+                    "segment_id": segment_id,
+                    "speech_xml": (
+                        f'<segment id="{segment_id}"><dialogue>'
+                        f'<speaker ref="c-scrooge">{text}</speaker></dialogue></segment>'
+                    ),
+                }
+                for segment_id, text in zip(ids[:2], texts[:2], strict=True)
+            ],
+        },
+        method="patch",
+    )
+    assert edited.status_code == 200, edited.get_json()
+    adopt(case, get(case, plan))
+    cast_settings(case)
+    settings = case["services"]["workspace_settings"]
+    current = settings.get(case["session_id"], "audio")
+    settings.patch(case["session_id"], "audio", current["revision"], {"voice_change_silence_ms": voice_gap})
+    return ids
+
+
+def test_a_run_of_some_blocks_freezes_the_voice_gaps_of_the_whole_book(case):
+    """A voice-change gap belongs between neighbours in the book, not in the run."""
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    database = case["services"]["database"]
+    started = start_run(case, [ids[0], ids[2]])
+    assert started.status_code == 202, started.get_json()
+    with database.session() as session:
+        snapshot = deepcopy(
+            session.get(m.GenerationRun, started.get_json()["id"]).settings_snapshot_json
+        )
+        run_boundaries = snapshot.pop("speech_boundaries")
+        # What a start of every block freezes, from the same snapshot.
+        freeze_boundaries(session, case["revision_id"], snapshot)
+    book = snapshot["speech_boundaries"]
+    assert [book[segment_id]["silence_after_ms"] for segment_id in ids[:2]] == [250, 300]
+    # The run froze the whole book, not the blocks it renders: same keys, same
+    # entries, so assembly of either reads the pauses of real neighbours.
+    assert run_boundaries == book
+    # The voice-change pause keeps both per-block maps whole as well, with no
+    # scope, because the gap compares the voices of neighbours.
+    cast = snapshot["generation_control_snapshot"]
+    assert set(cast["segments"]) == set(ids)
+    assert "scope" not in cast
+    assert "scope" not in snapshot["performance_snapshot"]
+
+
+def _paragraph_boundary_book(case) -> list[str]:
+    """Three narration blocks whose adopted annotation breaks after the first.
+
+    The block rows hold no markup of their own, so only the adopted plan's
+    annotation gives the first block its boundary.
+    """
+    from pandrator.web.generation_controls import save_generation_controls
+    from tests.test_performance_plans import adopt, create, get
+    from tests.test_performance_segment_validity import cast_settings
+
+    ids = case["segment_ids"]
+    texts = ["First paragraph.", "Second paragraph.", "Third paragraph."]
+    with case["services"]["database"].session() as session:
+        save_generation_controls(
+            session, case["session_id"], expected_revision=0,
+            characters=[], cast={"narrator": {"voice": "Kore"}},
+        )
+        for segment_id, text in zip(ids, texts, strict=True):
+            block = plan_blocks.block_by_id(session, segment_id)
+            block.text = text
+            block.speech_plan_json = {}
+    plan = create(case, annotation_format="xml")
+    edited = case["post"](
+        "/" + plan["id"],
+        {
+            "expected_version": plan["version"],
+            "items": [
+                {
+                    "segment_id": ids[0],
+                    "speech_xml": (
+                        f'<segment id="{ids[0]}" boundary_after="paragraph">'
+                        "First paragraph.</segment>"
+                    ),
+                }
+            ],
+        },
+        method="patch",
+    )
+    assert edited.status_code == 200, edited.get_json()
+    adopt(case, get(case, plan))
+    cast_settings(case)
+    return ids
+
+
+def test_a_partial_start_builds_the_pause_map_before_it_cuts_the_annotations(case):
+    """A kept block's boundary comes from the run's adopted plan, not its row."""
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _paragraph_boundary_book(case)
+    database = case["services"]["database"]
+    with database.session() as session:
+        row = plan_blocks.block_by_id(session, ids[0])
+        assert not (row.speech_plan_json or {}).get("speech_xml")
+    partial = start_run(case, [ids[2]])
+    assert partial.status_code == 202, partial.get_json()
+    with database.session() as session:
+        snapshot = deepcopy(
+            session.get(m.GenerationRun, partial.get_json()["id"]).settings_snapshot_json
+        )
+    every = start_run(case)
+    assert every.status_code == 202, every.get_json()
+    with database.session() as session:
+        whole = deepcopy(
+            session.get(m.GenerationRun, every.get_json()["id"]).settings_snapshot_json
+        )
+    # The block the start keeps takes the 700 ms paragraph break the adopted
+    # annotation gives it, as a start of every block does.
+    kept = snapshot["speech_boundaries"][ids[0]]
+    assert kept["boundary_after"] == "paragraph"
+    assert kept["silence_after_ms"] == 700
+    assert kept == whole["speech_boundaries"][ids[0]]
+    # And it stores no annotation of its own.
+    assert snapshot["performance_snapshot"]["scope"] == [ids[2]]
+    assert ids[0] not in snapshot["performance_snapshot"]["annotations"]
+
+
+def test_a_kept_block_whose_voices_fail_is_left_out_of_the_voice_pairing(
+    case, monkeypatch
+):
+    """A kept block whose voices cannot resolve cannot refuse the start.
+
+    No voice-change gap is judged on either side of it; the start that renders
+    it still refuses.
+    """
+    from pandrator.web import generation_cast_runtime
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    real = generation_cast_runtime.segment_render_parts
+
+    def failing(settings, snapshot, segment_id, text, **options):
+        # Only the boundary freeze asks without the identity pass's own
+        # binding check; the run's own blocks must still resolve as they
+        # always did.
+        if segment_id == ids[1] and "_validate_binding" not in options:
+            raise ValueError("these voices are unavailable")
+        return real(settings, snapshot, segment_id, text, **options)
+
+    monkeypatch.setattr(generation_cast_runtime, "segment_render_parts", failing)
+    started = start_run(case, [ids[2]])
+    assert started.status_code == 202, started.get_json()
+    with case["services"]["database"].session() as session:
+        boundaries = session.get(
+            m.GenerationRun, started.get_json()["id"]
+        ).settings_snapshot_json["speech_boundaries"]
+    # Without the failure block 2 would take the 300 ms gap before the
+    # narrator; neither block 1 nor block 2 is paired across it here.
+    assert [boundaries[segment_id]["silence_after_ms"] for segment_id in ids[:2]] == [250, 250]
+
+
+def test_a_freeze_with_a_voice_gap_builds_the_context_windows_once(
+    case, monkeypatch
+):
+    """Every block's windows are built once for the freeze, not once per block."""
+    from pandrator.web import generation_performance_snapshot, speech_boundaries
+    from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
+    from tests.test_performance_plans import adopt, create
+    from tests.test_performance_segment_validity import cast_settings, live_snapshot
+
+    adopt(case, create(case))
+    cast_settings(case, tts_context_mode="before")
+    settings = case["services"]["workspace_settings"]
+    current = settings.get(case["session_id"], "audio")
+    settings.patch(case["session_id"], "audio", current["revision"], {"voice_change_silence_ms": 300})
+    snapshot = live_snapshot(case)
+    with case["services"]["database"].session() as session:
+        freeze_speech_snapshot(session, case["revision_id"], snapshot, explicit=True)
+    assert snapshot["semantic_context_snapshot"]["units"]
+    assert len(case["segment_ids"]) >= 3
+
+    calls = []
+    real = generation_performance_snapshot.frozen_semantic_contexts
+
+    def counted(value):
+        calls.append(1)
+        return real(value)
+
+    monkeypatch.setattr(generation_performance_snapshot, "frozen_semantic_contexts", counted)
+    book = deepcopy(snapshot)
+    with case["services"]["database"].session() as session:
+        speech_boundaries.freeze_boundaries(session, case["revision_id"], book)
+    assert len(book["speech_boundaries"]) == len(case["segment_ids"])
+    assert len(calls) == 1
+
+
+def test_a_rendered_block_whose_voices_fail_refuses_the_start(case, monkeypatch):
+    from pandrator.web import generation_cast_runtime
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    real = generation_cast_runtime.segment_render_parts
+
+    def failing(settings, snapshot, segment_id, text, **options):
+        if segment_id == ids[2] and "_validate_binding" not in options:
+            raise ValueError("these voices are unavailable")
+        return real(settings, snapshot, segment_id, text, **options)
+
+    monkeypatch.setattr(generation_cast_runtime, "segment_render_parts", failing)
+    refused = start_run(case, [ids[2]])
+    assert refused.status_code == 409, refused.get_json()
+    assert "these voices are unavailable" in refused.get_json()["error"]["message"]
+
+
+def test_a_freeze_builds_the_context_windows_once_whatever_blocks_it_names(
+    case, monkeypatch
+):
+    """The language pass asks once for every block's windows, not once a block."""
+    from pandrator.web import generation_performance_snapshot
+    from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
+    from tests.test_performance_plans import adopt, create
+    from tests.test_performance_segment_validity import cast_settings, live_snapshot
+
+    adopt(case, create(case))
+    cast_settings(case, tts_context_mode="before")
+    assert len(case["segment_ids"]) > 1
+
+    calls: list[int] = []
+    real = generation_performance_snapshot.semantic_context_window
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(
+        generation_performance_snapshot, "semantic_context_window", counted
+    )
+    with case["services"]["database"].session() as session:
+        one = live_snapshot(case)
+        freeze_speech_snapshot(
+            session, case["revision_id"], one, explicit=True,
+            segment_ids=[case["segment_ids"][0]],
+        )
+    assert one["semantic_context_snapshot"]["units"]
+    one_block_builds = len(calls)
+    assert one_block_builds
+    assert set(one["tts_language_snapshot"]["bindings"]) == {case["segment_ids"][0]}
+    calls.clear()
+    with case["services"]["database"].session() as session:
+        every = live_snapshot(case)
+        freeze_speech_snapshot(session, case["revision_id"], every, explicit=True)
+    assert every["semantic_context_snapshot"]["units"]
+    # The same number of builds for one block and for the whole book.
+    assert len(calls) == one_block_builds
+    assert set(every["tts_language_snapshot"]["bindings"]) == set(case["segment_ids"])
+
+
+def _count_markup_parses(monkeypatch) -> list[str]:
+    """Count every XML parse below ``parse_speech_markup``."""
+    from pandrator.logic import speech_markup
+
+    parsed: list[str] = []
+    real = speech_markup._parse_xml
+
+    def counted(xml):
+        parsed.append(xml)
+        return real(xml)
+
+    monkeypatch.setattr(speech_markup, "_parse_xml", counted)
+    return parsed
+
+
+def test_a_start_of_every_block_parses_each_blocks_markup_once(case, monkeypatch):
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    parsed = _count_markup_parses(monkeypatch)
+    started = start_run(case)
+    assert started.status_code == 202, started.get_json()
+    assert len(parsed) == len(ids)
+
+
+def test_a_start_of_one_block_still_parses_each_blocks_markup_once(case, monkeypatch):
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    parsed = _count_markup_parses(monkeypatch)
+    started = start_run(case, [ids[0]])
+    assert started.status_code == 202, started.get_json()
+    # The cast freeze and the whole-book pause map still read every block.
+    assert len(parsed) == len(ids)
+
+
+def test_a_starting_pause_map_matches_a_standalone_boundary_freeze(case):
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    started = start_run(case, [ids[0]])
+    assert started.status_code == 202, started.get_json()
+    with case["services"]["database"].session() as session:
+        snapshot = deepcopy(
+            session.get(m.GenerationRun, started.get_json()["id"]).settings_snapshot_json
+        )
+        from_run = snapshot.pop("speech_boundaries")
+        freeze_boundaries(session, case["revision_id"], snapshot)
+    assert from_run == snapshot["speech_boundaries"]
+
+
+def test_a_character_edit_between_plan_and_cast_costs_one_more_parse(case, monkeypatch):
+    """The plan's dictionary and the current characters may differ.
+
+    The boundary freeze then reads with its own characters, so it parses each
+    block once more; the cast freeze's records still serve the render planning
+    and the identity pass, and the pauses an unedited start froze are the same.
+    """
+    from pandrator.web.generation_controls import (
+        get_generation_controls,
+        save_generation_controls,
+    )
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    with case["services"]["database"].session() as session:
+        controls = get_generation_controls(session, case["session_id"])
+        characters = deepcopy(controls["characters"])
+        characters[0]["notes"] = "A note added after the plan was adopted."
+        save_generation_controls(
+            session, case["session_id"],
+            expected_revision=controls["revision"], characters=characters,
+        )
+    parsed = _count_markup_parses(monkeypatch)
+    started = start_run(case)
+    assert started.status_code == 202, started.get_json()
+    assert len(parsed) == 2 * len(ids)
+    with case["services"]["database"].session() as session:
+        snapshot = deepcopy(
+            session.get(m.GenerationRun, started.get_json()["id"]).settings_snapshot_json
+        )
+        from_run = snapshot.pop("speech_boundaries")
+        freeze_boundaries(session, case["revision_id"], snapshot)
+    assert from_run == snapshot["speech_boundaries"]
+
+
+def _finish_run(database, run_id: str) -> None:
+    """Make a queued run idle, so a speaker plan can be adopted again."""
+    from pandrator.web.models import GenerationRun, Job
+
+    with database.immediate_session() as session:
+        run = session.get(GenerationRun, run_id)
+        run.status = "completed"
+        if run.job_id:
+            session.get(Job, run.job_id).status = "succeeded"
+
+
+def _stored_snapshot(database, run_id: str) -> dict:
+    with database.session() as session:
+        return deepcopy(session.get(m.GenerationRun, run_id).settings_snapshot_json)
+
+
+def test_a_kept_block_takes_the_boundary_the_last_run_found(case, monkeypatch):
+    """A start of one block parses that block and reuses the rest."""
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case, voice_gap=0)
+    database = case["services"]["database"]
+    first = start_run(case)
+    assert first.status_code == 202, first.get_json()
+    parsed = _count_markup_parses(monkeypatch)
+    second = start_run(case, [ids[0]])
+    assert second.status_code == 202, second.get_json()
+    # The cast freeze and the pause map share the rendered block's one parse.
+    assert len(parsed) == 1
+    earlier = _stored_snapshot(database, first.get_json()["id"])
+    kept = _stored_snapshot(database, second.get_json()["id"])
+    oracle = start_run(case)
+    assert oracle.status_code == 202, oracle.get_json()
+    whole = _stored_snapshot(database, oracle.get_json()["id"])
+    assert kept["speech_boundaries"] == whole["speech_boundaries"]
+    # Every block of this book carries markup, so every block has a key; the
+    # start that parsed them all stores the same keys.
+    assert set(kept["speech_boundary_keys"]) == set(ids)
+    assert kept["speech_boundary_keys"] == earlier["speech_boundary_keys"]
+
+
+def test_a_changed_markup_parses_its_block_and_takes_its_new_boundary(
+    case, monkeypatch
+):
+    """The block whose adopted markup changed is parsed; its neighbours are not."""
+    from tests.test_performance_plans import adopt, create, get
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case, voice_gap=0)
+    database = case["services"]["database"]
+    first = start_run(case)
+    assert first.status_code == 202, first.get_json()
+    _finish_run(database, first.get_json()["id"])
+    with database.session() as session:
+        adopted_id = session.scalar(
+            select(m.PerformancePlan.id).where(
+                m.PerformancePlan.plan_revision_id == case["revision_id"],
+                m.PerformancePlan.status == "adopted",
+            )
+        )
+    copied = create(case, annotation_format="xml", copy_from_id=adopted_id)
+    edited = case["post"](
+        "/" + copied["id"],
+        {
+            "expected_version": copied["version"],
+            "items": [
+                {
+                    "segment_id": ids[1],
+                    "speech_xml": (
+                        f'<segment id="{ids[1]}" boundary_after="paragraph">'
+                        "“Humbug!”</segment>"
+                    ),
+                }
+            ],
+        },
+        method="patch",
+    )
+    assert edited.status_code == 200, edited.get_json()
+    adopt(case, get(case, copied))
+    parsed = _count_markup_parses(monkeypatch)
+    second = start_run(case, [ids[0]])
+    assert second.status_code == 202, second.get_json()
+    # The rendered block and the one whose markup changed.
+    assert len(parsed) == 2
+    assert ids[2] not in "".join(parsed)
+    kept = _stored_snapshot(database, second.get_json()["id"])
+    assert kept["speech_boundaries"][ids[1]]["boundary_after"] == "paragraph"
+    assert kept["speech_boundaries"][ids[1]]["silence_after_ms"] == 700
+    oracle = start_run(case)
+    assert oracle.status_code == 202, oracle.get_json()
+    whole = _stored_snapshot(database, oracle.get_json()["id"])
+    assert kept["speech_boundaries"] == whole["speech_boundaries"]
+
+
+def test_a_text_edit_forks_the_book_and_the_kept_blocks_are_still_reused(
+    case, monkeypatch
+):
+    """An edit gives its block a new ID; the others keep their run's boundaries.
+
+    ``GenerationService.update_segment`` writes an edit copy of a used
+    revision, so the edited block is a new block in the revision the next start
+    prepares. It has no earlier key and is parsed; the blocks that kept their
+    IDs are reused from the earlier run, which belongs to the earlier revision.
+    """
+    from pandrator.web import plan_blocks
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case, voice_gap=0)
+    database = case["services"]["database"]
+    first = start_run(case)
+    assert first.status_code == 202, first.get_json()
+    _finish_run(database, first.get_json()["id"])
+    earlier = _stored_snapshot(database, first.get_json()["id"])
+    generation = case["services"]["generation"]
+    with database.session() as session:
+        revision = plan_blocks.block_by_id(session, ids[2]).revision
+    edited = generation.update_segment(ids[2], revision, {"text": "He had gone."})
+    assert edited["previous_segment_id"] == ids[2]
+    assert edited["id"] != ids[2]
+    case["revision_id"] = edited["plan_revision_id"]
+    parsed = _count_markup_parses(monkeypatch)
+    second = start_run(case, [ids[0]])
+    assert second.status_code == 202, second.get_json()
+    # The rendered block once, and the edited one once by the pause map: the
+    # carried plan followed the edit and fits, so its blocks are not judged.
+    assert len(parsed) == 2
+    kept = _stored_snapshot(database, second.get_json()["id"])
+    assert kept["speech_boundary_keys"][ids[1]] == earlier["speech_boundary_keys"][ids[1]]
+    assert kept["speech_boundaries"][ids[1]] == earlier["speech_boundaries"][ids[1]]
+    assert edited["id"] in kept["speech_boundary_keys"]
+    oracle = start_run(case)
+    assert oracle.status_code == 202, oracle.get_json()
+    whole = _stored_snapshot(database, oracle.get_json()["id"])
+    assert kept["speech_boundaries"] == whole["speech_boundaries"]
+
+
+def test_a_character_edit_and_a_new_plan_parse_every_block_again(case, monkeypatch):
+    """Characters are part of the key: another dictionary parses every block."""
+    from pandrator.web.generation_controls import (
+        get_generation_controls,
+        save_generation_controls,
+    )
+    from tests.test_performance_plans import adopt, create, get
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case, voice_gap=0)
+    database = case["services"]["database"]
+    first = start_run(case)
+    assert first.status_code == 202, first.get_json()
+    _finish_run(database, first.get_json()["id"])
+    with database.session() as session:
+        controls = get_generation_controls(session, case["session_id"])
+        characters = deepcopy(controls["characters"])
+        characters[0]["notes"] = "A note added after the plan was adopted."
+        save_generation_controls(
+            session, case["session_id"],
+            expected_revision=controls["revision"], characters=characters,
+        )
+        adopted_id = session.scalar(
+            select(m.PerformancePlan.id).where(
+                m.PerformancePlan.plan_revision_id == case["revision_id"],
+                m.PerformancePlan.status == "adopted",
+            )
+        )
+    copied = create(case, annotation_format="xml", copy_from_id=adopted_id)
+    adopt(case, get(case, copied))
+    parsed = _count_markup_parses(monkeypatch)
+    second = start_run(case, [ids[0]])
+    assert second.status_code == 202, second.get_json()
+    assert len(parsed) == len(ids)
+    kept = _stored_snapshot(database, second.get_json()["id"])
+    oracle = start_run(case)
+    assert oracle.status_code == 202, oracle.get_json()
+    whole = _stored_snapshot(database, oracle.get_json()["id"])
+    assert kept["speech_boundaries"] == whole["speech_boundaries"]
+
+
+def test_a_kept_block_whose_markup_cannot_be_read_stores_no_key(case, monkeypatch):
+    """Unreadable kept markup never refuses a start and is never remembered.
+
+    ``test_a_kept_block_whose_markup_cannot_be_read_keeps_its_pause_kind``
+    builds the state at ``freeze_boundaries``. Here the same state is reached
+    through a start: a character deleted while nothing names it, then a kept
+    block whose markup names it. Its parse fails leniently, so the start
+    stores no key for it; the next start parses it again and still prepares,
+    and its pause is its pause kind's.
+    """
+    from pandrator.web import plan_blocks
+    from pandrator.web.generation_controls import save_generation_controls
+    from tests.test_performance_segment_validity import start_run
+
+    ids = case["segment_ids"]
+    database = case["services"]["database"]
+    with database.session() as session:
+        save_generation_controls(
+            session, case["session_id"], expected_revision=0,
+            characters=[{"id": "c-scrooge", "display_name": "Scrooge"}],
+            cast={"narrator": {"voice": "Kore"}, "characters": {"c-scrooge": {"voice": "Puck"}}},
+        )
+        # Nothing names Scrooge yet, so the deletion is allowed.
+        save_generation_controls(
+            session, case["session_id"], expected_revision=1, characters=[],
+            cast={"narrator": {"voice": "Kore"}, "characters": {}},
+        )
+        row = plan_blocks.block_by_id(session, ids[1])
+        row.speech_plan_json = {
+            "pause_kind": "paragraph",
+            "speech_xml": (
+                f'<segment id="{ids[1]}"><dialogue>'
+                '<speaker ref="c-scrooge">“Bah!”</speaker></dialogue></segment>'
+            ),
+        }
+    first = start_run(case, [ids[2]])
+    assert first.status_code == 202, first.get_json()
+    first_map = _stored_snapshot(database, first.get_json()["id"])
+    assert ids[1] not in first_map["speech_boundary_keys"]
+    assert first_map["speech_boundaries"][ids[1]]["boundary_after"] is None
+    assert first_map["speech_boundaries"][ids[1]]["silence_after_ms"] == 700
+    parsed = _count_markup_parses(monkeypatch)
+    second = start_run(case, [ids[0]])
+    assert second.status_code == 202, second.get_json()
+    assert ids[1] in "".join(parsed)
+    second_map = _stored_snapshot(database, second.get_json()["id"])
+    assert ids[1] not in second_map["speech_boundary_keys"]
+    assert second_map["speech_boundaries"][ids[1]] == first_map["speech_boundaries"][ids[1]]
+
+
+def test_a_voice_gap_run_keeps_a_key_for_every_block_it_parsed(case):
+    """With a voice-change pause everything is parsed, so every block gets a key."""
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case)
+    started = start_run(case, [ids[0]])
+    assert started.status_code == 202, started.get_json()
+    snapshot = _stored_snapshot(case["services"]["database"], started.get_json()["id"])
+    assert set(snapshot["speech_boundary_keys"]) == set(ids)
+
+
+def test_a_run_without_a_key_map_parses_every_block_and_stores_one(
+    case, monkeypatch
+):
+    """A run stored before key maps existed gives nothing to reuse."""
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case, voice_gap=0)
+    database = case["services"]["database"]
+    first = start_run(case)
+    assert first.status_code == 202, first.get_json()
+    stored = _stored_snapshot(database, first.get_json()["id"])
+    with database.session() as session:
+        run = session.get(m.GenerationRun, first.get_json()["id"])
+        snapshot = dict(run.settings_snapshot_json)
+        snapshot.pop("speech_boundary_keys")
+        run.settings_snapshot_json = snapshot
+    parsed = _count_markup_parses(monkeypatch)
+    second = start_run(case, [ids[0]])
+    assert second.status_code == 202, second.get_json()
+    assert len(parsed) == len(ids)
+    kept = _stored_snapshot(database, second.get_json()["id"])
+    assert set(kept["speech_boundary_keys"]) == set(ids)
+    assert kept["speech_boundaries"] == stored["speech_boundaries"]
+
+
+@pytest.mark.parametrize("key", ["speech_boundary_keys", "speech_boundaries"])
+@pytest.mark.parametrize("value", [[], "x", None])
+def test_a_run_whose_maps_are_not_objects_parses_every_block(
+    case, monkeypatch, key, value
+):
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case, voice_gap=0)
+    database = case["services"]["database"]
+    first = start_run(case)
+    assert first.status_code == 202, first.get_json()
+    with database.session() as session:
+        run = session.get(m.GenerationRun, first.get_json()["id"])
+        snapshot = dict(run.settings_snapshot_json)
+        snapshot[key] = value
+        run.settings_snapshot_json = snapshot
+    parsed = _count_markup_parses(monkeypatch)
+    second = start_run(case, [ids[0]])
+    assert second.status_code == 202, second.get_json()
+    assert len(parsed) == len(ids)
+    kept = _stored_snapshot(database, second.get_json()["id"])
+    assert set(kept["speech_boundary_keys"]) == set(ids)
+    oracle = start_run(case)
+    assert oracle.status_code == 202, oracle.get_json()
+    whole = _stored_snapshot(database, oracle.get_json()["id"])
+    assert kept["speech_boundaries"] == whole["speech_boundaries"]
+
+
+def test_a_pause_entry_that_is_not_a_mapping_is_parsed_again(case, monkeypatch):
+    from tests.test_performance_segment_validity import start_run
+
+    ids = _voice_gap_book(case, voice_gap=0)
+    database = case["services"]["database"]
+    first = start_run(case)
+    assert first.status_code == 202, first.get_json()
+    with database.session() as session:
+        run = session.get(m.GenerationRun, first.get_json()["id"])
+        snapshot = dict(run.settings_snapshot_json)
+        snapshot["speech_boundaries"] = {
+            **snapshot["speech_boundaries"], ids[1]: []
+        }
+        run.settings_snapshot_json = snapshot
+    parsed = _count_markup_parses(monkeypatch)
+    second = start_run(case, [ids[0]])
+    assert second.status_code == 202, second.get_json()
+    assert len(parsed) == 2
+    kept = _stored_snapshot(database, second.get_json()["id"])
+    oracle = start_run(case)
+    assert oracle.status_code == 202, oracle.get_json()
+    whole = _stored_snapshot(database, oracle.get_json()["id"])
+    assert kept["speech_boundaries"] == whole["speech_boundaries"]
+
+
+def test_a_freeze_without_store_keys_leaves_no_key_map_behind(case):
+    from pandrator.web import plan_blocks
+
+    database = case["services"]["database"]
+    with database.session() as session:
+        row = plan_blocks.block_by_id(session, case["segment_ids"][0])
+        row.speech_plan_json = {
+            **(row.speech_plan_json or {}),
+            "speech_xml": f'<segment id="{row.id}">{row.text}</segment>',
+        }
+        snapshot = {"audio": {}, "speech_boundary_keys": {"stale": "key"}}
+        freeze_boundaries(session, case["revision_id"], snapshot)
+        assert "speech_boundary_keys" not in snapshot
+        snapshot["speech_boundary_keys"] = {"stale": "key"}
+        freeze_boundaries(session, case["revision_id"], snapshot, store_keys=True)
+    assert set(snapshot["speech_boundary_keys"]) == {case["segment_ids"][0]}
+
+
+def test_a_start_from_a_runs_saved_settings_begins_without_a_key_map(case):
+    from pandrator.web.workspace import GenerationService
+
+    prepared = {
+        "run_override": {},
+        "selected_segment_override": {},
+        "settings_source_mode": "run",
+        "settings_source_snapshot": {
+            "audio": {},
+            "speech_boundaries": {"block": {"boundary_after": None}},
+            "speech_boundary_keys": {"block": "key"},
+        },
+    }
+    snapshot = GenerationService._start_snapshot(prepared, None)
+    assert "speech_boundary_keys" not in snapshot
+    assert "speech_boundaries" not in snapshot
+
+
+_BOUNDARY_CORPUS = (
+    ("none", '<segment id="s"/>', "", None),
+    ("sentence", '<segment id="s">A plain sentence.</segment>', "A plain sentence.", None),
+    (
+        "clause",
+        '<segment id="s" boundary_after="continuation">A clause,</segment>',
+        "A clause,",
+        "continuation",
+    ),
+    (
+        "paragraph",
+        '<segment id="s" boundary_after="paragraph">A paragraph.</segment>',
+        "A paragraph.",
+        "paragraph",
+    ),
+    ("scene", '<segment id="s" boundary_after="scene">A scene.</segment>', "A scene.", "scene"),
+    (
+        "chapter",
+        '<segment id="s" boundary_after="chapter">A chapter.</segment>',
+        "A chapter.",
+        "chapter",
+    ),
+    (
+        "dialogue turn",
+        '<segment id="s"><dialogue>“Bah!”</dialogue></segment>',
+        "“Bah!”",
+        "dialogue_turn",
+    ),
+    (
+        "explicit after dialogue",
+        '<segment id="s" boundary_after="paragraph"><dialogue>“Bah!”</dialogue></segment>',
+        "“Bah!”",
+        "paragraph",
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "label,xml,text,expected", _BOUNDARY_CORPUS, ids=[row[0] for row in _BOUNDARY_CORPUS]
+)
+def test_the_boundary_of_unchanged_markup_is_pinned(label, xml, text, expected):
+    """A change to the parser's rules must raise BOUNDARY_RULES_VERSION."""
+    from pandrator.web.generation_cast_runtime import remapped_markup
+    from pandrator.web.speech_boundaries import effective_speech_boundary
+
+    parsed = remapped_markup(xml, "block", text, [])
+    assert effective_speech_boundary(parsed) == expected, (
+        "the boundary of unchanged markup changed: raise BOUNDARY_RULES_VERSION"
+    )
+
+
+def test_a_boundary_key_changes_with_each_input_and_the_rules_version(monkeypatch):
+    from pandrator.web import speech_boundaries
+    from pandrator.web.speech_boundaries import boundary_key
+
+    base = boundary_key("<segment/>", "block", "text", "characters")
+    assert len(base) == 16
+    assert base == boundary_key("<segment/>", "block", "text", "characters")
+    assert base != boundary_key("<segment id='b'/>", "block", "text", "characters")
+    assert base != boundary_key("<segment/>", "other", "text", "characters")
+    assert base != boundary_key("<segment/>", "block", "other", "characters")
+    assert base != boundary_key("<segment/>", "block", "text", "other")
+    monkeypatch.setattr(speech_boundaries, "BOUNDARY_RULES_VERSION", 2)
+    assert base != boundary_key("<segment/>", "block", "text", "characters")
+
+
+def test_a_preparation_reads_the_plans_signature_once(case, monkeypatch):
+    """The guard, the speaker plan's fit and the snapshot share one read."""
+    from pandrator.web import speech_plan_context
+    from tests.test_performance_plans import adopt, create
+    from tests.test_performance_segment_validity import cast_settings
+
+    adopt(case, create(case))
+    cast_settings(case)
+    generation = case["services"]["generation"]
+    database = case["services"]["database"]
+    real = speech_plan_context._signature_inputs
+    calls: list[int] = []
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(speech_plan_context, "_signature_inputs", counted)
+    prepared = generation.prepare_start(case["session_id"], missing_only=True)
+    try:
+        assert len(calls) == 1
+        with database.immediate_session() as session:
+            generation.start_in_session(session, case["session_id"], prepared=prepared)
+        # The guard under the writer reads its own, as the check.
+        assert len(calls) == 2
+    finally:
+        generation.cleanup_prepared_start(prepared)
+
+
+def test_a_plan_edit_between_the_read_and_the_write_refuses_the_start(case):
+    """The guard under the writer reads the signature again."""
+    from pandrator.web import plan_blocks
+    from pandrator.web.generation_start_preparation import (
+        SNAPSHOT_GUARD_CONFLICT,
+        snapshot_guard,
+    )
+    from pandrator.web.settings_policy import RevisionConflict
+
+    generation = case["services"]["generation"]
+    database = case["services"]["database"]
+    prepared = generation.prepare_start(case["session_id"])
+    try:
+        with database.session() as session:
+            revision = plan_blocks.block_by_id(
+                session, case["segment_ids"][0]
+            ).revision
+        generation.update_segment(
+            case["segment_ids"][0], revision, {"text": "The request was granted."}
+        )
+        with database.session() as session:
+            assert (
+                snapshot_guard(session, case["session_id"], case["revision_id"])
+                != prepared["snapshot_guard"]
+            )
+        with database.immediate_session() as session:
+            with pytest.raises(RevisionConflict) as raised:
+                generation.start_in_session(
+                    session, case["session_id"], prepared=prepared
+                )
+        assert str(raised.value) == SNAPSHOT_GUARD_CONFLICT
+    finally:
+        generation.cleanup_prepared_start(prepared)

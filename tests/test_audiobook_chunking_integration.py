@@ -5,6 +5,7 @@ import threading
 import unittest
 from unittest import mock
 
+from pandrator.logic import sentence_segmenter as sentence_segmenter_module
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
 from pandrator.web.global_settings import GlobalSettingsService
@@ -275,6 +276,53 @@ class AudiobookChunkingIntegrationTests(unittest.TestCase):
             self._words(text),
             self._words(" ".join(row["original_sentence"] for row in manual_rows)),
         )
+
+    def test_prepare_text_keeps_the_library_answers_for_a_second_run(self):
+        text = (
+            "The lantern burned beside the window. Rain tapped on the glass.\n\n"
+            "She turned the page slowly. The room stayed quiet."
+        )
+        source = self._register_clean_text(text, filename="kept-answers.txt")
+        settings = {
+            "audiobook_chunking": "model",
+            "enable_nemo_normalization": True,
+            "_audiobook_tts_settings": self._qwen_settings(language="en"),
+        }
+        normalizer = mock.MagicMock()
+        normalizer.normalize.side_effect = lambda core, **_kwargs: core
+        segmenter = mock.MagicMock()
+        segmenter.split.side_effect = lambda paragraph, **_options: [
+            part for part in re.split(r"(?<=[.!?])\s+", paragraph) if part
+        ]
+
+        with (
+            mock.patch("pandrator.logic.nemo_normalizer._cache_identity", return_value={"language": "en"}),
+            mock.patch("pandrator.logic.sentence_segmenter._cache_identity", return_value={"model": "stub"}),
+            mock.patch("pandrator.logic.nemo_normalizer._get_normalizer", return_value=normalizer) as get_normalizer,
+            mock.patch("pandrator.logic.sentence_segmenter._create_segmenter", return_value=segmenter) as create_segmenter,
+            mock.patch.dict("pandrator.logic.nemo_normalizer._NORMALIZER_CACHE", clear=True),
+            mock.patch.object(sentence_segmenter_module, "_SEGMENTER", None),
+            mock.patch.object(sentence_segmenter_module, "_SEGMENTER_FAILED_AT", None),
+        ):
+            _result, _artifact, cold_rows = self._prepare(source, settings)
+            cache_file = self.paths.root / "cache" / "text-pipeline.sqlite3"
+            self.assertTrue(cache_file.is_file())
+            get_normalizer.reset_mock()
+            create_segmenter.reset_mock()
+            library_calls = (normalizer.normalize.call_count, segmenter.split.call_count)
+
+            # The cold run left its segmenter in memory; the warm run must not
+            # need one, so it starts without it.
+            with mock.patch.object(sentence_segmenter_module, "_SEGMENTER", None):
+                _result, _artifact, warm_rows = self._prepare(source, settings)
+
+        get_normalizer.assert_not_called()
+        create_segmenter.assert_not_called()
+        self.assertEqual(
+            library_calls, (normalizer.normalize.call_count, segmenter.split.call_count)
+        )
+        self.assertEqual(cold_rows, warm_rows)
+        self.assertGreater(len(cold_rows), 1)
 
     def test_annotated_markup_topology_is_unchanged_and_policy_is_recorded(self):
         first_xml = (

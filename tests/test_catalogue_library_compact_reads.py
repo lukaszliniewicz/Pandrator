@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, insert, select
 
 from pandrator.logic.language_capabilities import canonical_language_tag
 from pandrator.logic.model_catalogue import catalogue_page
@@ -19,6 +19,7 @@ from pandrator.web.models import (
     SessionRecord,
     SessionSource,
     SourceAsset,
+    generation_revision_blocks_table,
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
@@ -282,6 +283,20 @@ def test_artifact_compact_audio_pages_take_labels_and_legacy_full(browse_case):
     assert len(item["segment_text"]) == 120 and item["segment_text"].startswith("Readable")
     assert not {"metadata_json", "path", "relative_path", "content_hash"} & set(item)
     assert second["next_offset"] is None
+    # A later revision of the plan keeps the block in another place. The label
+    # is the block's place in the current plan, not the lowest of its places.
+    with services["database"].session() as session:
+        plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == "a"))
+        newer = GenerationPlanRevision(plan_id=plan.id, revision_number=2, content_hash="newer")
+        session.add(newer)
+        session.flush()
+        session.execute(
+            insert(generation_revision_blocks_table),
+            [{"revision_id": newer.id, "block_id": "earlier", "ordinal": 9, "removed": False}],
+        )
+        plan.active_revision_id = newer.id
+    relabelled = client.get(url + "&view=compact&media_type=audio&limit=1&offset=1").get_json()
+    assert relabelled["items"][0]["segment_ordinal"] == 9
     assert [
         row["id"]
         for row in client.get(url + "&media_type=audio&output_only=true").get_json()["items"]

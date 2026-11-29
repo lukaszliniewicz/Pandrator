@@ -11,6 +11,7 @@ from unittest.mock import patch
 from sqlalchemy import func, select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 
@@ -352,7 +353,7 @@ class SessionSourcePlanControlTests(unittest.TestCase):
         self.assertNotEqual(result["id"], segment["id"])
         with self.services.database.session() as session:
             self.assertEqual(
-                session.get(m.GenerationSegment, segment["id"]).text, segment["text"]
+                plan_blocks.block_by_id(session, segment["id"]).text, segment["text"]
             )
             self.assertIsNotNone(
                 session.get(m.SpeechPlanReview, first["selected_revision_id"])
@@ -387,7 +388,7 @@ class SessionSourcePlanControlTests(unittest.TestCase):
         self.assertEqual(state["total"], 2)
         with self.services.database.session() as session:
             self.assertEqual(
-                session.get(m.GenerationSegment, segments[0]["id"]).text,
+                plan_blocks.block_by_id(session, segments[0]["id"]).text,
                 segments[0]["text"],
             )
 

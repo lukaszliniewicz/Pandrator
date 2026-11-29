@@ -10,17 +10,22 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Column,
     DateTime,
     Float,
     ForeignKey,
     Index,
     Integer,
     String,
+    Table,
     Text,
     UniqueConstraint,
+    event,
+    join,
+    select,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, column_property, mapped_column
 
 from .accounts.actor_models import AuditActorRecord as AuditActorRecord
 from .accounts.actor_models import JobActorRecord as JobActorRecord
@@ -1195,7 +1200,12 @@ class GenerationRun(Base):
 
 
 class PerformancePlan(Base):
-    """Reviewable performance sidecar; adopted content is never edited in place."""
+    """Reviewable performance sidecar; adopted content is never edited in place.
+
+    The row says what the plan is and who adopted it. Its content is the entries
+    ``performance_plan_entries`` lists for it, and only ``performance_entries``
+    reads or writes those two tables.
+    """
 
     __tablename__ = "performance_plans"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -1203,8 +1213,6 @@ class PerformancePlan(Base):
     plan_revision_id: Mapped[str] = mapped_column(ForeignKey("generation_plan_revisions.id", ondelete="CASCADE"), nullable=False, index=True)
     base_signature: Mapped[str] = mapped_column(String(128), nullable=False)
     settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    units_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
-    manual_annotations_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft", index=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     job_id: Mapped[str | None] = mapped_column(String(36))
@@ -1229,75 +1237,286 @@ class PerformanceBatch(Base):
     __table_args__ = (UniqueConstraint("performance_plan_id", "ordinal", name="uq_performance_batch_ordinal"),)
 
 
-class GenerationSegment(Base):
-    __tablename__ = "generation_segments"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    plan_revision_id: Mapped[str] = mapped_column(
-        ForeignKey("generation_plan_revisions.id", ondelete="CASCADE"),
+# A speaker plan keeps one entry per block it plans, as a revision keeps one
+# list row per block it holds. An entry holds the unit the block was planned
+# with and the annotation the plan has for it; a plan lists the entries it uses.
+# Both are Core tables without a mapped class, like the block tables below, and
+# ``performance_entries`` is the only module that names them.
+#
+# ``unit_json`` holds the unit without its block ID, position and spoken text:
+# the last three are columns beside it, and the position is the block's own
+# place in the plan's revision, so it is not stored. ``spoken_text``, the four
+# structure columns, ``decision`` and ``locked`` repeat values of the unit and
+# the record for SQL to compare; a unit or record read back is built from the
+# JSON, never from those columns.
+performance_entries_table = Table(
+    "performance_entries",
+    Base.metadata,
+    Column("id", String(36), primary_key=True, default=new_id),
+    Column(
+        "session_id",
+        ForeignKey("sessions.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
-    )
-    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
-    source_segment_ids_json: Mapped[list[str | int]] = mapped_column(
-        JSON, nullable=False, default=list
-    )
-    speech_block_provenance_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
-    alignment_group: Mapped[str | None] = mapped_column(String(64), index=True)
-    node_kind: Mapped[str] = mapped_column(
-        String(40), nullable=False, default="paragraph"
-    )
-    paragraph_break_after: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
-    speaker: Mapped[str | None] = mapped_column(String(160))
-    text: Mapped[str] = mapped_column(Text, nullable=False)
-    optimized_text: Mapped[str | None] = mapped_column(Text)
-    speech_plan_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
-    optimization_status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="not_requested", index=True
-    )
-    optimization_source_hash: Mapped[str | None] = mapped_column(String(128))
-    optimization_reviewed: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
-    optimization_model: Mapped[str | None] = mapped_column(String(255))
-    voice_id: Mapped[str | None] = mapped_column(
-        ForeignKey("voices.id", ondelete="SET NULL"), index=True
-    )
-    voice: Mapped[str | None] = mapped_column(String(255))
-    language: Mapped[str | None] = mapped_column(String(40))
-    silence_after_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    marked: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, index=True
-    )
-    removed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="ready", index=True
-    )
-    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, nullable=False
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, nullable=False
-    )
+    ),
+    Column(
+        "block_id",
+        ForeignKey("generation_segments.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    ),
+    Column("spoken_text", Text),
+    Column("speaker", Text),
+    Column("language", Text),
+    Column("node_kind", Text),
+    Column("section_id", Text),
+    # ``none_as_null`` writes SQL NULL for "no unit" and "no record": the JSON
+    # text ``null`` would satisfy ``IS NOT NULL`` and read as a unit.
+    Column("unit_json", JSON(none_as_null=True)),
+    Column("annotation_json", JSON(none_as_null=True)),
+    # True when the record came from anything but a batch: a person's edit, an
+    # adoption that accepted the block unchanged, a carried or copied entry. A
+    # batch never replaces such a record.
+    Column("manual", Boolean, nullable=False, default=False),
+    Column("decision", String(32)),
+    Column("locked", Boolean, nullable=False, default=False),
+    Column("created_at", DateTime(timezone=True), default=utcnow, nullable=False),
+)
 
-    __table_args__ = (
-        UniqueConstraint(
-            "plan_revision_id", "ordinal", name="uq_generation_segment_ordinal"
-        ),
-        Index(
-            "ix_generation_segments_revision_removed_status",
-            "plan_revision_id",
-            "removed",
-            "status",
-        ),
+performance_plan_entries_table = Table(
+    "performance_plan_entries",
+    Base.metadata,
+    Column(
+        "plan_id",
+        ForeignKey("performance_plans.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "block_id",
+        ForeignKey("generation_segments.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "entry_id",
+        ForeignKey("performance_entries.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    ),
+)
+
+
+# A block of a generation plan is stored in two parts. ``generation_segments``
+# holds what the block is: its text, voice, markup and run state. It belongs to
+# a plan and is shared by every revision that leaves it unchanged.
+# ``generation_revision_blocks`` holds where a revision lists it: its position,
+# its alignment group (which depends on the neighbours) and whether that
+# revision lists it as removed. A new revision that changes one block writes one
+# block row and a new list, not a copy of every block.
+generation_blocks_table = Table(
+    "generation_segments",
+    Base.metadata,
+    Column("id", String(36), primary_key=True, default=new_id),
+    Column(
+        "plan_id",
+        ForeignKey("generation_plans.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    ),
+    Column("source_segment_ids_json", JSON, nullable=False, default=list),
+    Column("speech_block_provenance_json", JSON, nullable=False, default=dict),
+    Column("node_kind", String(40), nullable=False, default="paragraph"),
+    Column("paragraph_break_after", Boolean, nullable=False, default=False),
+    Column("speaker", String(160)),
+    Column("text", Text, nullable=False),
+    Column("optimized_text", Text),
+    Column("speech_plan_json", JSON, nullable=False, default=dict),
+    Column(
+        "optimization_status",
+        String(32),
+        nullable=False,
+        default="not_requested",
+        index=True,
+    ),
+    Column("optimization_source_hash", String(128)),
+    Column("optimization_reviewed", Boolean, nullable=False, default=False),
+    Column("optimization_model", String(255)),
+    Column("voice_id", ForeignKey("voices.id", ondelete="SET NULL"), index=True),
+    Column("voice", String(255)),
+    Column("language", String(40)),
+    Column("silence_after_ms", Integer, nullable=False, default=0),
+    Column("marked", Boolean, nullable=False, default=False, index=True),
+    Column("status", String(32), nullable=False, default="ready", index=True),
+    Column("revision", Integer, nullable=False, default=1),
+    # The hash of this block's own content, kept current by the block class.
+    # ``plan_blocks.block_content_hash`` defines it; a block written before the
+    # column existed carries NULL and is hashed from its fields when read.
+    Column("content_hash", String(64)),
+    Column("created_at", DateTime(timezone=True), default=utcnow, nullable=False),
+    Column("updated_at", DateTime(timezone=True), default=utcnow, nullable=False),
+)
+
+generation_revision_blocks_table = Table(
+    "generation_revision_blocks",
+    Base.metadata,
+    Column(
+        "revision_id",
+        ForeignKey("generation_plan_revisions.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "block_id",
+        ForeignKey("generation_segments.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    ),
+    Column("ordinal", Integer, nullable=False),
+    Column("alignment_group", String(64)),
+    Column("removed", Boolean, nullable=False, default=False),
+    UniqueConstraint(
+        "revision_id", "ordinal", name="uq_generation_revision_block_ordinal"
+    ),
+)
+
+
+# A block made from other blocks (the successor of an edited block, the parts of
+# a split, the result of a merge) names them here.
+generation_block_parents_table = Table(
+    "generation_block_parents",
+    Base.metadata,
+    Column(
+        "block_id",
+        ForeignKey("generation_segments.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "parent_id",
+        ForeignKey("generation_segments.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    ),
+)
+
+
+# The takes a run uses without having made them. A stale-only or
+# missing-only start keeps the audio of the blocks it does not render by
+# listing the take here; it used to copy the take into the run.
+generation_run_takes_table = Table(
+    "generation_run_takes",
+    Base.metadata,
+    Column(
+        "run_id",
+        ForeignKey("generation_runs.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "block_id",
+        ForeignKey("generation_segments.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "take_id",
+        ForeignKey("audio_takes.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    ),
+)
+
+
+class GenerationSegment(Base):
+    """A block as one revision lists it.
+
+    The class reads and writes the join of the two tables above under the
+    attribute names a block has always had, so "the blocks of revision R" is
+    an ordinary query. Its identity is the pair (revision, block): a block
+    that several revisions list is one object per revision, all showing the
+    same content and run state. Load one by ID through ``plan_blocks``, which
+    knows which listing is meant, and create or delete block rows there too.
+    """
+
+    __table__ = join(
+        generation_revision_blocks_table,
+        generation_blocks_table,
+        generation_revision_blocks_table.c.block_id == generation_blocks_table.c.id,
     )
+    __mapper_args__ = {
+        "primary_key": [
+            generation_revision_blocks_table.c.revision_id,
+            generation_revision_blocks_table.c.block_id,
+        ]
+    }
+
+    id: Mapped[str] = column_property(
+        generation_blocks_table.c.id, generation_revision_blocks_table.c.block_id
+    )
+    plan_id: Mapped[str] = column_property(generation_blocks_table.c.plan_id)
+    plan_revision_id: Mapped[str] = column_property(
+        generation_revision_blocks_table.c.revision_id
+    )
+    ordinal: Mapped[int] = column_property(generation_revision_blocks_table.c.ordinal)
+    source_segment_ids_json: Mapped[list[str | int]] = column_property(
+        generation_blocks_table.c.source_segment_ids_json
+    )
+    speech_block_provenance_json: Mapped[dict[str, Any]] = column_property(
+        generation_blocks_table.c.speech_block_provenance_json
+    )
+    alignment_group: Mapped[str | None] = column_property(
+        generation_revision_blocks_table.c.alignment_group
+    )
+    node_kind: Mapped[str] = column_property(generation_blocks_table.c.node_kind)
+    paragraph_break_after: Mapped[bool] = column_property(
+        generation_blocks_table.c.paragraph_break_after
+    )
+    speaker: Mapped[str | None] = column_property(generation_blocks_table.c.speaker)
+    text: Mapped[str] = column_property(generation_blocks_table.c.text)
+    optimized_text: Mapped[str | None] = column_property(
+        generation_blocks_table.c.optimized_text
+    )
+    speech_plan_json: Mapped[dict[str, Any]] = column_property(
+        generation_blocks_table.c.speech_plan_json
+    )
+    optimization_status: Mapped[str] = column_property(
+        generation_blocks_table.c.optimization_status
+    )
+    optimization_source_hash: Mapped[str | None] = column_property(
+        generation_blocks_table.c.optimization_source_hash
+    )
+    optimization_reviewed: Mapped[bool] = column_property(
+        generation_blocks_table.c.optimization_reviewed
+    )
+    optimization_model: Mapped[str | None] = column_property(
+        generation_blocks_table.c.optimization_model
+    )
+    voice_id: Mapped[str | None] = column_property(generation_blocks_table.c.voice_id)
+    voice: Mapped[str | None] = column_property(generation_blocks_table.c.voice)
+    language: Mapped[str | None] = column_property(generation_blocks_table.c.language)
+    silence_after_ms: Mapped[int] = column_property(
+        generation_blocks_table.c.silence_after_ms
+    )
+    marked: Mapped[bool] = column_property(generation_blocks_table.c.marked)
+    removed: Mapped[bool] = column_property(generation_revision_blocks_table.c.removed)
+    status: Mapped[str] = column_property(generation_blocks_table.c.status)
+    revision: Mapped[int] = column_property(generation_blocks_table.c.revision)
+    content_hash: Mapped[str | None] = column_property(
+        generation_blocks_table.c.content_hash
+    )
+    created_at: Mapped[datetime] = column_property(generation_blocks_table.c.created_at)
+    updated_at: Mapped[datetime] = column_property(generation_blocks_table.c.updated_at)
+
+
+@event.listens_for(GenerationSegment, "before_insert")
+def _block_takes_the_plan_of_its_revision(_mapper, connection, target) -> None:
+    """Fill ``plan_id`` for a block built with only its revision.
+
+    The plan follows from the revision, so code that builds a block by hand
+    need not repeat it. Writers of many blocks pass it and skip this lookup.
+    """
+
+    if target.plan_id is None:
+        target.plan_id = connection.scalar(
+            select(GenerationPlanRevision.plan_id).where(
+                GenerationPlanRevision.id == target.plan_revision_id
+            )
+        )
 
 
 class GenerationSegmentRevision(Base):

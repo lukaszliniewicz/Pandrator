@@ -3,27 +3,35 @@
 from __future__ import annotations
 
 import logging
+import math
+import os
 import random
 import sqlite3
+import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import TypeVar
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session, sessionmaker
+
+from pandrator.runtime import startup_status
 
 from .maintenance_threads import MaintenanceThread
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_HEAD = "0089_job_progress_state"
+SCHEMA_HEAD = "0094_generation_run_takes"
 _WriteResult = TypeVar("_WriteResult")
 BACKGROUND_CHECKPOINT_SECONDS = 1.0
 # With background checkpoints a commit still checkpoints inline once the WAL
@@ -34,6 +42,133 @@ BACKGROUND_AUTOCHECKPOINT_PAGES = 10_000
 # restarts the log truncates it back to this size. Set on engine connections only;
 # raw sqlite3 connections (migrations, maintenance) leave it to the next app write.
 WAL_SIZE_LIMIT_BYTES = 8 * 1024 * 1024
+DEFAULT_SLOW_WRITE_MS = 500.0
+SLOW_WRITE_ENVIRONMENT_VARIABLE = "PANDRATOR_SLOW_WRITE_MS"
+# Statements that take SQLite's single write lock. A transaction that only
+# reads opens no measurement and reports nothing.
+_WRITE_STATEMENT_PREFIXES = ("INSERT", "UPDATE", "DELETE", "REPLACE", "BEGIN IMMEDIATE")
+
+
+@dataclass(frozen=True)
+class WriteTiming:
+    """One finished write transaction, measured by the engine listeners."""
+
+    scope: str
+    waited_ms: float | None
+    held_ms: float
+    statements: int
+    outcome: str  # "commit" or "rollback"
+
+
+# The label of the write currently in progress, so that callers far from the
+# engine can say what a slow transaction was doing.
+current_write_scope: ContextVar[str | None] = ContextVar(
+    "current_write_scope", default=None
+)
+# Every finished write transaction is passed to each observer. Observers are a
+# debugging hook, never part of a transaction: one that raises is only logged.
+write_observers: list[Callable[[WriteTiming], None]] = []
+
+
+@contextmanager
+def write_scope(label: str) -> Iterator[None]:
+    """Label the write transactions that this block performs."""
+    token = current_write_scope.set(label)
+    try:
+        yield
+    finally:
+        current_write_scope.reset(token)
+
+
+def slow_write_threshold_ms() -> float:
+    """Return the hold from which a write is logged as slow.
+
+    Read on every write so that an operator can change it without a restart.
+    Zero or less turns the warning off; anything that is not a finite number
+    keeps the default.
+    """
+    raw = os.environ.get(SLOW_WRITE_ENVIRONMENT_VARIABLE)
+    if raw is None:
+        return DEFAULT_SLOW_WRITE_MS
+    try:
+        threshold = float(raw)
+    except ValueError:
+        return DEFAULT_SLOW_WRITE_MS
+    return threshold if math.isfinite(threshold) else DEFAULT_SLOW_WRITE_MS
+
+
+@dataclass
+class _WriteMeasurement:
+    """What one engine connection is timing for the transaction in progress."""
+
+    hold_start: float
+    waited_ms: float | None = None
+    statements: int = 0
+    # Set only while the BEGIN IMMEDIATE that took the lock is still running.
+    immediate_started_at: float | None = None
+
+
+def _statement_head(statement: str) -> str:
+    return statement.lstrip()[:16].upper()
+
+
+class _TimedConnection(sqlite3.Connection):
+    """A driver connection that times its write transactions.
+
+    The measurement ends after the driver's own commit or rollback returns,
+    so the hold includes the disk work of the commit, which SQLAlchemy's
+    commit event (fired before the driver call) would leave out. The pool
+    rolls a connection back when it is returned, which also ends a
+    measurement that nothing else closed.
+    """
+
+    write_measurement: _WriteMeasurement | None = None
+
+    def commit(self) -> None:
+        super().commit()
+        _close_write_measurement(self, "commit")
+
+    def rollback(self) -> None:
+        try:
+            super().rollback()
+        finally:
+            _close_write_measurement(self, "rollback")
+
+
+def _log_slow_write(timing: WriteTiming) -> None:
+    threshold = slow_write_threshold_ms()
+    if threshold <= 0 or timing.held_ms < threshold:
+        return
+    logger.warning(
+        "Slow database write: held %.0f ms, waited %s ms, %d statements, %s (%s)",
+        timing.held_ms,
+        "no" if timing.waited_ms is None else f"{timing.waited_ms:.0f}",
+        timing.statements,
+        timing.scope,
+        timing.outcome,
+    )
+
+
+def _close_write_measurement(connection: _TimedConnection, outcome: str) -> None:
+    """Report the transaction that this connection just finished, if any."""
+    measurement = connection.write_measurement
+    if measurement is None:
+        return
+    connection.write_measurement = None
+    held_ms = (time.perf_counter() - measurement.hold_start) * 1000.0
+    timing = WriteTiming(
+        scope=current_write_scope.get() or "unlabelled",
+        waited_ms=measurement.waited_ms,
+        held_ms=held_ms,
+        statements=measurement.statements,
+        outcome=outcome,
+    )
+    _log_slow_write(timing)
+    for observer in list(write_observers):
+        try:
+            observer(timing)
+        except Exception:
+            logger.debug("Write timing observer failed", exc_info=True)
 
 
 def is_sqlite_busy(error: BaseException) -> bool:
@@ -71,7 +206,11 @@ def create_database_engine(path: Path, *, autocheckpoint_pages: int | None = Non
     engine = create_engine(
         sqlite_url(path),
         future=True,
-        connect_args={"check_same_thread": False, "timeout": 30},
+        connect_args={
+            "check_same_thread": False,
+            "timeout": 30,
+            "factory": _TimedConnection,
+        },
         pool_pre_ping=True,
     )
 
@@ -91,6 +230,40 @@ def create_database_engine(path: Path, *, autocheckpoint_pages: int | None = Non
         except BaseException:
             dbapi_connection.close()
             raise
+
+    # Write timing: these two listeners see the statements, _TimedConnection
+    # sees the end of the transaction.
+    @event.listens_for(engine, "before_cursor_execute")
+    def _open_write_measurement(conn, cursor, statement, parameters, context, executemany):
+        connection = getattr(cursor, "connection", None)
+        if not isinstance(connection, _TimedConnection):
+            return
+        measurement = connection.write_measurement
+        if measurement is None:
+            head = _statement_head(statement)
+            if not head.startswith(_WRITE_STATEMENT_PREFIXES):
+                return
+            now = time.perf_counter()
+            measurement = _WriteMeasurement(hold_start=now)
+            if head.startswith("BEGIN IMMEDIATE"):
+                # The hold starts once this statement returns, so its own
+                # duration is the wait for the lock, not part of the hold.
+                measurement.immediate_started_at = now
+            connection.write_measurement = measurement
+        measurement.statements += 1
+
+    @event.listens_for(engine, "after_cursor_execute")
+    def _measure_lock_wait(conn, cursor, statement, parameters, context, executemany):
+        connection = getattr(cursor, "connection", None)
+        if not isinstance(connection, _TimedConnection):
+            return
+        measurement = connection.write_measurement
+        if measurement is None or measurement.immediate_started_at is None:
+            return
+        now = time.perf_counter()
+        measurement.waited_ms = (now - measurement.immediate_started_at) * 1000.0
+        measurement.hold_start = now
+        measurement.immediate_started_at = None
 
     return engine
 
@@ -266,6 +439,7 @@ class Database:
 
 
 def upgrade_database(path: Path) -> None:
+    current: str | None = None
     if path.is_file():
         try:
             with closing(sqlite3.connect(path)) as connection:
@@ -274,6 +448,7 @@ def upgrade_database(path: Path) -> None:
                 ).fetchone()
             if row and row[0] == SCHEMA_HEAD:
                 return
+            current = str(row[0]) if row else None
         except sqlite3.DatabaseError:
             pass
     migrations = Path(__file__).with_name("migrations")
@@ -281,4 +456,110 @@ def upgrade_database(path: Path) -> None:
     config.set_main_option("script_location", str(migrations).replace("%", "%%"))
     # Alembic uses ConfigParser interpolation, but database paths may contain %.
     config.set_main_option("sqlalchemy.url", sqlite_url(path).replace("%", "%%"))
-    command.upgrade(config, "head")
+    steps = _pending_upgrade_steps(config, current)
+    if steps:
+        startup_status.report(startup_status.MIGRATING, step_count=len(steps))
+    else:
+        startup_status.report(startup_status.MIGRATING)
+    bridge = _UpgradeLogBridge(steps)
+    try:
+        bridge.install()
+        command.upgrade(config, "head")
+    finally:
+        bridge.remove()
+
+
+def _pending_upgrade_steps(config: Config, current: str | None) -> list[tuple[str, str]]:
+    """The revisions the upgrade will apply, in order, with their loggers.
+
+    What cannot be listed is not reported, but never stops the upgrade: a
+    broken or unknown migration tree must still fail with its own error.
+    """
+
+    try:
+        script = ScriptDirectory.from_config(config)
+        head = script.get_current_head() or "head"
+        walk = script.iterate_revisions(head, current or "base")
+        return [
+            (str(revision.revision), str(revision.module.__name__))
+            for revision in reversed(list(walk))
+        ]
+    except Exception as error:
+        logger.debug("Could not list the migrations to apply: %s", error)
+        return []
+
+
+def _upgrade_step(message: str, steps: Sequence[str]) -> str | None:
+    """The revision of an Alembic "Running upgrade A -> B, ..." line."""
+
+    _prefix, arrow, rest = message.partition(" -> ")
+    if not arrow:
+        return None
+    step = rest.split(",", 1)[0].strip()
+    return step if step in steps else None
+
+
+# The upgrade is the only logging before the server configures logging, so its
+# bridge prints in the form the Manager's service log expects.
+_UPGRADE_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+_ALEMBIC_MIGRATION_LOGGER = "alembic.runtime.migration"
+_MIGRATION_PACKAGE_LOGGER = "pandrator.web.migrations"
+
+
+class _UpgradeLogBridge(logging.Handler):
+    """Show the running upgrade in the service log and in the startup record.
+
+    Installed only for the length of the upgrade, on the loggers the upgrade
+    writes to, whose levels it raises to INFO and restores afterwards. The
+    root logger and every other logger keep their configuration, and no
+    record is stored anywhere but in the two places below.
+    """
+
+    def __init__(self, steps: Sequence[tuple[str, str]]) -> None:
+        super().__init__(logging.INFO)
+        self._step_ids = [step for step, _logger_name in steps]
+        # Alembic loads a migration as a loose module named after its file, so
+        # its own progress lines come from a logger outside the migrations
+        # package; both are taken from the same walk the upgrade follows.
+        self._logger_names = [_ALEMBIC_MIGRATION_LOGGER, _MIGRATION_PACKAGE_LOGGER]
+        for _step, logger_name in steps:
+            if logger_name not in self._logger_names:
+                self._logger_names.append(logger_name)
+        self._levels: list[tuple[logging.Logger, int]] = []
+
+    def install(self) -> None:
+        self.setFormatter(logging.Formatter(_UPGRADE_LOG_FORMAT))
+        for name in self._logger_names:
+            upgrade_logger = logging.getLogger(name)
+            self._levels.append((upgrade_logger, upgrade_logger.level))
+            upgrade_logger.setLevel(logging.INFO)
+            upgrade_logger.addHandler(self)
+
+    def remove(self) -> None:
+        for upgrade_logger, level in self._levels:
+            upgrade_logger.removeHandler(self)
+            upgrade_logger.setLevel(level)
+        self._levels.clear()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        # A failure here must never fail the upgrade or lose the transaction.
+        try:
+            sys.stderr.write(self.format(record) + "\n")
+            sys.stderr.flush()
+            self._record_progress(record)
+        except Exception:  # pragma: no cover - the log is not worth a failed start
+            self.handleError(record)
+
+    def _record_progress(self, record: logging.LogRecord) -> None:
+        message = record.getMessage()
+        if record.name == _ALEMBIC_MIGRATION_LOGGER:
+            step = _upgrade_step(message, self._step_ids)
+            if step is not None:
+                startup_status.report(
+                    startup_status.MIGRATING,
+                    step=step,
+                    step_index=self._step_ids.index(step) + 1,
+                )
+        else:
+            # A migration's own progress line; the step it belongs to stands.
+            startup_status.report(startup_status.MIGRATING, detail=message)

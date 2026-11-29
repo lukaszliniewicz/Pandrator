@@ -10,6 +10,7 @@ from unittest import mock
 from sqlalchemy import event, select
 
 from pandrator.logic.book_timing import AlignedBookText, BookWord, alignment_identity
+from pandrator.web import plan_blocks
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
 from pandrator.web.export_inputs import ExportInputs
@@ -219,7 +220,7 @@ class FrozenBookExportTests(unittest.TestCase):
 
     def test_nonactive_pinned_takes_survive_current_segment_edits(self):
         with self.database.session() as session:
-            row = session.get(GenerationSegment, self.manifest[0]["segment_id"])
+            row = plan_blocks.block_by_id(session, self.manifest[0]["segment_id"])
             row.text = "A completely different active segment."
             row.revision += 1
         result, _align = self.run_export(book_cue_mode="segments")
@@ -227,7 +228,7 @@ class FrozenBookExportTests(unittest.TestCase):
 
     def test_inherited_take_from_earlier_run_is_valid(self):
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, self.manifest[0]["segment_id"])
+            segment = plan_blocks.block_by_id(session, self.manifest[0]["segment_id"])
             earlier = GenerationRun(
                 session_id=self.record.id,
                 plan_revision_id=segment.plan_revision_id,

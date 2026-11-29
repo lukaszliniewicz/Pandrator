@@ -225,6 +225,9 @@ def inherit_edit_copy_audio(session: Any, revision_id: str) -> int:
             existing_by_id.setdefault(value.generation_segment_id, []).append(value)
     changed = 0
     for source_id, take_id, target_id in candidates:
+        if source_id == target_id:
+            # A block both revisions share already holds this take.
+            continue
         take = takes[take_id]
         changed += _copy_take(
             session, sources[source_id], targets[target_id], take, artifacts[take.artifact_id],
@@ -252,7 +255,8 @@ def publish_to_edit_copy(
         GenerationSegment.plan_revision_id == active.id,
         GenerationSegment.ordinal == source.ordinal,
     ))
-    if target is None:
+    if target is None or target.id == source.id:
+        # A shared block holds the take already; only a copy needs it carried.
         return False
     existing = list(session.scalars(select(AudioTake).where(
         AudioTake.generation_segment_id == target.id

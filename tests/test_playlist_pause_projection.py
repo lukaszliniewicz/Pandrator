@@ -6,6 +6,7 @@ from typing import get_args
 from sqlalchemy import event
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.assembly_silences import render_part_silences
 from pandrator.web.generation_review import PROJECTABLE_SEGMENT_FIELDS
 from pandrator.web.global_settings import GlobalSettingsService
@@ -40,7 +41,7 @@ def _set_segment(
     text: str | None = None,
 ) -> None:
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, segment_id)
+        row = plan_blocks.block_by_id(session, segment_id)
         row.silence_after_ms = silence_after_ms
         if speech_plan is not None:
             row.speech_plan_json = speech_plan
@@ -107,7 +108,7 @@ def test_selected_run_uses_frozen_pauses_and_legacy_snapshot_not_current_default
     assert pinned["silence_after_ms"] == legacy["silence_after_ms"] == 700
 
     with services["database"].session() as session:
-        assert session.get(m.GenerationSegment, sid).silence_after_ms == 700
+        assert plan_blocks.block_by_id(session, sid).silence_after_ms == 700
         assert session.get(m.GenerationRun, legacy_run_id).settings_snapshot_json == legacy_snapshot
     sid_zero, sid_dialogue = case["segment_ids"][:2]
     _set_segment(
@@ -174,7 +175,7 @@ def test_legacy_selected_markup_without_frozen_characters_uses_stored_pause(case
     assert item["silence_after_ms"] == 700
     with case["services"]["database"].session() as session:
         assert session.get(m.GenerationRun, run_id).settings_snapshot_json == legacy_snapshot
-        assert session.get(m.GenerationSegment, sid).silence_after_ms == 700
+        assert plan_blocks.block_by_id(session, sid).silence_after_ms == 700
 
 
 def test_page_terminal_pause_uses_next_voice_floor_and_is_not_suppressed(case):
@@ -193,7 +194,11 @@ def test_page_terminal_pause_uses_next_voice_floor_and_is_not_suppressed(case):
 
     def capture(_connection, _cursor, statement, _parameters, _context, _many):
         normalized = " ".join(statement.lower().split())
-        if "from generation_segments" in normalized and "count(" not in normalized:
+        if (
+            "generation_revision_blocks" in normalized
+            and "generation_segments" in normalized
+            and "count(" not in normalized
+        ):
             statements.append(normalized)
 
     event.listen(case["services"]["database"].engine, "before_cursor_execute", capture)
@@ -271,7 +276,7 @@ def test_page_terminal_pause_uses_next_voice_floor_and_is_not_suppressed(case):
 
     with case["services"]["database"].session() as session:
         session.get(m.SessionRecord, case["session_id"]).workflow_kind = "audiobook"
-        session.get(m.GenerationSegment, sid_last).node_kind = "subtitle_cue"
+        plan_blocks.block_by_id(session, sid_last).node_kind = "subtitle_cue"
     subtitle_item = case["services"]["generation"].list_segments(
         case["session_id"],
         segment_ids=[sid_last],

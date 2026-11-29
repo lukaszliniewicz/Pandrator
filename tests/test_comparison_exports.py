@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from flask import Flask, jsonify
-from sqlalchemy import select
+from sqlalchemy import insert, select
 
 from pandrator.runtime import DataPaths
 from pandrator.web.artifacts import ArtifactService, sha256_file
@@ -23,6 +23,7 @@ from pandrator.web.comparison_export_render import (
 )
 from pandrator.web.comparison_export_routes import register_comparison_export_routes
 from pandrator.web.comparison_exports import (
+    _guarded_origin,
     prepare_comparison_export,
 )
 from pandrator.web.credentials import SecretRedactor
@@ -45,6 +46,7 @@ from pandrator.web.models import (
     GenerationSegment,
     Job,
     SessionRecord,
+    generation_run_takes_table,
     utcnow,
 )
 from pandrator.web.projects.identity import create_session_project
@@ -604,3 +606,162 @@ def test_queued_worker_fences_sqlite_loaded_lease(
                 assert len(list(session.scalars(select(Artifact)))) == 1
     finally:
         current_job_lease.reset(token)
+
+
+def list_take(rig: ComparisonRig, run_id: str, segment_id: str, take_id: str) -> None:
+    """Record that this run keeps this take without having made it."""
+    with rig.database.session() as session:
+        session.execute(
+            insert(generation_run_takes_table).values(
+                run_id=run_id, block_id=segment_id, take_id=take_id
+            )
+        )
+
+
+def test_a_listed_take_is_exported_with_the_run_that_lists_it_as_origin(
+    rig: ComparisonRig,
+) -> None:
+    first_run = rig.add_run(1)
+    listing_run = rig.add_run(2)
+    listed_take, _artifact_id, _path = rig.add_take(
+        rig.segment_ids[0], first_run, [123, 123, 123], active=True
+    )
+    list_take(rig, listing_run, rig.segment_ids[0], listed_take)
+
+    prepared = prepare_comparison_export(
+        rig.database,
+        rig.paths,
+        rig.session_id,
+        rig.request(
+            [{"generation_run_id": listing_run, "segment_id": rig.segment_ids[0]}]
+        ),
+    )
+
+    clip = prepared.clips[0]
+    assert clip["take_id"] == listed_take
+    # The origin is the run that lists the take, as it was the run that held
+    # the copy of it.
+    assert clip["origin_generation_run_id"] == listing_run
+    assert clip["origin_sequence_number"] == 2
+    result = render_comparison_export(
+        ComparisonExportContext(rig.database, rig.paths, rig.artifacts),
+        prepared.job_payload(),
+        lambda *_args: None,
+        threading.Event(),
+    )
+    _output, output_path = rig.artifacts.resolve(result["output_artifact_id"])
+    _rate, values = _read_pcm(output_path)
+    assert values == [123, 123, 123]
+
+
+def test_an_explicit_take_its_run_produced_and_a_later_run_lists_returns_one_row(
+    rig: ComparisonRig,
+) -> None:
+    first_run = rig.add_run(1)
+    listing_run = rig.add_run(2)
+    take_id, _artifact_id, _path = rig.add_take(
+        rig.segment_ids[0], first_run, [55, 55], active=True
+    )
+    list_take(rig, listing_run, rig.segment_ids[0], take_id)
+
+    # The take is a candidate twice: produced by the first run, listed by the
+    # second. Asking for it explicitly must return the one row the ranking
+    # picks, not raise on two.
+    prepared = prepare_comparison_export(
+        rig.database,
+        rig.paths,
+        rig.session_id,
+        rig.request(
+            [
+                {
+                    "generation_run_id": listing_run,
+                    "segment_id": rig.segment_ids[0],
+                    "take_id": take_id,
+                }
+            ]
+        ),
+    )
+    assert prepared.clips[0]["take_id"] == take_id
+    assert prepared.clips[0]["origin_generation_run_id"] == listing_run
+
+
+def test_a_guarded_origin_is_the_maker_only_within_its_session_plan_and_cutoff(
+    rig: ComparisonRig,
+) -> None:
+    maker_run = rig.add_run(1)
+    answering_run = rig.add_run(2)
+    later_run = rig.add_run(3)
+    maker_take, _maker_artifact, _maker_path = rig.add_take(
+        rig.segment_ids[0], maker_run, [10, 10], active=True
+    )
+    later_take, _later_artifact, _later_path = rig.add_take(
+        rig.segment_ids[0], later_run, [20, 20], active=False
+    )
+    with rig.database.session() as session:
+        unowned = AudioTake(
+            generation_segment_id=rig.segment_ids[1],
+            generation_run_id=None,
+            artifact_id=None,
+            status="completed",
+            is_active=False,
+        )
+        session.add(unowned)
+        session.flush()
+        unowned_id = unowned.id
+    with rig.database.session() as session:
+        foreign = SessionRecord(name="Another session")
+        create_session_project(session, foreign)
+        foreign_plan = GenerationPlan(session_id=foreign.id)
+        session.add(foreign_plan)
+        session.flush()
+        foreign_revision = GenerationPlanRevision(
+            plan_id=foreign_plan.id,
+            revision_number=1,
+            content_hash=stable_hash({"fixture": foreign.id}),
+        )
+        session.add(foreign_revision)
+        session.flush()
+        foreign_run = GenerationRun(
+            session_id=foreign.id,
+            plan_revision_id=foreign_revision.id,
+            sequence_number=1,
+            status="completed",
+        )
+        session.add(foreign_run)
+        session.flush()
+        foreign_run_id = foreign_run.id
+        foreign_revision_id = foreign_revision.id
+    foreign_take, _foreign_artifact, _foreign_path = rig.add_take(
+        rig.segment_ids[0], foreign_run_id, [30, 30], active=False
+    )
+    with rig.database.session() as session:
+        # A session has one plan, so this run names a revision of another
+        # plan while standing in this session: the plan check alone refuses it.
+        other_plan_run = GenerationRun(
+            session_id=rig.session_id,
+            plan_revision_id=foreign_revision_id,
+            sequence_number=4,
+            status="completed",
+        )
+        session.add(other_plan_run)
+        session.flush()
+        other_plan_run_id = other_plan_run.id
+    other_plan_take, _other_artifact, _other_path = rig.add_take(
+        rig.segment_ids[0], other_plan_run_id, [40, 40], active=False
+    )
+
+    with rig.database.session() as session:
+        answering = session.get(GenerationRun, answering_run)
+
+        def origin(take_id: str) -> str:
+            return _guarded_origin(
+                session, session.get(AudioTake, take_id), answering
+            ).id
+
+        # A maker in the same session and plan, no later than the answering
+        # run, is the origin; anything else is the run that holds the take.
+        assert origin(maker_take) == maker_run
+        assert origin(later_take) == answering_run
+        assert origin(unowned_id) == answering_run
+        assert origin(foreign_take) == answering_run
+        assert origin(other_plan_take) == answering_run

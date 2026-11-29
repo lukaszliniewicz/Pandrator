@@ -3,8 +3,8 @@
 from sqlalchemy import select
 
 from pandrator.web import models as m
+from pandrator.web import performance_entries, plan_blocks, speech_sound_cues
 from pandrator.web import performance_plans as plans
-from pandrator.web import speech_sound_cues
 from pandrator.web.sound_project_commands import write_version
 from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from tests.test_performance_plans import case as case  # noqa: PLC0414
@@ -14,7 +14,7 @@ from tests.test_performance_plans import create
 def _change(case, index, **fields):
     segment_id = case["segment_ids"][index]
     with case["services"]["database"].session() as session:
-        revision = session.get(m.GenerationSegment, segment_id).revision
+        revision = plan_blocks.block_by_id(session, segment_id).revision
     return {
         "revision_id": case["revision_id"],
         "segment_id": segment_id,
@@ -55,7 +55,7 @@ def test_three_edits_create_one_adopted_plan_and_replay(case):
         assert len(all_plans) == 1
         annotations = plans._annotations(session, all_plans[0])
         assert set(case["segment_ids"]).issubset(annotations)
-        session.get(m.GenerationSegment, case["segment_ids"][0]).revision += 1
+        plan_blocks.block_by_id(session, case["segment_ids"][0]).revision += 1
     replay = _post(case, "selection-batch", body, key="selection-batch-replay")
     assert replay.status_code == 200, replay.get_json()
     assert replay.headers["Idempotency-Replayed"] == "true"
@@ -118,7 +118,7 @@ def test_locked_change_requires_every_request_unlock(case):
     source = create(case, annotation_format="xml")
     segment_id = case["segment_ids"][0]
     with case["services"]["database"].session() as session:
-        text = session.get(m.GenerationSegment, segment_id).text
+        text = plan_blocks.block_by_id(session, segment_id).text
     edited = case["post"](f'/{source["id"]}', {
         "expected_version": source["version"],
         "items": [{"segment_id": segment_id,
@@ -147,7 +147,7 @@ def test_locked_change_requires_every_request_unlock(case):
 def test_optimized_speech_preserves_display_and_timing(case):
     segment_id = case["segment_ids"][0]
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         display = segment.text
         segment.optimized_text = "Spoken differently today."
         segment.speech_block_provenance_json = {"start_ms": 1200, "end_ms": 3400}
@@ -159,12 +159,12 @@ def test_optimized_speech_preserves_display_and_timing(case):
     }, key="selection-batch-timing")
     assert applied.status_code == 200, applied.get_json()
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         assert segment.text == display
         assert segment.optimized_text == "Spoken differently today."
         assert segment.speech_block_provenance_json == {"start_ms": 1200, "end_ms": 3400}
         adopted = session.get(m.PerformancePlan, applied.get_json()["performance_plan"]["id"])
-        unit = next(item for item in adopted.units_json if item["id"] == segment_id)
+        unit = performance_entries.unit_map(session, adopted, [segment_id])[segment_id]
         assert unit["text"] == display
         assert unit["spoken_text"] == "Spoken differently today."
         assert unit["timing"] == {"start_ms": 1200, "end_ms": 3400}
@@ -194,7 +194,7 @@ def test_sound_xml_batch_writes_one_version_preserving_other_cues(case, monkeypa
         session.flush()
         variant_id = variant.id
         texts = {
-            segment_id: session.get(m.GenerationSegment, segment_id).text
+            segment_id: plan_blocks.block_by_id(session, segment_id).text
             for segment_id in (first_id, second_id)
         }
     with services["database"].immediate_session() as session:
@@ -207,7 +207,7 @@ def test_sound_xml_batch_writes_one_version_preserving_other_cues(case, monkeypa
     changes = []
     for segment_id, cue in ((first_id, first_cue), (second_id, second_cue)):
         with services["database"].session() as session:
-            revision = session.get(m.GenerationSegment, segment_id).revision
+            revision = plan_blocks.block_by_id(session, segment_id).revision
         changes.append({
             "revision_id": case["revision_id"], "segment_id": segment_id,
             "expected_segment_revision": revision,

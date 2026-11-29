@@ -98,11 +98,16 @@ async function fixture(page: Page) {
       });
     }
   );
-  await page.route('**/api/v1/generation-segments/old-row', async (route) => {
-    patch = route.request().postDataJSON();
-    edited = true;
-    await route.fulfill({ json: { ...row(), previous_segment_id: 'old-row' } });
-  });
+  await page.route(
+    /\/api\/v1\/generation-segments\/old-row(\?.*)?$/,
+    async (route) => {
+      patch = route.request().postDataJSON();
+      edited = true;
+      await route.fulfill({
+        json: { ...row(), previous_segment_id: 'old-row' }
+      });
+    }
+  );
   await page.goto(`/sessions/${sessionId}`);
   await page.getByRole('link', { name: 'Generation', exact: true }).click();
   await page

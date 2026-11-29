@@ -1,6 +1,7 @@
 """Owned HTTP transport lifetime, exercised with native sessions and threads."""
 
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -390,6 +391,15 @@ def test_metadata_borrower_survives_close_and_cleanup_failure(
             adapter.close()
 
 
+def wait_for_the_app(gate, timeout=60):
+    """The prepare thread hands the gate its app once the database is ready."""
+
+    deadline = time.monotonic() + timeout
+    while gate.app is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return gate.app
+
+
 @pytest.mark.parametrize(
     "ending", ["return", "error", "interrupt", "browser_error", "shutdown_incomplete"]
 )
@@ -411,7 +421,14 @@ def test_serve_cli_retires_native_registry_after_completed_request_shutdown(
     monkeypatch.setattr(cli, "create_app", lambda **_kwargs: app)
     monkeypatch.delenv("PANDRATOR_OWNER_PASSWORD", raising=False)
 
-    def server(*_args, **_kwargs):
+    def server(gate, **kwargs):
+        # The browser opens as soon as the port is held, before the database
+        # is prepared; every other ending happens once the app is there.
+        if ending == "browser_error":
+            kwargs["on_listening"]()
+            raise AssertionError("the browser failure should have ended this")
+        kwargs["on_listening"]()
+        assert wait_for_the_app(gate) is app
         assert session.close_count == 0
         if ending == "error":
             raise RuntimeError("controlled server failure")
@@ -449,6 +466,12 @@ def test_serve_cli_retires_native_registry_after_completed_request_shutdown(
             assert session.close_count == 0
             assert periodic.is_alive() and quick.is_alive()
             assert services.database.engine.pool is original_pool
+        elif ending == "browser_error":
+            # The browser opens as soon as the port is held, before anything
+            # is prepared, so a failed browser leaves the server nothing to
+            # retire yet and the app is closed by this test instead.
+            assert not pool.closed
+            assert session.close_count == 0
         else:
             assert pool.closed
             assert session.close_count == 1
@@ -468,7 +491,12 @@ def test_serve_cli_return_defers_close_for_active_native_app_borrower(monkeypatc
     pool = providers.get("audio_cpp")._session_pool
     session = RecordingSession()
     monkeypatch.setattr(cli, "create_app", lambda **_kwargs: app)
-    monkeypatch.setattr(cli, "waitress_serve", lambda *_args, **_kwargs: None)
+
+    def server(gate, **kwargs):
+        kwargs["on_listening"]()
+        assert wait_for_the_app(gate) is app
+
+    monkeypatch.setattr(cli, "waitress_serve", server)
     args = SimpleNamespace(
         data_dir=tmp_path,
         command="serve",
@@ -543,7 +571,9 @@ def test_worker_cli_closes_after_native_handler_unwinds_before_database_disposal
     monkeypatch.setattr(database, "dispose", dispose)
     monkeypatch.setattr(cli, "WorkflowHandlers", handlers)
     monkeypatch.setattr(cli, "Worker", worker)
-    args = SimpleNamespace(worker_id="lifetime-fixture", once=once, poll_interval=0.001)
+    args = SimpleNamespace(
+        data_dir=tmp_path, worker_id="lifetime-fixture", once=once, poll_interval=0.001
+    )
     returned = threading.Event()
 
     def observe_active_handler():
@@ -612,7 +642,9 @@ def test_worker_cli_retires_owned_registry_on_constructor_and_runner_exit(
     monkeypatch.setattr(cli, "TtsProviderRegistry", lambda: providers)
     monkeypatch.setattr(cli, "WorkflowHandlers", handlers)
     monkeypatch.setattr(Worker, "run_once", run)
-    args = SimpleNamespace(worker_id="exit-fixture", once=True, poll_interval=0.001)
+    args = SimpleNamespace(
+        data_dir=tmp_path, worker_id="exit-fixture", once=True, poll_interval=0.001
+    )
     try:
         if ending == "interrupt":
             assert cli.command_worker(args) == 0

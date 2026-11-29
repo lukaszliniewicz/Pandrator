@@ -5,18 +5,51 @@ import json
 import tempfile
 import threading
 import unittest
+from contextlib import contextmanager
+from typing import Any, Iterator
 from unittest import mock
 
-from sqlalchemy import select
+from sqlalchemy import event, insert, select
 
 from pandrator.logic.llm_handler import ChatCompletionResult
+from pandrator.web import plan_blocks
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
-from pandrator.web.models import GenerationSegment, UsageEvent
+from pandrator.web.models import (
+    GenerationPlan,
+    GenerationPlanRevision,
+    GenerationRun,
+    UsageEvent,
+    generation_revision_blocks_table,
+)
 from pandrator.web.sessions import SessionService
 from pandrator.web.tts_optimization import OptimizationUsage
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
+
+
+@contextmanager
+def block_loads(database: Database, block_id: str) -> Iterator[list[list[Any]]]:
+    """The bound parameters of each statement that loads this block."""
+
+    captured: list[list[Any]] = []
+
+    def capture(_connection, _cursor, statement, parameters, _context, _many) -> None:
+        if "generation_revision_blocks" not in statement.lower():
+            return
+        values = (
+            list(parameters.values())
+            if isinstance(parameters, dict)
+            else list(parameters or ())
+        )
+        if block_id in values:
+            captured.append(values)
+
+    event.listen(database.engine, "before_cursor_execute", capture)
+    try:
+        yield captured
+    finally:
+        event.remove(database.engine, "before_cursor_execute", capture)
 
 
 class WorkflowSpeechOptimizationTests(unittest.TestCase):
@@ -78,7 +111,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
 
     def _state(self, segment_id):
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             return {
                 "status": segment.optimization_status,
                 "text": segment.optimized_text,
@@ -125,6 +158,64 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             lambda *_: None,
             threading.Event(),
         )
+
+    def _share_with_a_second_revision(self, block_id: str) -> str:
+        """List an existing block in a new active revision; return its ID."""
+
+        with self.database.immediate_session() as session:
+            plan = session.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == self.session.id)
+            )
+            revision = GenerationPlanRevision(
+                plan_id=plan.id, revision_number=2, content_hash="second"
+            )
+            session.add(revision)
+            session.flush()
+            session.execute(
+                insert(generation_revision_blocks_table).values(
+                    revision_id=revision.id,
+                    block_id=block_id,
+                    ordinal=0,
+                    removed=False,
+                )
+            )
+            plan.active_revision_id = revision.id
+            session.flush()
+            return revision.id
+
+    def _run(self, revision_id: str) -> str:
+        with self.database.immediate_session() as session:
+            run = GenerationRun(session_id=self.session.id, plan_revision_id=revision_id)
+            session.add(run)
+            session.flush()
+            return run.id
+
+    def test_the_inline_pass_reads_the_runs_revision_of_a_shared_block(self):
+        ids = self._segments()
+        with self.database.snapshot_session() as session:
+            block = plan_blocks.block_by_id(session, ids[0])
+            assert block is not None
+            run_revision = block.plan_revision_id
+        run_id = self._run(run_revision)
+        # A later revision lists the same block, so a bare ID resolves to it and
+        # only the run's own revision can say which listing this pass means.
+        active_revision = self._share_with_a_second_revision(ids[0])
+
+        with block_loads(self.database, ids[0]) as loads:
+            self.handlers._optimize_generation_texts(
+                self.session.id,
+                ids,
+                ["Dr. Jones" for _ in ids],
+                {},
+                threading.Event(),
+                lambda *_: None,
+                generation_run_id=run_id,
+            )
+
+        self.assertTrue(loads, "the inline pass did not load the block")
+        for values in loads:
+            self.assertIn(run_revision, values)
+            self.assertNotIn(active_revision, values)
 
     def test_pre_cancelled_inline_preserves_pending_segment(self):
         ids = self._segments()
@@ -222,7 +313,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
     def test_cancelled_inline_batch_preserves_previous_state(self):
         ids = self._segments()
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, ids[0])
+            segment = plan_blocks.block_by_id(session, ids[0])
             segment.optimization_status = "failed"
             segment.optimization_model = "prior/model"
             segment.optimization_reviewed = True

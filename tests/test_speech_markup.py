@@ -338,3 +338,172 @@ def test_document_node_depth_and_size_bounds_are_enforced():
     too_large = '<segment id="s">' + ("x" * (256 * 1024)) + "</segment>"
     with pytest.raises(ValueError, match="256"):
         parse_speech_markup(too_large, expected_segment_id="s")
+
+
+# Documents shared by the ``assign_segment_id`` test here and the remap parity
+# test in ``test_generation_cast_runtime``. Each is written as block ``a`` and
+# parses with REMAP_CHARACTERS.
+REMAP_CHARACTERS = [
+    {
+        "id": "c7",
+        "name": "Scrooge",
+        "display_name": "Ebenezer Scrooge",
+        "aliases": ["old miser"],
+        "voice_category": "male",
+    },
+    {"id": "c8", "name": "Belle", "voice_category": "female"},
+]
+REMAP_DOCUMENTS = [
+    ("plain", '<segment id="a">Plain text.</segment>', "Plain text."),
+    (
+        "escapes",
+        '<segment id="a">2 &lt; 3 &amp; 4 &gt; 1</segment>',
+        "2 < 3 & 4 > 1",
+    ),
+    (
+        "single quotes in another attribute order",
+        "<segment version='1' id='a'>Single quotes.</segment>",
+        "Single quotes.",
+    ),
+    (
+        "xml declaration",
+        '<?xml version="1.0" encoding="UTF-8"?><segment id="a">Declared.</segment>',
+        "Declared.",
+    ),
+    (
+        "boundary_after",
+        '<segment id="a" boundary_after="dialogue_turn">Go.</segment>',
+        "Go.",
+    ),
+    (
+        "speaker name",
+        '<segment id="a"><speaker n="Scrooge">Hello.</speaker></segment>',
+        "Hello.",
+    ),
+    (
+        "speaker display name",
+        '<segment id="a"><speaker n="Ebenezer Scrooge">Hello.</speaker></segment>',
+        "Hello.",
+    ),
+    (
+        "speaker alias",
+        '<segment id="a"><speaker n="old miser">Hello.</speaker></segment>',
+        "Hello.",
+    ),
+    (
+        "speaker reference with category",
+        '<segment id="a"><speaker ref="c8" g="female">Hi.</speaker></segment>',
+        "Hi.",
+    ),
+    (
+        "narrator voice",
+        '<segment id="a"><narrator voice="Kore">Narration.</narrator></segment>',
+        "Narration.",
+    ),
+    (
+        "dialogue speaker with span voice",
+        '<segment id="a"><dialogue><speaker ref="c7">“Bah!” '
+        '<span voice="Puck">humbug</span></speaker></dialogue></segment>',
+        "“Bah!” humbug",
+    ),
+    (
+        "delivery controls",
+        '<segment id="a"><em intensity="1.5">furious</em>Angry words.</segment>',
+        "Angry words.",
+    ),
+    (
+        "event with a padded duration",
+        '<segment id="a">Pause <event kind="pause" duration_ms="0300" '
+        'affinity="previous"/>here.</segment>',
+        "Pause here.",
+    ),
+    (
+        "combining mark and joined emoji split at a grapheme boundary",
+        '<segment id="a">e\u0301 <speaker ref="c7">👨\u200d👩\u200d👧</speaker> hi</segment>',
+        "e\u0301 👨\u200d👩\u200d👧 hi",
+    ),
+    (
+        "leading and trailing spaces and a tab",
+        '<segment id="a">  leading and trailing\t </segment>',
+        "  leading and trailing\t ",
+    ),
+]
+REMAP_REFUSED_DOCUMENTS = [
+    (
+        "unknown element",
+        '<segment id="a"><shout>Hi.</shout></segment>',
+        "Hi.",
+    ),
+    (
+        "unresolved speaker",
+        '<segment id="a"><speaker ref="c9">Hi.</speaker></segment>',
+        "Hi.",
+    ),
+    ("text that does not match", '<segment id="a">Other text.</segment>', "Plain text."),
+    ("root without an ID", "<segment>No id.</segment>", "No id."),
+    (
+        "entity in the root ID",
+        '<segment id="a&amp;b">Entity.</segment>',
+        "Entity.",
+    ),
+]
+
+
+def test_a_parse_can_give_the_document_another_block_id():
+    from dataclasses import replace
+
+    for label, xml, text in REMAP_DOCUMENTS:
+        plain = parse_speech_markup(
+            xml,
+            expected_segment_id="a",
+            expected_text=text,
+            characters=REMAP_CHARACTERS,
+        )
+        assigned = parse_speech_markup(
+            xml,
+            expected_segment_id="a",
+            expected_text=text,
+            characters=REMAP_CHARACTERS,
+            assign_segment_id="b",
+        )
+        assert assigned.segment_id == "b", label
+        assert assigned == replace(
+            plain,
+            segment_id="b",
+            xml=plain.xml.replace('<segment id="a"', '<segment id="b"', 1),
+        ), label
+        # The canonical XML under the new ID parses to the same record.
+        assert (
+            parse_speech_markup(
+                assigned.xml,
+                expected_segment_id="b",
+                expected_text=text,
+                characters=REMAP_CHARACTERS,
+            )
+            == assigned
+        ), label
+
+
+@pytest.mark.parametrize("assigned", ["", 7])
+def test_assign_segment_id_must_be_a_non_empty_string(assigned):
+    with pytest.raises(ValueError, match="assign_segment_id must be a non-empty string"):
+        parse_speech_markup(
+            '<segment id="a">Text.</segment>',
+            expected_segment_id="a",
+            assign_segment_id=assigned,
+        )
+
+
+def test_none_assigns_nothing_and_the_written_id_is_still_the_one_expected():
+    assert (
+        parse_speech_markup(
+            '<segment id="a">Text.</segment>', expected_segment_id="a"
+        ).segment_id
+        == "a"
+    )
+    with pytest.raises(ValueError, match="does not match expected_segment_id"):
+        parse_speech_markup(
+            '<segment id="a">Text.</segment>',
+            expected_segment_id="b",
+            assign_segment_id="b",
+        )

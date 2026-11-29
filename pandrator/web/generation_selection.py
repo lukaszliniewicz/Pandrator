@@ -12,6 +12,9 @@ from typing import Any
 
 from sqlalchemy import select
 
+from . import plan_blocks
+from .frozen_scope import frozen_block_scope, settings_beyond_scope
+
 REASON_KEYS = (
     "missing_audio",
     "edited_or_failed",
@@ -65,7 +68,11 @@ def _settings_summary(resolved_snapshot: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def _actual_identity_fingerprint(artifact_metadata: Any) -> str:
+def stored_identity_fingerprint(artifact_metadata: Any) -> str:
+    """Fingerprint of the audio identity stored on a take's artifact.
+
+    ``"none"`` when the artifact carries no stored identity at all.
+    """
     from .generation_audio_identity import IDENTITY_KEY
 
     actual = (
@@ -245,6 +252,13 @@ def compute_selection(
     and full-regenerate modes never pay for per-row identity work. The
     returned ``row_state`` is the lightweight captured state the write
     transaction rechecks without recompiling identities.
+
+    In stale mode the result also carries ``preserve_identity_fingerprints``:
+    for each block whose take this selection keeps, the fingerprint of the
+    identity stored on that take as judged here. The start's listing check
+    compares the take's stored identity with it under the writer, so a kept
+    take is judged once and "a reusable take changed" means exactly that.
+    Empty in the other modes.
     """
     if mode not in {"missing", "stale", "all"}:
         raise ValueError(f"Unknown generation selection mode: {mode}.")
@@ -257,21 +271,29 @@ def compute_selection(
     if mode == "stale":
         from .generation_audio_identity import (
             AudioIdentityContext,
+            frozen_by_run,
             take_reuse_reason,
         )
-        from .models import Artifact, AudioTake, GenerationSegment
+        from .models import Artifact, AudioTake
 
         context = AudioIdentityContext(session, resolved_snapshot)
+        # The settings may be a run's, and a run speaks for the blocks it
+        # froze. A block it did not freeze is judged under the same settings
+        # with the cast and the speaker plan as they are now, by a context of
+        # its own: that is what a start with these settings freezes for it.
+        scope = frozen_block_scope(resolved_snapshot)
+        beyond: AudioIdentityContext | None = None
         segment_ids = list(state["segments"])
         orm_segments: dict[str, Any] = {}
-        for offset in range(0, len(segment_ids), 500):
-            chunk = segment_ids[offset : offset + 500]
-            if not chunk:
-                continue
-            for segment in session.scalars(
-                select(GenerationSegment).where(GenerationSegment.id.in_(chunk))
-            ):
-                orm_segments[segment.id] = segment
+        # Without a bound revision the captured state has no segments at all.
+        if bound_revision_id is not None:
+            for offset in range(0, len(segment_ids), 500):
+                chunk = segment_ids[offset : offset + 500]
+                if not chunk:
+                    continue
+                orm_segments.update(
+                    plan_blocks.blocks_in_revision(session, bound_revision_id, chunk)
+                )
         take_ids = [take["id"] for takes in state["actives"].values() for take in takes]
         orm_takes: dict[str, Any] = {}
         for offset in range(0, len(take_ids), 500):
@@ -299,7 +321,14 @@ def compute_selection(
                 reuse_by_id[segment_id] = "audio_unavailable"
                 expected_fp_by_id[segment_id] = "none"
                 continue
-            expected = context.for_segment(segment)
+            if frozen_by_run(resolved_snapshot, scope, segment):
+                expected = context.for_segment(segment)
+            else:
+                if beyond is None:
+                    beyond = AudioIdentityContext(
+                        session, settings_beyond_scope(resolved_snapshot)
+                    )
+                expected = beyond.for_segment(segment)
             expected_fp_by_id[segment_id] = _stable_hash(expected)
             orm_take = orm_takes.get(candidate["id"]) if candidate else None
             orm_artifact = (
@@ -310,7 +339,7 @@ def compute_selection(
             reuse_by_id[segment_id] = take_reuse_reason(
                 segment, orm_take, orm_artifact, expected
             )
-            actual_fp_by_id[segment_id] = _actual_identity_fingerprint(
+            actual_fp_by_id[segment_id] = stored_identity_fingerprint(
                 orm_artifact.metadata_json if orm_artifact is not None else None
             )
 
@@ -424,6 +453,12 @@ def compute_selection(
         "missing_count": missing_count,
         "generate_segment_ids": generate_ids,
         "preserve_take_ids": preserve_take_ids,
+        "preserve_identity_fingerprints": {
+            block_id: actual_fp_by_id[block_id]
+            for block_id in preserve_take_ids
+        }
+        if mode == "stale"
+        else {},
         "reasons": reasons,
         "first_generate_ordinal": first_generate_ordinal,
         "blocked_reason": blocked_reason,

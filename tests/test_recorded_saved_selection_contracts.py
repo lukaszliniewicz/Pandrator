@@ -342,3 +342,31 @@ def test_codecs_need_no_files_or_network(monkeypatch):
                                         text=TEXT, allow_saved_selections=True)
         assert validate_speech_provenance({"version": 2, "segments": {uid(205): mapped}},
                                           allow_saved_selections=True)
+
+
+def test_projection_accepts_a_scoped_cast_snapshot_for_the_block_it_froze():
+    rendered, outside = uid(5), uid(6)
+    source = source_snapshot()
+    uncut = project(source)
+    scoped = deepcopy(source)
+    scoped["generation_control_snapshot"]["scope"] = [rendered]
+    assert project(scoped) == uncut
+    # The projection holds exactly one entry and never carries the scope.
+    assert set(project(scoped)["generation_control_snapshot"]) == {
+        "schema_version", "plan_revision_id", "controls", "segments", "resolved_bindings"
+    }
+    # A scope that leaves the asked-for entry out is not evidence of it.
+    missing = deepcopy(source)
+    missing["generation_control_snapshot"]["scope"] = [outside]
+    with pytest.raises(ValueError, match="Invalid copied recorded speech evidence"):
+        project(missing)
+    for invalid in ("all", 1, [rendered, 1], [None], {"id": rendered}):
+        malformed = deepcopy(source)
+        malformed["generation_control_snapshot"]["scope"] = invalid
+        with pytest.raises(ValueError, match="Invalid copied recorded speech evidence"):
+            project(malformed)
+    # The stored projection stays as strict as it is: no scope on its way out.
+    with pytest.raises(ValueError, match="Invalid copied recorded speech evidence"):
+        validate({**uncut, "generation_control_snapshot": {
+            **uncut["generation_control_snapshot"], "scope": [rendered],
+        }})

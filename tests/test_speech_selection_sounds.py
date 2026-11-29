@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.web import models as m
+from pandrator.web import performance_entries, plan_blocks
 from pandrator.web import speech_selection_sounds as adapter
 from pandrator.web.settings_policy import RevisionConflict
 from pandrator.web.sound_project_commands import write_version
@@ -27,7 +28,7 @@ def _setup(case):
     segment_id = case["segment_ids"][0]
     text = "Hello world"
     with services["database"].session() as session:
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         segment.text = text
         segment.speech_plan_json = {"speech_xml": f'<segment id="{segment_id}">{text}</segment>'}
         from pandrator.web.accounts.identity import initial_personal_workspace
@@ -72,7 +73,7 @@ def test_sound_only_preview_and_apply_do_not_create_speech_plan(case):
     )
     with services["database"].session() as session:
         signature_before = plan_signature(session, case["revision_id"])
-        segment_before = session.get(m.GenerationSegment, request["segment_id"]).revision
+        segment_before = plan_blocks.block_by_id(session, request["segment_id"]).revision
         settings_before = session.scalars(select(m.SessionSettingHistory.id)).all()
         before = (session.scalar(select(m.PerformancePlan.id)), session.scalar(select(ProjectSoundPlan.id)))
         preview = preview_speech_selection(services, session, case["session_id"], request)
@@ -87,7 +88,7 @@ def test_sound_only_preview_and_apply_do_not_create_speech_plan(case):
         assert session.scalar(select(m.PerformancePlan.id)) is None
         assert session.scalar(select(ProjectSoundCue.logical_id)) == cue_id
         assert plan_signature(session, case["revision_id"]) == signature_before
-        assert session.get(m.GenerationSegment, request["segment_id"]).revision == segment_before
+        assert plan_blocks.block_by_id(session, request["segment_id"]).revision == segment_before
         assert session.scalars(select(m.SessionSettingHistory.id)).all() == settings_before
         assert applied["sound_plan_revision"] == 1
         assert applied["performance_plan"] is None
@@ -242,7 +243,9 @@ def test_mixed_speech_and_sound_commits_speech_only_xml(case):
             {**request, "expected_preview_revision": preview["preview_revision"]},
         )
         persisted = session.get(m.PerformancePlan, result["performance_plan"]["id"])
-        saved_xml = persisted.manual_annotations_json[request["segment_id"]]["_speech_xml"]
+        saved_xml = performance_entries.annotations(session, persisted)[
+            request["segment_id"]
+        ]["_speech_xml"]
         assert "<sound " not in saved_xml and "<ins>softly</ins>" in saved_xml
         assert session.scalar(select(ProjectSoundCue.logical_id)) == cue_id
         assert result["speech_xml"].count("<sound ") == 1

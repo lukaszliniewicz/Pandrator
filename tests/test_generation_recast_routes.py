@@ -6,6 +6,7 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.generation_audio_versions import record_audio_version_take
 from pandrator.web.generation_recast_workspace import start_recast_in_session
 from pandrator.web.settings_policy import RevisionConflict
@@ -156,7 +157,7 @@ def test_manual_reselection_blocks_undo(recast_case):
     segment_id, replacement_id, _baseline_id = finish(case, run["id"])
     database = case["services"]["database"]
     with database.session() as session:
-        revision = session.get(m.GenerationSegment, segment_id).revision
+        revision = plan_blocks.block_by_id(session, segment_id).revision
     case["services"]["generation"].select_take(segment_id, replacement_id, revision)
     preview = case["client"].post(f"/api/v1/generation-runs/{run['id']}/audio-version/undo-preview",
                                    json={}, headers=case["headers"])

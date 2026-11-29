@@ -12,10 +12,11 @@ from pandrator.logic.audiobook_chunking import audiobook_chunk_budget
 from . import models as m
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
+from .plan_revision_operations import written_by_an_edit
 from .settings_policy import RevisionConflict, stable_hash
 from .sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from .source_management import assert_session_idle
-from .speech_plan_context import plan_signature
+from .speech_plan_context import plan_signature, signature_matches
 from .speech_plan_workspace import preparation_guard, selected_text
 
 GUARD_KEY = "_automatic_narration_refresh"
@@ -46,7 +47,9 @@ def _preservation_reason(session, revision, source) -> str | None:
     if source is None or source.role != "prepared_text" or source.state == "deleted":
         return "This plan was prepared separately. Its existing block boundaries have been kept."
     segmentation = (source.metadata_json or {}).get("segmentation") or {}
-    if segmentation.get("policy_applied") is not True or revision.operation_json:
+    if segmentation.get("policy_applied") is not True or written_by_an_edit(
+        revision.operation_json
+    ):
         return (
             "This plan contains annotations or boundary edits. Its existing blocks have been kept."
         )
@@ -138,7 +141,9 @@ def validate_automatic_narration_refresh(
         or record.status == "purging"
         or record.revision != guard.get("session_revision")
         or record.source_language != guard.get("source_language")
-        or plan_signature(session, revision.id) != guard.get("plan_signature")
+        or not signature_matches(
+            session, revision.id, guard.get("plan_signature")
+        )
         or preparation_guard(session, session_id) != guard.get("preparation_guard")
         or _settings_fingerprint(resolved) != guard.get("settings_hash")
         or (revision.settings_json or {}).get("_source_artifact_id")

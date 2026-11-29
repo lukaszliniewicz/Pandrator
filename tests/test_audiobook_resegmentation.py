@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from pandrator.logic.speech_markup import parse_speech_markup
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.audiobook_resegmentation import _automatic_boundaries
 from pandrator.web.generation_cast_runtime import remap_markup
 from pandrator.web.projects.identity import session_project
@@ -82,7 +83,7 @@ def test_draft_rejects_same_revision_text_change(case):
     )
     draft = response.get_json()
     with case["services"]["database"].session() as session:
-        session.get(m.GenerationSegment, case["segment_ids"][0]).text += " Changed."
+        plan_blocks.block_by_id(session, case["segment_ids"][0]).text += " Changed."
     response = topology(
         case,
         case["revision_id"],
@@ -122,7 +123,7 @@ def test_invalid_resegmentation_is_rejected(case, changes):
 def test_split_merge_preserves_narration_dialogue_delivery_and_boundary(case):
     sid = case["segment_ids"][0]
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, sid)
+        row = plan_blocks.block_by_id(session, sid)
         row.speaker = None
         row.speech_plan_json = {
             "speech_xml": f'<segment id="{sid}" boundary_after="paragraph"><dialogue><em>sad</em>The request</dialogue><narrator> was rejected.</narrator></segment>'
@@ -191,7 +192,7 @@ def test_copy_performance_retains_only_unchanged_descendants(case):
 def test_frozen_continuation_overrides_stored_pause_and_detects_text_drift(case):
     sid = case["segment_ids"][0]
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, sid)
+        row = plan_blocks.block_by_id(session, sid)
         row.silence_after_ms = 700
         row.speech_plan_json = {
             "speech_xml": f'<segment id="{sid}" boundary_after="continuation">{row.text}</segment>'
@@ -235,7 +236,7 @@ def test_draft_cannot_be_selected_or_generated_without_adoption(case):
 def test_split_refuses_to_drop_event_in_trimmed_whitespace(case):
     sid = case["segment_ids"][0]
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, sid)
+        row = plan_blocks.block_by_id(session, sid)
         row.speech_plan_json = {
             "speech_xml": f'<segment id="{sid}">The request<event kind="sigh"/> was rejected.</segment>'
         }
@@ -282,7 +283,7 @@ def test_copy_does_not_reuse_annotation_after_structural_change(case, change):
     case["revision_id"] = response.get_json()["plan_revision_id"]
     last = rows(case, case["revision_id"])[-1]
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, last.id)
+        row = plan_blocks.block_by_id(session, last.id)
         if change == "markup":
             row.speech_plan_json = {
                 "speech_xml": f'<segment id="{row.id}"><narrator>{row.text}</narrator></segment>'
@@ -304,7 +305,7 @@ def test_copy_does_not_reuse_annotation_after_structural_change(case, change):
 
 def test_plain_pauses_survive_generation_time_text_optimization(case):
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, case["segment_ids"][0])
+        row = plan_blocks.block_by_id(session, case["segment_ids"][0])
         row.silence_after_ms = 250
         snapshot = {}
         freeze_boundaries(session, row.plan_revision_id, snapshot)
@@ -316,7 +317,7 @@ def test_japanese_resegmentation_joins_blocks_without_a_space(case):
     first, second = case["segment_ids"][:2]
     with case["services"]["database"].session() as session:
         for identifier, text in ((first, "ありがとう。"), (second, "ございました！")):
-            row = session.get(m.GenerationSegment, identifier)
+            row = plan_blocks.block_by_id(session, identifier)
             row.text, row.optimized_text, row.speech_plan_json = text, None, {}
             row.paragraph_break_after = False
     merged = topology(
@@ -352,7 +353,7 @@ def test_resegmentation_seams_follow_quotes_across_blocks(case):
     ids = case["segment_ids"][:3]
     with case["services"]["database"].session() as session:
         for identifier, text in zip(ids, ('He said "', 'hello"', "Next."), strict=True):
-            row = session.get(m.GenerationSegment, identifier)
+            row = plan_blocks.block_by_id(session, identifier)
             row.text, row.optimized_text, row.speech_plan_json = text, None, {}
             row.paragraph_break_after = False
     merged = topology(
@@ -365,7 +366,7 @@ def test_resegmentation_seams_follow_quotes_across_blocks(case):
 def test_cut_after_a_closing_corner_bracket_is_a_sentence_end(case):
     first = case["segment_ids"][0]
     with case["services"]["database"].session() as session:
-        row = session.get(m.GenerationSegment, first)
+        row = plan_blocks.block_by_id(session, first)
         row.text, row.optimized_text, row.speech_plan_json = "「はい。」いいえ。", None, {}
         row.paragraph_break_after = False
     split = topology(
@@ -375,3 +376,70 @@ def test_cut_after_a_closing_corner_bracket_is_a_sentence_end(case):
     head = rows(case, split.get_json()["plan_revision_id"])[0]
     assert head.text == "「はい。」"
     assert head.silence_after_ms == 250
+
+
+def test_adopting_a_draft_carries_the_plan_through_the_range(case):
+    from tests.test_performance_plans import _adopted_xml, _items, get
+
+    adopted = _adopted_xml(case)
+    first, middle, last = case["segment_ids"]
+    draft = topology(
+        case,
+        case["revision_id"],
+        action="resegment",
+        segment_ids=[first],
+        boundaries=[11],
+    ).get_json()
+    assert draft["is_draft"]
+    restored = topology(
+        case,
+        case["revision_id"],
+        action="restore",
+        target_revision_id=draft["plan_revision_id"],
+    )
+    assert restored.status_code == 201, restored.get_json()
+    result = restored.get_json()
+    assert result["review_required"]["performance"] is False
+    carried = get(case, {"id": result["carried_performance_plan_id"]})
+    assert carried["status"] == "adopted" and not carried["stale"]
+    assert carried["carried_from_id"] == draft["carried_performance_plan_id"]
+    source, items = _items(get(case, adopted)), _items(carried)
+    markup = {
+        row.id: (row.speech_plan_json or {}).get("speech_xml")
+        for row in rows(case, result["plan_revision_id"])
+    }
+    # The ranges outside the draft keep their entries.
+    for old in (middle, last):
+        (in_draft,) = draft["lineage"][old]
+        (new,) = result["lineage"][in_draft]
+        assert items[new]["speech_xml"] == source[old]["speech_xml"].replace(
+            f'id="{old}"', f'id="{new}"'
+        )
+    # The two blocks the draft made carry the markup it wrote for them.
+    for in_draft in draft["lineage"][first]:
+        (new,) = result["lineage"][in_draft]
+        assert items[new]["speech_xml"] == markup[new]
+
+
+def test_a_draft_is_refused_after_another_plan_is_adopted(case):
+    from tests.test_performance_plans import _adopted_xml, create
+
+    _adopted_xml(case)
+    draft = topology(
+        case,
+        case["revision_id"],
+        action="resegment",
+        segment_ids=[case["segment_ids"][0]],
+        boundaries=[11],
+    ).get_json()
+    assert draft["is_draft"]
+    # A different plan adopted on the revision the draft was prepared from.
+    adopt(case, create(case, annotation_format="xml"))
+    refused = topology(
+        case,
+        case["revision_id"],
+        action="restore",
+        target_revision_id=draft["plan_revision_id"],
+    )
+    assert refused.status_code == 409, refused.get_json()
+    assert "speaker plan changed" in str(refused.get_json())

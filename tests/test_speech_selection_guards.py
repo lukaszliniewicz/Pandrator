@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.web import models as m
-from pandrator.web import speech_selection
+from pandrator.web import performance_entries, plan_blocks, speech_selection
 from pandrator.web.generation_controls import save_generation_controls
 from tests.test_performance_plans import case as case  # noqa: PLC0414
 from tests.test_performance_plans import create
@@ -29,7 +29,7 @@ def _idempotency_ids(case):
 def _request(case, *, segment_id=None, **values):
     segment_id = segment_id or case["segment_ids"][0]
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         expected_revision = segment.revision
     return {
         "revision_id": case["revision_id"],
@@ -183,7 +183,7 @@ def test_selection_preview_guard_rejects_changed_state_without_new_plan(case, mu
 
     if mutation == "segment":
         with case["services"]["database"].session() as session:
-            session.get(m.GenerationSegment, body["segment_id"]).revision += 1
+            plan_blocks.block_by_id(session, body["segment_id"]).revision += 1
     elif mutation == "cast":
         with case["services"]["database"].session() as session:
             controls = save_generation_controls(
@@ -278,10 +278,12 @@ def test_locked_selection_requires_unlock_then_preserves_plan_audio_and_other_ma
         new = session.get(m.PerformancePlan, payload["performance_plan"]["id"])
         take = session.get(m.AudioTake, prepared["take_id"])
         assert old.status == "superseded"
-        assert old.manual_annotations_json[prepared["second_id"]]["_speech_xml"] == prepared["second_xml"]
-        assert old.manual_annotations_json[prepared["second_id"]]["locked"] is True
-        assert new.manual_annotations_json[prepared["second_id"]]["_speech_xml"] == prepared["second_xml"]
-        assert new.manual_annotations_json[prepared["second_id"]]["locked"] is True
+        old_annotations = performance_entries.annotations(session, old)
+        new_annotations = performance_entries.annotations(session, new)
+        assert old_annotations[prepared["second_id"]]["_speech_xml"] == prepared["second_xml"]
+        assert old_annotations[prepared["second_id"]]["locked"] is True
+        assert new_annotations[prepared["second_id"]]["_speech_xml"] == prepared["second_xml"]
+        assert new_annotations[prepared["second_id"]]["locked"] is True
         assert take is not None and take.status == "completed"
 
 
@@ -297,13 +299,15 @@ def test_selection_failed_apply_rolls_back_supersession(case, monkeypatch):
         "unlock_locked": True,
         "expected_preview_revision": preview["preview_revision"],
     }
-    original_adopt = speech_selection.plans.adopt_plan
+    original_amend = speech_selection.plans.amend_adopted_plan
 
-    def fail_after_adopt(*args, **kwargs):
-        original_adopt(*args, **kwargs)
+    def fail_after_amend(*args, **kwargs):
+        original_amend(*args, **kwargs)
         raise RuntimeError("injected post-adoption failure")
 
-    monkeypatch.setattr(speech_selection.plans, "adopt_plan", fail_after_adopt)
+    # The adopted plan is amended in one call, which is the write that
+    # supersedes it; a failure after it must leave the old plan adopted.
+    monkeypatch.setattr(speech_selection.plans, "amend_adopted_plan", fail_after_amend)
     with pytest.raises(RuntimeError, match="injected post-adoption failure"), case[
         "services"
     ]["database"].immediate_session() as session:
@@ -353,7 +357,8 @@ def test_legacy_delivery_spans_and_events_are_not_silently_converted(case):
         {"expected_version": edited.get_json()["version"], "accept_unanalysed": True},
     )
     assert adopted.status_code == 200, adopted.get_json()
-    before = _plans(case)[0].manual_annotations_json[segment_id]
+    with case["services"]["database"].session() as session:
+        before = performance_entries.annotations(session, _plans(case)[0])[segment_id]
     body = _request(case, segment_id=segment_id)
     preview = case["client"].post(
         f'/api/v1/sessions/{case["session_id"]}/speech-plan/selection-preview',
@@ -373,4 +378,5 @@ def test_legacy_delivery_spans_and_events_are_not_silently_converted(case):
     assert len(plans) == 1
     assert plans[0].id == plan["id"]
     assert plans[0].status == "adopted"
-    assert plans[0].manual_annotations_json[segment_id] == before
+    with case["services"]["database"].session() as session:
+        assert performance_entries.annotations(session, plans[0])[segment_id] == before

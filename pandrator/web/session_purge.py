@@ -40,6 +40,7 @@ from .models import (
     Job,
     MediaEditDispatchRun,
     OutputAssembly,
+    PerformancePlan,
     SessionPurge,
     SessionRecord,
     SourceAsset,
@@ -56,6 +57,7 @@ from .models import (
     WorkflowRun,
     utcnow,
 )
+from .performance_entries import delete_plans as delete_performance_plan_entries
 from .projects.identity import delete_empty_project
 from .projects.models import Project
 from .sessions import RevisionConflict
@@ -720,6 +722,19 @@ class SessionPurgeService:
         session.execute(delete(TranslationProjectBranch).where(
             TranslationProjectBranch.session_id == session_id,
         ))
+        # A speaker plan's entries and the list rows that name them go first:
+        # the plan and the session below are removed by cascade, and an entry
+        # belongs to both. Nothing else deletes performance_plans rows.
+        delete_performance_plan_entries(
+            session,
+            list(
+                session.scalars(
+                    select(PerformancePlan.id).where(
+                        PerformancePlan.session_id == session_id
+                    )
+                )
+            ),
+        )
         session.execute(delete(SessionRecord).where(SessionRecord.id == session_id))
         delete_empty_project(session, project_id)
 

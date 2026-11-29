@@ -1983,7 +1983,11 @@ test('selecting a take from history returns to Active mix without changing anoth
   await expect(deleteRun).toBeEnabled();
   page.once('dialog', async (dialog) => {
     expect(dialog.message()).toContain(
-      'audio takes, assembled audio, timing repairs, and regeneration history'
+      'assembled audio, timing repairs, regeneration history and the audio takes it made'
+    );
+    // Shared takes stay: the confirmation says so before anything is deleted.
+    expect(dialog.message()).toContain(
+      'Takes that a later speech plan or another run uses are kept.'
     );
     await dialog.dismiss();
   });
@@ -2452,7 +2456,7 @@ test('alternate regeneration sends one selected-only setting set and returns to 
     .getByRole('button', { name: 'Close alternate regeneration' })
     .click();
   await page.route(
-    `**/api/v1/generation-segments/${segments[0].id}`,
+    new RegExp(`/api/v1/generation-segments/${segments[0].id}(\\?.*)?$`),
     async (route) => {
       const response = await route.fetch();
       const saved = await response.json();
@@ -2468,7 +2472,7 @@ test('alternate regeneration sends one selected-only setting set and returns to 
     releaseMarkSave = resolve;
   });
   await page.route(
-    `**/api/v1/generation-segments/${segments[1].id}`,
+    new RegExp(`/api/v1/generation-segments/${segments[1].id}(\\?.*)?$`),
     async (route) => {
       const response = await route.fetch();
       const saved = await response.json();

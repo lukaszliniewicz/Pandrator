@@ -174,27 +174,57 @@ def _generation_segment_update_projection(segment: dict[str, Any]) -> dict[str, 
 def _plan_fork_notice(
     session_id: str, items: list[dict[str, Any]]
 ) -> tuple[list[WarningMessage], list[NextAction]]:
-    """Explain an edit that landed in a new speech-plan revision."""
+    """Explain edits whose segments came back under new ids.
 
-    forked = [item for item in items if item.get("previous_segment_id")]
-    if not forked:
-        return [], []
-    warning = WarningMessage(
-        code="speech_plan_revision_forked",
-        message=(
-            f"{len(forked)} edited segment(s) were copied into a new speech-plan revision, "
-            "because the previous revision was reviewed or used by a generation run, and "
-            "now have new ids (previous_segment_id names the old one). Runs already "
-            "started on the previous revision keep its text. Resume generation on the "
-            "active plan with missing_only to voice the edits."
-        ),
+    A new id in another speech-plan revision is the segment's copy in an edit
+    copy of the plan. A new id in the same revision replaces a segment that an
+    earlier revision still lists. Without the previous revision the first is
+    assumed, since it is the one that changes what an agent should do next.
+    """
+
+    renamed = [item for item in items if item.get("previous_segment_id")]
+    replaced = sum(
+        1
+        for item in renamed
+        if item.get("previous_plan_revision_id")
+        and item["previous_plan_revision_id"] == item.get("plan_revision_id")
     )
-    action = NextAction(
-        tool="pandrator_list_generation_runs",
-        arguments={"session_id": session_id, "limit": 5},
-        reason="See which runs still use the previous speech-plan revision.",
-    )
-    return [warning], [action]
+    forked = len(renamed) - replaced
+    warnings: list[WarningMessage] = []
+    actions: list[NextAction] = []
+    if forked:
+        warnings.append(
+            WarningMessage(
+                code="speech_plan_revision_forked",
+                message=(
+                    f"{forked} edited segment(s) were copied into a new speech-plan revision, "
+                    "because the previous revision was reviewed or used by a generation run, and "
+                    "now have new ids (previous_segment_id names the old one). Runs already "
+                    "started on the previous revision keep its text. Resume generation on the "
+                    "active plan with missing_only to voice the edits."
+                ),
+            )
+        )
+        actions.append(
+            NextAction(
+                tool="pandrator_list_generation_runs",
+                arguments={"session_id": session_id, "limit": 5},
+                reason="See which runs still use the previous speech-plan revision.",
+            )
+        )
+    if replaced:
+        warnings.append(
+            WarningMessage(
+                code="speech_plan_segment_replaced",
+                message=(
+                    f"{replaced} edited segment(s) now have new ids (previous_segment_id "
+                    "names the old one): an earlier speech-plan revision still lists the old "
+                    "segments, so the edit was written to new ones. The speech-plan revision "
+                    "is unchanged."
+                ),
+            )
+        )
+    return warnings, actions
 
 
 _SHORT_OPERATION_KEYS = frozenset({"action", "batch", "target_revision_id"})
@@ -649,7 +679,11 @@ def update_generation_segments(
                 and isinstance(value, (str, int, float, bool))
             ):
                 result[key] = value
-    warnings, fork_actions = _plan_fork_notice(arguments.session_id, result["items"])
+    # The receipts above drop the plan revisions the notice is decided from.
+    edited = (payload.get("items") or []) if isinstance(payload, dict) else []
+    warnings, fork_actions = _plan_fork_notice(
+        arguments.session_id, [item for item in edited if isinstance(item, dict)]
+    )
     return ToolOutcome(result=result, warnings=warnings, next_actions=[NextAction(
         tool="pandrator_list_generation_segments",
         arguments={"session_id": arguments.session_id, "view": "compact"},

@@ -17,8 +17,9 @@ from ..performance_schemas import PerformancePlanCreateRequest
 from ..performance_validity import FITTED, STRUCTURE_FIELDS, UNCHANGED, judge_block
 from ..settings_policy import stable_hash
 from ..speech_annotation_records import SPEECH_XML_KEY, normalized_record
+from ..speech_plan_context import stored_signature_matches
 from .copy_speech import segment_copy_references
-from .copy_speech_plan import speech_plan_signature
+from .copy_speech_plan import legacy_speech_plan_signature, speech_plan_signature
 
 PERFORMANCE_FAMILIES = frozenset({"performance_plans"})
 MAX_PERFORMANCE_PLANS = 1000
@@ -130,6 +131,7 @@ def _graph(
     dict[str, str],
     dict[str, list[dict[str, Any]]],
     dict[str, str],
+    dict[str, str],
 ]:
     sessions = _index(rows["sessions"])
     plans = _index(rows["generation_plans"])
@@ -174,7 +176,13 @@ def _graph(
         rid: speech_plan_signature(selected, references=references)
         for rid, selected in by_revision.items()
     }
-    return sessions, owners, by_revision, signatures
+    # A plan row may carry a signature written before the rows hashed their own
+    # content, so the format it is compared in follows the stored value.
+    legacy_signatures = {
+        rid: legacy_speech_plan_signature(selected, references=references)
+        for rid, selected in by_revision.items()
+    }
+    return sessions, owners, by_revision, signatures, legacy_signatures
 
 
 def _settings(
@@ -390,7 +398,11 @@ def _freeze(
     annotations: Any,
     baseline: Any,
     graph: tuple[
-        dict[str, dict[str, Any]], dict[str, str], dict[str, list[dict[str, Any]]], dict[str, str]
+        dict[str, dict[str, Any]],
+        dict[str, str],
+        dict[str, list[dict[str, Any]]],
+        dict[str, str],
+        dict[str, str],
     ],
     *,
     current: bool | None = None,
@@ -399,7 +411,7 @@ def _freeze(
         raise _invalid()
     identifier, sid, rid = row["id"], row["session_id"], row["plan_revision_id"]
     status = row["status"]
-    sessions, owners, segments, signatures = graph
+    sessions, owners, segments, signatures, legacy_signatures = graph
     if (
         not all(_identifier(value) for value in (identifier, sid, rid))
         or type(status) is not str
@@ -432,7 +444,9 @@ def _freeze(
     # The capture passes the live decision: the copy signs rows without their
     # lineage, so its own signature can differ for a plan that is current.
     if current is None:
-        current = row.get("base_signature") == signatures[rid]
+        current = stored_signature_matches(
+            row.get("base_signature"), live=signatures[rid], legacy=legacy_signatures[rid]
+        )
     judged = status == "adopted" and not current
     review = False
     if judged:
@@ -599,7 +613,11 @@ def freeze_performance_plan(
 def _validate_performance_rows(
     values: list[dict[str, Any]],
     graph: tuple[
-        dict[str, dict[str, Any]], dict[str, str], dict[str, list[dict[str, Any]]], dict[str, str]
+        dict[str, dict[str, Any]],
+        dict[str, str],
+        dict[str, list[dict[str, Any]]],
+        dict[str, str],
+        dict[str, str],
     ],
 ) -> None:
     plans = _index(values)

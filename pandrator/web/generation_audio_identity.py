@@ -19,6 +19,7 @@ from .abandoned_requests import raise_if_abandoned
 from .access.contracts import AccessDenied, WorkspaceNotFound
 from .access.voice_policy import require_current_voice_library_read
 from .accounts.models import Workspace
+from .frozen_scope import PLAN_FREEZES
 from .generation_voice_references import voice_reference_index
 from .models import Artifact, AudioTake, GenerationPlan, GenerationPlanRevision, GenerationSegment
 from .projects.identity import session_project
@@ -29,6 +30,7 @@ from .speech_input_contracts import (
     PROJECT_SPEECH_SOURCE_KEY,
     SHA256,
     PendingSpeechProof,
+    apply_base_voice_settings,
     validate_speech_input_pin,
     validate_speech_source_reference,
 )
@@ -341,7 +343,8 @@ class AudioIdentityContext:
         _pending_proof: PendingSpeechProof | None = None,
         _live_cast_material: bool = True,
         _cast_segment_ids: Collection[str] | None = None,
-        _isolate_segment_errors: bool = False,
+        _semantic_contexts: dict[str, dict[str, str]] | None = None,
+        _parsed_markup: ParsedMarkupMemo | None = None,
     ):
         from .generation_cast_runtime import filter_segment_tts_override
         from .settings_policy import adapt_runtime_settings
@@ -353,9 +356,11 @@ class AudioIdentityContext:
         # applies to every revision this context freezes, so pass it only for
         # a page of one revision, as the segment listing does.
         self._cast_segment_ids = frozenset(_cast_segment_ids) if _cast_segment_ids is not None else None
-        # A listing keeps a failure that comes after a successful freeze with
-        # its own segment; other callers keep the first failure for the revision.
-        self._isolate_segment_errors = _isolate_segment_errors
+        # The semantic context windows of a frozen snapshot a caller already
+        # decoded. They depend only on that snapshot, which a run never
+        # changes, so one set can serve every block of the job; voice
+        # references and identities are still rebuilt for every context.
+        self._semantic_contexts = _semantic_contexts
         self._live_cast_material = _live_cast_material and "generation_audio_identities" not in snapshot
         self._live_cast_references: dict[tuple[str, str, str, str], list[dict[str, Any]] | None] = {}
         self.session = session
@@ -371,8 +376,13 @@ class AudioIdentityContext:
         self._material_settings_cache: dict[str, dict[str, Any]] = {}
         # Validated characters and cast of the pinned controls, for this pass.
         self._validated_controls: dict[str, tuple[object, Any]] = {}
-        # Speech XML this context's own cast freeze parsed, for its renders.
-        self._parsed_markup: ParsedMarkupMemo = {}
+        # Speech XML this context's own cast freeze parsed, for its renders. A
+        # caller that froze and then computes identities in one request shares
+        # its memo: a record is a pure function of its key and the characters,
+        # so sharing it keeps every identity fresh.
+        self._parsed_markup: ParsedMarkupMemo = (
+            _parsed_markup if _parsed_markup is not None else {}
+        )
         self._voice_reference_cache: dict[str, Any] = {}
         self._service_id_cache: dict[str, str] = {}
         self._inspection_catalogue_copies: dict[int, Any] = {}
@@ -591,7 +601,17 @@ class AudioIdentityContext:
                         _freeze_segment_ids=self._cast_segment_ids,
                         _parsed_markup=self._parsed_markup,
                     )
-                self.performance_states[revision_id] = (pinned, frozen_semantic_contexts(pinned))
+                    # This copy was frozen from the live database, so its
+                    # windows are not the caller's.
+                    contexts = frozen_semantic_contexts(pinned)
+                elif self._semantic_contexts is not None:
+                    # The windows depend only on the frozen snapshot, which a
+                    # run never changes; voice references and identities stay
+                    # fresh for every context, as the job's guard requires.
+                    contexts = self._semantic_contexts
+                else:
+                    contexts = frozen_semantic_contexts(pinned)
+                self.performance_states[revision_id] = (pinned, contexts)
             pinned, contexts = self.performance_states[revision_id]
             if pinned.get("_performance_error"):
                 raise ValueError(pinned["_performance_error"])
@@ -716,9 +736,12 @@ class AudioIdentityContext:
                 baseline_settings.pop(key, None)
             baseline = compile_performance(text, baseline_settings, None, self._service_config_cache)
         except (ValueError, AccessDenied, WorkspaceNotFound) as error:
+            # A failure after a clean freeze belongs to its block, as the job's
+            # own per-block check (a fresh context per block) sees it; a failed
+            # freeze belongs to the whole revision.
             state = self.performance_states.get(revision_id)
             frozen_cleanly = state is not None and not state[0].get("_performance_error")
-            if not (self._isolate_segment_errors and frozen_cleanly):
+            if not frozen_cleanly:
                 self.performance_states[revision_id] = ({"_performance_error": str(error)}, {})
             return {**identity, "performance_request_hash": "unavailable", "performance_error": str(error)}
         if compiled.fingerprint == baseline.fingerprint:
@@ -791,11 +814,7 @@ class AudioIdentityContext:
             return self._with_performance(segment, self.cache[key], self.effective_settings_cache[key])
         root_settings = {**self.settings, **self.selected_tts}
         controls = entry.get("controls", frozen.get("controls") or {})
-        for name, value in (controls.get("_base_voice_settings") or {}).items():
-            if value is None and not (name == PROJECT_SPEECH_INPUT_KEY and (controls.get("_base_voice_settings") or {}).get(PROJECT_SPEECH_BINDING_KEY)):
-                root_settings.pop(name, None)
-            else:
-                root_settings[name] = deepcopy(value)
+        apply_base_voice_settings(root_settings, controls)
         root_error = None
         selected_voice_override = any(self.selected_tts.get(name) for name in ("voice", "speaker", "voice_id"))
         if strict_single_voice or (
@@ -979,6 +998,24 @@ def reuse_identity_basis(
     return dict(current_snapshot or {}), "current_settings"
 
 
+def frozen_by_run(
+    snapshot: Mapping[str, Any], scope: frozenset[str] | None, segment
+) -> bool:
+    """Whether the selected run's snapshot speaks for this block.
+
+    False only for a block of the revision that snapshot froze which its
+    scope leaves out. A block of another revision is judged under the run's
+    settings as before.
+    """
+    if scope is None or segment.id in scope:
+        return True
+    # The frozen revision, read as ``AudioIdentityContext._with_performance``
+    # reads it: a snapshot frozen for another revision is re-frozen live there.
+    pinned = next((snapshot[key] for key in PLAN_FREEZES if snapshot.get(key)), {})
+    frozen_revision = pinned.get("plan_revision_id") if isinstance(pinned, Mapping) else None
+    return frozen_revision != segment.plan_revision_id
+
+
 def settings_hash_matches(expected: dict[str, Any], stored_hash: Any) -> bool:
     """Accept the pre-fix hash that still covered ``timing_context_enabled``."""
     if type(stored_hash) is not str:
@@ -1051,14 +1088,28 @@ def stored_take_reuse_reason(
 def plan_audio_identities(
     session: Session, revision_id: str, snapshot: dict[str, Any], *, segment_ids: Collection[str] | None = None,
     _pending_proof: PendingSpeechProof | None = None,
+    _semantic_contexts: dict[str, dict[str, str]] | None = None,
+    _parsed_markup: ParsedMarkupMemo | None = None,
 ) -> dict[str, dict[str, Any]]:
+    """One identity per non-removed block, taken in the block's ordinal order.
+
+    A block whose performance fails to compile after the revision froze cleanly
+    keeps that failure to itself, as the job's own per-block check (a fresh
+    context per block) sees it; only a freeze that fails marks every block of
+    the revision unavailable. A pass over some blocks therefore agrees with a
+    pass over all of them restricted to those blocks.
+    """
     query = select(GenerationSegment).where(
         GenerationSegment.plan_revision_id == revision_id,
         GenerationSegment.removed.is_(False),
     )
     if segment_ids is not None:
         query = query.where(GenerationSegment.id.in_(segment_ids))
-    context = AudioIdentityContext(session, snapshot, _pending_proof=_pending_proof, _live_cast_material=False)
+    query = query.order_by(GenerationSegment.ordinal)
+    context = AudioIdentityContext(
+        session, snapshot, _pending_proof=_pending_proof, _live_cast_material=False,
+        _semantic_contexts=_semantic_contexts, _parsed_markup=_parsed_markup,
+    )
     return {
         segment.id: context.for_segment(segment)
         for segment in session.scalars(query)

@@ -386,9 +386,9 @@ def test_two_accepted_groups_pick_final_and_undo_restores_whole_pass(regroup_wor
     with w['database'].session() as session:
         selected = list(session.scalars(select(AudioTake).where(
             AudioTake.is_active.is_(True))))
-        # Base (3) plus both accepted groups (2 + 1) plus the restore (3):
-        # undo preserves every generation's audio, it never deletes takes.
-        assert len(selected) == 3 + 2 + 1 + 3
+        # Base (3) plus one merged take per accepted group (1 + 1): the blocks
+        # a revision keeps share their take, and the restore adds none.
+        assert len(selected) == 3 + 1 + 1
         restored_selected = list(session.scalars(select(AudioTake).where(
             AudioTake.is_active.is_(True),
             AudioTake.generation_segment_id.in_(

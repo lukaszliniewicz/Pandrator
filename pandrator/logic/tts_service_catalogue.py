@@ -5,12 +5,15 @@ import hashlib
 import json
 import logging
 import re
+import threading
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from datetime import date
 
 from ..constants import MAGPIE_TTS_MODELS, magpie_voice_catalog
 from . import audio_cpp_model_metadata as _audio_cpp_model_metadata_owner
 from .audio_cpp_voice_catalogue_compat import merge_audio_cpp_voice_catalogues
+from .frozen import FrozenDict, FrozenList, freeze, frozen_digest
 from .preset_voice_metadata import decorate_preset_voices
 from .tts_openai_http_policy import _normalize_base_url
 from .tts_provider_profiles import (
@@ -1129,9 +1132,9 @@ def _merge_service_config(
 
 
 # Settings keys merged into the provider catalogue by get_service_configs.
-# Voice, language, model, and speaker overlays never feed the merge, so a
-# cache keyed on exactly these inputs stays correct while distinct voices
-# share one catalogue build within a request.
+# Voice, language, model, and speaker overlays never feed the merge, so a key
+# over exactly these inputs stays correct while distinct voices share one
+# catalogue build.
 _CATALOGUE_INPUT_KEYS = (
     "openai_audio_endpoints_json",
     "provider_configs",
@@ -1139,24 +1142,117 @@ _CATALOGUE_INPUT_KEYS = (
 )
 
 
-def _service_config_cache_key(tts_settings) -> str:
+def _keyable(value):
+    """``value`` with each frozen catalogue value in it replaced by its digest.
+
+    A job's settings carry the catalogue's frozen fields in their provider
+    profiles (1.5 MB on audio.cpp), and this key is asked for some sixty
+    times a block: the digest of a frozen value is computed once. A frozen
+    value and an equal plain one give different keys, which costs one more
+    build, never a wrong one.
+    """
+    if isinstance(value, (FrozenDict, FrozenList)):
+        return {"frozen-sha256": frozen_digest(value)}
+    if type(value) is dict:
+        return {key: _keyable(item) for key, item in value.items()}
+    if type(value) is list:
+        return [_keyable(item) for item in value]
+    return value
+
+
+# Where a request cache keeps the keys it has already hashed, newest first.
+_INPUTS_KEY_MEMO = ("catalogue_inputs_keys",)
+_INPUTS_KEY_MEMO_SIZE = 8
+
+
+def _service_config_cache_key(tts_settings, _cache: dict | None = None) -> str:
     """Hash the settings inputs merged into the provider catalogue.
 
-    Catalogue construction freezes clock-derived default pricing for a request.
-    The caller must supply a request-local cache so each new request constructs
-    a fresh catalogue from its settings inputs and current default pricing.
+    The hash covers only the settings the catalogue build reads. Default
+    pricing is clock-derived, so the process memo pairs this hash with today's
+    date and a caller never has to hold a request-local cache to keep pricing
+    current.
+
+    With a request cache, the key of inputs that are the very objects an
+    earlier call hashed is taken from it: a page of blocks asks for this key
+    dozens of times a block with the same settings, and on a real library
+    hashing them each time cost a fifth of the page. A caller that holds a
+    request cache therefore must not change these settings in place while it
+    lives; settings are read fresh for each request and frozen in a job.
     """
     if isinstance(tts_settings, Mapping):
-        relevant = {key: tts_settings.get(key) for key in _CATALOGUE_INPUT_KEYS}
+        inputs = tuple(tts_settings.get(key) for key in _CATALOGUE_INPUT_KEYS)
     else:
-        relevant = {
-            key: _read_setting(tts_settings, key) for key in _CATALOGUE_INPUT_KEYS
-        }
+        inputs = tuple(_read_setting(tts_settings, key) for key in _CATALOGUE_INPUT_KEYS)
+    remembered = _cache.get(_INPUTS_KEY_MEMO) if _cache is not None else None
+    if remembered:
+        for values, key in remembered:
+            if all(value is held for value, held in zip(inputs, values, strict=True)):
+                return key
+    relevant = dict(zip(_CATALOGUE_INPUT_KEYS, inputs, strict=True))
     try:
-        normalized = json.dumps(relevant, sort_keys=True, default=str)
+        normalized = json.dumps(_keyable(relevant), sort_keys=True, default=str)
     except (TypeError, ValueError):
         normalized = repr(relevant)
-    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    key = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    if _cache is not None:
+        # The entry holds the inputs themselves, so no id can be reused while
+        # the cache lives.
+        _cache[_INPUTS_KEY_MEMO] = [(inputs, key), *(remembered or ())][
+            :_INPUTS_KEY_MEMO_SIZE
+        ]
+    return key
+
+
+# Fields a lookup shares instead of copying. In the built audio.cpp record these
+# four are 4.06 MB of the 4.1 MB of JSON: model_catalog 2.54 MB, voice_metadata
+# 1.27 MB, expressive_capabilities 176 kB, voice_catalogues 63 kB. Everything
+# else in every record is small, so these are frozen once per build and handed
+# to every caller, while the rest is the caller's own plain copy. Freezing only
+# these keeps the read-only subclasses out of the application at large, where
+# contract validators and access policies check exact types.
+_SHARED_READ_ONLY_FIELDS = frozenset({
+    "model_catalog",
+    "voice_metadata",
+    "expressive_capabilities",
+    "voice_catalogues",
+})
+
+
+# Finished builds shared for the life of the process. The audio.cpp catalogue
+# alone is 2.5 MB, so every rebuild a request does not need is ~150 ms of CPU
+# spent producing the same records again. Sixteen distinct builds is far more
+# than one book needs and bounds the retained memory. The memo's list and its
+# records are private: a lookup hands out its own plain copy.
+_SERVICE_CATALOGUE_MEMO_SIZE = 16
+_service_catalogue_memo: OrderedDict[tuple[str, str, str], list] = OrderedDict()
+_service_catalogue_memo_lock = threading.Lock()
+
+
+def clear_service_catalogue_memo() -> None:
+    """Forget every finished build. Tests build with patched constants."""
+    with _service_catalogue_memo_lock:
+        _service_catalogue_memo.clear()
+
+
+def _share_read_only_fields(services: list) -> list[dict[str, object]]:
+    """Plain records whose heavy fields are the one shared, read-only values."""
+    records: list[dict[str, object]] = []
+    for service in services:
+        record = dict(service)
+        for field in _SHARED_READ_ONLY_FIELDS:
+            if field in record:
+                record[field] = freeze(record[field])
+        records.append(record)
+    return records
+
+
+def _public_service_record(record: Mapping[str, object]) -> dict[str, object]:
+    """Return the caller's own plain copy, sharing only the heavy fields."""
+    return {
+        key: value if key in _SHARED_READ_ONLY_FIELDS else copy.deepcopy(value)
+        for key, value in record.items()
+    }
 
 
 def _shared_service_configs(
@@ -1165,17 +1261,40 @@ def _shared_service_configs(
     *,
     _selected_service_id: str | None = None,
 ) -> list[dict[str, object]]:
+    """Return the catalogue for these inputs, building it at most once.
+
+    The returned list and its records are private to this module: the heavy
+    fields in them are shared and read-only, and every public function copies
+    what a caller may change. A caller-supplied request cache is consulted
+    first, then the process memo. Two threads may build the same key at once;
+    they produce equal records and the last one stored wins.
+    """
     selected_service_id = (
         _normalize_service_id(_selected_service_id)
         if _selected_service_id is not None
         else None
     )
+    # A selected-service build leaves the request cache as it found it.
+    inputs_key = _service_config_cache_key(
+        tts_settings, _cache if selected_service_id is None else None
+    )
     cache_key: tuple[str, str] | None = None
     if _cache is not None and selected_service_id is None:
-        cache_key = ("service_configs", _service_config_cache_key(tts_settings))
+        cache_key = ("service_configs", inputs_key)
         hit = _cache.get(cache_key)
         if hit is not None:
             return hit
+    memo_key = (
+        inputs_key,
+        date.today().isoformat(),
+        selected_service_id or "",
+    )
+    with _service_catalogue_memo_lock:
+        finished = _service_catalogue_memo.get(memo_key)
+        if finished is not None:
+            _service_catalogue_memo.move_to_end(memo_key)
+    if finished is not None:
+        return finished
     templates = _default_service_config_templates()
     if selected_service_id is not None:
         templates = [
@@ -1245,11 +1364,17 @@ def _shared_service_configs(
     for service in first_class:
         decorate_service_capabilities(service)
         decorate_preset_voices(service)
+    finished = _share_read_only_fields(first_class)
+    with _service_catalogue_memo_lock:
+        _service_catalogue_memo[memo_key] = finished
+        _service_catalogue_memo.move_to_end(memo_key)
+        while len(_service_catalogue_memo) > _SERVICE_CATALOGUE_MEMO_SIZE:
+            _service_catalogue_memo.popitem(last=False)
     if _cache is not None and cache_key is not None:
-        # Only private lookups may access this shared catalogue. Public
-        # results always copy before returning mutable records.
-        _cache[cache_key] = first_class
-    return first_class
+        # The request cache stores the same private list the memo holds; a
+        # public result is always copied before it leaves this module.
+        _cache[cache_key] = finished
+    return finished
 
 
 def get_service_configs(
@@ -1258,9 +1383,10 @@ def get_service_configs(
     *,
     _fields: frozenset[str] | None = None,
 ) -> list[dict[str, object]]:
+    """Return the whole catalogue as an ordinary, independently owned copy."""
     services = _shared_service_configs(tts_settings, _cache)
     if _fields is None:
-        return copy.deepcopy(services) if _cache is not None else services
+        return copy.deepcopy(services)
     return copy.deepcopy(
         [
             {key: value for key, value in service.items() if key in _fields}
@@ -1277,6 +1403,13 @@ def get_service_config(
     _fields: frozenset[str] | None = None,
     _model_catalog_id: str | None = None,
 ) -> dict[str, object] | None:
+    """Return the selected service record as the caller's own plain copy.
+
+    Only the heavy fields in ``_SHARED_READ_ONLY_FIELDS`` are shared: they are
+    the memoised, read-only values, and changing one raises ``TypeError``.
+    Every other value is a deep copy, so the caller owns it. A selected model
+    body (``_model_catalog_id``) is a plain deep copy of its matching rows.
+    """
     service_id = _normalize_service_id(service_name_or_id)
     if _cache is None:
         services = _shared_service_configs(
@@ -1288,7 +1421,7 @@ def get_service_config(
     for service in services:
         if str(service.get("id") or "") == service_id:
             if _fields is None and _model_catalog_id is None:
-                return copy.deepcopy(service) if _cache is not None else service
+                return _public_service_record(service)
 
             projected = {
                 key: value
@@ -1299,15 +1432,16 @@ def get_service_config(
             if _model_catalog_id is not None and isinstance(model_catalog, list):
                 normalized_model_id = str(_model_catalog_id).strip().casefold()
                 projected["model_catalog"] = [
-                    record
+                    copy.deepcopy(record)
                     for record in model_catalog
                     if isinstance(record, dict)
                     and str(record.get("id") or "").strip().casefold()
                     == normalized_model_id
                 ]
-            # Sparse private lookups own every nested value they return. The
-            # no-cache default path above retains its historical ownership.
-            return copy.deepcopy(projected)
+            # Selected keys follow the record's own rule: the heavy fields are
+            # shared, everything else is the caller's own deep copy. The
+            # selected model body above is already a plain deep copy.
+            return _public_service_record(projected)
     return None
 
 
@@ -1850,13 +1984,13 @@ def _service_audio_endpoint(tts_settings, provider: str, _cache=None) -> dict[st
         "voices_path": str(service.get("voices_path") or ""),
         "auth_mode": str(service.get("auth_mode") or "bearer"),
         "direct_http": bool(service.get("direct_http")),
-        "model_catalog": copy.deepcopy(service.get("model_catalog") or []),
-        "model_voice_modes": copy.deepcopy(service.get("model_voice_modes") or {}),
-        "voice_catalogues": copy.deepcopy(service.get("voice_catalogues") or {}),
-        "default_voices": copy.deepcopy(service.get("default_voices") or {}),
-        "default_voices_by_language": copy.deepcopy(
-            service.get("default_voices_by_language") or {}
-        ),
+        "model_catalog": service.get("model_catalog") or FrozenList(),
+        "model_voice_modes": service.get("model_voice_modes") or {},
+        # Shared with the lookup, like model_catalog; the other maps below are
+        # already this function's own copies from it.
+        "voice_catalogues": service.get("voice_catalogues") or FrozenDict(),
+        "default_voices": service.get("default_voices") or {},
+        "default_voices_by_language": service.get("default_voices_by_language") or {},
         "voice_reference_text": str(service.get("voice_reference_text") or "ignored"),
     }
 

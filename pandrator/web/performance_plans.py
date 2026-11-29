@@ -8,14 +8,15 @@ future synthesis; running generations retain their immutable snapshots.
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import xml.etree.ElementTree as ET
-from collections.abc import Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from time import perf_counter
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import select
 
@@ -28,6 +29,9 @@ from pandrator.logic.speech_performance import (
 )
 
 from . import models as m
+from . import performance_entries, plan_blocks
+from .frozen_scope import OUTSIDE_FROZEN_SCOPE, outside_frozen_scope
+from .generation_cast_runtime import moved_markup
 from .generation_controls import get_generation_controls, merge_character_proposals
 from .performance_annotations import performance_batches as _batches
 from .performance_annotations import plan_annotations as _annotations
@@ -50,13 +54,23 @@ from .speech_annotation_records import (
     record_markup,
 )
 from .speech_plan_context import (
+    SIGNATURE_PREFIX,
+    STALE_SIGNATURE_PREFIX,
+    VERIFY_ENV,
+    block_hashes,
+    context_sizes,
     plan_signature,
     plan_signature_parts,
+    semantic_context_unit,
     semantic_context_units,
     semantic_context_window,
+    signature_matches,
 )
 
 PLANNER_VERSION = "contextual-performance-1"
+# The version a plan is at after a copy, an edit and an adoption: the column
+# default, then one per write. An amendment writes its row at that version.
+_ADOPTED_PLAN_VERSION = int(m.PerformancePlan.__table__.c.version.default.arg) + 2
 ANNOTATION_FILTERS = {
     "all",
     "directed",
@@ -137,19 +151,14 @@ def get_plan(session, session_id: str, plan_id: str) -> m.PerformancePlan:
     return plan
 
 
-def _assert_current(
+def _assert_same_revision(
     session,
     plan: m.PerformancePlan,
     *,
-    editable: bool = False,
     selected_plan: m.GenerationPlan | None = None,
-    base_signature: str | None = None,
-) -> None:
-    """Reject stale plans, reusing reads already taken in this transaction.
+) -> m.GenerationPlan | None:
+    """Require that the plan is made for the session's selected revision."""
 
-    ``selected_plan`` and ``base_signature`` may only be supplied by callers
-    that read them from the same database snapshot in the same unit of work.
-    """
     selected = (
         selected_plan
         if selected_plan is not None
@@ -167,12 +176,28 @@ def _assert_current(
         raise RevisionConflict(
             "The selected speech plan changed. Create a performance plan for the selected revision."
         )
-    signature = (
-        base_signature
-        if base_signature is not None
-        else plan_signature(session, plan.plan_revision_id)
-    )
-    if signature != plan.base_signature:
+    return selected
+
+
+def _assert_current(
+    session,
+    plan: m.PerformancePlan,
+    *,
+    editable: bool = False,
+    selected_plan: m.GenerationPlan | None = None,
+    base_signature: str | None = None,
+) -> None:
+    """Reject stale plans, reusing reads already taken in this transaction.
+
+    ``selected_plan`` and ``base_signature`` may only be supplied by callers
+    that read them from the same database snapshot in the same unit of work.
+    The plan's own signature may have been written before the upgrade, so it
+    is compared in whichever format it carries.
+    """
+    _assert_same_revision(session, plan, selected_plan=selected_plan)
+    if not signature_matches(
+        session, plan.plan_revision_id, plan.base_signature, live=base_signature
+    ):
         raise RevisionConflict(
             "The accepted words or speech-block structure changed. This performance plan is stale."
         )
@@ -182,15 +207,79 @@ def _assert_current(
         )
 
 
-def _unit_map(plan: m.PerformancePlan) -> dict[str, dict[str, Any]]:
-    return {str(unit["id"]): unit for unit in plan.units_json}
+@dataclass(slots=True)
+class TransientPlan:
+    """An unsaved plan built for one preview: its settings and units, no row.
+
+    The speech inspector compiles candidate markup against the whole revision
+    without storing a plan, so it needs a plan's shape and nothing more. Only
+    ``units`` is read here; everything else is a plan's own settings.
+    """
+
+    id: str
+    session_id: str
+    plan_revision_id: str
+    base_signature: str
+    settings_json: dict[str, Any]
+    units: list[dict[str, Any]]
+    status: str = "draft"
 
 
-def _annotation_format(plan: m.PerformancePlan) -> str:
+PlanLike = m.PerformancePlan | TransientPlan
+
+
+def _units(
+    session, plan: PlanLike, block_ids: list[str] | None = None
+) -> list[dict[str, Any]]:
+    """The plan's units, or those an unsaved preview plan holds."""
+
+    if isinstance(plan, TransientPlan):
+        wanted = None if block_ids is None else {str(value) for value in block_ids}
+        return [
+            unit
+            for unit in plan.units
+            if wanted is None or str(unit["id"]) in wanted
+        ]
+    return performance_entries.units(session, plan, block_ids)
+
+
+def _unit_map(
+    session, plan: PlanLike, block_ids: list[str] | None = None
+) -> dict[str, dict[str, Any]]:
+    """The same units, by block ID."""
+
+    return {str(unit["id"]): unit for unit in _units(session, plan, block_ids)}
+
+
+def _context_sizes(settings: Mapping[str, Any]) -> tuple[int, int]:
+    """The side sizes a preview's window uses, with the preview's mode default."""
+
+    return context_sizes(
+        {**settings, "tts_context_mode": settings.get("tts_context_mode") or "off"}
+    )
+
+
+def _context_units(
+    session, plan: PlanLike, target_ids: set[str], settings: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """The units a context window can read for these targets.
+
+    A stored plan reads its targets and the neighbours of each among its own
+    units; an unsaved plan already holds those and nothing else (see
+    ``speech_selection._transient_plan``).
+    """
+
+    if isinstance(plan, TransientPlan):
+        return plan.units
+    before, after = _context_sizes(settings)
+    return performance_entries.neighbour_units(session, plan, target_ids, before, after)
+
+
+def _annotation_format(plan: PlanLike) -> str:
     return str(plan.settings_json.get("annotation_format") or "pssml")
 
 
-def _purpose(plan: m.PerformancePlan) -> str:
+def _purpose(plan: PlanLike) -> str:
     return str(plan.settings_json.get("purpose") or "delivery")
 
 
@@ -323,7 +412,7 @@ def _item_values(item: Any) -> dict[str, Any]:
 
 
 def _normalize_item(
-    plan: m.PerformancePlan,
+    plan: PlanLike,
     unit: dict[str, Any],
     item: Any,
     *,
@@ -400,6 +489,8 @@ def _block_units(
 
     ``check_size=False`` builds units only to compare with an older plan: an
     oversized block there is a changed block to drop, not a plan to refuse.
+    The context comes from the rows handed in, or from the whole revision when
+    none are.
     """
     if segments is None:
         segments = list(
@@ -412,7 +503,13 @@ def _block_units(
                 .order_by(m.GenerationSegment.ordinal)
             )
         )
-    context_units = {item["id"]: item for item in semantic_context_units(session, revision_id)}
+        context_units = {
+            item["id"]: item for item in semantic_context_units(session, revision_id)
+        }
+    else:
+        context_units = {
+            segment.id: semantic_context_unit(segment) for segment in segments
+        }
     for segment in segments:
         spoken = segment.optimized_text or segment.text
         if not spoken.strip():
@@ -452,12 +549,17 @@ _BLOCK_FIELDS = (
 
 
 def _same_block(old: dict[str, Any], new: dict[str, Any]) -> bool:
-    if old.get("source_hash") and new.get("source_hash"):
-        return old["source_hash"] == new["source_hash"]
+    old_hash, new_hash = old.get("source_hash"), new.get("source_hash")
+    if old_hash and new_hash:
+        # A hash written before the upgrade describes the same block in another
+        # format, so the two are not comparable; neither is a missing one.
+        if old_hash.startswith(SIGNATURE_PREFIX) == new_hash.startswith(SIGNATURE_PREFIX):
+            return old_hash == new_hash
     return all(old.get(field) == new.get(field) for field in _BLOCK_FIELDS)
 
 
 def _unchanged_entries(
+    session,
     previous: m.PerformancePlan,
     units: list[dict[str, Any]],
     annotations: dict[str, dict[str, Any]],
@@ -470,9 +572,9 @@ def _unchanged_entries(
     speaks the next line without touching the line itself. The context is
     rebuilt with the source plan's own settings on both sides.
     """
-    old_units = _unit_map(previous)
+    old_units = _unit_map(session, previous)
     settings = _context_settings(previous)
-    old_contexts = semantic_context_window(previous.units_json, settings)
+    old_contexts = semantic_context_window(_units(session, previous), settings)
     new_contexts = semantic_context_window(units, settings)
     kept: dict[str, dict[str, Any]] = {}
     for unit in units:
@@ -482,8 +584,108 @@ def _unchanged_entries(
             continue
         if not record.get("locked") and old_contexts.get(key) != new_contexts.get(key):
             continue
-        kept[key] = deepcopy(record)
+        kept[key] = record
     return kept
+
+
+def _draft_settings(
+    request: PerformancePlanCreateRequest,
+    tts_settings: dict[str, Any],
+    *,
+    workflow_kind: str,
+    adopted: m.PerformancePlan | None,
+    copied_from: dict[str, Any] | None,
+    dictionary: tuple[list[dict[str, Any]], Any] | None,
+) -> dict[str, Any]:
+    """The settings a new plan's row carries.
+
+    ``dictionary`` is the character dictionary and the controls revision the
+    plan is read against, given only when its units or records hold markup, as
+    a plan with none has always left them out.
+    """
+
+    settings = request.model_dump(mode="json", by_alias=True)
+    settings.update(
+        {
+            "planner_version": PLANNER_VERSION,
+            "workflow_kind": workflow_kind,
+            "general_direction": str(tts_settings.get("generation_prompt") or ""),
+            "capabilities": resolve_capabilities(tts_settings),
+            "base_adopted_plan_id": adopted.id if adopted else None,
+            "base_adopted_plan_version": adopted.version if adopted else None,
+        }
+    )
+    if copied_from is not None:
+        settings["copied_from"] = copied_from
+    if dictionary is not None:
+        characters, revision = dictionary
+        settings["character_dictionary"] = deepcopy(characters)
+        settings["character_dictionary_revision"] = int(revision)
+    return settings
+
+
+def _copy_unit(
+    unit: dict[str, Any], record: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """Give a fresh unit what a copy of this record holds.
+
+    The unit takes the record's markup, or, for a record without markup, the
+    legacy flag: a plain XML shell must not hide the protected controls such a
+    record still carries.
+    """
+
+    if record is None:
+        return unit
+    markup = record_markup(record)
+    if markup:
+        unit["speech_xml"] = markup
+    else:
+        unit["legacy_annotation"] = True
+        unit.pop("speech_xml", None)
+    return unit
+
+
+def _edited_records(
+    session,
+    plan: m.PerformancePlan,
+    units: Mapping[str, dict[str, Any]],
+    previous: Mapping[str, dict[str, Any]],
+    items: list[dict[str, Any]],
+    unlock_locked: bool,
+    controls: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """The records these items write, against the dictionary they are read with.
+
+    The merged character dictionary and the controls revision go into the
+    plan's settings first: a manual reviewer can reference a character added
+    after the plan was made, so every item is normalised against the merged
+    dictionary, as ``edit_annotations`` has always done. Historical identities
+    remain available for inspecting older annotations.
+    """
+
+    characters = {item["id"]: item for item in _characters(plan)}
+    characters.update({item["id"]: item for item in controls["characters"]})
+    plan.settings_json = {
+        **plan.settings_json,
+        "character_dictionary": list(characters.values()),
+        "character_dictionary_revision": controls["revision"],
+    }
+    edited: dict[str, dict[str, Any]] = {}
+    seen: set[str] = set()
+    for item in items:
+        key = item["segment_id"]
+        if key in seen or key not in units:
+            raise ValueError(
+                "Manual edits must name distinct segments in this speech plan."
+            )
+        seen.add(key)
+        record = _normalize_item(plan, units[key], item, automatic=False)
+        if previous.get(key, {}).get("locked") and not unlock_locked:
+            raise RevisionConflict(
+                "Explicitly unlock the protected manual annotation before changing it."
+            )
+        edited[key] = record
+    return edited
 
 
 def create_plan(
@@ -538,7 +740,9 @@ def create_plan(
     # has its own rule below, so a copy starts from a stale plan's block
     # markup as before.
     candidates: dict[str, Any] = {}
-    if adopted and adopted.base_signature == signature:
+    if adopted and signature_matches(
+        session, adopted.plan_revision_id, adopted.base_signature, live=signature
+    ):
         candidates = _annotations(session, adopted)
     elif adopted and not request.copy_from_id:
         candidates = {
@@ -589,13 +793,18 @@ def create_plan(
             # the entries that still fit their block and its context.
             all_previous = (
                 source_annotations
-                if previous.base_signature == signature
-                else _unchanged_entries(previous, units, source_annotations)
+                if signature_matches(
+                    session, previous.plan_revision_id, previous.base_signature, live=signature
+                )
+                else _unchanged_entries(session, previous, units, source_annotations)
             )
         else:
             source_signature, source_hashes = plan_signature_parts(session, previous.plan_revision_id)
             current_annotations = source_annotations
-            if previous.base_signature != source_signature:
+            if not signature_matches(
+                session, previous.plan_revision_id, previous.base_signature,
+                live=source_signature,
+            ):
                 # Its own revision was edited after the plan was made: first
                 # keep only the entries that still fit there, then map those.
                 source_units = [
@@ -606,7 +815,7 @@ def create_plan(
                     )
                 ]
                 current_annotations = _unchanged_entries(
-                    previous, source_units, source_annotations
+                    session, previous, source_units, source_annotations
                 )
             from .audiobook_resegmentation import copy_unchanged_annotations
             all_previous = copy_unchanged_annotations(
@@ -635,43 +844,36 @@ def create_plan(
             if value.get("locked")
         }
     for unit in units:
-        if unit["id"] in seed and not record_markup(seed[unit["id"]]):
+        seed_record = seed.get(unit["id"])
+        if seed_record is None:
+            continue
+        if annotation_format == "xml":
+            _copy_unit(unit, seed_record)
+        elif not record_markup(seed_record):
             # Protected legacy choices remain inspectable/editable in their
             # original format. A plain XML shell must not hide their controls.
             unit["legacy_annotation"] = True
             unit.pop("speech_xml", None)
-    settings = request.model_dump(mode="json", by_alias=True)
-    settings.update(
-        {
-            "planner_version": PLANNER_VERSION,
-            "workflow_kind": record.workflow_kind,
-            "general_direction": str(tts_settings.get("generation_prompt") or ""),
-            "capabilities": resolve_capabilities(tts_settings),
-            "base_adopted_plan_id": adopted.id if adopted else None,
-            "base_adopted_plan_version": adopted.version if adopted else None,
-        }
+    settings = _draft_settings(
+        request,
+        tts_settings,
+        workflow_kind=record.workflow_kind,
+        adopted=adopted,
+        copied_from=copied_from,
+        dictionary=(characters, controls.get("revision") or 0)
+        if annotation_format == "xml"
+        or any(record_markup(value) for value in seed.values())
+        else None,
     )
-    if copied_from is not None:
-        settings["copied_from"] = copied_from
-    if annotation_format == "xml" or any(record_markup(value) for value in seed.values()):
-        settings["character_dictionary"] = deepcopy(characters)
-        settings["character_dictionary_revision"] = int(controls.get("revision") or 0)
     plan = m.PerformancePlan(
         session_id=session_id,
         plan_revision_id=selected.active_revision_id,
         base_signature=signature,
         settings_json=settings,
-        units_json=units,
-        manual_annotations_json=seed,
     )
     session.add(plan)
     session.flush()
-    if annotation_format == "xml":
-        for unit in units:
-            record = seed.get(unit["id"])
-            if record_markup(record):
-                unit["speech_xml"] = record_markup(record)
-        plan.units_json = deepcopy(units)
+    performance_entries.write_plan(session, plan, units, seed)
     pending = [unit for unit in units if unit["id"] not in seed]
     contexts = semantic_context_window(
         units, _context_settings(plan), target_ids={unit["id"] for unit in pending}
@@ -724,25 +926,23 @@ def describe_plan(
         )
     if view not in PERFORMANCE_PLAN_VIEWS:
         raise ValueError("view must be one of summary, annotations, full.")
-    known_ids = {str(unit["id"]) for unit in plan.units_json}
     selected_ids: set[str] | None = None
     if segment_ids is not None:
         if not segment_ids or len(segment_ids) > 100:
             raise ValueError("segment_ids must contain between 1 and 100 segment IDs.")
         if len(set(segment_ids)) != len(segment_ids):
             raise ValueError("segment_ids must contain unique segment IDs.")
+        known_ids = performance_entries.unit_map(session, plan, segment_ids)
         unknown_ids = [segment_id for segment_id in segment_ids if segment_id not in known_ids]
         if unknown_ids:
             raise ValueError("Unknown segment ID(s) in performance plan: " + ", ".join(unknown_ids[:10]))
         selected_ids = set(segment_ids)
 
-    # Use one batch read for both annotations and the public batch summary.
+    # Counts come from the entries' columns and the batches are read once for
+    # the public batch summary: neither needs a unit or a record decoded.
+    counts = performance_entries.record_counts(session, plan)
+    total = performance_entries.unit_count(session, plan)
     batches = _batches(session, plan.id)
-    annotations: dict[str, dict[str, Any]] = {}
-    for batch in batches:
-        if batch.status == "completed":
-            annotations.update(deepcopy(batch.annotations_json or {}))
-    annotations.update(deepcopy(plan.manual_annotations_json or {}))
     selected_plan = session.scalar(
         select(m.GenerationPlan).where(m.GenerationPlan.session_id == plan.session_id)
     )
@@ -766,10 +966,14 @@ def describe_plan(
     review_segments: list[dict[str, Any]] | None = None
     if on_revision and plan.status == "adopted":
         changed_count, review_count, review_segments = 0, 0, []
-        if signature != plan.base_signature:
+        if not signature_matches(
+            session, plan.plan_revision_id, plan.base_signature, live=signature
+        ):
+            # The judgement reads a whole unit only for the blocks whose text
+            # changed; this branch needs the counts and the first review
+            # blocks, so it passes no records of its own.
             validity = plan_validity(
-                session, plan, plan.plan_revision_id, annotations=annotations,
-                counts_only=True,
+                session, plan, plan.plan_revision_id, counts_only=True
             )
             changed_count = len(validity.changed_ids)
             review_count = len(validity.review)
@@ -778,18 +982,20 @@ def describe_plan(
                 for ordinal, segment_id in validity.review[:20]
             ]
     job = session.get(m.Job, plan.job_id) if plan.job_id else None
-    candidate_units = [
-        unit
-        for unit in plan.units_json
-        if selected_ids is None or str(unit["id"]) in selected_ids
-    ]
+    build_units = include_units and view in {"annotations", "full"}
     structural_filter = filter in {"dialogue", "unresolved"}
     structures: dict[str, dict[str, Any] | None] = {}
-    filtered_units = []
-    for unit in candidate_units:
-        record = annotations.get(str(unit["id"]))
-        structure = None
-        if structural_filter:
+    if structural_filter:
+        # Deciding these two needs each unit's parsed markup, so they read
+        # every unit and every record and filter in Python. No SQL test can
+        # answer them without parsing, and they are rarely used.
+        annotations: dict[str, dict[str, Any]] = _annotations(session, plan)
+        filtered_units = []
+        for unit in _units(session, plan):
+            if selected_ids is not None and str(unit["id"]) not in selected_ids:
+                continue
+            record = annotations.get(str(unit["id"]))
+            structure = None
             xml = record_markup(record) or unit.get("speech_xml")
             if isinstance(xml, str):
                 structure = parse_speech_markup(
@@ -799,16 +1005,27 @@ def describe_plan(
                     characters=_characters(plan),
                 ).public()
             structures[str(unit["id"])] = structure
-        if _matches_filter(filter, unit, record, structure):
-            filtered_units.append(unit)
-
-    filtered_total = len(filtered_units)
-    build_units = include_units and view in {"annotations", "full"}
-    page_units = filtered_units[offset : offset + limit] if build_units else []
+            if _matches_filter(filter, unit, record, structure):
+                filtered_units.append(unit)
+        filtered_total = len(filtered_units)
+        page_units = filtered_units[offset : offset + limit] if build_units else []
+        page_records = annotations
+    else:
+        filtered_total, page_units = performance_entries.unit_page(
+            session,
+            plan,
+            filter=filter,
+            block_ids=selected_ids,
+            offset=offset,
+            limit=limit if build_units else None,
+        )
+        page_records = performance_entries.annotations(
+            session, plan, [str(unit["id"]) for unit in page_units]
+        )
     public_items = []
     for unit in page_units:
         key = str(unit["id"])
-        record = annotations.get(key)
+        record = page_records.get(key)
         structure = structures.get(key)
         if view == "annotations":
             if structure is None and not structural_filter:
@@ -844,17 +1061,11 @@ def describe_plan(
         "review_segments": review_segments,
         "created_at": plan.created_at.isoformat(),
         "adopted_at": plan.adopted_at.isoformat() if plan.adopted_at else None,
-        "total": len(plan.units_json),
+        "total": total,
         "filtered_total": filtered_total,
-        "analysed_count": len(annotations),
-        "steered_count": sum(
-            (record_annotation(a) or {}).get("decision") == "steer"
-            for a in annotations.values()
-        ),
-        "locked_count": sum(
-            bool((record_annotation(a) or {}).get("locked"))
-            for a in annotations.values()
-        ),
+        "analysed_count": counts.records,
+        "steered_count": counts.steered,
+        "locked_count": counts.locked,
         **(
             {
                 "copied_from_id": copied["plan_id"],
@@ -915,10 +1126,14 @@ def _context_settings(plan: m.PerformancePlan) -> dict[str, Any]:
     }
 
 
-def batch_prompt(plan: m.PerformancePlan, batch: m.PerformanceBatch) -> dict[str, Any]:
-    units = _unit_map(plan)
+def batch_prompt(
+    session, plan: m.PerformancePlan, batch: m.PerformanceBatch
+) -> dict[str, Any]:
+    units = _unit_map(session, plan, list(batch.segment_ids_json))
     contexts = semantic_context_window(
-        plan.units_json, _context_settings(plan), target_ids=set(batch.segment_ids_json)
+        _units(session, plan),
+        _context_settings(plan),
+        target_ids=set(batch.segment_ids_json),
     )
     xml_mode = _annotation_format(plan) == "xml"
     items = []
@@ -1007,7 +1222,7 @@ def claim_batch(
         "ordinal": batch.ordinal,
         "lease_token": batch.lease_token,
         "lease_expires_at": expires_at.isoformat(),
-        "batch": batch_prompt(plan, batch),
+        "batch": batch_prompt(session, plan, batch),
     }
 
 
@@ -1078,7 +1293,7 @@ def submit_batch(
         or (batch.status == "leased" and (expires_at is None or expires_at <= m.utcnow()))
     ):
         raise RevisionConflict("The performance batch lease is no longer valid.")
-    units = _unit_map(plan)
+    units = _unit_map(session, plan, list(batch.segment_ids_json))
     with session.begin_nested():
         characters = _characters(plan)
         controls = None
@@ -1118,6 +1333,11 @@ def submit_batch(
             "completed", annotations, digest,
         )
         batch.usage_json = deepcopy(usage or {})
+        # The plan's entries carry the accepted records from now on, and a
+        # manual record is left as it is. The batch keeps its own copy.
+        performance_entries.set_annotations(
+            session, plan, annotations, manual=False
+        )
         if controls is not None:
             plan.settings_json = {
                 **plan.settings_json,
@@ -1147,32 +1367,17 @@ def edit_annotations(
         raise RevisionConflict(
             "Performance annotations changed. Refresh before editing."
         )
-    units, previous = _unit_map(plan), _annotations(session, plan)
-    controls = get_generation_controls(session, plan.session_id)
-    # A manual reviewer can reference characters added after draft creation.
-    # Historical identities remain available for inspecting older annotations.
-    characters = {item["id"]: item for item in _characters(plan)}
-    characters.update({item["id"]: item for item in controls["characters"]})
-    plan.settings_json = {**plan.settings_json,
-        "character_dictionary": list(characters.values()),
-        "character_dictionary_revision": controls["revision"],
-    }
-    manual = deepcopy(plan.manual_annotations_json or {})
-    seen = set()
-    for item in items:
-        key = item["segment_id"]
-        if key in seen or key not in units:
-            raise ValueError(
-                "Manual edits must name distinct segments in this speech plan."
-            )
-        seen.add(key)
-        record = _normalize_item(plan, units[key], item, automatic=False)
-        if previous.get(key, {}).get("locked") and not unlock_locked:
-            raise RevisionConflict(
-                "Explicitly unlock the protected manual annotation before changing it."
-            )
-        manual[key] = record
-    plan.manual_annotations_json = manual
+    keys = [item["segment_id"] for item in items]
+    edited = _edited_records(
+        session,
+        plan,
+        _unit_map(session, plan, keys),
+        performance_entries.annotations(session, plan, keys),
+        items,
+        unlock_locked,
+        get_generation_controls(session, plan.session_id),
+    )
+    performance_entries.set_annotations(session, plan, edited, manual=True)
     plan.version += 1
     return {"id": plan.id, "version": plan.version, "updated": len(items)}
 
@@ -1188,6 +1393,10 @@ def adopt_plan(
 
     assert_session_idle(session, plan.session_id)
     _assert_current(session, plan, editable=True)
+    if not plan.base_signature.startswith(SIGNATURE_PREFIX):
+        # The draft was just asserted current, so the value it carries can be
+        # rewritten in the format every new signature is written in.
+        plan.base_signature = plan_signature(session, plan.plan_revision_id)
     if plan.version != expected_version:
         raise RevisionConflict(
             "The performance plan changed. Review its current version before adoption."
@@ -1220,28 +1429,28 @@ def adopt_plan(
         raise RevisionConflict(
             "Release active analysis leases before adopting the performance plan."
         )
-    annotations = _annotations(session, plan)
-    missing = [unit["id"] for unit in plan.units_json if unit["id"] not in annotations]
+    missing = performance_entries.unannotated(session, plan)
     if missing and not accept_unanalysed:
         raise ValueError(
             f"{len(missing)} blocks have not been analysed. Explicitly accept them unchanged or finish analysis."
         )
     if missing:
-        manual = deepcopy(plan.manual_annotations_json or {})
+        units = _unit_map(session, plan, missing)
+        accepted: dict[str, dict[str, Any]] = {}
         for key in missing:
-            unit = _unit_map(plan)[key]
+            unit = units[key]
             if _annotation_format(plan) == "xml":
-                manual[key] = normalized_record(
+                accepted[key] = normalized_record(
                     unit["spoken_text"],
                     key,
                     {"speech_xml": unit["speech_xml"]},
                     _characters(plan),
                 )
             else:
-                manual[key] = PerformanceAnnotation(
+                accepted[key] = PerformanceAnnotation(
                     reason="Accepted unchanged during manual review."
                 ).model_dump(mode="json", by_alias=True)
-        plan.manual_annotations_json = manual
+        performance_entries.set_annotations(session, plan, accepted, manual=True)
     for previous in session.scalars(
         select(m.PerformancePlan).where(
             m.PerformancePlan.plan_revision_id == plan.plan_revision_id,
@@ -1264,6 +1473,186 @@ def adopt_plan(
     }
 
 
+def amend_adopted_plan(
+    session,
+    session_id: str,
+    request: PerformancePlanCreateRequest,
+    tts_settings: dict[str, Any],
+    *,
+    source: m.PerformancePlan,
+    signature: str,
+    block_hashes: dict[str, str],
+    items: list[dict[str, Any]],
+    unlock_locked: bool,
+) -> tuple[m.PerformancePlan, dict[str, Any]] | None:
+    """Write the plan a manual copy of ``source``, one edit and an adoption leave.
+
+    The three calls rebuild every unit and record of the plan for the blocks
+    they do not change; this lists the source's entries for those and writes
+    only the entries that differ, for the touched blocks and for those whose
+    entry a copy would write otherwise. Returns ``None``, having written
+    nothing, when a precondition of that shortcut does not hold; the caller
+    then runs the three calls as before.
+    """
+
+    revision_id = request.expected_plan_revision_id
+    record = session.get(m.SessionRecord, session_id)
+    if (
+        record is None
+        or source.session_id != session_id
+        or source.plan_revision_id != revision_id
+        or source.status != "adopted"
+        or _annotation_format(source) != "xml"
+        or not signature_matches(
+            session, revision_id, source.base_signature, live=signature
+        )
+    ):
+        return None
+    adopted = _adopted_plan(session, revision_id)
+    selected = session.scalar(
+        select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id)
+    )
+    if (
+        adopted is None
+        or adopted.id != source.id
+        or selected is None
+        or selected.active_revision_id != revision_id
+    ):
+        return None
+    entry_states = performance_entries.states(session, source)
+    # A block whose entry holds a unit made from the block as it is now is a
+    # unit block: the unit's hash covers the block's content, voice, reference
+    # and removed flag, which are all a unit records about its block. Only the
+    # other blocks need their rows read to learn which of them are spoken.
+    unit_blocks = {
+        block_id
+        for block_id, state in entry_states.items()
+        if state.has_unit
+        and state.source_hash is not None
+        and state.source_hash == block_hashes.get(block_id)
+    }
+    unit_blocks.update(
+        _spoken_blocks(
+            session, revision_id, [b for b in block_hashes if b not in unit_blocks]
+        )
+    )
+    touched = {item["segment_id"] for item in items}
+    if not touched <= unit_blocks:
+        return None
+    if any(
+        block_id not in entry_states or not entry_states[block_id].has_record
+        for block_id in unit_blocks
+    ):
+        # Every unit needs its record: without them the new plan would have
+        # batches and accepted-unchanged records, which this does not write.
+        return None
+    listed: list[str] = []
+    copied: list[str] = []
+    record_only: list[str] = []
+    for block_id, state in entry_states.items():
+        if block_id in unit_blocks:
+            if (
+                block_id not in touched
+                and state.has_unit
+                and state.has_record
+                and state.has_structure
+                and state.unit_markup_is_record
+                and state.source_hash == block_hashes.get(block_id)
+            ):
+                listed.append(block_id)
+            else:
+                copied.append(block_id)
+        elif state.has_record:
+            if state.has_unit:
+                record_only.append(block_id)
+            else:
+                listed.append(block_id)
+    read_ids = sorted({*copied, *record_only})
+    records: dict[str, dict[str, Any]] = (
+        performance_entries.annotations(session, source, read_ids) if read_ids else {}
+    )
+    segments = (
+        list(
+            session.scalars(
+                select(m.GenerationSegment)
+                .where(
+                    m.GenerationSegment.plan_revision_id == revision_id,
+                    m.GenerationSegment.id.in_(copied),
+                )
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        )
+        if copied
+        else []
+    )
+    units = {
+        segment.id: _copy_unit(unit, records.get(segment.id))
+        for segment, unit in _block_units(session, revision_id, segments, block_hashes)
+    }
+    controls = get_generation_controls(session, session_id)
+    plan = m.PerformancePlan(
+        session_id=session_id,
+        plan_revision_id=revision_id,
+        base_signature=signature,
+        settings_json=_draft_settings(
+            request,
+            tts_settings,
+            workflow_kind=str(record.workflow_kind),
+            adopted=source,
+            copied_from={
+                "plan_id": source.id,
+                "copied_count": sum(
+                    state.has_record for state in entry_states.values()
+                ),
+                "skipped_count": 0,
+            },
+            dictionary=(controls.get("characters") or [], controls.get("revision") or 0),
+        ),
+        status="adopted",
+        version=_ADOPTED_PLAN_VERSION,
+        adopted_at=m.utcnow(),
+    )
+    session.add(plan)
+    session.flush()
+    edited = _edited_records(
+        session,
+        plan,
+        {block_id: units[block_id] for block_id in touched},
+        performance_entries.annotations(session, source, sorted(touched)),
+        items,
+        unlock_locked,
+        controls,
+    )
+    written = {block_id: records[block_id] for block_id in read_ids}
+    written.update(edited)
+    performance_entries.share(session, plan, source, listed)
+    performance_entries.write_plan(
+        session,
+        plan,
+        [units[segment.id] for segment in segments if segment.id in units],
+        written,
+    )
+    for previous in session.scalars(
+        select(m.PerformancePlan).where(
+            m.PerformancePlan.plan_revision_id == revision_id,
+            m.PerformancePlan.status == "adopted",
+            m.PerformancePlan.id != plan.id,
+        )
+    ):
+        previous.status = "superseded"
+    from .output_assembly_lifecycle import mark_output_assemblies_stale
+
+    mark_output_assemblies_stale(session, session_id)
+    session.flush()
+    return plan, {
+        "id": plan.id,
+        "status": plan.status,
+        "version": plan.version,
+        "plan_revision_id": plan.plan_revision_id,
+        "accepted_unchanged": 0,
+    }
+
+
 def _adopted_plan(session, revision_id: str) -> m.PerformancePlan | None:
     return session.scalar(
         select(m.PerformancePlan).where(
@@ -1273,128 +1662,674 @@ def _adopted_plan(session, revision_id: str) -> m.PerformancePlan | None:
     )
 
 
-def _moved_markup(
-    xml: str, old_id: str, new_id: str, text: str, characters: list[dict[str, Any]]
-) -> str:
-    """Give markup validated for ``text`` its block's new id.
+def adopted_plan_id(session, revision_id: str) -> str | None:
+    """The ID of the plan adopted on ``revision_id``, if any."""
+    plan = _adopted_plan(session, revision_id)
+    return plan.id if plan is not None else None
 
-    Canonical markup only needs its root id changed; anything else is parsed
-    and remapped in full.
+
+def _derived_record(
+    target: m.GenerationSegment,
+    spoken: str,
+    parents: list[str],
+    usable: Mapping[str, Mapping[str, Any]],
+    characters: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """The entry of a block made from other blocks, or ``None``.
+
+    A split, merge or re-segmentation writes the new block's own markup as a
+    slice or join of its parents' effective markup, which is the parents'
+    entries when each has one that holds. Only then is the block's own markup
+    the reviewed casting, so only then does it become the block's entry. A
+    lock on any parent is kept; a reason is kept when the parents share it.
     """
-    from .generation_cast_runtime import remap_markup
+    entries = [usable.get(parent) for parent in parents]
+    if not entries or any(entry is None or record_markup(entry) is None for entry in entries):
+        return None
+    xml = (target.speech_plan_json or {}).get("speech_xml")
+    if not isinstance(xml, str) or not xml:
+        return None
+    reasons = {str(entry.get("reason") or "") for entry in entries if entry is not None}
+    try:
+        return normalized_record(
+            spoken,
+            target.id,
+            {
+                "speech_xml": xml,
+                "locked": any(entry.get("locked") is True for entry in entries if entry is not None),
+                "reason": reasons.pop() if len(reasons) == 1 else "",
+            },
+            characters,
+        )
+    except ValueError:
+        return None
 
-    prefix = f'<segment id="{old_id}"'
-    if xml.startswith(prefix):
-        return f'<segment id="{new_id}"' + xml[len(prefix) :]
-    return remap_markup(xml, new_id, text, characters)
+
+class CarriedPlan(NamedTuple):
+    """A plan carried onto a revision, and the signature the carry read for it.
+
+    The signature describes the new revision: the carry read it to stamp the
+    plan, and a caller that then asks whether the plan needs a review would
+    otherwise read it a second time.
+    """
+
+    plan: m.PerformancePlan
+    signature: str
 
 
 def carry_adopted_plan(
-    session, source_revision_id: str, revision_id: str, lineage: dict[str, list[str]]
-) -> m.PerformancePlan | None:
-    """Adopt the restore target's plan on the revision a restore just wrote.
+    session,
+    source_revision_id: str,
+    revision_id: str,
+    lineage: dict[str, list[str]],
+    *,
+    source_parts: tuple[str, dict[str, str]] | None = None,
+    created_without_source: Collection[str] = (),
+    own_markup_decides: bool = False,
+) -> CarriedPlan | None:
+    """Adopt the source revision's plan on a revision derived from it.
 
-    A restore copies its target's blocks exactly, so the target's adopted plan
-    fits them as it is; only the block IDs change. Nothing is remapped onto
-    different words or structure: a block that no longer matches its entry
-    carries nothing, and the restored revision then needs a plan of its own
-    as before.
+    ``lineage`` maps each source block to the blocks it became. The plan
+    follows the blocks one at a time:
 
-    A plan stale on its own revision (an edit made after adoption) carries
-    stale in the same way: each entry stays on the text it was made for, the
-    carried plan keeps the source's ``base_signature``, and ``plan_validity``
-    judges it per block on the new revision, so it reports the same changed
-    and review blocks as the source.
+    - A block the new revision keeps lists the source plan's entry as it is, a
+      stale source plan's included: each entry stays on the text it was made
+      for, so ``plan_validity`` judges the new revision as it judged the
+      source. Only a fitting plan's entry made without a current block hash or
+      a structure field, or holding markup in an older form, is rewritten,
+      once.
+    - A block that became exactly one block with the same spoken text keeps
+      its unit and entry; only the block ID changes, so its entry is written
+      again under the new ID.
+    - A block made from other blocks (a split half, a merge, a re-segmented
+      range) takes its entry from its own speech markup (``_derived_record``).
+    - A block that gets no entry gets no unit, which the per-block judgement
+      reports as needing review.
+
+    The carried plan fits its revision as a whole only when the source plan
+    was current and every spoken block got an entry. Otherwise it keeps the
+    source's ``base_signature`` and is judged per block. Nothing is carried
+    when no block got an entry, or when an incomplete plan would read as
+    fitting its revision.
+
+    ``source_parts`` is the source revision's signature and block shares as
+    the edit path read them, which save a second read of a long revision.
+    Under ``VERIFY_ENV`` the carry recomputes them and fails when they differ.
+
+    ``created_without_source`` names blocks the new revision creates that no
+    source block's lineage maps to. The plan store passes it when it stores a
+    plan again: an edit never creates a block without a source, but a
+    preparation does when text is added, and without it such a block would get
+    no unit and the carried plan would still read as fitting its revision.
+
+    ``own_markup_decides`` is set by the plan store too. An edit writes a
+    successor's own markup from its source's, so a block that replaced one
+    block with the same spoken text keeps that block's entry whatever its own
+    markup says. A preparation takes each block's markup from the records it
+    is given, and they may say something else than they said before. With
+    this set, such a block keeps the entry only while its own markup is its
+    predecessor's. Otherwise the entry is not carried: when it holds on the
+    source revision, is unlocked and says what the predecessor's own markup
+    said, the plan had followed the source there, and the block takes its
+    entry from its own markup as a block made from other blocks does; in
+    every other case (an entry someone set or locked, one that needed review
+    already, a block that had no markup or has none now) the block gets no
+    entry and needs review. A carry that leaves no block with an entry
+    carries nothing, as ever.
     """
     source = _adopted_plan(session, source_revision_id)
     if source is None:
         return None
-    source_signature, source_hashes = plan_signature_parts(session, source_revision_id)
-    stale = source.base_signature != source_signature
+    if source_parts is None:
+        source_signature, source_hashes = plan_signature_parts(
+            session, source_revision_id
+        )
+    else:
+        source_signature, source_hashes = source_parts
+        if os.environ.get(VERIFY_ENV) == "1" and plan_signature_parts(
+            session, source_revision_id
+        ) != (source_signature, source_hashes):
+            raise AssertionError(
+                "The handed-down signature no longer describes revision "
+                f"{source_revision_id}: its blocks changed before the carry."
+            )
+    stale = not signature_matches(
+        session, source_revision_id, source.base_signature, live=source_signature
+    )
+    if not source.base_signature.startswith(SIGNATURE_PREFIX):
+        # A stamp from before the upgrade can only be compared by hashing the
+        # whole revision the old way, on every read. It is settled here, on
+        # the first edit after the upgrade: the current signature when the
+        # plan fits, a value that never fits when it does not. What is given
+        # up: such a plan fitting again if its blocks are edited back exactly.
+        source.base_signature = (
+            STALE_SIGNATURE_PREFIX + source.base_signature if stale else source_signature
+        )
     signature, block_hashes = plan_signature_parts(session, revision_id)
-    segments = {
-        row.id: row
-        for row in session.scalars(
-            select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == revision_id)
+    # What the plan keeps is listed, not written: the source's own entry rows
+    # for the blocks both revisions list. Only what an entry cannot be listed
+    # as, and what the edit created, is read and written.
+    kept = plan_blocks.kept_blocks(session, source_revision_id, revision_id)
+    unmapped = sorted(block for block in kept if lineage.get(block) != [block])
+    if unmapped:
+        raise AssertionError(
+            "A block the new revision keeps is not carried as itself: "
+            + ", ".join(unmapped[:5])
+        )
+    entry_states = performance_entries.kept_states(
+        session, source, source_revision_id, revision_id
+    )
+    listed: set[str] = set()
+    rewritten: set[str] = set()
+    for block_id, state in entry_states.items():
+        if not state.has_unit:
+            # A source block without a unit is not carried, as it never was.
+            continue
+        # A fitting plan's unit is listed when nothing about it needs the form
+        # this code writes: markup in its own root, a hash that is still the
+        # block's, and the four structure fields. A stale plan's unit keeps
+        # what it was planned with, so only its markup can need rewriting.
+        current = state.has_structure and state.source_hash == block_hashes.get(
+            block_id
+        )
+        # A stale plan's unit moves its hash along when the hash was the
+        # source block's and the block's own hash changed between the two
+        # revisions (a kept block marked removed): that unit is rewritten.
+        moves_hash = (
+            state.source_hash is not None
+            and state.source_hash == source_hashes.get(block_id)
+            and source_hashes.get(block_id) != block_hashes.get(block_id)
+        )
+        if state.canonical and (current or (stale and not moves_hash)):
+            listed.add(block_id)
+        else:
+            rewritten.add(block_id)
+    parents: dict[str, list[str]] = {}
+    for old, children in lineage.items():
+        for child in children:
+            parents.setdefault(child, []).append(old)
+    created = (
+        {child for children in lineage.values() for child in children}
+        | set(created_without_source)
+    ) - kept
+    # Read units and records only for what is rewritten and for the blocks the
+    # edit created a block from.
+    read_ids = sorted(
+        rewritten | {old for block in created for old in parents.get(block, [])}
+    )
+    characters = _characters(source)
+    source_annotations: dict[str, dict[str, Any]] = (
+        performance_entries.annotations(session, source, read_ids) if read_ids else {}
+    )
+    # The entries that hold on the source revision as it is now.
+    usable: Mapping[str, Mapping[str, Any]] = source_annotations
+    if stale and read_ids:
+        usable = {
+            key: entry["annotation"]
+            for key, entry in plan_validity(
+                session,
+                source,
+                source_revision_id,
+                annotations=source_annotations,
+                block_ids=read_ids,
+            ).entries.items()
+        }
+    source_units = (
+        performance_entries.unit_map(session, source, read_ids) if read_ids else {}
+    )
+    source_spoken = {
+        block_id: optimized_text or text or ""
+        for block_id, text, optimized_text in session.execute(
+            select(
+                m.GenerationSegment.id,
+                m.GenerationSegment.text,
+                m.GenerationSegment.optimized_text,
+            ).where(
+                m.GenerationSegment.plan_revision_id == source_revision_id,
+                m.GenerationSegment.id.in_(read_ids),
+            )
         )
     }
-    characters = _characters(source)
-    annotations = _annotations(session, source)
-    units: list[dict[str, Any]] = []
-    records: dict[str, dict[str, Any]] = {}
-    for unit in source.units_json:
-        children = lineage.get(str(unit["id"])) or []
-        target = segments.get(children[0]) if len(children) == 1 else None
-        spoken = str(unit["spoken_text"])
-        if target is None:
+    # A preparation's records decide each block's own markup, so what the
+    # predecessors' own markup said is read as well.
+    source_own_markup: dict[str, str | None] = {}
+    if own_markup_decides and read_ids:
+        source_own_markup = {
+            block_id: (speech_plan or {}).get("speech_xml") or None
+            for block_id, speech_plan in session.execute(
+                select(
+                    m.GenerationSegment.id,
+                    m.GenerationSegment.speech_plan_json,
+                ).where(
+                    m.GenerationSegment.plan_revision_id == source_revision_id,
+                    m.GenerationSegment.id.in_(read_ids),
+                )
+            )
+        }
+    targets = {
+        row.id: row
+        for row in session.scalars(
+            select(m.GenerationSegment)
+            .where(
+                m.GenerationSegment.plan_revision_id == revision_id,
+                m.GenerationSegment.id.in_(sorted(created | rewritten)),
+            )
+            .order_by(m.GenerationSegment.ordinal)
+        )
+    }
+
+    def moved_from(target: m.GenerationSegment) -> str | None:
+        """The one source block ``target`` is an unchanged copy of."""
+        olds = parents.get(target.id) or []
+        if len(olds) != 1 or len(lineage[olds[0]]) != 1:
             return None
+        spoken = target.optimized_text or target.text or ""
+        return olds[0] if source_spoken.get(olds[0]) == spoken else None
+
+    def own_markup_kept(target: m.GenerationSegment, old: str) -> bool:
+        """Whether ``target``'s own markup is what ``old``'s own markup was."""
+        if old == target.id:
+            # A kept block whose unit is rewritten: the same row.
+            return True
+        own = (target.speech_plan_json or {}).get("speech_xml") or None
+        before = source_own_markup.get(old)
+        if own is None or before is None:
+            return own is None and before is None
+        try:
+            return own == moved_markup(
+                before, old, target.id, target.optimized_text or target.text or "", characters
+            )
+        except ValueError:
+            return False
+
+    # A unit for each spoken block this carry writes, as a new plan would
+    # build it, without markup.
+    fresh_units: dict[str, dict[str, Any]] = {
+        target.id: unit
+        for target, unit in _block_units(
+            session,
+            revision_id,
+            list(targets.values()),
+            block_hashes,
+            check_size=False,
+        )
+    }
+    units: dict[str, dict[str, Any]] = {}
+    records: dict[str, dict[str, Any]] = {}
+    copies: set[str] = set()
+    for target in targets.values():
+        old = moved_from(target)
+        if old is None:
+            continue
+        if own_markup_decides and not own_markup_kept(target, old):
+            # The records gave this block other markup than its predecessor
+            # had, so the old entry no longer says what the source says.
+            entry = usable.get(old)
+            before = source_own_markup.get(old)
+            if (
+                entry is not None
+                and entry.get("locked") is not True
+                and before is not None
+                and record_markup(entry) == before
+            ):
+                # The plan had followed the source here, and follows it again:
+                # the entry comes from the block's own markup, below, when it
+                # has any.
+                continue
+            # The plan and the source disagree: no entry, so the block needs
+            # review.
+            copies.add(target.id)
+            continue
+        copies.add(target.id)
+        unit = source_units.get(old)
+        if unit is None:
+            continue
         if stale:
             # The unit keeps the text, hash and fields it was planned with, so
             # the new revision is judged exactly as the source was. Its block
             # hash moves only while its source block is unchanged; an edited
             # block keeps the old hash, so ``copy_from_id`` still sees the edit.
-            moved = {**deepcopy(unit), "id": target.id, "ordinal": target.ordinal}
+            moved = {**unit, "id": target.id, "ordinal": target.ordinal}
             source_hash = unit.get("source_hash")
-            if source_hash and source_hash == source_hashes.get(str(unit["id"])):
+            if source_hash and source_hash == source_hashes.get(old):
                 moved["source_hash"] = block_hashes[target.id]
-        elif target.removed or (target.optimized_text or target.text) != spoken:
-            return None
         else:
-            # The source is current, so the restored blocks are exactly what
-            # its entries were made for: a plan made before block hashes gains
-            # them.
+            # A current plan's blocks are exactly what its entries were made
+            # for, so the unit takes its block's fields as they are now: a
+            # plan made before units recorded a block hash or the structure
+            # fields gains them, and is not sent to review for lacking them
+            # when another block of the carried plan needs one.
             moved = {
-                **deepcopy(unit),
+                **unit,
+                **fresh_units.get(target.id, {}),
                 "id": target.id,
                 "ordinal": target.ordinal,
                 "source_hash": block_hashes[target.id],
             }
-        record = deepcopy(annotations.get(str(unit["id"])))
+        spoken = str(unit["spoken_text"])
+        record = source_annotations.get(old)
         try:
             if isinstance(unit.get("speech_xml"), str):
-                moved["speech_xml"] = _moved_markup(
-                    unit["speech_xml"], str(unit["id"]), target.id, spoken, characters
+                moved["speech_xml"] = moved_markup(
+                    unit["speech_xml"], old, target.id, spoken, characters
                 )
             if record is not None and (xml := record_markup(record)):
-                record[SPEECH_XML_KEY] = _moved_markup(
-                    xml, str(unit["id"]), target.id, spoken, characters
-                )
+                # A new record: ``usable`` is a filtered view of this one.
+                record = {
+                    **record,
+                    SPEECH_XML_KEY: moved_markup(xml, old, target.id, spoken, characters),
+                }
         except ValueError:
-            # Markup that no longer validates is not carried; the restore
-            # itself must still succeed.
-            return None
+            # Markup that no longer validates is not carried; the edit that
+            # wrote the revision must still succeed.
+            continue
+        units[target.id] = moved
         if record is not None:
             records[target.id] = record
-        units.append(moved)
+    for target_id, fresh in fresh_units.items():
+        if target_id in copies:
+            continue
+        record = _derived_record(
+            targets[target_id],
+            fresh["spoken_text"],
+            parents.get(target_id) or [],
+            usable,
+            characters,
+        )
+        if record is None:
+            continue
+        units[target_id] = {**fresh, "speech_xml": record_markup(record)}
+        records[target_id] = record
+    # A listed block that holds a record passes the old test whatever its text
+    # says, so only the other kept blocks need their text read.
+    complete = not stale and all(
+        block not in listed and block in records
+        for block in _spoken_blocks(
+            session,
+            revision_id,
+            kept - {block for block in listed if entry_states[block].has_record},
+        )
+    )
+    complete = complete and all(key in records for key in fresh_units)
+    if not (listed or units) or (
+        not complete
+        and signature_matches(session, revision_id, source.base_signature, live=signature)
+    ):
+        return None
     plan = m.PerformancePlan(
         session_id=source.session_id,
         plan_revision_id=revision_id,
-        # A stale source stays stale in the same way on the new revision.
-        base_signature=source.base_signature if stale else signature,
+        base_signature=signature if complete else source.base_signature,
         settings_json={
             **deepcopy(source.settings_json),
             "carried_from_plan_id": source.id,
             "base_adopted_plan_id": None,
             "base_adopted_plan_version": None,
         },
-        units_json=units,
-        manual_annotations_json=records,
         status="adopted",
         adopted_at=m.utcnow(),
     )
     session.add(plan)
     session.flush()
-    return plan
+    # A kept block with a unit is either listed or rewritten, so the entries
+    # the listing leaves out are exactly the ones this carry writes again. The
+    # check costs two sets and is always made.
+    shared = performance_entries.share_kept(
+        session, plan, source, source_revision_id, revision_id, rewritten
+    )
+    if shared != listed:
+        raise AssertionError(
+            "A carry listed the wrong entries: "
+            + ", ".join(sorted(shared ^ listed)[:5])
+        )
+    performance_entries.write_plan(
+        session,
+        plan,
+        sorted(units.values(), key=lambda unit: unit["ordinal"]),
+        records,
+    )
+    return CarriedPlan(plan=plan, signature=signature)
 
 
-def has_review_blocks(session, plan: m.PerformancePlan) -> bool:
+def _spoken_blocks(session, revision_id: str, block_ids: Iterable[str]) -> set[str]:
+    """Those of these blocks the revision lists with speech, as units see them.
+
+    One Core select, in chunks, of the four fields a unit's spoken text needs.
+    """
+
+    ids = sorted(block_ids)
+    spoken: set[str] = set()
+    for start in range(0, len(ids), 500):
+        for block_id, text, optimized_text, removed in session.execute(
+            select(
+                m.GenerationSegment.id,
+                m.GenerationSegment.text,
+                m.GenerationSegment.optimized_text,
+                m.GenerationSegment.removed,
+            ).where(
+                m.GenerationSegment.plan_revision_id == revision_id,
+                m.GenerationSegment.id.in_(ids[start : start + 500]),
+            )
+        ):
+            if not removed and (optimized_text or text or "").strip():
+                spoken.add(block_id)
+    return spoken
+
+
+def rename_blocks(
+    session,
+    revision_id: str,
+    renamed: Mapping[str, str],
+    spoken: Mapping[str, str],
+) -> None:
+    """Move a revision's speaker-plan entries to their blocks' successors.
+
+    A content write on a block that other revisions also list goes to a
+    successor with the same content, so every unit, entry and batch of this
+    revision's plans keeps its hash, text, ordinal and status; only the block
+    ID it names moves. ``renamed`` maps an old block ID to its successor's;
+    ``spoken`` gives each successor's text, for an annotation whose block has
+    no unit in the plan.
+    """
+
+    if not renamed:
+        return
+    plans = list(
+        session.scalars(
+            select(m.PerformancePlan).where(
+                m.PerformancePlan.plan_revision_id == revision_id
+            )
+        )
+    )
+    if not plans:
+        return
+    for plan in plans:
+        characters = _characters(plan)
+        # Only the entries that move are read: a long book's plan holds an
+        # entry for every block, and one edit moves one of them. The successor
+        # has already taken the block's place in the revision, so the unit is
+        # read without it being listed.
+        units: dict[str, dict[str, Any]] = {}
+        for old_id in renamed:
+            held = performance_entries.unit(session, plan, old_id)
+            if held is not None:
+                units[old_id] = held
+        records = performance_entries.annotations(session, plan, list(renamed))
+        for old_id, new_id in renamed.items():
+            unit = units.get(old_id)
+            record = records.get(old_id)
+            if unit is None and record is None:
+                continue
+            # As when a plan is carried to a new revision, markup is checked
+            # against the text its entry was planned with.
+            text = str(
+                (unit.get("spoken_text") if unit is not None else None)
+                or spoken.get(new_id)
+                or ""
+            )
+            try:
+                if unit is not None:
+                    unit = {**unit, "id": new_id}
+                    if isinstance(unit.get("speech_xml"), str):
+                        unit["speech_xml"] = moved_markup(
+                            unit["speech_xml"], old_id, new_id, text, characters
+                        )
+                if record is not None and (xml := record_markup(record)) is not None:
+                    record = {
+                        **record,
+                        SPEECH_XML_KEY: moved_markup(
+                            xml, old_id, new_id, text, characters
+                        ),
+                    }
+            except ValueError:
+                # Markup that no longer validates is not kept, as in
+                # carry_adopted_plan: the edit that needed the successor must
+                # still succeed, and the block is left for review.
+                performance_entries.drop(session, plan, [old_id])
+                continue
+            performance_entries.move(session, plan, old_id, new_id, unit, record)
+        moved_batches = [
+            batch
+            for batch in session.scalars(
+                select(m.PerformanceBatch).where(
+                    m.PerformanceBatch.performance_plan_id == plan.id
+                )
+            )
+            if _batch_mentions(batch, renamed)
+        ]
+        for batch in moved_batches:
+            listed = list(batch.segment_ids_json or [])
+            if any(value in renamed for value in listed):
+                batch.segment_ids_json = [
+                    renamed.get(value, value) for value in listed
+                ]
+            annotations = dict(batch.annotations_json or {})
+            if any(key in renamed for key in annotations):
+                batch.annotations_json = {
+                    renamed.get(key, key): value for key, value in annotations.items()
+                }
+
+
+def _batch_mentions(batch: m.PerformanceBatch, renamed: Mapping[str, str]) -> bool:
+    """Whether a batch names any of these blocks, in its selection or results."""
+
+    return any(value in renamed for value in batch.segment_ids_json or []) or any(
+        key in renamed for key in dict(batch.annotations_json or {})
+    )
+
+
+def adopted_plan_fits(session, revision_id: str) -> bool | None:
+    """Whether the revision's adopted plan fits it now, or ``None`` without one."""
+
+    plan = _adopted_plan(session, revision_id)
+    if plan is None:
+        return None
+    return signature_matches(session, revision_id, plan.base_signature)
+
+
+def follow_block_edits(
+    session,
+    revision_id: str,
+    block_ids: Iterable[str],
+    *,
+    fitted_before: bool | None,
+) -> None:
+    """Rewrite a fitted plan's entries for the blocks an edit changed.
+
+    A block's content can change without the plan going stale: the plan fits
+    its revision while its ``base_signature`` equals the revision's signature,
+    and until then nothing is judged block by block. So after an edit that
+    changed block content, a plan that fits every block it is judged against
+    takes the blocks' new units and the entries the judgement rebased onto
+    them, and is stamped with the revision's new signature, so it fits again.
+
+    ``fitted_before`` says whether the plan fitted the revision just before the
+    edit, read there because the edit changes that fact. The judgement then
+    covers the edited blocks alone; a plan that did not fit is judged on the
+    whole revision, so one edit heals a plan an earlier edit left stale. A block
+    that needs review leaves the plan as it was: it stays stale and is judged
+    block by block, as before.
+    """
+
+    if fitted_before is None:
+        return
+    plan = _adopted_plan(session, revision_id)
+    if plan is None:
+        return
+    edited = [str(value) for value in block_ids]
+    validity = plan_validity(
+        session, plan, revision_id, block_ids=edited if fitted_before else None
+    )
+    if validity.review:
+        return
+    targets = [
+        block_id
+        for block_id in validity.changed_ids
+        if block_id in validity.entries
+    ]
+    targets.extend(
+        block_id
+        for block_id in edited
+        if block_id in validity.entries and block_id not in targets
+    )
+    if not targets:
+        return
+    rows = {
+        row.id: row
+        for row in session.scalars(
+            select(m.GenerationSegment)
+            .where(
+                m.GenerationSegment.plan_revision_id == revision_id,
+                m.GenerationSegment.id.in_(targets),
+            )
+            .order_by(m.GenerationSegment.ordinal)
+        )
+    }
+    if not rows:
+        return
+    hashes = block_hashes(session, revision_id, list(rows))
+    units = {
+        row.id: unit
+        for row, unit in _block_units(
+            session, revision_id, list(rows.values()), hashes, check_size=False
+        )
+    }
+    for block_id, fresh in units.items():
+        record = validity.entries[block_id]["annotation"]
+        unit = dict(fresh)
+        markup = record_markup(record)
+        if markup is not None:
+            unit["speech_xml"] = markup
+        performance_entries.replace_entry(session, plan, block_id, unit, record)
+    plan.base_signature = plan_signature(session, revision_id)
+    plan.version += 1
+    session.flush()
+
+
+def has_review_blocks(
+    session, plan: m.PerformancePlan, *, live: str | None = None
+) -> bool:
     """Whether a block of the plan's own revision needs a new review.
 
     A plan that fits its revision as a whole has none and is not judged, as
     every other read checks the signature first: judged, a plan whose units
     predate the structure fields would send every block to review.
+
+    ``live`` is the revision's signature as a caller read it in this
+    transaction, which saves the read here. Under ``VERIFY_ENV`` a handed-down
+    signature is checked against the revision before it is trusted.
     """
-    if plan.base_signature == plan_signature(session, plan.plan_revision_id):
+
+    if live is not None and os.environ.get(VERIFY_ENV) == "1":
+        if plan_signature(session, plan.plan_revision_id) != live:
+            raise AssertionError(
+                "The handed-down signature no longer describes revision "
+                f"{plan.plan_revision_id}: its blocks changed before the "
+                "review answer was read."
+            )
+    if signature_matches(
+        session, plan.plan_revision_id, plan.base_signature, live=live
+    ):
         return False
     return bool(plan_validity(session, plan, plan.plan_revision_id, counts_only=True).review)
 
@@ -1427,6 +2362,44 @@ def _lineage_ancestors(session, revision_id: str) -> Iterator[str]:
         yield cursor
 
 
+# Set on a revision once its user chose to generate without the speaker plan
+# its lineage adopted. Topology edits copy a revision's settings to the
+# revision they write, and the plan store copies the choice when it stores a
+# plan again and some block's text lives on, so the choice follows the blocks;
+# a revision stored from wholly new text starts without it. The choice names
+# the plan it was made for, and holds only while that plan is the one the
+# revision would go without: once a later plan is adopted in the lineage, a
+# revision without it is asked again.
+SPEAKER_PLAN_WAIVER_KEY = "_speaker_plan_waiver"
+
+
+def speaker_plan_waiver(session, revision_id: str) -> str | None:
+    """The plan ``revision_id`` was acknowledged to go without, if it names one."""
+    settings = session.scalar(
+        select(m.GenerationPlanRevision.settings_json).where(
+            m.GenerationPlanRevision.id == revision_id
+        )
+    )
+    if not isinstance(settings, dict):
+        return None
+    acknowledgement = settings.get(SPEAKER_PLAN_WAIVER_KEY)
+    if not isinstance(acknowledgement, dict):
+        return None
+    plan_id = acknowledgement.get("plan_id")
+    return plan_id if isinstance(plan_id, str) else None
+
+
+def waive_speaker_plan(session, revision_id: str, plan_id: str) -> None:
+    """Record that ``revision_id`` generates without the lineage plan ``plan_id``."""
+    revision = session.get(m.GenerationPlanRevision, revision_id)
+    if revision is None:
+        return
+    revision.settings_json = {
+        **(revision.settings_json or {}),
+        SPEAKER_PLAN_WAIVER_KEY: {"plan_id": plan_id},
+    }
+
+
 def missing_speaker_plan(
     session, revision_id: str, settings: dict[str, Any]
 ) -> dict[str, Any] | None:
@@ -1436,60 +2409,18 @@ def missing_speaker_plan(
     markup, so a revision that lost its plan voices its dialogue as narration.
     ``None`` when casting is off, performance is on (which refuses on its
     own), this revision has an adopted plan, or no ancestor adopted one.
+    ``None`` too when the revision was acknowledged to go without that plan
+    (``waive_speaker_plan``); an acknowledgement given for another plan does
+    not count.
     """
     if not settings.get("casting_enabled") or settings.get("performance_enabled"):
         return None
-    return ancestor_adopted_plan(session, revision_id)
-
-
-def _has_own_speech(speech_xml: Any, voice: Any, voice_id: Any, speaker: Any) -> bool:
-    """Whether a block is cast without a speaker plan.
-
-    Without an adopted plan, cast rendering voices a block from its own
-    ``speech_xml``, gives its block voice to the whole block, or casts its
-    source speaker label (through ``source_speakers``, else as dialogue). Only
-    a block with none of them falls back to the narrator.
-    """
-    return any(
-        isinstance(value, str) and value.strip()
-        for value in (speech_xml, voice, voice_id, speaker)
-    )
-
-
-def blocks_without_own_speech(session, revision_id: str) -> list[tuple[int, str]]:
-    """``(ordinal, id)`` of the spoken blocks that would fall back to the narrator.
-
-    These carry no speech markup, block voice or speaker label of their own
-    (``_has_own_speech``). A block is spoken, as the speaker plan validity
-    rules count it, when it is not removed and its spoken text
-    (``optimized_text`` or ``text``) is not blank.
-    """
-    rows = session.execute(
-        select(
-            m.GenerationSegment.ordinal,
-            m.GenerationSegment.id,
-            m.GenerationSegment.text,
-            m.GenerationSegment.optimized_text,
-            m.GenerationSegment.speech_plan_json,
-            m.GenerationSegment.voice,
-            m.GenerationSegment.voice_id,
-            m.GenerationSegment.speaker,
-        )
-        .where(
-            m.GenerationSegment.plan_revision_id == revision_id,
-            m.GenerationSegment.removed.is_(False),
-        )
-        .order_by(m.GenerationSegment.ordinal)
-    ).all()
-    narrated = []
-    for ordinal, segment_id, text, optimized_text, speech_plan, voice, voice_id, speaker in rows:
-        if not str(optimized_text or text or "").strip():
-            continue
-        xml = speech_plan.get("speech_xml") if isinstance(speech_plan, dict) else None
-        if _has_own_speech(xml, voice, voice_id, speaker):
-            continue
-        narrated.append((int(ordinal), str(segment_id)))
-    return narrated
+    notice = ancestor_adopted_plan(session, revision_id)
+    if notice is None:
+        return None
+    if speaker_plan_waiver(session, revision_id) == notice["plan_id"]:
+        return None
+    return notice
 
 
 def ancestor_adopted_plan(
@@ -1546,89 +2477,35 @@ def _lineage_plan_clause(notice: dict[str, Any]) -> str:
     )
 
 
-def refuse_missing_speaker_plan(
-    session,
-    revision_id: str,
-    settings: dict[str, Any],
-    *,
-    from_generation_start: bool = True,
-) -> None:
+def refuse_missing_speaker_plan(session, revision_id: str, settings: dict[str, Any]) -> None:
     """Refuse a cast run that would silently drop an earlier speaker plan.
 
-    The generation start and regenerate refuse any revision that lost its
-    lineage's plan and offer to start again with ``allow_without_speaker_plan``.
-    The other paths (workflow audio stage, its preflight, recast) can run from a
-    source that carries its own speech markup, and have no acknowledgement, so
-    with ``from_generation_start=False`` they refuse only when a spoken block
-    would fall back to the narrator (``blocks_without_own_speech``), name those
-    blocks, and point to the generation start instead.
+    Called from ``freeze_speech_snapshot``, which every path that synthesises
+    from a revision passes: the generation start and regenerate, the workflow
+    audio stage and its preflight, recast, and the staged revisions of
+    voiceover repair and regroup. The generation start accepts
+    ``allow_without_speaker_plan`` and stores that choice on the revision, so
+    the other paths then pass too.
     """
     notice = missing_speaker_plan(session, revision_id, settings)
     if notice is None:
         return
-    if from_generation_start:
-        raise ValueError(
-            "Casting is on, but this speech plan has no adopted speaker plan, so its "
-            "dialogue would be voiced as narration. "
-            f"{_lineage_plan_clause(notice)} Copy it to this revision and adopt it, "
-            "or start again with allow_without_speaker_plan to voice each block from "
-            "its own markup."
-        )
-    narrated = blocks_without_own_speech(session, revision_id)
-    if not narrated:
-        return
-    # Blocks are numbered from 1, as the speaker plan panel lists them.
-    listed = _listed_blocks(
-        [f"block {ordinal + 1} ({segment_id})" for ordinal, segment_id in narrated]
-    )
     raise ValueError(
-        "Casting is on, but this speech plan has no adopted speaker plan, and "
-        f"{_narrated_blocks_clause(len(narrated))}: {listed}. "
-        f"{_lineage_plan_clause(notice)} Copy it to this revision and adopt it (a "
-        "revision stored from new source text keeps none of its entries, so the copy "
-        "needs analysis and review first), or "
-        'generate from the generation start with "Generate without the speaker plan" '
-        "(allow_without_speaker_plan) to voice each block from its own markup."
+        "Casting is on, but this speech plan has no adopted speaker plan, so its "
+        "dialogue would be voiced as narration. "
+        f"{_lineage_plan_clause(notice)} Copy it to this revision and adopt it, "
+        'or start generation once with "Generate without the speaker plan" '
+        "(allow_without_speaker_plan) to voice each block from its own markup; "
+        "that choice is kept for this revision and the revisions edited or "
+        "prepared again from it."
     )
-
-
-def _listed_blocks(labels: list[str]) -> str:
-    """The first five block labels, then how many more there are."""
-    more = f" and {len(labels) - 5} more" if len(labels) > 5 else ""
-    return ", ".join(labels[:5]) + more
-
-
-def _narrated_blocks_clause(count: int) -> str:
-    if count == 1:
-        return (
-            "1 spoken block has no speech markup, block voice or speaker label of its own, "
-            "so it would be voiced by the narrator"
-        )
-    return (
-        f"{count} spoken blocks have no speech markup, block voice or speaker label of "
-        "their own, so they would be voiced by the narrator"
-    )
-
-
-def _stored_from_speech_blocks(session, revision_id: str) -> bool:
-    """Whether a direct dubbing job stored this revision itself, not an edit of it."""
-    revision = session.get(m.GenerationPlanRevision, revision_id)
-    if revision is not None and revision.operation_json:
-        return False
-    source_id = (revision.settings_json or {}).get("_source_artifact_id") if revision else None
-    if not source_id:
-        return False
-    artifact = session.get(m.Artifact, str(source_id))
-    return artifact is not None and artifact.role == "speech_blocks"
 
 
 def no_adopted_performance_plan_message(session, revision_id: str) -> str:
     """The performance-on refusal, naming the lineage plan when one exists."""
     message = "Performance is enabled, but this speech plan has no adopted performance plan."
     notice = ancestor_adopted_plan(session, revision_id)
-    if notice is None or _stored_from_speech_blocks(session, revision_id):
-        # A direct dubbing job stores another revision on its next run, so a
-        # plan copied to this one cannot help it.
+    if notice is None:
         return f"{message} Adopt one or disable performance."
     return (
         f"{message} {_lineage_plan_clause(notice)} "
@@ -1644,6 +2521,7 @@ def freeze_performance_snapshot(
     plan: m.PerformancePlan | None = None,
     annotations: dict[str, Any] | None = None,
     base_signature: str | None = None,
+    block_ids: Iterable[str] | None = None,
 ) -> None:
     """Freeze adopted performance, reusing guarded reads from the same snapshot.
 
@@ -1652,6 +2530,14 @@ def freeze_performance_snapshot(
     plan is judged per segment: unchanged and fitted entries are frozen, and
     the segments that need a new review are listed in ``review_segment_ids``.
     Refusing a run that includes one is the run-start freeze's job.
+
+    ``block_ids`` freezes those blocks only, for a listing page whose readers
+    take one row at a time. The fit check still reads the whole revision's
+    signature, because it decides whether the plan fits at all, and the frozen
+    snapshot carries its ``scope`` so a scoped one can never pass for a whole
+    one. Every caller that stores the snapshot passes no ``block_ids``; a
+    stored snapshot can still carry a scope, set by
+    ``narrow_performance_snapshot`` after the pause map is built.
     """
     if plan is not None and (
         plan.plan_revision_id != revision_id or plan.status != "adopted"
@@ -1671,21 +2557,47 @@ def freeze_performance_snapshot(
         if base_signature is not None
         else plan_signature(session, revision_id)
     )
-    if annotations is None:
-        annotations = _annotations(session, plan)
+    scope = (
+        None
+        if block_ids is None
+        else list(dict.fromkeys(str(value) for value in block_ids))
+    )
     review_ids: list[str] | None = None
-    if plan.base_signature != signature:
-        validity = plan_validity(session, plan, revision_id, annotations=annotations)
+    if not signature_matches(session, revision_id, plan.base_signature, live=signature):
+        # The judgement reads the records it freezes (the unchanged entries
+        # and the fit candidates); a whole read here would decode every record
+        # of the revision to hand it on, and the whole freeze is its caller.
+        validity = plan_validity(
+            session, plan, revision_id, annotations=annotations, block_ids=scope
+        )
         frozen_annotations = validity.entries
         review_ids = list(validity.review_ids)
     else:
+        if annotations is None:
+            annotations = (
+                _annotations(session, plan)
+                if scope is None
+                else performance_entries.annotations(session, plan, scope)
+            )
         frozen_annotations = {
             unit["id"]: {
                 "text_hash": unit["text_hash"],
-                "annotation": deepcopy(annotations[unit["id"]]),
+                "annotation": annotations[unit["id"]],
             }
-            for unit in plan.units_json
+            for unit in _units(session, plan, scope)
         }
+    if "character_dictionary" in plan.settings_json:
+        dictionary = deepcopy(plan.settings_json.get("character_dictionary") or [])
+        dictionary_revision = plan.settings_json.get(
+            "character_dictionary_revision", 0
+        )
+    else:
+        # A block's own markup was written against the project's characters,
+        # and a plan with no dictionary of its own has nothing else to read it
+        # with; the run keeps what it froze.
+        controls = get_generation_controls(session, plan.session_id)
+        dictionary = deepcopy(controls["characters"])
+        dictionary_revision = controls["revision"]
     frozen: dict[str, Any] = {
         "schema_version": 1,
         "id": plan.id,
@@ -1693,19 +2605,43 @@ def freeze_performance_snapshot(
         "plan_revision_id": revision_id,
         "base_signature": plan.base_signature,
         "annotation_format": _annotation_format(plan),
-        "character_dictionary": deepcopy(
-            plan.settings_json.get("character_dictionary") or []
-        ),
-        "character_dictionary_revision": plan.settings_json.get(
-            "character_dictionary_revision", 0
-        ),
+        "character_dictionary": dictionary,
+        "character_dictionary_revision": dictionary_revision,
         "annotations": frozen_annotations,
     }
     if review_ids is not None:
         # Only a changed plan carries the key, so an unchanged plan freezes
         # exactly as before.
         frozen["review_segment_ids"] = review_ids
+    if scope is not None:
+        # A scoped snapshot says which blocks it may speak for.
+        frozen["scope"] = sorted(scope)
     snapshot["performance_snapshot"] = frozen
+
+
+def narrow_performance_snapshot(
+    snapshot: dict[str, Any], block_ids: Iterable[str]
+) -> None:
+    """Keep the frozen annotations of ``block_ids`` and name them as the scope.
+
+    A run of some blocks freezes the whole snapshot so that its pause map can
+    read every block's adopted markup, and cuts the stored annotations once the
+    map is built. A block without an entry, a blank one, simply has none. Every
+    other key stays as frozen, ``review_segment_ids`` included: that list is a
+    statement about the revision when the run started.
+    """
+    frozen = snapshot.get("performance_snapshot")
+    if not frozen:
+        return
+    scope = sorted({str(value) for value in block_ids})
+    wanted = set(scope)
+    annotations = frozen.get("annotations") or {}
+    frozen["annotations"] = {
+        block_id: value
+        for block_id, value in annotations.items()
+        if block_id in wanted
+    }
+    frozen["scope"] = scope
 
 
 def performance_for_segment(
@@ -1718,6 +2654,9 @@ def performance_for_segment(
         )
     entry = (frozen.get("annotations") or {}).get(segment_id)
     if entry is None:
+        if outside_frozen_scope(frozen, segment_id):
+            # Absence in a scoped freeze is not a change: say which it is.
+            raise ValueError(OUTSIDE_FROZEN_SCOPE)
         raise ValueError(
             "The generation segment is absent from the adopted performance snapshot."
         )
@@ -1736,6 +2675,8 @@ def speech_markup_for_segment(
     frozen = snapshot.get("performance_snapshot") or {}
     entry = (frozen.get("annotations") or {}).get(segment_id)
     if entry is None:
+        if outside_frozen_scope(frozen, segment_id):
+            raise ValueError(OUTSIDE_FROZEN_SCOPE)
         raise ValueError(
             "The generation segment is absent from the adopted performance snapshot."
         )
@@ -1758,7 +2699,7 @@ def speech_markup_for_segment(
 
 @dataclass(slots=True)
 class _PreviewState:
-    plan: m.PerformancePlan
+    plan: PlanLike
     units: dict[str, dict[str, Any]]
     annotations: dict[str, Any]
     characters: list[dict[str, Any]]
@@ -1766,26 +2707,36 @@ class _PreviewState:
     contexts: dict[str, Any]
 
 
-def _prepare_previews(session, plan, settings, segment_ids) -> _PreviewState:
-    """Share guarded database/context reads within one compilation-only batch."""
-    _assert_current(session, plan)
+def _prepare_previews(session, plan: PlanLike, settings, segment_ids) -> _PreviewState:
+    """Share guarded database/context reads within one compilation-only batch.
+
+    Every read is for the segments the batch previews: their units, their
+    records, and the neighbours their context window reads.
+    """
+    if not isinstance(plan, TransientPlan):
+        _assert_current(session, plan)
     controls = get_generation_controls(session, plan.session_id)
     characters = list({
         item["id"]: item for item in [*_characters(plan), *controls["characters"]]
     }.values())
+    targets = set(segment_ids)
     return _PreviewState(
-        plan, _unit_map(plan), _annotations(session, plan), characters, controls,
+        plan,
+        _unit_map(session, plan, list(targets)),
+        {} if isinstance(plan, TransientPlan) else performance_entries.annotations(session, plan, targets),
+        characters,
+        controls,
         semantic_context_window(
-            plan.units_json,
+            _context_units(session, plan, targets, settings),
             {**settings, "tts_context_mode": settings.get("tts_context_mode") or "off"},
-            target_ids=set(segment_ids),
+            target_ids=targets,
         ),
     )
 
 
 def preview_segment(
     session,
-    plan: m.PerformancePlan,
+    plan: PlanLike,
     segment_id: str,
     settings: dict[str, Any],
     *,
@@ -1805,11 +2756,20 @@ def preview_segment(
     if _prepared is not None and _prepared.plan is not plan:
         raise ValueError("Prepared preview state belongs to another performance plan.")
     if _prepared is None:
-        _assert_current(session, plan)
-    unit = (_prepared.units if _prepared else _unit_map(plan)).get(segment_id)
+        if isinstance(plan, TransientPlan):
+            units, saved_annotations = _unit_map(session, plan, [segment_id]), {}
+        else:
+            _assert_current(session, plan)
+            units, saved_annotations = (
+                _unit_map(session, plan, [segment_id]),
+                performance_entries.annotations(session, plan, [segment_id]),
+            )
+    else:
+        units, saved_annotations = _prepared.units, _prepared.annotations
+    unit = units.get(segment_id)
     if unit is None:
         raise KeyError(segment_id)
-    saved = (_prepared.annotations if _prepared else _annotations(session, plan)).get(segment_id)
+    saved = saved_annotations.get(segment_id)
     characters = _prepared.characters if _prepared else _characters(plan)
     controls = _prepared.controls if _prepared else None
     if session is not None and speech_xml is not None:
@@ -1838,7 +2798,7 @@ def preview_segment(
         selected_record = {}
     stage("normalization")
     contexts = _prepared.contexts if _prepared else semantic_context_window(
-        plan.units_json,
+        _context_units(session, plan, {segment_id}, settings),
         {
             **settings,
             "tts_context_mode": settings.get("tts_context_mode") or "off",

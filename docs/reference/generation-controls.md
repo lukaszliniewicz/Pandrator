@@ -37,8 +37,10 @@ generation also offers **Continue unfinished audio…**. This opens a preview fo
 the project's active speech plan using the failed run's saved voice and
 settings. Completed recordings stay selected; only missing, edited, or failed
 blocks are generated after confirmation. The continuation is recorded as a new
-run, preserving the failed attempt in history. Restore a project from Trash
-before continuing its work.
+run, preserving the failed attempt in history. It lists the recordings it keeps
+rather than copying them, so a block's selected take stays the one it was and
+still names the run that made it. Restore a project from Trash before
+continuing its work.
 
 The same continuation action in **Generation** always starts with the
 preserving choice, including when viewing history. **Regenerate everything**
@@ -108,7 +110,9 @@ optimized blocks. Double-click a segment, press F2 in its text, or use its penci
 to open the wording editor. Display options can hide the audio columns, show
 direction details, switch to script/subtitle wording, and filter segments.
 Hiding audio columns preserves the selected run and take choices. **Speech plans** contains the current
-plan's review state, Mark reviewed, and details/version history. The help button
+plan's review state, Mark reviewed, and details/version history. A block that
+several plan revisions share has one take selection, so an older revision
+shows the block's current take. The help button
 explains blocks, phrases, XML and keyboard controls without a permanent help bar.
 
 Use a block number or its delivery button for whole-block actions. Select words
@@ -317,9 +321,13 @@ changing only assembly pauses can reuse existing takes. Saved takes and resumed
 runs keep their original pacing.
 
 A failed or canceled part cannot publish a partial segment take. Run snapshots
-pin accepted annotations, identities, and casting. A new run uses current reviewed
+pin accepted annotations, identities, and casting for the blocks the run
+renders; a block it keeps has no entry there. A new run uses current reviewed
 settings. Audio reuse compares effective requests and voice references so
-renaming a character or editing notes does not require new audio.
+renaming a character or editing notes does not require new audio. A voice
+reference changed after a run was queued fails that run only when it changes
+how a block the run renders would sound; blocks it keeps that the change
+touches are shown as needing new audio instead.
 
 ## Passive MCP workflow
 
@@ -396,7 +404,8 @@ speech** (or **Reset to script** in the speech editor) to make both match again.
 Speech-only edits never replace the display wording.
 
 Selecting an older audio run also selects its saved generation settings. That
-settings source survives text edits that create a new plan revision, and applies
+settings source survives text edits, including those that copy the plan into a
+new revision because it was reviewed or used, and applies
 to both segment regeneration and the Generate audio dialog. Provider, model,
 voice, language and explicit TTS speed are retained; assembly slowdown remains a
 separate setting.

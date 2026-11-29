@@ -9,12 +9,15 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select
 
-from pandrator.logic.speech_performance import compile_performance
+from pandrator.logic.speech_markup import parse_speech_markup
+from pandrator.logic.speech_performance import compile_performance, content_hash
 from pandrator.web import models as m
+from pandrator.web import performance_entries, plan_blocks
 from pandrator.web import performance_plans as plans
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import AudioIdentityContext
+from pandrator.web.speech_annotation_records import record_markup
 from pandrator.web.speech_plan_preview import preview_speech_segment
 from pandrator.web.speech_plan_workspace import (
     freeze_speech_snapshot,
@@ -249,7 +252,7 @@ def test_no_worker_vocalizations_locks_or_text_mutations(case):
 def test_stale_text_fails_adoption(case):
     plan = create(case)
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, case["segment_ids"][1])
+        segment = plan_blocks.block_by_id(session, case["segment_ids"][1])
         segment.text = "Changed source"
     response = case["post"](
         "/" + plan["id"] + "/adopt",
@@ -322,10 +325,10 @@ def test_effective_audio_identity_is_per_segment_and_changes_with_adoption(case)
     with case["services"]["database"].session() as session:
         ctx = AudioIdentityContext(session, settings)
         first = ctx.for_segment(
-            session.get(m.GenerationSegment, case["segment_ids"][0])
+            plan_blocks.block_by_id(session, case["segment_ids"][0])
         )
         second = ctx.for_segment(
-            session.get(m.GenerationSegment, case["segment_ids"][1])
+            plan_blocks.block_by_id(session, case["segment_ids"][1])
         )
     assert "performance_request_hash" not in first
     assert "performance_request_hash" in second
@@ -460,7 +463,7 @@ def test_missing_performance_is_inspectable_but_generation_still_rejects_it(case
     }
     with case["services"]["database"].session() as session:
         identity = AudioIdentityContext(session, snapshot).for_segment(
-            session.get(m.GenerationSegment, case["segment_ids"][0])
+            plan_blocks.block_by_id(session, case["segment_ids"][0])
         )
         assert identity["performance_request_hash"] == "unavailable"
         with pytest.raises(ValueError, match="no adopted performance"):
@@ -711,13 +714,22 @@ def _adopted(case, *, locked=True, **options):
 
 def _change(case, index, **values):
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, case["segment_ids"][index])
+        segment = plan_blocks.block_by_id(session, case["segment_ids"][index])
         for key, value in values.items():
             setattr(segment, key, value)
 
 
 def _items(plan):
     return {item["id"]: item for item in plan["items"]}
+
+
+def _drop_carried_plan(case, revision_id):
+    """Leave the revision as one written before plans followed the blocks."""
+    with case["services"]["database"].session() as session:
+        for plan in session.scalars(
+            select(m.PerformancePlan).where(m.PerformancePlan.plan_revision_id == revision_id)
+        ):
+            session.delete(plan)
 
 
 @pytest.mark.parametrize("locked", [True, False])
@@ -754,10 +766,15 @@ def test_copy_of_stale_plan_made_before_block_hashes_compares_recorded_fields(ca
     adopted = _adopted(case)
     with case["services"]["database"].session() as session:
         plan = session.get(m.PerformancePlan, adopted["id"])
-        plan.units_json = [
-            {key: value for key, value in unit.items() if key != "source_hash"}
-            for unit in plan.units_json
-        ]
+        units = performance_entries.unit_map(session, plan)
+        performance_entries.set_units(
+            session,
+            plan,
+            [
+                {key: value for key, value in unit.items() if key != "source_hash"}
+                for unit in units.values()
+            ],
+        )
     _change(case, 0, text="The request was rejected outright.")
     copied = create(case, copy_from_id=adopted["id"])
     assert (copied["copied_count"], copied["skipped_count"]) == (2, 1)
@@ -813,20 +830,75 @@ def test_restore_carries_the_adopted_plan_without_a_new_review(case, annotation_
         assert (markup is not None) == (annotation_format == "xml")
 
 
+def test_a_stored_performance_snapshot_can_be_narrowed_after_its_pause_map(case):
+    """A run of some blocks cuts the annotations it stores and names them."""
+    from copy import deepcopy
+
+    from pandrator.web.generation_performance_snapshot import (
+        freeze_generation_performance_snapshot,
+    )
+
+    _adopted(case)
+    snapshot: dict = {"tts": {"performance_enabled": True}}
+    with case["services"]["database"].session() as session:
+        freeze_generation_performance_snapshot(
+            session, case["revision_id"], snapshot
+        )
+    frozen = snapshot["performance_snapshot"]
+    assert set(frozen["annotations"]) == set(case["segment_ids"])
+    assert "scope" not in frozen
+    before = deepcopy(frozen)
+    kept = [case["segment_ids"][1], case["segment_ids"][0], case["segment_ids"][1]]
+    plans.narrow_performance_snapshot(snapshot, kept)
+    assert frozen["scope"] == sorted(set(kept))
+    assert set(frozen["annotations"]) == set(kept)
+    assert frozen["annotations"][kept[0]] == before["annotations"][kept[0]]
+    narrowed = {"annotations", "scope"}
+    assert (
+        {key: value for key, value in frozen.items() if key not in narrowed}
+        == {key: value for key, value in before.items() if key not in narrowed}
+    )
+    # A snapshot without one changes nothing, and neither does a second cut.
+    empty: dict = {"tts": {"performance_enabled": True}}
+    plans.narrow_performance_snapshot(empty, kept)
+    assert "performance_snapshot" not in empty
+    plans.narrow_performance_snapshot(snapshot, [case["segment_ids"][0]])
+    assert frozen["scope"] == [case["segment_ids"][0]]
+    assert set(frozen["annotations"]) == {case["segment_ids"][0]}
+
+    # One freeze cannot narrow the cast alone and every per-block map at once.
+    snapshot = {"tts": {"performance_enabled": True}}
+    with case["services"]["database"].session() as session, pytest.raises(
+        ValueError, match="narrow the cast alone"
+    ):
+        freeze_generation_performance_snapshot(
+            session,
+            case["revision_id"],
+            snapshot,
+            _freeze_segment_ids=[case["segment_ids"][0]],
+            _cast_freeze_segment_ids=[case["segment_ids"][0]],
+        )
+
+
 def test_restore_of_a_current_plan_with_units_made_before_structure_fields_needs_no_review(case):
     # Judged per block, such units would all need review; a plan that fits its
     # revision as a whole is not judged, so the restore needs none.
     adopted = _adopted(case)
     with case["services"]["database"].session() as session:
         plan = session.get(m.PerformancePlan, adopted["id"])
-        plan.units_json = [
-            {
-                key: value
-                for key, value in unit.items()
-                if key not in {"speaker", "language", "node_kind", "section_id"}
-            }
-            for unit in plan.units_json
-        ]
+        units = performance_entries.unit_map(session, plan)
+        performance_entries.set_units(
+            session,
+            plan,
+            [
+                {
+                    key: value
+                    for key, value in unit.items()
+                    if key not in {"speaker", "language", "node_kind", "section_id"}
+                }
+                for unit in units.values()
+            ],
+        )
     assert not get(case, adopted)["stale"]
     result = case["services"]["generation"].revise_topology(
         case["session_id"],
@@ -838,10 +910,11 @@ def test_restore_of_a_current_plan_with_units_made_before_structure_fields_needs
     assert not carried["stale"] and carried["review_segment_count"] == 0
 
 
-def test_a_topology_batch_carries_no_adopted_plan_and_needs_performance_review(case):
-    # A batch holds only splits and merges, which carry no adopted plan, so
-    # the new revision has none and ``performance`` is true by that reason.
-    _adopted(case)
+def test_a_topology_batch_carries_the_plan_and_reviews_only_the_new_blocks(case):
+    # A batch carries the adopted plan through its splits and merges as a
+    # single edit does. A legacy direction does not follow a split block, so
+    # exactly the blocks the batch created need a new review.
+    adopted = _adopted(case)
     revision = case["revision_id"]
     response = case["client"].post(
         f"/api/v1/sessions/{case['session_id']}/generation-plan/topology/batch",
@@ -861,14 +934,17 @@ def test_a_topology_batch_carries_no_adopted_plan_and_needs_performance_review(c
     result = response.get_json()
     assert result["plan_revision_id"] != revision
     assert result["review_required"]["performance"] is True
-    with case["services"]["database"].session() as session:
-        adopted = session.scalars(
-            select(m.PerformancePlan).where(
-                m.PerformancePlan.plan_revision_id == result["plan_revision_id"],
-                m.PerformancePlan.status == "adopted",
-            )
-        ).all()
-    assert adopted == []
+    carried = get(case, {"id": result["carried_performance_plan_id"]})
+    assert carried["status"] == "adopted" and carried["stale"]
+    assert carried["carried_from_id"] == adopted["id"]
+    assert carried["plan_revision_id"] == result["plan_revision_id"]
+    halves = result["lineage"][case["segment_ids"][0]]
+    source, items = _items(adopted), _items(carried)
+    assert carried["review_segment_count"] == 2
+    assert {segment["id"] for segment in carried["review_segments"]} == set(halves)
+    for old in case["segment_ids"][1:]:
+        (new,) = result["lineage"][old]
+        assert items[new]["annotation"] == source[old]["annotation"]
 
 
 @pytest.mark.parametrize("change", ["fits", "structure", "removed"])
@@ -1041,6 +1117,7 @@ def test_cast_start_is_refused_when_the_revision_lost_its_speaker_plan(case):
         {"action": "split", "segment_id": case["segment_ids"][1], "cursor": 3, "text_layer": "display"},
     )
     revision_id = split["plan_revision_id"]
+    _drop_carried_plan(case, revision_id)
     settings = {"casting_enabled": True}
     with case["services"]["database"].session() as session:
         notice = plans.missing_speaker_plan(session, revision_id, settings)
@@ -1065,7 +1142,7 @@ def test_cast_start_is_refused_when_the_revision_lost_its_speaker_plan(case):
     assert started["id"]
 
 
-def test_speaker_plan_refusal_has_one_rule_and_two_endings(case):
+def test_speaker_plan_refusal_has_one_rule(case):
     adopted = _adopted(case)
     split = case["services"]["generation"].revise_topology(
         case["session_id"],
@@ -1073,60 +1150,187 @@ def test_speaker_plan_refusal_has_one_rule_and_two_endings(case):
         {"action": "split", "segment_id": case["segment_ids"][1], "cursor": 3, "text_layer": "display"},
     )
     revision_id = split["plan_revision_id"]
+    _drop_carried_plan(case, revision_id)
     settings = {"casting_enabled": True}
     with case["services"]["database"].session() as session:
-        # The fixture labels every block with a source speaker, which the
-        # workflow stage would voice without the plan; plain text has none.
-        for segment in session.scalars(
-            select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == revision_id)
-        ):
-            segment.speaker = None
-    with case["services"]["database"].session() as session:
-        with pytest.raises(ValueError) as start:
-            plans.refuse_missing_speaker_plan(session, revision_id, settings)
-        with pytest.raises(ValueError) as stage:
-            plans.refuse_missing_speaker_plan(
-                session, revision_id, settings, from_generation_start=False
-            )
-        plans.refuse_missing_speaker_plan(
-            session, revision_id, {}, from_generation_start=False
-        )
-    assert "start again with allow_without_speaker_plan" in str(start.value)
-    assert "Generate without the speaker plan" not in str(start.value)
-    assert 'generation start with "Generate without the speaker plan"' in str(stage.value)
-    assert "(allow_without_speaker_plan)" in str(stage.value)
-    for error in (start, stage):
-        assert adopted["id"] in str(error.value)
-        assert "adopted one (performance plan" in str(error.value)
-
-
-def test_the_stage_refusal_names_five_blocks_and_counts_the_rest(case):
-    _adopted(case)
-    split = case["services"]["generation"].revise_topology(
-        case["session_id"],
-        case["revision_id"],
-        {"action": "split", "segment_id": case["segment_ids"][1], "cursor": 3, "text_layer": "display"},
-    )
-    narrated = [(ordinal, f"segment-{ordinal}") for ordinal in range(7)]
-    with (
-        case["services"]["database"].session() as session,
-        patch.object(plans, "blocks_without_own_speech", return_value=narrated),
-    ):
+        notice = plans.missing_speaker_plan(session, revision_id, settings)
+        assert notice is not None
         with pytest.raises(ValueError) as refused:
-            plans.refuse_missing_speaker_plan(
-                session,
-                split["plan_revision_id"],
-                {"casting_enabled": True},
-                from_generation_start=False,
-            )
+            plans.refuse_missing_speaker_plan(session, revision_id, settings)
+        # No casting, no guard.
+        plans.refuse_missing_speaker_plan(session, revision_id, {})
+        # The acknowledgement is the other way through.
+        plans.waive_speaker_plan(session, revision_id, adopted["id"])
+        plans.refuse_missing_speaker_plan(session, revision_id, settings)
     message = str(refused.value)
-    assert (
-        "7 spoken blocks have no speech markup, block voice or speaker label of their "
-        "own, so they would be voiced by the narrator: block 1 (segment-0), "
-        "block 2 (segment-1), block 3 (segment-2), block 4 (segment-3), "
-        "block 5 (segment-4) and 2 more. "
-    ) in message
-    assert "segment-5" not in message and "segment-6" not in message
+    assert message.startswith(
+        "Casting is on, but this speech plan has no adopted speaker plan, so its "
+        "dialogue would be voiced as narration. "
+    )
+    assert f"Speech plan revision {notice['revision_number']} adopted one" in message
+    assert f"(performance plan {adopted['id']})" in message
+    assert '"Generate without the speaker plan" (allow_without_speaker_plan)' in message
+    assert "that choice is kept for this revision and the revisions edited or prepared again from it" in message
+
+
+def _lost_plan_revision(case):
+    """A revision on the lineage of an adopted plan that carries no plan itself."""
+    split = _revise(
+        case, case["revision_id"], action="split",
+        segment_id=case["segment_ids"][1], cursor=3, text_layer="display",
+    )
+    _drop_carried_plan(case, split["plan_revision_id"])
+    return split["plan_revision_id"]
+
+
+def _first_segment_id(case, revision_id):
+    with case["services"]["database"].session() as session:
+        return session.scalar(
+            select(m.GenerationSegment.id)
+            .where(m.GenerationSegment.plan_revision_id == revision_id)
+            .order_by(m.GenerationSegment.ordinal)
+        )
+
+
+def _last_segment_id(case, revision_id):
+    with case["services"]["database"].session() as session:
+        return session.scalar(
+            select(m.GenerationSegment.id)
+            .where(m.GenerationSegment.plan_revision_id == revision_id)
+            .order_by(m.GenerationSegment.ordinal.desc())
+        )
+
+
+def test_a_start_without_the_speaker_plan_is_remembered(case):
+    adopted = _adopted(case)
+    revision_id = _lost_plan_revision(case)
+    generation = case["services"]["generation"]
+    with pytest.raises(ValueError, match="no adopted speaker plan"):
+        generation.start(case["session_id"], run_override=_cast_override())
+    started = generation.start(
+        case["session_id"], run_override=_cast_override(), allow_without_speaker_plan=True
+    )
+    assert started["id"]
+    with case["services"]["database"].session() as session:
+        assert plans.missing_speaker_plan(
+            session, revision_id, {"casting_enabled": True}
+        ) is None
+        settings = session.get(m.GenerationPlanRevision, revision_id).settings_json
+        assert settings[plans.SPEAKER_PLAN_WAIVER_KEY] == {"plan_id": adopted["id"]}
+    preview = generation.preview_selection(
+        case["session_id"], run_override=_cast_override()
+    )
+    assert preview["missing_speaker_plan"] is None
+    # A second start without the flag is not refused by this guard.
+    restarted = generation.start(case["session_id"], run_override=_cast_override())
+    assert restarted["id"] != started["id"]
+
+
+def test_a_preview_or_refused_start_does_not_store_the_choice(case):
+    _adopted(case)
+    revision_id = _lost_plan_revision(case)
+    generation = case["services"]["generation"]
+    preview = generation.preview_selection(
+        case["session_id"], run_override=_cast_override()
+    )
+    assert preview["missing_speaker_plan"] is not None
+    prepared = generation.prepare_start(
+        case["session_id"], run_override=_cast_override(), allow_without_speaker_plan=True
+    )
+    try:
+        assert prepared["speaker_plan_waiver"]
+    finally:
+        generation.cleanup_prepared_start(prepared)
+    with case["services"]["database"].session() as session:
+        assert plans.speaker_plan_waiver(session, revision_id) is None
+
+
+def test_the_choice_follows_topology_edits(case):
+    adopted = _adopted(case)
+    revision_id = _lost_plan_revision(case)
+    with case["services"]["database"].session() as session:
+        plans.waive_speaker_plan(session, revision_id, adopted["id"])
+    split = _revise(
+        case, revision_id, action="split",
+        segment_id=_first_segment_id(case, revision_id), cursor=3, text_layer="display",
+    )
+    with case["services"]["database"].session() as session:
+        assert plans.speaker_plan_waiver(
+            session, split["plan_revision_id"]
+        ) == adopted["id"]
+    with case["services"]["database"].immediate_session() as session:
+        staged = case["services"]["generation"].revise_topology_in_session(
+            session,
+            case["session_id"],
+            split["plan_revision_id"],
+            {
+                "action": "split",
+                "segment_id": _last_segment_id(case, split["plan_revision_id"]),
+                "cursor": 10,
+                "text_layer": "display",
+            },
+            activate=False,
+        )
+        assert plans.speaker_plan_waiver(
+            session, staged["plan_revision_id"]
+        ) == adopted["id"]
+
+
+def test_restoring_an_unacknowledged_revision_is_not_acknowledged(case):
+    adopted = _adopted(case)
+    first = _lost_plan_revision(case)
+    second = _revise(
+        case, first, action="split",
+        segment_id=_first_segment_id(case, first), cursor=3, text_layer="display",
+    )["plan_revision_id"]
+    with case["services"]["database"].session() as session:
+        plans.waive_speaker_plan(session, second, adopted["id"])
+    restored = _revise(
+        case, second, action="restore", target_revision_id=first
+    )["plan_revision_id"]
+    with case["services"]["database"].session() as session:
+        # The restore writes the target's settings, which never held the choice.
+        assert plans.speaker_plan_waiver(session, restored) is None
+        with pytest.raises(ValueError, match="no adopted speaker plan"):
+            plans.refuse_missing_speaker_plan(
+                session, restored, {"casting_enabled": True}
+            )
+
+
+def test_storing_the_choice_keeps_the_snapshot_guard(case):
+    from pandrator.web.generation_start_preparation import snapshot_guard
+
+    adopted = _adopted(case)
+    revision_id = _lost_plan_revision(case)
+    with case["services"]["database"].session() as session:
+        before = snapshot_guard(session, case["session_id"], revision_id)
+        plans.waive_speaker_plan(session, revision_id, adopted["id"])
+        session.flush()
+        after = snapshot_guard(session, case["session_id"], revision_id)
+    assert before == after
+
+
+def test_the_guard_is_off_without_casting_or_with_performance(case):
+    _adopted(case)
+    revision_id = _lost_plan_revision(case)
+    base = {"service": "gemini", "model": "gemini-2.5-flash-tts", "voice": "Kore", "language": "en"}
+    with case["services"]["database"].session() as session:
+        # Casting on: this is the freeze the guard protects.
+        with pytest.raises(ValueError, match="no adopted speaker plan"):
+            freeze_speech_snapshot(
+                session, revision_id, {"tts": {**base, "casting_enabled": True}}
+            )
+        # No casting: a lost plan changes nothing about how blocks are voiced.
+        freeze_speech_snapshot(
+            session, revision_id, {"tts": {**base, "casting_enabled": False}}
+        )
+        # With performance on the refusal is the performance one.
+        with pytest.raises(ValueError, match="no adopted performance plan"):
+            freeze_speech_snapshot(
+                session,
+                revision_id,
+                {"tts": {**base, "casting_enabled": True, "performance_enabled": True}},
+            )
 
 
 def _set_tts(case, **values):
@@ -1147,6 +1351,7 @@ def test_performance_on_error_names_the_lineage_plan(case):
         {"action": "split", "segment_id": case["segment_ids"][1], "cursor": 3, "text_layer": "display"},
     )
     split_id = split["plan_revision_id"]
+    _drop_carried_plan(case, split_id)
     with case["services"]["database"].session() as session:
         named = plans.no_adopted_performance_plan_message(session, split_id)
         bare = plans.no_adopted_performance_plan_message(session, case["revision_id"])
@@ -1181,7 +1386,7 @@ def test_performance_on_error_names_the_lineage_plan(case):
     from pandrator.web.speech_selection import get_speech_selection_context
 
     with services["database"].session() as session:
-        revision = session.get(m.GenerationSegment, segment_id).revision
+        revision = plan_blocks.block_by_id(session, segment_id).revision
         inspected = get_speech_selection_context(
             services,
             session,
@@ -1206,6 +1411,7 @@ def test_copying_the_named_plan_onto_the_split_revision_clears_the_notice(case):
         case["revision_id"],
         {"action": "split", "segment_id": case["segment_ids"][1], "cursor": 3, "text_layer": "display"},
     )
+    _drop_carried_plan(case, split["plan_revision_id"])
     listing = case["client"].get(
         case["base"] + "?plan_revision_id=" + split["plan_revision_id"]
     ).get_json()
@@ -1235,11 +1441,12 @@ def test_copying_the_named_plan_onto_the_split_revision_clears_the_notice(case):
 
 def test_start_route_names_the_lost_speaker_plan_and_accepts_the_acknowledgement(case):
     adopted = _adopted(case)
-    case["services"]["generation"].revise_topology(
+    split = case["services"]["generation"].revise_topology(
         case["session_id"],
         case["revision_id"],
         {"action": "split", "segment_id": case["segment_ids"][1], "cursor": 3, "text_layer": "display"},
     )
+    _drop_carried_plan(case, split["plan_revision_id"])
     path = f"/api/v1/sessions/{case['session_id']}/generation-runs"
     refused = case["client"].post(
         path, json={"run_override": _cast_override()}, headers=case["headers"]
@@ -1254,6 +1461,81 @@ def test_start_route_names_the_lost_speaker_plan_and_accepts_the_acknowledgement
     assert started.status_code == 202, started.get_json()
 
 
+def test_the_acknowledgement_holds_only_for_the_plan_it_names(case):
+    earlier = _adopted(case)
+    revision_id = _lost_plan_revision(case)
+    generation = case["services"]["generation"]
+    # A real start records the plan this revision went without.
+    started = generation.start(
+        case["session_id"], run_override=_cast_override(), allow_without_speaker_plan=True
+    )
+    assert started["id"]
+    _cancel_run(case, started["id"])
+    with case["services"]["database"].session() as session:
+        assert plans.speaker_plan_waiver(session, revision_id) == earlier["id"]
+    # A later plan is made and adopted on that revision.
+    later = adopt(case, create(case, expected_plan_revision_id=revision_id))
+    assert later["status"] == "adopted"
+    split = _revise(
+        case, revision_id, action="split",
+        segment_id=_first_segment_id(case, revision_id), cursor=3, text_layer="display",
+    )
+    later_revision = split["plan_revision_id"]
+    if _has_plan(case, later_revision):
+        # No entry survives this edit: the plan rows the edit carried are
+        # dropped, which stands for an edit that keeps none of them.
+        _drop_carried_plan(case, later_revision)
+    with case["services"]["database"].session() as session:
+        # The edit copied the acknowledgement, which named the earlier plan.
+        assert plans.speaker_plan_waiver(session, later_revision) == earlier["id"]
+    with pytest.raises(ValueError) as refused:
+        generation.start(case["session_id"], run_override=_cast_override())
+    assert f"(performance plan {later['id']})" in str(refused.value)
+    retried = generation.start(
+        case["session_id"], run_override=_cast_override(), allow_without_speaker_plan=True
+    )
+    assert retried["id"]
+    with case["services"]["database"].session() as session:
+        settings = session.get(m.GenerationPlanRevision, later_revision).settings_json
+        assert settings[plans.SPEAKER_PLAN_WAIVER_KEY] == {"plan_id": later["id"]}
+
+
+def _cancel_run(case, run_id):
+    """Leave the session idle: no worker runs in the test to finish the run."""
+    with case["services"]["database"].session() as session:
+        run = session.get(m.GenerationRun, run_id)
+        run.status = "cancelled"
+        if run.job_id is not None:
+            session.get(m.Job, run.job_id).status = "cancelled"
+
+
+def test_an_acknowledgement_for_another_plan_does_not_count(case):
+    adopted = _adopted(case)
+    revision_id = _lost_plan_revision(case)
+    settings = {"casting_enabled": True}
+    with case["services"]["database"].session() as session:
+        plans.waive_speaker_plan(session, revision_id, "some-earlier-plan")
+        assert plans.speaker_plan_waiver(session, revision_id) == "some-earlier-plan"
+        notice = plans.missing_speaker_plan(session, revision_id, settings)
+        assert notice is not None and notice["plan_id"] == adopted["id"]
+        # A value that names no plan is no acknowledgement at all.
+        revision = session.get(m.GenerationPlanRevision, revision_id)
+        revision.settings_json = {**revision.settings_json, plans.SPEAKER_PLAN_WAIVER_KEY: True}
+        assert plans.speaker_plan_waiver(session, revision_id) is None
+        assert plans.missing_speaker_plan(session, revision_id, settings) is not None
+        plans.waive_speaker_plan(session, revision_id, adopted["id"])
+        assert plans.missing_speaker_plan(session, revision_id, settings) is None
+
+
+def _has_plan(case, revision_id):
+    with case["services"]["database"].session() as session:
+        return session.scalar(
+            select(m.PerformancePlan.id).where(
+                m.PerformancePlan.plan_revision_id == revision_id
+            )
+        ) is not None
+
+
 def test_a_stale_ancestor_plan_can_still_be_copied_across_a_split(case):
     adopted = _adopted(case)
     _change(case, 0, text="The request was rejected outright.")
@@ -1262,6 +1544,7 @@ def test_a_stale_ancestor_plan_can_still_be_copied_across_a_split(case):
         case["revision_id"],
         {"action": "split", "segment_id": case["segment_ids"][0], "cursor": 3, "text_layer": "display"},
     )
+    _drop_carried_plan(case, split["plan_revision_id"])
     with case["services"]["database"].session() as session:
         notice = plans.ancestor_adopted_plan(
             session, split["plan_revision_id"], session_id=case["session_id"]
@@ -1302,7 +1585,7 @@ def test_copy_across_revisions_compares_the_target_context(case, neighbour_chang
         # Only the target revision changes: the plan's own revision still
         # matches it, so the source looks current.
         with case["services"]["database"].session() as session:
-            session.get(m.GenerationSegment, middle[0]).text = "Mary said nothing at all."
+            plan_blocks.block_by_id(session, middle[0]).text = "Mary said nothing at all."
     response = case["post"](
         "",
         {"expected_plan_revision_id": split["plan_revision_id"], "copy_from_id": adopted["id"]},
@@ -1346,6 +1629,7 @@ def test_an_ancestor_plan_far_back_in_the_history_can_be_named_and_copied(case):
         case["revision_id"],
         {"action": "split", "segment_id": case["segment_ids"][1], "cursor": 3, "text_layer": "display"},
     )
+    _drop_carried_plan(case, split["plan_revision_id"])
     # Put 120 revisions that change nothing between the plan's revision and
     # the split, more than the copy's old walk allowed.
     with case["services"]["database"].session() as session:
@@ -1376,3 +1660,884 @@ def test_an_ancestor_plan_far_back_in_the_history_can_be_named_and_copied(case):
     )
     assert response.status_code == 201, response.get_json()
     assert (response.get_json()["copied_count"], response.get_json()["skipped_count"]) == (1, 2)
+
+
+def _revise(case, revision_id, **operation):
+    """One topology revision through the public service."""
+    return case["services"]["generation"].revise_topology(
+        case["session_id"], revision_id, operation
+    )
+
+
+def _segment_markup(case, segment_id):
+    """The markup the revision wrote for a block, before any plan."""
+    with case["services"]["database"].session() as session:
+        row = plan_blocks.block_by_id(session, segment_id)
+        return (row.speech_plan_json or {}).get("speech_xml")
+
+
+def _segment_spoken(case, segment_id):
+    with case["services"]["database"].session() as session:
+        row = plan_blocks.block_by_id(session, segment_id)
+        return row.optimized_text or row.text or ""
+
+
+def _entry_structure(case, segment_id, markup):
+    """An entry's public structure, without its own block ID and markup."""
+    parsed = parse_speech_markup(
+        markup,
+        expected_segment_id=segment_id,
+        expected_text=_segment_spoken(case, segment_id),
+    )
+    return {
+        key: value
+        for key, value in parsed.public().items()
+        if key not in {"segment_id", "xml"}
+    }
+
+
+def _freeze(case, revision_id):
+    snapshot: dict = {}
+    with case["services"]["database"].session() as session:
+        plans.freeze_performance_snapshot(session, revision_id, snapshot)
+    return snapshot
+
+
+def test_a_split_carries_an_xml_plan_without_a_new_review(case):
+    adopted = _adopted_xml(case)
+    first, middle, last = case["segment_ids"]
+    result = _revise(
+        case, case["revision_id"], action="split", segment_id=last, cursor=18,
+        text_layer="display",
+    )
+    assert result["review_required"]["performance"] is False
+    carried = get(case, {"id": result["carried_performance_plan_id"]})
+    assert carried["status"] == "adopted" and not carried["stale"]
+    assert carried["carried_from_id"] == adopted["id"]
+    assert carried["plan_revision_id"] == result["plan_revision_id"]
+    assert [item["id"] for item in carried["items"]] == result["segment_ids"]
+    source, items = _items(adopted), _items(carried)
+    # Each half's entry is the markup the split wrote for it.
+    for half in result["lineage"][last]:
+        assert items[half]["speech_xml"] == _segment_markup(case, half)
+    # Every untouched block keeps its entry with only the block ID changed.
+    for old in (first, middle):
+        (new,) = result["lineage"][old]
+        assert items[new]["speech_xml"] == source[old]["speech_xml"].replace(
+            f'id="{old}"', f'id="{new}"'
+        )
+        assert items[new]["annotation"] == source[old]["annotation"]
+    snapshot = _freeze(case, result["plan_revision_id"])
+    assert snapshot["performance_snapshot"]["id"] == carried["id"]
+    for item in carried["items"]:
+        assert plans.speech_markup_for_segment(
+            snapshot, item["id"], item["spoken_text"]
+        ) is not None
+
+
+def test_a_merge_carries_an_xml_plan_without_a_new_review(case):
+    adopted = _adopted_xml(case)
+    first, middle, last = case["segment_ids"]
+    result = _revise(
+        case, case["revision_id"], action="merge",
+        left_segment_id=first, right_segment_id=middle,
+    )
+    assert result["review_required"]["performance"] is False
+    carried = get(case, {"id": result["carried_performance_plan_id"]})
+    assert carried["status"] == "adopted" and not carried["stale"]
+    assert carried["carried_from_id"] == adopted["id"]
+    (merged,) = result["lineage"][first]
+    assert result["lineage"][middle] == [merged]
+    source, items = _items(adopted), _items(carried)
+    assert items[merged]["speech_xml"] == _segment_markup(case, merged)
+    (new_last,) = result["lineage"][last]
+    assert items[new_last]["speech_xml"] == source[last]["speech_xml"].replace(
+        f'id="{last}"', f'id="{new_last}"'
+    )
+    snapshot = _freeze(case, result["plan_revision_id"])
+    for item in carried["items"]:
+        assert plans.speech_markup_for_segment(
+            snapshot, item["id"], item["spoken_text"]
+        ) is not None
+
+
+def test_a_batch_of_edits_carries_an_xml_plan(case):
+    adopted = _adopted_xml(case)
+    first, middle, last = case["segment_ids"]
+    revision = case["revision_id"]
+    response = case["client"].post(
+        f"/api/v1/sessions/{case['session_id']}/generation-plan/topology/batch",
+        json={
+            "expected_revision_id": revision,
+            "operations": [
+                {"action": "split", "segment_id": last, "cursor": 18},
+                {"action": "merge", "left_segment_id": first, "right_segment_id": middle},
+            ],
+        },
+        headers={
+            **case["headers"],
+            "If-Match": f'"{revision}"',
+            "Idempotency-Key": str(uuid.uuid4()),
+        },
+    )
+    assert response.status_code == 201, response.get_json()
+    result = response.get_json()
+    assert result["review_required"]["performance"] is False
+    carried = get(case, {"id": result["carried_performance_plan_id"]})
+    assert carried["status"] == "adopted" and not carried["stale"]
+    assert carried["carried_from_id"] == adopted["id"]
+    # The merge and the two halves: one entry for every block.
+    assert carried["total"] == result["segment_count"]
+    assert carried["review_segment_count"] == 0
+    _freeze(case, result["plan_revision_id"])
+
+
+def test_a_split_then_merge_returns_the_original_markup(case):
+    # A plain XML entry: the split writes each half's markup, the merge joins
+    # them back, and the carried entry must read as the one it came from.
+    first, middle, last = case["segment_ids"]
+    plan = create(case, annotation_format="xml")
+    items = [
+        {
+            "segment_id": identifier,
+            "speech_xml": f'<segment id="{identifier}">{text}</segment>',
+        }
+        for identifier, text in zip(
+            (first, middle, last),
+            (
+                "The request was rejected.",
+                "Yet this defeat would be temporary.",
+                "Membership doubled soon afterwards.",
+            ),
+            strict=True,
+        )
+    ]
+    edited = case["post"](
+        "/" + plan["id"],
+        {"expected_version": plan["version"], "items": items},
+        method="patch",
+    )
+    assert edited.status_code == 200, edited.get_json()
+    adopted = adopt(case, get(case, plan))
+    split = _revise(
+        case, case["revision_id"], action="split", segment_id=last, cursor=18,
+        text_layer="display",
+    )
+    left, right = split["lineage"][last]
+    merged = _revise(
+        case, split["plan_revision_id"], action="merge",
+        left_segment_id=left, right_segment_id=right,
+    )
+    (new,) = merged["lineage"][left]
+    carried = get(case, {"id": merged["carried_performance_plan_id"]})
+    original = _items(adopted)[last]["speech_xml"]
+    assert _entry_structure(case, new, _items(carried)[new]["speech_xml"]) == (
+        _entry_structure(case, last, original)
+    )
+
+
+def test_a_split_of_a_legacy_plan_marks_only_the_new_blocks_for_review(case):
+    adopted = _adopted(case)
+    first, middle, last = case["segment_ids"]
+    result = _revise(
+        case, case["revision_id"], action="split", segment_id=last, cursor=10,
+        text_layer="display",
+    )
+    assert result["review_required"]["performance"] is True
+    carried = get(case, {"id": result["carried_performance_plan_id"]})
+    assert carried["status"] == "adopted" and carried["stale"]
+    assert carried["carried_from_id"] == adopted["id"]
+    halves = result["lineage"][last]
+    assert carried["review_segment_count"] == 2
+    assert {segment["id"] for segment in carried["review_segments"]} == set(halves)
+    source, items = _items(adopted), _items(carried)
+    for old in (first, middle):
+        (new,) = result["lineage"][old]
+        assert items[new]["annotation"] == source[old]["annotation"]
+
+
+def test_a_split_carries_a_stale_plan_block_by_block(case):
+    adopted = _adopted_xml(case)
+    first, middle, last = case["segment_ids"]
+    # One fitted edit and one that needs review, as the stale-plan tests use.
+    _change(case, 0, text="The request was firmly rejected.")
+    _change(case, 1, text="Temporary.")
+    source = get(case, adopted)
+    assert source["stale"] and [segment["id"] for segment in source["review_segments"]] == [middle]
+    result = _revise(
+        case, case["revision_id"], action="split", segment_id=last, cursor=18,
+        text_layer="display",
+    )
+    assert result["review_required"]["performance"] is True
+    carried = get(case, {"id": result["carried_performance_plan_id"]})
+    assert carried["stale"] and carried["carried_from_id"] == adopted["id"]
+    (new_middle,) = result["lineage"][middle]
+    assert [segment["id"] for segment in carried["review_segments"]] == [new_middle]
+    items = _items(carried)
+    for half in result["lineage"][last]:
+        assert items[half]["speech_xml"] == _segment_markup(case, half)
+
+
+def test_a_split_of_a_block_that_needs_review_stays_in_review(case):
+    adopted = _adopted_xml(case)
+    middle = case["segment_ids"][1]
+    _change(case, 1, speaker="B")
+    assert get(case, adopted)["review_segment_count"] == 1
+    result = _revise(
+        case, case["revision_id"], action="split", segment_id=middle, cursor=5,
+        text_layer="display",
+    )
+    assert result["review_required"]["performance"] is True
+    carried = get(case, {"id": result["carried_performance_plan_id"]})
+    assert carried["carried_from_id"] == adopted["id"]
+    assert carried["review_segment_count"] == 2
+    assert {segment["id"] for segment in carried["review_segments"]} == set(
+        result["lineage"][middle]
+    )
+
+
+def test_a_locked_entry_stays_locked_on_both_halves(case):
+    _adopted_xml(case)
+    first = case["segment_ids"][0]
+    result = _revise(
+        case, case["revision_id"], action="split", segment_id=first, cursor=11,
+        text_layer="display",
+    )
+    items = _items(get(case, {"id": result["carried_performance_plan_id"]}))
+    for half in result["lineage"][first]:
+        assert items[half]["annotation"]["locked"] is True
+
+
+def test_a_carried_legacy_plan_made_before_structure_fields_reviews_only_the_new_blocks(case):
+    adopted = _adopted(case)
+    with case["services"]["database"].session() as session:
+        plan = session.get(m.PerformancePlan, adopted["id"])
+        units = performance_entries.unit_map(session, plan)
+        performance_entries.set_units(
+            session,
+            plan,
+            [
+                {
+                    key: value
+                    for key, value in unit.items()
+                    if key not in {"speaker", "language", "node_kind", "section_id"}
+                }
+                for unit in units.values()
+            ],
+        )
+    last = case["segment_ids"][2]
+    result = _revise(
+        case, case["revision_id"], action="split", segment_id=last, cursor=10,
+        text_layer="display",
+    )
+    carried = get(case, {"id": result["carried_performance_plan_id"]})
+    assert carried["stale"] and carried["carried_from_id"] == adopted["id"]
+    assert carried["review_segment_count"] == 2
+    assert {segment["id"] for segment in carried["review_segments"]} == set(
+        result["lineage"][last]
+    )
+
+
+def test_a_staged_revision_carries_the_plan(case):
+    adopted = _adopted_xml(case)
+    generation = case["services"]["generation"]
+    with case["services"]["database"].immediate_session() as session:
+        result = generation.revise_topology_in_session(
+            session,
+            case["session_id"],
+            case["revision_id"],
+            {
+                "action": "split",
+                "segment_id": case["segment_ids"][2],
+                "cursor": 18,
+                "text_layer": "display",
+            },
+            activate=False,
+        )
+        carried = session.scalar(
+            select(m.PerformancePlan).where(
+                m.PerformancePlan.plan_revision_id == result["plan_revision_id"],
+                m.PerformancePlan.status == "adopted",
+            )
+        )
+        assert carried is not None
+        assert carried.settings_json["carried_from_plan_id"] == adopted["id"]
+        assert [
+            unit["id"] for unit in performance_entries.units(session, carried)
+        ] == result["segment_ids"]
+
+
+def test_frozen_block_scope_reads_each_per_block_map_and_its_intersection():
+    from pandrator.web.frozen_scope import frozen_block_scope, outside_frozen_scope
+
+    # Neither map: the snapshot speaks for every block, as stored snapshots do.
+    assert frozen_block_scope({}) is None
+    assert frozen_block_scope({"tts": {"voice": "Kore"}}) is None
+    # One map, its own scope.
+    assert frozen_block_scope(
+        {"performance_snapshot": {"annotations": {}, "scope": ["b", "a"]}}
+    ) == frozenset({"a", "b"})
+    # Both maps: only a block each one froze can be read from both.
+    assert frozen_block_scope({
+        "generation_control_snapshot": {"segments": {"a": {}, "b": {}}, "scope": ["a", "b"]},
+        "performance_snapshot": {"annotations": {"b": {}}, "scope": ["b", "c"]},
+    }) == frozenset({"b"})
+    # A per-block freeze without a scope is not a scope to intersect with.
+    assert frozen_block_scope({
+        "generation_control_snapshot": {"segments": {}, "scope": ["a"]},
+        "performance_snapshot": {"annotations": {}},
+    }) == frozenset({"a"})
+    # A snapshot that is not a mapping speaks for every block.
+    assert frozen_block_scope(None) is None
+    assert frozen_block_scope([]) is None
+    for invalid in ("a", 1, {"a": 1}, ["a", 1], [None]):
+        with pytest.raises(ValueError, match="Invalid frozen scope"):
+            frozen_block_scope({"generation_control_snapshot": {"scope": invalid}})
+    with pytest.raises(ValueError, match="Invalid frozen scope"):
+        frozen_block_scope({"performance_snapshot": {"scope": "a"}})
+
+    # One per-block freeze: only a present scope leaves a block out.
+    assert outside_frozen_scope({"scope": ["a", "b"]}, "b") is False
+    assert outside_frozen_scope({"scope": ["a", "b"]}, "c") is True
+    assert outside_frozen_scope({"segments": {"a": {}}}, "c") is False
+    assert outside_frozen_scope(None, "c") is False
+    with pytest.raises(ValueError, match="Invalid frozen scope"):
+        outside_frozen_scope({"scope": 3}, "c")
+
+
+# The characters a plan freezes ------------------------------------------------
+#
+# A plan with no character dictionary of its own (every pSSML plan made without
+# a markup-carrying copy) has to freeze the project's characters: a block's own
+# markup was written against them, and the freeze reads it with them.
+
+
+def _characters(case, characters):
+    from pandrator.web.generation_controls import save_generation_controls
+
+    with case["services"]["database"].session() as session:
+        return save_generation_controls(
+            session,
+            case["session_id"],
+            expected_revision=len(characters) - 1,
+            characters=characters,
+        )
+
+
+def _add_characters(case, characters, *, expected_revision=0):
+    from pandrator.web.generation_controls import save_generation_controls
+
+    with case["services"]["database"].session() as session:
+        save_generation_controls(
+            session,
+            case["session_id"],
+            expected_revision=expected_revision,
+            characters=characters,
+        )
+
+
+def _give_block_dialogue_markup(case, index=0, *, character="fred", by_name=None):
+    """Store a source markup naming ``character`` around the block's own text."""
+
+    segment_id = case["segment_ids"][index]
+    with case["services"]["database"].session() as session:
+        block = plan_blocks.block_by_id(session, segment_id)
+        text = block.optimized_text or block.text
+        speaker = f'n="{by_name}"' if by_name is not None else f'ref="{character}"'
+        block.speech_plan_json = {
+            "speech_xml": (
+                f'<segment id="{segment_id}"><dialogue>'
+                f"<speaker {speaker}>{text}</speaker>"
+                "</dialogue></segment>"
+            )
+        }
+    return segment_id
+
+
+def _project_characters(case):
+    from pandrator.web.generation_controls import get_generation_controls
+
+    with case["services"]["database"].session() as session:
+        controls = get_generation_controls(session, case["session_id"])
+    return controls["characters"], controls["revision"]
+
+
+def _frozen_performance(case, revision_id=None):
+    """Freeze the revision as a start does, with performance on."""
+    _set_tts(
+        case,
+        service="gemini",
+        model="gemini-2.5-flash-tts",
+        voice="Kore",
+        language="en",
+        performance_enabled=True,
+    )
+    snapshot = case["services"]["workspace_settings"].resolve(
+        case["session_id"], sections=["tts", "audio"]
+    )[0]
+    with case["services"]["database"].session() as session:
+        freeze_speech_snapshot(session, revision_id or case["revision_id"], snapshot)
+    return snapshot["performance_snapshot"]
+
+
+def test_a_pssml_plan_lists_a_book_with_speaker_markup(case):
+    """The page of blocks reads each block's own markup against the project's cast."""
+    _add_characters(case, [{"id": "fred", "display_name": "Fred"}])
+    _give_block_dialogue_markup(case)
+    _set_tts(case, performance_enabled=True)
+    adopted = adopt(case, create(case))
+    # The plan stores no dictionary of its own; the freeze supplies the project's.
+    with case["services"]["database"].session() as session:
+        row = session.get(m.PerformancePlan, adopted["id"])
+        assert "character_dictionary" not in row.settings_json
+
+    listing = case["services"]["generation"].list_segments(case["session_id"])
+    assert len(listing["items"]) == 3
+    response = case["client"].get(
+        f"/api/v1/sessions/{case['session_id']}/generation-segments",
+        headers=case["headers"],
+    )
+    assert response.status_code == 200, response.get_json()
+
+
+def test_a_pssml_plan_freezes_the_projects_characters(case):
+    _add_characters(case, [{"id": "fred", "display_name": "Fred"}])
+    _give_block_dialogue_markup(case)
+    adopt(case, create(case))
+    characters, revision = _project_characters(case)
+    frozen = _frozen_performance(case)
+    assert frozen["character_dictionary"] == characters
+    assert frozen["character_dictionary_revision"] == revision
+
+
+def test_an_xml_plan_freezes_its_own_characters(case):
+    """A later change of the project's cast does not reach a frozen XML plan."""
+    _add_characters(case, [{"id": "fred", "display_name": "Fred"}])
+    _give_block_dialogue_markup(case)
+    adopt(case, create(case, annotation_format="xml"))
+    _add_characters(
+        case,
+        [
+            {"id": "fred", "display_name": "Fred"},
+            {"id": "wilma", "display_name": "Wilma"},
+        ],
+        expected_revision=1,
+    )
+    frozen = _frozen_performance(case)
+    assert [item["id"] for item in frozen["character_dictionary"]] == ["fred"]
+
+
+def test_a_pssml_plan_copied_from_markup_freezes_its_own_characters(case):
+    """A pSSML plan that stores a dictionary keeps it, as the XML plan does."""
+    _add_characters(case, [{"id": "fred", "display_name": "Fred"}])
+    first = case["segment_ids"][0]
+    draft = create(case, annotation_format="xml")
+    edited = case["post"](
+        "/" + draft["id"],
+        {
+            "expected_version": draft["version"],
+            "items": [
+                {
+                    "segment_id": first,
+                    "speech_xml": (
+                        f'<segment id="{first}"><dialogue>'
+                        '<speaker ref="fred">The request was rejected.</speaker>'
+                        "</dialogue></segment>"
+                    ),
+                }
+            ],
+        },
+        method="patch",
+    )
+    assert edited.status_code == 200, edited.get_json()
+    adopt(case, edited.get_json())
+    copied = create(
+        case,
+        annotation_format="pssml",
+        mode="manual",
+        copy_from_id=edited.get_json()["id"],
+    )
+    with case["services"]["database"].session() as session:
+        row = session.get(m.PerformancePlan, copied["id"])
+        assert "character_dictionary" in row.settings_json
+    _add_characters(
+        case,
+        [
+            {"id": "fred", "display_name": "Fred"},
+            {"id": "wilma", "display_name": "Wilma"},
+        ],
+        expected_revision=1,
+    )
+    adopt(case, copied)
+    frozen = _frozen_performance(case)
+    assert [item["id"] for item in frozen["character_dictionary"]] == ["fred"]
+
+
+# An edit that fits keeps the plan current -------------------------------------
+#
+# A plan fits its revision while its base signature equals the revision's. An
+# edit of a block's content changes that signature, and when every block the
+# judgement covers still fits, the plan's entries for the changed blocks are
+# rewritten and the plan is stamped with the new signature.
+
+STALE_PLAN = (
+    "The accepted words or speech-block structure changed. "
+    "This performance plan is stale."
+)
+
+
+def _block_markup(segment_id: str, text: str, *, speaker: bool) -> str:
+    inner = f'<speaker ref="alice">{text}</speaker>' if speaker else text
+    return f'<segment id="{segment_id}">{inner}</segment>'
+
+
+def _segment_texts(case) -> list[str]:
+    with case["services"]["database"].session() as session:
+        return [
+            plan_blocks.block_by_id(session, segment_id).text
+            for segment_id in case["segment_ids"]
+        ]
+
+
+def _review_plan(case) -> None:
+    """Approve the revision, so an editorial edit takes the edit-copy path."""
+    with case["services"]["database"].session() as session:
+        signature = plans.plan_signature(session, case["revision_id"])
+    response = case["client"].post(
+        f"/api/v1/sessions/{case['session_id']}/generation-plan/review",
+        json={"revision_id": case["revision_id"], "content_signature": signature},
+        headers={**case["headers"], "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert response.status_code in (200, 201), response.get_json()
+
+
+def _planned_book(case, *, locked_index=None, reviewed=False):
+    """An adopted XML speaker plan with an entry for every block.
+
+    Block 0 carries dialogue markup for a character, the others narration.
+    """
+    from pandrator.web.generation_controls import save_generation_controls
+
+    with case["services"]["database"].session() as session:
+        save_generation_controls(
+            session,
+            case["session_id"],
+            expected_revision=0,
+            characters=[{"id": "alice", "display_name": "Alice"}],
+        )
+    texts = _segment_texts(case)
+    plan = create(case, annotation_format="xml")
+    items = [
+        {
+            "segment_id": segment_id,
+            "speech_xml": _block_markup(segment_id, texts[index], speaker=index == 0),
+            **({"locked": True} if index == locked_index else {}),
+        }
+        for index, segment_id in enumerate(case["segment_ids"])
+    ]
+    response = case["post"](
+        "/" + plan["id"],
+        {"expected_version": plan["version"], "items": items},
+        method="patch",
+    )
+    assert response.status_code == 200, response.get_json()
+    adopted = adopt(case, response.get_json())
+    assert adopted["status"] == "adopted" and adopted["analysed_count"] == 3
+    if reviewed:
+        _review_plan(case)
+    return adopted
+
+
+def _active_plan(case):
+    """The active revision, its blocks and the plan adopted on it."""
+    with case["services"]["database"].session() as session:
+        plan = session.scalar(
+            select(m.GenerationPlan).where(
+                m.GenerationPlan.session_id == case["session_id"]
+            )
+        )
+        revision = plan.active_revision_id
+        blocks = list(
+            session.scalars(
+                select(m.GenerationSegment)
+                .where(m.GenerationSegment.plan_revision_id == revision)
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        )
+        return revision, blocks, plans._adopted_plan(session, revision)
+
+
+def _text_edit(case, block, text: str):
+    """One plain text edit through the function the PATCH route calls."""
+    from pandrator.web.project_segment_settings import write_project_segment_settings
+
+    return write_project_segment_settings(
+        case["services"]["database"],
+        case["services"]["paths"],
+        case["services"]["workspace_settings"],
+        case["services"]["generation"],
+        segment_id=block.id,
+        expected_revision=block.revision,
+        changes={"text": text},
+        idempotency=None,
+        principal=None,
+        idempotency_key=None,
+    )
+
+
+def _entry(case, plan_id: str, block_id: str):
+    """The plan's stored unit and annotation for one block."""
+    with case["services"]["database"].session() as session:
+        plan = session.get(m.PerformancePlan, plan_id)
+        return (
+            performance_entries.unit(session, plan, block_id),
+            performance_entries.annotations(session, plan, [block_id]).get(block_id),
+        )
+
+
+def _fits(case, revision_id: str):
+    with case["services"]["database"].session() as session:
+        return plans.adopted_plan_fits(session, revision_id)
+
+
+def _inspector_works(
+    case, revision_id: str, block, end: int, *, apply=True, unlock_locked=False
+):
+    """The inspector's context, preview and apply for one block's range."""
+    from pandrator.web.speech_selection import (
+        apply_speech_selection,
+        get_speech_selection_context,
+        preview_speech_selection,
+    )
+
+    services = case["services"]
+    request = {
+        "revision_id": revision_id,
+        "segment_id": block.id,
+        "expected_segment_revision": block.revision,
+        "start": 0,
+        "end": end,
+    }
+    with services["database"].session() as session:
+        context = get_speech_selection_context(
+            services, session, case["session_id"], dict(request)
+        )
+        preview = preview_speech_selection(
+            services,
+            session,
+            case["session_id"],
+            {**request, "speaker": "character", "character_id": "alice"},
+        )
+        applied = None
+        if apply:
+            applied = apply_speech_selection(
+                services,
+                session,
+                case["session_id"],
+                {
+                    **request,
+                    "speaker": "character",
+                    "character_id": "alice",
+                    "expected_preview_revision": preview["preview_revision"],
+                    "unlock_locked": unlock_locked,
+                },
+            )
+    assert context["segment_id"] == block.id
+    assert preview["preview_revision"]
+    return applied
+
+
+def test_an_edit_that_fits_keeps_the_plan_current(case):
+    adopted = _planned_book(case)
+    revision = case["revision_id"]
+    blocks = _active_plan(case)[1]
+    narration = blocks[1]
+    new_text = "Yet this reverse would be temporary."
+    result = _text_edit(case, narration, new_text)
+    assert result.value["id"] == narration.id
+
+    revision_now, blocks_now, plan = _active_plan(case)
+    assert revision_now == revision and plan.id == adopted["id"]
+    assert _fits(case, revision_now)
+    unit, record = _entry(case, plan.id, narration.id)
+    assert unit["spoken_text"] == new_text
+    assert unit["text_hash"] == content_hash(new_text)
+    assert new_text in record_markup(record)
+
+    page = get(case, {"id": plan.id})
+    assert page["stale"] is False
+    assert page["review_segment_count"] == 0
+
+    # The inspector reads the plan again, on an untouched block and on the
+    # edited one.
+    for block, end in (
+        (blocks_now[2], len(blocks_now[2].text)),
+        (blocks_now[1], len(new_text)),
+    ):
+        _inspector_works(case, revision_now, block, end)
+
+
+def test_an_edit_that_fits_on_an_edit_copy_detaches_the_shared_entry(case):
+    adopted = _planned_book(case, reviewed=True)
+    blocks = _active_plan(case)[1]
+    narration = blocks[1]
+    old_text = narration.text
+    new_text = "Yet this reverse would be temporary."
+    result = _text_edit(case, narration, new_text)
+
+    forked, blocks_now, plan = _active_plan(case)
+    assert forked != case["revision_id"]
+    assert plan.settings_json["carried_from_plan_id"] == adopted["id"]
+    assert _fits(case, forked)
+    edited_id = result.value["id"]
+    assert edited_id != narration.id
+    unit, record = _entry(case, plan.id, edited_id)
+    assert unit["spoken_text"] == new_text and unit["text_hash"] == content_hash(new_text)
+    assert new_text in record_markup(record)
+    # The source revision's plan keeps the entry the two shared, unchanged.
+    source_unit, _record = _entry(case, adopted["id"], narration.id)
+    assert source_unit["spoken_text"] == old_text
+    assert source_unit["text_hash"] == content_hash(old_text)
+
+
+def test_an_edit_inside_a_voiced_string_keeps_the_plan_and_its_markup(case):
+    _planned_book(case)
+    blocks = _active_plan(case)[1]
+    dialogue = blocks[0]
+    new_text = dialogue.text.replace("rejected", "refused")
+    result = _text_edit(case, dialogue, new_text)
+    edited_id = result.value["id"]
+
+    revision_now, blocks_now, plan = _active_plan(case)
+    assert _fits(case, revision_now)
+    unit, record = _entry(case, plan.id, edited_id)
+    assert unit["spoken_text"] == new_text
+    assert 'speaker ref="alice"' in record_markup(record)
+    assert new_text in record_markup(record)
+    _inspector_works(case, revision_now, blocks_now[0], len(new_text))
+
+
+def test_a_change_at_the_edge_of_a_voiced_string_leaves_the_plan_stale(case):
+    _planned_book(case)
+    blocks = _active_plan(case)[1]
+    dialogue = blocks[0]
+    before = _entry(case, _active_plan(case)[2].id, dialogue.id)
+    new_text = dialogue.text + " Indeed."
+    result = _text_edit(case, dialogue, new_text)
+    edited_id = result.value["id"]
+
+    revision_now, _blocks_now, plan = _active_plan(case)
+    assert _fits(case, revision_now) is False
+    with case["services"]["database"].session() as session:
+        validity = plans.plan_validity(session, plan, revision_now)
+    assert [segment_id for _ordinal, segment_id in validity.review] == [edited_id]
+    # Nothing about the plan changed: the entries are as they were.
+    assert _entry(case, plan.id, edited_id) == before
+    page = get(case, {"id": plan.id})
+    assert page["stale"] is True and page["review_segment_count"] == 1
+
+    # A start is refused, naming the block, as before.
+    with case["services"]["database"].session() as session:
+        with pytest.raises(ValueError) as refused:
+            freeze_speech_snapshot(
+                session,
+                revision_now,
+                {"tts": {
+                    "service": "gemini",
+                    "model": "gemini-2.5-flash-tts",
+                    "voice": "Kore",
+                    "language": "en",
+                    "performance_enabled": True,
+                }},
+            )
+    assert "1 block changed after the speaker plan was adopted" in str(refused.value)
+    assert edited_id in str(refused.value)
+
+
+def test_an_edit_that_fits_keeps_a_locked_entry_locked(case):
+    _planned_book(case, locked_index=1)
+    blocks = _active_plan(case)[1]
+    narration = blocks[1]
+    new_text = "Yet this reverse would be temporary."
+    result = _text_edit(case, narration, new_text)
+
+    revision_now, blocks_now, plan = _active_plan(case)
+    assert _fits(case, revision_now)
+    unit, record = _entry(case, plan.id, result.value["id"])
+    assert unit["spoken_text"] == new_text
+    assert record["locked"] is True
+    _inspector_works(
+        case, revision_now, blocks_now[1], len(new_text), unlock_locked=True
+    )
+
+
+def test_a_later_edit_heals_a_plan_an_earlier_edit_left_stale(case):
+    from pandrator.web import workspace
+
+    _planned_book(case)
+    revision = case["revision_id"]
+    blocks = _active_plan(case)[1]
+    first_text = "Yet this reverse would be temporary."
+    second_text = "Membership tripled soon afterwards."
+    with patch.object(workspace, "follow_block_edits", lambda *args, **kwargs: None):
+        _text_edit(case, blocks[1], first_text)
+    revision_now, blocks_now, plan = _active_plan(case)
+    assert revision_now == revision
+    assert _fits(case, revision_now) is False
+
+    _text_edit(case, blocks_now[2], second_text)
+    revision_now, blocks_now, plan = _active_plan(case)
+    assert _fits(case, revision_now)
+    for block, text in ((blocks_now[1], first_text), (blocks_now[2], second_text)):
+        unit, record = _entry(case, plan.id, block.id)
+        assert unit["spoken_text"] == text
+        assert unit["text_hash"] == content_hash(text)
+        assert text in record_markup(record)
+
+
+def test_a_batch_edit_that_fits_keeps_the_plan_current(case):
+    _planned_book(case)
+    blocks = _active_plan(case)[1]
+    texts = {
+        blocks[1].id: "Yet this reverse would be temporary.",
+        blocks[2].id: "Membership tripled soon afterwards.",
+    }
+    updates = [
+        {"id": block.id, "revision": block.revision, "changes": {"text": text}}
+        for block in (blocks[1], blocks[2])
+        for text in [texts[block.id]]
+    ]
+    case["services"]["generation"].update_segments(case["session_id"], updates)
+    revision_now, blocks_now, plan = _active_plan(case)
+    assert _fits(case, revision_now)
+    for block in blocks_now[1:]:
+        unit, record = _entry(case, plan.id, block.id)
+        assert unit["spoken_text"] == texts[block.id]
+        assert texts[block.id] in record_markup(record)
+
+
+def test_a_pause_only_edit_keeps_the_plan_current_with_the_new_block_hash(case):
+    from pandrator.web.speech_plan_context import block_hashes
+
+    _planned_book(case)
+    blocks = _active_plan(case)[1]
+    narration = blocks[1]
+    assert _text_edit(case, narration, narration.text).value["id"] == narration.id
+    revision_now, blocks_now, plan = _active_plan(case)
+    edited = blocks_now[1]
+    case["services"]["generation"].update_segment(
+        edited.id, edited.revision, {"silence_after_ms": 900}
+    )
+    revision_now, blocks_now, plan = _active_plan(case)
+    assert _fits(case, revision_now)
+    unit, _record = _entry(case, plan.id, edited.id)
+    with case["services"]["database"].session() as session:
+        hashes = block_hashes(session, revision_now, [edited.id])
+    assert unit["source_hash"] == hashes[edited.id]
+
+
+def test_an_edit_without_an_adopted_plan_writes_no_plan(case):
+    blocks = _active_plan(case)[1]
+    _text_edit(case, blocks[1], "Yet this reverse would be temporary.")
+    with case["services"]["database"].session() as session:
+        assert list(session.scalars(select(m.PerformancePlan))) == []

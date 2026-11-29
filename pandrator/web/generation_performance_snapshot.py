@@ -9,7 +9,11 @@ from sqlalchemy import select
 
 from . import models as m
 from .speech_input_contracts import MissingSpeechSelection, RootSpeechBinding
-from .speech_plan_context import semantic_context_units, semantic_context_window
+from .speech_plan_context import (
+    context_sizes,
+    semantic_context_units,
+    semantic_context_window,
+)
 
 if TYPE_CHECKING:
     from .generation_rendering import ParsedMarkupMemo
@@ -35,7 +39,11 @@ def frozen_semantic_contexts(snapshot: dict[str, Any]) -> dict[str, dict[str, st
         return {}
     if raw.get("schema_version") != 1:
         raise ValueError("Unsupported semantic context snapshot. Start a new generation run.")
-    return semantic_context_window(raw.get("units") or [], dict(raw.get("settings") or {}))
+    targets = raw.get("targets")
+    return semantic_context_window(
+        raw.get("units") or [], dict(raw.get("settings") or {}),
+        target_ids=None if targets is None else {str(value) for value in targets},
+    )
 
 
 def refuse_review_segments(
@@ -53,10 +61,14 @@ def refuse_review_segments(
         review = [segment_id for segment_id in review if segment_id in wanted]
         if not review:
             return
-    ordinals = dict(session.execute(
-        select(m.GenerationSegment.id, m.GenerationSegment.ordinal)
-        .where(m.GenerationSegment.id.in_(review))
-    ).tuples().all())
+    # A block's number is its place in the revision this snapshot is for.
+    numbered = select(m.GenerationSegment.id, m.GenerationSegment.ordinal).where(
+        m.GenerationSegment.id.in_(review)
+    )
+    revision_id = snapshot.get("speech_plan_revision_id")
+    if revision_id:
+        numbered = numbered.where(m.GenerationSegment.plan_revision_id == revision_id)
+    ordinals = dict(session.execute(numbered).tuples().all())
     named = sorted((ordinals.get(segment_id, 0), segment_id) for segment_id in review)
     # Blocks are numbered from 1, as the speaker plan panel lists them.
     listed = ", ".join(
@@ -86,7 +98,9 @@ def freeze_generation_performance_snapshot(
     _root_binding: RootSpeechBinding | None = None,
     _carried_snapshot: dict[str, Any] | None = None,
     _freeze_segment_ids: Collection[str] | None = None,
+    _cast_freeze_segment_ids: Collection[str] | None = None,
     _parsed_markup: ParsedMarkupMemo | None = None,
+    _plan_signature: str | None = None,
     refuse_review: bool = False,
     review_scope: Collection[str] | None = None,
 ) -> bool:
@@ -97,9 +111,22 @@ def freeze_generation_performance_snapshot(
 
     ``cast_segment_ids`` names the segments whose cast voices must resolve; the
     cast is still frozen for every segment. ``_freeze_segment_ids`` limits the
-    cast freeze itself to those segments, for a listing page. Performance and
-    semantic context are always frozen for the whole revision.
-    ``_parsed_markup`` is passed to the cast freeze (see ``build_render_parts``).
+    cast, performance and semantic context freezes to those segments and names
+    them in the scope each per-block map carries: a listing page's readers take
+    one row at a time, and each freeze is then restricted to what the page can
+    read (a boundary pause also reads a row's successor, which the page's
+    boundary snapshot asks for separately). ``_cast_freeze_segment_ids`` limits
+    the cast freeze alone, and is what a start that renders some blocks passes:
+    its pause map reads every block's adopted markup from the performance
+    snapshot and timing repair reads every block's context, so those two stay
+    whole and the stored performance snapshot is narrowed afterwards by
+    ``narrow_performance_snapshot``. The two cannot be combined: one narrows
+    every per-block freeze, and the other keeps two of them whole even when it
+    cuts the cast.
+    ``_parsed_markup`` is passed to the cast freeze (see
+    ``build_render_parts``). ``_plan_signature`` is the revision's signature
+    read by the caller in this transaction; the speaker plan's fit check uses
+    it instead of reading it again, and reads its own when it is absent.
 
     ``refuse_review`` refuses, before the cast freeze, when a segment that
     needs a new speaker plan review is in ``review_scope`` (``None`` meaning
@@ -109,6 +136,10 @@ def freeze_generation_performance_snapshot(
     """
     if _service_config_cache is None:
         _service_config_cache = {}
+    if _freeze_segment_ids is not None and _cast_freeze_segment_ids is not None:
+        raise ValueError(
+            "A freeze cannot narrow the cast alone and every per-block map at once."
+        )
     settings = performance_runtime_settings(snapshot)
     mode = str(settings.get("tts_context_mode") or "off")
     if mode not in {"off", "before", "both"}:
@@ -116,10 +147,14 @@ def freeze_generation_performance_snapshot(
     snapshot.pop("performance_snapshot", None)
     snapshot.pop("semantic_context_snapshot", None)
     snapshot.pop("generation_control_snapshot", None)
+    scope = None if _freeze_segment_ids is None else list(_freeze_segment_ids)
     if settings.get("performance_enabled"):
         from .performance_plans import freeze_performance_snapshot
 
-        freeze_performance_snapshot(session, revision_id, snapshot)
+        freeze_performance_snapshot(
+            session, revision_id, snapshot, block_ids=scope,
+            base_signature=_plan_signature,
+        )
     elif settings.get("casting_enabled"):
         from .models import PerformancePlan
         from .performance_plans import freeze_performance_snapshot
@@ -127,7 +162,10 @@ def freeze_generation_performance_snapshot(
             PerformancePlan.plan_revision_id == revision_id,
             PerformancePlan.status == "adopted",
         )):
-            freeze_performance_snapshot(session, revision_id, snapshot)
+            freeze_performance_snapshot(
+                session, revision_id, snapshot, block_ids=scope,
+                base_signature=_plan_signature,
+            )
     if refuse_review:
         refuse_review_segments(session, snapshot, review_scope)
     has_block_voice = session.scalar(select(m.GenerationSegment.id).where(
@@ -163,7 +201,11 @@ def freeze_generation_performance_snapshot(
             _segment_references=segment_references,
             _missing_selection=_missing_selection, _root_binding=_root_binding,
             _carried_snapshot=_carried_snapshot,
-            _freeze_segment_ids=_freeze_segment_ids,
+            _freeze_segment_ids=(
+                _freeze_segment_ids
+                if _freeze_segment_ids is not None
+                else _cast_freeze_segment_ids
+            ),
             _parsed_markup=_parsed_markup,
         )
     if mode != "off":
@@ -173,20 +215,37 @@ def freeze_generation_performance_snapshot(
             if key in settings
         }
         semantic_context_window([], context_settings)
+        if scope is None:
+            units = semantic_context_units(session, revision_id)
+        else:
+            before, after = context_sizes(context_settings)
+            units = semantic_context_units(
+                session, revision_id, around=scope, before=before, after=after
+            )
         snapshot["semantic_context_snapshot"] = {
             "schema_version": 1, "plan_revision_id": revision_id,
             "settings": context_settings,
-            "units": semantic_context_units(session, revision_id),
+            "units": units,
+            # A scoped snapshot names its targets, so a neighbour it holds only
+            # as context gets no window of its own.
+            **({"targets": sorted(scope)} if scope is not None else {}),
         }
     return bool(settings.get("performance_enabled") or settings.get("casting_enabled")) or mode != "off"
 
 
 def segment_performance_settings(
     settings: dict[str, Any], snapshot: dict[str, Any], segment_id: str, text: str,
-    *, contexts: dict[str, dict[str, str]] | None = None,
+    *, contexts: dict[str, dict[str, str]],
     _service_config_cache=None,
 ) -> dict[str, Any]:
-    """Supply request-only metadata without changing spoken or alignment text."""
+    """Supply request-only metadata without changing spoken or alignment text.
+
+    ``contexts`` are the semantic context windows for every block the caller
+    asks about, from one ``frozen_semantic_contexts`` call. They are required
+    because a default that built them here rebuilt every block's windows per
+    call, three times found in a loop (the job, the boundary freeze and the
+    language pass).
+    """
     from copy import deepcopy
 
     from .generation_cast_runtime import apply_segment_voice
@@ -204,7 +263,14 @@ def segment_performance_settings(
         if annotation is not None:
             result["_performance"] = deepcopy(annotation)
     if str(settings.get("tts_context_mode") or "off") != "off":
-        lookup = contexts if contexts is not None else frozen_semantic_contexts(snapshot)
+        frozen = snapshot.get("semantic_context_snapshot") or {}
+        targets = frozen.get("targets")
+        if targets is not None and segment_id not in {str(value) for value in targets}:
+            raise RuntimeError(
+                "The generation segment is outside the frozen scope of this "
+                "semantic context snapshot."
+            )
+        lookup = contexts
         if segment_id in lookup:
             result["_semantic_context"] = dict(lookup[segment_id])
     return result

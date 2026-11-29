@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import threading
 import time
@@ -23,6 +24,7 @@ from .accounts.execution_actor import current_execution_actor
 from .accounts.model_acquisition import require_model_acquisition
 from .models import (
     Artifact,
+    GenerationPlan,
     SourceRecord,
     new_id,
 )
@@ -34,6 +36,8 @@ from .workflow_source_context import (
     SourceCleaningProgressFactoryProtocol as SourceCleaningProgressFactoryProtocol,
 )
 from .workflow_source_context import SourceWorkflowContext as SourceWorkflowContext
+
+logger = logging.getLogger(__name__)
 
 
 def _check_source_ingress(
@@ -601,6 +605,7 @@ def prepare_text(
         require_metadata=requires_source_metadata,
     )
 
+    from pandrator.logic import text_pipeline_cache
     from pandrator.logic.audiobook_chunking import audiobook_chunk_budget
     from pandrator.logic.text_preprocessor import preprocess_text
 
@@ -704,66 +709,76 @@ def prepare_text(
                 source_artifact_id,
                 require_metadata=requires_source_metadata,
             )
-        prepared = preprocess_text(
-            text,
-            {
-                "source_file": str(source_path),
-                "language": source_language,
-                # Segmentation is intentionally provider-independent.  This
-                # selects the shared multilingual sentence tokenizer only.
-                "tts_service": "XTTS",
-                "audiobook_preparation": record.workflow_kind == "audiobook",
-                "audiobook_dialogue_flow": settings.get(
-                    "audiobook_dialogue_flow", text_defaults["audiobook_dialogue_flow"]
-                ),
-                "audiobook_sentence_packing": settings.get(
-                    "audiobook_sentence_packing",
-                    text_defaults["audiobook_sentence_packing"],
-                ),
-                "audiobook_sentence_packing_threshold": settings.get(
-                    "audiobook_sentence_packing_threshold",
-                    text_defaults["audiobook_sentence_packing_threshold"],
-                ),
-                "audiobook_dialogue_merge_allowed": not bool((captured_tts or {}).get("casting_enabled")),
-                # XTTS remains the tokenizer choice for language-aware
-                # splitting; the captured provider budget controls only
-                # the target length.
-                "max_sentence_length": budget["target_chars"],
-                "max_segment_words": budget.get("target_words"),
-                "max_segment_tokenizer_bytes": budget.get("target_tokenizer_bytes"),
-                "enable_sentence_splitting": bool(
-                    settings.get(
-                        "enable_sentence_splitting",
-                        text_defaults["enable_sentence_splitting"],
-                    )
-                ),
-                "enable_sentence_appending": bool(
-                    settings.get(
-                        "enable_sentence_appending",
-                        text_defaults["enable_sentence_appending"],
-                    )
-                ),
-                "enable_nemo_normalization": bool(
-                    settings.get(
-                        "enable_nemo_normalization",
-                        text_defaults["enable_nemo_normalization"],
-                    )
-                ),
-                "remove_diacritics": bool(
-                    settings.get("remove_diacritics", text_defaults["remove_diacritics"])
-                ),
-                "remove_quotation_marks": bool(
-                    settings.get(
-                        "remove_quotation_marks",
-                        text_defaults["remove_quotation_marks"],
-                    )
-                ),
-                "normalize_all_caps": bool(
-                    settings.get("normalize_all_caps", text_defaults["normalize_all_caps"])
-                ),
-            },
-            progress_callback=scaled_progress,
-        )
+        text_cache = text_pipeline_cache.TextPipelineCache(context.paths.text_pipeline_cache)
+        try:
+            with text_pipeline_cache.using(text_cache):
+                prepared = preprocess_text(
+                    text,
+                    {
+                        "source_file": str(source_path),
+                        "language": source_language,
+                        # Segmentation is intentionally provider-independent.  This
+                        # selects the shared multilingual sentence tokenizer only.
+                        "tts_service": "XTTS",
+                        "audiobook_preparation": record.workflow_kind == "audiobook",
+                        "audiobook_dialogue_flow": settings.get(
+                            "audiobook_dialogue_flow", text_defaults["audiobook_dialogue_flow"]
+                        ),
+                        "audiobook_sentence_packing": settings.get(
+                            "audiobook_sentence_packing",
+                            text_defaults["audiobook_sentence_packing"],
+                        ),
+                        "audiobook_sentence_packing_threshold": settings.get(
+                            "audiobook_sentence_packing_threshold",
+                            text_defaults["audiobook_sentence_packing_threshold"],
+                        ),
+                        "audiobook_dialogue_merge_allowed": not bool((captured_tts or {}).get("casting_enabled")),
+                        # XTTS remains the tokenizer choice for language-aware
+                        # splitting; the captured provider budget controls only
+                        # the target length.
+                        "max_sentence_length": budget["target_chars"],
+                        "max_segment_words": budget.get("target_words"),
+                        "max_segment_tokenizer_bytes": budget.get("target_tokenizer_bytes"),
+                        "enable_sentence_splitting": bool(
+                            settings.get(
+                                "enable_sentence_splitting",
+                                text_defaults["enable_sentence_splitting"],
+                            )
+                        ),
+                        "enable_sentence_appending": bool(
+                            settings.get(
+                                "enable_sentence_appending",
+                                text_defaults["enable_sentence_appending"],
+                            )
+                        ),
+                        "enable_nemo_normalization": bool(
+                            settings.get(
+                                "enable_nemo_normalization",
+                                text_defaults["enable_nemo_normalization"],
+                            )
+                        ),
+                        "remove_diacritics": bool(
+                            settings.get("remove_diacritics", text_defaults["remove_diacritics"])
+                        ),
+                        "remove_quotation_marks": bool(
+                            settings.get(
+                                "remove_quotation_marks",
+                                text_defaults["remove_quotation_marks"],
+                            )
+                        ),
+                        "normalize_all_caps": bool(
+                            settings.get("normalize_all_caps", text_defaults["normalize_all_caps"])
+                        ),
+                    },
+                    progress_callback=scaled_progress,
+                )
+        finally:
+            text_cache.close()
+            logger.info(
+                "Text pipeline cache: %d answers reused, %d computed.",
+                text_cache.hits,
+                text_cache.misses,
+            )
     if cancel_event.is_set():
         return {}
     segment_lengths = [
@@ -882,6 +897,11 @@ def prepare_text(
         )
         artifact_id = str(artifact.id)
         relative_path = str(artifact.relative_path)
+        previous_revision_id = unit.scalar(
+            select(GenerationPlan.active_revision_id).where(
+                GenerationPlan.session_id == session_id
+            )
+        )
         generation_revision_id, _segment_ids = context._store_generation_plan(
             session_id,
             prepared,
@@ -891,6 +911,11 @@ def prepare_text(
             db_session=unit,
             **({"prepared_rows": prepared_rows} if prepared_rows is not None else {}),
         )
+        from .speech_plan_audio_reuse import inherit_after_store
+
+        audio_reuse = inherit_after_store(
+            unit, context.database, session_id, previous_revision_id, generation_revision_id
+        )
         result = {
             "artifact_id": artifact_id,
             "path": relative_path,
@@ -898,6 +923,7 @@ def prepare_text(
             "generation_plan_revision_id": generation_revision_id,
             "segmentation": segmentation,
             "segmentation_budget": budget,
+            **({"audio_reuse": audio_reuse} if audio_reuse is not None else {}),
         }
 
     progress(1.0, "Narration segments ready")

@@ -9,6 +9,7 @@ from pandrator.logic import speech_markup
 from pandrator.logic.speech_markup import parse_speech_markup, speech_markup_reference
 from pandrator.logic.speech_performance import Delivery, VocalEvent
 from pandrator.web import models as m
+from pandrator.web import performance_entries, plan_blocks
 from pandrator.web.generation_controls import save_generation_controls
 from pandrator.web.settings_policy import RevisionConflict
 from pandrator.web.speech_selection import (
@@ -30,7 +31,7 @@ def _setup(case):
             session, case["session_id"], expected_revision=0,
             characters=[{"id": "alice", "display_name": "Alice"}],
         )
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         segment.text = text
         segment.speech_plan_json = {
             "speech_xml": f'<segment id="{segment_id}" boundary_after="paragraph">{text}</segment>'
@@ -75,7 +76,8 @@ def test_whole_markup_preview_apply_preserves_text_speaker_and_event(case):
             {**request, "expected_preview_revision": preview["preview_revision"]},
         )
         saved = session.get(m.PerformancePlan, applied["performance_plan"]["id"])
-        assert saved.manual_annotations_json[request["segment_id"]]["_speech_xml"] == parsed.xml
+        records = performance_entries.annotations(session, saved)
+        assert records[request["segment_id"]]["_speech_xml"] == parsed.xml
     assert applied["selection"]["text"] == text
 
 
@@ -98,7 +100,7 @@ def _adopted_modern_markup_setup(case):
             session, case["session_id"], expected_revision=0,
             characters=[{"id": "alice", "display_name": "Alice"}],
         )
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         segment.text = text
         segment.speech_plan_json = {
             "speech_xml": f'<segment id="{segment_id}">{text}</segment>'
@@ -183,9 +185,9 @@ def test_root_instruction_update_and_clear_preserve_adopted_markup_and_provenanc
                 m.PerformancePlan.status == "adopted",
             )
         )
-        other_record_before = dict(
-            adopted.manual_annotations_json[prepared["other_segment_id"]]
-        )
+        other_record_before = performance_entries.annotations(session, adopted)[
+            prepared["other_segment_id"]
+        ]
         preview = preview_speech_selection(
             services, session, case["session_id"], request,
         )
@@ -226,9 +228,10 @@ def test_root_instruction_update_and_clear_preserve_adopted_markup_and_provenanc
             {**request, "expected_preview_revision": preview["preview_revision"]},
         )
         saved_plan = session.get(m.PerformancePlan, applied["performance_plan"]["id"])
-        saved_target = saved_plan.manual_annotations_json[segment_id]
-        saved_other = saved_plan.manual_annotations_json[prepared["other_segment_id"]]
-        saved_segment = session.get(m.GenerationSegment, segment_id)
+        saved_records = performance_entries.annotations(session, saved_plan)
+        saved_target = saved_records[segment_id]
+        saved_other = saved_records[prepared["other_segment_id"]]
+        saved_segment = plan_blocks.block_by_id(session, segment_id)
         assert saved_target["_speech_xml"] == parsed.xml
         assert saved_other["_speech_xml"] == other_record_before["_speech_xml"]
         assert saved_other.get("locked") == other_record_before.get("locked")

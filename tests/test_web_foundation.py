@@ -290,7 +290,7 @@ class SchemaUpgradeTests(unittest.TestCase):
                     [
                         row[1]
                         for row in connection.execute(
-                            "PRAGMA table_info(generation_segments)"
+                            "PRAGMA table_info(generation_revision_blocks)"
                         )
                     ],
                 )
@@ -349,11 +349,11 @@ class SchemaUpgradeTests(unittest.TestCase):
                     ],
                 )
                 self.assertIn(
-                    "ix_generation_segments_alignment_group",
+                    "ix_generation_revision_blocks_block_id",
                     [
                         row[1]
                         for row in connection.execute(
-                            "PRAGMA index_list(generation_segments)"
+                            "PRAGMA index_list(generation_revision_blocks)"
                         )
                     ],
                 )
@@ -455,19 +455,28 @@ class SchemaUpgradeTests(unittest.TestCase):
                 )
 
     def test_generation_segment_count_index_fresh_and_populated_upgrade(self):
+        # 0049 gave the single block table an index for progress counts. 0090
+        # splits that table, and the counts then read the revision's list, so
+        # the index is checked where 0049 leaves it and is gone at the head.
         index_name = "ix_generation_segments_revision_removed_status"
+        target = "0049_segment_count_index"
 
-        def assert_index(connection):
-            names = {
+        def index_names(connection):
+            return {
                 row[1]
                 for row in connection.execute("PRAGMA index_list(generation_segments)")
             }
-            self.assertIn(index_name, names)
+
+        def assert_index(connection):
+            self.assertIn(index_name, index_names(connection))
             columns = [
                 row[2]
                 for row in connection.execute(f"PRAGMA index_info({index_name})")
             ]
             self.assertEqual(["plan_revision_id", "removed", "status"], columns)
+
+        def version(connection):
+            return connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
 
         migration_dir = Path(__file__).parents[1] / "pandrator" / "web" / "migrations"
 
@@ -479,15 +488,14 @@ class SchemaUpgradeTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             database_path = Path(directory) / "fresh.sqlite3"
+            command.upgrade(config_for(database_path), target)
+            with closing(sqlite3.connect(database_path)) as connection:
+                self.assertEqual(target, version(connection))
+                assert_index(connection)
             upgrade_database(database_path)
             with closing(sqlite3.connect(database_path)) as connection:
-                self.assertEqual(
-                    SCHEMA_HEAD,
-                    connection.execute(
-                        "SELECT version_num FROM alembic_version"
-                    ).fetchone()[0],
-                )
-                assert_index(connection)
+                self.assertEqual(SCHEMA_HEAD, version(connection))
+                self.assertNotIn(index_name, index_names(connection))
 
         with tempfile.TemporaryDirectory() as directory:
             database_path = Path(directory) / "previous-head.sqlite3"
@@ -509,63 +517,61 @@ class SchemaUpgradeTests(unittest.TestCase):
                     session.add(plan_revision)
                     session.flush()
                     plan.active_revision_id = plan_revision.id
-                    segments = [
-                        GenerationSegment(
-                            plan_revision_id=plan_revision.id,
-                            ordinal=ordinal,
-                            text=f"Existing block {ordinal}",
-                            status=status,
-                            removed=removed,
-                        )
-                        for ordinal, status, removed in (
-                            (1, "completed", False),
-                            (2, "ready", True),
-                        )
-                    ]
-                    session.add_all(segments)
-                    session.flush()
-                    expected_rows = {
-                        segment.id: (segment.text, segment.status, segment.removed)
-                        for segment in segments
-                    }
+                    revision_id = plan_revision.id
             finally:
                 database.dispose()
 
+            # The block class reads today's two tables, so rows of the single
+            # block table of the time are written as that table had them.
+            expected_rows = {}
             with closing(sqlite3.connect(database_path)) as connection:
-                self.assertEqual(
-                    "0048_voice_collections",
+                for ordinal, status, removed in ((1, "completed", False), (2, "ready", True)):
+                    block_id = f"0048-block-{ordinal}"
+                    text = f"Existing block {ordinal}"
                     connection.execute(
-                        "SELECT version_num FROM alembic_version"
-                    ).fetchone()[0],
-                )
-                # The historical base migration creates current ORM metadata.
-                # Remove this index to model a database that was actually
-                # upgraded through 0048 before this index was introduced.
+                        "INSERT INTO generation_segments (id, plan_revision_id, ordinal, "
+                        "source_segment_ids_json, speech_block_provenance_json, node_kind, "
+                        "paragraph_break_after, text, speech_plan_json, optimization_status, "
+                        "optimization_reviewed, silence_after_ms, marked, removed, status, "
+                        "revision, created_at, updated_at) VALUES (?, ?, ?, '[]', '{}', "
+                        "'paragraph', 0, ?, '{}', 'not_requested', 0, 0, 0, ?, ?, 1, "
+                        "'2026-01-01 00:00:00', '2026-01-01 00:00:00')",
+                        (block_id, revision_id, ordinal, text, removed, status),
+                    )
+                    expected_rows[block_id] = (text, status, removed)
+                connection.commit()
+                self.assertEqual("0048_voice_collections", version(connection))
+                # The historical base migration creates the table with this
+                # index already. Remove it to model a database that was
+                # actually upgraded through 0048 before 0049 introduced it.
                 connection.execute(f"DROP INDEX IF EXISTS {index_name}")
                 connection.commit()
-                self.assertNotIn(
-                    index_name,
-                    {
-                        row[1]
-                        for row in connection.execute(
-                            "PRAGMA index_list(generation_segments)"
-                        )
-                    },
-                )
+                self.assertNotIn(index_name, index_names(connection))
 
-            upgrade_database(database_path)
+            command.upgrade(config_for(database_path), target)
             with closing(sqlite3.connect(database_path)) as connection:
-                self.assertEqual(
-                    SCHEMA_HEAD,
-                    connection.execute(
-                        "SELECT version_num FROM alembic_version"
-                    ).fetchone()[0],
-                )
+                self.assertEqual(target, version(connection))
                 assert_index(connection)
                 actual_rows = {
                     row[0]: (row[1], row[2], bool(row[3]))
                     for row in connection.execute(
                         "SELECT id, text, status, removed FROM generation_segments"
+                    )
+                }
+                self.assertEqual(expected_rows, actual_rows)
+
+            upgrade_database(database_path)
+            with closing(sqlite3.connect(database_path)) as connection:
+                self.assertEqual(SCHEMA_HEAD, version(connection))
+                self.assertNotIn(index_name, index_names(connection))
+                actual_rows = {
+                    row[0]: (row[1], row[2], bool(row[3]))
+                    for row in connection.execute(
+                        "SELECT s.id, s.text, s.status, l.removed "
+                        "FROM generation_revision_blocks AS l "
+                        "JOIN generation_segments AS s ON s.id = l.block_id "
+                        "WHERE l.revision_id = ?",
+                        (revision_id,),
                     )
                 }
                 self.assertEqual(expected_rows, actual_rows)
@@ -1284,10 +1290,21 @@ class DurableJobTests(unittest.TestCase):
             "Processed 4 of 10 units", progress_events[-1].payload_json["detail"]
         )
 
+    def test_worker_fails_a_queued_legacy_generation_kind_without_a_handler(self):
+        job = self.queue.enqueue(
+            "dubbing.generate_audio",
+            {"session_id": "legacy-session"},
+        )
+        Worker(self.queue, "worker-one", {"noop": noop_handler}).run_once()
+
+        failed = self.queue.get(job.id)
+        self.assertEqual("failed", failed.status)
+        self.assertEqual("unknown_job_kind", failed.error_code)
+
     def test_generation_progress_invalidates_incremental_audio_takes(self):
         session_record = self.sessions.create("Incremental generation")
         job = self.queue.enqueue(
-            "audiobook.generate_audio",
+            "workflow.continue",
             {"generation_run_id": "run-one"},
             session_id=session_record.id,
         )

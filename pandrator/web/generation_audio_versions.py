@@ -13,13 +13,13 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import plan_blocks
 from .models import (
     Artifact,
     AudioTake,
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
-    GenerationSegment,
     Job,
     utcnow,
 )
@@ -55,14 +55,14 @@ def initialize_audio_version(
     if len(set(target_segment_ids)) != len(target_segment_ids):
         raise ValueError("Recast target segments must be unique.")
     for segment_id in target_segment_ids:
-        segment = session.get(GenerationSegment, segment_id)
-        if segment is None or segment.removed or segment.plan_revision_id != run.plan_revision_id:
+        segment = plan_blocks.block_in_revision(session, run.plan_revision_id, segment_id)
+        if segment is None or segment.removed:
             raise ValueError("Every recast target must belong to this speech plan.")
     sources: list[tuple[str, AudioTake]] = []
     for segment_id, take_id in baseline_take_ids.items():
-        segment = session.get(GenerationSegment, segment_id)
+        segment = plan_blocks.block_in_revision(session, run.plan_revision_id, segment_id)
         take = session.get(AudioTake, take_id)
-        if (segment is None or segment.removed or segment.plan_revision_id != run.plan_revision_id
+        if (segment is None or segment.removed
                 or take is None or take.generation_segment_id != segment_id
                 or _available_artifact(session, take) is None):
             raise ValueError("The selected baseline take is no longer available on this speech plan.")
@@ -181,7 +181,10 @@ def _undo_preview(session: Session, run_id: str) -> tuple[dict[str, Any], list[t
     updates: list[tuple[str, str | None, int]] = []
     if manifest and not manifest["undone"]:
         for segment_id, applied_id in sorted(manifest["applied_take_ids"].items()):
-            segment = session.get(GenerationSegment, segment_id)
+            # The preview reports the recast run's own listing: comparing the
+            # block with the active revision's row would call every shared block
+            # another revision's.
+            segment = plan_blocks.block_in_revision(session, run.plan_revision_id, segment_id)
             active = list(session.scalars(select(AudioTake).where(
                 AudioTake.generation_segment_id == segment_id, AudioTake.is_active.is_(True),
             )))

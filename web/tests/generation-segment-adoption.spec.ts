@@ -3,6 +3,7 @@ import {
   adoptUpdatedSegment,
   adoptUpdatedSegments,
   isStaleLoad,
+  isSuccessorInPlace,
   type SegmentPageState
 } from '../src/lib/generation-segment-adoption';
 import type { GenerationSegment } from '../src/lib/api-models';
@@ -72,6 +73,52 @@ test('edit-copy adoption swaps rows, adopts the pin, and clears old take IDs', (
   expect(adopted.takes).toEqual([]);
 });
 
+test('a successor block in the pinned revision replaces its row and nothing else', () => {
+  const before = page();
+  before.items[0] = { ...before.items[0], take_count: 3, marked: true };
+  const updated = {
+    ...row('seg-a-successor', 0),
+    plan_revision_id: 'r1',
+    previous_segment_id: 'seg-a',
+    revision: 2,
+    optimized_text: 'Spoken one.',
+    status: 'stale',
+    marked: true
+  };
+  expect(isSuccessorInPlace('r1', 'seg-a', updated)).toBe(true);
+  const next = adoptUpdatedSegment(before, 'seg-a', updated);
+  expect(next.plan_revision_id).toBe('r1');
+  expect(next.items.map((item) => item.id)).toEqual([
+    'seg-a-successor',
+    'seg-b'
+  ]);
+  expect(next.items[1]).toBe(before.items[1]);
+  const adopted = next.items[0];
+  expect(adopted.optimized_text).toBe('Spoken one.');
+  expect(adopted.status).toBe('stale');
+  // What the response does not describe stays on the row until it is read
+  // again; the takes do not, because their IDs belong to the old block.
+  expect(adopted.take_count).toBe(3);
+  expect(adopted.takes).toEqual([]);
+});
+
+test('only a new ID in the pinned revision counts as a successor in place', () => {
+  const successor = { ...row('seg-a-successor', 0), plan_revision_id: 'r1' };
+  expect(isSuccessorInPlace('r1', 'seg-a', successor)).toBe(true);
+  // An edit copy: the whole plan moved to a new revision.
+  expect(isSuccessorInPlace('r0', 'seg-a', successor)).toBe(false);
+  // An ordinary edit keeps the ID.
+  expect(isSuccessorInPlace('r1', 'seg-a-successor', successor)).toBe(false);
+  // No pin, nothing to compare with: take the careful path.
+  expect(isSuccessorInPlace(null, 'seg-a', successor)).toBe(false);
+  expect(
+    isSuccessorInPlace('r1', 'seg-a', {
+      ...successor,
+      plan_revision_id: undefined
+    })
+  ).toBe(false);
+});
+
 test('same-ID edits preserve takes and mark them stale', () => {
   const next = adoptUpdatedSegment(page(), 'seg-b', {
     ...row('seg-b', 1),
@@ -133,6 +180,25 @@ test('batch adoption remaps previous_segment_id and adopts one pin', () => {
   expect(next.plan_revision_id).toBe('r2');
   expect(next.items.map((item) => item.id)).toEqual(['copy-seg-a', 'seg-b']);
   expect(next.items[0].takes).toEqual([]);
+});
+
+test('batch adoption takes successors in the pinned revision beside ordinary edits', () => {
+  const next = adoptUpdatedSegments(page(), [
+    {
+      ...row('seg-a-successor', 0),
+      plan_revision_id: 'r1',
+      previous_segment_id: 'seg-a',
+      status: 'stale'
+    },
+    { ...row('seg-b', 1), plan_revision_id: 'r1', revision: 2, marked: true }
+  ]);
+  expect(next.plan_revision_id).toBe('r1');
+  expect(next.items.map((item) => item.id)).toEqual([
+    'seg-a-successor',
+    'seg-b'
+  ]);
+  expect(next.items[0].takes).toEqual([]);
+  expect(next.items[1].marked).toBe(true);
 });
 
 test('batch adoption never duplicates a remapped copy ID', () => {

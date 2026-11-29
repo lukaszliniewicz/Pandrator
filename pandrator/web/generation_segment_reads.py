@@ -15,6 +15,7 @@ from sqlalchemy.sql.elements import ColumnElement, TextClause
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
 from .database import Database
+from .frozen_scope import frozen_block_scope, settings_beyond_scope
 from .generation_run_selection import resolve_generation_run_take_ids
 from .models import (
     Artifact,
@@ -401,6 +402,26 @@ class GenerationSegmentReader:
                         boundary_snapshot = {
                             "audio": deepcopy(audio_snapshot.get("audio") or {})
                         }
+                    stored_boundaries = None
+                    lenient_run_map = False
+                    if selected_run is not None and "speech_boundaries" in boundary_snapshot:
+                        from .speech_boundaries import boundaries_cover_revision
+
+                        if not boundaries_cover_revision(
+                            session,
+                            plan_revision_id,
+                            boundary_snapshot.get("speech_boundaries") or {},
+                        ):
+                            # A map frozen before every block's pause was kept:
+                            # drop it and re-freeze the page leniently, as its
+                            # assembly does, so the list shows what it puts.
+                            lenient_run_map = True
+                            stored_boundaries = boundary_snapshot.pop(
+                                "speech_boundaries"
+                            )
+                            from .speech_boundaries import refreeze_snapshot
+
+                            boundary_snapshot = refreeze_snapshot(boundary_snapshot)
                     if "speech_boundaries" not in boundary_snapshot:
                         if selected_run is not None:
                             performance_snapshot = boundary_snapshot.get(
@@ -466,16 +487,39 @@ class GenerationSegmentReader:
                                 if adopted_plan:
                                     from .performance_plans import freeze_performance_snapshot
 
+                                    # The page reads a row and, for a boundary
+                                    # pause, its successor: nothing else.
                                     freeze_performance_snapshot(
-                                        session, plan_revision_id, boundary_snapshot
+                                        session,
+                                        plan_revision_id,
+                                        boundary_snapshot,
+                                        block_ids=[row.id for row in boundary_rows],
                                     )
                         if selected_run is not None:
-                            _freeze_legacy_boundaries(
-                                session,
-                                plan_revision_id,
-                                boundary_snapshot,
-                                boundary_rows,
-                            )
+                            if lenient_run_map:
+                                from .speech_boundaries import freeze_boundaries
+
+                                try:
+                                    freeze_boundaries(
+                                        session,
+                                        plan_revision_id,
+                                        boundary_snapshot,
+                                        segments=boundary_rows,
+                                        strict_ids=(),
+                                    )
+                                except ValueError:
+                                    # Assembly falls back to the stored map, so
+                                    # the list must show those same pauses.
+                                    boundary_snapshot["speech_boundaries"] = (
+                                        stored_boundaries or {}
+                                    )
+                            else:
+                                _freeze_legacy_boundaries(
+                                    session,
+                                    plan_revision_id,
+                                    boundary_snapshot,
+                                    boundary_rows,
+                                )
                         else:
                             from .speech_boundaries import freeze_boundaries
 
@@ -732,6 +776,7 @@ class GenerationSegmentReader:
                     item["search_matches"] = search_matches_by_id.get(item["id"], [])
             from .generation_audio_identity import (
                 AudioIdentityContext,
+                frozen_by_run,
                 take_reuse_reason,
             )
 
@@ -744,11 +789,32 @@ class GenerationSegmentReader:
                 fields is not None
                 and bool({"audio_reuse_reason", "has_reusable_take"} & set(fields))
             )
+
+            # A run speaks for the blocks it froze. A block it did not freeze
+            # is judged under the run's settings with the cast and the speaker
+            # plan as they are now, by a context of its own, as a stale-only
+            # start from the run's saved settings judges it.
+            run_scope = (
+                frozen_block_scope(identity_snapshot) if selected_run is not None else None
+            )
+            inside: list[str] = []
+            outside: list[str] = []
+            for row in rows:
+                if frozen_by_run(identity_snapshot, run_scope, row):
+                    inside.append(row.id)
+                else:
+                    outside.append(row.id)
             audio_identity = AudioIdentityContext(
                 session, identity_snapshot, _segment_references=segment_reference_index,
-                _cast_segment_ids=[row.id for row in rows],
-                _isolate_segment_errors=True,
-            ) if needs_reuse and rows else None
+                _cast_segment_ids=inside,
+            ) if needs_reuse and inside else None
+            live_identity = AudioIdentityContext(
+                session, settings_beyond_scope(identity_snapshot),
+                _segment_references=segment_reference_index,
+                _cast_segment_ids=outside,
+            ) if needs_reuse and outside else None
+            outside_ids = set(outside)
+
             reuse_inputs: list[tuple[GenerationSegment, dict[str, Any], Any, Any]] = []
             for row, item in zip(rows, items, strict=True):
                 active_take = next((take for take in takes_by_segment.get(row.id, [])
@@ -770,14 +836,20 @@ class GenerationSegmentReader:
                     else None
                 )
                 reuse_inputs.append((row, item, active_take, artifact))
-            if audio_identity is not None:
+            if audio_identity is not None or live_identity is not None:
                 # A removed row has no frozen cast entry, so its identity fails;
                 # the context keeps a failure after the freeze with its own row.
                 # Removed rows are worked out last all the same.
                 for row, item, active_take, artifact in sorted(
                     reuse_inputs, key=lambda inputs: bool(inputs[0].removed),
                 ):
-                    reason = take_reuse_reason(row, active_take, artifact, audio_identity.for_segment(row))
+                    context = (
+                        live_identity
+                        if live_identity is not None and row.id in outside_ids
+                        else audio_identity
+                    )
+                    assert context is not None
+                    reason = take_reuse_reason(row, active_take, artifact, context.for_segment(row))
                     item["audio_reuse_reason"] = reason
                     item["has_reusable_take"] = reason == "reusable"
             total = int(

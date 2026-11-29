@@ -21,7 +21,7 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.logic import tts_service_catalogue
-from pandrator.web import generation_controls, generation_recast, speech_inputs
+from pandrator.web import generation_controls, generation_recast, plan_blocks, speech_inputs
 from pandrator.web import models as m
 from pandrator.web.abandoned_requests import (
     RequestAbandoned,
@@ -44,6 +44,7 @@ from pandrator.web.speech_input_contracts import (
 from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
 from tests.test_abandoned_reads import TurnsTrueAfter
 from tests.test_audio_identity_cost import (  # noqa: F401
+    ForgetfulCatalogueMemo,
     Plan,
     case,
     cast_project,
@@ -114,6 +115,11 @@ def old_effective() -> Iterator[None]:
                 generation_recast, name,
                 _dropping(getattr(generation_recast, name), "_proofs", "_registry"),
             ))
+        # The old preview had no process-wide catalogue memo either, so every
+        # lookup built the catalogue again.
+        stack.enter_context(mock.patch.object(
+            tts_service_catalogue, "_service_catalogue_memo", ForgetfulCatalogueMemo(),
+        ))
         yield
 
 
@@ -263,7 +269,7 @@ def _record(
                 generation_segment_id=segment_id, generation_run_id=run.id,
                 artifact_id=artifact.id, is_active=True, status="completed",
             ))
-            session.get_one(m.GenerationSegment, segment_id).status = "completed"
+            plan_blocks.block_by_id(session, segment_id).status = "completed"
         return run.id
 
 

@@ -9,11 +9,11 @@ word alignment are involved). The individual first-pass takes are never
 deleted and stay the safe fallback: any unsuitable or failed group retains
 its originals.
 
-Only passage-mode voiceover runs are eligible here. Legacy mode keeps the old
-early split repair instead; the two passes never run together, so a
-split/regenerate loop is impossible. Regenerated groups are never regrouped
-again (staged snapshots carry ``regroup_parent_run_id``, and selection runs
-once on first-pass evidence).
+Only passage-mode voiceover runs are eligible here. Early-finish repair, when
+enabled, takes priority in either planning mode; the two passes never run
+together, so a split/regenerate loop is impossible. Regenerated groups are
+never regrouped again (staged snapshots carry ``regroup_parent_run_id``, and
+selection runs once on first-pass evidence).
 
 Original passage IDs, boundaries, and takes remain inspectable through the
 immutable plan history: every accepted group is one (or, for triples, two)
@@ -42,7 +42,9 @@ from pandrator.logic.dubbing.passage_regroup import (
 from pandrator.logic.dubbing.repair_markers import REGROUP_MARKER_KEY, REGROUP_REASON
 from pandrator.logic.dubbing.text_units import fragment_separator
 
+from . import plan_blocks
 from .generation_audio_identity import plan_audio_identities
+from .generation_run_selection import resolve_generation_run_take_ids
 from .generation_start_preparation import snapshot_guard
 from .models import (
     Artifact,
@@ -141,7 +143,12 @@ def _load_first_pass(handler: Any, run_id: str) -> _FirstPassState | None:
             .where(
                 GenerationSegment.plan_revision_id == run.plan_revision_id,
                 GenerationSegment.removed.is_(False),
-                AudioTake.generation_run_id == run_id,
+                # The takes assembly would use: a run that wrote into another
+                # answers as that run, and a standalone regenerate keeps the
+                # audio its guards pin.
+                AudioTake.id.in_(
+                    list(resolve_generation_run_take_ids(session, run).values())
+                ),
                 AudioTake.status == "completed",
                 Artifact.state == "current",
             )
@@ -502,15 +509,14 @@ def _stage_group_revision(
     )
     session.add(revision)
     session.flush()
-    new_segments: list[GenerationSegment] = []
+    rows: list[tuple[dict[str, Any], str | None]] = []
     for ordinal, values in enumerate(values_sequence):
         persisted = deepcopy(values)
         persisted["ordinal"] = ordinal
-        new_segment = GenerationSegment(plan_revision_id=revision.id, **persisted)
-        if new_segment.status == "running":
-            new_segment.status = "ready"
-        session.add(new_segment)
-        new_segments.append(new_segment)
+        if persisted.get("status") == "running":
+            persisted["status"] = "ready"
+        rows.append((persisted, None))
+    new_segments = plan_blocks.add_blocks(session, revision.id, rows)
     session.flush()
     GenerationService._recompute_alignment_groups(new_segments)
     session.flush()
@@ -537,6 +543,16 @@ def _stage_group_revision(
     GenerationService._clone_available_takes_batch(session, take_pairs)
 
     operation_json["lineage"] = lineage
+    # Every block of this revision is a new row, so each names the block it was
+    # made from (a merge member and a carried block alike).
+    plan_blocks.add_parents(
+        session,
+        [
+            (child, source)
+            for source, children in lineage.items()
+            for child in children
+        ],
+    )
     revision.operation_json = deepcopy(operation_json)
     revision.content_hash = stable_hash(
         {
@@ -725,13 +741,10 @@ def repair_regroup_blocks(
                     break
                 source_signature = plan_signature(session, current_revision_id)
                 members = [
-                    session.get(GenerationSegment, member_id)
+                    plan_blocks.block_in_revision(session, current_revision_id, member_id)
                     for member_id in member_ids
                 ]
-                if any(
-                    member is None or member.plan_revision_id != current_revision_id
-                    for member in members
-                ):
+                if any(member is None for member in members):
                     raise ValueError("The regroup candidates changed during staging.")
                 staged_revision_id, merged_id, lineage = _stage_group_revision(
                     session,

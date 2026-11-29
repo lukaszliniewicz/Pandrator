@@ -14,7 +14,7 @@ from collections.abc import Collection
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -35,6 +35,7 @@ from pandrator.logic.dubbing.early_repair import find_repair_boundary
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY, EARLY_REPAIR_REASON
 from pandrator.logic.dubbing.timing_drift import PlacedSpeechBlock, late_cue_metrics
 
+from . import plan_blocks
 from .audio_assembly import (
     AudioAssemblyPart,
     assemble_audio_plan,
@@ -42,6 +43,7 @@ from .audio_assembly import (
     preferred_pcm_format,
 )
 from .generation_audio_identity import plan_audio_identities
+from .generation_run_selection import resolve_generation_run_take_ids, run_take_ids
 from .generation_start_preparation import snapshot_guard
 from .generation_topology import GenerationTopologyService
 from .models import (
@@ -126,8 +128,16 @@ def _selection_state(session: Session, revision_id: str) -> tuple[dict[str, str]
     return choices, stable_hash([list(row) for row in rows])
 
 
-def _load_groups(handler: Any, run_id: str) -> tuple[list[TimingGroup], dict[str, str]]:
-    """Use the same source revision, take ownership and grouping as assembly."""
+def _load_groups(
+    handler: Any, run_id: str, *, own_takes: bool = False
+) -> tuple[list[TimingGroup], dict[str, str]]:
+    """Use the same source revision, take ownership and grouping as assembly.
+
+    The takes are the run's selection as assembly resolves it: a run that
+    wrote into another answers as that run, and a standalone regenerate keeps
+    the audio its guards pin. ``own_takes`` reads only the takes the run made
+    or lists instead, for the staged run a repair has just built.
+    """
     with handler.database.session() as session:
         run = session.get(GenerationRun, run_id)
         revision = session.get(GenerationPlanRevision, run.plan_revision_id)
@@ -148,7 +158,11 @@ def _load_groups(handler: Any, run_id: str) -> tuple[list[TimingGroup], dict[str
             .where(
                 GenerationSegment.plan_revision_id == run.plan_revision_id,
                 GenerationSegment.removed.is_(False),
-                AudioTake.generation_run_id == run_id,
+                AudioTake.id.in_(
+                    run_take_ids(run_id)
+                    if own_takes
+                    else list(resolve_generation_run_take_ids(session, run).values())
+                ),
                 AudioTake.status == "completed",
                 Artifact.state == "current",
             )
@@ -977,8 +991,14 @@ def repair_early_blocks(
                         activate=False,
                     )
                     staged_revision_id = proposal["plan_revision_id"]
+                    # The staged revision created these children.
                     children = [
-                        session.get(GenerationSegment, child_id)
+                        cast(
+                            GenerationSegment,
+                            plan_blocks.block_in_revision(
+                                session, proposal["plan_revision_id"], child_id
+                            ),
+                        )
                         for child_id in proposal["affected_segment_ids"]
                     ]
                     expected_speech = [
@@ -1204,7 +1224,9 @@ def repair_early_blocks(
                 # placement proves it does not push later speech: window
                 # slack alone proves nothing, because a fresh take may come
                 # out longer regardless of the room it had.
-                staged_groups, staged_takes = _load_groups(handler, staged_run_id)
+                staged_groups, staged_takes = _load_groups(
+                    handler, staged_run_id, own_takes=True
+                )
                 child_ids = set(proposal["affected_segment_ids"])
                 replacement = [
                     item

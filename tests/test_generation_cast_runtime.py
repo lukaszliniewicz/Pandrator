@@ -1,6 +1,7 @@
 """Casting reaches the real generation runner without splitting logical takes."""
 
 import threading
+import xml.etree.ElementTree as ET
 from copy import deepcopy
 from unittest.mock import patch
 
@@ -8,8 +9,10 @@ import pytest
 from pydub import AudioSegment
 from sqlalchemy import select
 
+from pandrator.logic.speech_markup import parse_speech_markup
 from pandrator.logic.speech_performance import compile_performance
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.generation_audio_identity import AudioIdentityContext
 from pandrator.web.generation_cast_runtime import combine_source_markup
 from pandrator.web.generation_controls import (
@@ -214,7 +217,7 @@ def test_strict_single_alternate_start_freezes_without_resolving_inactive_cast(c
         )
         session.add(inactive)
         session.flush()
-        segment = session.get(m.GenerationSegment, sid)
+        segment = plan_blocks.block_by_id(session, sid)
         segment.voice_id = inactive.id
         segment.voice = "Stored block voice"
 
@@ -258,7 +261,7 @@ def test_strict_single_alternate_start_freezes_without_resolving_inactive_cast(c
         run = session.get(m.GenerationRun, started["id"])
         snapshot = run.settings_snapshot_json
         frozen = snapshot["generation_control_snapshot"]
-        stored_segment = session.get(m.GenerationSegment, sid)
+        stored_segment = plan_blocks.block_by_id(session, sid)
         payload = deepcopy(session.get(m.Job, started["job_id"]).payload_json)
 
     assert stored_segment.voice_id == inactive.id
@@ -297,7 +300,7 @@ def test_strict_single_alternate_start_freezes_without_resolving_inactive_cast(c
     with case["services"]["database"].session() as session:
         # Only the selected block was requested from this three-block plan.
         assert session.get(m.GenerationRun, started["id"]).status == "partial"
-        stored = session.get(m.GenerationSegment, sid)
+        stored = plan_blocks.block_by_id(session, sid)
         assert stored.status == "completed"
         assert stored.voice == "Stored block voice"
         assert stored.voice_id == inactive.id
@@ -434,7 +437,7 @@ def seed_cast(case):
                 "characters": {"c-scrooge": {"voice": "Puck"}},
             },
         )
-        segment = session.get(m.GenerationSegment, case["segment_ids"][0])
+        segment = plan_blocks.block_by_id(session, case["segment_ids"][0])
         segment.text = "He said, “Bah!” Then left."
     plan = create(case, annotation_format="xml")
     sid = case["segment_ids"][0]
@@ -474,7 +477,7 @@ def test_strict_single_stored_voice_matches_requests_preview_and_identity(case, 
     handlers = services["workflow_handlers"]
     stored_id = case["segment_ids"][1]
     with database.session() as session:
-        segment = session.get(m.GenerationSegment, stored_id)
+        segment = plan_blocks.block_by_id(session, stored_id)
         segment.voice = "Puck"
         segment.language = "pl"
 
@@ -516,7 +519,7 @@ def test_strict_single_stored_voice_matches_requests_preview_and_identity(case, 
             run = session.get(m.GenerationRun, started["id"])
             assert run.status == "completed"
             snapshot = deepcopy(run.settings_snapshot_json)
-            segment = session.get(m.GenerationSegment, stored_id)
+            segment = plan_blocks.block_by_id(session, stored_id)
             assert segment.voice == "Puck"
             context = AudioIdentityContext(session, snapshot)
             assigned_identity = context.for_segment(segment)
@@ -548,7 +551,7 @@ def test_strict_single_stored_voice_matches_requests_preview_and_identity(case, 
         assert batch_sizes == []
         with database.session() as session:
             assert session.get(m.GenerationRun, resumed["id"]).status == "completed"
-            assert session.get(m.GenerationSegment, stored_id).voice == "Puck"
+            assert plan_blocks.block_by_id(session, stored_id).voice == "Puck"
 
 
 @pytest.mark.parametrize(
@@ -572,7 +575,7 @@ def test_managed_block_voices_reach_provider_and_invalidate_narrator_takes(
         save_generation_controls(session, case["session_id"], expected_revision=0,
                                  cast={"narrator": {"voice": "Kore"}})
         old_identity = AudioIdentityContext(session, run_override).for_segment(
-            session.get(m.GenerationSegment, case["segment_ids"][1]))
+            plan_blocks.block_by_id(session, case["segment_ids"][1]))
         for segment_id, provider_voice in zip(case["segment_ids"][1:], ["Puck", "Charon"], strict=True):
             voice = m.Voice(
                 workspace_id=workspace_id,
@@ -582,7 +585,7 @@ def test_managed_block_voices_reach_provider_and_invalidate_narrator_takes(
             )
             session.add(voice)
             session.flush()
-            session.get(m.GenerationSegment, segment_id).voice_id = voice.id
+            plan_blocks.block_by_id(session, segment_id).voice_id = voice.id
     started = services["generation"].start(case["session_id"],
         speech_plan_revision_id=case["revision_id"], run_override=run_override)
     requests = []
@@ -631,7 +634,7 @@ def test_block_binding_overrides_cast_markup_and_is_frozen(case):
         )
         session.add(voice)
         session.flush()
-        segment = session.get(m.GenerationSegment, case["segment_ids"][0])
+        segment = plan_blocks.block_by_id(session, case["segment_ids"][0])
         segment.voice_id = voice.id
         snapshot = {"tts": settings}
         freeze_cast_snapshot(session, case["revision_id"], snapshot, settings)
@@ -654,7 +657,7 @@ def test_missing_managed_block_voice_blocks_generation(case):
         )
         session.add(voice)
         session.flush()
-        session.get(m.GenerationSegment, case["segment_ids"][0]).voice_id = voice.id
+        plan_blocks.block_by_id(session, case["segment_ids"][0]).voice_id = voice.id
     with pytest.raises(ValueError, match="Publish or link"):
         case["services"]["generation"].start(case["session_id"],
             speech_plan_revision_id=case["revision_id"],
@@ -705,12 +708,12 @@ def test_generation_commit_rejects_changed_prepared_inputs(case, change):
         session.add(voice)
         session.flush()
         voice_id = voice.id
-        session.get(m.GenerationSegment, case["segment_ids"][0]).voice_id = voice_id
+        plan_blocks.block_by_id(session, case["segment_ids"][0]).voice_id = voice_id
     prepared = services["generation"].prepare_start(case["session_id"],
         speech_plan_revision_id=case["revision_id"], run_override=overrides(performance_enabled=False))
     with services["database"].session() as session:
         if change == "text":
-            session.get(m.GenerationSegment, case["segment_ids"][0]).text = "Changed words."
+            plan_blocks.block_by_id(session, case["segment_ids"][0]).text = "Changed words."
         elif change == "cast":
             save_generation_controls(session, case["session_id"], expected_revision=0,
                                      cast={"narrator": {"voice": "Charon"}})
@@ -744,8 +747,8 @@ def test_distinct_cast_bindings_share_one_catalogue_build(case):
     from pandrator.web import generation_cast_runtime as runtime
 
     with case["services"]["database"].session() as session:
-        session.get(m.GenerationSegment, case["segment_ids"][0]).voice = "Kore"
-        session.get(m.GenerationSegment, case["segment_ids"][1]).voice = "Puck"
+        plan_blocks.block_by_id(session, case["segment_ids"][0]).voice = "Kore"
+        plan_blocks.block_by_id(session, case["segment_ids"][1]).voice = "Puck"
         snapshot = overrides(performance_enabled=False)
         with patch.object(
             tts_service_catalogue,
@@ -925,8 +928,8 @@ def test_only_effective_cast_changes_invalidate_identity(case):
         case["session_id"], run_override=overrides()
     )
     with case["services"]["database"].session() as session:
-        first = session.get(m.GenerationSegment, case["segment_ids"][0])
-        other = session.get(m.GenerationSegment, case["segment_ids"][1])
+        first = plan_blocks.block_by_id(session, case["segment_ids"][0])
+        other = plan_blocks.block_by_id(session, case["segment_ids"][1])
         old = AudioIdentityContext(session, settings).for_segment(first)
         old_other = AudioIdentityContext(session, settings).for_segment(other)
         from copy import deepcopy
@@ -970,7 +973,7 @@ def test_markup_import_preserves_source_scopes_and_dialogue_pauses(case):
         settings={"paragraph_silence_ms": 700, "sentence_silence_ms": 120},
     )
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, ids[0])
+        segment = plan_blocks.block_by_id(session, ids[0])
         assert segment.silence_after_ms == 120
         assert not segment.paragraph_break_after
         assert f'id="{segment.id}"' in segment.speech_plan_json["speech_xml"]
@@ -1163,7 +1166,7 @@ def test_timed_annotated_cues_remain_integral_and_store_document_markup(case):
         case["session_id"], records, settings={}
     )
     with database.session() as session:
-        first = session.get(m.GenerationSegment, ids[0])
+        first = plan_blocks.block_by_id(session, ids[0])
         assert first.text == text
         assert first.source_segment_ids_json == [1]
         assert "<dialogue>" in first.speech_plan_json["speech_xml"]
@@ -1227,3 +1230,222 @@ def test_configured_annotation_only_skips_word_rewriting_and_retains_srt_markup(
             )
         )
         assert cue.metadata_json["speech_xml"] == xml
+
+
+# The remap and its memo -----------------------------------------------------
+
+def _remap_twice(
+    xml: str, segment_id: str, text: str, characters: list[dict]
+) -> str:
+    """Keep the two-parse ``remap_markup`` of 7d192acf as the parity oracle."""
+    # Validate before ElementTree touches the input (DTD/entity guards and bounds).
+    import re
+
+    match = re.search(r'<segment\s[^>]*\bid\s*=\s*["\']([^"\']+)', xml)
+    if not match:
+        raise ValueError("Speech XML must have a segment ID.")
+    parsed = parse_speech_markup(
+        xml,
+        expected_segment_id=match.group(1),
+        expected_text=text,
+        characters=characters,
+    )
+    root = ET.fromstring(parsed.xml)
+    root.set("id", segment_id)
+    return parse_speech_markup(
+        ET.tostring(root, encoding="unicode"),
+        expected_segment_id=segment_id,
+        expected_text=text,
+        characters=characters,
+    ).xml
+
+
+def test_remap_markup_matches_the_two_parse_round_trip():
+    from pandrator.web.generation_cast_runtime import remap_markup
+    from tests.test_speech_markup import (
+        REMAP_CHARACTERS,
+        REMAP_DOCUMENTS,
+        REMAP_REFUSED_DOCUMENTS,
+    )
+
+    for label, xml, text in REMAP_DOCUMENTS:
+        for target in ("a", "b"):
+            assert remap_markup(xml, target, text, REMAP_CHARACTERS) == _remap_twice(
+                xml, target, text, REMAP_CHARACTERS
+            ), (label, target)
+    for _label, xml, text in REMAP_REFUSED_DOCUMENTS:
+        for target in ("a", "b"):
+            with pytest.raises(ValueError):
+                _remap_twice(xml, target, text, REMAP_CHARACTERS)
+            with pytest.raises(ValueError):
+                remap_markup(xml, target, text, REMAP_CHARACTERS)
+
+
+def test_a_carriage_return_now_remaps_where_the_round_trip_lost_it():
+    from pandrator.web.generation_cast_runtime import remap_markup
+
+    xml = '<segment id="a">one&#13;two</segment>'
+    text = "one\rtwo"
+    assert remap_markup(xml, "b", text, []) == '<segment id="b">one&#13;two</segment>'
+    with pytest.raises(ValueError):
+        _remap_twice(xml, "b", text, [])
+
+
+def test_the_remap_memo_reuses_a_parse_for_the_same_inputs(monkeypatch):
+    from pandrator.web import generation_cast_runtime, generation_rendering
+    from pandrator.web.generation_cast_runtime import remapped_markup
+    from tests.test_speech_markup import REMAP_CHARACTERS
+
+    parses: list[str] = []
+    for module in (generation_cast_runtime, generation_rendering):
+        real_parse = module.parse_speech_markup
+
+        def parse(*args, _real=real_parse, **kwargs):
+            parses.append(kwargs["expected_segment_id"])
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(module, "parse_speech_markup", parse)
+
+    text = "Plain text."
+    xml = '<segment id="a">Plain text.</segment>'
+    memo: dict = {}
+    first = remapped_markup(
+        xml, "a", text, REMAP_CHARACTERS, _parsed_markup=memo
+    )
+    assert parses == ["a"]
+    # The canonical XML under this block's own ID is what was remembered.
+    assert (
+        remapped_markup(xml, "a", text, REMAP_CHARACTERS, _parsed_markup=memo)
+        is first
+    )
+    assert parses == ["a"]
+    # A remap to another ID stores its own canonical XML, which then hits.
+    other = remapped_markup(
+        xml, "b", text, REMAP_CHARACTERS, _parsed_markup=memo
+    )
+    assert parses == ["a", "a"]
+    assert (
+        remapped_markup(
+            other.xml, "b", text, REMAP_CHARACTERS, _parsed_markup=memo
+        )
+        is other
+    )
+    assert parses == ["a", "a"]
+    # An equal but not identical characters list hits.
+    assert (
+        remapped_markup(
+            other.xml, "b", text, deepcopy(REMAP_CHARACTERS), _parsed_markup=memo
+        )
+        is other
+    )
+    assert parses == ["a", "a"]
+    # A different list parses for itself and leaves the first entry in place.
+    changed = deepcopy(REMAP_CHARACTERS)
+    changed[0]["display_name"] = "Someone Else"
+    own = remapped_markup(other.xml, "b", text, changed, _parsed_markup=memo)
+    assert own is not other
+    assert parses == ["a", "a", "b"]
+    assert memo[(other.xml, "b", text)] == (REMAP_CHARACTERS, other)
+    # A failed parse is never remembered, and raises again.
+    for _attempt in range(2):
+        with pytest.raises(ValueError, match="does not match expected_text"):
+            remapped_markup(
+                other.xml, "b", "Different text.", REMAP_CHARACTERS,
+                _parsed_markup=memo,
+            )
+    assert parses == ["a", "a", "b", "b", "b"]
+    # A render planning that receives the canonical XML finds the same record.
+    from pandrator.web.generation_rendering import build_render_parts
+
+    build_render_parts(
+        text,
+        {"casting_enabled": False, "performance_enabled": False},
+        speech_xml=other.xml,
+        segment_id="b",
+        controls={"characters": REMAP_CHARACTERS, "cast": {}},
+        _read_only_controls=True,
+        _parsed_markup=memo,
+    )
+    assert parses == ["a", "a", "b", "b", "b"]
+
+
+def test_a_stored_scope_says_a_block_was_not_frozen_rather_than_changed(case):
+    """A block a run's scope leaves out is absent from its snapshot, not changed."""
+    from pandrator.web.frozen_scope import OUTSIDE_FROZEN_SCOPE
+    from pandrator.web.generation_cast_runtime import segment_render_parts
+    from pandrator.web.generation_performance_snapshot import performance_runtime_settings
+    from pandrator.web.performance_plans import (
+        performance_for_segment,
+        speech_markup_for_segment,
+    )
+    from tests.web_test_support import narrow_stored_run
+
+    seed_cast(case)
+    started = case["services"]["generation"].start(
+        case["session_id"],
+        speech_plan_revision_id=case["revision_id"],
+        run_override=overrides(),
+    )
+    database = case["services"]["database"]
+    first, kept, third = case["segment_ids"]
+
+    def stored() -> dict:
+        with database.snapshot_session() as session:
+            return deepcopy(
+                session.get_one(m.GenerationRun, started["id"]).settings_snapshot_json
+            )
+
+    def text_of(identifier: str) -> str:
+        with database.snapshot_session() as session:
+            segment = plan_blocks.block_by_id(session, identifier)
+            return segment.optimized_text or segment.text
+
+    whole = stored()
+    assert "scope" not in whole["generation_control_snapshot"]
+    assert "scope" not in whole["performance_snapshot"]
+    original = narrow_stored_run(database, started["id"], [first])
+    try:
+        cut = stored()
+        assert cut["generation_control_snapshot"]["scope"] == [first]
+        assert cut["performance_snapshot"]["scope"] == [first]
+        assert set(cut["generation_control_snapshot"]["segments"]) == {first}
+        assert set(cut["performance_snapshot"]["annotations"]) == {first}
+        settings = performance_runtime_settings(cut)
+        with pytest.raises(ValueError, match=OUTSIDE_FROZEN_SCOPE):
+            segment_render_parts(settings, cut, kept, text_of(kept))
+        assert segment_render_parts(settings, cut, first, text_of(first)) == (
+            segment_render_parts(performance_runtime_settings(whole), whole, first, text_of(first))
+        )
+        with pytest.raises(ValueError, match=OUTSIDE_FROZEN_SCOPE):
+            performance_for_segment(cut, kept, text_of(kept))
+        with pytest.raises(ValueError, match=OUTSIDE_FROZEN_SCOPE):
+            speech_markup_for_segment(cut, kept, text_of(kept))
+        assert performance_for_segment(cut, first, text_of(first)) == performance_for_segment(
+            whole, first, text_of(first)
+        )
+        assert speech_markup_for_segment(cut, first, text_of(first)) == speech_markup_for_segment(
+            whole, first, text_of(first)
+        )
+    finally:
+        with database.immediate_session() as session:
+            session.get_one(
+                m.GenerationRun, started["id"]
+            ).settings_snapshot_json = original
+
+    # An unscoped snapshot with an entry gone still reports a changed text.
+    unscoped = deepcopy(original)
+    del unscoped["generation_control_snapshot"]["segments"][kept]
+    with pytest.raises(ValueError, match="Spoken text changed after the cast was frozen"):
+        segment_render_parts(
+            performance_runtime_settings(unscoped), unscoped, kept, text_of(kept)
+        )
+    unannotated = deepcopy(original)
+    del unannotated["performance_snapshot"]["annotations"][kept]
+    with pytest.raises(
+        ValueError, match="absent from the adopted performance snapshot"
+    ):
+        performance_for_segment(unannotated, kept, text_of(kept))
+    with pytest.raises(
+        ValueError, match="absent from the adopted performance snapshot"
+    ):
+        speech_markup_for_segment(unannotated, kept, text_of(kept))

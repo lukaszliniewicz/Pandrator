@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 from copy import deepcopy
-from typing import Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Sequence, cast
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_REASON
 from pandrator.logic.dubbing.text_units import fragment_separator
 
+from . import plan_blocks
 from .access.generation_resource_policy import require_generation_content_write
 from .database import Database
 from .jobs import JobQueue
@@ -26,6 +28,7 @@ from .models import (
     utcnow,
 )
 from .output_assembly_lifecycle import mark_output_assemblies_stale
+from .plan_blocks import KeptBlock, NewBlock, RevisionItem
 from .project_speech_references import (
     clone_segment_speech_references,
     list_project_speech_references,
@@ -34,6 +37,15 @@ from .project_speech_references import (
 )
 from .projects.speech_reference_models import ProjectSpeechReference
 from .settings_policy import RevisionConflict, stable_hash
+
+if TYPE_CHECKING:
+    from .performance_plans import CarriedPlan
+
+# A revision's signature and the per-block shares of it, as
+# ``plan_signature_parts`` returns them, with the revision they describe: an
+# edit reads them once and hands the same values to the markup projection and
+# to the carry.
+SourceParts = tuple[str, tuple[str, dict[str, str]]]
 
 
 def _propagate_segment_speech_references(
@@ -46,6 +58,9 @@ def _propagate_segment_speech_references(
     slots_by_source: dict[str, str] = {}
     for source_id, target_ids in lineage.items():
         if not target_ids:
+            continue
+        if len(target_ids) == 1 and target_ids[0] == source_id:
+            # A block the new revision keeps already has its own selection.
             continue
         try:
             slots_by_source[source_id] = normalize_speech_reference_slot(
@@ -112,6 +127,22 @@ def _propagate_segment_speech_references(
         },
         authorization_guard=required_current_generation_content_write,
     )
+
+
+@dataclass(frozen=True)
+class WrittenRevision:
+    """A newly written revision and the block rows it holds."""
+
+    revision: GenerationPlanRevision
+    # In ordinal order. A revision that lists blocks from its source holds that
+    # source's list rows for them, and only the rows it writes are blocks: a
+    # reader needs `.id` of either, and the merge comparison reads a written
+    # row, which is always a ``GenerationSegment``.
+    segments: list[GenerationSegment | plan_blocks.ListedRow]
+    values: list[dict[str, Any]]
+    markup_characters: list[dict[str, Any]] | None
+    # Each kept source block's ID and the ID of its row in the new revision.
+    kept: dict[str, str]
 
 
 class GenerationTopologyService:
@@ -206,6 +237,7 @@ class GenerationTopologyService:
                         provenance["turn_id"] = turn_id
                 session.add(
                     GenerationSegment(
+                        plan_id=revision.plan_id,
                         plan_revision_id=revision.id,
                         ordinal=index,
                         source_segment_ids_json=list(
@@ -298,32 +330,7 @@ class GenerationTopologyService:
     def _segment_copy_values(segment: GenerationSegment) -> dict[str, Any]:
         """Return the persisted, user-visible fields for a new plan segment."""
 
-        return {
-            "ordinal": segment.ordinal,
-            "source_segment_ids_json": list(segment.source_segment_ids_json or []),
-            "speech_block_provenance_json": deepcopy(
-                segment.speech_block_provenance_json or {}
-            ),
-            "alignment_group": segment.alignment_group,
-            "node_kind": segment.node_kind,
-            "paragraph_break_after": segment.paragraph_break_after,
-            "speaker": segment.speaker,
-            "text": segment.text,
-            "optimized_text": segment.optimized_text,
-            "speech_plan_json": deepcopy(segment.speech_plan_json or {}),
-            "optimization_status": segment.optimization_status,
-            "optimization_source_hash": segment.optimization_source_hash,
-            "optimization_reviewed": segment.optimization_reviewed,
-            "optimization_model": segment.optimization_model,
-            "voice_id": segment.voice_id,
-            "voice": segment.voice,
-            "language": segment.language,
-            "silence_after_ms": segment.silence_after_ms,
-            "marked": segment.marked,
-            "removed": segment.removed,
-            "status": segment.status,
-            "revision": 1,
-        }
+        return plan_blocks.block_values(segment)
 
 
     @staticmethod
@@ -717,43 +724,6 @@ class GenerationTopologyService:
 
 
     @staticmethod
-    def _clone_available_takes(
-        session: Session,
-        source_segment_id: str,
-        target_segment_id: str,
-    ) -> list[str]:
-        source_takes = list(
-            session.scalars(
-                select(AudioTake)
-                .where(
-                    AudioTake.generation_segment_id == source_segment_id,
-                    AudioTake.status.in_(("completed", "stale")),
-                    AudioTake.artifact_id.is_not(None),
-                )
-                .order_by(AudioTake.created_at, AudioTake.id)
-            ).all()
-        )
-        new_ids: list[str] = []
-        for source in source_takes:
-            target = AudioTake(
-                generation_segment_id=target_segment_id,
-                generation_run_id=None,
-                artifact_id=source.artifact_id,
-                parent_take_id=source.id,
-                kind=source.kind,
-                status=source.status,
-                settings_hash=source.settings_hash,
-                duration_ms=source.duration_ms,
-                is_active=source.is_active,
-                revision=source.revision,
-            )
-            session.add(target)
-            session.flush()
-            new_ids.append(target.id)
-        return new_ids
-
-
-    @staticmethod
     def _clone_available_takes_batch(
         session: Session, pairs: list[tuple[str, str]]
     ) -> None:
@@ -763,6 +733,11 @@ class GenerationTopologyService:
         lock brief matters: the generation worker renews its lease through the
         same SQLite database while an early-timing repair is staged.
         """
+        # A block a new revision keeps keeps its takes; there is nothing to
+        # clone onto it.
+        pairs = [(source, target) for source, target in pairs if source != target]
+        if not pairs:
+            return
         target_by_source = dict(pairs)
         source_ids = list(target_by_source)
         with session.no_autoflush:
@@ -835,8 +810,14 @@ class GenerationTopologyService:
         current: GenerationPlanRevision,
         segment: GenerationSegment,
         operation: dict[str, Any],
-    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        """Build the two halves of one split, without writing anything."""
+        known_parts: SourceParts | None = None,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any], SourceParts | None]:
+        """Build the two halves of one split, without writing anything.
+
+        Also returns the edited revision's signature parts, read once here for
+        the projection and the carry, or taken from ``known_parts`` when a batch
+        already read them for the same revision.
+        """
 
         layer = str(operation.get("text_layer") or "display").strip().lower()
         if layer not in {"display", "speech"}:
@@ -968,7 +949,27 @@ class GenerationTopologyService:
         left_values["silence_after_ms"] = 0
         left_values["paragraph_break_after"] = False
         from .audiobook_resegmentation import project_split_markup
-        project_split_markup(session, segment, [left_values, right_values], speech_cursor, session_id)
+        from .performance_plans import adopted_plan_id
+        from .speech_plan_context import plan_signature_parts
+
+        # One read of the revision's signature for the whole edit, and only when
+        # a speaker plan needs it: the markup projection judges the adopted plan
+        # by it, and the carry that follows stamps the new plan from it.
+        source_parts = (
+            known_parts
+            if known_parts is not None and known_parts[0] == current.id
+            else (current.id, plan_signature_parts(session, current.id))
+            if adopted_plan_id(session, current.id) is not None
+            else None
+        )
+        project_split_markup(
+            session,
+            segment,
+            [left_values, right_values],
+            speech_cursor,
+            session_id,
+            signature=None if source_parts is None else source_parts[1][0],
+        )
         return [left_values, right_values], {
             "source_segment_id": segment.id,
             "new_segments": ["left", "right"],
@@ -977,7 +978,7 @@ class GenerationTopologyService:
             "display_offset": display_cursor,
             "speech_offset": speech_cursor,
             "mapping_rule": mapping_rule,
-        }
+        }, source_parts
 
     def _merge_values(
         self,
@@ -986,16 +987,25 @@ class GenerationTopologyService:
         current: GenerationPlanRevision,
         left: GenerationSegment,
         right: GenerationSegment,
-        active_segments: list[GenerationSegment],
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Build one merged block from two adjacent ones, without writing."""
+        active_ids: Sequence[str],
+        known_parts: SourceParts | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any], SourceParts | None]:
+        """Build one merged block from two adjacent ones, without writing.
+
+        ``active_ids`` names the revision's blocks that are not removed, in
+        order: a merge joins two blocks that are adjacent there.
+
+        Also returns the edited revision's signature parts, read once here for
+        the projection and the carry, or taken from ``known_parts`` when a batch
+        already read them for the same revision.
+        """
 
         if left.ordinal >= right.ordinal:
             raise ValueError(
                 "Merge segments must be supplied in left-to-right order."
             )
         active_positions = {
-            segment.id: index for index, segment in enumerate(active_segments)
+            block_id: index for index, block_id in enumerate(active_ids)
         }
         if active_positions.get(left.id, -1) + 1 != active_positions.get(
             right.id, -2
@@ -1123,11 +1133,30 @@ class GenerationTopologyService:
             }
         )
         from .audiobook_resegmentation import project_merge_markup
-        project_merge_markup(session, left, right, merged_values, session_id)
+        from .performance_plans import adopted_plan_id
+        from .speech_plan_context import plan_signature_parts
+
+        # As in ``_split_values``: one read of the revision's signature, for
+        # the projection and for the carry, and only when a plan needs it.
+        source_parts = (
+            known_parts
+            if known_parts is not None and known_parts[0] == current.id
+            else (current.id, plan_signature_parts(session, current.id))
+            if adopted_plan_id(session, current.id) is not None
+            else None
+        )
+        project_merge_markup(
+            session,
+            left,
+            right,
+            merged_values,
+            session_id,
+            signature=None if source_parts is None else source_parts[1][0],
+        )
         return merged_values, {
             "source_segment_ids": [left.id, right.id],
             "new_segments": ["merged"],
-        }
+        }, source_parts
 
     def _write_revision(
         self,
@@ -1137,33 +1166,86 @@ class GenerationTopologyService:
         current: GenerationPlanRevision,
         revision_source: GenerationPlanRevision,
         operation_json: dict[str, Any],
-        values_sequence: list[dict[str, Any]],
+        items: list[RevisionItem],
         *,
         recompute_alignment: bool,
-    ) -> tuple[
-        GenerationPlanRevision,
-        list[GenerationSegment],
-        list[dict[str, Any]],
-        list[dict[str, Any]] | None,
-    ]:
+        share_kept: bool,
+    ) -> WrittenRevision:
         """Insert one revision and its segments.
 
-        Also returns the speech-markup characters when markup was remapped,
-        which take reuse needs to compare markup the same way."""
+        ``items`` names the blocks carried over from their source rows and the
+        blocks this revision creates. Also returns the speech-markup characters
+        when markup was remapped, which take reuse needs to compare markup the
+        same way.
 
-        persisted_values = []
+        With ``share_kept`` a carried block is listed, not copied: it is the
+        same block in both revisions. Without it the revision gets a row of
+        its own for every block, a copy under a new ID. That is for a staged
+        revision whose run renders audio before the revision is accepted:
+        what a run produces lands on the block, so a shared block would carry
+        an unaccepted proposal's audio into the plan people are working on.
+        """
+
+        persisted_values: list[dict[str, Any]] = []
         # A batch passes the ids its new rows already carry; they are not
         # content, so they stay out of the hashed values.
         preset_ids: list[str | None] = []
-        for ordinal, values in enumerate(values_sequence):
-            persisted = deepcopy(values)
-            preset_ids.append(persisted.pop("id", None))
+        kept_source_ids: list[str | None] = []
+        # Whether the block is listed from its source, not written as a row.
+        listed: list[bool] = []
+        # The source row of each listed block, for the segments this revision
+        # holds of them when nothing is read back.
+        listed_rows: list[plan_blocks.ListedRow | None] = []
+        for ordinal, item in enumerate(items):
+            preset_id: str | None
+            source_id: str | None
+            row: plan_blocks.ListedRow | None = None
+            if isinstance(item, plan_blocks.ListedBlock):
+                if not share_kept:
+                    raise ValueError(
+                        "A listed block cannot be written as a copy of itself."
+                    )
+                # Only what an edit of a neighbour and its hash read of an
+                # untouched block: the block row keeps everything else, since
+                # nothing of this block is written.
+                row = item.row
+                persisted = {
+                    "ordinal": ordinal,
+                    "source_segment_ids_json": list(row.source_segment_ids),
+                    "alignment_group": row.alignment_group,
+                    "removed": row.removed,
+                }
+                preset_id = None
+                source_id = row.id
+            elif isinstance(item, KeptBlock):
+                persisted = plan_blocks.block_values(item.source)
+                preset_id = None
+                source_id = item.source.id
+            else:
+                persisted = deepcopy(item.values)
+                preset_id = persisted.pop("id", None)
+                if item.block_id is not None:
+                    preset_id = item.block_id
+                source_id = None
             persisted["ordinal"] = ordinal
             if persisted.get("status") == "running":
-                # The worker owns the source row, not this new editorial copy;
-                # set it here so the hashed values match the saved row.
+                # A row this revision writes is stored as ready: the worker
+                # owns the source row. A listed block keeps its real status,
+                # since nothing is written for it; the hashed values say ready
+                # either way, so the hash does not depend on how blocks are
+                # stored.
                 persisted["status"] = "ready"
             persisted_values.append(persisted)
+            preset_ids.append(preset_id)
+            kept_source_ids.append(source_id)
+            listed.append(
+                row is not None or (share_kept and source_id is not None)
+            )
+            listed_rows.append(row)
+        # True when any block is listed from its source row rather than
+        # copied: the listed path of a split or merge, which writes the
+        # revision's hash from what it writes.
+        shares_rows = any(row is not None for row in listed_rows)
         if recompute_alignment:
             self._recompute_alignment_group_values(persisted_values)
         revision_number = (
@@ -1184,7 +1266,10 @@ class GenerationTopologyService:
             revision_number=revision_number,
             settings_json=deepcopy(revision_source.settings_json or {}),
             operation_json=deepcopy(operation_json),
-            content_hash=stable_hash(
+            # With listed blocks the hash is computed once the speech markup
+            # has been remapped onto the new rows, below; it is stored before
+            # anything reads the revision.
+            content_hash="" if shares_rows else stable_hash(
                 {
                     "parent_revision_id": current.id,
                     "operation": operation_json,
@@ -1194,25 +1279,80 @@ class GenerationTopologyService:
         )
         session.add(revision)
         session.flush()
-        new_segments: list[GenerationSegment] = []
-        for values, preset_id in zip(persisted_values, preset_ids, strict=True):
-            new_segment = GenerationSegment(plan_revision_id=revision.id, **values)
-            if preset_id is not None:
-                new_segment.id = preset_id
-            session.add(new_segment)
-            new_segments.append(new_segment)
+        # A listed block gets a list entry in this revision and no row of its
+        # own: the block is shared with every revision that lists it.
+        written_segments = iter(
+            plan_blocks.add_blocks(
+                session,
+                revision.id,
+                [
+                    (persisted, preset_id)
+                    for persisted, preset_id, is_listed in zip(
+                        persisted_values, preset_ids, listed, strict=True
+                    )
+                    if not is_listed
+                ],
+            )
+        )
+        plan_blocks.list_blocks(
+            session,
+            revision.id,
+            [
+                (
+                    source_id,
+                    int(persisted["ordinal"]),
+                    persisted.get("alignment_group"),
+                    bool(persisted.get("removed")),
+                )
+                for source_id, persisted, is_listed in zip(
+                    kept_source_ids, persisted_values, listed, strict=True
+                )
+                if is_listed and source_id is not None
+            ],
+        )
         # One flush, not a growing-unit-of-work flush for every speech block.
         session.flush()
-        if recompute_alignment:
-            self._recompute_alignment_groups(new_segments)
-        session.flush()
+        # The revision's blocks in ordinal order. With listed blocks nothing
+        # is read back: each listed block is the row the source list gave, and
+        # each written block is the row this revision just made. Only a reader
+        # of a written row needs more than ``.id``.
+        segments: list[GenerationSegment | plan_blocks.ListedRow] = []
+        if shares_rows:
+            segments.extend(
+                row if row is not None else next(written_segments)
+                for row in listed_rows
+            )
+        else:
+            read_back = list(
+                session.scalars(
+                    select(GenerationSegment)
+                    .where(GenerationSegment.plan_revision_id == revision.id)
+                    .order_by(GenerationSegment.ordinal)
+                )
+            )
+            if recompute_alignment:
+                # The groups are already in the values the list rows and the
+                # written rows got, so a listed block needs no second pass.
+                self._recompute_alignment_groups(read_back)
+                session.flush()
+            segments.extend(read_back)
 
         speech_markup_characters: list[dict[str, Any]] = []
         speech_markup_controls_loaded = False
+        # Only a row this revision writes can carry markup to remap, and only
+        # it takes a new ID, so only its markup names a new root. A listed
+        # block keeps its markup.
+        created = [
+            (persisted, segment)
+            for persisted, segment, is_listed in zip(
+                persisted_values, segments, listed, strict=True
+            )
+            if not is_listed and isinstance(segment, GenerationSegment)
+        ]
         if any(
             isinstance((segment.speech_plan_json or {}).get("speech_xml"), str)
             and (segment.speech_plan_json or {}).get("speech_xml")
-            for segment in new_segments
+            for _persisted, segment in created
         ):
             from .generation_cast_runtime import remap_markup
             from .generation_controls import get_generation_controls
@@ -1221,7 +1361,9 @@ class GenerationTopologyService:
                 get_generation_controls(session, session_id).get("characters") or []
             )
             speech_markup_controls_loaded = True
-            for persisted, segment in zip(persisted_values, new_segments, strict=True):
+            # Only a row this revision writes takes a new ID, so only its
+            # markup names a new root. A listed block keeps its markup.
+            for persisted, segment in created:
                 speech_plan = deepcopy(segment.speech_plan_json or {})
                 xml = speech_plan.get("speech_xml")
                 if not isinstance(xml, str) or not xml:
@@ -1234,11 +1376,40 @@ class GenerationTopologyService:
                 )
                 segment.speech_plan_json = speech_plan
                 persisted["speech_plan_json"] = deepcopy(speech_plan)
-        return (
-            revision,
-            new_segments,
-            persisted_values,
-            speech_markup_characters if speech_markup_controls_loaded else None,
+        if shares_rows:
+            # The revision's content hash, computed once and stored: its parent,
+            # the operation, and the values of the rows it writes, in order. The
+            # parent's content and the operation determine every block the
+            # revision lists but does not write, and the lineage map
+            # ``_finish_revision`` adds is derived from both, so nothing that
+            # describes the revision is left out. No reader recomputes it: the
+            # readers compare stored values.
+            revision.content_hash = stable_hash(
+                {
+                    "parent_revision_id": current.id,
+                    "operation": operation_json,
+                    "written": [
+                        values
+                        for values, is_listed in zip(
+                            persisted_values, listed, strict=True
+                        )
+                        if not is_listed
+                    ],
+                }
+            )
+        kept = {
+            source_id: segment.id
+            for source_id, segment in zip(kept_source_ids, segments, strict=True)
+            if source_id is not None
+        }
+        return WrittenRevision(
+            revision=revision,
+            segments=segments,
+            values=persisted_values,
+            markup_characters=(
+                speech_markup_characters if speech_markup_controls_loaded else None
+            ),
+            kept=kept,
         )
 
     def _finish_revision(
@@ -1255,15 +1426,56 @@ class GenerationTopologyService:
         lineage: dict[str, list[str]],
         boundary_mapping: dict[tuple[str, str], str | None] | None,
         activate: bool,
-    ) -> None:
-        """Carry takes and references forward, then activate the revision."""
+        plan_source_id: str,
+        source_parts: SourceParts | None = None,
+        listed: bool = False,
+    ) -> CarriedPlan | None:
+        """Carry takes, references and the speaker plan forward, then activate the revision.
+
+        ``source_parts`` is the source revision's signature and shares when the
+        edit path already read them; the carry reads them itself when they are
+        absent or describe another revision. ``listed`` says the revision
+        lists its blocks from their source rather than copying them, which
+        leaves the lineage map as the only thing this adds to what
+        ``_write_revision`` stored: the hash it wrote already covers the parent
+        and the operation.
+        """
 
         self._clone_available_takes_batch(session, take_copy_pairs)
         operation_json["lineage"] = lineage
-        revision.operation_json = deepcopy(operation_json)
-        revision.content_hash = stable_hash({"parent_revision_id": current.id, "operation": operation_json, "segments": persisted_values})
+        # The lineage map records what R lists when it is written; a block R
+        # creates names its source here for the readers that walk links.
+        plan_blocks.add_parents(
+            session,
+            [
+                (child, source)
+                for source, children in lineage.items()
+                for child in children
+            ],
+        )
+        if listed:
+            # The caller built this map for this revision and nothing changes
+            # it or ``operation_json`` afterwards, so no copy is made.
+            revision.operation_json = {**operation_json, "lineage": lineage}
+        else:
+            revision.operation_json = deepcopy(operation_json)
+            revision.content_hash = stable_hash({"parent_revision_id": current.id, "operation": operation_json, "segments": persisted_values})
         session.flush()
         _propagate_segment_speech_references(session, session_id, lineage)
+        # After the references, which a block's signature hash covers.
+        from .performance_plans import carry_adopted_plan
+
+        carried = carry_adopted_plan(
+            session,
+            plan_source_id,
+            revision.id,
+            lineage,
+            source_parts=(
+                source_parts[1]
+                if source_parts is not None and source_parts[0] == plan_source_id
+                else None
+            ),
+        )
         if activate:
             plan.active_revision_id = revision.id
             plan.updated_at = utcnow()
@@ -1278,6 +1490,7 @@ class GenerationTopologyService:
             from .sound_project_revisions import rebase_sound_plan
 
             rebase_sound_plan(session, session_id, revision.id, boundary_mapping)
+        return carried
 
     def topology_batch(
         self,
@@ -1333,28 +1546,67 @@ class GenerationTopologyService:
         current = session.get(GenerationPlanRevision, plan.active_revision_id)
         if current is None or current.plan_id != plan.id:
             raise KeyError(expected_revision_id)
-        current_segments = list(
-            session.scalars(
-                select(GenerationSegment)
-                .where(GenerationSegment.plan_revision_id == current.id)
-                .order_by(GenerationSegment.ordinal)
-            ).all()
+        # A split or merge of the active revision reads the revision as the
+        # rows its list holds and loads only the block it replaces: the other
+        # blocks are neither changed nor written, so nothing more is read of
+        # them than an edit of a neighbour needs. Every other edit, and a
+        # staged one, keeps the rows it loads.
+        listed_path = action in {"split", "merge"} and activate
+        rows = plan_blocks.listed_rows(session, current.id) if listed_path else []
+        current_segments: (
+            list[GenerationSegment] | list[plan_blocks.ListedRow]
+        ) = (
+            rows
+            if listed_path
+            else list(
+                session.scalars(
+                    select(GenerationSegment)
+                    .where(GenerationSegment.plan_revision_id == current.id)
+                    .order_by(GenerationSegment.ordinal)
+                ).all()
+            )
         )
-        active_segments = [
-            segment for segment in current_segments if not segment.removed
+        active_ids = [
+            segment.id for segment in current_segments if not segment.removed
         ]
-        source_by_id = {segment.id: segment for segment in current_segments}
+        active_segments = (
+            []
+            if listed_path
+            else [
+                segment
+                for segment in current_segments
+                if not segment.removed
+                and isinstance(segment, GenerationSegment)
+            ]
+        )
+        source_by_id: dict[str, GenerationSegment] = (
+            {}
+            if listed_path
+            else {
+                segment.id: segment
+                for segment in current_segments
+                if isinstance(segment, GenerationSegment)
+            }
+        )
         mappings: list[dict[str, Any]] = []
         replacement_by_old: dict[str, list[dict[str, Any]]] = {}
         target_segments: list[GenerationSegment] = []
         revision_source = current
         merge_pair: tuple[GenerationSegment, GenerationSegment] | None = None
+        # The edited revision's signature, read once by a split or a merge and
+        # handed to the carry; no other edit reads it.
+        source_parts: SourceParts | None = None
         if action == "split":
             segment_id = str(operation.get("segment_id") or "").strip()
-            segment = source_by_id.get(segment_id)
+            segment = (
+                plan_blocks.block_in_revision(session, current.id, segment_id)
+                if listed_path
+                else source_by_id.get(segment_id)
+            )
             if segment is None or segment.removed:
                 raise KeyError(segment_id)
-            halves, mapping = self._split_values(
+            source_by_id[segment.id] = segment
+            halves, mapping, source_parts = self._split_values(
                 session, session_id, current, segment, operation
             )
             replacement_by_old[segment.id] = halves
@@ -1362,24 +1614,40 @@ class GenerationTopologyService:
         elif action == "merge":
             left_id = str(operation.get("left_segment_id") or "").strip()
             right_id = str(operation.get("right_segment_id") or "").strip()
-            left = source_by_id.get(left_id)
-            right = source_by_id.get(right_id)
+            left = (
+                plan_blocks.block_in_revision(session, current.id, left_id)
+                if listed_path
+                else source_by_id.get(left_id)
+            )
+            right = (
+                plan_blocks.block_in_revision(session, current.id, right_id)
+                if listed_path
+                else source_by_id.get(right_id)
+            )
             if left is None or right is None or left.removed or right.removed:
                 raise KeyError(left_id if left is None else right_id)
+            source_by_id[left.id] = left
+            source_by_id[right.id] = right
             merge_pair = (left, right)
-            merged_values, mapping = self._merge_values(
-                session, session_id, current, left, right, active_segments
+            merged_values, mapping, source_parts = self._merge_values(
+                session, session_id, current, left, right, active_ids
             )
             replacement_by_old[left.id] = [merged_values]
             replacement_by_old[right.id] = []
             mappings.append(mapping)
         elif action == "resegment":
             from .audiobook_resegmentation import prepare_resegmentation
+            from .performance_plans import adopted_plan_id
             from .speech_plan_workspace import plan_signature
             replacement_by_old, mappings = prepare_resegmentation(
                 self, session, session_id, current, active_segments, operation,
             )
-            operation = {**operation, "draft": True, "base_signature": plan_signature(session, current.id)}
+            operation = {
+                **operation,
+                "draft": True,
+                "base_signature": plan_signature(session, current.id),
+                "base_adopted_plan_id": adopted_plan_id(session, current.id),
+            }
         else:
             target_id = str(operation.get("target_revision_id") or "").strip()
             target = session.get(GenerationPlanRevision, target_id)
@@ -1387,11 +1655,25 @@ class GenerationTopologyService:
                 raise KeyError(target_id)
             revision_source = target
             if (target.operation_json or {}).get("draft"):
+                from .performance_plans import adopted_plan_id
                 from .source_management import assert_session_idle
-                from .speech_plan_workspace import plan_signature
+                from .speech_plan_context import signature_matches
                 assert_session_idle(session, session_id)
-                if target.parent_revision_id != current.id or (target.operation_json or {}).get("base_signature") != plan_signature(session, current.id):
+                if target.parent_revision_id != current.id or not signature_matches(
+                    session,
+                    current.id,
+                    (target.operation_json or {}).get("base_signature"),
+                ):
                     raise RevisionConflict("The audiobook changed after this draft was prepared. Create a fresh resegmentation draft.")
+                draft_operation = target.operation_json or {}
+                # Drafts prepared before this key existed are not checked.
+                if "base_adopted_plan_id" in draft_operation and draft_operation[
+                    "base_adopted_plan_id"
+                ] != adopted_plan_id(session, current.id):
+                    raise RevisionConflict(
+                        "The speaker plan changed after this draft was prepared. "
+                        "Create a fresh resegmentation draft."
+                    )
             target_segments = list(
                 session.scalars(
                     select(GenerationSegment)
@@ -1402,8 +1684,6 @@ class GenerationTopologyService:
             if not target_segments:
                 raise ValueError("The target plan revision has no segments.")
             for segment in target_segments:
-                values = self._segment_copy_values(segment)
-                replacement_by_old[segment.id] = [values]
                 mappings.append(
                     {"source_segment_id": segment.id, "new_segments": ["restored"]}
                 )
@@ -1418,33 +1698,51 @@ class GenerationTopologyService:
             },
             "mapping": mappings,
         }
+        # How many blocks each source block becomes, and which source blocks
+        # the revision replaces rather than carries over.
+        replacement_counts: dict[str, int] = {}
+        affected_source_ids: set[str] = set()
+        items: list[RevisionItem] = []
         if action == "restore":
-            values_sequence = [
-                values
-                for segment in target_segments
-                for values in replacement_by_old.get(segment.id, [])
-            ]
             # target_segments are already in ordinal order, unlike the mapping
             # dictionary's insertion order in malformed legacy rows.
+            items = [KeptBlock(segment) for segment in target_segments]
+            replacement_counts = {segment.id: 1 for segment in target_segments}
+            # Every restored block is new content in this revision.
+            affected_source_ids = set(replacement_counts)
         else:
-            values_sequence = []
             for segment in current_segments:
-                values_sequence.extend(
-                    replacement_by_old.get(
-                        segment.id,
-                        [self._segment_copy_values(segment)],
+                replacements = replacement_by_old.get(segment.id)
+                if replacements is None:
+                    # A block the edit does not replace is listed as the
+                    # source lists it, under its own ID.
+                    items.append(
+                        plan_blocks.ListedBlock(segment)
+                        if isinstance(segment, plan_blocks.ListedRow)
+                        else KeptBlock(segment)
                     )
-                )
-        revision, new_segments, persisted_values, markup_characters = self._write_revision(
+                    replacement_counts[segment.id] = 1
+                    continue
+                replacement_counts[segment.id] = len(replacements)
+                affected_source_ids.add(segment.id)
+                items.extend(NewBlock(values) for values in replacements)
+        written = self._write_revision(
             session,
             session_id,
             plan,
             current,
             revision_source,
             operation_json,
-            values_sequence,
+            items,
             recompute_alignment=action != "restore",
+            # A staged revision is rendered by its own run before anyone
+            # accepts it, so it does not share blocks with the active plan.
+            share_kept=activate,
         )
+        revision = written.revision
+        new_segments = written.segments
+        persisted_values = written.values
+        markup_characters = written.markup_characters
         speech_markup_controls_loaded = markup_characters is not None
         speech_markup_characters = markup_characters or []
 
@@ -1462,12 +1760,26 @@ class GenerationTopologyService:
             for source in current_segments:
                 replacements = replacement_by_old.get(source.id)
                 if replacements is None:
-                    replacements = [self._segment_copy_values(source)]
+                    # A listed block keeps its takes: its pair is one ID
+                    # twice, which the copier drops. A staged revision's copy
+                    # gets the takes of its source, unless a run is still
+                    # synthesising that one: the copy is saved as ready.
+                    if source.status != "running":
+                        take_copy_pairs.append((source.id, written.kept[source.id]))
+                    new_index += 1
+                    continue
                 if len(replacements) != 1:
                     new_index += len(replacements)
                     continue
-                source_values = self._segment_copy_values(source)
-                target_values = self._segment_copy_values(new_segments[new_index])
+                # The block the edit replaces, as the source lists it: the one
+                # row of this revision loaded in full.
+                source_row = source_by_id[source.id]
+                source_values = self._segment_copy_values(source_row)
+                # A merge's one replacement is a row this revision writes, not
+                # a listed block.
+                target_values = self._segment_copy_values(
+                    cast(GenerationSegment, new_segments[new_index])
+                )
                 source_plan = dict(source_values.get("speech_plan_json") or {})
                 target_plan = dict(target_values.get("speech_plan_json") or {})
                 source_xml = source_plan.get("speech_xml")
@@ -1484,7 +1796,7 @@ class GenerationTopologyService:
                     source_plan["speech_xml"] = remap_markup(
                         source_xml,
                         new_segments[new_index].id,
-                        source.optimized_text or source.text,
+                        source_row.optimized_text or source_row.text,
                         speech_markup_characters,
                     )
                     source_values["speech_plan_json"] = source_plan
@@ -1500,10 +1812,10 @@ class GenerationTopologyService:
         affected_ids: list[str] = []
         new_index = 0
         for source in target_segments if action == "restore" else current_segments:
-            replacement_count = len(replacement_by_old.get(source.id, [None]))
+            replacement_count = replacement_counts[source.id]
             children = [item.id for item in new_segments[new_index:new_index + replacement_count]]
             lineage[source.id] = children
-            if source.id in replacement_by_old:
+            if source.id in affected_source_ids:
                 affected_ids.extend(children)
             new_index += replacement_count
         if merge_pair is not None:
@@ -1511,10 +1823,17 @@ class GenerationTopologyService:
             lineage[right.id] = list(lineage[left.id])
         if action == "resegment":
             for source_id in replacement_by_old:
-                lineage[source_id] = [item.id for item in new_segments if any(
-                    span["segment_id"] == source_id
-                    for span in (item.speech_block_provenance_json or {}).get("resegmentation", {}).get("source_spans", [])
-                )]
+                lineage[source_id] = [
+                    item.id
+                    for item in new_segments
+                    if isinstance(item, GenerationSegment)
+                    and any(
+                        span["segment_id"] == source_id
+                        for span in (item.speech_block_provenance_json or {})
+                        .get("resegmentation", {})
+                        .get("source_spans", [])
+                    )
+                ]
         boundary_mapping: dict[tuple[str, str], str | None] | None = None
         if activate:
             boundary_mapping = {}
@@ -1561,7 +1880,7 @@ class GenerationTopologyService:
                 if len(children) == 1:
                     boundary_mapping[(source_id, "before_segment")] = children[0]
                     boundary_mapping[(source_id, "after_segment")] = children[0]
-        self._finish_revision(
+        carried = self._finish_revision(
             session,
             session_id,
             plan,
@@ -1573,17 +1892,19 @@ class GenerationTopologyService:
             lineage=lineage,
             boundary_mapping=boundary_mapping,
             activate=activate,
+            plan_source_id=revision_source.id,
+            source_parts=source_parts,
+            listed=listed_path,
         )
-        carried = None
-        review_performance = True
-        if action == "restore" and activate:
-            # A restore is an exact copy of its target, so the target's adopted
-            # speaker and delivery plan still fits and needs no new review,
-            # except for the blocks that already needed one on the target.
-            from .performance_plans import carry_adopted_plan, has_review_blocks
+        # The speaker plan follows the blocks through every edit. A review is
+        # needed when nothing was carried or a carried block has no entry. The
+        # carry hands over the signature it read, so the answer costs no
+        # second read.
+        from .performance_plans import has_review_blocks
 
-            carried = carry_adopted_plan(session, revision_source.id, revision.id, lineage)
-            review_performance = carried is None or has_review_blocks(session, carried)
+        review_performance = carried is None or has_review_blocks(
+            session, carried.plan, live=carried.signature
+        )
         return {
             "id": plan.id,
             "lineage": lineage,
@@ -1598,7 +1919,7 @@ class GenerationTopologyService:
             "active_plan_revision_id": plan.active_revision_id,
             "preview": mappings[0] if action == "resegment" else None,
             "review_required": {"performance": review_performance, "changed_audio": len(affected_ids)},
-            "carried_performance_plan_id": carried.id if carried is not None else None,
+            "carried_performance_plan_id": carried.plan.id if carried is not None else None,
         }
 
 
@@ -1645,10 +1966,18 @@ class TopologyBatch:
         self.starts = {row.id: {row.id} for row in originals}
         self.ends = {row.id: {row.id} for row in originals}
         self.mappings: list[dict[str, Any]] = []
+        # The edited revision's signature, read by the last split or merge; the
+        # batch edits one revision, so every read describes the same one.
+        self.source_parts: SourceParts | None = None
 
     def _transient(self, values: dict[str, Any], row_id: str) -> GenerationSegment:
         values = {key: value for key, value in values.items() if key != "id"}
-        return GenerationSegment(id=row_id, plan_revision_id=self.current.id, **values)
+        return GenerationSegment(
+            id=row_id,
+            plan_id=self.current.plan_id,
+            plan_revision_id=self.current.id,
+            **values,
+        )
 
     def active(self) -> list[GenerationSegment]:
         return [row for row in self.rows if not row.removed]
@@ -1672,8 +2001,11 @@ class TopologyBatch:
     def split(
         self, segment: GenerationSegment, operation: dict[str, Any]
     ) -> dict[str, list[str]]:
-        halves, mapping = self.service._split_values(
-            self.session, self.session_id, self.current, segment, operation
+        # The batch writes its revision only at the end, so the first read of
+        # its signature describes every edit in it.
+        halves, mapping, self.source_parts = self.service._split_values(
+            self.session, self.session_id, self.current, segment, operation,
+            known_parts=self.source_parts,
         )
         left, right = self._replace([segment], halves)
         origins = self.origins[segment.id]
@@ -1687,8 +2019,14 @@ class TopologyBatch:
     def merge(
         self, left: GenerationSegment, right: GenerationSegment
     ) -> dict[str, list[str]]:
-        merged_values, mapping = self.service._merge_values(
-            self.session, self.session_id, self.current, left, right, self.active()
+        merged_values, mapping, self.source_parts = self.service._merge_values(
+            self.session,
+            self.session_id,
+            self.current,
+            left,
+            right,
+            [row.id for row in self.active()],
+            known_parts=self.source_parts,
         )
         (merged,) = self._replace([left, right], [merged_values])
         self.origins[merged.id] = self.origins[left.id] | self.origins[right.id]
@@ -1701,40 +2039,41 @@ class TopologyBatch:
         """Write the batch as one revision and activate it."""
 
         service = self.service
-        values_sequence = []
-        for row in self.rows:
-            values = service._segment_copy_values(row)
-            if row.id in self.created:
-                values["id"] = row.id
-            values_sequence.append(values)
+        items: list[RevisionItem] = [
+            NewBlock(service._segment_copy_values(row), block_id=row.id)
+            if row.id in self.created
+            # The batch's transient row carries the original block's ID and
+            # values; only its ordinal has moved.
+            else KeptBlock(row)
+            for row in self.rows
+        ]
         operation_json: dict[str, Any] = {
             "action": "batch",
             "expected_revision_id": self.current.id,
             "operations": operations,
             "mapping": self.mappings,
         }
-        revision, new_segments, persisted_values, _characters = service._write_revision(
+        written = service._write_revision(
             self.session,
             self.session_id,
             self.plan,
             self.current,
             self.current,
             operation_json,
-            values_sequence,
+            items,
             recompute_alignment=True,
+            share_kept=True,
         )
+        revision = written.revision
+        new_segments = written.segments
+        persisted_values = written.values
         saved = {
             row.id: segment.id
             for row, segment in zip(self.rows, new_segments, strict=True)
         }
-        # Untouched rows are copies, so their takes carry over, except a block a
-        # run is still synthesising: its copy is saved as ready, and the single
-        # edit path likewise leaves it without the old take.
-        take_copy_pairs = [
-            (row.id, saved[row.id])
-            for row in self.rows
-            if row.id not in self.created and row.status != "running"
-        ]
+        # An untouched row is the same block in the new revision, takes and
+        # all, and a row the batch created has no take to bring along.
+        take_copy_pairs: list[tuple[str, str]] = []
         lineage = {
             original: [
                 saved[row.id] for row in self.rows if original in self.origins[row.id]
@@ -1747,7 +2086,7 @@ class TopologyBatch:
                 boundary_mapping[(original, "before_segment")] = saved[row.id]
             for original in self.ends[row.id]:
                 boundary_mapping[(original, "after_segment")] = saved[row.id]
-        service._finish_revision(
+        carried = service._finish_revision(
             self.session,
             self.session_id,
             self.plan,
@@ -1759,13 +2098,18 @@ class TopologyBatch:
             lineage=lineage,
             boundary_mapping=boundary_mapping,
             activate=True,
+            plan_source_id=self.current.id,
+            source_parts=self.source_parts,
         )
         affected = [saved[row.id] for row in self.rows if row.id in self.created]
-        # Only a restore carries the adopted speaker plan to the new revision
-        # (``carry_adopted_plan``); a batch holds only splits and merges, which
-        # carry none, as a single split or merge does not. The new revision has
-        # no adopted plan, so it needs one: ``performance`` is true for the same
-        # reason as a restore that carries nothing (``carried is None``).
+        # The speaker plan follows the blocks through a batch as it does
+        # through a single edit. A review is needed when nothing was carried
+        # or a carried block has no entry.
+        from .performance_plans import has_review_blocks
+
+        review_performance = carried is None or has_review_blocks(
+            self.session, carried.plan, live=carried.signature
+        )
         return {
             "id": self.plan.id,
             "plan_revision_id": revision.id,
@@ -1778,5 +2122,8 @@ class TopologyBatch:
             "affected_segment_ids": affected,
             "segment_count": len(new_segments),
             "is_draft": False,
-            "review_required": {"performance": True, "changed_audio": len(affected)},
+            "review_required": {"performance": review_performance, "changed_audio": len(affected)},
+            "carried_performance_plan_id": (
+                carried.plan.id if carried is not None else None
+            ),
         }

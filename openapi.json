@@ -289,7 +289,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.15.1",
+            "default": "0.16.0",
             "title": "Application Version",
             "type": "string"
           },
@@ -20461,6 +20461,16 @@
             }
           },
           {
+            "description": "The speech-plan revision these edits are made through. An edit whose block is not in that revision is refused.",
+            "in": "query",
+            "name": "plan_revision_id",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
             "in": "path",
             "name": "segmentId",
             "required": true,
@@ -28204,6 +28214,16 @@
             "schema": {
               "maxLength": 200,
               "minLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The speech-plan revision these edits are made through. An edit whose block is not in that revision is refused.",
+            "in": "query",
+            "name": "plan_revision_id",
+            "required": false,
+            "schema": {
+              "minLength": 1,
               "type": "string"
             }
           },

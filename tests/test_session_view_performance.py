@@ -26,6 +26,7 @@ from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session as OrmSession
 
 from pandrator.web import generation_history_reads as history_reads
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import (
@@ -155,7 +156,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 metadata={IDENTITY_KEY: expected[segment_id]},
             )
             with self.database.session() as session:
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 segment.status = "completed"
                 session.add(
                     AudioTake(
@@ -1152,6 +1153,113 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 {"tts": {"voice": "uncommitted-voice"}}, projected["settings_snapshot"]
             )
 
+    def _run_payload_parity_history(self):
+        """A history carrying every payload kind one run's read must reproduce.
+
+        Built from the compact-history fixture (plain runs, verified repair
+        and regroup children, a queued run, a recast audio version with its
+        before/after assemblies, and assemblies on several runs), plus a
+        regenerate that outputs into an earlier ordinary run.
+        """
+        session_id = self._compact_history_fixture()
+        with self.database.session() as session:
+            runs = list(session.scalars(
+                select(GenerationRun)
+                .where(GenerationRun.session_id == session_id)
+                .order_by(GenerationRun.sequence_number)
+            ))
+            source = runs[1]
+            job = Job(session_id=session_id, kind="generation", status="succeeded")
+            ownership = job_creation_ownership(session, session_id=session_id)
+            job.workspace_id = ownership.workspace_id
+            job.project_id = ownership.project_id
+            session.add(job)
+            session.flush()
+            regenerated = GenerationRun(
+                session_id=session_id,
+                plan_revision_id=source.plan_revision_id,
+                job_id=job.id,
+                sequence_number=(runs[-1].sequence_number or 0) + 1,
+                operation="regenerate",
+                status="completed",
+                source_generation_run_id=source.id,
+                output_generation_run_id=source.id,
+                settings_snapshot_json={
+                    "tts": {"voice": "regenerated-voice"},
+                    "selected_segment_override": {"tts": {"voice": "regenerated-voice"}},
+                },
+            )
+            session.add(regenerated)
+            session.flush()
+            run_ids = [run.id for run in runs] + [regenerated.id]
+        return session_id, run_ids
+
+    def test_one_run_payload_equals_the_whole_history_payload(self):
+        session_id, run_ids = self._run_payload_parity_history()
+        reader = GenerationHistoryReader(self.database)
+        with self.database.session() as session:
+            full = reader._run_history_context(session, session_id)
+            runs = list(full["runs"])
+            reasons = {
+                operation.get("reason")
+                for history in full["histories"].values()
+                for operation in history.repair_operations.values()
+            }
+            # The kinds this history proves, so a thinner fixture cannot make
+            # the parity check pass vacuously.
+            self.assertTrue(any(
+                run.operation == "regenerate" and run.output_generation_run_id
+                for run in runs
+            ))
+            self.assertTrue(any(run.audio_version_json for run in runs))
+            self.assertTrue(full["assemblies_by_run_id"])
+            self.assertTrue(any(
+                full["histories"][run.id].is_repair_child(run.id) for run in runs
+            ))
+            self.assertIn("passage_regroup", reasons)
+            self.assertTrue(any(run.status == "queued" for run in runs))
+        for run_id in run_ids:
+            with self.subTest(run=run_id), self.database.session() as session:
+                actual = reader._run_payload(session, session.get(GenerationRun, run_id))
+            with self.database.session() as session:
+                context = reader._run_history_context(session, session_id)
+                expected = reader._run_payload(
+                    session, context["runs_by_id"][run_id], _context=context
+                )
+            self.assertEqual(expected, actual)
+
+    def test_one_run_payload_loads_only_the_runs_it_needs(self):
+        reader = GenerationHistoryReader(self.database)
+        loaded = {}
+        for earlier in (2, 6):
+            session_id, run_ids = self._run_history_fixture(
+                earlier + 1, run_status="completed", job_status="succeeded"
+            )
+            selected = run_ids[-1]
+
+            def read(selected=selected):
+                with self.database.session() as session:
+                    return reader._run_payload(
+                        session, session.get(GenerationRun, selected)
+                    )
+
+            payload, seen, statements = self._record_settings_loads(read)
+            self.assertEqual(selected, payload["id"])
+            whole_runs = [
+                entry for entry in seen if entry[0] == "run" and entry[1]
+            ]
+            run_statements = [
+                statement for statement in statements
+                if "generation_runs.settings_snapshot_json" in statement
+            ]
+            loaded[earlier] = (len(whole_runs), len(run_statements))
+        # The selected run itself, in full, whatever the number of earlier
+        # runs; the unchanged tree loads every run of the session (three with
+        # two earlier runs, seven with six).
+        self.assertEqual(loaded[2], loaded[6])
+        self.assertLessEqual(loaded[2][0], 1)
+        self.assertLessEqual(loaded[2][1], 2)
+
     def test_queued_run_selects_earliest_live_same_session_blocker(self):
         session_id, run_ids = self._run_history_fixture(
             1, run_status="queued", job_status="queued"
@@ -1284,7 +1392,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
         # the identity loop itself adds a single IN query.
         self.assertLessEqual(len(artifact_selects), 20)
 
-    def test_catalogue_builds_are_request_scoped_and_bounded(self):
+    def test_catalogue_is_built_once_per_distinct_inputs_process_wide(self):
         from pandrator.logic import tts_service_catalogue
 
         session_id = self._create_session()
@@ -1300,8 +1408,9 @@ class SessionViewPerformanceTests(unittest.TestCase):
         # Bounded by distinct catalogue inputs (3 voice combos share one
         # snapshot catalogue), not by the 60 segments.
         self.assertLessEqual(first_call, 3, f"catalogue rebuilt {first_call}x")
-        # A second identical read rebuilds again: no cross-request global.
-        self.assertGreaterEqual(second_call, 1)
+        # The same inputs read again are served from the process memo: the
+        # catalogue is built once per distinct input, not once per read.
+        self.assertEqual(second_call, 0, f"catalogue rebuilt {second_call}x")
 
     def test_identity_split_matches_join_row_set_on_adversarial_takes(self):
         session_id = self._create_session()
@@ -1352,7 +1461,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
             session.get(Artifact, doomed.id).state = "deleted"
             # Removed segment with a completed take: totals keep it, the
             # identity loop skips it exactly like the removed filter.
-            removed = session.get(GenerationSegment, segment_ids[3])
+            removed = plan_blocks.block_by_id(session, segment_ids[3])
             removed.removed = True
         result = revision_history(self.database, session_id, limit=10)
         item = next(row for row in result["items"] if row["id"] == revision_id)
@@ -1362,7 +1471,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
         self.assertEqual(0, item["stale_segment_count"])
         self.assertEqual(0, item["audio_identity_unknown_segment_count"])
 
-    def test_generation_progress_counts_use_revision_removed_status_covering_index(self):
+    def test_generation_progress_counts_use_the_revision_listing_index(self):
         session_id = self._create_session()
         plan = self._plan(session_id, 1)
         revision_id = plan["active_revision_id"]
@@ -1447,17 +1556,19 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 ).scalar_one_or_none()
             )
             query_plan = connection.exec_driver_sql(
-                "EXPLAIN QUERY PLAN SELECT count(*) FROM generation_segments "
-                "WHERE plan_revision_id = ? AND removed IS 0 AND status = ?",
+                "EXPLAIN QUERY PLAN SELECT count(*) "
+                "FROM generation_revision_blocks AS l "
+                "JOIN generation_segments AS s ON s.id = l.block_id "
+                "WHERE l.revision_id = ? AND l.removed IS 0 AND s.status = ?",
                 (revision_id, "completed"),
             ).all()
         details = [str(row[3]).upper() for row in query_plan]
+        # 0090 split the block table: the revision's listing is searched by
+        # revision and each block by its ID, so the count is still index-served
+        # and never scans a whole table.
+        self.assertTrue(details, details)
         self.assertTrue(
-            any(
-                "USING COVERING INDEX IX_GENERATION_SEGMENTS_REVISION_REMOVED_STATUS"
-                in detail
-                for detail in details
-            ),
+            all("USING" in detail and "INDEX" in detail for detail in details),
             details,
         )
 

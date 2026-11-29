@@ -264,9 +264,16 @@ def project_recorded_snapshot(snapshot: Any, *, entry_id: str, segment_id: str,
         _retained(tts, allow_saved_selections=allow_saved_selections)
         result = {"tts": tts, "generation_control_snapshot": None}
     else:
-        if (type(frozen) is not dict or set(frozen) != _OUTER_FIELDS or type(frozen["schema_version"]) is not int or frozen["schema_version"] != 2
+        if (type(frozen) is not dict or set(frozen) - {"scope"} != _OUTER_FIELDS or type(frozen["schema_version"]) is not int or frozen["schema_version"] != 2
                 or type(frozen["segments"]) is not dict or type(frozen["resolved_bindings"]) is not dict):
             raise _invalid()
+        if "scope" in frozen:
+            scope = frozen["scope"]
+            # A scoped source must speak for the entry it is asked for; the
+            # projection holds exactly one entry and never carries the scope.
+            if (type(scope) is not list or any(type(value) is not str for value in scope)
+                    or entry_id not in scope):
+                raise _invalid()
         raw_entry = frozen["segments"].get(entry_id)
         if type(raw_entry) is not dict or not _ENTRY_FIELDS <= raw_entry.keys() or set(raw_entry) - _ENTRY_FIELDS - {"controls", "resolved_bindings"}:
             raise _invalid()

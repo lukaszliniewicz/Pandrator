@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Collection
-from typing import Any, cast
+from collections.abc import Collection, Mapping
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import select
 
+from pandrator.logic.speech_performance import copy_record
+
 from . import models as m
+from . import plan_blocks
 from .generation_performance_snapshot import (
     freeze_generation_performance_snapshot as freeze_generation_performance_snapshot,
 )
@@ -21,6 +24,7 @@ from .generation_performance_snapshot import (
 from .generation_performance_snapshot import (
     segment_performance_settings as segment_performance_settings,
 )
+from .performance_plans import narrow_performance_snapshot, refuse_missing_speaker_plan
 from .settings_policy import RevisionConflict, adapt_runtime_settings, stable_hash
 from .source_management import ACTIVE_JOB, DISPATCH_MODELS, TERMINAL, assert_session_idle
 from .speech_input_contracts import (
@@ -41,6 +45,12 @@ from .speech_plan_context import (
 from .speech_plan_context import (
     semantic_context_window as semantic_context_window,
 )
+from .speech_plan_context import (
+    signature_matches as signature_matches,
+)
+
+if TYPE_CHECKING:
+    from .generation_rendering import ParsedMarkupMemo
 
 
 def freeze_speech_snapshot(
@@ -49,24 +59,54 @@ def freeze_speech_snapshot(
     snapshot: dict[str, Any],
     *,
     explicit: bool = False,
+    allow_without_speaker_plan: bool = False,
     segment_ids: Collection[str] | None = None,
     cast_segment_ids: Collection[str] | None = None,
     _missing_narrator_selection: MissingSpeechSelection | None = None,
     _missing_audible_selection: MissingSpeechSelection | None = None,
     _carried_cast_snapshot: dict[str, Any] | None = None,
+    _parsed_markup: ParsedMarkupMemo | None = None,
+    _known_boundaries: tuple[Mapping[str, Any], Mapping[str, Any]] | None = None,
+    _plan_signature: str | None = None,
 ) -> None:
     """Freeze plan metadata and language bindings for all or selected segments.
 
     ``segment_ids=None`` validates every active segment; an explicit collection
-    restricts the frozen boundaries and the language-binding records to those
-    requested for synthesis.
+    restricts the language-binding records to those requested for synthesis and
+    makes them the only blocks whose boundaries may refuse the freeze.
+    ``segment_ids`` also decides which blocks keep a cast entry and an adopted
+    annotation: a run that renders some of the book freezes the cast for those
+    blocks and stores their annotations, and both maps name them as their
+    scope. That narrowing happens only when ``segment_ids`` is given, the run
+    has no voice-change pause (its gap compares the voices of neighbours, and a
+    kept block's voices come from its cast entry), and the requested blocks are
+    fewer than the active ones. The pause map, the context units and the
+    selection guards stay whole: assembly reads every block's pause and timing
+    repair every block's context.
     ``cast_segment_ids`` restricts cast resolution while retaining whole-plan metadata.
     A segment in ``segment_ids`` (every segment when ``None``) that its adopted
     speaker plan no longer fits refuses the freeze, naming the block.
+    With casting on, a revision that lost its lineage's speaker plan refuses the
+    freeze unless it was acknowledged (``allow_without_speaker_plan`` for the
+    request that acknowledges it).
+    ``_parsed_markup`` is shared with the cast freeze and the boundary freeze,
+    so a block's markup is parsed once for both; without one each freeze keeps
+    its own memo.
+    ``_known_boundaries`` is an earlier run's key map and pause map, which lets
+    the pause map take a boundary it already found for a block whose markup is
+    unchanged; ``_plan_signature`` is the revision's signature read by the
+    caller in this transaction, used for the snapshot's own signature and for
+    the speaker plan's fit check instead of reading it again here.
     """
+    parsed_markup = _parsed_markup if _parsed_markup is not None else {}
     revision = session.get(m.GenerationPlanRevision, revision_id)
     if revision is not None and (revision.operation_json or {}).get("draft"):
         raise RevisionConflict("Adopt this resegmentation draft with a topology restore before generation.")
+    if revision is not None and not allow_without_speaker_plan:
+        # One refusal for every path that synthesises from this revision.
+        refuse_missing_speaker_plan(
+            session, revision_id, performance_runtime_settings(snapshot)
+        )
     tts = snapshot.get("tts") or {}
     from .generation_rendering import is_strict_single_voice
     from .project_tts_settings import bind_project_tts_reference
@@ -76,19 +116,34 @@ def freeze_speech_snapshot(
         or PROJECT_SPEECH_INPUT_KEY in tts or PROJECT_SPEECH_BINDING_KEY in tts
     )
     plan = None
+    # One binding per distinct input in this freeze. Within one freeze
+    # ``bind_project_tts_reference`` is a function of the settings it is given
+    # and of whether it may capture: it reads the project's saved reference and
+    # checks access in the same session, and a missing selection is prepared
+    # once per selector by the speech preparation and returned again
+    # afterwards. An exception is not stored, and every caller gets its own
+    # copy, so nothing it keeps can change a later binding.
+    bound_roots: dict[tuple[str, bool], dict[str, Any]] = {}
+
     def bind_root(current, settings, allow_capture):
         nonlocal plan
         if plan is None and revision is not None:
             plan = current.get(m.GenerationPlan, revision.plan_id)
         if plan is None:
             raise ValueError("The speech plan is unavailable.")
+        key = (stable_hash(settings), allow_capture)
+        remembered = bound_roots.get(key)
+        if remembered is not None:
+            return copy_record(remembered)
         local = {"tts": settings}
         bind_project_tts_reference(
             current, plan.session_id, local,
             _missing_selection=_missing_audible_selection if allow_capture else None,
             _resolve_missing_managed=not allow_capture,
         )
-        return local["tts"]
+        bound = local["tts"]
+        bound_roots[key] = copy_record(bound)
+        return bound
 
     defer_root = (root_eligible and _missing_audible_selection is not None
                   and not is_strict_single_voice(tts))
@@ -99,39 +154,74 @@ def freeze_speech_snapshot(
         bind_project_tts_reference(
             session, plan.session_id, snapshot, _missing_selection=_missing_narrator_selection,
         )
+    # The revision's active rows, read once: the requested ones keep their
+    # ordinal order, and the whole list is the pause map's.
+    active_rows = list(
+        session.scalars(
+            select(m.GenerationSegment)
+            .where(
+                m.GenerationSegment.plan_revision_id == revision_id,
+                m.GenerationSegment.removed.is_(False),
+            )
+            .order_by(m.GenerationSegment.ordinal)
+        )
+    )
+    if segment_ids is None:
+        segments = active_rows
+    else:
+        wanted = set(segment_ids)
+        segments = [row for row in active_rows if row.id in wanted]
+    requested_ids = [row.id for row in segments]
+    # A run of some blocks narrows the per-block freezes it stores. A voice
+    # change pause keeps the whole freeze, and a start that names every block
+    # is a start of every block.
+    narrowed = (
+        segment_ids is not None
+        and not int((snapshot.get("audio") or {}).get("voice_change_silence_ms") or 0)
+        and len(segments) < len(active_rows)
+    )
     performance_frozen = bool(
         revision is not None and freeze_generation_performance_snapshot(
             session, revision_id, snapshot, cast_segment_ids=cast_segment_ids,
+            _cast_freeze_segment_ids=requested_ids if narrowed else None,
             _missing_selection=_missing_audible_selection,
             _root_binding=bind_root if defer_root else None,
             _carried_snapshot=_carried_cast_snapshot,
             refuse_review=True, review_scope=segment_ids,
+            _parsed_markup=parsed_markup,
+            _plan_signature=_plan_signature,
         )
     )
     if defer_root and not snapshot.get("generation_control_snapshot"):
         snapshot["tts"] = bind_root(session, tts, True)
-    segment_query = select(m.GenerationSegment).where(
-        m.GenerationSegment.plan_revision_id == revision_id,
-        m.GenerationSegment.removed.is_(False),
-    )
-    if segment_ids is not None:
-        segment_query = segment_query.where(
-            m.GenerationSegment.id.in_(tuple(segment_ids))
-        )
-    segments = list(
-        session.scalars(segment_query.order_by(m.GenerationSegment.ordinal))
-    )
     from .speech_boundaries import freeze_boundaries
-    # A run limited to selected blocks freezes their boundaries alone: a review
-    # block left out of the run may name a character removed since, which it
-    # would otherwise fail on.
-    freeze_boundaries(session, revision_id, snapshot, segments=segments)
+    # The map covers the whole book so that assembly gives a kept block the
+    # pause the run's settings give it, and pairs voice changes between real
+    # neighbours. A block outside the run is frozen leniently, so its stale
+    # markup or unresolved voices cannot refuse the start.
+    freeze_boundaries(
+        session,
+        revision_id,
+        snapshot,
+        segments=active_rows,
+        strict_ids=None if segment_ids is None else segment_ids,
+        _parsed_markup=parsed_markup,
+        store_keys=True,
+        _known=_known_boundaries,
+    )
+    if narrowed:
+        # Cut after the pause map, which reads every block's adopted markup.
+        narrow_performance_snapshot(snapshot, requested_ids)
     if revision is not None and (
         explicit or performance_frozen or session.get(m.SpeechPlanReview, revision_id)
         or (revision.settings_json or {}).get("_prepared_for_review")
     ):
         snapshot["speech_plan_frozen"] = True
-        snapshot["speech_plan_signature"] = plan_signature(session, revision_id)
+        snapshot["speech_plan_signature"] = (
+            _plan_signature
+            if _plan_signature is not None
+            else plan_signature(session, revision_id)
+        )
         snapshot["text"] = {
             **dict(snapshot.get("text") or {}),
             "llm_tts_optimization": False,
@@ -160,10 +250,18 @@ def freeze_speech_snapshot(
         records: dict[tuple[str, str, str, str], dict[str, Any]] = {}
         bindings: dict[str, dict[str, Any]] = {}
         service_config_cache: dict = {}
+        # Every block's windows are built here once. Built per block, a start
+        # of every block cost the square of the book.
+        contexts = (
+            frozen_semantic_contexts(snapshot)
+            if str(effective_tts.get("tts_context_mode") or "off") != "off"
+            else {}
+        )
         for segment in segments:
             segment_text = segment.optimized_text or segment.text
             segment_settings = segment_performance_settings(
                 effective_tts, snapshot, segment.id, segment_text,
+                contexts=contexts,
                 _service_config_cache=service_config_cache,
             )
             segment_language = str(segment.language or "").strip()
@@ -220,6 +318,20 @@ def freeze_speech_snapshot(
         }
 
 
+# A content edit is made on the plan's active revision. This is the refusal for
+# one made on another revision, or from a view of one.
+HISTORICAL_PLAN_MESSAGE = (
+    "Select this historical speech plan before editing it; its saved content was not changed."
+)
+# A block the caller read is no longer what it would write: its counter moved,
+# or the revision the caller views lists a successor in its place.
+SEGMENT_CHANGED_MESSAGE = "The generation segment changed in another client."
+SEGMENTS_CHANGED_MESSAGE = (
+    "One or more generation segments changed in another client; "
+    "no replacements were applied."
+)
+
+
 def segment_edit_fork_source(
     session, segments: dict[str, Any], updates: list[dict[str, Any]]
 ) -> tuple[m.GenerationPlan, m.GenerationPlanRevision] | None:
@@ -241,9 +353,7 @@ def segment_edit_fork_source(
             approved = session.get(m.SpeechPlanReview, revision.id) is not None
             plan = session.get(m.GenerationPlan, revision.plan_id)
             if plan.active_revision_id != revision.id:
-                raise RevisionConflict(
-                    "Select this historical speech plan before editing it; its saved content was not changed."
-                )
+                raise RevisionConflict(HISTORICAL_PLAN_MESSAGE)
             latest = session.scalar(
                 select(m.GenerationPlanRevision.id)
                 .where(m.GenerationPlanRevision.plan_id == plan.id)
@@ -288,7 +398,11 @@ def prepare_segment_edit_targets(
             "reason": "edit_copy",
         },
     )
-    return {old: session.get(m.GenerationSegment, result["lineage"][old][0]) for old in segments}
+    target_revision_id = result["plan_revision_id"]
+    return {
+        old: plan_blocks.block_in_revision(session, target_revision_id, result["lineage"][old][0])
+        for old in segments
+    }
 
 
 def selected_text(services, session_id: str) -> dict[str, Any] | None:
@@ -405,7 +519,9 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
                 review
                 and (
                     item["id"] != history["active_revision_id"]
-                    or review.content_hash == signature
+                    or signature_matches(
+                        session, item["id"], review.content_hash, live=signature
+                    )
                 )
             )
             item_compatibility = plan_source_compatibility(

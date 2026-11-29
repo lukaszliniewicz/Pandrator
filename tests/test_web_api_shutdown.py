@@ -147,7 +147,9 @@ raise SystemExit(code)
                     response = client.get(
                         f"http://127.0.0.1:{self.port}/api/v1/health", timeout=0.25
                     )
-                    if response.status_code == 200:
+                    # The server listens while it prepares; the app answers
+                    # ready only once it has been built.
+                    if response.status_code == 200 and response.json().get("ready") is True:
                         return child
             except requests.RequestException:
                 pass

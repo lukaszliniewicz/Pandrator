@@ -150,20 +150,26 @@ function serializeBody(body: unknown, headers: Headers) {
 const XHR_NETWORK_ERROR_MESSAGE =
   'The upload connection was interrupted. Check free disk space and the Pandrator Manager + XTTS logs, then retry.';
 
+// A server that has just started answers every API request with 503
+// `starting` while it gets ready (an upgrade can take minutes). Its own page
+// shows the progress and opens the app when it is ready, and after an
+// upgrade only a reload loads the new app, so a page of the app that meets it
+// reloads into that page. The app's unsaved-change prompts still ask first;
+// if someone stays, the next attempt waits 30 s.
+const STARTING_RELOAD_INTERVAL_MS = 30_000;
+let startingReloadAt = Number.NEGATIVE_INFINITY;
+
+function reloadIntoStartupPage() {
+  if (typeof window === 'undefined') return;
+  const now = Date.now();
+  if (now - startingReloadAt < STARTING_RELOAD_INTERVAL_MS) return;
+  startingReloadAt = now;
+  window.location.reload();
+}
+
 function errorFromPayload(status: number, payload: unknown, requestId = '') {
-  const envelope =
-    payload && typeof payload === 'object'
-      ? (payload as { error?: unknown }).error
-      : undefined;
-  const error =
-    envelope && typeof envelope === 'object'
-      ? (envelope as {
-          code?: unknown;
-          message?: unknown;
-          details?: unknown;
-          request_id?: unknown;
-        })
-      : {};
+  const error = errorFields(payload);
+  if (status === 503 && error.code === 'starting') reloadIntoStartupPage();
   return new ApiError(
     status,
     String(error.code ?? 'request_failed'),
@@ -171,6 +177,26 @@ function errorFromPayload(status: number, payload: unknown, requestId = '') {
     error.details,
     String(error.request_id ?? requestId)
   );
+}
+
+function errorFields(payload: unknown): {
+  code?: unknown;
+  message?: unknown;
+  details?: unknown;
+  request_id?: unknown;
+} {
+  const envelope =
+    payload && typeof payload === 'object'
+      ? (payload as { error?: unknown }).error
+      : undefined;
+  return envelope && typeof envelope === 'object'
+    ? (envelope as {
+        code?: unknown;
+        message?: unknown;
+        details?: unknown;
+        request_id?: unknown;
+      })
+    : {};
 }
 
 async function errorFromResponse(response: Response) {

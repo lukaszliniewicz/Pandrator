@@ -16,6 +16,7 @@ from sqlalchemy import event, select
 from pandrator.logic import tts_handler
 from pandrator.logic.tts_retry import TtsRetryGate
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.credentials import tts_service_credential_key, upsert_credential
 from pandrator.web.jobs import Worker
 from pandrator.web.speech_input_contracts import PROJECT_SPEECH_BINDING_KEY
@@ -474,7 +475,7 @@ def test_plan_change_with_a_live_lease_still_fails_the_run(generation_case, monk
     calls = fake_post(monkeypatch)
     segment_id = g.f.services.generation.list_segments(g.source["id"])["items"][0]["id"]
     with g.f.case.database.immediate_session() as session:
-        session.get_one(m.GenerationSegment, segment_id).text = "A different sentence."
+        plan_blocks.block_by_id(session, segment_id).text = "A different sentence."
     assert g.worker.run_once()
 
     job = g.f.services.jobs.get(g.marker["job_id"])

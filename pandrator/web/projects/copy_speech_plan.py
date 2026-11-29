@@ -11,12 +11,17 @@ from typing import Any
 from pandrator.logic.speech_markup import parse_speech_markup
 
 from ..generation_cast_runtime import remap_markup
+from ..plan_blocks import block_content_hash
 from ..project_speech_references import (
     StoredProjectSpeechReference,
     segment_speech_reference_identity,
 )
 from ..settings_policy import _secret_free, stable_hash
-from ..speech_plan_context import SIGNATURE_FIELDS
+from ..speech_plan_context import (
+    SIGNATURE_FIELDS,
+    SIGNATURE_PREFIX,
+    stored_signature_matches,
+)
 from .copy_connections import connection_key
 from .copy_speech import segment_copy_references
 
@@ -101,6 +106,28 @@ def speech_plan_signature(
     references: Mapping[str, StoredProjectSpeechReference] | None = None,
 ) -> str:
     """Match plan_signature, including saved per-segment choices when present."""
+    rows = []
+    for row in sorted(segments, key=lambda item: item["ordinal"]):
+        stored = references.get(row["id"]) if references else None
+        if stored is None:
+            voice, voice_id, reference = row["voice"], row["voice_id"], None
+        else:
+            voice = stored.selector.get("voice") or None
+            voice_id = stored.selector.get("voice_id")
+            reference = segment_speech_reference_identity(stored)
+        rows.append([
+            row["ordinal"], block_content_hash(row), row["removed"],
+            voice, voice_id, reference,
+        ])
+    return SIGNATURE_PREFIX + stable_hash(rows)
+
+
+def legacy_speech_plan_signature(
+    segments: list[dict[str, Any]],
+    *,
+    references: Mapping[str, StoredProjectSpeechReference] | None = None,
+) -> str:
+    """The signature a revision stored before blocks hashed their own content."""
     if not references:
         return stable_hash([
             {key: row[key] for key in SIGNATURE_FIELDS}
@@ -116,6 +143,20 @@ def speech_plan_signature(
             payload["voice"] = stored.selector.get("voice") or None
         values.append(payload)
     return stable_hash(values)
+
+
+def speech_review_matches(
+    content_hash: str | None,
+    segments: list[dict[str, Any]],
+    *,
+    references: Mapping[str, StoredProjectSpeechReference] | None = None,
+) -> bool:
+    """Whether a stored review hash still describes these rows, either format."""
+    return stored_signature_matches(
+        content_hash,
+        live=speech_plan_signature(segments, references=references),
+        legacy=legacy_speech_plan_signature(segments, references=references),
+    )
 
 
 def speech_revision_digest(revision: dict[str, Any], segments: list[dict[str, Any]]) -> str:
@@ -317,7 +358,9 @@ def freeze_speech_plan_rows(
         result["generation_plan_revisions"].append(frozen)
         result["generation_segments"].extend(canonical)
         review = reviews.get(revision["id"])
-        if review is not None and review["content_hash"] == speech_plan_signature(segments, references=references):
+        if review is not None and speech_review_matches(
+            review["content_hash"], segments, references=references
+        ):
             result["speech_plan_reviews"].append({
                 "revision_id": revision["id"],
                 "content_hash": speech_plan_signature(canonical, references=references),
@@ -401,7 +444,9 @@ def validate_speech_plan_graph(
                 or revision["content_hash"] != speech_revision_digest(revision, selected)):
             raise _invalid()
         review = reviews.get(revision["id"])
-        if review is not None and review["content_hash"] != speech_plan_signature(selected, references=references):
+        if review is not None and not speech_review_matches(
+            review["content_hash"], selected, references=references
+        ):
             raise _invalid()
     if any(row["plan_revision_id"] not in revisions for row in segments.values()) or not set(reviews) <= set(revisions):
         raise _invalid()

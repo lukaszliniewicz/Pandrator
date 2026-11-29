@@ -15,11 +15,12 @@ from pandrator.logic.book_timing import alignment_identity
 from pandrator.logic.sound_boundary_refinement import BOUNDARY_REFINEMENT_VERSION
 from pandrator.runtime import DataPaths
 
+from . import plan_blocks
 from .access.sound_execution_policy import (
     require_sound_input_access,
     require_sound_processing_session,
 )
-from .models import Artifact, AudioTake, GenerationSegment
+from .models import Artifact, AudioTake
 from .settings_policy import RevisionConflict
 from .sound_project_commands import assert_revision, latest_cues, validate_sound_cue_workspaces
 from .sound_project_queries import current_header
@@ -121,7 +122,7 @@ def capture(
             value for cue in included
             if isinstance(value := cue["anchor_json"].get("segment_id"), str)
         }
-        rows = active_rows(session, segment_ids)
+        rows = active_rows(session, segment_ids, active)
         pending = [
             cue["logical_id"]
             for cue in included if cue["placement_status"] == "needs_placement"
@@ -155,10 +156,11 @@ def capture(
         anchor = dict(cue["anchor_json"])
         segment_id = anchor.get("segment_id")
         segment = (
-            session.get(GenerationSegment, segment_id) if isinstance(segment_id, str) else None
+            plan_blocks.block_in_revision(session, active, segment_id)
+            if isinstance(segment_id, str) else None
         )
         reason = None
-        if segment is None or segment.plan_revision_id != active or segment.removed:
+        if segment is None or segment.removed:
             reason = "anchor_segment_unavailable"
         takes = (
             list(

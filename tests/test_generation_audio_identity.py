@@ -6,12 +6,14 @@ import threading
 import unittest
 import uuid
 import wave
+from contextlib import contextmanager
 from datetime import timedelta
 from unittest.mock import patch
 
 from pydub import AudioSegment
-from sqlalchemy import select
+from sqlalchemy import event, func, select
 
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import (
@@ -28,10 +30,28 @@ from pandrator.web.models import (
     Job,
     Voice,
     VoiceSample,
+    generation_run_takes_table,
     utcnow,
 )
 from pandrator.web.projects.identity import initial_personal_workspace
 from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities
+
+# Vertex AI's native TTS limit, in UTF-8 bytes of input plus instructions. The
+# route is configured in the run override below; nothing is sent anywhere.
+VERTEX_ROUTE = {
+    "id": "vertex_ai",
+    "name": "vertex_ai",
+    "provider": "vertex_ai",
+    "api_key": "fixture-key",
+    "vertex_project": "project/fixture",
+    "vertex_location": "global",
+    "default_model": "gemini-2.5-flash-preview-tts",
+    "default_voice": "Kore",
+}
+VERTEX_MODEL = "gemini-2.5-flash-preview-tts"
+# 14,999 bytes: accepted by the interface and frozen cleanly, because nothing
+# compiles at the freeze, and refused only when the block itself is compiled.
+OVERLONG_TEXT = " ".join(["word"] * 3000)
 
 
 class GenerationAudioIdentityTests(unittest.TestCase):
@@ -62,7 +82,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                           "voice_change_silence_ms": pause, "paragraph_silence_ms": pause},
             })
             with self.database.session() as session:
-                identities.append(AudioIdentityContext(session, snapshot).for_segment(session.get(GenerationSegment, segment_ids[0])))
+                identities.append(AudioIdentityContext(session, snapshot).for_segment(plan_blocks.block_by_id(session, segment_ids[0])))
         self.assertEqual(identities[0], identities[1])
         self.assertIn("performance_request_hash", identities[0])
         # Legacy cast hashes were lists with optional baked silence values.
@@ -96,7 +116,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         })
         original = deepcopy(snapshot)
         with self.database.session() as session:
-            segments = [session.get(GenerationSegment, segment_id) for segment_id in segment_ids]
+            segments = [plan_blocks.block_by_id(session, segment_id) for segment_id in segment_ids]
             frozen = deepcopy(snapshot)
             freeze_generation_performance_snapshot(session, revision_id, frozen)
             for source in (snapshot, frozen):
@@ -256,7 +276,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 metadata=metadata,
             )
             with self.database.session() as session:
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 segment.status = "completed"
                 take = AudioTake(
                     generation_segment_id=segment_id,
@@ -277,26 +297,45 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             stale_only=True,
         )
 
+    def _listed_takes(self, run_id):
+        """The takes this run keeps, by block."""
+        with self.database.session() as session:
+            return dict(
+                session.execute(
+                    select(
+                        generation_run_takes_table.c.block_id,
+                        generation_run_takes_table.c.take_id,
+                    ).where(generation_run_takes_table.c.run_id == run_id)
+                )
+                .tuples()
+                .all()
+            )
+
     def _job_segment_ids(self, job_id):
         with self.database.session() as session:
             return session.get(Job, job_id).payload_json["segment_ids"]
 
-    def test_completed_take_is_copied_while_missing_block_is_requested(self):
+    def test_completed_take_is_kept_while_missing_block_is_requested(self):
         session_id, _revision_id, segment_ids = self._create_case()
         take_ids = self._seed_takes(session_id, segment_ids[:1], self._override())
 
         result = self._start_stale(session_id, self._override())
 
         self.assertEqual(segment_ids[1:], self._job_segment_ids(result["job_id"]))
+        # The run keeps the completed take without copying it: it lists it.
+        self.assertEqual(
+            {segment_ids[0]: take_ids[segment_ids[0]]},
+            self._listed_takes(result["id"]),
+        )
         with self.database.session() as session:
-            copied = session.scalar(
-                select(AudioTake).where(
-                    AudioTake.generation_run_id == result["id"],
-                    AudioTake.generation_segment_id == segment_ids[0],
-                )
+            self.assertEqual(
+                0,
+                session.scalar(
+                    select(func.count())
+                    .select_from(AudioTake)
+                    .where(AudioTake.generation_run_id == result["id"])
+                ),
             )
-            self.assertIsNotNone(copied)
-            self.assertEqual(take_ids[segment_ids[0]], copied.parent_take_id)
 
     def test_voice_change_makes_all_completed_takes_stale(self):
         session_id, _revision_id, segment_ids = self._create_case()
@@ -346,18 +385,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         result = self._start_stale(session_id, self._override(language="pl"))
 
         self.assertEqual([segment_ids[0]], self._job_segment_ids(result["job_id"]))
-        with self.database.session() as session:
-            copied = list(
-                session.scalars(
-                    select(AudioTake).where(
-                        AudioTake.generation_run_id == result["id"]
-                    )
-                )
-            )
-            self.assertEqual(
-                {segment_ids[1], segment_ids[2]},
-                {take.generation_segment_id for take in copied},
-            )
+        self.assertEqual({segment_ids[1], segment_ids[2]}, set(self._listed_takes(result["id"])))
 
     def test_per_segment_voice_override_keeps_effective_voice_reusable(self):
         session_id, _revision_id, segment_ids = self._create_case(
@@ -371,14 +399,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         result = self._start_stale(session_id, self._override(voice="voice-b", voice_mode_version=0))
 
         self.assertEqual([segment_ids[1]], self._job_segment_ids(result["job_id"]))
-        with self.database.session() as session:
-            copied = session.scalar(
-                select(AudioTake).where(
-                    AudioTake.generation_run_id == result["id"],
-                    AudioTake.generation_segment_id == segment_ids[0],
-                )
-            )
-            self.assertIsNotNone(copied)
+        self.assertEqual({segment_ids[0]}, set(self._listed_takes(result["id"])))
 
     def test_strict_single_identity_ignores_stored_and_alternate_voice_assignments(self):
         session_id, revision_id, _ids = self._create_case()
@@ -432,14 +453,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         result = self._start_stale(session_id, self._override())
 
         self.assertCountEqual(children, self._job_segment_ids(result["job_id"]))
-        with self.database.session() as session:
-            copied = session.scalar(
-                select(AudioTake).where(
-                    AudioTake.generation_run_id == result["id"],
-                    AudioTake.generation_segment_id == untouched_id,
-                )
-            )
-            self.assertIsNotNone(copied)
+        # The untouched block is kept as the block it is, with its own take.
+        self.assertEqual({untouched_id}, set(self._listed_takes(result["id"])))
 
     def test_replaced_managed_voice_sample_hash_prevents_reuse(self):
         session_id, _revision_id, segment_ids = self._create_case(
@@ -471,7 +486,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 transcript_reviewed=True,
             )
             session.add(sample)
-            segment = session.get(GenerationSegment, segment_ids[0])
+            segment = plan_blocks.block_by_id(session, segment_ids[0])
             segment.voice_id = voice.id
         base = self._override(voice="Display voice")
         self._seed_takes(session_id, segment_ids, base)
@@ -556,7 +571,13 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             frozen = run.settings_snapshot_json
             self.assertIsNotNone(frozen["tts"]["_project_speech_input"])
             frozen_identities = plan_audio_identities(session, run.plan_revision_id, frozen)
-            self.assertEqual(frozen["generation_audio_identities"], frozen_identities)
+            stored = frozen["generation_audio_identities"]
+            # A stale-only run stores the identities of the blocks it renders,
+            # from the same frozen snapshot.
+            self.assertEqual(
+                {segment_id: frozen_identities[segment_id] for segment_id in stored},
+                stored,
+            )
             live_identities = plan_audio_identities(session, run.plan_revision_id, live_snapshot)
             for segment_id in segment_ids:
                 self.assertNotEqual(
@@ -882,7 +903,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         def mutate_voice(value, detail=None):
             if detail == "Preparing speech requests: 0 of 3":
                 with self.database.session() as session:
-                    session.get(GenerationSegment, segment_ids[0]).language = "pl"
+                    plan_blocks.block_by_id(session, segment_ids[0]).language = "pl"
 
         with (
             patch.object(
@@ -974,7 +995,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             calls.append(text)
             if len(calls) == 1:
                 with self.database.session() as session:
-                    session.get(GenerationSegment, segment_ids[1]).language = "pl"
+                    plan_blocks.block_by_id(session, segment_ids[1]).language = "pl"
             return AudioSegment.silent(duration=20)
 
         with (
@@ -1029,7 +1050,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             if not changed:
                 changed = True
                 with self.database.session() as session:
-                    session.get(GenerationSegment, segment_ids[0]).language = "pl"
+                    plan_blocks.block_by_id(session, segment_ids[0]).language = "pl"
             return settings
 
         with (
@@ -1062,6 +1083,458 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertTrue(changed)
         self.assertEqual([], calls)
 
+
+    def _job_payload(self, job_id):
+        with self.database.session() as session:
+            return dict(session.get(Job, job_id).payload_json or {})
+
+    @contextmanager
+    def _identity_changed_for(self, segment_id):
+        """Give one block's identity another voice reference hash, in the job only."""
+        real = AudioIdentityContext.for_segment
+
+        def for_segment(context, segment):
+            identity = real(context, segment)
+            if segment.id != segment_id:
+                return identity
+            return {**identity, "voice_reference_hash": "0" * 64}
+
+        with patch.object(AudioIdentityContext, "for_segment", new=for_segment):
+            yield
+
+    def _run_job(self, payload, *, calls, progress=None):
+        """Run the queued job against the stubbed speech engine."""
+        capabilities = TtsCapabilities(batch_synthesis=False, streaming_batch=False)
+
+        def synthesize(text, _settings, **_kwargs):
+            calls.append(text)
+            return AudioSegment.silent(duration=20)
+
+        with (
+            patch.object(
+                self.handlers.tts_providers, "synthesize", side_effect=synthesize
+            ),
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=capabilities,
+            ),
+        ):
+            return self.handlers.run_generation(
+                payload, progress or (lambda *_args: None), threading.Event()
+            )
+
+    def _assert_plan_signature_still_matches(self, run_id, revision_id):
+        from pandrator.web.speech_plan_context import signature_matches
+
+        with self.database.session() as session:
+            snapshot = session.get(GenerationRun, run_id).settings_snapshot_json or {}
+            self.assertTrue(
+                signature_matches(
+                    session, revision_id, snapshot.get("speech_plan_signature")
+                )
+            )
+
+    def _adopt_performance_plan(self, session_id, revision_id):
+        """Adopt a speaker plan, so the run stores the plan signature it proves."""
+        base = f"/api/v1/sessions/{session_id}/performance-plans"
+        created = self.client.post(
+            base,
+            json={
+                "expected_plan_revision_id": revision_id,
+                "annotation_format": "xml",
+            },
+            headers={**self.headers, "Idempotency-Key": str(uuid.uuid4())},
+        )
+        self.assertEqual(201, created.status_code, created.get_json())
+        plan = created.get_json()
+        adopted = self.client.post(
+            f"{base}/{plan['id']}/adopt",
+            json={"expected_version": plan["version"], "accept_unanalysed": True},
+            headers={**self.headers, "Idempotency-Key": str(uuid.uuid4())},
+        )
+        self.assertEqual(200, adopted.status_code, adopted.get_json())
+        self.assertEqual("adopted", adopted.get_json()["status"])
+
+    def test_a_missing_only_run_ignores_a_kept_blocks_changed_identity(self):
+        session_id, revision_id, segment_ids = self._create_case()
+        self._adopt_performance_plan(session_id, revision_id)
+        kept = self._seed_takes(session_id, segment_ids[:-1], self._override())
+        started = self.generation.start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        self._assert_plan_signature_still_matches(started["id"], revision_id)
+        calls = []
+        with self._identity_changed_for(segment_ids[0]):
+            finished = self._run_job(
+                self._job_payload(started["job_id"]), calls=calls
+            )
+        self.assertEqual("completed", finished["status"])
+        self.assertEqual(["Three"], calls)
+        # The kept takes stay this run's audio and the blocks' selection.
+        self.assertEqual(sorted(kept.items()), sorted(self._listed_takes(started["id"]).items()))
+        with self.database.session() as session:
+            for take_id in kept.values():
+                self.assertTrue(session.get(AudioTake, take_id).is_active)
+
+    def test_a_stale_only_run_ignores_a_kept_blocks_changed_identity(self):
+        session_id, revision_id, segment_ids = self._create_case()
+        self._adopt_performance_plan(session_id, revision_id)
+        kept = self._seed_takes(session_id, segment_ids, self._override())
+        with self.database.session() as session:
+            plan_blocks.block_by_id(session, segment_ids[-1]).status = "ready"
+        started = self.generation.start(
+            session_id, run_override=self._override(), stale_only=True
+        )
+        self._assert_plan_signature_still_matches(started["id"], revision_id)
+        calls = []
+        with self._identity_changed_for(segment_ids[0]):
+            finished = self._run_job(
+                self._job_payload(started["job_id"]), calls=calls
+            )
+        self.assertEqual("completed", finished["status"])
+        self.assertEqual(["Three"], calls)
+        self.assertEqual(
+            sorted({key: kept[key] for key in segment_ids[:-1]}.items()),
+            sorted(self._listed_takes(started["id"]).items()),
+        )
+        with self.database.session() as session:
+            for segment_id in segment_ids[:-1]:
+                self.assertTrue(session.get(AudioTake, kept[segment_id]).is_active)
+
+    def test_a_missing_only_run_fails_when_a_rendered_blocks_identity_changed(self):
+        session_id, revision_id, segment_ids = self._create_case()
+        self._adopt_performance_plan(session_id, revision_id)
+        self._seed_takes(session_id, segment_ids[:-1], self._override())
+        started = self.generation.start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        self._assert_plan_signature_still_matches(started["id"], revision_id)
+        calls = []
+        with (
+            self._identity_changed_for(segment_ids[-1]),
+            self.assertRaisesRegex(
+                ValueError,
+                "A voice reference changed after generation was queued",
+            ),
+        ):
+            self._run_job(self._job_payload(started["job_id"]), calls=calls)
+        self.assertEqual([], calls)
+
+    def test_a_full_run_fails_when_any_blocks_identity_changed(self):
+        session_id, revision_id, segment_ids = self._create_case()
+        self._adopt_performance_plan(session_id, revision_id)
+        started = self.generation.start(session_id, run_override=self._override())
+        self._assert_plan_signature_still_matches(started["id"], revision_id)
+        calls = []
+        with (
+            self._identity_changed_for(segment_ids[1]),
+            self.assertRaisesRegex(
+                ValueError,
+                "A voice reference changed after generation was queued",
+            ),
+        ):
+            self._run_job(self._job_payload(started["job_id"]), calls=calls)
+        self.assertEqual([], calls)
+
+    def test_a_paused_missing_only_run_resumes_past_a_kept_blocks_changed_identity(self):
+        session_id, revision_id, segment_ids = self._create_case()
+        self._adopt_performance_plan(session_id, revision_id)
+        kept = self._seed_takes(session_id, segment_ids[:1], self._override())
+        started = self.generation.start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        calls = []
+
+        def pause_after_first_block(_value, detail=None):
+            if str(detail or "") != "Generated segment 1 of 2":
+                return
+            with self.database.session() as session:
+                session.get(GenerationRun, started["id"]).pause_requested = True
+
+        first = self._run_job(
+            self._job_payload(started["job_id"]), calls=calls,
+            progress=pause_after_first_block,
+        )
+        self.assertEqual("paused", first["status"])
+        self.assertEqual(1, first["generated"])
+        resumed = self.generation.resume(started["id"])
+        payload = self._job_payload(resumed["job_id"])
+        self.assertEqual("resume", payload["operation"])
+        calls.clear()
+        with self._identity_changed_for(segment_ids[0]):
+            finished = self._run_job(payload, calls=calls)
+        self.assertEqual("completed", finished["status"])
+        self.assertEqual(1, finished["generated"])
+        with self.database.session() as session:
+            stored = session.get(GenerationRun, started["id"]).settings_snapshot_json
+        # The run froze the two blocks it renders and says so.
+        self.assertEqual(
+            sorted(segment_ids[1:]), stored["performance_snapshot"]["scope"]
+        )
+        self.assertEqual(sorted(kept.items()), sorted(self._listed_takes(started["id"]).items()))
+        with self.database.session() as session:
+            for take_id in kept.values():
+                self.assertTrue(session.get(AudioTake, take_id).is_active)
+
+    def _partial_book(self, name):
+        """A four-block audiobook with an adopted speaker plan, nothing rendered."""
+        session_id, revision_id, segment_ids = self._create_case(
+            [{"text": f"Frozen line {index}."} for index in range(4)], name=name,
+        )
+        self._adopt_performance_plan(session_id, revision_id)
+        return session_id, revision_id, segment_ids
+
+    def test_a_start_of_some_blocks_stores_only_the_blocks_it_renders(self):
+        """A partial start narrows both per-block maps and keeps the rest whole."""
+        from copy import deepcopy
+
+        session_id, _revision, segment_ids = self._partial_book("partial-store")
+        override = self._override(performance_enabled=True, tts_context_mode="both")
+        rendered = [segment_ids[1], segment_ids[2]]
+        # The two blocks the start keeps already have their audio.
+        self._seed_takes(session_id, [segment_ids[0], segment_ids[3]], self._override())
+        whole = self.generation.prepare_start(session_id, run_override=override)
+        try:
+            annotated = deepcopy(
+                whole["frozen_snapshot"]["performance_snapshot"]["annotations"]
+            )
+        finally:
+            self.generation.cleanup_prepared_start(whole)
+        started = self.generation.start(
+            session_id, run_override=override, segment_ids=rendered
+        )
+        calls = []
+        finished = self._run_job(self._job_payload(started["job_id"]), calls=calls)
+        # An explicit start lists none of the takes it keeps, so this run
+        # covers two of the four blocks and finishes partial.
+        self.assertEqual("partial", finished["status"])
+        with self.database.session() as session:
+            stored = deepcopy(
+                session.get(GenerationRun, started["id"]).settings_snapshot_json
+            )
+            takes = list(session.scalars(select(AudioTake).where(
+                AudioTake.generation_run_id == started["id"],
+            )))
+        cast = stored["generation_control_snapshot"]
+        self.assertEqual(set(rendered), set(cast["segments"]))
+        self.assertEqual(sorted(rendered), cast["scope"])
+        performance = stored["performance_snapshot"]
+        self.assertEqual(sorted(rendered), performance["scope"])
+        self.assertEqual(
+            {key: value for key, value in annotated.items() if key in rendered},
+            performance["annotations"],
+        )
+        # The pause map and the context units stay whole.
+        self.assertEqual(set(segment_ids), set(stored["speech_boundaries"]))
+        context = stored["semantic_context_snapshot"]
+        self.assertEqual(set(segment_ids), {unit["id"] for unit in context["units"]})
+        self.assertNotIn("targets", context)
+        self.assertEqual(set(rendered), set(stored["generation_audio_identities"]))
+        self.assertEqual(
+            sorted(rendered),
+            sorted(take.generation_segment_id for take in takes),
+        )
+        self.assertEqual({"completed"}, {take.status for take in takes})
+
+    def test_a_partial_start_freezes_its_blocks_as_a_whole_start_does(self):
+        """The oracle: one start of every block and one of two, compared."""
+        from copy import deepcopy
+
+        session_id, _revision, segment_ids = self._partial_book("partial-oracle")
+        override = self._override(performance_enabled=True, tts_context_mode="both")
+        rendered = [segment_ids[1], segment_ids[2]]
+        whole = self.generation.prepare_start(session_id, run_override=override)
+        partial = self.generation.prepare_start(
+            session_id, run_override=override, segment_ids=rendered
+        )
+        try:
+            every = deepcopy(whole["frozen_snapshot"])
+            some = deepcopy(partial["frozen_snapshot"])
+        finally:
+            self.generation.cleanup_prepared_start(whole)
+            self.generation.cleanup_prepared_start(partial)
+        for identifier in rendered:
+            self.assertEqual(
+                every["generation_control_snapshot"]["segments"][identifier],
+                some["generation_control_snapshot"]["segments"][identifier],
+            )
+            self.assertEqual(
+                every["performance_snapshot"]["annotations"][identifier],
+                some["performance_snapshot"]["annotations"][identifier],
+            )
+        self.assertEqual(every["speech_boundaries"], some["speech_boundaries"])
+        self.assertEqual(
+            every["semantic_context_snapshot"], some["semantic_context_snapshot"]
+        )
+        whole_cast = every["generation_control_snapshot"]
+        partial_cast = some["generation_control_snapshot"]
+        narrowed = {"segments", "scope", "resolved_bindings"}
+        self.assertEqual(
+            {key: value for key, value in whole_cast.items() if key not in narrowed},
+            {key: value for key, value in partial_cast.items() if key not in narrowed},
+        )
+        # The partial start holds the shared resolutions its blocks use, and
+        # each is the whole start's. This book pins none, so the map is empty.
+        for key, value in partial_cast["resolved_bindings"].items():
+            self.assertEqual(whole_cast["resolved_bindings"][key], value)
+        whole_performance = every["performance_snapshot"]
+        partial_performance = some["performance_snapshot"]
+        narrowed = {"annotations", "scope"}
+        self.assertEqual(
+            {
+                key: value
+                for key, value in whole_performance.items()
+                if key not in narrowed
+            },
+            {
+                key: value
+                for key, value in partial_performance.items()
+                if key not in narrowed
+            },
+        )
+
+    def test_a_start_of_every_block_stores_a_whole_unscoped_snapshot(self):
+        """A start that names every block is a start of every block."""
+        from copy import deepcopy
+
+        session_id, _revision, segment_ids = self._partial_book("every-block")
+        override = self._override(performance_enabled=True)
+        # Nothing is rendered yet, so missing-only names every block.
+        missing = self.generation.start(
+            session_id, run_override=override, missing_only=True
+        )
+        # And an explicit start listing every ID.
+        listed = self.generation.start(
+            session_id, run_override=override, segment_ids=list(segment_ids)
+        )
+        for run in (missing, listed):
+            with self.database.session() as session:
+                stored = deepcopy(
+                    session.get(GenerationRun, run["id"]).settings_snapshot_json
+                )
+            cast = stored["generation_control_snapshot"]
+            self.assertNotIn("scope", cast)
+            self.assertEqual(set(segment_ids), set(cast["segments"]))
+            performance = stored["performance_snapshot"]
+            self.assertNotIn("scope", performance)
+            self.assertEqual(set(segment_ids), set(performance["annotations"]))
+
+    def test_an_assembly_of_a_partial_run_puts_the_whole_books_pauses(self):
+        """Assembly reads the pause map, which a narrowed start stores whole."""
+        session_id, _revision, segment_ids = self._partial_book("assembly-pauses")
+        override = self._override(performance_enabled=True)
+        rendered = [segment_ids[1], segment_ids[2]]
+        # The two blocks the start keeps already have their audio.
+        self._seed_takes(session_id, [segment_ids[0], segment_ids[3]], self._override())
+        whole = self.generation.prepare_start(session_id, run_override=override)
+        try:
+            boundaries = whole["frozen_snapshot"]["speech_boundaries"]
+            expected = [
+                boundaries[identifier]["silence_after_ms"]
+                for identifier in segment_ids
+            ]
+        finally:
+            self.generation.cleanup_prepared_start(whole)
+        started = self.generation.start(
+            session_id, run_override=override, missing_only=True
+        )
+        calls = []
+        finished = self._run_job(self._job_payload(started["job_id"]), calls=calls)
+        self.assertEqual("completed", finished["status"])
+        with self.database.session() as session:
+            stored = session.get(GenerationRun, started["id"]).settings_snapshot_json
+        self.assertEqual(sorted(rendered), stored["generation_control_snapshot"]["scope"])
+        queued = self.generation.create_assembly(
+            session_id, generation_run_id=started["id"],
+            run_override={"output": {"format": "wav"}},
+        )
+        result = self.handlers.assemble_generation_output(
+            {"output_assembly_id": queued["id"]}, lambda *_: None, threading.Event()
+        )
+        with self.database.session() as session:
+            takes = session.get(Artifact, result["artifact_id"]).metadata_json["takes"]
+        pauses = [item["silence_after_ms"] for item in takes]
+        # Every block but the last takes the pause the pause map gives it.
+        self.assertEqual(expected[:-1], pauses[:-1])
+        self.assertEqual(0, pauses[-1])
+
+    def test_a_job_decodes_the_frozen_context_windows_once(self):
+        from pandrator.web import generation_performance_snapshot
+        from pandrator.web.generation_controls import save_generation_controls
+
+        session_id, _revision_id, segment_ids = self._create_case(
+            [{"text": f"Directed line {index}."} for index in range(5)],
+            name="shared-context-windows",
+        )
+        with self.database.session() as session:
+            save_generation_controls(
+                session, session_id, expected_revision=0, characters=[],
+                cast={"narrator": {"voice": "Kore"}},
+            )
+        override = {
+            "tts": {
+                "service": "gemini",
+                "model": "gemini-2.5-flash-tts",
+                "voice": "Kore",
+                "casting_enabled": True,
+                "generation_prompt": "Restrained narration",
+                "tts_context_mode": "both",
+            }
+        }
+        started = self.generation.start(session_id, run_override=override)
+        decoded = []
+        real = generation_performance_snapshot.frozen_semantic_contexts
+
+        def count_decode(snapshot):
+            decoded.append(snapshot)
+            return real(snapshot)
+
+        calls = []
+        with patch.object(
+            generation_performance_snapshot, "frozen_semantic_contexts", count_decode
+        ):
+            finished = self._run_job(
+                self._job_payload(started["job_id"]), calls=calls
+            )
+        self.assertEqual("completed", finished["status"])
+        self.assertEqual(len(segment_ids), len(calls))
+        self.assertEqual(1, len(decoded))
+
+    def test_a_job_reads_the_run_snapshot_as_often_however_many_blocks_it_renders(self):
+        """One run row's snapshot per job, not per rendered block."""
+
+        def snapshot_reads(rendered):
+            session_id, _revision_id, segment_ids = self._create_case(
+                [{"text": f"Counted line {index}."} for index in range(4)],
+                name=f"snapshot-reads-{rendered}",
+            )
+            started = self.generation.start(
+                session_id,
+                run_override=self._override(),
+                segment_ids=segment_ids[:rendered],
+            )
+            statements: list[str] = []
+            engine = self.database.engine
+
+            def record(_connection, _cursor, statement, _params, _context, _many):
+                statements.append(statement)
+
+            event.listen(engine, "before_cursor_execute", record)
+            try:
+                finished = self._run_job(
+                    self._job_payload(started["job_id"]), calls=[]
+                )
+            finally:
+                event.remove(engine, "before_cursor_execute", record)
+            # The status is the run's own accounting; the subject is the reads.
+            self.assertIn(finished["status"], {"completed", "partial"})
+            self.assertEqual(rendered, finished["generated"])
+            return sum(
+                "settings_snapshot_json" in statement for statement in statements
+            )
+
+        self.assertEqual(snapshot_reads(1), snapshot_reads(4))
 
     def test_attempt_catalogue_reuse_keeps_identity_checks_fresh_and_isolated(self):
         from pandrator.web.generation_controls import save_generation_controls
@@ -1100,7 +1573,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             calls.append("synthesized")
             if len(calls) == 1:
                 with self.database.session() as session:
-                    session.get(GenerationSegment, segment_id).language = "pl"
+                    plan_blocks.block_by_id(session, segment_id).language = "pl"
             return AudioSegment.silent(duration=20)
 
         with (
@@ -1160,7 +1633,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             snapshot, _ = self.services["workspace_settings"].resolve(session_id)
             context = AudioIdentityContext(session, snapshot)
             for segment_id in segment_ids:
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 take = next(
                     item
                     for item in session.scalars(
@@ -1404,7 +1877,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 metadata={IDENTITY_KEY: identities[segment_id]},
             )
             with self.database.session() as session:
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 segment.status = "completed"
                 session.add(
                     AudioTake(
@@ -1448,7 +1921,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 (segment_ids[0], False),
                 (segment_ids[1], True),
             ):
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 take = session.scalar(
                     select(AudioTake).where(
                         AudioTake.generation_segment_id == segment_id,
@@ -1533,6 +2006,309 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             fresh = AudioIdentityContext(session, deepcopy(frozen))
             self.assertEqual(second, fresh.for_segment(segments[segment_ids[1]]))
             self.assertEqual(first, fresh.for_segment(segments[segment_ids[0]]))
+
+
+    def test_revision_history_counts_a_kept_block_as_the_live_view_does(self):
+        from copy import deepcopy
+
+        from pandrator.web.generation_cast_runtime import freeze_cast_snapshot
+        from pandrator.web.generation_controls import save_generation_controls
+        from pandrator.web.generation_review import revision_history
+        from pandrator.web.speech_plan_workspace import performance_runtime_settings
+        from tests.web_test_support import narrow_stored_run
+
+        session_id, revision_id, segment_ids = self._create_case(
+            [{"text": f"Cast line {index}."} for index in range(4)],
+            name="narrow-history",
+        )
+        base = {"tts": {"service": "gemini", "model": "gemini-2.5-flash-tts",
+                        "voice": "Kore", "casting_enabled": True}}
+        self._persist_tts(session_id, base["tts"])
+        with self.database.session() as session:
+            save_generation_controls(
+                session, session_id, expected_revision=0,
+                characters=[{"id": "c-scrooge", "display_name": "Scrooge"}],
+                cast={"narrator": {"voice": "Kore"},
+                      "characters": {"c-scrooge": {"voice": "Puck"}}},
+            )
+        snapshot = self._resolved(session_id, base)
+        with self.database.session() as session:
+            frozen = deepcopy(snapshot)
+            freeze_cast_snapshot(
+                session, revision_id, frozen, performance_runtime_settings(snapshot)
+            )
+            context = AudioIdentityContext(session, frozen)
+            identities = {
+                segment.id: context.for_segment(segment)
+                for segment in session.scalars(
+                    select(GenerationSegment).where(
+                        GenerationSegment.id.in_(segment_ids)
+                    )
+                )
+            }
+            run = GenerationRun(
+                session_id=session_id, plan_revision_id=revision_id,
+                status="completed", sequence_number=1,
+                settings_snapshot_json=frozen,
+            )
+            session.add(run)
+            session.flush()
+            run_id = run.id
+        for segment_id in segment_ids:
+            artifact = self.services["artifacts"].register(
+                self._wave_path(segment_id), kind="audio", role="generation_take",
+                session_id=session_id, metadata={IDENTITY_KEY: identities[segment_id]},
+            )
+            with self.database.session() as session:
+                plan_blocks.block_by_id(session, segment_id).status = "completed"
+                session.add(AudioTake(
+                    generation_segment_id=segment_id, artifact_id=artifact.id,
+                    status="completed", is_active=True, duration_ms=100,
+                ))
+
+        def counters(item):
+            return {
+                key: value for key, value in item.items()
+                if key.endswith("_count") and key != "segment_count"
+                and key != "active_segment_count"
+            }
+
+        live = counters(revision_history(self.database, session_id)["items"][0])
+        assert live["reusable_segment_count"] == len(segment_ids), live
+        # Stored whole, the run agrees with the live plan.
+        assert counters(
+            revision_history(self.database, session_id, generation_run_id=run_id)["items"][0]
+        ) == live
+
+        original = narrow_stored_run(self.database, run_id, segment_ids[:2])
+        try:
+            # Cut to the two blocks it froze, the run still counts the rest as
+            # the live plan does, rather than as an unknown identity.
+            assert counters(
+                revision_history(
+                    self.database, session_id, generation_run_id=run_id
+                )["items"][0]
+            ) == live
+            # A later change of the session's own delivery setting moves the
+            # live view only: the cut run and the whole one keep counting every
+            # block reusable, because a block they did not freeze is judged
+            # under their own settings, with the cast and the speaker plan as
+            # they are now.
+            self._persist_tts(session_id, {**base["tts"], "generation_prompt": "Read quietly."})
+            assert counters(
+                revision_history(self.database, session_id)["items"][0]
+            )["reusable_segment_count"] == 0
+            assert counters(
+                revision_history(
+                    self.database, session_id, generation_run_id=run_id
+                )["items"][0]
+            ) == live
+        finally:
+            with self.database.session() as session:
+                session.get_one(GenerationRun, run_id).settings_snapshot_json = original
+        # Stored whole, the run counts the same blocks as before.
+        assert counters(
+            revision_history(
+                self.database, session_id, generation_run_id=run_id
+            )["items"][0]
+        ) == live
+
+    # A block that fails to compile after a clean freeze keeps its failure for
+    # itself. One block over the route's request limit is the only per-block
+    # compile failure a person can produce that the freeze does not catch
+    # first: the interface accepts the text, the freeze parses markup without
+    # compiling, and only the block's own compile refuses it.
+
+    @staticmethod
+    def _vertex_override(*, prompt="Read warmly."):
+        tts = {
+            "service": "vertex_ai",
+            "model": VERTEX_MODEL,
+            "xtts_model": VERTEX_MODEL,
+            "voice": "Kore",
+            "language": "en",
+            "provider_configs": [dict(VERTEX_ROUTE)],
+        }
+        if prompt is not None:
+            tts["generation_prompt"] = prompt
+        return {"tts": tts}
+
+    def _overlong_case(self, *, name="overlong-block"):
+        """Six blocks where only block 3 (index 2) is over the route's limit."""
+        texts = [f"Block {index} line." for index in range(6)]
+        texts[2] = OVERLONG_TEXT
+        session_id, revision_id, segment_ids = self._create_case(
+            [{"text": text} for text in texts], name=name
+        )
+        return session_id, revision_id, segment_ids, texts
+
+    def _run_identities(self, run_id):
+        with self.database.session() as session:
+            run = session.get(GenerationRun, run_id)
+            return dict(run.settings_snapshot_json["generation_audio_identities"])
+
+    def _rendered_identity(self, segment_id):
+        with self.database.session() as session:
+            take = session.scalar(
+                select(AudioTake).where(
+                    AudioTake.generation_segment_id == segment_id,
+                    AudioTake.status == "completed",
+                )
+            )
+            self.assertIsNotNone(take, "block has no completed take")
+            artifact = session.get(Artifact, take.artifact_id)
+            return dict((artifact.metadata_json or {}).get(IDENTITY_KEY) or {})
+
+    def _segment_statuses(self, segment_ids):
+        with self.database.session() as session:
+            return [
+                plan_blocks.block_by_id(session, segment_id).status
+                for segment_id in segment_ids
+            ]
+
+    def test_only_the_overlong_block_is_stored_unavailable(self):
+        """The start stores real hashes for every block but the overlong one.
+
+        Block 3 alone is over the route's limit, so block 3 alone is stored as
+        ``unavailable`` with its own error. Blocks 4 to 6 come after it in
+        ordinal order and compile for themselves, as the job's per-block check
+        (a fresh context per block) computes them.
+        """
+        session_id, _revision_id, segment_ids, _texts = self._overlong_case()
+        result = self.generation.start(session_id, run_override=self._vertex_override())
+        self.assertEqual("queued", result["status"])
+        stored = self._run_identities(result["id"])
+        self.assertEqual(set(segment_ids), set(stored))
+        failing = segment_ids[2]
+        self.assertEqual("unavailable", stored[failing]["performance_request_hash"])
+        self.assertIn("maximum is 8000 bytes", stored[failing]["performance_error"])
+        for segment_id in (segment_ids[0], segment_ids[1], *segment_ids[3:]):
+            self.assertNotEqual(
+                "unavailable", stored[segment_id]["performance_request_hash"]
+            )
+            self.assertNotIn("performance_error", stored[segment_id])
+
+    def test_a_run_renders_the_block_after_the_failing_one(self):
+        """Block 4's own check passes against the start's stored hash, and it renders.
+
+        The run-level pass and the start's pass are the same pass over the
+        whole revision, so they agree; block 4's per-block check compares two
+        real hashes and continues. Only block 3's take is non-reusable.
+        """
+        session_id, _revision_id, segment_ids, texts = self._overlong_case(
+            name="overlong-run"
+        )
+        result = self.generation.start(session_id, run_override=self._vertex_override())
+        calls = []
+        capabilities = TtsCapabilities(batch_synthesis=False, streaming_batch=False)
+
+        def synthesize(text, _settings, **_kwargs):
+            calls.append(text)
+            return AudioSegment.silent(duration=20)
+
+        with (
+            patch.object(self.handlers.tts_providers, "synthesize", side_effect=synthesize),
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=capabilities,
+            ),
+        ):
+            finished = self.handlers.run_generation(
+                self._job_payload(result["job_id"]),
+                lambda *_args: None,
+                threading.Event(),
+            )
+        self.assertEqual(texts, calls)
+        self.assertEqual("completed", finished["status"])
+        self.assertEqual(["completed"] * 6, self._segment_statuses(segment_ids))
+        self.assertNotEqual(
+            "unavailable",
+            self._rendered_identity(segment_ids[3])["performance_request_hash"],
+        )
+        self.assertEqual(
+            "unavailable",
+            self._rendered_identity(segment_ids[2])["performance_request_hash"],
+        )
+
+    def test_a_grouped_run_stores_real_hashes_after_the_failing_block(self):
+        """A grouped batch never runs the per-block check, so the stored hashes decide.
+
+        The batch's one identity pass agrees with the start's, and each later
+        block is stamped with its own identity: only block 3's take is
+        non-reusable.
+        """
+        session_id, _revision_id, segment_ids, _texts = self._overlong_case(
+            name="overlong-grouped"
+        )
+        result = self.generation.start(session_id, run_override=self._vertex_override())
+        payload = self._job_payload(result["job_id"])
+        capabilities = TtsCapabilities(
+            batch_synthesis=True, streaming_batch=True, max_batch_size=8
+        )
+        synthesized = []
+
+        def start_batch(items, **_kwargs):
+            synthesized.extend(item[0] for item in items)
+            return iter(
+                TtsBatchResult(id=segment_id, audio=AudioSegment.silent(duration=20))
+                for segment_id, _text, _settings in items
+            )
+
+        with (
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=capabilities,
+            ),
+            patch.object(
+                self.handlers, "_start_streaming_tts_batch", side_effect=start_batch
+            ),
+        ):
+            finished = self.handlers.run_generation(
+                payload, lambda *_args: None, threading.Event()
+            )
+        self.assertEqual(6, len(synthesized))
+        self.assertEqual("completed", finished["status"])
+        self.assertEqual(["completed"] * 6, self._segment_statuses(segment_ids))
+        for segment_id in segment_ids[3:]:
+            self.assertNotEqual(
+                "unavailable",
+                self._rendered_identity(segment_id)["performance_request_hash"],
+            )
+        self.assertEqual(
+            "unavailable",
+            self._rendered_identity(segment_ids[2])["performance_request_hash"],
+        )
+
+    def test_a_failed_freeze_marks_every_block_unavailable(self):
+        """A freeze that fails belongs to the revision, not to one block.
+
+        There is then nothing for any block to compile against, so every block
+        is stored with the revision's failure, whatever its own text is.
+        """
+        from pandrator.web import generation_performance_snapshot
+
+        session_id, _revision_id, segment_ids, _texts = self._overlong_case(
+            name="failed-freeze"
+        )
+        snapshot = self._resolved(session_id, self._vertex_override())
+        message = "This revision cannot be frozen for performance."
+        with self.database.session() as session:
+            blocks = [
+                plan_blocks.block_by_id(session, segment_id)
+                for segment_id in segment_ids
+            ]
+            with patch.object(
+                generation_performance_snapshot,
+                "freeze_generation_performance_snapshot",
+                side_effect=ValueError(message),
+            ):
+                context = AudioIdentityContext(session, snapshot)
+                identities = [context.for_segment(block) for block in blocks]
+        for identity in identities:
+            self.assertEqual("unavailable", identity["performance_request_hash"])
+            self.assertEqual(message, identity["performance_error"])
 
 
 if __name__ == "__main__":

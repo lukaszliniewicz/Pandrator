@@ -8,6 +8,11 @@ import type { GenerationSegment } from './api-models';
  * segment ID, its new plan_revision_id, and previous_segment_id. The store
  * must adopt all three synchronously so regenerate correctness never
  * depends on a follow-up reload winning a race with event-driven refreshes.
+ *
+ * A new segment ID does not always mean a new plan. Plan revisions share the
+ * blocks they have in common, and a shared block is never rewritten: its
+ * first content edit returns a successor block, under a new ID, in the same
+ * revision and the same place. Only that row changed.
  */
 
 export type SegmentPageState = {
@@ -27,12 +32,46 @@ function staleMarkedTakes(
   );
 }
 
+/**
+ * The edit replaced the block by a successor in the pinned plan revision, as
+ * opposed to copying the whole plan into a new revision.
+ */
+export function isSuccessorInPlace(
+  planRevisionId: string | null,
+  itemId: string,
+  updated: GenerationSegment
+): boolean {
+  return (
+    updated.id !== itemId &&
+    Boolean(planRevisionId) &&
+    updated.plan_revision_id === planRevisionId
+  );
+}
+
 /** Adopt one single-segment mutation response. Throws on inconsistency. */
 export function adoptUpdatedSegment(
   page: SegmentPageState,
   itemId: string,
   updated: GenerationSegment
 ): SegmentPageState {
+  if (isSuccessorInPlace(page.plan_revision_id, itemId, updated)) {
+    // The row keeps everything the response does not describe. Its takes are
+    // the exception: the successor has takes of its own, and the old IDs
+    // would be refused, so they stay cleared until the row is read again.
+    return {
+      items: page.items.map((candidate) =>
+        candidate.id === itemId
+          ? {
+              ...candidate,
+              ...updated,
+              retained_voice: updated.retained_voice,
+              takes: []
+            }
+          : candidate
+      ),
+      plan_revision_id: page.plan_revision_id
+    };
+  }
   if (updated.id !== itemId) {
     // Edit copy: the new segment ID must arrive with its new plan revision.
     // Without the pin the response cannot be adopted safely.

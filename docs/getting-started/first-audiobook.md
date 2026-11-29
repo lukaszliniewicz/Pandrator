@@ -117,8 +117,9 @@ continues with segments missing a completed take from that same run, even if an
 older run has already generated them.
 
 To remove an experiment, choose its run in **Audio view** and select **Delete
-run**. Confirmation removes that run's audio takes, assembled audio, and redo
-history. Other runs remain available. Stop an active run before deleting it.
+run**. Confirmation removes that run's assembled audio, redo history and the
+audio takes it made, except takes that a later speech plan or another run uses:
+those stay. Other runs remain available. Stop an active run before deleting it.
 
 If Pandrator asks about changed preparation settings, **Generate with selected
 text** uses the text you already selected and the current speech settings.

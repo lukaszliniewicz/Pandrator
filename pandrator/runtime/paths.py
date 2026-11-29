@@ -62,6 +62,10 @@ class DataPaths:
         return self.root / "migration-web-v1.json"
 
     @property
+    def migration_in_progress(self) -> Path:
+        return self.root / "migration-web-v1.importing"
+
+    @property
     def sessions(self) -> Path:
         return self.root / "sessions"
 
@@ -90,6 +94,11 @@ class DataPaths:
         return self.root / "models"
 
     @property
+    def text_pipeline_cache(self) -> Path:
+        """The normaliser's and segmenter's answers: disposable, only time to rebuild."""
+        return self.root / "cache" / "text-pipeline.sqlite3"
+
+    @property
     def logs(self) -> Path:
         return self.root / "logs"
 
@@ -109,6 +118,11 @@ class DataPaths:
     def worker_presence(self) -> Path:
         """Advisory record used to detect overlapping standalone workers."""
         return self.root / "pandrator.worker.presence.json"
+
+    @property
+    def startup_status(self) -> Path:
+        """What the starting server is doing, before it can answer on a port."""
+        return self.root / "pandrator.startup.json"
 
     def ensure(self) -> "DataPaths":
         for directory in (

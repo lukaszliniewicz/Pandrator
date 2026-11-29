@@ -6,9 +6,10 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, insert
 
 from pandrator.runtime import DataPaths
+from pandrator.web import plan_blocks
 from pandrator.web.credentials import SecretRedactor
 from pandrator.web.database import Database, upgrade_database
 from pandrator.web.generation_audio_versions import audio_version_take_ids
@@ -27,6 +28,7 @@ from pandrator.web.models import (
     GenerationSegment,
     Job,
     SessionRecord,
+    generation_run_takes_table,
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
@@ -114,6 +116,7 @@ def rig(tmp_path):
         operation: str = "generate",
         status: str = "completed",
         audio_version_json: dict | None = None,
+        output_run_id: str | None = None,
     ) -> str:
         with database.session() as session:
             run = GenerationRun(
@@ -124,6 +127,7 @@ def rig(tmp_path):
                 operation=operation,
                 status=status,
                 audio_version_json=audio_version_json,
+                output_generation_run_id=output_run_id,
             )
             session.add(run)
             session.flush()
@@ -503,9 +507,9 @@ def test_coverage_keeps_historical_selection_and_ready_state_independent_of_acti
         file_exists=False,
     )
     with rig.database.session() as session:
-        session.get(GenerationSegment, rig.segment_ids[2]).removed = True
-        session.get(GenerationSegment, rig.segment_ids[3]).removed = True
-        session.get(GenerationSegment, rig.segment_ids[4]).removed = True
+        plan_blocks.block_by_id(session, rig.segment_ids[2]).removed = True
+        plan_blocks.block_by_id(session, rig.segment_ids[3]).removed = True
+        plan_blocks.block_by_id(session, rig.segment_ids[4]).removed = True
         session.add(
             AudioTake(
                 generation_segment_id=rig.segment_ids[0],
@@ -523,6 +527,69 @@ def test_coverage_keeps_historical_selection_and_ready_state_independent_of_acti
     assert result["unavailable_artifact_count"] == 0
     assert result["missing_file_count"] == 0
     assert result["export_ready"] is True
+
+
+def test_coverage_counts_a_take_the_run_lists_as_its_own_audio_and_as_inherited(rig):
+    run_id = rig.create_run(sequence=2)
+    previous_id = rig.create_run(sequence=1)
+    kept_take_id, _kept_artifact_id = rig.add_take(rig.segment_ids[0], previous_id)
+    rig.add_take(rig.segment_ids[1], run_id)
+    with rig.database.session() as session:
+        session.execute(
+            insert(generation_run_takes_table).values(
+                run_id=run_id, block_id=rig.segment_ids[0], take_id=kept_take_id
+            )
+        )
+        for segment_id in rig.segment_ids[2:]:
+            plan_blocks.block_by_id(session, segment_id).removed = True
+    result = get_generation_run_coverage(rig.database, run_id)
+    assert result["included_count"] == 2
+    assert result["effective_audio_count"] == 2
+    # A listed take is the run's own audio, though it keeps the run that made
+    # it; the copy was counted the same way.
+    assert result["run_audio_count"] == 2
+    assert result["inherited_audio_count"] == 1
+    assert result["generated_audio_count"] == 1
+    assert result["export_ready"] is True
+
+
+def test_a_writers_coverage_is_its_output_runs_coverage(rig):
+    previous_id = rig.create_run(sequence=1)
+    output_id = rig.create_run(sequence=2, operation="regenerate")
+    kept_take_id, _kept_artifact_id = rig.add_take(rig.segment_ids[0], previous_id)
+    rig.add_take(rig.segment_ids[1], output_id)
+    with rig.database.session() as session:
+        session.execute(
+            insert(generation_run_takes_table).values(
+                run_id=output_id, block_id=rig.segment_ids[0], take_id=kept_take_id
+            )
+        )
+        for segment_id in rig.segment_ids[2:]:
+            plan_blocks.block_by_id(session, segment_id).removed = True
+    writer_id = rig.create_run(
+        sequence=3, operation="regenerate", output_run_id=output_id
+    )
+
+    writer = get_generation_run_coverage(rig.database, writer_id)
+    output = get_generation_run_coverage(rig.database, output_id)
+    counters = (
+        "included_count",
+        "effective_audio_count",
+        "run_audio_count",
+        "inherited_audio_count",
+        "generated_audio_count",
+        "missing_audio_count",
+        "export_ready",
+    )
+    assert {key: writer[key] for key in counters} == {
+        key: output[key] for key in counters
+    }
+    # The output run made one block's take and lists the other's: both are
+    # its audio, so both are the writer's, and only the one it made is new.
+    assert writer["run_audio_count"] == 2
+    assert writer["generated_audio_count"] == 1
+    assert writer["inherited_audio_count"] == 1
+    assert writer["export_ready"] is True
 
 
 def test_coverage_counts_run_owned_shared_artifact_as_inherited_and_new_artifact_as_generated(
@@ -554,7 +621,7 @@ def test_coverage_counts_run_owned_shared_artifact_as_inherited_and_new_artifact
 
     with rig.database.session() as session:
         for segment_id in rig.segment_ids[2:]:
-            session.get(GenerationSegment, segment_id).removed = True
+            plan_blocks.block_by_id(session, segment_id).removed = True
 
         shared_parent = AudioTake(
             generation_segment_id=rig.segment_ids[0],
@@ -630,9 +697,9 @@ def test_recast_coverage_uses_frozen_before_and_after_take_ids(rig):
     with rig.database.session() as session:
         run = session.get(GenerationRun, version_run_id)
         run.audio_version_json = manifest
-        session.get(GenerationSegment, rig.segment_ids[2]).removed = True
-        session.get(GenerationSegment, rig.segment_ids[3]).removed = True
-        session.get(GenerationSegment, rig.segment_ids[4]).removed = True
+        plan_blocks.block_by_id(session, rig.segment_ids[2]).removed = True
+        plan_blocks.block_by_id(session, rig.segment_ids[3]).removed = True
+        plan_blocks.block_by_id(session, rig.segment_ids[4]).removed = True
         # A later active take cannot replace either pinned side.
         session.add(
             AudioTake(

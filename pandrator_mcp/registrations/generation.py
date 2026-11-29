@@ -167,7 +167,7 @@ def register_generation_plan_tools(
 
     @server.tool(
         name="pandrator_prepare_speech_plan",
-        title="Prepare a fresh reviewable speech plan",
+        title="Prepare a reviewable speech plan",
         annotations=write_action,
     )
     def prepare_speech_plan_tool(
@@ -178,7 +178,11 @@ def register_generation_plan_tools(
         expected_plan_revision_id: NativeNullableString = None,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
-        """Deterministically rebuild speech blocks from the selected subtitle/text artifact without starting synthesis."""
+        """Deterministically prepare speech blocks from the selected subtitle/text artifact without starting synthesis.
+
+        Blocks whose content did not change are kept with their audio, voices,
+        marks and speaker-plan entries; only changed and new blocks need work.
+        """
         return response(_call_with_validated_input(
             prepare_speech_plan,
             runtime,

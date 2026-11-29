@@ -3,14 +3,30 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import Any, TypeGuard
 
 from sqlalchemy import func, select
 
+from . import plan_blocks
 from .database import Database
 from .generation_audio_versions import audio_version_summary
 from .generation_run_selection import resolve_generation_run_take_ids
-from .models import Artifact, AudioTake, GenerationRun, GenerationSegment, utcnow
+from .models import (
+    Artifact,
+    AudioTake,
+    GenerationRun,
+    GenerationSegment,
+    generation_run_takes_table,
+    utcnow,
+)
+
+
+def _standalone_regenerate(run: GenerationRun | None) -> TypeGuard[GenerationRun]:
+    return (
+        run is not None
+        and run.operation == "regenerate"
+        and run.output_generation_run_id is None
+    )
 
 
 def finalize_generation_run(
@@ -49,8 +65,16 @@ def finalize_generation_run(
                 )
                 or 0
             )
-        elif operation == "regenerate" and run.output_generation_run_id is None:
-            selected_take_ids = resolve_generation_run_take_ids(session, run)
+        elif operation == "regenerate" and _standalone_regenerate(
+            output_run := (
+                run
+                if output_run_id == run_id
+                else session.get(GenerationRun, output_run_id)
+            )
+        ):
+            # The output run is what a person assembles, so it is judged as its
+            # own selection judges it, guards included, whichever run wrote last.
+            selected_take_ids = resolve_generation_run_take_ids(session, output_run)
             segment_states = session.execute(
                 select(GenerationSegment.id, GenerationSegment.status).where(
                     GenerationSegment.plan_revision_id == plan_revision_id,
@@ -71,6 +95,14 @@ def finalize_generation_run(
                     AudioTake.artifact_id.is_not(None),
                 )
                 .distinct()
+                .union(
+                    # A listed take was completed when the run listed it, as
+                    # the copy was: a missing-only run that rendered five blocks
+                    # of five thousand must not finish partial.
+                    select(generation_run_takes_table.c.block_id).where(
+                        generation_run_takes_table.c.run_id == output_run_id
+                    )
+                )
             )
             incomplete = int(
                 session.scalar(
@@ -146,6 +178,11 @@ def finalize_run_audio_verification(
     """Check the latest available take per segment within this output run."""
     marked_segment_ids: set[str] = set()
     with database.session() as session:
+        # The takes name the run's blocks; a bare block ID would resolve to the
+        # active revision's listing, which may be another revision's row.
+        run_revision_id = session.scalar(
+            select(GenerationRun.plan_revision_id).where(GenerationRun.id == run_id)
+        )
         rows = list(
             session.execute(
                 select(AudioTake, Artifact)
@@ -183,7 +220,11 @@ def finalize_run_audio_verification(
                 marked_segment_ids.add(take.generation_segment_id)
 
         for segment_id in marked_segment_ids:
-            segment = session.get(GenerationSegment, segment_id)
+            segment = (
+                plan_blocks.block_in_revision(session, run_revision_id, segment_id)
+                if run_revision_id is not None
+                else plan_blocks.block_by_id(session, segment_id)
+            )
             if segment is not None:
                 segment.marked = True
                 segment.updated_at = utcnow()

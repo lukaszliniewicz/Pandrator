@@ -5,7 +5,7 @@ from unittest.mock import patch
 from sqlalchemy import event, select
 
 from pandrator.web import models as m
-from pandrator.web import speech_selection
+from pandrator.web import plan_blocks, speech_selection
 from pandrator.web.generation_controls import save_generation_controls
 from pandrator.web.speech_plan_preview import preview_speech_segment
 from pandrator.web.speech_selection import get_speech_selection_context
@@ -15,7 +15,7 @@ from tests.test_performance_plans import case as case  # noqa: PLC0414
 
 def _request(case, segment_id, *, start=0, end=1):
     with case["services"]["database"].session() as session:
-        revision = session.get(m.GenerationSegment, segment_id).revision
+        revision = plan_blocks.block_by_id(session, segment_id).revision
     return {
         "revision_id": case["revision_id"],
         "segment_id": segment_id,
@@ -37,7 +37,7 @@ def test_context_reads_adopted_xml_mixed_values_and_leaves_rows_unchanged(case, 
                 {"id": "bob", "display_name": "Bob"},
             ],
         )
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         segment.text = text
         segment.speech_plan_json = {"speech_xml": f'<segment id="{segment_id}"><narrator>{text}</narrator></segment>'}
     adopted_xml = (
@@ -130,7 +130,7 @@ def test_context_http_read_scope_without_idempotency_and_legacy_read_only(case):
     assert result["compilation_only"] is True
     assert result["preview"] is not None or result["preview_error"]
     with services["database"].session() as session:
-        session.get(m.GenerationSegment, segment_id).revision += 1
+        plan_blocks.block_by_id(session, segment_id).revision += 1
     stale = case["client"].post(
         f'/api/v1/sessions/{case["session_id"]}/speech-plan/selection-context',
         json=body, headers={"Authorization": f"Bearer {raw}"},

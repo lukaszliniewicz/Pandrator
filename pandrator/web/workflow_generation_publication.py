@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from sqlalchemy import select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from .artifacts import ArtifactService, PreparedArtifactRegistration
 from .models import AudioTake, GenerationRun, GenerationSegment, UsageEvent, utcnow
@@ -32,6 +32,8 @@ class GenerationTakePublication:
     session_id: str
     run_id: str
     output_run_id: str
+    # The run's recast controls revision, taken from the snapshot its job holds.
+    recast_controls_revision: Any
     path: Path
     kind: str
     duration_ms: int
@@ -81,8 +83,14 @@ def publish_generation_take(
     )
     expected_selection = publication.expected_selection
     activate_new = selection_is_unchanged(selected_before, expected_selection)
-    run = session.get(GenerationRun, publication.run_id)
-    controls_revision = (run.settings_snapshot_json or {}).get("generation_recast_controls_revision") if run else None
+    # The job holds the snapshot and passes the one key this needs, because
+    # reading one key in SQL still parses the whole 12 MB document (43 ms,
+    # measured); the rest of the run row is all this transaction reads.
+    run = session.get(
+        GenerationRun, publication.run_id,
+        options=[defer(GenerationRun.settings_snapshot_json, raiseload=True)],
+    )
+    controls_revision = publication.recast_controls_revision
     if controls_revision is not None:
         from .generation_controls import get_generation_controls
 

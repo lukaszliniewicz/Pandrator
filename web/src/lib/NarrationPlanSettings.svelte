@@ -205,7 +205,7 @@
       notifySessionFlowChange(sessionId);
       await onchanged?.();
       notice =
-        'Saved. Generation updates untouched narration blocks when their length changes. Rerun Segment narration for sentence or dialogue changes.';
+        'Saved. Generation updates untouched narration blocks when their length changes. Rerun Segment narration for sentence or dialogue changes: blocks whose words stay the same keep their audio.';
     } catch (caught) {
       error = errorMessage(caught);
       throw caught;

@@ -327,6 +327,8 @@ These three gaps answer different questions and should not be conflated:
 
 The speech-block list becomes an immutable generation plan. Each segment has a
 revision, voice/service/model settings, generated takes, and a selected take.
+A segment no edit changed is shared by every plan revision that lists it, with
+its takes and selection, so an older revision shows its current selected take.
 Changing a take does not rewrite the subtitle revision. `tts_batch_size` (10)
 is a request/streaming throughput preference negotiated with the service;
 `max_attempts` (5) bounds generation retries. Service-specific sampling and

@@ -684,11 +684,21 @@ def parse_speech_markup(
     expected_segment_id: str,
     expected_text: str | None = None,
     characters: list[dict[str, Any]] | None = None,
+    assign_segment_id: str | None = None,
 ) -> ParsedSpeechMarkup:
-    """Parse, validate, and canonically serialize one annotated segment."""
+    """Parse, validate, and canonically serialize one annotated segment.
+
+    ``assign_segment_id`` gives the validated document another block's ID,
+    which the canonical XML and ``segment_id`` then carry; ``expected_segment_id``
+    is still compared with the ID the document was written with.
+    """
 
     if not isinstance(expected_segment_id, str) or not expected_segment_id:
         raise ValueError("expected_segment_id must be a non-empty string")
+    if assign_segment_id is not None and (
+        not isinstance(assign_segment_id, str) or not assign_segment_id
+    ):
+        raise ValueError("assign_segment_id must be a non-empty string")
     root = _parse_xml(xml)
     catalog = _character_catalog(characters)
     _prepare_tree(root, catalog)
@@ -706,6 +716,8 @@ def parse_speech_markup(
         raise _error("document contains more than 16 events")
     if expected_text is not None and transcript != expected_text:
         raise _error("extracted transcript does not match expected_text")
+    if assign_segment_id is not None:
+        root.attrib["id"] = assign_segment_id
     canonical = _serialize(root)
     return ParsedSpeechMarkup(
         segment_id=root.attrib["id"],

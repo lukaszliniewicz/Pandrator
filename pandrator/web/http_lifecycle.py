@@ -38,6 +38,7 @@ from .accounts.model_acquisition import model_acquisition_for_actor
 from .application_services import ApplicationServices
 from .auth import NetworkZone, Principal
 from .credentials import contains_inline_secret
+from .database import current_write_scope
 from .public_links.contracts import ProjectLinkContext, PublicLinkError
 from .update_maintenance import update_maintenance_active
 
@@ -48,6 +49,7 @@ ViewFunction = TypeVar("ViewFunction", bound=Callable[..., Any])
 _ACTOR_TOKENS_ENVIRON_KEY = "pandrator.execution_actor_tokens"
 _ACQUISITION_CONTEXT_ENVIRON_KEY = "pandrator.model_acquisition_context"
 _DISCONNECT_PROBE_TOKEN_ENVIRON_KEY = "pandrator.disconnect_probe_token"
+_WRITE_SCOPE_TOKEN_ENVIRON_KEY = "pandrator.write_scope_token"
 _WAITRESS_DISCONNECT_ENVIRON_KEY = "waitress.client_disconnected"
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")
 _TRACEPARENT = re.compile(
@@ -611,6 +613,11 @@ class ApiGuards:
 
         @app.before_request
         def _request_context():
+            # Label every write this request makes, so a slow one names itself
+            # in the log rather than showing up as an anonymous transaction.
+            request.environ[_WRITE_SCOPE_TOKEN_ENVIRON_KEY] = current_write_scope.set(
+                f"{request.method} {request.endpoint or request.path}"
+            )
             request.environ[_REQUEST_GLOBALS_ENVIRON_KEY] = (
                 _snapshot_lifecycle_globals()
             )
@@ -741,6 +748,11 @@ class ApiGuards:
                     finally:
                         if probe_token is not None:
                             reset_disconnect_probe(probe_token)
+                        scope_token = request.environ.pop(
+                            _WRITE_SCOPE_TOKEN_ENVIRON_KEY, None
+                        )
+                        if scope_token is not None:
+                            current_write_scope.reset(scope_token)
 
         @app.after_request
         def _security_headers(response):

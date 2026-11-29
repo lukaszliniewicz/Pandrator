@@ -13,7 +13,12 @@ import pytest
 from sqlalchemy import event
 
 from pandrator.web import generation_cast_runtime as runtime
-from pandrator.web import generation_voice_references, project_speech_references, speech_inputs
+from pandrator.web import (
+    generation_voice_references,
+    plan_blocks,
+    project_speech_references,
+    speech_inputs,
+)
 from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied, WorkspaceNotFound
 from pandrator.web.generation_control_schemas import VoiceBinding
@@ -293,7 +298,7 @@ def test_freeze_v2_looks_up_each_segment_slot_without_source_library(case, monke
         _save_reference(case, f"segment:{segment_id}", binding, pin)
     database = case["services"]["database"]
     with database.session() as session:
-        first = session.get(m.GenerationSegment, ids[0])
+        first = plan_blocks.block_by_id(session, ids[0])
         assert first is not None
         first.text = "First. Second."
         first.speech_plan_json = {
@@ -409,7 +414,7 @@ def test_live_reference_index_denial_only_omits_pure_alias_fingerprint(
     segment_id = case["segment_ids"][0]
     binding = {"voice_id": str(uuid4())} if managed else {"voice": "Native alias"}
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, segment_id)
+        segment = plan_blocks.block_by_id(session, segment_id)
         assert segment is not None
         segment.voice = "Native alias"
     monkeypatch.setattr(
@@ -491,7 +496,7 @@ def test_scoped_retained_cast_versions_keep_entry_maps_and_drop_private_carry(ca
     database = case["services"]["database"]
     with database.session() as session:
         for index, segment_id in enumerate(segment_ids):
-            segment = session.get(m.GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             assert segment is not None
             segment.text = f"Scoped line {index + 1}."
             segment.speech_plan_json = {
@@ -556,7 +561,7 @@ def test_current_saved_cast_slot_and_graph_are_reused_across_segments(case, monk
     database = case["services"]["database"]
     with database.session() as session:
         for index, segment_id in enumerate(segment_ids):
-            segment = session.get(m.GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             assert segment is not None
             segment.text = f"Shared cast line {index + 1}."
             segment.speech_plan_json = {

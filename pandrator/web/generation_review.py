@@ -11,9 +11,11 @@ from sqlalchemy.orm import load_only
 
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_REASON, UNDO_REPAIR_REASON
 
+from . import plan_blocks
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
 from .access.generation_resource_policy import require_generation_content_write
+from .frozen_scope import frozen_block_scope, settings_beyond_scope
 from .models import (
     Artifact,
     AudioTake,
@@ -23,6 +25,7 @@ from .models import (
     GenerationSegment,
     SessionRecord,
 )
+from .plan_revision_operations import PREPARE_ACTION
 
 COMPACT_SEGMENT_FIELDS = (
     "id", "ordinal", "revision", "text", "source_segment_ids", "status", "removed",
@@ -172,20 +175,27 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
         ids = [item.id for item in revisions]
         counts: dict[str, dict[str, int]] = {}
         if ids:
-            for revision_id, removed, count in session.execute(select(
-                GenerationSegment.plan_revision_id, GenerationSegment.removed, func.count(GenerationSegment.id),
-            ).where(GenerationSegment.plan_revision_id.in_(ids)).group_by(GenerationSegment.plan_revision_id, GenerationSegment.removed)):
+            for revision_id, (total, active) in plan_blocks.revision_block_counts(session, ids).items():
                 values = counts.setdefault(revision_id, _reuse_counts())
-                values["total"] += count
-                if not removed:
-                    values["active"] += count
+                values["total"] += total
+                values["active"] += active
             if include_audio_reuse:
                 from .generation_audio_identity import (
                     AudioIdentityContext,
+                    frozen_by_run,
                     take_reuse_reason,
                 )
 
                 audio_identity = AudioIdentityContext(session, _identity_snapshot)
+                # A run speaks for the blocks it froze; the rest are counted
+                # under the run's settings with the cast and the speaker plan
+                # as they are now, as the block list judges them.
+                run_scope = (
+                    frozen_block_scope(_identity_snapshot)
+                    if selected_run is not None
+                    else None
+                )
+                current_identity = None
                 # Drive from the visible revision IDs: the three-table join lets
                 # SQLite lead with audio_takes via its status index and scan takes
                 # cross-session before filtering to these revisions. Segment-first
@@ -248,12 +258,17 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                         and take.status == "completed"
                         and artifact is not None
                     )
-                    reason = take_reuse_reason(
-                        segment,
-                        take,
-                        artifact,
-                        audio_identity.for_segment(segment) if complete else {},
-                    )
+                    if not complete:
+                        expected: dict[str, Any] = {}
+                    elif frozen_by_run(_identity_snapshot, run_scope, segment):
+                        expected = audio_identity.for_segment(segment)
+                    else:
+                        if current_identity is None:
+                            current_identity = AudioIdentityContext(
+                                session, settings_beyond_scope(_identity_snapshot)
+                            )
+                        expected = current_identity.for_segment(segment)
+                    reason = take_reuse_reason(segment, take, artifact, expected)
                     values = counts[segment.plan_revision_id]
                     bucket = _REUSE_BUCKET_BY_REASON.get(reason, "identity_unknown")
                     values[bucket] = values.get(bucket, 0) + 1
@@ -262,7 +277,7 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
             operation = dict(revision.operation_json or {})
             action = str(operation.get("action") or "automatic")
             batch = operation.get("batch") or {}
-            summary = {"automatic": "Automatic speech plan", "split": "Split speech block", "merge": "Merge adjacent speech blocks", "restore": "Restore earlier speech plan"}.get(action, action.replace("_", " ").capitalize())
+            summary = {"automatic": "Automatic speech plan", "split": "Split speech block", "merge": "Merge adjacent speech blocks", "restore": "Restore earlier speech plan", PREPARE_ACTION: "Prepare speech plan again"}.get(action, action.replace("_", " ").capitalize())
             if action == "batch":
                 count = len(operation.get("operations") or [])
                 summary = f"Batch of {count} speech-block edit{'' if count == 1 else 's'}"
@@ -322,7 +337,7 @@ def revision_history(database, session_id: str, *, limit: int = 50, before_revis
                 "source_revision_id": revision.source_revision_id,
                 "source_artifact_id": (revision.settings_json or {}).get("_source_artifact_id"),
                 "is_active": revision.id == plan.active_revision_id,
-                "origin": "automatic" if action == "automatic" or operation.get("reason") == EARLY_REPAIR_REASON else "manual",
+                "origin": "automatic" if action in {"automatic", PREPARE_ACTION} or operation.get("reason") == EARLY_REPAIR_REASON else "manual",
                 "action": action, "summary": summary,
                 "reason": operation.get("reason"),
                 "repair_status": operation.get("repair_status", "unknown") if operation.get("reason") == EARLY_REPAIR_REASON else None,

@@ -11,8 +11,8 @@ import pytest
 from sqlalchemy import event, func, select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks, speech_inputs
 from pandrator.web import project_segment_settings as writer
-from pandrator.web import speech_inputs
 from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.project_speech_references import (
     StoredProjectSpeechReference,
@@ -91,11 +91,11 @@ def reference(p, identifier=None):
 
 def physical(p, identifier=None):
     with p.r.f.case.database.snapshot_session() as session:
-        row = session.get_one(m.GenerationSegment, identifier or p.ids[0])
+        row = plan_blocks.block_by_id(session, identifier or p.ids[0])
         return SimpleNamespace(
             **{
-                column.name: getattr(row, column.name)
-                for column in m.GenerationSegment.__table__.columns
+                name: getattr(row, name)
+                for name in (*plan_blocks.STATE_FIELDS, *plan_blocks.TIMESTAMP_FIELDS)
             }
         )
 
@@ -400,7 +400,7 @@ def test_late_source_settings_fk_slot_plan_or_role_change_rolls_back_and_cleans_
     p, r = project, project.r
     if change == "fk":
         with r.f.case.database.immediate_session() as session:
-            session.get_one(m.GenerationSegment, p.ids[0]).voice_id = r.voice["id"]
+            plan_blocks.block_by_id(session, p.ids[0]).voice_id = r.voice["id"]
     original_prepare = writer.prepare_project_speech_reference
     staged = []
 
@@ -416,7 +416,7 @@ def test_late_source_settings_fk_slot_plan_or_role_change_rolls_back_and_cleans_
                     if change == "source":
                         session.get_one(m.Voice, r.voice["id"]).revision += 1
                     elif change == "fk":
-                        session.get_one(m.GenerationSegment, p.ids[0]).voice_id = None
+                        plan_blocks.block_by_id(session, p.ids[0]).voice_id = None
                     elif change == "slot":
                         put_project_speech_reference(
                             session,
@@ -555,7 +555,7 @@ def test_annotated_text_error_after_private_staging_rolls_back_all_publication(
 ):
     p, r = project, project.r
     with r.f.case.database.immediate_session() as session:
-        row = session.get_one(m.GenerationSegment, p.ids[0])
+        row = plan_blocks.block_by_id(session, p.ids[0])
         row.optimized_text = row.text
         row.speech_plan_json = {
             "speech_xml": f'<segment id="{row.id}"><narrator>{row.text}</narrator></segment>'

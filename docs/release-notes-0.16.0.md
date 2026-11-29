@@ -1,0 +1,17 @@
+[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.16.0/PandratorManager-0.9.32-windows-x86_64.exe) [![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.16.0/PandratorManager-0.9.32-x86_64.AppImage)
+
+# Pandrator 0.16.0
+
+**Pandrator stops copying. The revisions of a speech plan share the blocks they have in common, a run lists the audio it keeps instead of duplicating it, and the speaker plan follows the blocks through every edit. Long books start, edit and prepare again much faster, and preparing a plan again keeps the audio of everything that did not change.**
+
+- **Back up before you update.** The first start upgrades the library's database, and a 0.15 release cannot open it afterwards. Pandrator copies the database to `backups/pre-web-<date and time>` in the data folder first, and the upgrade either completes or leaves the library exactly as it was. On a large library it takes from a few minutes to a quarter of an hour: the browser shows a page with the upgrade's progress, and **Open** in Manager lands in the app, signed in, when it is ready.
+- **Preparing again keeps your audio.** **Prepare speech plan** and **Segment narration** keep every block whose content did not change, with its recordings, voices, marks and speaker plan entry. A block with the same words and another pause or paragraph setting takes its predecessor's recording. Changing a pause setting on a finished book no longer means rendering it again.
+- **Much faster on long books.** On a 5,000-block cast book, starting the missing blocks takes about 2 s instead of 11, the stale blocks 7 s instead of 21, and every block 6 s instead of about 100. A run's own work per block is less than half what it was (about 12 minutes less over 5,000 blocks), and a cast job is 2.8 times faster. On a real library, every block of every project reads in half the time 0.15 took. A book prepared again takes seconds instead of 20 to 30 minutes, and a long book's first preparation is a third shorter.
+- **The speaker plan stays with the book.** Splits, merges, re-segmentation, restores and preparing again carry it block by block, and only the blocks that changed need review. An edit whose blocks still fit keeps it current, so the speech inspector keeps working. Blocks you did not edit keep their IDs.
+- **Fixes.** A run that rendered only some blocks was assembled with the wrong pauses in 0.15.0 and 0.15.1: assemble such a run again. A regenerate written into another regenerate left both runs partial (#178). A book with speaker markup and a pSSML delivery plan could not list its blocks or start, one block whose delivery failed to compile marked every later block unavailable, and a speech model that failed to load once degraded every later book until a restart.
+
+Thanks to Patrick Nadeau (@ValtorX), whose reports (#158, #169, #178) shaped the shared blocks, the speaker plan carry and the regenerate fix.
+
+[Detailed changes](https://github.com/lukaszliniewicz/Pandrator/blob/v.0.16.0/docs/release-changes-0.16.0.md).
+
+Includes **Pandrator 0.16.0**, **MCP 0.9.0**, and **Manager 0.9.32**. Use the Windows or Linux Manager download to install or update; the Windows launcher is unsigned. `SHA256SUMS` covers release assets. GitHub's source archives are intended for developers.

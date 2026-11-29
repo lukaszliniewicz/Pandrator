@@ -1,9 +1,16 @@
 """Lazy NeMo text normalization for TTS input."""
 
+import concurrent.futures
 import logging
+import multiprocessing
 import os
 import re
 import threading
+import time
+from collections.abc import Callable
+from importlib import metadata
+
+from . import text_pipeline_cache
 
 NEMO_TEXT_NORMALIZATION_LANGUAGES = frozenset(
     {
@@ -54,8 +61,40 @@ _LEADING_APOSTROPHE_WORD_RE = re.compile(r"(?<!\w)(['’])([^\W\d_]+)")
 _MAX_WORDS_PER_NORMALIZATION_UNIT = 300
 
 _NORMALIZER_CACHE = {}
-_FAILED_LANGUAGES = set()
+# A failure to load NeMo's grammars is remembered for a minute per language,
+# not for the life of the process: a download that failed, or a cache another
+# process was still writing, is tried again by a later text.
+_FAILED_AT: dict[str, float] = {}
+_RETRY_AFTER_S = 60.0
 _NORMALIZER_LOCK = threading.RLock()
+# Every option ``_create_normalizer`` and ``_call_normalizer`` pass that
+# shapes NeMo's answer; the text pipeline cache keys on them.
+_NORMALIZER_OPTIONS = {
+    "input_case": "cased",
+    "deterministic": True,
+    "post_process": True,
+    "punct_pre_process": False,
+    "punct_post_process": False,
+}
+
+
+# A text is normalised in worker processes when at least this many of its
+# cores are still to be answered: NeMo is pure Python on one core, about a
+# quarter of a second per core of a book, and a worker costs a second or two
+# to start and load the grammars. Each worker holds its own grammars, about
+# 300 MB, so there are at most four. One worker is no faster than the job
+# doing the work itself, so there are never fewer than two.
+_PARALLEL_MIN_CORES = 64
+_MAX_WORKERS = 4
+_CORES_PER_TASK = 8
+
+
+class _NormalizerUnavailable(RuntimeError):
+    """NeMo could not be loaded for a unit the cache did not hold."""
+
+
+class _WorkerFailure(RuntimeError):
+    """NeMo raised for a core in a worker process; the message says what."""
 
 
 def normalize_nemo_language(language: str) -> str | None:
@@ -98,33 +137,36 @@ def _create_normalizer(language: str):
     from nemo_text_processing.text_normalization.normalize import Normalizer
 
     return Normalizer(
-        input_case="cased",
+        input_case=_NORMALIZER_OPTIONS["input_case"],
         lang=language,
-        deterministic=True,
+        deterministic=_NORMALIZER_OPTIONS["deterministic"],
         cache_dir=_get_cache_dir(),
         overwrite_cache=False,
-        post_process=True,
+        post_process=_NORMALIZER_OPTIONS["post_process"],
     )
 
 
 def _get_normalizer(language: str):
     with _NORMALIZER_LOCK:
-        if language in _FAILED_LANGUAGES:
-            return None
         if language in _NORMALIZER_CACHE:
             return _NORMALIZER_CACHE[language]
+        failed_at = _FAILED_AT.get(language)
+        if failed_at is not None and time.monotonic() - failed_at < _RETRY_AFTER_S:
+            return None
 
         try:
             normalizer = _create_normalizer(language)
         except Exception as exc:
-            _FAILED_LANGUAGES.add(language)
+            _FAILED_AT[language] = time.monotonic()
             logging.warning(
-                "NeMo text normalization is unavailable for language '%s': %s",
+                "NeMo text normalization is unavailable for language '%s' "
+                "(tried again after a minute): %s",
                 language,
                 exc,
             )
             return None
 
+        _FAILED_AT.pop(language, None)
         _NORMALIZER_CACHE[language] = normalizer
         return normalizer
 
@@ -144,7 +186,19 @@ def _split_long_unit(text: str) -> list[str]:
     return units
 
 
-def _normalize_body_segment(normalizer, body: str) -> str:
+def _call_normalizer(normalizer, core: str) -> str:
+    return str(
+        normalizer.normalize(
+            core,
+            verbose=False,
+            punct_pre_process=_NORMALIZER_OPTIONS["punct_pre_process"],
+            punct_post_process=_NORMALIZER_OPTIONS["punct_post_process"],
+        )
+        or ""
+    )
+
+
+def _normalize_body_segment(normalize_core: Callable[[str], str], body: str) -> str:
     if not body or not body.strip():
         return body
 
@@ -156,12 +210,9 @@ def _normalize_body_segment(normalizer, body: str) -> str:
         return body
 
     try:
-        normalized = normalizer.normalize(
-            core,
-            verbose=False,
-            punct_pre_process=False,
-            punct_post_process=False,
-        )
+        normalized = normalize_core(core)
+    except _NormalizerUnavailable:
+        return body
     except Exception as exc:
         logging.warning("NeMo text normalization skipped a text segment: %s", exc)
         return body
@@ -175,26 +226,28 @@ def _normalize_body_segment(normalizer, body: str) -> str:
     return f"{leading}{normalized}{trailing}"
 
 
-def _normalize_body_with_literal_apostrophes(normalizer, body: str) -> str:
+def _normalize_body_with_literal_apostrophes(
+    normalize_core: Callable[[str], str], body: str
+) -> str:
     matches = [
         match
         for match in _LEADING_APOSTROPHE_WORD_RE.finditer(body)
         if match.group(2) and match.group(2)[0].islower()
     ]
     if not matches:
-        return _normalize_body_segment(normalizer, body)
+        return _normalize_body_segment(normalize_core, body)
 
     normalized_parts = []
     cursor = 0
     for match in matches:
-        normalized_parts.append(_normalize_body_segment(normalizer, body[cursor:match.start()]))
+        normalized_parts.append(_normalize_body_segment(normalize_core, body[cursor:match.start()]))
         normalized_parts.append(match.group(0))
         cursor = match.end()
-    normalized_parts.append(_normalize_body_segment(normalizer, body[cursor:]))
+    normalized_parts.append(_normalize_body_segment(normalize_core, body[cursor:]))
     return "".join(normalized_parts)
 
 
-def _normalize_unit(normalizer, text: str) -> str:
+def _normalize_unit(normalize_core: Callable[[str], str], text: str) -> str:
     if not text or not text.strip():
         return text
 
@@ -205,28 +258,210 @@ def _normalize_unit(normalizer, text: str) -> str:
     if not body:
         return text
 
-    normalized = _normalize_body_with_literal_apostrophes(normalizer, body)
+    normalized = _normalize_body_with_literal_apostrophes(normalize_core, body)
     return f"{leading}{normalized}{trailing}"
 
 
+def _cores_of(pieces: list[str]) -> list[str]:
+    """Every core the normalising pass over ``pieces`` will ask NeMo for, in order.
+
+    The same functions as the real pass walk the text, with a stand-in that
+    records each core and answers a placeholder, so the two cannot disagree.
+    """
+    cores: list[str] = []
+
+    def record(core: str) -> str:
+        cores.append(core)
+        return "-"
+
+    for piece in pieces:
+        if piece == _CHAPTER_MARKER or piece.lstrip("\r\n") == "":
+            continue
+        for unit in _split_long_unit(piece):
+            _normalize_unit(record, unit)
+    return cores
+
+
+def _worker_count(missing: int) -> int:
+    if missing < _PARALLEL_MIN_CORES:
+        return 0
+    available = (os.cpu_count() or 1) - 1
+    workers = max(0, min(available, _MAX_WORKERS, missing // _CORES_PER_TASK))
+    return workers if workers >= 2 else 0
+
+
+_WORKER_NORMALIZER = None
+
+
+def _exit_with_parent() -> None:
+    """End this worker process when the process that started it ends.
+
+    A pool's workers wait for work until the pool tells them to stop. If
+    the job's process is killed, nothing tells them, and each would keep
+    NeMo's grammars in memory for good. The parent's sentinel is ready once
+    the parent has gone, on every platform.
+    """
+    parent = multiprocessing.parent_process()
+    if parent is None:
+        return
+
+    def watch() -> None:
+        parent.join()
+        os._exit(0)
+
+    threading.Thread(target=watch, name="nemo-worker-parent-watch", daemon=True).start()
+
+
+def _worker_start(language: str) -> None:
+    global _WORKER_NORMALIZER
+    _exit_with_parent()
+    _WORKER_NORMALIZER = _create_normalizer(language)
+
+
+def _worker_normalize(cores: list[str]) -> list[tuple[bool, str]]:
+    answers: list[tuple[bool, str]] = []
+    for core in cores:
+        try:
+            answers.append((True, _call_normalizer(_WORKER_NORMALIZER, core)))
+        except Exception as exc:
+            answers.append((False, f"{type(exc).__name__}: {exc}"))
+    return answers
+
+
+def _answers_in_workers(
+    language: str, cores: list[str], workers: int
+) -> dict[str, tuple[bool, str]]:
+    """NeMo's answer for each core, from ``workers`` spawned processes.
+
+    Spawned, not forked: the caller is a worker with threads and open
+    database connections. Each process loads the grammars from the cache
+    the caller's normaliser has already written. If the processes cannot
+    be started or one dies, what they answered is kept and the caller
+    answers the rest itself.
+    """
+    # The longest first, so no worker is left with a long tail.
+    ordered = sorted(cores, key=len, reverse=True)
+    tasks = [
+        ordered[start : start + _CORES_PER_TASK]
+        for start in range(0, len(ordered), _CORES_PER_TASK)
+    ]
+    answers: dict[str, tuple[bool, str]] = {}
+    try:
+        with concurrent.futures.ProcessPoolExecutor(
+            max_workers=workers,
+            mp_context=multiprocessing.get_context("spawn"),
+            initializer=_worker_start,
+            initargs=(language,),
+        ) as pool:
+            futures = {pool.submit(_worker_normalize, task): task for task in tasks}
+            for future in concurrent.futures.as_completed(futures):
+                answers.update(zip(futures[future], future.result(), strict=True))
+    except Exception as exc:
+        logging.warning(
+            "NeMo text normalization could not use worker processes (%s); "
+            "normalizing the remaining %d segments here.",
+            exc,
+            len(cores) - len(answers),
+        )
+    return answers
+
+
+def _cache_identity(language: str) -> dict[str, object] | None:
+    """What besides the text decides NeMo's answer; None when NeMo is absent."""
+    try:
+        versions = {
+            "nemo_text_processing": metadata.version("nemo_text_processing"),
+            "pynini": metadata.version("pynini"),
+        }
+    except metadata.PackageNotFoundError:
+        return None
+    return {"language": language, "options": _NORMALIZER_OPTIONS, **versions}
+
+
+def _core_normalizer(
+    language: str, answered: dict[str, tuple[bool, str]], normalizer=None
+) -> Callable[[str], str]:
+    """NeMo's answer for a core: a worker's, or computed here.
+
+    ``normalizer`` is the one already loaded, if any; otherwise it is loaded
+    on the first core that needs it. What that load answered is kept for the
+    rest of this text, ``None`` included, so a text is never part normalised
+    and part not.
+    """
+    looked_up = normalizer is not None
+    loaded = normalizer
+
+    def compute(core: str) -> str:
+        nonlocal looked_up, loaded
+        found = answered.get(core)
+        if found is not None:
+            ok, value = found
+            if ok:
+                return value
+            raise _WorkerFailure(value)
+        if not looked_up:
+            looked_up = True
+            loaded = _get_normalizer(language)
+        if loaded is None:
+            raise _NormalizerUnavailable(language)
+        return _call_normalizer(loaded, core)
+
+    return compute
+
+
 def normalize_text_for_tts(text: str, language: str) -> str:
-    """Convert written text to spoken form while preserving Pandrator structure."""
+    """Convert written text to spoken form while preserving Pandrator structure.
+
+    The cores the cache does not hold are normalised in worker processes
+    when there are many of them; the pass that builds the text is the same
+    either way, and so is its answer.
+    """
     nemo_language = normalize_nemo_language(language)
     if not text or nemo_language is None:
         return text
 
-    normalizer = _get_normalizer(nemo_language)
-    if normalizer is None:
-        return text
+    cache = text_pipeline_cache.active()
+    identity = _cache_identity(nemo_language) if cache is not None else None
+    digest = (
+        text_pipeline_cache.identity_digest("nemo", identity)
+        if cache is not None and identity is not None
+        else None
+    )
 
     output = []
     with _NORMALIZER_LOCK:
-        for protected_piece in _PROTECTED_BOUNDARY_RE.split(text):
-            if not protected_piece:
-                continue
+        pieces = [piece for piece in _PROTECTED_BOUNDARY_RE.split(text) if piece]
+        missing = list(dict.fromkeys(_cores_of(pieces)))
+        normalizer = None
+        if cache is not None and digest is not None:
+            missing = [core for core in missing if not cache.holds(digest, core)]
+        else:
+            normalizer = _get_normalizer(nemo_language)
+            if normalizer is None:
+                return text
+        answered: dict[str, tuple[bool, str]] = {}
+        workers = _worker_count(len(missing))
+        if workers:
+            # The grammars are loaded (and on the first run compiled into the
+            # cache folder) here first, so the workers only read them.
+            if normalizer is None:
+                normalizer = _get_normalizer(nemo_language)
+            if normalizer is not None:
+                answered = _answers_in_workers(nemo_language, missing, workers)
+        compute = _core_normalizer(nemo_language, answered, normalizer)
+        normalize_core = compute
+        if cache is not None and digest is not None:
+            kept, kept_digest = cache, digest
+
+            def cached(core: str) -> str:
+                return kept.answer("nemo", kept_digest, core, compute)
+
+            normalize_core = cached
+
+        for protected_piece in pieces:
             if protected_piece == _CHAPTER_MARKER or protected_piece.lstrip("\r\n") == "":
                 output.append(protected_piece)
                 continue
-            output.extend(_normalize_unit(normalizer, unit) for unit in _split_long_unit(protected_piece))
+            output.extend(_normalize_unit(normalize_core, unit) for unit in _split_long_unit(protected_piece))
 
     return "".join(output)

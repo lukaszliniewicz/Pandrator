@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import re
 import threading
+import uuid
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import func, select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.accounts.execution_actor import UserActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
@@ -22,7 +24,9 @@ from pandrator.web.audiobook_generation_preparation import (
 from pandrator.web.audiobook_setup import preview_audiobook_segmentation
 from pandrator.web.auth import AuthService
 from pandrator.web.database import Database
+from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.jobs import JobQueue
+from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.sessions import SessionService
 from pandrator.web.settings_policy import RevisionConflict
 from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
@@ -91,6 +95,7 @@ def case(tmp_path, monkeypatch):
         source=source,
         source_path=source_path,
         revision_id=result["generation_plan_revision_id"],
+        initial_result=result,
     )
     yield fixture
     database.dispose()
@@ -145,6 +150,216 @@ def state(case):
                 for row in unit.scalars(select(m.SessionSetting))
             ],
         }
+
+
+def test_preparing_narration_again_keeps_the_unchanged_blocks(case):
+    current = case.settings.get(case.record.id, "text")
+    case.settings.patch(
+        case.record.id,
+        "text",
+        current["revision"],
+        {"audiobook_chunking": "manual", "max_sentence_length": 74},
+    )
+    first_text = (
+        "The first passage describes the quiet river beside the old mill. "
+        "The second passage turns to the miller and his long working day. "
+        "The third passage closes with the village asleep under a clear sky."
+    )
+    second_text = first_text.replace(
+        "The second passage turns to the miller and his long working day.",
+        "The second passage now follows the miller through a stormy night.",
+    )
+    assert first_text != second_text
+    directory = case.source_path.parent
+    payload = case.services.workflows.resolve_stage(case.record.id, "prepare_text").payload
+
+    def run(name, text):
+        path = directory / name
+        path.write_text(text, encoding="utf-8")
+        artifact = case.handlers.artifacts.register(
+            path, kind="text", role="clean_text", session_id=case.record.id
+        )
+        result = case.handlers.prepare_text(
+            {**payload, "source_artifact_id": artifact.id},
+            lambda *_: None,
+            threading.Event(),
+        )
+        with case.database.session() as unit:
+            blocks = list(
+                unit.scalars(
+                    select(m.GenerationSegment)
+                    .where(
+                        m.GenerationSegment.plan_revision_id
+                        == result["generation_plan_revision_id"]
+                    )
+                    .order_by(m.GenerationSegment.ordinal)
+                )
+            )
+        return result, blocks
+
+    first, first_blocks = run("first.txt", first_text)
+    assert len(first_blocks) == 3
+    with case.database.session() as unit:
+        plan_blocks.block_by_id(unit, first_blocks[0].id).status = "completed"
+        unit.add(
+            m.AudioTake(
+                generation_segment_id=first_blocks[0].id,
+                kind="tts",
+                status="completed",
+                is_active=True,
+            )
+        )
+    second, second_blocks = run("second.txt", second_text)
+    assert second["generation_plan_revision_id"] != first["generation_plan_revision_id"]
+    assert [block.id for block in second_blocks] == [
+        first_blocks[0].id,
+        second_blocks[1].id,
+        first_blocks[2].id,
+    ]
+    assert second_blocks[1].id != first_blocks[1].id
+    with case.database.session() as unit:
+        assert plan_blocks.block_by_id(unit, first_blocks[0].id).status == "completed"
+        assert unit.scalar(
+            select(m.AudioTake.id).where(
+                m.AudioTake.generation_segment_id == first_blocks[0].id
+            )
+        )
+
+
+def _stamp_blocks(case, blocks):
+    """Give every block a completed take with a real artifact and file."""
+    takes = {}
+    with case.database.session() as unit:
+        snapshot, _ = case.services.workspace_settings.resolve_in_session(
+            unit, case.record.id
+        )
+        context = AudioIdentityContext(unit, snapshot)
+        ownership = resolve_artifact_ownership(unit, session_id=case.record.id)
+        for block in blocks:
+            segment = plan_blocks.block_by_id(unit, block.id)
+            identity = context.for_segment(segment)
+            relative_path = f"artifacts/audio-{uuid.uuid4().hex}.wav"
+            path = case.handlers.paths.root / relative_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture audio bytes")
+            artifact = m.Artifact(
+                workspace_id=ownership.workspace_id,
+                project_id=ownership.project_id,
+                session_id=case.record.id,
+                kind="audio",
+                role="tts",
+                relative_path=relative_path,
+                mime_type="audio/wav",
+                state="current",
+                metadata_json={
+                    IDENTITY_KEY: identity,
+                    "synthesized_text": segment.optimized_text or segment.text,
+                },
+            )
+            unit.add(artifact)
+            unit.flush()
+            take = m.AudioTake(
+                generation_segment_id=segment.id,
+                artifact_id=artifact.id,
+                kind="tts",
+                status="completed",
+                settings_hash=identity["settings_hash"],
+                duration_ms=1000,
+                is_active=True,
+            )
+            unit.add(take)
+            unit.flush()
+            segment.status = "completed"
+            takes[segment.id] = take.id
+    return takes
+
+
+def _plan_blocks(case, revision_id):
+    with case.database.session() as unit:
+        return list(
+            unit.scalars(
+                select(m.GenerationSegment)
+                .where(m.GenerationSegment.plan_revision_id == revision_id)
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        )
+
+
+def test_preparing_narration_again_with_another_pause_keeps_the_audio(case):
+    # The same three sentences again, each ending a paragraph, stored with a
+    # longer paragraph pause and no other change: every block is written again,
+    # with its words as they were.
+    current = case.settings.get(case.record.id, "text")
+    case.settings.patch(
+        case.record.id,
+        "text",
+        current["revision"],
+        {"audiobook_chunking": "manual", "max_sentence_length": 74},
+    )
+    text = (
+        "The first passage describes the quiet river beside the old mill.\n\n"
+        "The second passage turns to the miller and his long working day.\n\n"
+        "The third passage closes with the village asleep under a clear sky.\n"
+    )
+    directory = case.source_path.parent
+
+    def run(payload, name):
+        path = directory / name
+        path.write_text(text, encoding="utf-8")
+        artifact = case.handlers.artifacts.register(
+            path, kind="text", role="clean_text", session_id=case.record.id
+        )
+        return case.handlers.prepare_text(
+            {**payload, "source_artifact_id": artifact.id},
+            lambda *_: None,
+            threading.Event(),
+        )
+
+    payload = case.services.workflows.resolve_stage(
+        case.record.id, "prepare_text"
+    ).payload
+    first = run(payload, "first-pause.txt")
+    first_blocks = _plan_blocks(case, first["generation_plan_revision_id"])
+    assert len(first_blocks) == 3
+    take_ids = _stamp_blocks(case, first_blocks)
+
+    audio = case.settings.get(case.record.id, "audio")
+    case.settings.patch(
+        case.record.id,
+        "audio",
+        audio["revision"],
+        {"paragraph_silence_ms": 800},
+    )
+    payload = case.services.workflows.resolve_stage(
+        case.record.id, "prepare_text"
+    ).payload
+    second = run(payload, "second-pause.txt")
+    second_blocks = _plan_blocks(case, second["generation_plan_revision_id"])
+
+    assert second["generation_plan_revision_id"] != first["generation_plan_revision_id"]
+    # Every block is new, because its stored pause changed.
+    assert {block.id for block in second_blocks}.isdisjoint(
+        {block.id for block in first_blocks}
+    )
+    assert len(second_blocks) == len(first_blocks)
+    assert second["audio_reuse"]["reused_audio_count"] == len(second_blocks)
+    assert second["audio_reuse"]["new_audio_needed_count"] == 0
+    with case.database.session() as unit:
+        for old_block, new_block in zip(first_blocks, second_blocks, strict=True):
+            assert unit.get(m.GenerationSegment, (new_block.plan_revision_id, new_block.id)).status == "completed"
+            takes = list(
+                unit.scalars(
+                    select(m.AudioTake).where(
+                        m.AudioTake.generation_segment_id == new_block.id
+                    )
+                )
+            )
+            assert len(takes) == 1
+            assert takes[0].parent_take_id == take_ids[old_block.id]
+
+
+def test_the_first_preparation_has_no_audio_reuse_key(case):
+    assert "audio_reuse" not in case.initial_result
 
 
 def test_qwen_breeze_vox_transitions_refresh_to_real_budget_without_synthesis(case):

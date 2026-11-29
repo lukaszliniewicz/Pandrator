@@ -29,17 +29,19 @@ from pandrator.logic.speech_performance import (
 )
 
 from . import models as m
+from . import performance_entries, plan_blocks
+from .frozen_scope import frozen_block_scope
 from .generation_controls import get_generation_controls
 from .generation_rendering import is_strict_single_voice
 from .performance_plans import (
-    _annotations,
-    _assert_current,
+    _assert_same_revision,
     no_adopted_performance_plan_message,
     speech_markup_for_segment,
 )
 from .performance_validity import REVIEW, REVIEW_MESSAGE, segment_entry
 from .settings_policy import RevisionConflict, adapt_runtime_settings
 from .speech_annotation_records import record_annotation, record_markup
+from .speech_plan_context import context_sizes, signature_matches
 from .speech_plan_workspace import (
     frozen_semantic_contexts,
     plan_signature,
@@ -82,12 +84,14 @@ def _adopted_record(
     entry is used, and a block that needs a new review is refused.
     """
 
-    if adopted.base_signature == signature:
-        _assert_current(session, adopted, base_signature=signature)
+    if signature_matches(session, adopted.plan_revision_id, adopted.base_signature, live=signature):
+        # It fits, so only the revision is left to check.
+        _assert_same_revision(session, adopted)
         return annotations.get(segment.id)
-    # Passing the plan's own signature leaves only the revision check.
-    _assert_current(session, adopted, base_signature=adopted.base_signature)
-    state, record = segment_entry(adopted, segment, annotations)
+    # The revision alone, without asking the plan to fit it: a stale plan is
+    # judged per block below.
+    _assert_same_revision(session, adopted)
+    state, record = segment_entry(session, adopted, segment, annotations)
     if state == REVIEW:
         raise ValueError(REVIEW_MESSAGE)
     return record
@@ -113,12 +117,8 @@ def _plan_segment(
         raise RevisionConflict(
             "The selected speech plan changed. Refresh the active revision before previewing."
         )
-    segment = session.get(m.GenerationSegment, segment_id)
-    if (
-        segment is None
-        or segment.plan_revision_id != revision_id
-        or segment.removed
-    ):
+    segment = plan_blocks.block_in_revision(session, revision_id, segment_id)
+    if segment is None or segment.removed:
         raise KeyError(segment_id)
     return plan, revision, segment
 
@@ -503,6 +503,7 @@ def preview_speech_segment_in_session(
         )
     snapshot: dict[str, Any] = {}
     run = None
+    from_snapshot = False
     if generation_run_id is not None:
         run = session.get(m.GenerationRun, generation_run_id)
         if run is None or run.session_id != session_id:
@@ -513,6 +514,11 @@ def preview_speech_segment_in_session(
             )
         snapshot = deepcopy(run.settings_snapshot_json or {})
         _assert_snapshot_revision(snapshot, revision_id)
+        # A run speaks for the blocks it froze. A block its scope leaves out
+        # is previewed as the plan has it now, on the path without a run.
+        scope = frozen_block_scope(snapshot)
+        from_snapshot = scope is None or segment_id in scope
+    if from_snapshot:
         settings = _runtime_settings(snapshot)
         controls = (snapshot.get("generation_control_snapshot") or {}).get(
             "controls"
@@ -569,16 +575,19 @@ def preview_speech_segment_in_session(
                         session,
                         adopted,
                         segment,
-                        _annotations(session, adopted),
+                        performance_entries.annotations(session, adopted, [segment.id]),
                         plan_signature(session, revision_id),
                     )
                     adopted_xml = record_markup(annotation_record)
             if settings.get("performance_enabled") and annotation_record is not None:
                 settings["_performance"] = record_annotation(annotation_record) or {}
         _segment_overrides(settings, segment)
-        units = semantic_context_units(session, revision_id)
+        # The window of this one block: its neighbours are all it can read.
+        before, after = context_sizes(settings)
         contexts = semantic_context_window(
-            units,
+            semantic_context_units(
+                session, revision_id, around={segment_id}, before=before, after=after
+            ),
             settings,
             target_ids={segment_id},
         )
@@ -627,7 +636,7 @@ def preview_speech_segment_in_session(
         "spans": _public_spans(
             parsed,
             parts,
-            _character_dictionary(controls, snapshot if run else None),
+            _character_dictionary(controls, snapshot if from_snapshot else None),
         ),
         "parts": compiled_parts,
         "events": _public_events(parsed, parsed.transcript, annotation),

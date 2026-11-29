@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pandrator"
-version = "0.15.1"
+version = "0.16.0"
 description = "Browser-based audiobook, subtitle, and voiceover production workspace"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
@@ -41,7 +41,8 @@ dependencies = [
   "pydantic>=2.10,<3",
   "psutil>=6,<8",
   "requests>=2.32,<3",
-  "sqlalchemy>=2.0,<3",
+  # 2.1 refuses queries of 0.16 that 2.0 correlates; supporting it is separate work.
+  "sqlalchemy>=2.0,<2.1",
   "waitress>=3.0.1,<4",
   "websockets>=15,<16",
 ]
@@ -74,6 +75,7 @@ Releases = "https://github.com/lukaszliniewicz/Pandrator/releases"
 packages = ["pandrator"]
 include = [
   "pandrator/web/static/**",
+  "pandrator/web/startup_page.html",
 ]
 
 [tool.hatch.build.targets.sdist]

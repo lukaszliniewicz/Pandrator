@@ -16,6 +16,7 @@ from sqlalchemy import select
 from pandrator.logic.speech_markup import parse_speech_markup
 
 from . import models as m
+from . import plan_blocks
 from .abandoned_requests import raise_if_abandoned
 from .access.contracts import AccessDenied, WorkspaceNotFound
 from .generation_audio_identity import IDENTITY_KEY, AudioIdentityContext, plan_audio_identities
@@ -41,7 +42,6 @@ from .generation_selection import _resolve_takes, collect_row_state
 from .generation_speech_inputs import retained_generation_input
 from .generation_start_preparation import snapshot_guard
 from .jobs import JobQueue
-from .performance_plans import refuse_missing_speaker_plan
 from .settings_policy import RevisionConflict, stable_hash
 from .speech_input_contracts import (
     PROJECT_SPEECH_BINDING_KEY,
@@ -162,14 +162,22 @@ def _recorded_snapshots(session, session_id, recorded):
         owner = session.execute(select(m.Project.workspace_id, m.Project.id, m.SessionRecord.id)
             .join(m.SessionRecord, m.SessionRecord.project_id == m.Project.id)
             .where(m.SessionRecord.id == session_id)).one_or_none()
-        identifiers = sorted({take.generation_segment_id for take in copied_candidates})
-        for offset in range(0, len(identifiers), 500):
-            for segment in session.scalars(select(m.GenerationSegment)
-                .join(m.GenerationPlanRevision, m.GenerationPlanRevision.id == m.GenerationSegment.plan_revision_id)
-                .join(m.GenerationPlan, m.GenerationPlan.id == m.GenerationPlanRevision.plan_id)
-                .where(m.GenerationSegment.id.in_(identifiers[offset:offset + 500]),
-                       m.GenerationPlan.session_id == session_id)):
-                copied_segments[segment.id] = segment
+        # Copied audio's provenance names the revision its block arrived in,
+        # which later revisions may still list; read the block there.
+        arrived: dict[str, list[str]] = {}
+        for block_id, revision_id in plan_blocks.first_revisions(
+            session, {take.generation_segment_id for take in copied_candidates}
+        ).items():
+            arrived.setdefault(revision_id, []).append(block_id)
+        for revision_id, identifiers in arrived.items():
+            for offset in range(0, len(identifiers), 500):
+                for segment in session.scalars(select(m.GenerationSegment)
+                    .join(m.GenerationPlanRevision, m.GenerationPlanRevision.id == m.GenerationSegment.plan_revision_id)
+                    .join(m.GenerationPlan, m.GenerationPlan.id == m.GenerationPlanRevision.plan_id)
+                    .where(m.GenerationSegment.id.in_(identifiers[offset:offset + 500]),
+                           m.GenerationSegment.plan_revision_id == revision_id,
+                           m.GenerationPlan.session_id == session_id)):
+                    copied_segments[segment.id] = segment
     result = {}
     for segment_id, selected in recorded.items():
         take = takes.get(selected["id"])
@@ -534,9 +542,6 @@ def prepare_recast(
         freeze_error = None
         if not blocked:
             try:
-                refuse_missing_speaker_plan(
-                    session, revision_id, current_settings, from_generation_start=False
-                )
                 freeze_speech_snapshot(
                     session, revision_id, snapshot, explicit=True, cast_segment_ids=[]
                 )

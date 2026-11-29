@@ -23,7 +23,7 @@ from pandrator.runtime import DataPaths
 
 from .database import Database
 from .models import Artifact, ArtifactEdge, Voice, VoiceSample
-from .projects.artifact_identity import resolve_artifact_ownership
+from .projects.artifact_identity import OwnershipReads, resolve_artifact_ownership
 from .speech_input_contracts import (
     AUDIO_LIMIT,
     JSON_LIMIT,
@@ -133,13 +133,16 @@ def speech_input_adapter(settings: dict[str, Any]) -> tuple[str, set[str]]:
     return preview or canonical, registration_ids
 
 
-def _owner(session: Session, owner: SpeechInputOwner) -> None:
+def _owner(
+    session: Session, owner: SpeechInputOwner, reads: OwnershipReads | None = None
+) -> None:
     try:
         resolved = resolve_artifact_ownership(
             session,
             workspace_id=owner.workspace_id,
             project_id=owner.project_id,
             session_id=owner.session_id,
+            reads=reads,
         )
         if resolved.workspace_id != owner.workspace_id or resolved.project_id != owner.project_id:
             raise SpeechInputError("Speech input owner roots disagree.")
@@ -151,7 +154,12 @@ def _row(artifact: Artifact) -> str:
     return canonical_json({key: getattr(artifact, key) for key in _ARTIFACT_FIELDS})
 
 
-def _rooted(session: Session, artifact: Artifact, owner: SpeechInputOwner) -> None:
+def _rooted(
+    session: Session,
+    artifact: Artifact,
+    owner: SpeechInputOwner,
+    reads: OwnershipReads | None = None,
+) -> None:
     if (artifact.workspace_id, artifact.project_id, artifact.session_id) != (
         owner.workspace_id,
         owner.project_id,
@@ -159,12 +167,17 @@ def _rooted(session: Session, artifact: Artifact, owner: SpeechInputOwner) -> No
     ) or artifact.state != "current":
         raise SpeechInputError("Speech input artifact has a different owner or state.")
     try:
-        resolve_artifact_ownership(session, artifact=artifact)
+        resolve_artifact_ownership(session, artifact=artifact, reads=reads)
     except (ValueError, KeyError) as error:
         raise SpeechInputError("Speech input artifact roots disagree.") from error
 
 
-def _scoped_artifact(session: Session, identifier: str, owner: SpeechInputOwner) -> Artifact:
+def _scoped_artifact(
+    session: Session,
+    identifier: str,
+    owner: SpeechInputOwner,
+    reads: OwnershipReads | None = None,
+) -> Artifact:
     artifact = session.scalar(
         select(Artifact).where(
             Artifact.id == identifier,
@@ -176,7 +189,7 @@ def _scoped_artifact(session: Session, identifier: str, owner: SpeechInputOwner)
     )
     if artifact is None:
         raise SpeechInputError("Speech input artifact is unavailable in this owner.")
-    _rooted(session, artifact, owner)
+    _rooted(session, artifact, owner, reads)
     return artifact
 
 
@@ -382,8 +395,11 @@ def _envelope(data: bytes) -> dict[str, Any]:
 def _graph(
     session: Session, snapshot_id: str, owner: SpeechInputOwner
 ) -> tuple[Artifact, Artifact]:
-    _owner(session, owner)
-    header = _scoped_artifact(session, snapshot_id, owner)
+    # The owner's roots are read once for the owner and both artifacts, which
+    # must have that owner, in this transaction.
+    reads = OwnershipReads()
+    _owner(session, owner, reads)
+    header = _scoped_artifact(session, snapshot_id, owner, reads)
     if (header.kind, header.role, header.mime_type) != (
         "speech_voice_snapshot",
         "speech_input",
@@ -395,7 +411,7 @@ def _graph(
     ).all()
     if len(edges) != 1 or edges[0].relation != "speech_reference":
         raise SpeechInputError("Invalid speech input reference edge.")
-    audio = _scoped_artifact(session, edges[0].parent_artifact_id, owner)
+    audio = _scoped_artifact(session, edges[0].parent_artifact_id, owner, reads)
     if (audio.kind, audio.role, audio.mime_type) != (
         "audio",
         "speech_reference_audio",

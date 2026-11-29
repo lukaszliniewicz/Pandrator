@@ -13,6 +13,7 @@ from unittest.mock import patch
 from pydub.generators import Sine
 from sqlalchemy import func, select
 
+from pandrator.web import plan_blocks
 from pandrator.web.database import Database
 from pandrator.web.generation_history_reads import GenerationHistoryReader
 from pandrator.web.models import (
@@ -543,7 +544,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
             nonlocal alternate_id
             if text == f"{FIRST} {SECOND} {THIRD}":
                 with self.database.session() as session:
-                    segment = session.get(GenerationSegment, self.segment_ids[-1])
+                    segment = plan_blocks.block_by_id(session, self.segment_ids[-1])
                     expected_revision = segment.revision
                     original = session.scalar(
                         select(AudioTake).where(
@@ -665,6 +666,62 @@ class VoiceoverRegroupTests(unittest.TestCase):
         self.assertEqual(3, result["repair_checked_blocks"])
         self.assertEqual(0, result["repair_candidate_blocks"])
         self.assertEqual(self.revision_id, self.active())
+
+    def test_first_pass_loader_reads_a_regenerate_written_into_the_full_run(self):
+        from pandrator.web.voiceover_regroup import _load_first_pass
+
+        self.plan(enabled=False)
+        result, _calls = self.generate()
+        self.assertEqual("completed", result["status"])
+        with self.database.session() as session:
+            full = session.get(GenerationRun, self.run_id)
+            writer = GenerationRun(
+                session_id=self.record.id,
+                sequence_number=int(
+                    session.scalar(
+                        select(func.max(GenerationRun.sequence_number)).where(
+                            GenerationRun.session_id == self.record.id
+                        )
+                    )
+                    or 0
+                )
+                + 1,
+                plan_revision_id=self.revision_id,
+                source_generation_run_id=self.run_id,
+                output_generation_run_id=self.run_id,
+                operation="regenerate",
+                status="queued",
+                settings_snapshot_json=dict(full.settings_snapshot_json or {}),
+            )
+            session.add(writer)
+            session.flush()
+            writer_id = writer.id
+        with patch(
+            "pandrator.logic.tts_handler.text_to_audio",
+            side_effect=lambda *_args, **_kwargs: Sine(440).to_audio_segment(
+                duration=3000
+            ),
+        ):
+            regenerated = self.handlers.run_generation(
+                {
+                    "generation_run_id": writer_id,
+                    "operation": "regenerate",
+                    "segment_ids": [self.segment_ids[-1]],
+                },
+                lambda *_args: None,
+                threading.Event(),
+            )
+        self.assertEqual("completed", regenerated["status"])
+
+        full_state = _load_first_pass(self.handlers, self.run_id)
+        writer_state = _load_first_pass(self.handlers, writer_id)
+        self.assertIsNotNone(writer_state)
+        assert writer_state is not None and full_state is not None
+        self.assertEqual(
+            [passage.key for passage in full_state.passages],
+            [passage.key for passage in writer_state.passages],
+        )
+        self.assertEqual(full_state.take_ids, writer_state.take_ids)
 
 
 if __name__ == "__main__":

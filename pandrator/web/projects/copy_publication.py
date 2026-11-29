@@ -20,6 +20,7 @@ from sqlalchemy import JSON, Boolean, Float, Integer, String, Table, bindparam, 
 from sqlalchemy.orm import Session
 
 from .. import models as m
+from .. import performance_entries, plan_blocks
 from ..knowledge import KnowledgeLedgerStore, KnowledgeValidationError
 from ..recorded_speech_contracts import PROVENANCE_KEY
 from ..settings_policy import SETTING_SECTIONS, _secret_free
@@ -89,6 +90,9 @@ from .copy_speech_plan import (
 )
 
 _CHUNK = 500
+# A plan's content travels in its own two keys of the copy state, as it always
+# has; the plan row is written without them and its entries are written after.
+_PERFORMANCE_CONTENT = ("units_json", "manual_annotations_json")
 _HASH = re.compile(r"[0-9a-fA-F]{64}\Z", re.ASCII)
 _SUFFIX = re.compile(r"\.[A-Za-z0-9]{1,16}\Z", re.ASCII)
 _FIELDS = {
@@ -169,7 +173,12 @@ _MODELS = {
     "media_edit_plans": m.MediaEditPlan,
     "media_edit_plan_revisions": m.MediaEditPlanRevision,
 }
-_TABLES = {name: cast(Table, model.__table__) for name, model in _MODELS.items()}
+# Block rows are read and written through plan_blocks, which owns their storage.
+_TABLES = {
+    name: cast(Table, model.__table__)
+    for name, model in _MODELS.items()
+    if name != "generation_segments"
+}
 _PRIMARY = {
     "session_stage_selections": ("session_id", "stage_key"),
     "session_settings": ("session_id", "section"),
@@ -251,8 +260,24 @@ def _chunks(values: Iterable[Any]):
 
 
 def _row_types(table: str, row: dict[str, Any]) -> None:
-    columns = _MODELS[table].__table__.c
+    if table == "performance_plans":
+        # The plan's content is entries now, not columns: the state still
+        # carries it, and publication writes it through performance_entries.
+        units_json = row.get("units_json")
+        if type(units_json) is not list or any(
+            type(item) is not dict for item in units_json
+        ):
+            raise _invalid()
+        if type(row.get("manual_annotations_json")) is not dict:
+            raise _invalid()
+    columns = (
+        plan_blocks.state_column_definitions()
+        if table == "generation_segments"
+        else _MODELS[table].__table__.c
+    )
     for key, value in row.items():
+        if table == "performance_plans" and key in _PERFORMANCE_CONTENT:
+            continue
         column = columns[key]
         if value is None:
             if not column.nullable:
@@ -280,9 +305,6 @@ def _row_types(table: str, row: dict[str, Any]) -> None:
                 if type(value) is not list or any(type(item) is not str for item in value):
                     raise _invalid()
             elif key == "candidates_json":
-                if type(value) is not list or any(type(item) is not dict for item in value):
-                    raise _invalid()
-            elif table == "performance_plans" and key == "units_json":
                 if type(value) is not list or any(type(item) is not dict for item in value):
                     raise _invalid()
             elif table == "media_edit_plan_revisions" and key in {
@@ -978,7 +1000,10 @@ def _prepare(rows, identities, proofs, snapshot, source_id, created_by, copy_id)
 
 def _insert(session: Session, table: str, rows: list[dict[str, Any]]) -> None:
     for chunk in _chunks(rows):
-        session.execute(_TABLES[table].insert(), chunk)
+        if table == "generation_segments":
+            plan_blocks.insert_block_rows(session, chunk)
+        else:
+            session.execute(_TABLES[table].insert(), chunk)
 
 
 def publish_project_copy_rows(
@@ -1156,7 +1181,26 @@ def publish_project_copy_rows(
                 session.execute(statement, chunk)
         _insert(session, "speech_plan_reviews", prepared["speech_plan_reviews"])
         _insert(session, "audio_takes", prepared["audio_takes"])
-        _insert(session, "performance_plans", prepared["performance_plans"])
+        performance_rows = prepared["performance_plans"]
+        _insert(
+            session,
+            "performance_plans",
+            [
+                {
+                    key: value
+                    for key, value in row.items()
+                    if key not in _PERFORMANCE_CONTENT
+                }
+                for row in performance_rows
+            ],
+        )
+        for row in performance_rows:
+            plan = session.get(m.PerformancePlan, row["id"])
+            if plan is None:
+                raise _invalid()
+            performance_entries.write_plan(
+                session, plan, row["units_json"], row["manual_annotations_json"]
+            )
         for table in ("sound_variants", "project_sound_plans", "project_sound_cues"):
             _insert(session, table, prepared[table])
         for table in (

@@ -280,7 +280,7 @@ test('a pending text save settles before navigation and the editor restores filt
 }) => {
   const f = await fixture(page, 40);
   await page.route(
-    '**/api/v1/generation-segments/workspace-segment-0',
+    /\/api\/v1\/generation-segments\/workspace-segment-0(\?.*)?$/,
     async (route) => {
       const value = route.request().postDataJSON().text as string;
       await new Promise((resolve) => setTimeout(resolve, 250));
@@ -608,7 +608,7 @@ test('opening a whole-segment instruction waits for a wording save and uses its 
   });
   const next = 'A😀 revised spoken line.';
   await page.route(
-    '**/api/v1/generation-segments/workspace-segment-0',
+    /\/api\/v1\/generation-segments\/workspace-segment-0(\?.*)?$/,
     async (route) => {
       await pending;
       f.speech.set(0, next);
@@ -1093,7 +1093,7 @@ test('delivery comparison retains a failed draft and prevents closing a pending 
   let release: (() => void) | undefined;
   const bodies: Record<string, unknown>[] = [];
   await page.route(
-    '**/api/v1/generation-segments/workspace-segment-0',
+    /\/api\/v1\/generation-segments\/workspace-segment-0(\?.*)?$/,
     async (route) => {
       const body = route.request().postDataJSON();
       bodies.push(body);

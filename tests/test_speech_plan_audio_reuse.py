@@ -12,9 +12,10 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
@@ -65,6 +66,69 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
         )
         self.assertEqual(201, response.status_code, response.get_json())
         return response.get_json()["id"]
+
+    def _stamp_take(
+        self,
+        session,
+        session_id,
+        segment,
+        ordinal=0,
+        *,
+        case=None,
+        audio_context=None,
+        ownership=None,
+    ):
+        """Give ``segment`` a completed take with a real artifact and file.
+
+        The artifact carries the block's identity and its synthesized text, so
+        the inheritance judges it as it judges a take written by a run.
+        """
+        if audio_context is None:
+            snapshot, _ = self.services["workspace_settings"].resolve_in_session(
+                session, session_id
+            )
+            audio_context = AudioIdentityContext(session, snapshot)
+        if ownership is None:
+            ownership = resolve_artifact_ownership(session, session_id=session_id)
+        identity = audio_context.for_segment(segment)
+        relative_path = f"artifacts/audio-{uuid.uuid4().hex}.wav"
+        path = self.root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture audio bytes")
+        artifact = m.Artifact(
+            workspace_id=ownership.workspace_id,
+            project_id=ownership.project_id,
+            session_id=session_id,
+            kind="audio",
+            role="tts",
+            relative_path=relative_path,
+            mime_type="audio/wav",
+            state="current",
+            metadata_json={
+                IDENTITY_KEY: identity,
+                "synthesized_text": segment.optimized_text or segment.text,
+            },
+        )
+        session.add(artifact)
+        session.flush()
+        take = m.AudioTake(
+            generation_segment_id=segment.id,
+            generation_run_id=None,
+            artifact_id=artifact.id,
+            kind="tts",
+            status="completed",
+            settings_hash=identity["settings_hash"],
+            duration_ms=1234 + ordinal,
+            is_active=True,
+            revision=7,
+        )
+        session.add(take)
+        session.flush()
+        segment.status = "completed"
+        if case is not None:
+            case["artifact_ids"].append(artifact.id)
+            case["paths"].append(path)
+        return take
 
     def _make_case(
         self,
@@ -295,43 +359,15 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             audio_context = AudioIdentityContext(session, snapshot)
 
             def stamp_take(segment, ordinal):
-                identity = audio_context.for_segment(segment)
-                relative_path = f"artifacts/audio-{uuid.uuid4().hex}.wav"
-                path = self.root / relative_path
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(b"fixture audio bytes")
-                artifact = m.Artifact(
-                    workspace_id=ownership.workspace_id,
-                    project_id=ownership.project_id,
-                    session_id=session_id,
-                    kind="audio",
-                    role="tts",
-                    relative_path=relative_path,
-                    mime_type="audio/wav",
-                    state="current",
-                    metadata_json={
-                        IDENTITY_KEY: identity,
-                        "synthesized_text": segment.optimized_text or segment.text,
-                    },
+                return self._stamp_take(
+                    session,
+                    session_id,
+                    segment,
+                    ordinal,
+                    case=case,
+                    audio_context=audio_context,
+                    ownership=ownership,
                 )
-                session.add(artifact)
-                session.flush()
-                take = m.AudioTake(
-                    generation_segment_id=segment.id,
-                    generation_run_id=None,
-                    artifact_id=artifact.id,
-                    kind="tts",
-                    status="completed",
-                    settings_hash=identity["settings_hash"],
-                    duration_ms=1234 + ordinal,
-                    is_active=True,
-                    revision=7,
-                )
-                session.add(take)
-                session.flush()
-                case["artifact_ids"].append(artifact.id)
-                case["paths"].append(path)
-                return take
 
             source_takes = [
                 stamp_take(segment, index)
@@ -380,8 +416,8 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
         with self.database.session() as session:
             source_take = session.get(m.AudioTake, case["source_take_ids"][0])
             source_artifact = session.get(m.Artifact, case["artifact_ids"][0])
-            source_segment = session.get(m.GenerationSegment, case["source_segment_ids"][0])
-            target_segment = session.get(m.GenerationSegment, case["target_segment_ids"][0])
+            source_segment = plan_blocks.block_by_id(session, case["source_segment_ids"][0])
+            target_segment = plan_blocks.block_by_id(session, case["target_segment_ids"][0])
             source_take_before = (
                 source_take.id,
                 source_take.generation_segment_id,
@@ -596,7 +632,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
     def test_ambiguous_and_unresolved_provenance_never_guess(self):
         case = self._make_case()
         with self.database.session() as session:
-            source = session.get(m.GenerationSegment, case["source_segment_ids"][0])
+            source = plan_blocks.block_by_id(session, case["source_segment_ids"][0])
             duplicate_source = m.GenerationSegment(
                 plan_revision_id=case["source_revision_id"],
                 ordinal=1,
@@ -610,7 +646,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
                 status="completed",
             )
             session.add(duplicate_source)
-            target = session.get(m.GenerationSegment, case["target_segment_ids"][0])
+            target = plan_blocks.block_by_id(session, case["target_segment_ids"][0])
             source_refs_before = list(source.source_segment_ids_json)
             receipt = inherit_rebuilt_plan_audio(
                 session,
@@ -634,7 +670,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
 
         duplicate_target = self._make_case()
         with self.database.session() as session:
-            target = session.get(m.GenerationSegment, duplicate_target["target_segment_ids"][0])
+            target = plan_blocks.block_by_id(session, duplicate_target["target_segment_ids"][0])
             session.add(
                 m.GenerationSegment(
                     plan_revision_id=duplicate_target["target_revision_id"],
@@ -769,7 +805,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
     def test_only_completed_active_tts_from_completed_segments_can_be_cloned(self):
         case = self._make_case()
         with self.database.session() as session:
-            source_segment = session.get(m.GenerationSegment, case["source_segment_ids"][0])
+            source_segment = plan_blocks.block_by_id(session, case["source_segment_ids"][0])
             source_take = session.get(m.AudioTake, case["source_take_ids"][0])
             snapshot = self._snapshot(session, case["session_id"])
 
@@ -875,14 +911,14 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
 
         typed_mismatch = self._make_case(narration=True, target_refs=["1"])
         with self.database.session() as session:
-            target = session.get(m.GenerationSegment, typed_mismatch["target_segment_ids"][0])
+            target = plan_blocks.block_by_id(session, typed_mismatch["target_segment_ids"][0])
             target.source_segment_ids_json = [1]
         receipt = self._inherit(typed_mismatch)
         self.assertEqual({"provenance_unavailable": 1}, receipt["reason_counts"])
 
         missing_refs = self._make_case(narration=True)
         with self.database.session() as session:
-            target = session.get(m.GenerationSegment, missing_refs["target_segment_ids"][0])
+            target = plan_blocks.block_by_id(session, missing_refs["target_segment_ids"][0])
             target.source_segment_ids_json = []
         receipt = self._inherit(missing_refs)
         self.assertEqual({"provenance_unavailable": 1}, receipt["reason_counts"])
@@ -962,10 +998,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
     def test_ambiguous_parent_block_does_not_hide_the_grandparent(self):
         case = self._make_case(extra_ancestors=1, extra_takes=True)
         with self.database.session() as session:
-            parent_segment = session.get(
-                m.GenerationSegment,
-                case["ancestor_segment_ids"][case["ancestor_revision_ids"][0]][0],
-            )
+            parent_segment = plan_blocks.block_by_id(session, case["ancestor_segment_ids"][case["ancestor_revision_ids"][0]][0])
             session.add(
                 m.GenerationSegment(
                     plan_revision_id=parent_segment.plan_revision_id,
@@ -1233,16 +1266,447 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             selected_ids = list((generation_job.payload_json or {}).get("segment_ids") or [])
             self.assertEqual([changed_target], selected_ids)
             self.assertEqual("queued", generation_job.status)
-            inherited_after_start = session.scalar(
-                select(m.AudioTake).where(
-                    m.AudioTake.generation_run_id == queued_run.id,
-                    m.AudioTake.generation_segment_id == unchanged_target,
+            # The run keeps that audio by listing the take, not by copying it.
+            listed = session.scalar(
+                select(m.generation_run_takes_table.c.take_id).where(
+                    m.generation_run_takes_table.c.run_id == queued_run.id,
+                    m.generation_run_takes_table.c.block_id == unchanged_target,
                 )
             )
-            self.assertIsNotNone(inherited_after_start)
-            self.assertEqual(inherited_after_start.parent_take_id, inherited.id)
-            self.assertEqual(inherited_after_start.artifact_id, inherited.artifact_id)
-            self.assertTrue(inherited_after_start.is_active)
+            self.assertEqual(inherited.id, listed)
+            self.assertEqual(
+                0,
+                session.scalar(
+                    select(func.count())
+                    .select_from(m.AudioTake)
+                    .where(
+                        m.AudioTake.generation_run_id == queued_run.id,
+                        m.AudioTake.generation_segment_id == unchanged_target,
+                    )
+                ),
+            )
+            self.assertTrue(session.get(m.AudioTake, inherited.id).is_active)
+
+
+    def test_a_kept_block_counts_its_own_audio_as_reused(self):
+        session_id = self._new_session("kept audio")
+        handlers = self.services["workflow_handlers"]
+        records = [
+            {"text": "The first block keeps its recording."},
+            {"text": "The second block has no recording yet."},
+            {"text": "The third block changes."},
+        ]
+        first, first_ids = handlers._store_generation_plan(
+            session_id, records, settings={}
+        )
+        source_path = self.root / "kept-audio-source.txt"
+        source_path.write_text("The first block keeps its recording.\n", encoding="utf-8")
+        source = self.services["artifacts"].register(
+            source_path, kind="text", role="clean_text", session_id=session_id
+        )
+        first, first_ids = handlers._store_generation_plan(
+            session_id, records, settings={}, source_artifact_id=source.id
+        )
+        with self.database.session() as session:
+            plan_blocks.block_by_id(session, first_ids[0]).status = "completed"
+            session.add(
+                m.AudioTake(
+                    generation_segment_id=first_ids[0],
+                    kind="tts",
+                    status="completed",
+                    is_active=True,
+                )
+            )
+        second_records = [*records[:2], {"text": "The third block has changed."}]
+        second, second_ids = handlers._store_generation_plan(
+            session_id,
+            second_records,
+            settings={},
+            source_artifact_id=source.id,
+            force_new=True,
+        )
+        self.assertEqual(first_ids[:2], second_ids[:2])
+        self.assertNotEqual(first_ids[2], second_ids[2])
+        with self.database.session() as session:
+            receipt = inherit_rebuilt_plan_audio(session, first, second, {})
+            self.assertEqual(1, receipt["reused_audio_count"])
+            self.assertNotIn("target_has_take", receipt["reason_counts"])
+            # The second block is kept without a recording, and the changed
+            # third block is paired with the first revision's third block,
+            # which has none either.
+            self.assertEqual(2, receipt["reason_counts"]["not_completed"])
+            self.assertEqual(
+                1,
+                session.scalar(
+                    select(func.count())
+                    .select_from(m.AudioTake)
+                    .where(m.AudioTake.generation_segment_id == first_ids[0])
+                ),
+            )
+        with self.database.session() as session:
+            receipt = inherit_rebuilt_plan_audio(session, first, second, {"rvc": {"enabled": True}})
+            self.assertEqual(1, receipt["reused_audio_count"])
+            self.assertEqual(1, receipt["reason_counts"]["rvc_enabled"])
+
+    def _store_records(self, session_id, records, *, force_new=False):
+        return self.services["workflow_handlers"]._store_generation_plan(
+            session_id,
+            records,
+            settings={},
+            force_new=force_new,
+        )
+
+    def _lineage_pair(self, text, *, extra_records=()):
+        """Store ``text`` again with another paragraph flag, with its take.
+
+        The first record comes back as a new block because its paragraph flag
+        changed, while its words did not; the store records the one block it
+        replaced. Every record is stamped before the second store.
+        """
+        session_id = self._new_session("lineage refusal")
+        records = [{"text": text}, *[dict(record) for record in extra_records]]
+        first, first_ids = self._store_records(session_id, records)
+        with self.database.session() as session:
+            snapshot, _ = self.services["workspace_settings"].resolve_in_session(
+                session, session_id
+            )
+            audio_context = AudioIdentityContext(session, snapshot)
+            ownership = resolve_artifact_ownership(session, session_id=session_id)
+            takes = [
+                self._stamp_take(
+                    session,
+                    session_id,
+                    plan_blocks.block_by_id(session, block_id),
+                    index,
+                    audio_context=audio_context,
+                    ownership=ownership,
+                )
+                for index, block_id in enumerate(first_ids)
+            ]
+            take_ids = [take.id for take in takes]
+            artifact_ids = [take.artifact_id for take in takes]
+            paths = [
+                self.root / str(session.get(m.Artifact, artifact_id).relative_path)
+                for artifact_id in artifact_ids
+            ]
+        again = [
+            {**record, "paragraph_break_after": True} if index == 0 else record
+            for index, record in enumerate(records)
+        ]
+        second, second_ids = self._store_records(
+            session_id, again, force_new=True
+        )
+        self.assertNotEqual(first_ids[0], second_ids[0])
+        return {
+            "session_id": session_id,
+            "first": first,
+            "first_ids": first_ids,
+            "second": second,
+            "second_ids": second_ids,
+            "take_ids": take_ids,
+            "artifact_ids": artifact_ids,
+            "paths": paths,
+        }
+
+    def _inherit_stored(self, case, snapshot=None):
+        with self.database.session() as session:
+            return inherit_rebuilt_plan_audio(
+                session,
+                case["first"],
+                case["second"],
+                snapshot or self._snapshot(session, case["session_id"]),
+            )
+
+    def _target_takes(self, case):
+        with self.database.session() as session:
+            return {
+                block_id: list(
+                    session.scalars(
+                        select(m.AudioTake).where(
+                            m.AudioTake.generation_segment_id == block_id
+                        )
+                    )
+                )
+                for block_id in case["second_ids"]
+            }
+
+    def test_the_same_words_with_another_pause_take_the_predecessors_audio(self):
+        session_id = self._new_session("lineage audio")
+        records = [
+            {"text": "The first block keeps its words and gets another pause."},
+            {"text": "The second block does not change at all."},
+            {"text": "The third block changes a word."},
+            {"text": "The fourth block is joined"},
+            {"text": "with the fifth block."},
+            {"text": "The sixth block was removed and comes back with a break."},
+        ]
+        first, first_ids = self._store_records(session_id, records)
+        with self.database.session() as session:
+            snapshot, _ = self.services["workspace_settings"].resolve_in_session(
+                session, session_id
+            )
+            audio_context = AudioIdentityContext(session, snapshot)
+            ownership = resolve_artifact_ownership(session, session_id=session_id)
+            takes = [
+                self._stamp_take(
+                    session,
+                    session_id,
+                    plan_blocks.block_by_id(session, block_id),
+                    index,
+                    audio_context=audio_context,
+                    ownership=ownership,
+                )
+                for index, block_id in enumerate(first_ids)
+            ]
+            take_ids = [take.id for take in takes]
+            artifact_ids = [take.artifact_id for take in takes]
+            # The sixth block was dropped from the first revision's list; its
+            # text still comes back in the next one.
+            session.execute(
+                m.generation_revision_blocks_table.update()
+                .where(
+                    m.generation_revision_blocks_table.c.revision_id == first,
+                    m.generation_revision_blocks_table.c.block_id == first_ids[5],
+                )
+                .values(removed=True)
+            )
+        again = [
+            {**records[0], "paragraph_break_after": True},
+            records[1],
+            {"text": "The third block changes one word."},
+            {"text": records[3]["text"] + " " + records[4]["text"]},
+            {**records[5], "paragraph_break_after": True},
+        ]
+        second, second_ids = self._store_records(
+            session_id, again, force_new=True
+        )
+        recorded = []
+        real_context = AudioIdentityContext
+
+        class RecordingContext(real_context):
+            def __init__(self, *args, **kwargs):
+                recorded.append(kwargs.get("_cast_segment_ids"))
+                super().__init__(*args, **kwargs)
+
+        with self.database.session() as session:
+            with patch(
+                "pandrator.web.generation_audio_identity.AudioIdentityContext",
+                RecordingContext,
+            ):
+                receipt = inherit_rebuilt_plan_audio(
+                    session,
+                    first,
+                    second,
+                    self._snapshot(session, session_id),
+                )
+            rows = {
+                row.id: row
+                for row in session.scalars(
+                    select(m.GenerationSegment).where(
+                        m.GenerationSegment.plan_revision_id == second
+                    )
+                )
+            }
+            takes_by_block = {
+                block_id: list(
+                    session.scalars(
+                        select(m.AudioTake).where(
+                            m.AudioTake.generation_segment_id == block_id
+                        )
+                    )
+                )
+                for block_id in second_ids
+            }
+        self.assertEqual(5, len(second_ids))
+        self.assertEqual(first_ids[1], second_ids[1])
+        # The first and last blocks are new, and have the takes of the blocks
+        # they were written in place of.
+        for new_block, old_index in ((second_ids[0], 0), (second_ids[4], 5)):
+            self.assertEqual("completed", rows[new_block].status)
+            self.assertEqual(1, len(takes_by_block[new_block]))
+            self.assertEqual(
+                take_ids[old_index], takes_by_block[new_block][0].parent_take_id
+            )
+            self.assertEqual(
+                artifact_ids[old_index], takes_by_block[new_block][0].artifact_id
+            )
+        # The kept block has its own take alone.
+        self.assertEqual(1, len(takes_by_block[second_ids[1]]))
+        self.assertIsNone(takes_by_block[second_ids[1]][0].parent_take_id)
+        self.assertEqual(
+            artifact_ids[1], takes_by_block[second_ids[1]][0].artifact_id
+        )
+        # The edited block and the joined one need new audio.
+        for new_block in (second_ids[2], second_ids[3]):
+            self.assertEqual("ready", rows[new_block].status)
+            self.assertEqual([], takes_by_block[new_block])
+        self.assertEqual(3, receipt["reused_audio_count"])
+        self.assertEqual(2, receipt["new_audio_needed_count"])
+        self.assertEqual(1, receipt["revisions_checked"])
+        self.assertEqual(2, sum(receipt["reason_counts"].values()))
+        self.assertEqual(1, receipt["reason_counts"]["synthesized_text_changed"])
+        self.assertNotIn("target_has_take", receipt["reason_counts"])
+        # Four pending blocks of five are too many to narrow the freeze to.
+        self.assertEqual([None], recorded)
+
+    def test_a_block_not_completed_cannot_give_its_audio(self):
+        case = self._lineage_pair("The same words with another pause.")
+        with self.database.session() as session:
+            plan_blocks.block_by_id(session, case["first_ids"][0]).status = "ready"
+        receipt = self._inherit_stored(case)
+        self.assertEqual({"not_completed": 1}, receipt["reason_counts"])
+        self.assertEqual(0, receipt["reused_audio_count"])
+        self.assertEqual([], self._target_takes(case)[case["second_ids"][0]])
+
+    def test_a_deleted_file_cannot_give_its_audio(self):
+        case = self._lineage_pair("The same words with another pause.")
+        case["paths"][0].unlink()
+        receipt = self._inherit_stored(case)
+        self.assertEqual({"audio_unavailable": 1}, receipt["reason_counts"])
+        self.assertEqual(0, receipt["reused_audio_count"])
+        self.assertEqual([], self._target_takes(case)[case["second_ids"][0]])
+
+    def test_an_ambiguous_take_cannot_give_its_audio(self):
+        case = self._lineage_pair("The same words with another pause.")
+        with self.database.session() as session:
+            session.add(
+                m.AudioTake(
+                    generation_segment_id=case["first_ids"][0],
+                    kind="tts",
+                    status="completed",
+                    is_active=True,
+                )
+            )
+        receipt = self._inherit_stored(case)
+        self.assertEqual({"source_take_ambiguous": 1}, receipt["reason_counts"])
+        self.assertEqual(0, receipt["reused_audio_count"])
+        self.assertEqual([], self._target_takes(case)[case["second_ids"][0]])
+
+    def test_another_tts_setting_cannot_give_its_audio(self):
+        case = self._lineage_pair("The same words with another pause.")
+        with self.database.session() as session:
+            artifact = session.get(m.Artifact, case["artifact_ids"][0])
+            artifact.metadata_json = {
+                **artifact.metadata_json,
+                IDENTITY_KEY: {
+                    **artifact.metadata_json[IDENTITY_KEY],
+                    "settings_hash": "different-model-or-delivery",
+                },
+            }
+        receipt = self._inherit_stored(case)
+        self.assertEqual({"generation_settings_changed": 1}, receipt["reason_counts"])
+        self.assertEqual(0, receipt["reused_audio_count"])
+        self.assertEqual([], self._target_takes(case)[case["second_ids"][0]])
+
+    def test_rvc_refuses_the_call_with_its_lineage_pairs(self):
+        case = self._lineage_pair(
+            "The first block gets another pause.",
+            extra_records=({"text": "The second block does not change."},),
+        )
+        with self.database.session() as session:
+            snapshot = {
+                **self._snapshot(session, case["session_id"]),
+                "rvc": {"enabled": True},
+            }
+        receipt = self._inherit_stored(case, snapshot)
+        # Only the kept block's own audio counts; the pair is not judged.
+        self.assertEqual(1, receipt["reused_audio_count"])
+        self.assertEqual(1, receipt["new_audio_needed_count"])
+        self.assertEqual([], self._target_takes(case)[case["second_ids"][0]])
+
+    def test_an_older_ancestor_still_serves_a_block_this_pass_refused(self):
+        case = self._make_case(extra_ancestors=1, extra_takes=False)
+        with self.database.session() as session:
+            revision = session.get(m.GenerationPlanRevision, case["target_revision_id"])
+            parent_ids = case["ancestor_segment_ids"][case["parent_revision_id"]]
+            revision.operation_json = {
+                "action": "prepare",
+                "lineage": {
+                    parent_id: [target_id]
+                    for parent_id, target_id in zip(
+                        parent_ids, case["target_segment_ids"], strict=True
+                    )
+                },
+            }
+        receipt = self._inherit(case)
+        # The parent has no audio, so the walk reaches the grandparent.
+        self.assertEqual(1, receipt["reused_audio_count"])
+        self.assertEqual(1, receipt["reused_from_older_revisions"])
+        self.assertEqual(2, receipt["revisions_checked"])
+        self.assertEqual({}, receipt["reason_counts"])
+        with self.database.session() as session:
+            inherited = session.scalar(
+                select(m.AudioTake).where(
+                    m.AudioTake.generation_segment_id == case["target_segment_ids"][0]
+                )
+            )
+            source_take = session.get(m.AudioTake, case["source_take_ids"][0])
+            self.assertEqual(source_take.id, inherited.parent_take_id)
+
+    def test_one_block_written_again_among_many_uses_the_narrowed_context(self):
+        session_id = self._new_session("narrowed identity")
+        records = [
+            {"text": f"Narration record number {index} stays as it was."}
+            for index in range(12)
+        ]
+        first, first_ids = self._store_records(session_id, records)
+        with self.database.session() as session:
+            snapshot, _ = self.services["workspace_settings"].resolve_in_session(
+                session, session_id
+            )
+            audio_context = AudioIdentityContext(session, snapshot)
+            ownership = resolve_artifact_ownership(session, session_id=session_id)
+            take_ids = [
+                self._stamp_take(
+                    session,
+                    session_id,
+                    plan_blocks.block_by_id(session, block_id),
+                    index,
+                    audio_context=audio_context,
+                    ownership=ownership,
+                ).id
+                for index, block_id in enumerate(first_ids)
+            ]
+        again = [dict(record) for record in records]
+        again[5] = {**again[5], "paragraph_break_after": True}
+        second, second_ids = self._store_records(
+            session_id, again, force_new=True
+        )
+        new_block = next(
+            block_id for block_id in second_ids if block_id not in first_ids
+        )
+        recorded = []
+        real_context = AudioIdentityContext
+
+        class RecordingContext(real_context):
+            def __init__(self, *args, **kwargs):
+                recorded.append(kwargs.get("_cast_segment_ids"))
+                super().__init__(*args, **kwargs)
+
+        with self.database.session() as session:
+            with patch(
+                "pandrator.web.generation_audio_identity.AudioIdentityContext",
+                RecordingContext,
+            ):
+                receipt = inherit_rebuilt_plan_audio(
+                    session,
+                    first,
+                    second,
+                    self._snapshot(session, session_id),
+                )
+            inherited = session.scalar(
+                select(m.AudioTake).where(
+                    m.AudioTake.generation_segment_id == new_block
+                )
+            )
+            status = plan_blocks.block_by_id(session, new_block).status
+        self.assertEqual([[new_block]], recorded)
+        self.assertEqual(12, receipt["reused_audio_count"])
+        self.assertEqual(0, receipt["new_audio_needed_count"])
+        self.assertEqual(1, receipt["revisions_checked"])
+        self.assertEqual({}, receipt["reason_counts"])
+        self.assertEqual("completed", status)
+        self.assertEqual(take_ids[5], inherited.parent_take_id)
 
 
 if __name__ == "__main__":

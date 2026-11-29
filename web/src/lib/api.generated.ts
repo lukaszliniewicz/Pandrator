@@ -5789,7 +5789,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.15.1
+             * @default 0.16.0
              */
             application_version?: string;
             /** Canonical Origin */
@@ -14908,7 +14908,10 @@ export interface operations {
     };
     updateGenerationSegment: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The speech-plan revision these edits are made through. An edit whose block is not in that revision is refused. */
+                plan_revision_id?: string;
+            };
             header?: {
                 /** @description Automation principals require it; browser writes may omit it. Use it for safe retries. */
                 "Idempotency-Key"?: string;
@@ -20177,7 +20180,10 @@ export interface operations {
     };
     updateGenerationSegments: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The speech-plan revision these edits are made through. An edit whose block is not in that revision is refused. */
+                plan_revision_id?: string;
+            };
             header?: {
                 /** @description Automation principals require it; browser writes may omit it. Use it for safe retries. */
                 "Idempotency-Key"?: string;

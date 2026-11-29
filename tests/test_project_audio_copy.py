@@ -339,6 +339,12 @@ def capture(p):
             settings_service=p.f.services.workspace_settings)
 
 
+def observes_block_read(sql: str) -> bool:
+    """A block read now names both the block table and its revision's list."""
+
+    return "generation_revision_blocks" in sql and "generation_segments" in sql
+
+
 def observe_sql(database, operation):
     statements = []
     def observe(_c, _cu, statement, _p, _co, _e):
@@ -495,16 +501,18 @@ def test_copied_recast_batches_owned_segments_and_normal_path_has_zero_extra_que
     assert wrapper_calls == [count]
     assert len(result) == count
     assert len([sql for sql in statements if "FROM projects JOIN sessions" in sql]) == 1
-    assert len([sql for sql in statements if "FROM generation_segments" in sql]) == 2
+    assert len([sql for sql in statements if observes_block_read(sql)]) == 2
     reads = [sql for sql in statements if sql.lstrip().upper().startswith("SELECT")]
-    assert len(reads) == 6  # two take chunks, one artifact, one owner, two segment chunks
+    # Two take chunks, one artifact, one owner, two chunks for the revision each
+    # block arrived in, two segment chunks.
+    assert len(reads) == 8
     with p.f.case.database.immediate_session() as session:
         session.get_one(m.Artifact, artifact_id).metadata_json = {}
     normal, normal_sql = observe_sql(p.f.case.database, read)
     assert normal == {}
     normal_reads = [sql for sql in normal_sql if sql.lstrip().upper().startswith("SELECT")]
     assert len(normal_reads) == 3
-    assert not any("FROM projects" in sql or "FROM generation_segments" in sql for sql in normal_sql)
+    assert not any("FROM projects" in sql or observes_block_read(sql) for sql in normal_sql)
     assert wrapper_calls == [count]
     (tmp_path / "copied-recast-query-receipt.json").write_text(json.dumps({
         "entries":count, "copied_selects":len(reads), "normal_selects":len(normal_reads),
@@ -568,7 +576,10 @@ def active_rows(f, sid):
         return result
 
 
-def test_real_mixed_selected_copy_member_assembly_and_partial_recast(retained_editorial, monkeypatch, tmp_path):
+@pytest.mark.parametrize("kept_by_a_later_revision", [False, True])
+def test_real_mixed_selected_copy_member_assembly_and_partial_recast(
+    retained_editorial, monkeypatch, tmp_path, kept_by_a_later_revision
+):
     from tests.project_copy_test_support import capture_with_connections
     p, f, users = retained_editorial, retained_editorial.f, retained_editorial.users
     route_config(users.alice, users.ah)
@@ -659,6 +670,16 @@ def test_real_mixed_selected_copy_member_assembly_and_partial_recast(retained_ed
         assert users.bob.get(f"/api/v1/artifacts/{original.artifact.id}/content").status_code == 404
         played = users.bob.get(f"/api/v1/artifacts/{row.artifact.id}/content")
         assert played.status_code == 200 and played.data == original.data
+    if kept_by_a_later_revision:
+        # A restore lists the copied blocks again in a new revision. Their
+        # audio's provenance still names the revision the blocks arrived in,
+        # which the second capture and the recast below must both accept.
+        arrived = copied[0].segment.plan_revision_id
+        restored = body(users.bob.post(f"/api/v1/sessions/{target}/generation-plan/topology",
+            json={"expected_revision_id":arrived, "action":"restore", "target_revision_id":arrived},
+            headers={**headers(users.bh, "audio-copied-restore"), "If-Match":f'"{arrived}"'}), 201)
+        assert restored["plan_revision_id"] != arrived
+        assert restored["segment_ids"] == [row.segment.id for row in copied]
     current = body(users.bob.get(f"/api/v1/sessions/{target}/generation-segments"))["items"]
     assert all(row["audio_reuse_reason"] == "reusable" for row in current), current
     body(users.bob.patch(f"/api/v1/sessions/{target}/generation-segments", json={"updates":[{"id":current[0]["id"], "revision":current[0]["revision"],
@@ -731,7 +752,10 @@ def test_real_mixed_selected_copy_member_assembly_and_partial_recast(retained_ed
         "mixed_take_ids":[row.take.id for row in mixed], "copy_id":copy_id, "member_assembly":True, "recast_requests":len(calls)}, indent=2))
 
 
-def test_real_plain_retained_narrator_copy_and_recopy(design, monkeypatch, tmp_path):
+@pytest.mark.parametrize("kept_by_a_later_revision", [False, True])
+def test_real_plain_retained_narrator_copy_and_recopy(
+    design, monkeypatch, tmp_path, kept_by_a_later_revision
+):
     f, users = design, design.users
     route_config(users.owner, users.oh, workspace=users.workspace_id, revision=1)
     route_config(users.alice, users.ah)
@@ -763,6 +787,19 @@ def test_real_plain_retained_narrator_copy_and_recopy(design, monkeypatch, tmp_p
     for target in ("pandrator.web.project_speech_reference_capture.capture_speech_input", "pandrator.web.speech_inputs.capture_speech_input"):
         monkeypatch.setattr(target, no_library)
     _snapshot, first, _copy_id = registered_copy(p, worker, "plain-first-copy")
+    if kept_by_a_later_revision:
+        # A restore lists the copied block again in a new revision. The copied
+        # audio's provenance still names the revision the block arrived in.
+        with f.case.database.snapshot_session() as session:
+            arrived = session.scalar(select(m.GenerationPlan.active_revision_id).where(
+                m.GenerationPlan.session_id == first["source_session_id"]))
+        with execution_actor_scope(actor):
+            restored = f.services.generation.revise_topology(first["source_session_id"], arrived,
+                {"action": "restore", "target_revision_id": arrived})
+        assert restored["plan_revision_id"] != arrived
+        with f.case.database.snapshot_session() as session:
+            assert session.scalar(select(func.count()).select_from(m.generation_revision_blocks_table).where(
+                m.generation_revision_blocks_table.c.block_id == restored["segment_ids"][0])) == 2
     first_row = active_rows(f, first["source_session_id"])[0]
     first_entry = first_row.artifact.metadata_json[PROVENANCE_KEY]["segments"][first_row.segment.id]
     assert first_entry["generation_control_snapshot"] is None
@@ -869,3 +906,57 @@ def test_signal_verification_rejects_malformed_duration_bounds(bounds):
     metadata["audio_verification"]["metrics"]["expected_duration_range_ms"] = bounds
     with pytest.raises(ValueError):
         copy_audio.audio_metadata(metadata, TEXT)
+
+
+def test_a_take_of_a_narrowed_run_copies_as_the_whole_run_does(
+    retained_editorial, monkeypatch
+):
+    """A copied take's cast entry is projected through a scoped source run."""
+    from tests.web_test_support import narrow_stored_run
+
+    p, f, users = retained_editorial, retained_editorial.f, retained_editorial.users
+    route_config(users.alice, users.ah)
+    native_transport(monkeypatch)
+    worker = worker_for(f)
+    run_id = generate(
+        f, users.alice, users.ah, p.source["id"], worker, "narrowed-copy-generation"
+    )
+    original = [row for row in active_rows(f, p.source["id"]) if row.take is not None]
+    assert len(original) == 1
+    block_id = original[0].segment.id
+    with f.case.database.snapshot_session() as session:
+        frozen = session.get_one(m.GenerationRun, run_id).settings_snapshot_json
+    assert block_id in frozen["generation_control_snapshot"]["segments"]
+
+    def entry(result):
+        rows = [row for row in active_rows(f, result["source_session_id"]) if row.take is not None]
+        assert len(rows) == 1
+        row = rows[0]
+        recorded = row.artifact.metadata_json[PROVENANCE_KEY]["segments"][row.segment.id]
+        copied = recorded["generation_control_snapshot"]["segments"][row.segment.id]
+        return {
+            "data": row.data,
+            "text_hash": copied["text_hash"],
+            # Each copy names its own block; the rest of the markup is evidence.
+            "speech_xml": (copied["speech_xml"] or "").replace(row.segment.id, "<block>"),
+            "voice_binding": copied["voice_binding"],
+            "source_speaker": copied["source_speaker"],
+            "pins": sorted(
+                pin["content_hash"] for pin in recorded_input_pins(recorded)
+            ),
+        }
+
+    _whole_snapshot, whole_result, _whole_id = registered_copy(
+        p, worker, "narrowed-whole-copy"
+    )
+    original_snapshot = narrow_stored_run(f.case.database, run_id, [block_id])
+    try:
+        _cut_snapshot, cut_result, _cut_id = registered_copy(
+            p, worker, "narrowed-cut-copy"
+        )
+    finally:
+        with f.case.database.immediate_session() as session:
+            session.get_one(m.GenerationRun, run_id).settings_snapshot_json = original_snapshot
+    cut, whole = entry(cut_result), entry(whole_result)
+    assert cut == whole
+    assert cut["data"] == original[0].data and cut["pins"]

@@ -14,6 +14,7 @@ from sqlalchemy import MetaData, Table, and_, func, inspect, literal, or_, selec
 from sqlalchemy.orm import Session
 
 from .. import models as m
+from .. import plan_blocks
 from ..access.artifact_policy import visible_artifact_ids_statement
 from ..access.contracts import AccessContext, AccessDenied, ProjectAction
 from ..access.project_policy import require_project_access, require_project_creation
@@ -137,6 +138,8 @@ _SUPPORTED = frozenset(
         "media_edit_plan_revisions",
         "project_sound_plans",
         "performance_plans",
+        # 0093 owns a speaker plan's entries; they travel inside their plan.
+        "performance_entries",
     }
 )
 _UNSUPPORTED = frozenset(
@@ -1323,8 +1326,7 @@ def capture_current_project(
                 raise _error("copy_limit_exceeded")
             rows["generation_segments"] = [
                 {key: row[key] for key in SPEECH_SEGMENT_FIELDS}
-                for row in _select_chunks(session, m.GenerationSegment, m.GenerationSegment.plan_revision_id,
-                                          speech_revision_ids)
+                for row in plan_blocks.revision_block_rows(session, speech_revision_ids)
             ]
         rows["audio_takes"] = []
         copied_audio_ids: set[str] = set()

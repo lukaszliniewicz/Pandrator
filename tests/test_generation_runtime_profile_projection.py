@@ -1,10 +1,12 @@
 """Pure contracts for selected-model runtime profile projections."""
 
+import json
 from copy import deepcopy
 from typing import Any
 
 import pytest
 
+from pandrator.logic.frozen import FrozenDict, freeze
 from pandrator.logic.speech_performance import compile_performance
 from pandrator.web.generation_audio_identity import _material_settings
 from pandrator.web.generation_runtime_speech import GenerationSpeechRuntime
@@ -273,3 +275,56 @@ def test_selected_azure_alias_keeps_canonical_model_metadata():
         canonical_model,
     ]
     assert profile == source_before
+
+
+def _frozen_catalogue_profile() -> dict[str, Any]:
+    """A runtime profile whose heavy catalogue fields are the shared frozen ones."""
+    profile = _profile()
+    profile["voice_metadata"] = freeze(
+        {"fixture-model-a": {"voice_id": "fixture-voice", "labels": ["a"]}}
+    )
+    profile["expressive_capabilities"] = freeze(
+        {"fixture-model-a": {"styles": ["neutral"]}}
+    )
+    profile["voice_catalogues"] = freeze(
+        {"fixture-model-a": ["Fixture Voice"], "fixture-model-b": ["Fixture Voice"]}
+    )
+    profile["model_catalog"] = freeze(profile["model_catalog"])
+    return profile
+
+
+def test_selected_canonical_profile_shares_the_frozen_catalogue_fields():
+    profile = _frozen_catalogue_profile()
+    profile_before = deepcopy(profile)
+
+    canonical = GenerationSpeechRuntime._canonical(
+        _settings(), profile, selected_model="fixture-model-a"
+    )
+    projected = canonical["provider_configs"][0]
+
+    for field in (
+        "voice_metadata",
+        "expressive_capabilities",
+        "voice_catalogues",
+    ):
+        assert projected[field] is profile[field], field
+    assert isinstance(projected["voice_metadata"], FrozenDict)
+    # The selected rows are the frozen rows themselves, in the existing order.
+    assert [row["id"] for row in projected["model_catalog"]] == ["fixture-model-a"]
+    assert [(row["family"], row["voice_mode"]) for row in projected["model_catalog"]] == [
+        ("qwen3_tts", "design"),
+    ]
+    assert projected["model_catalog"][0] is profile["model_catalog"][0]
+    with pytest.raises(TypeError):
+        projected["voice_metadata"]["fixture-model-a"]["labels"].append("changed")
+    assert profile == profile_before
+
+    # The JSON is what the pre-sharing code gave for the same input: its own
+    # thawed copy of the profile.
+    thawed = deepcopy(profile)
+    baseline = GenerationSpeechRuntime._canonical(
+        _settings(), thawed, selected_model="fixture-model-a"
+    )
+    assert json.dumps(projected, sort_keys=True, default=str) == json.dumps(
+        baseline["provider_configs"][0], sort_keys=True, default=str
+    )

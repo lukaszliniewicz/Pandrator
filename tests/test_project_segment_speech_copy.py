@@ -14,6 +14,7 @@ import requests
 from sqlalchemy import event, func, select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
 from pandrator.web.jobs import Worker
 from pandrator.web.model_base import new_id
@@ -126,7 +127,7 @@ def copy_current(c, *, key="copy-current-saved-segment"):
     target = result["result"]["source_session_id"]
     segment_id = publisher.copy_identity(queued["id"], "generation_segments", c.segment_id)
     with f.case.database.snapshot_session() as session:
-        row = session.get_one(m.GenerationSegment, segment_id)
+        row = plan_blocks.block_by_id(session, segment_id)
         assert row.voice is None and row.voice_id is None
         reference = session.get_one(m.ProjectSpeechReference, (target, f"segment:{segment_id}"))
         assert reference.revision == 1
@@ -174,7 +175,7 @@ def test_registered_segment_copy_keeps_review_and_member_generation_after_depart
     f, users = c.f, c.f.users
     copied = copy_current(c)
     with f.case.database.snapshot_session() as session:
-        source = session.get_one(m.GenerationSegment, c.segment_id)
+        source = plan_blocks.block_by_id(session, c.segment_id)
         assert (source.voice_id == c.voice["id"]) if c.voice is not None else source.voice == "identity-only-segment"
         source_review = session.get_one(m.SpeechPlanReview, c.plan["active_revision_id"]).content_hash
     depart(c, copied)
@@ -276,14 +277,14 @@ def test_noncurrent_segment_reference_body_is_excluded_and_missing_current_choic
     with c.f.case.database.immediate_session() as session:
         session.delete(session.get_one(m.ProjectSpeechReference,
             (c.source["id"], f"segment:{c.segment_id}")))
-        session.get_one(m.GenerationSegment, c.segment_id).text = "missing choice speech body"
+        plan_blocks.block_by_id(session, c.segment_id).text = "missing choice speech body"
     snapshot = capture_source(c.f, c.source)
     assert not snapshot.ready and ("unsupported_state", "generation_plans") in snapshot.blockers
     assert "historical private choice body" not in snapshot.state_json
     assert "missing choice speech body" not in snapshot.state_json
     assert json.loads(snapshot.state_json)["rows"]["generation_segments"] == []
     with c.f.case.database.immediate_session() as session:
-        session.get_one(m.GenerationSegment, c.segment_id).voice = None
+        plan_blocks.block_by_id(session, c.segment_id).voice = None
     inherited = capture_source(c.f, c.source)
     assert inherited.ready, inherited.blockers
     rows = json.loads(inherited.state_json)["rows"]

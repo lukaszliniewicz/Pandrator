@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Collection, Mapping
 from copy import deepcopy
@@ -9,7 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import select
 
-from pandrator.logic.speech_markup import parse_speech_markup
+from pandrator.logic.speech_markup import ParsedSpeechMarkup, parse_speech_markup
 from pandrator.logic.speech_performance import content_hash, resolve_capabilities
 from pandrator.logic.tts_service_identity import normalize_service_id
 
@@ -17,6 +18,7 @@ from . import models as m
 from .abandoned_requests import raise_if_abandoned
 from .access.contracts import AccessDenied, WorkspaceNotFound
 from .access.voice_policy import require_current_voice_library_read
+from .frozen_scope import OUTSIDE_FROZEN_SCOPE, outside_frozen_scope
 from .generation_control_schemas import VoiceBinding
 from .generation_controls import get_generation_controls
 from .project_speech_references import StoredProjectSpeechReference
@@ -31,6 +33,7 @@ from .speech_input_contracts import (
     PendingSpeechProof,
     PreparedSpeechSelection,
     RootSpeechBinding,
+    apply_base_voice_settings,
     canonical_json,
     retained_speech_selection,
     validate_speech_source_reference,
@@ -81,10 +84,32 @@ def filter_segment_tts_override(
     return result
 
 
-def remap_markup(xml: str, segment_id: str, text: str, characters: list[dict]) -> str:
-    # Validate before ElementTree touches the input (DTD/entity guards and bounds).
-    import re
+def remapped_markup(
+    xml: str, segment_id: str, text: str, characters: list[dict],
+    *, _parsed_markup: ParsedMarkupMemo | None = None,
+) -> ParsedSpeechMarkup:
+    """Parse one block's markup under another ID, optionally through a memo.
 
+    An entry under ``(xml, segment_id, text)`` is this block's parse of
+    exactly that XML: stored by ``build_render_parts`` after parsing it, or
+    stored here under the canonical XML this function returned, which parses
+    to an equal record. So a hit answers "remap this" as well as "parse
+    this": XML that already carries this block's ID is remapped to itself.
+    An entry is reused only for equal ``characters``, the only other thing
+    the parser reads. The first writer keeps its entry (``setdefault``): a
+    caller with other characters parses for itself and leaves the entry to
+    the callers that share the first one's characters, so two catalogues
+    cannot evict each other block after block. A failed parse is never
+    remembered.
+    """
+    memo = _parsed_markup
+    if memo is not None:
+        remembered = memo.get((xml, segment_id, text))
+        if remembered is not None and (
+            remembered[0] is characters or remembered[0] == characters
+        ):
+            return remembered[1]
+    # Validate before ElementTree touches the input (DTD/entity guards and bounds).
     match = re.search(r'<segment\s[^>]*\bid\s*=\s*["\']([^"\']+)', xml)
     if not match:
         raise ValueError("Speech XML must have a segment ID.")
@@ -93,15 +118,30 @@ def remap_markup(xml: str, segment_id: str, text: str, characters: list[dict]) -
         expected_segment_id=match.group(1),
         expected_text=text,
         characters=characters,
+        assign_segment_id=segment_id,
     )
-    root = ET.fromstring(parsed.xml)
-    root.set("id", segment_id)
-    return parse_speech_markup(
-        ET.tostring(root, encoding="unicode"),
-        expected_segment_id=segment_id,
-        expected_text=text,
-        characters=characters,
-    ).xml
+    if memo is not None:
+        memo.setdefault((parsed.xml, segment_id, text), (characters, parsed))
+    return parsed
+
+
+def remap_markup(xml: str, segment_id: str, text: str, characters: list[dict]) -> str:
+    return remapped_markup(xml, segment_id, text, characters).xml
+
+
+def moved_markup(
+    xml: str, old_id: str, new_id: str, text: str, characters: list[dict[str, Any]]
+) -> str:
+    """Give markup validated for ``text`` its block's new id.
+
+    Canonical markup only needs its root id changed; anything else is parsed
+    and remapped in full.
+    """
+
+    prefix = f'<segment id="{old_id}"'
+    if xml.startswith(prefix):
+        return f'<segment id="{new_id}"' + xml[len(prefix) :]
+    return remap_markup(xml, new_id, text, characters)
 
 
 def _binding_key(binding: dict) -> str:
@@ -740,10 +780,18 @@ def freeze_cast_snapshot(
     """Freeze cast entries, resolving voices only for requested validation IDs.
 
     By default every non-removed segment of the revision is frozen.
-    ``_freeze_segment_ids`` limits the freeze itself to those segments (a page
-    listing); ``validate_segment_ids`` only limits which entries must resolve.
+    ``_freeze_segment_ids`` limits the freeze itself to those segments and
+    names them in the snapshot's ``scope``: a listing page narrows every
+    per-block freeze it takes, and a start that renders some blocks narrows
+    only this one, through ``_cast_freeze_segment_ids``, because its pause map
+    and its context units read every block. The carried cast is checked, and
+    the entries' resolutions are read, for the frozen blocks alone.
+    ``validate_segment_ids`` only limits which entries must resolve.
     ``_parsed_markup`` keeps each segment's parsed XML for a later render in
-    the same request (see ``build_render_parts``).
+    the same request (see ``build_render_parts``): a segment's parse is
+    stored under the canonical XML it was remapped to, so the render planning
+    below and a later freeze in the same request find it (see
+    ``remapped_markup``).
     """
     from .generation_rendering import build_render_parts
 
@@ -797,7 +845,12 @@ def freeze_cast_snapshot(
                     or _carried_snapshot.get("plan_revision_id") != revision_id):
                 raise ValueError("Carried cast snapshot belongs to another revision.")
             carried_entry = (_carried_snapshot.get("segments") or {}).get(segment.id)
-            if carried_entry is None or carried_entry.get("text_hash") != content_hash(segment.optimized_text or segment.text):
+            if carried_entry is None:
+                if not outside_frozen_scope(_carried_snapshot, segment.id):
+                    raise ValueError("Carried cast text changed after freezing.")
+                # The source run did not freeze this block. Nothing of it is
+                # carried: the block is frozen as the cast and the plan are now.
+            elif carried_entry.get("text_hash") != content_hash(segment.optimized_text or segment.text):
                 raise ValueError("Carried cast text changed after freezing.")
         scoped_controls: Any
         if carried_entry is not None:
@@ -818,7 +871,10 @@ def freeze_cast_snapshot(
         if carried_entry is not None:
             xml = carried_entry.get("speech_xml")
         if xml:
-            xml = remap_markup(xml, segment.id, text, scoped_controls["characters"])
+            xml = remapped_markup(
+                xml, segment.id, text, scoped_controls["characters"],
+                _parsed_markup=_parsed_markup,
+            ).xml
         voice_binding = segment_voice_binding(segment, snapshot)
         if carried_entry is not None:
             voice_binding = deepcopy(carried_entry.get("voice_binding"))
@@ -849,7 +905,7 @@ def freeze_cast_snapshot(
         if not requested and not audible_preparation:
             continue
         base = dict(settings)
-        base.update(deepcopy(scoped_controls.get("_base_voice_settings") or {}))
+        apply_base_voice_settings(base, scoped_controls)
         if segment.voice and carried_entry is None:
             base["voice"] = base["speaker"] = segment.voice
         if segment.language:
@@ -1078,6 +1134,12 @@ def freeze_cast_snapshot(
         "controls": deepcopy(controls),
         "segments": entries,
         "resolved_bindings": resolutions,
+        # A scoped freeze says which blocks it may speak for.
+        **(
+            {"scope": sorted({str(value) for value in _freeze_segment_ids})}
+            if _freeze_segment_ids is not None
+            else {}
+        ),
     }
 
 
@@ -1104,7 +1166,14 @@ def segment_render_parts(
     if not isinstance(segments, Mapping):
         raise ValueError("Invalid frozen cast segment map.")
     entry = segments.get(segment_id)
-    if not entry or entry.get("text_hash") != content_hash(text):
+    if not entry:
+        if outside_frozen_scope(frozen, segment_id):
+            # Absence in a scoped freeze is not a change: say which it is.
+            raise ValueError(OUTSIDE_FROZEN_SCOPE)
+        raise ValueError(
+            "Spoken text changed after the cast was frozen. Review a new speech plan."
+        )
+    if entry.get("text_hash") != content_hash(text):
         raise ValueError(
             "Spoken text changed after the cast was frozen. Review a new speech plan."
         )
@@ -1113,11 +1182,7 @@ def segment_render_parts(
     controls = entry.get("controls", frozen["controls"])
     # A scoped recast retains recorded narrator fallback identity while using
     # the current run's provider, model, language and delivery settings.
-    for key, value in (controls.get("_base_voice_settings") or {}).items():
-        if value is None and not (key == PROJECT_SPEECH_INPUT_KEY and (controls.get("_base_voice_settings") or {}).get(PROJECT_SPEECH_BINDING_KEY)):
-            settings.pop(key, None)
-        else:
-            settings[key] = deepcopy(value)
+    apply_base_voice_settings(settings, controls)
     audio = snapshot.get("audio") or {}
     settings["in_segment_voice_change_silence_ms"] = int(
         audio.get("in_segment_voice_change_silence_ms", audio.get("voice_change_silence_ms", 0)) or 0

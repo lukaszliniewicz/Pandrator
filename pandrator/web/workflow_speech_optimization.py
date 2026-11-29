@@ -14,11 +14,13 @@ from sqlalchemy import select
 
 from pandrator.logic.cancellable_process import ProcessCancelled
 
+from . import plan_blocks
 from .models import (
     Artifact,
     ArtifactEdge,
     GenerationPlan,
     GenerationPlanRevision,
+    GenerationRun,
     GenerationSegment,
 )
 from .workflow_generation_protocols import Progress
@@ -699,6 +701,23 @@ def optimize_generation_texts(
         normalize_backend,
     )
 
+    # This pass writes run output to the blocks of the run it belongs to. Its
+    # block IDs are the run's, so it reads them there rather than through the
+    # listing a bare ID would resolve to, which may be another revision's.
+    run_revision_id: str | None = None
+    if generation_run_id is not None:
+        with context.database.session() as session:
+            run_revision_id = session.scalar(
+                select(GenerationRun.plan_revision_id).where(
+                    GenerationRun.id == generation_run_id
+                )
+            )
+
+    def load_block(session, segment_id: str):
+        if run_revision_id is None:
+            return plan_blocks.block_by_id(session, segment_id)
+        return plan_blocks.block_in_revision(session, run_revision_id, segment_id)
+
     if bool(settings.get("llm_tts_optimization")):
         from .models import PerformancePlan
 
@@ -713,8 +732,10 @@ def optimize_generation_texts(
             revision_ids = (
                 {active.active_revision_id} if active and active.active_revision_id else set()
             )
-            if segment_ids:
-                first = session.get(GenerationSegment, segment_ids[0])
+            if run_revision_id is not None:
+                revision_ids.add(run_revision_id)
+            elif segment_ids:
+                first = plan_blocks.block_by_id(session, segment_ids[0])
                 if first is not None:
                     revision_ids.add(first.plan_revision_id)
             artifact_ids = {source_artifact_id} if source_artifact_id else set()
@@ -812,7 +833,7 @@ def optimize_generation_texts(
         if apply_reviewed:
             with context.database.session() as session:
                 for position, (segment_id, text) in enumerate(zip(segment_ids, texts, strict=True)):
-                    segment = session.get(GenerationSegment, segment_id)
+                    segment = load_block(session, segment_id)
                     language = (
                         pronunciation_language_override
                         or str(segment.language if segment is not None else "").strip()
@@ -830,7 +851,7 @@ def optimize_generation_texts(
         reuse_saved = bool(settings.get("use_existing_speech_plans"))
         with context.database.session() as session:
             for position, (segment_id, text) in enumerate(zip(segment_ids, texts, strict=True)):
-                segment = session.get(GenerationSegment, segment_id)
+                segment = load_block(session, segment_id)
                 if (
                     segment is None
                     or not segment.optimized_text
@@ -904,7 +925,7 @@ def optimize_generation_texts(
     segment_state: dict[str, dict[str, Any]] = {}
     with context.database.session() as session:
         for segment_id in segment_ids:
-            segment = session.get(GenerationSegment, segment_id)
+            segment = load_block(session, segment_id)
             if segment is not None:
                 segment_state[segment_id] = {
                     "optimized_text": segment.optimized_text,
@@ -997,8 +1018,11 @@ def optimize_generation_texts(
         return output, model_name
 
     with context.database.session() as session:
+        # The wording this pass writes is run output, like a take: it belongs to
+        # the block, and every revision that lists the block sees it. Edits by
+        # people and tools go through block_successors.own_block instead.
         for position in pending_positions:
-            segment = session.get(GenerationSegment, segment_ids[position])
+            segment = load_block(session, segment_ids[position])
             if segment is not None:
                 segment.optimization_status = "running"
                 segment.optimization_reviewed = False
@@ -1021,7 +1045,7 @@ def optimize_generation_texts(
                         known_by_position.get(position, []),
                     )
                 output[position] = revised
-                segment = session.get(GenerationSegment, segment_ids[position])
+                segment = load_block(session, segment_ids[position])
                 if segment is None:
                     continue
                 segment.optimized_text = revised
@@ -1063,7 +1087,7 @@ def optimize_generation_texts(
                 )
             plan["proposals"] = proposals
             with context.database.session() as session:
-                segment = session.get(GenerationSegment, segment_ids[position])
+                segment = load_block(session, segment_ids[position])
                 if segment is None:
                     continue
                 segment.optimized_text = revised
@@ -1096,7 +1120,7 @@ def optimize_generation_texts(
     def settle_unfinished() -> None:
         with context.database.session() as session:
             for position in pending_positions:
-                segment = session.get(GenerationSegment, segment_ids[position])
+                segment = load_block(session, segment_ids[position])
                 if segment is None or segment.optimization_status != "running":
                     continue
                 if cancel_event.is_set():

@@ -4,8 +4,8 @@ import pytest
 from pydantic import ValidationError
 
 from pandrator.logic.speech_markup import plain_speech_markup
-from pandrator.web import models as m
 from pandrator.web import performance_plans as plans
+from pandrator.web import plan_blocks
 from pandrator.web.performance_schemas import (
     PerformanceItem,
     PerformancePreviewRequest,
@@ -125,7 +125,7 @@ def test_xml_plan_seeds_dictionary_structure_and_preserves_analysis(case):
     assert saved.status_code == 200, saved.get_json()
 
     with case["services"]["database"].session() as session:
-        first = session.get(m.GenerationSegment, case["segment_ids"][0])
+        first = plan_blocks.block_by_id(session, case["segment_ids"][0])
         first.speech_plan_json = {
             "speech_xml": _xml(first.id, first.text, speaker="c1")
         }

@@ -3,6 +3,7 @@
 import pytest
 from sqlalchemy import func, select
 
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.models import (
@@ -10,7 +11,6 @@ from pandrator.web.models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
-    GenerationSegment,
 )
 
 
@@ -82,7 +82,7 @@ def _segment_state(case, segment_ids):
                 row.plan_revision_id,
             )
             for segment_id in segment_ids
-            if (row := session.get(GenerationSegment, segment_id)) is not None
+            if (row := plan_blocks.block_by_id(session, segment_id)) is not None
         }
 
 

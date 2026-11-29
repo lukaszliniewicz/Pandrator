@@ -213,7 +213,7 @@ def resolve_tts_language_support(
 
     cache_key = (
         "tts_language_support",
-        catalogue._service_config_cache_key(settings),
+        catalogue._service_config_cache_key(settings, _service_config_cache),
         *(str(settings.get(name) or "") for name in _LANGUAGE_SUPPORT_SETTING_KEYS),
     )
     hit = _service_config_cache.get(cache_key)

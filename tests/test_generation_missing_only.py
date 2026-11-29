@@ -5,24 +5,36 @@ import threading
 import unittest
 import uuid
 import wave
+from copy import deepcopy
 from datetime import timedelta
 from unittest.mock import patch
 
 from sqlalchemy import func, select
 
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_audio_identity import IDENTITY_KEY
+from pandrator.web.generation_operations import get_generation_run_coverage
+from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
 from pandrator.web.models import (
     Artifact,
     AudioTake,
     GenerationRun,
     GenerationSegment,
     Job,
+    OutputAssembly,
+    SessionRecord,
+    generation_run_takes_table,
     utcnow,
 )
+from pandrator.web.session_purge import SessionPurgeService
 from pandrator.web.tts_providers import TtsCapabilities
-from pandrator.web.workspace import RevisionConflict
+from pandrator.web.workspace import (
+    RevisionConflict,
+    expected_output_assembly_snapshot,
+    stable_hash,
+)
 
 
 class GenerationMissingOnlyTests(unittest.TestCase):
@@ -51,7 +63,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
     def test_segment_null_rejection_and_mixed_field_update_preserve_contract(self):
         _session_id, _revision, ids = self._create_case(texts=["Original"])
         with self.database.session() as session:
-            original = session.get(GenerationSegment, ids[0])
+            original = plan_blocks.block_by_id(session, ids[0])
             revision = original.revision
             original_silence = original.silence_after_ms
         headers = {**self.headers, "If-Match": f'"{revision}"'}
@@ -62,7 +74,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         self.assertEqual(422, response.status_code)
         self.assertEqual("silence_after_ms cannot be null.", response.get_json()["error"]["message"])
         with self.database.session() as session:
-            unchanged = session.get(GenerationSegment, ids[0])
+            unchanged = plan_blocks.block_by_id(session, ids[0])
             self.assertEqual(("Original", revision, original_silence), (unchanged.text, unchanged.revision, unchanged.silence_after_ms))
         response = self.client.patch(
             f"/api/v1/generation-segments/{ids[0]}",
@@ -70,7 +82,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         )
         self.assertEqual(200, response.status_code, response.get_json())
         with self.database.session() as session:
-            changed = session.get(GenerationSegment, ids[0])
+            changed = plan_blocks.block_by_id(session, ids[0])
             self.assertEqual(("Changed", "Spoken", 250, revision + 1), (changed.text, changed.optimized_text, changed.silence_after_ms, changed.revision))
 
     def setUp(self):
@@ -185,7 +197,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 metadata=metadata,
             )
             with self.database.session() as session:
-                segment = session.get(GenerationSegment, segment_id)
+                segment = plan_blocks.block_by_id(session, segment_id)
                 segment.status = "completed"
                 take = AudioTake(
                     generation_segment_id=segment_id,
@@ -201,7 +213,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
 
     def _segment_revision(self, segment_id):
         with self.database.session() as session:
-            return session.get(GenerationSegment, segment_id).revision
+            return plan_blocks.block_by_id(session, segment_id).revision
 
     def _job_payload(self, job_id):
         with self.database.session() as session:
@@ -226,7 +238,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         session_id, _revision, segment_ids = self._create_case()
         self._seed_completed(session_id, segment_ids[:-1], self._override())
         with self.database.session() as session:
-            failed = session.get(GenerationSegment, segment_ids[-1])
+            failed = plan_blocks.block_by_id(session, segment_ids[-1])
             failed.status = "failed"
 
         preview = self.client.post(
@@ -265,7 +277,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             {"text": "Edited text"},
         )
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_ids[1])
+            segment = plan_blocks.block_by_id(session, segment_ids[1])
             take = session.get(AudioTake, old_takes[segment_ids[1]])
             self.assertEqual("stale", segment.status)
             self.assertEqual("stale", take.status)
@@ -491,6 +503,226 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 expected_selection_hash=body["selection_hash"],
             )
 
+    # --- the snapshot holds the identities the run compares ---
+
+    def _late_character(self, session_id):
+        from pandrator.web.generation_controls import save_generation_controls
+
+        with self.database.immediate_session() as edit:
+            save_generation_controls(
+                edit, session_id, expected_revision=0,
+                characters=[{"id": "late", "display_name": "Late"}],
+            )
+
+    def _stale_case(self):
+        session_id, _revision, segment_ids = self._create_case()
+        self._seed_completed(session_id, segment_ids, self._override())
+        self._back_to_ready([segment_ids[-1]])
+        return session_id
+
+    def test_a_cast_edit_around_the_selection_refuses_a_stale_start(self):
+        """The guard is taken before the selection and compared at the freeze.
+
+        The selection's session holds no read snapshot (SQLite's legacy mode
+        does not BEGIN for SELECTs), so an edit can land before the selection
+        reads, while it reads or after it; all three lie between the two
+        guards. The two ends of that window are driven here.
+        """
+        import pandrator.web.generation_selection as selection_module
+        from pandrator.web.generation_start_preparation import SNAPSHOT_GUARD_CONFLICT
+
+        real = selection_module.compute_selection
+        for when in ("before", "after"):
+            with self.subTest(edit=when):
+                session_id = self._stale_case()
+                seen = []
+
+                def then_edit(*args, _when=when, _session_id=session_id, _seen=seen, **kwargs):
+                    if _when == "before":
+                        self._late_character(_session_id)
+                    selection = real(*args, **kwargs)
+                    if _when == "after":
+                        self._late_character(_session_id)
+                    _seen.append(selection["mode"])
+                    return selection
+
+                with patch.object(selection_module, "compute_selection", then_edit):
+                    with self.assertRaisesRegex(RevisionConflict, SNAPSHOT_GUARD_CONFLICT):
+                        self.generation.prepare_start(
+                            session_id, run_override=self._override(), stale_only=True
+                        )
+                self.assertEqual(["stale"], seen)
+
+    def test_a_cast_edit_between_the_two_guards_refuses_a_stale_start(self):
+        import pandrator.web.generation_start_preparation as preparation
+        from pandrator.web.generation_start_preparation import SNAPSHOT_GUARD_CONFLICT
+
+        session_id = self._stale_case()
+        real = preparation.snapshot_guard
+        calls = []
+
+        def then_edit(session, *args, **kwargs):
+            value = real(session, *args, **kwargs)
+            if not calls:
+                self._late_character(session_id)
+            calls.append(value)
+            return value
+
+        with patch.object(preparation, "snapshot_guard", then_edit):
+            with self.assertRaisesRegex(RevisionConflict, SNAPSHOT_GUARD_CONFLICT):
+                self.generation.prepare_start(
+                    session_id, run_override=self._override(), stale_only=True
+                )
+        # The selection's guard and the freeze's, and the edit between them.
+        self.assertEqual(2, len(calls))
+        self.assertNotEqual(calls[0], calls[1])
+        # Its control, without the edit landing in between, prepares.
+        prepared = self.generation.prepare_start(
+            session_id, run_override=self._override(), stale_only=True
+        )
+        try:
+            self.assertIsNotNone(prepared["selection_snapshot_guard"])
+            self.assertEqual(prepared["selection_snapshot_guard"], prepared["snapshot_guard"])
+        finally:
+            self.generation.cleanup_prepared_start(prepared)
+
+    def test_a_missing_only_start_takes_no_selection_guard(self):
+        session_id, _revision, segment_ids = self._create_case()
+        self._seed_completed(session_id, segment_ids[:-1], self._override())
+        prepared = self.generation.prepare_start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        try:
+            self.assertIsNone(prepared["selection_snapshot_guard"])
+            self.assertEqual({}, prepared["reusable_take_identities"])
+        finally:
+            self.generation.cleanup_prepared_start(prepared)
+
+    def _stored_identities(self, run_id):
+        with self.database.session() as session:
+            return dict(
+                (session.get(GenerationRun, run_id).settings_snapshot_json or {}).get(
+                    "generation_audio_identities"
+                )
+                or {}
+            )
+
+    def test_a_missing_only_start_stores_the_identities_of_the_blocks_it_renders(self):
+        session_id, revision_id, segment_ids = self._create_case()
+        self._seed_completed(session_id, segment_ids[:-1], self._override())
+        started = self.generation.start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        stored = self._stored_identities(started["id"])
+        self.assertEqual([segment_ids[-1]], list(stored))
+        with self.database.session() as session:
+            from pandrator.web.generation_audio_identity import plan_audio_identities
+
+            snapshot = dict(
+                session.get(GenerationRun, started["id"]).settings_snapshot_json or {}
+            )
+            whole = plan_audio_identities(session, revision_id, snapshot)
+        self.assertEqual(segment_ids, list(whole))
+        for segment_id, identity in stored.items():
+            self.assertEqual(whole[segment_id], identity)
+
+    def test_an_explicit_start_stores_the_identities_of_the_blocks_it_renders(self):
+        session_id, revision_id, segment_ids = self._create_case()
+        self._seed_completed(session_id, segment_ids, self._override())
+        requested = [segment_ids[0], segment_ids[2]]
+        started = self.generation.start(
+            session_id, run_override=self._override(), segment_ids=requested
+        )
+        stored = self._stored_identities(started["id"])
+        self.assertEqual(requested, list(stored))
+        with self.database.session() as session:
+            from pandrator.web.generation_audio_identity import plan_audio_identities
+
+            snapshot = dict(
+                session.get(GenerationRun, started["id"]).settings_snapshot_json or {}
+            )
+            whole = plan_audio_identities(session, revision_id, snapshot)
+        self.assertEqual(segment_ids, list(whole))
+        for segment_id, identity in stored.items():
+            self.assertEqual(whole[segment_id], identity)
+
+    def test_a_stale_only_start_stores_the_identities_of_the_blocks_it_renders(self):
+        session_id, revision_id, segment_ids = self._create_case()
+        self._seed_completed(session_id, segment_ids, self._override())
+        self._back_to_ready([segment_ids[-1]])
+        started = self.generation.start(
+            session_id, run_override=self._override(), stale_only=True
+        )
+        self.assertEqual(
+            [segment_ids[-1]], self._job_payload(started["job_id"])["segment_ids"]
+        )
+        stored = self._stored_identities(started["id"])
+        self.assertEqual([segment_ids[-1]], list(stored))
+        with self.database.session() as session:
+            from pandrator.web.generation_audio_identity import plan_audio_identities
+
+            snapshot = dict(
+                session.get(GenerationRun, started["id"]).settings_snapshot_json or {}
+            )
+            whole = plan_audio_identities(session, revision_id, snapshot)
+        self.assertEqual(segment_ids, list(whole))
+        for segment_id, identity in stored.items():
+            self.assertEqual(whole[segment_id], identity)
+
+    def _distinct_stored_identities(self, take_ids) -> None:
+        """Give each take's artifact its own identity, so equality is no accident.
+
+        The marker sits beside the compared fields, so every blocked take stays
+        reusable: the identity covers settings, voice and performance, and two
+        takes of the same settings are otherwise identical.
+        """
+        from pandrator.web.generation_audio_identity import IDENTITY_KEY
+
+        with self.database.immediate_session() as session:
+            for index, take_id in enumerate(take_ids):
+                artifact = session.get_one(
+                    Artifact, session.get_one(AudioTake, take_id).artifact_id
+                )
+                metadata = dict(artifact.metadata_json or {})
+                artifact.metadata_json = {
+                    **metadata,
+                    IDENTITY_KEY: {
+                        **metadata[IDENTITY_KEY],
+                        "test_marker": f"identity-{index}",
+                    },
+                }
+
+    def test_a_stale_selection_hands_over_the_fingerprints_it_judged(self):
+        from pandrator.web.generation_selection import (
+            compute_selection,
+            stored_identity_fingerprint,
+        )
+
+        session_id, revision_id, segment_ids = self._create_case()
+        takes = self._seed_completed(session_id, segment_ids, self._override())
+        self._back_to_ready([segment_ids[-1]])
+        self._distinct_stored_identities([takes[sid] for sid in segment_ids[:3]])
+        snapshot = self._resolved(session_id, self._override())
+        with self.database.session() as session:
+            stale = compute_selection(session, revision_id, snapshot, "stale")
+            missing = compute_selection(session, revision_id, snapshot, "missing")
+            expected = {
+                segment_id: stored_identity_fingerprint(
+                    session.get_one(
+                        Artifact, session.get_one(AudioTake, take_id).artifact_id
+                    ).metadata_json
+                )
+                for segment_id, take_id in stale["preserve_take_ids"].items()
+            }
+        self.assertEqual(segment_ids[:3], list(stale["preserve_take_ids"]))
+        self.assertEqual(expected, stale["preserve_identity_fingerprints"])
+        self.assertEqual(3, len(set(expected.values())))
+        self.assertEqual({}, missing["preserve_identity_fingerprints"])
+        preview = self.generation.preview_selection(
+            session_id, run_override=self._override(), stale_only=True
+        )
+        self.assertNotIn("preserve_identity_fingerprints", preview)
+
     def test_identity_context_stays_lazy_outside_stale_preview(self):
         session_id, _revision, segment_ids = self._create_case(texts=["A"])
         self._seed_completed(session_id, segment_ids, self._override())
@@ -516,9 +748,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         revisions = {}
         with self.database.session() as session:
             for segment_id in segment_ids:
-                revisions[segment_id] = session.get(
-                    GenerationSegment, segment_id
-                ).revision
+                revisions[segment_id] = plan_blocks.block_by_id(session, segment_id).revision
         self.generation.update_segments(
             session_id,
             [
@@ -680,26 +910,34 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                     )
                 )
             )
+            # Only the edited block was rendered; the run lists the others.
             self.assertEqual(
-                set(segment_ids),
-                {take.generation_segment_id for take in run_takes},
+                [segment_ids[2]],
+                [take.generation_segment_id for take in run_takes],
             )
-            for take in run_takes:
-                self.assertEqual("completed", take.status)
-                self.assertTrue(take.is_active)
-            by_segment = {take.generation_segment_id: take for take in run_takes}
-            # Preserved rows keep their historical artifact and parent linkage.
-            for preserved_id in (segment_ids[0], segment_ids[1], segment_ids[3]):
-                self.assertEqual(
-                    before_artifacts[preserved_id], by_segment[preserved_id].artifact_id
-                )
-                self.assertEqual(
-                    old_take_ids[preserved_id], by_segment[preserved_id].parent_take_id
-                )
+            rendered = run_takes[0]
+            self.assertEqual("completed", rendered.status)
+            self.assertTrue(rendered.is_active)
+            listed = dict(session.execute(
+                select(
+                    generation_run_takes_table.c.block_id,
+                    generation_run_takes_table.c.take_id,
+                ).where(generation_run_takes_table.c.run_id == started["id"])
+            ).tuples().all())
+            # Preserved rows are the takes the blocks already had, listed.
+            self.assertEqual(
+                {
+                    segment_id: old_take_ids[segment_id]
+                    for segment_id in (segment_ids[0], segment_ids[1], segment_ids[3])
+                },
+                listed,
+            )
+            for take_id in listed.values():
+                self.assertTrue(session.get(AudioTake, take_id).is_active)
             # The edited row got fresh audio.
             self.assertNotEqual(
                 before_artifacts[segment_ids[2]],
-                by_segment[segment_ids[2]].artifact_id,
+                rendered.artifact_id,
             )
             # Old takes and artifacts survive untouched.
             for take_id in old_take_ids.values():
@@ -713,9 +951,543 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                         metadata[IDENTITY_KEY],
                         (artifact.metadata_json or {}).get(IDENTITY_KEY),
                     )
-            edited = session.get(GenerationSegment, segment_ids[2])
+            edited = plan_blocks.block_by_id(session, segment_ids[2])
             self.assertEqual("completed", edited.status)
 
+    # --- what a run keeps, it lists ---
+
+    def _render(self, started):
+        """Run the queued generation job with the stubbed speech engine."""
+        from pydub import AudioSegment
+
+        payload = self._job_payload(started["job_id"])
+        calls = []
+        capabilities = TtsCapabilities(batch_synthesis=False, streaming_batch=False)
+
+        def synthesize(text, _settings, **_kwargs):
+            calls.append(text)
+            return AudioSegment.silent(duration=20)
+
+        with (
+            patch.object(self.handlers.tts_providers, "synthesize", side_effect=synthesize),
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=capabilities,
+            ),
+        ):
+            finished = self.handlers.run_generation(
+                {
+                    "generation_run_id": started["id"],
+                    "segment_ids": payload["segment_ids"],
+                    "operation": payload["operation"],
+                },
+                lambda *_: None,
+                threading.Event(),
+            )
+        # The queue settles the job when the handler returns; these tests call
+        # the handler directly, so the row is settled here.
+        with self.database.session() as session:
+            job = session.get(Job, started["job_id"])
+            if job is not None and job.status in {"queued", "running"}:
+                job.status = "succeeded"
+        return finished, calls
+
+    def _listed(self, run_id):
+        with self.database.session() as session:
+            return sorted(
+                session.execute(
+                    select(
+                        generation_run_takes_table.c.block_id,
+                        generation_run_takes_table.c.take_id,
+                    ).where(generation_run_takes_table.c.run_id == run_id)
+                ).tuples()
+            )
+
+    def _run_resolved(self, run_id, segment_ids):
+        with self.database.session() as session:
+            return resolve_generation_run_take_ids(
+                session,
+                session.get(GenerationRun, run_id),
+                segment_ids=list(segment_ids),
+            )
+
+    def _back_to_ready(self, segment_ids):
+        with self.database.session() as session:
+            for segment_id in segment_ids:
+                plan_blocks.block_by_id(session, segment_id).status = "ready"
+
+    def _run_missing_only(self, session_id, source_ids, rendered_ids):
+        """A missing-only start that keeps ``source_ids`` and renders the rest."""
+        self._back_to_ready(rendered_ids)
+        started = self.generation.start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        self.assertEqual(rendered_ids, self._job_payload(started["job_id"])["segment_ids"])
+        finished, calls = self._render(started)
+        self.assertEqual("completed", finished["status"])
+        self.assertEqual(len(rendered_ids), len(calls))
+        self.assertEqual(
+            sorted(self._kept(source_ids).items()),
+            self._listed(started["id"]),
+        )
+        return started
+
+    def _kept(self, segment_ids):
+        with self.database.session() as session:
+            return {
+                take.generation_segment_id: take.id
+                for take in session.scalars(
+                    select(AudioTake).where(
+                        AudioTake.generation_segment_id.in_(segment_ids),
+                        AudioTake.is_active.is_(True),
+                    )
+                )
+            }
+
+    def test_a_missing_only_run_that_renders_some_blocks_finishes_completed_and_adds_no_take(self):
+        session_id, _revision, segment_ids = self._create_case()
+        sources = self._seed_completed(session_id, segment_ids[:-1], self._override())
+        started = self._run_missing_only(session_id, segment_ids[:-1], [segment_ids[-1]])
+        with self.database.session() as session:
+            self.assertEqual(
+                "completed", session.get(GenerationRun, started["id"]).status
+            )
+            own = list(
+                session.scalars(
+                    select(AudioTake).where(
+                        AudioTake.generation_run_id == started["id"]
+                    )
+                )
+            )
+            # Only the block it rendered has a take of the run.
+            self.assertEqual(
+                [segment_ids[-1]], [take.generation_segment_id for take in own]
+            )
+            self.assertEqual(sorted(sources.items()), self._listed(started["id"]))
+            # A kept block still holds the take it had, active and unchanged.
+            for take_id in sources.values():
+                self.assertTrue(session.get(AudioTake, take_id).is_active)
+
+    def test_the_coverage_of_a_run_that_lists_takes_counts_them_as_its_own_audio(self):
+        session_id, revision, segment_ids = self._create_case()
+        self._seed_completed(session_id, segment_ids[:-1], self._override())
+        started = self._run_missing_only(session_id, segment_ids[:-1], [segment_ids[-1]])
+        self.assertEqual(
+            {
+                "run_id": started["id"],
+                "plan_revision_id": revision,
+                "audio_version_side": "after",
+                "included_count": 4,
+                "effective_audio_count": 4,
+                # The copies made this four of four before, three of them
+                # inherited from the take they shared an artifact with.
+                "run_audio_count": 4,
+                "inherited_audio_count": 3,
+                "generated_audio_count": 1,
+                "missing_audio_count": 0,
+                "unavailable_artifact_count": 0,
+                "missing_file_count": 0,
+                "missing_segment_ordinals": [],
+                "export_ready": True,
+            },
+            get_generation_run_coverage(self.database, started["id"]),
+        )
+
+    def test_selecting_another_take_after_the_run_leaves_its_audio_unchanged(self):
+        session_id, _revision, segment_ids = self._create_case()
+        sources = self._seed_completed(session_id, segment_ids[:-1], self._override())
+        started = self._run_missing_only(session_id, segment_ids[:-1], [segment_ids[-1]])
+        before = self._run_resolved(started["id"], segment_ids)
+        self.assertEqual(sources[segment_ids[0]], before[segment_ids[0]])
+        with self.database.session() as session:
+            original = session.get(AudioTake, sources[segment_ids[0]])
+            alternate = AudioTake(
+                generation_segment_id=segment_ids[0],
+                artifact_id=original.artifact_id,
+                settings_hash=original.settings_hash,
+                duration_ms=original.duration_ms,
+                status="completed",
+                is_active=False,
+            )
+            session.add(alternate)
+            session.flush()
+            alternate_id = alternate.id
+        self.generation.select_take(
+            segment_ids[0], alternate_id, self._segment_revision(segment_ids[0])
+        )
+        with self.database.session() as session:
+            self.assertEqual(
+                [alternate_id],
+                list(
+                    session.scalars(
+                        select(AudioTake.id).where(
+                            AudioTake.generation_segment_id == segment_ids[0],
+                            AudioTake.is_active.is_(True),
+                        )
+                    )
+                ),
+            )
+        # The run's audio is what it kept, not what the block selects now.
+        self.assertEqual(before, self._run_resolved(started["id"], segment_ids))
+
+    def test_deleting_the_run_that_made_a_listed_take_keeps_it_without_a_run(self):
+        session_id, _revision, segment_ids = self._create_case()
+        first = self.generation.start(session_id, run_override=self._override())
+        self._render(first)
+        kept_take_ids = self._kept(segment_ids[:-1])
+        second = self._run_missing_only(session_id, segment_ids[:-1], [segment_ids[-1]])
+        coverage = get_generation_run_coverage(self.database, second["id"])
+        resolved = self._run_resolved(second["id"], segment_ids)
+        self.assertEqual(kept_take_ids, {k: v for k, v in resolved.items() if k != segment_ids[-1]})
+
+        self.generation.delete_run(first["id"])
+
+        with self.database.session() as session:
+            for segment_id, take_id in kept_take_ids.items():
+                take = session.get(AudioTake, take_id)
+                self.assertIsNotNone(take, segment_id)
+                self.assertIsNone(take.generation_run_id)
+                path = self.services["paths"].managed_path(
+                    session.get(Artifact, take.artifact_id).relative_path
+                )
+                self.assertTrue(path.is_file())
+            # The take the second run rendered belonged to the deleted run only.
+            self.assertEqual(
+                {segment_ids[-1]},
+                {
+                    take.generation_segment_id
+                    for take in session.scalars(
+                        select(AudioTake).where(
+                            AudioTake.generation_segment_id == segment_ids[-1]
+                        )
+                    )
+                },
+            )
+        self.assertEqual(coverage, get_generation_run_coverage(self.database, second["id"]))
+        self.assertEqual(resolved, self._run_resolved(second["id"], segment_ids))
+
+    def test_deleting_a_run_that_only_listed_leaves_every_take_and_selection(self):
+        session_id, _revision, segment_ids = self._create_case()
+        first = self.generation.start(session_id, run_override=self._override())
+        self._render(first)
+        second = self._run_missing_only(session_id, segment_ids[:-1], [segment_ids[-1]])
+        listed = dict(self._listed(second["id"]))
+        self.assertEqual(set(segment_ids[:-1]), set(listed))
+        with self.database.session() as session:
+            before = sorted(
+                (
+                    take.id,
+                    take.generation_run_id,
+                    take.artifact_id,
+                    take.is_active,
+                    take.revision,
+                )
+                for take in session.scalars(
+                    select(AudioTake).where(
+                        AudioTake.generation_segment_id.in_(segment_ids[:-1])
+                    )
+                )
+            )
+
+        self.generation.delete_run(second["id"])
+
+        with self.database.session() as session:
+            after = sorted(
+                (
+                    take.id,
+                    take.generation_run_id,
+                    take.artifact_id,
+                    take.is_active,
+                    take.revision,
+                )
+                for take in session.scalars(
+                    select(AudioTake).where(
+                        AudioTake.generation_segment_id.in_(segment_ids[:-1])
+                    )
+                )
+            )
+            self.assertEqual(before, after)
+            for take_id in listed.values():
+                take = session.get(AudioTake, take_id)
+                self.assertEqual(first["id"], take.generation_run_id)
+                self.assertTrue(take.is_active)
+                self.assertTrue(
+                    self.services["paths"]
+                    .managed_path(session.get(Artifact, take.artifact_id).relative_path)
+                    .is_file()
+                )
+        self.assertEqual([], self._listed(second["id"]))
+
+    def test_purging_the_session_leaves_no_list_row(self):
+        session_id, _revision, segment_ids = self._create_case()
+        first = self.generation.start(session_id, run_override=self._override())
+        self._render(first)
+        started = self._run_missing_only(session_id, segment_ids[:-1], [segment_ids[-1]])
+        self.assertEqual(3, len(self._listed(started["id"])))
+        with self.database.session() as session:
+            record_revision = session.get(SessionRecord, session_id).revision
+        trashed = self.services["sessions"].trash(session_id, record_revision)
+        purge = SessionPurgeService(self.database, self.services["paths"])
+        preview = purge.preview(session_id)
+        self.assertTrue(preview["can_purge"], preview)
+        result = purge.purge(session_id, trashed.revision, preview["impact_token"])
+        self.assertEqual("complete", result["state"])
+        with self.database.session() as session:
+            self.assertEqual(
+                0,
+                session.scalar(
+                    select(func.count()).select_from(generation_run_takes_table)
+                ),
+            )
+            self.assertEqual(
+                0,
+                session.scalar(
+                    select(func.count())
+                    .select_from(GenerationRun)
+                    .where(GenerationRun.session_id == session_id)
+                ),
+            )
+
+    # --- the pauses a run assembles ---
+
+    def _repaused_case(self):
+        """A book whose sentence pause was changed after its plan was made."""
+        session_id, _revision, ids = self._create_case(
+            texts=["One.", "Two.", "Three.", "Four."], name="pauses"
+        )
+        settings = self.services["workspace_settings"]
+        current = settings.get(session_id, "audio")
+        settings.patch(session_id, "audio", current["revision"], {"sentence_silence_ms": 400})
+        return session_id, ids
+
+    def _assembled_pauses(self, session_id, run_id):
+        """Assemble the run and return the pause the output put after each block."""
+        queued = self.generation.create_assembly(
+            session_id, generation_run_id=run_id, run_override={"output": {"format": "wav"}}
+        )
+        result = self.handlers.assemble_generation_output(
+            {"output_assembly_id": queued["id"]}, lambda *_: None, threading.Event()
+        )
+        with self.database.session() as session:
+            takes = session.get(Artifact, result["artifact_id"]).metadata_json["takes"]
+        return [item["silence_after_ms"] for item in takes]
+
+    def test_a_missing_only_run_assembles_the_pauses_a_full_run_assembles(self):
+        full_session, _full_ids = self._repaused_case()
+        full = self.generation.start(full_session, run_override=self._override())
+        finished, _calls = self._render(full)
+        self.assertEqual("completed", finished["status"])
+        full_pauses = self._assembled_pauses(full_session, full["id"])
+        # Every block takes the run's sentence pause; the last has none.
+        self.assertEqual([400, 400, 400, 0], full_pauses)
+
+        # The same book with its middle blocks already rendered: a
+        # missing-only run renders the first and the last, keeps the others.
+        partial_session, ids = self._repaused_case()
+        self._seed_completed(partial_session, ids[1:3], self._override())
+        partial = self.generation.start(
+            partial_session, run_override=self._override(), missing_only=True
+        )
+        self.assertEqual([ids[0], ids[3]], self._job_payload(partial["job_id"])["segment_ids"])
+        finished, _calls = self._render(partial)
+        self.assertEqual("completed", finished["status"])
+        self.assertEqual(full_pauses, self._assembled_pauses(partial_session, partial["id"]))
+
+    def test_an_assembly_of_each_run_stays_fresh_against_that_run(self):
+        """A later run's pause map is its own; neither assembly holds keys."""
+        from pandrator.web.workspace import find_matching_output_assembly
+
+        session_id, ids = self._repaused_case()
+        # Nothing is rendered yet, so the missing-only run names every block.
+        first = self.generation.start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        self.assertEqual(ids, self._job_payload(first["job_id"])["segment_ids"])
+        finished, _calls = self._render(first)
+        self.assertEqual("completed", finished["status"])
+        first_assembly, _pauses = self._assembled(session_id, first["id"])
+        # Block 0 alone is missing again: the others keep the run's takes.
+        self._back_to_ready([ids[0]])
+        second = self.generation.start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        self.assertEqual([ids[0]], self._job_payload(second["job_id"])["segment_ids"])
+        finished, _calls = self._render(second)
+        self.assertEqual("completed", finished["status"])
+        second_assembly, _pauses = self._assembled(session_id, second["id"])
+        resolved = self._resolved(session_id, {"output": {"format": "wav"}})
+        with self.database.session() as session:
+            for run_id, assembly_id in (
+                (first["id"], first_assembly.id),
+                (second["id"], second_assembly.id),
+            ):
+                match, _expected, _hash = find_matching_output_assembly(
+                    session,
+                    session_id=session_id,
+                    run=session.get(GenerationRun, run_id),
+                    resolved_settings_snapshot=resolved,
+                )
+                self.assertIsNotNone(match, run_id)
+                self.assertEqual(assembly_id, match.id)
+                resolved_settings = session.get(
+                    OutputAssembly, assembly_id
+                ).settings_json["resolved"]
+                self.assertNotIn("speech_boundary_keys", resolved_settings)
+
+    # --- a run frozen before every block kept its pause ---
+
+    def _run_with_partial_map(self):
+        """A completed run whose stored map leaves the blocks it kept out.
+
+        A 0.15 start for some blocks froze the rendered ones alone and paired
+        the voice gap over those alone, so the map covers the first and the
+        last block and the first carries a gap its neighbour does not warrant.
+        The whole book's pause is 400 ms.
+        """
+        session_id, ids = self._repaused_case()
+        self._seed_completed(session_id, ids[1:3], self._override())
+        started = self.generation.start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        finished, _calls = self._render(started)
+        self.assertEqual("completed", finished["status"])
+        with self.database.session() as session:
+            run = session.get(GenerationRun, started["id"])
+            whole = run.settings_snapshot_json["speech_boundaries"]
+            partial = {
+                ids[0]: {**whole[ids[0]], "silence_after_ms": 700},
+                ids[3]: dict(whole[ids[3]]),
+            }
+            run.settings_snapshot_json = {
+                **run.settings_snapshot_json,
+                "speech_boundaries": partial,
+            }
+        return session_id, ids, started["id"], partial
+
+    def _assembled(self, session_id, run_id):
+        """Assemble the run and return its assembly row and take silences."""
+        queued = self.generation.create_assembly(
+            session_id, generation_run_id=run_id,
+            run_override={"output": {"format": "wav"}},
+        )
+        result = self.handlers.assemble_generation_output(
+            {"output_assembly_id": queued["id"]}, lambda *_: None, threading.Event()
+        )
+        with self.database.session() as session:
+            assembly = session.get(OutputAssembly, queued["id"])
+            takes = session.get(Artifact, result["artifact_id"]).metadata_json["takes"]
+        return assembly, [item["silence_after_ms"] for item in takes]
+
+    def test_a_partial_run_map_is_repaired_for_assembly_and_export(self):
+        session_id, ids, run_id, _partial = self._run_with_partial_map()
+        assembly, pauses = self._assembled(session_id, run_id)
+        # The whole re-frozen map: the kept blocks take the run's 400 ms, the
+        # stored 700 ms on the first block is gone, the last has no pause.
+        self.assertEqual([400, 400, 400, 0], pauses)
+        resolved = self._resolved(session_id, {"output": {"format": "wav"}})
+        with self.database.session() as session:
+            run = session.get(GenerationRun, run_id)
+            expected = expected_output_assembly_snapshot(session, run, resolved)
+        self.assertEqual(set(ids), set(expected["speech_boundaries"]))
+        self.assertEqual(
+            expected["speech_boundaries"],
+            assembly.settings_json["resolved"]["speech_boundaries"],
+        )
+        # The expected and the stored map agree, so exporting the new assembly
+        # directly does not ask to reassemble it.
+        result = self.handlers.export(
+            {
+                "session_id": session_id,
+                "settings": {**dict(resolved["output"]), "generation_run_id": run_id},
+                "resolved_settings_snapshot": resolved,
+            },
+            lambda *_args: None,
+            threading.Event(),
+        )
+        self.assertTrue(result["artifact_ids"])
+
+    def test_an_assembly_of_a_partial_map_is_not_exported_as_it_stands(self):
+        session_id, _ids, run_id, partial = self._run_with_partial_map()
+        assembly, _pauses = self._assembled(session_id, run_id)
+        # What an assembly made before the fix stored: the partial map it was
+        # built from, and the hash of that snapshot.
+        with self.database.session() as session:
+            row = session.get(OutputAssembly, assembly.id)
+            resolved = deepcopy(row.settings_json["resolved"])
+            resolved["speech_boundaries"] = partial
+            row.settings_json = {**row.settings_json, "resolved": resolved}
+            row.settings_hash = stable_hash(resolved)
+        resolved = self._resolved(session_id, {"output": {"format": "wav"}})
+        with self.assertRaisesRegex(
+            ValueError,
+            "synchronization/output settings changed.*Reassemble",
+        ):
+            self.handlers.export(
+                {
+                    "session_id": session_id,
+                    "settings": {**dict(resolved["output"]), "generation_run_id": run_id},
+                    "resolved_settings_snapshot": resolved,
+                },
+                lambda *_args: None,
+                threading.Event(),
+            )
+
+    def test_a_partial_run_map_is_repaired_for_the_block_list(self):
+        session_id, ids, run_id, _partial = self._run_with_partial_map()
+        _assembly, pauses = self._assembled(session_id, run_id)
+        # A page that starts after the first block, so its rows are kept
+        # blocks the stored map leaves out.
+        listing = self.generation.list_segments(
+            session_id,
+            generation_run_id=run_id,
+            cursor=1,
+            limit=2,
+            fields=["id", "assembly_silence_after_ms"],
+            take_history="selected",
+        )
+        self.assertEqual([ids[1], ids[2]], [item["id"] for item in listing["items"]])
+        self.assertEqual(
+            [400, 400],
+            [item["assembly_silence_after_ms"] for item in listing["items"]],
+        )
+        self.assertEqual(
+            pauses[1:3],
+            [item["assembly_silence_after_ms"] for item in listing["items"]],
+        )
+
+    def test_a_partial_run_map_that_cannot_be_refrozen_is_still_read(self):
+        from pandrator.web import speech_boundaries
+
+        session_id, _ids, run_id, _partial = self._run_with_partial_map()
+
+        def failing(*_args, **_kwargs):
+            raise ValueError("the pause map cannot be rebuilt")
+
+        with (
+            patch.object(speech_boundaries, "freeze_boundaries", failing),
+            self.assertLogs(
+                "pandrator.web.speech_boundaries", level="WARNING"
+            ) as logs,
+        ):
+            _assembly, pauses = self._assembled(session_id, run_id)
+            listing = self.generation.list_segments(
+                session_id,
+                generation_run_id=run_id,
+                cursor=0,
+                limit=2,
+                fields=["id", "assembly_silence_after_ms"],
+                take_history="selected",
+            )
+        # The stored map as a pre-fix export read it, not the rebuilt one: the
+        # first block keeps its 700 ms and the blocks the map leaves out fall
+        # back to their stored pause.
+        self.assertEqual([700, 250, 250, 0], pauses)
+        self.assertEqual(
+            [700, 250],
+            [item["assembly_silence_after_ms"] for item in listing["items"]],
+        )
+        self.assertTrue(any(run_id in line for line in logs.output), logs.output)
 
 if __name__ == "__main__":
     unittest.main()

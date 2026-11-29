@@ -7,6 +7,7 @@ from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.generation_audio_identity import AudioIdentityContext
 from pandrator.web.project_speech_reference_capture import (
@@ -69,7 +70,7 @@ def test_history_identity_never_loads_a_foreign_managed_voice(project):
         segments=[{"text": "A private reference must stay private.", "language": "en"}])
     segment_id = r.f.services.generation.list_segments(p.source["id"])["items"][0]["id"]
     with r.f.case.database.immediate_session() as session:
-        session.get_one(m.GenerationSegment, segment_id).voice_id = private["id"]
+        plan_blocks.block_by_id(session, segment_id).voice_id = private["id"]
     actor, _token = api_actor(r.f.case, r.f.users.alice_id, r.f.users.workspace_id)
     materialized = []
 
@@ -80,7 +81,7 @@ def test_history_identity_never_loads_a_foreign_managed_voice(project):
     event.listen(Session, "loaded_as_persistent", loaded)
     try:
         with execution_actor_scope(actor), r.f.case.database.snapshot_session() as session:
-            segment = session.get_one(m.GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             result = AudioIdentityContext(session, {"tts": {
                 "service": "audio_cpp", "model": MODEL, "voice": "workshop-reference",
                 "voice_mode_version": 0, "casting_enabled": False,

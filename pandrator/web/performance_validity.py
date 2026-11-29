@@ -16,11 +16,11 @@ from __future__ import annotations
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping, Set
+from collections.abc import Iterable, Mapping, Set
 from copy import deepcopy
 from dataclasses import dataclass
 from difflib import SequenceMatcher
-from typing import Any
+from typing import Any, Protocol
 
 from sqlalchemy import select
 
@@ -32,7 +32,7 @@ from pandrator.logic.speech_performance import (
 )
 
 from . import models as m
-from .performance_annotations import plan_annotations
+from . import performance_entries
 from .speech_annotation_records import normalized_record, record_annotation, record_markup
 
 # Elements whose own text is spoken. Events and delivery controls only
@@ -539,7 +539,13 @@ def fit_entry(
         return None
 
 
-def plan_characters(plan: m.PerformancePlan) -> list[dict[str, Any]]:
+class PlanSettings(Protocol):
+    """A plan, stored or built for one preview, as reading its settings needs it."""
+
+    settings_json: Any
+
+
+def plan_characters(plan: PlanSettings) -> list[dict[str, Any]]:
     value = (plan.settings_json or {}).get("character_dictionary") or []
     return deepcopy(value) if isinstance(value, list) else []
 
@@ -610,15 +616,14 @@ def judge_block(
 
 
 def segment_entry(
+    session,
     plan: m.PerformancePlan,
     segment: m.GenerationSegment,
     annotations: Mapping[str, Mapping[str, Any]],
 ) -> tuple[str, Mapping[str, Any] | None]:
     """``judge_block`` for one block of the plan's revision."""
 
-    unit = next(
-        (item for item in plan.units_json if str(item["id"]) == segment.id), None
-    )
+    unit = performance_entries.unit_map(session, plan, [segment.id]).get(segment.id)
     return judge_block(
         unit,
         annotations.get(segment.id),
@@ -635,6 +640,169 @@ def segment_entry(
     )
 
 
+def _only_text_changed(
+    unit: performance_entries.UnitScalars | None,
+    spoken_text: str,
+    *,
+    removed: bool,
+    structure: Mapping[str, Any],
+    segment_id: str,
+    characters: list[dict[str, Any]] | None,
+) -> bool:
+    """Whether a scalar unit differs from its block in its text alone.
+
+    The minimal unit holds only ``text_hash`` and the structure fields the unit
+    stores, so ``judge_block`` can settle every test up to its text test and
+    then finds no record to fit. Asked again with the block's own text hash in
+    place of the unit's, it returns ``unchanged`` exactly when every structure
+    field is present and equal: the text is then the only thing left to
+    compare, and ``fit_entry`` decides it with the whole unit.
+    """
+
+    if unit is None:
+        return False
+    probe = {**unit.minimal_unit(), "text_hash": content_hash(spoken_text)}
+    early, _record = judge_block(
+        probe,
+        None,
+        spoken_text=spoken_text,
+        removed=removed,
+        structure=structure,
+        segment_id=segment_id,
+        characters=characters,
+    )
+    return early == UNCHANGED
+
+
+def _whole_validity(
+    session,
+    plan: m.PerformancePlan,
+    rows,
+    *,
+    annotations: Mapping[str, Mapping[str, Any]] | None,
+    counts_only: bool,
+    characters: list[dict[str, Any]],
+) -> PlanValidity:
+    """``plan_validity`` over every block the plan's revision lists.
+
+    Each row is judged from its unit's scalar values, with ``judge_block``
+    itself. The minimal unit a scalar read builds holds only ``text_hash`` and
+    the structure fields the unit stores: that is exactly what ``judge_block``
+    reads before it calls ``fit_entry``, so the branches for removed or blank
+    text, no unit, a missing or different structure field, and an unchanged
+    text hash give the same answer as the whole unit would. A row whose text
+    alone changed is a fit candidate: ``fit_entry`` may read any key of the
+    unit and the whole record, so only those rows read both.
+    """
+
+    scalars = performance_entries.unit_scalars(session, plan)
+    if annotations is None and not counts_only:
+        # A full result freezes the record of every unchanged block, nearly
+        # the whole plan: one read of all records costs less than reading
+        # them by block in chunks, and it serves the fit candidates as well.
+        annotations = performance_entries.annotations(session, plan)
+    settled: list[str | None] = []
+    candidates: list[int] = []
+    seen: set[str] = set()
+    for index, (
+        segment_id, _ordinal, text, optimized_text, removed,
+        speaker, language, node_kind, provenance,
+    ) in enumerate(rows):
+        unit = scalars.get(segment_id)
+        if unit is not None:
+            seen.add(segment_id)
+        spoken = optimized_text or text or ""
+        structure = block_structure(speaker, language, node_kind, provenance)
+        early, _record = judge_block(
+            None if unit is None else unit.minimal_unit(),
+            None,
+            spoken_text=spoken,
+            removed=bool(removed),
+            structure=structure,
+            segment_id=segment_id,
+            characters=characters,
+        )
+        if early == REVIEW and _only_text_changed(
+            unit,
+            spoken,
+            removed=bool(removed),
+            structure=structure,
+            segment_id=segment_id,
+            characters=characters,
+        ):
+            settled.append(None)
+            candidates.append(index)
+        else:
+            settled.append(early)
+    judged: dict[str, tuple[str, Mapping[str, Any] | None]] = {}
+    if candidates:
+        candidate_ids = [rows[index][0] for index in candidates]
+        units = performance_entries.unit_map(session, plan, candidate_ids)
+        # Only a candidate whose entry holds a record can fit (``fit_entry``
+        # returns None for None); the scalar read already knows which those
+        # are, so the others are judged with no record read for them.
+        records = (
+            annotations
+            if annotations is not None
+            else performance_entries.annotations(
+                session,
+                plan,
+                [
+                    block_id
+                    for block_id in candidate_ids
+                    if scalars[block_id].has_record
+                ],
+            )
+        )
+        for index in candidates:
+            (
+                segment_id, _ordinal, text, optimized_text, removed,
+                speaker, language, node_kind, provenance,
+            ) = rows[index]
+            judged[segment_id] = judge_block(
+                units.get(segment_id),
+                records.get(segment_id),
+                spoken_text=optimized_text or text or "",
+                removed=bool(removed),
+                structure=block_structure(speaker, language, node_kind, provenance),
+                segment_id=segment_id,
+                characters=characters,
+            )
+    # ``counts_only`` reads no record of an unchanged block.
+    unchanged_records: Mapping[str, Mapping[str, Any]] = (
+        annotations if annotations is not None else {}
+    )
+    entries: dict[str, dict[str, Any]] = {}
+    changed: list[str] = []
+    review: list[tuple[int, str]] = []
+    for index, (
+        segment_id, ordinal, text, optimized_text, _removed,
+        _speaker, _language, _node_kind, _provenance,
+    ) in enumerate(rows):
+        spoken = optimized_text or text or ""
+        row_state = settled[index]
+        record: Mapping[str, Any] | None = None
+        if row_state is None:
+            row_state, record = judged[segment_id]
+        elif row_state == UNCHANGED:
+            record = unchanged_records.get(segment_id)
+        if row_state == SILENT:
+            if segment_id in scalars:
+                changed.append(segment_id)
+            continue
+        if row_state != UNCHANGED:
+            changed.append(segment_id)
+        if row_state == REVIEW:
+            review.append((int(ordinal), segment_id))
+        elif record is not None and not counts_only:
+            entries[segment_id] = {
+                "text_hash": content_hash(spoken),
+                "annotation": deepcopy(dict(record)),
+            }
+    changed.extend(segment_id for segment_id in scalars if segment_id not in seen)
+    return PlanValidity(entries, tuple(changed), tuple(review))
+
+
 def plan_validity(
     session,
     plan: m.PerformancePlan,
@@ -642,6 +810,7 @@ def plan_validity(
     *,
     annotations: Mapping[str, Mapping[str, Any]] | None = None,
     counts_only: bool = False,
+    block_ids: Iterable[str] | None = None,
 ) -> PlanValidity:
     """Judge every plan entry against the revision's current blocks.
 
@@ -649,28 +818,46 @@ def plan_validity(
     (``STRUCTURE_FIELDS``) match its unit; an edit to its text alone may still
     fit (``fit_entry``); anything else needs review. ``counts_only`` leaves
     ``entries`` empty, for a plan read that needs only the changed and review
-    blocks.
+    blocks. ``block_ids`` judges only those blocks, for an edit that needs the
+    entries of the blocks it touches; the state of each of them is the same as
+    in a whole-revision judgement.
+
+    The whole revision is judged in two steps: ``unit_scalars`` settles every
+    block the unit's own hashes and structure can settle, and only the blocks
+    whose text changed read their whole unit and record (see
+    ``_whole_validity``).
     """
 
-    if annotations is None:
-        annotations = plan_annotations(session, plan)
+    wanted = (
+        None if block_ids is None else list(dict.fromkeys(str(v) for v in block_ids))
+    )
     characters = plan_characters(plan)
-    units = {str(unit["id"]): unit for unit in plan.units_json}
-    rows = session.execute(
-        select(
-            m.GenerationSegment.id,
-            m.GenerationSegment.ordinal,
-            m.GenerationSegment.text,
-            m.GenerationSegment.optimized_text,
-            m.GenerationSegment.removed,
-            m.GenerationSegment.speaker,
-            m.GenerationSegment.language,
-            m.GenerationSegment.node_kind,
-            m.GenerationSegment.speech_block_provenance_json,
+    statement = select(
+        m.GenerationSegment.id,
+        m.GenerationSegment.ordinal,
+        m.GenerationSegment.text,
+        m.GenerationSegment.optimized_text,
+        m.GenerationSegment.removed,
+        m.GenerationSegment.speaker,
+        m.GenerationSegment.language,
+        m.GenerationSegment.node_kind,
+        m.GenerationSegment.speech_block_provenance_json,
+    ).where(m.GenerationSegment.plan_revision_id == revision_id)
+    if wanted is not None:
+        statement = statement.where(m.GenerationSegment.id.in_(wanted))
+    rows = session.execute(statement.order_by(m.GenerationSegment.ordinal)).all()
+    if wanted is None:
+        return _whole_validity(
+            session,
+            plan,
+            rows,
+            annotations=annotations,
+            counts_only=counts_only,
+            characters=characters,
         )
-        .where(m.GenerationSegment.plan_revision_id == revision_id)
-        .order_by(m.GenerationSegment.ordinal)
-    ).all()
+    if annotations is None:
+        annotations = performance_entries.annotations(session, plan, wanted)
+    units = performance_entries.unit_map(session, plan, wanted)
     entries: dict[str, dict[str, Any]] = {}
     changed: list[str] = []
     review: list[tuple[int, str]] = []
@@ -713,6 +900,7 @@ __all__ = [
     "REVIEW",
     "REVIEW_MESSAGE",
     "STRUCTURE_FIELDS",
+    "PlanSettings",
     "PlanValidity",
     "block_structure",
     "fit_entry",

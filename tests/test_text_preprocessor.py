@@ -1,7 +1,12 @@
+import re
+import tempfile
 import unittest
 from concurrent.futures import Future
+from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
+from pandrator.logic import sentence_segmenter
+from pandrator.logic.text_pipeline_cache import TextPipelineCache, active, using
 from pandrator.logic.text_preprocessor import (
     CHUNK_SIZE,
     _ensure_line_terminal_punctuation,
@@ -938,6 +943,103 @@ class AudiobookSegmentationTests(unittest.TestCase):
         self.assertEqual(
             _extend_split_index_past_closing_punctuation('“Stop!” next', 6), 7
         )
+
+
+class TextPipelineCacheSeamTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.cache_path = Path(self.temporary.name) / "cache" / "text-pipeline.sqlite3"
+
+    def _cache(self) -> TextPipelineCache:
+        cache = TextPipelineCache(self.cache_path)
+        self.addCleanup(cache.close)
+        return cache
+
+    @staticmethod
+    def _split(text: str) -> list[str]:
+        return [part for part in re.split(r"(?<=[.!?])\s+", text) if part]
+
+    def test_records_are_equal_uncached_cold_and_warm(self):
+        # The two libraries are stubbed at their own calls, so the cache
+        # answers for them on the warm run and Pandrator's rules run as ever.
+        normalizer = MagicMock()
+        normalizer.normalize.side_effect = lambda core, **_kwargs: core.replace("3", "three")
+        segmenter = MagicMock()
+        segmenter.split.side_effect = lambda paragraph, **_options: self._split(paragraph)
+        settings = {
+            "language": "en",
+            "max_sentence_length": 200,
+            "enable_sentence_splitting": True,
+            "enable_sentence_appending": False,
+            "enable_nemo_normalization": True,
+            "tts_service": "XTTS",
+        }
+        text = "The first sentence has 3 words. A second one.\n\nA new paragraph."
+
+        with (
+            patch("pandrator.logic.nemo_normalizer._cache_identity", return_value={"language": "en"}),
+            patch("pandrator.logic.sentence_segmenter._cache_identity", return_value={"model": "stub"}),
+            patch("pandrator.logic.nemo_normalizer._get_normalizer", return_value=normalizer),
+            patch("pandrator.logic.sentence_segmenter._create_segmenter", return_value=segmenter),
+            patch.object(sentence_segmenter, "_SEGMENTER", None),
+            patch.object(sentence_segmenter, "_SEGMENTER_FAILED_AT", None),
+        ):
+            uncached = preprocess_text(text, settings)
+            cold_cache = self._cache()
+            with using(cold_cache):
+                cold = preprocess_text(text, settings)
+            cold_cache.close()
+            library_calls = (normalizer.normalize.call_count, segmenter.split.call_count)
+            warm_cache = self._cache()
+            with using(warm_cache):
+                warm = preprocess_text(text, settings)
+
+        self.assertIn("three", repr(uncached))
+        self.assertEqual(uncached, cold)
+        self.assertEqual(uncached, warm)
+        self.assertGreater(cold_cache.misses, 0)
+        self.assertEqual(0, warm_cache.misses)
+        self.assertEqual(
+            library_calls, (normalizer.normalize.call_count, segmenter.split.call_count)
+        )
+
+    @patch("pandrator.logic.text_preprocessor.sentence_segmenter.is_available")
+    @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text")
+    def test_dialogue_context_decides_the_chunking_before_the_model_is_asked(
+        self, split_text, is_available
+    ):
+        split_text.side_effect = self._split
+        settings = {
+            "language": "en",
+            "max_sentence_length": 200,
+            "enable_sentence_splitting": True,
+            "enable_sentence_appending": False,
+            "enable_nemo_normalization": False,
+            "tts_service": "XTTS",
+            "audiobook_preparation": True,
+            "audiobook_dialogue_flow": "auto",
+        }
+        text = "A sentence. " * 2000
+
+        with using(self._cache()):
+            records = preprocess_text(text, settings)
+
+        is_available.assert_not_called()
+        self.assertTrue(records)
+
+    def test_active_is_none_after_using_exits_normally_or_by_an_exception(self):
+        cache = self._cache()
+
+        with using(cache):
+            self.assertIs(cache, active())
+        self.assertIsNone(active())
+
+        with self.assertRaises(RuntimeError):
+            with using(cache):
+                raise RuntimeError("cancel")
+        self.assertIsNone(active())
+
 
 if __name__ == "__main__":
     unittest.main()

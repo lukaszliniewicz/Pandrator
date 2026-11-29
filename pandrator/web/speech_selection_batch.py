@@ -13,6 +13,7 @@ from sqlalchemy import select
 from pandrator.logic.speech_sound_markup import insert_sound_markers, split_sound_markup
 
 from . import models as m
+from . import performance_entries, plan_blocks
 from . import performance_plans as plans
 from . import speech_selection as core
 from .generation_controls import get_generation_controls
@@ -20,8 +21,8 @@ from .performance_schemas import PerformancePlanCreateRequest
 from .settings_policy import RevisionConflict, stable_hash
 from .sound_project_commands import write_version
 from .source_management import assert_session_idle
+from .speech_plan_context import plan_signature_parts
 from .speech_plan_preview import _runtime_settings
-from .speech_plan_workspace import plan_signature
 from .speech_selection_batch_schemas import (
     SpeechSelectionBatchApplyRequest,
     SpeechSelectionBatchRequest,
@@ -36,6 +37,7 @@ class _BatchState:
     characters: list[dict[str, Any]]
     controls_revision: int
     signature: str
+    block_hashes: dict[str, str]
     tts: dict[str, Any]
     audio: dict[str, Any]
     runtime: dict[str, Any]
@@ -108,23 +110,21 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
     if plan is None or revision is None or revision.plan_id != plan.id or plan.active_revision_id != revision_id:
         raise RevisionConflict("The selected speech plan changed. Refresh the active revision.")
     ids = list(dict.fromkeys(item["segment_id"] for item in changes))
-    segments = {
-        row.id: row for row in session.scalars(
-            select(m.GenerationSegment).where(m.GenerationSegment.id.in_(ids))
-        )
-    }
+    segments = plan_blocks.blocks_in_revision(session, revision_id, ids)
     for item in changes:
         segment = segments.get(item["segment_id"])
-        if segment is None or segment.plan_revision_id != revision_id or segment.removed:
+        if segment is None or segment.removed:
             raise KeyError(item["segment_id"])
         if segment.revision != item["expected_segment_revision"]:
             raise RevisionConflict("The selected speech block changed. Refresh it before editing.")
     controls = get_generation_controls(session, session_id)
     characters = deepcopy(controls.get("characters") or [])
     controls_revision = int(controls.get("revision") or 0)
-    signature = plan_signature(session, revision_id)
+    signature, block_hashes = plan_signature_parts(session, revision_id)
     adopted = core._current_adopted(session, revision_id, signature)
-    annotations = plans._annotations(session, adopted) if adopted else {}
+    annotations = (
+        performance_entries.annotations(session, adopted, ids) if adopted else {}
+    )
     workspace = core._service(services, "workspace_settings")
     tts = deepcopy(workspace.get_in_session(session, session_id, "tts")["effective"])
     audio = deepcopy(workspace.get_in_session(session, session_id, "audio")["effective"])
@@ -220,21 +220,19 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
         "sound_candidate": sound_candidate,
     })
     return _BatchState(
-        revision_id, adopted, characters, controls_revision, signature, tts, audio,
-        runtime, segments, texts, sources, candidates, records, base_sound.plan,
-        base_sound.revision, base_sound.current, sound_candidate, sound_changes, guard,
+        revision_id, adopted, characters, controls_revision, signature, block_hashes,
+        tts, audio, runtime, segments, texts, sources, candidates, records,
+        base_sound.plan, base_sound.revision, base_sound.current, sound_candidate,
+        sound_changes, guard,
     )
 
 
 def _compile(services: Any, session, session_id: str, state: _BatchState, detailed: bool):
     ids = list(state.candidates)
     transient = core._transient_plan(
-        session, session_id, state.revision_id, ids[0], state.candidates[ids[0]],
+        session, session_id, state.revision_id, state.candidates,
         state.characters, state.controls_revision, state.signature, state.runtime,
     )
-    for unit in transient.units_json:
-        if unit["id"] in state.candidates:
-            unit["speech_xml"] = state.candidates[unit["id"]]
     summaries = []
     details = []
     profile = None
@@ -330,18 +328,32 @@ def apply_speech_selection_batch(
         context_max_chars=int(state.runtime.get("performance_context_max_chars", 4000)),
         copy_from_id=state.adopted.id if state.adopted else None,
     )
-    new_plan = plans.create_plan(session, session_id, request_plan, state.tts)
-    edited = plans.edit_annotations(
-        session, new_plan, expected_version=new_plan.version,
-        items=[
-            {"segment_id": segment_id, "speech_xml": state.candidates[segment_id], "locked": True}
-            for segment_id in state.candidates
-        ],
-        unlock_locked=True,
+    items = [
+        {"segment_id": segment_id, "speech_xml": state.candidates[segment_id],
+         "locked": True}
+        for segment_id in state.candidates
+    ]
+    amended = (
+        plans.amend_adopted_plan(
+            session, session_id, request_plan, state.tts,
+            source=state.adopted, signature=state.signature,
+            block_hashes=state.block_hashes, items=items, unlock_locked=True,
+        )
+        if state.adopted is not None
+        else None
     )
-    adopted = plans.adopt_plan(
-        session, new_plan, expected_version=edited["version"], accept_unanalysed=True,
-    )
+    if amended is not None:
+        new_plan, adopted = amended
+    else:
+        new_plan = plans.create_plan(session, session_id, request_plan, state.tts)
+        edited = plans.edit_annotations(
+            session, new_plan, expected_version=new_plan.version,
+            items=items,
+            unlock_locked=True,
+        )
+        adopted = plans.adopt_plan(
+            session, new_plan, expected_version=edited["version"], accept_unanalysed=True,
+        )
     patch = {
         setting: True
         for request_key, setting in (

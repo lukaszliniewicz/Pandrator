@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter
-from copy import deepcopy
 
 from sqlalchemy import select
 
@@ -14,6 +13,7 @@ from pandrator.logic.speech_markup import parse_speech_markup, plain_speech_mark
 from pandrator.logic.speech_markup_edits import join_speech_markup, slice_speech_markup
 
 from . import models as m
+from . import plan_blocks
 from .access.generation_resource_policy import require_generation_content_write
 from .generation_cast_runtime import remap_markup
 from .generation_controls import get_generation_controls
@@ -42,13 +42,17 @@ def copy_unchanged_annotations(
     reads the same at the target as when ``previous`` was planned.
 
     The walk has no step limit, so it reaches every ancestor that
-    ``ancestor_adopted_plan`` can name; a revisited revision ends it.
+    ``ancestor_adopted_plan`` can name; a revisited revision ends it. A block a
+    revision replaced inside itself is followed through the successor recorded
+    in ``generation_block_parents``.
     """
+    from . import performance_entries
     from .performance_annotations import plan_annotations as _annotations
     from .speech_annotation_records import normalized_record, record_markup
     from .speech_plan_context import semantic_context_window
 
-    chain, visited = [], set()
+    chain: list[tuple[str, dict[str, list[str]]]] = []
+    visited = set()
     cursor = revision_id
     while cursor != previous.plan_revision_id:
         if cursor in visited:
@@ -62,14 +66,39 @@ def copy_unchanged_annotations(
                 "The performance source is not an ancestor of this speech plan."
             )
         operation = revision.operation_json or {}
-        chain.append(operation.get("lineage") or {})
+        chain.append(
+            (
+                str(cursor),
+                {
+                    str(source_id): [str(child) for child in children]
+                    for source_id, children in (
+                        operation.get("lineage") or {}
+                    ).items()
+                },
+            )
+        )
         cursor = (
             operation.get("target_revision_id")
             if operation.get("action") == "restore"
             else revision.parent_revision_id
         )
-    mapping = {unit["id"]: [unit["id"]] for unit in previous.units_json}
-    for lineage in reversed(chain):
+    # The block behind each unit as the previous revision lists it now: that
+    # revision may have given one of its blocks a successor after the unit was
+    # written, and lineage alone does not record that.
+    previous_units = performance_entries.units(session, previous)
+    previous_listed: dict[str, str] = plan_blocks.listed_successors(
+        session,
+        previous.plan_revision_id,
+        [str(unit["id"]) for unit in previous_units],
+    )
+    source_rows: dict[str, str] = {
+        str(unit["id"]): previous_listed.get(str(unit["id"]), str(unit["id"]))
+        for unit in previous_units
+    }
+    mapping = {
+        unit["id"]: [source_rows[str(unit["id"])]] for unit in previous_units
+    }
+    for step_revision_id, lineage in reversed(chain):
         mapping = {
             old: list(
                 dict.fromkeys(
@@ -78,20 +107,34 @@ def copy_unchanged_annotations(
             )
             for old, ids in mapping.items()
         }
-    source_units = {unit["id"]: unit for unit in previous.units_json}
+        listed = plan_blocks.listed_successors(
+            session,
+            step_revision_id,
+            [child for ids in mapping.values() for child in ids],
+        )
+        if listed:
+            mapping = {
+                old: [listed.get(child, child) for child in ids]
+                for old, ids in mapping.items()
+            }
+    source_units = {unit["id"]: unit for unit in previous_units}
     targets = {unit["id"]: unit for unit in units}
     if annotations is None:
         annotations = _annotations(session, previous)
-    segment_rows = {
-        row.id: row
-        for row in session.scalars(
-            select(m.GenerationSegment).where(
-                m.GenerationSegment.plan_revision_id.in_(
-                    [previous.plan_revision_id, revision_id]
-                ),
+    # A shared block appears once per revision that lists it, so each revision
+    # is read on its own: a row's ordinal and removal belong to one listing.
+    def revision_rows(revision_id: str) -> dict[str, m.GenerationSegment]:
+        return {
+            row.id: row
+            for row in session.scalars(
+                select(m.GenerationSegment).where(
+                    m.GenerationSegment.plan_revision_id == revision_id,
+                )
             )
-        )
-    }
+        }
+
+    old_rows = revision_rows(previous.plan_revision_id)
+    new_rows = revision_rows(revision_id)
 
     def structure_key(row):
         xml = (row.speech_plan_json or {}).get("speech_xml")
@@ -108,7 +151,7 @@ def copy_unchanged_annotations(
     target_counts = Counter(child for ids in mapping.values() for child in ids)
     old_contexts, new_contexts = {}, {}
     if context_settings is not None:
-        old_contexts = semantic_context_window(previous.units_json, context_settings)
+        old_contexts = semantic_context_window(previous_units, context_settings)
         new_contexts = semantic_context_window(units, context_settings)
     seed = {}
     for old, ids in mapping.items():
@@ -120,9 +163,14 @@ def copy_unchanged_annotations(
             for key in ("spoken_text", "speaker", "voice", "language")
         ):
             continue
-        if structure_key(segment_rows[old]) != structure_key(segment_rows[ids[0]]):
+        old_row, new_row = old_rows.get(source_rows[old]), new_rows.get(ids[0])
+        if (
+            old_row is None
+            or new_row is None
+            or structure_key(old_row) != structure_key(new_row)
+        ):
             continue
-        record = deepcopy(annotations.get(old))
+        record = annotations.get(old)
         if record is None:
             continue
         if (
@@ -146,10 +194,19 @@ def copy_unchanged_annotations(
     return seed
 
 
-def _reviewed_annotations(session, revision_id: str) -> dict:
-    """Read and validate one adopted plan once per topology operation."""
-    from .performance_annotations import plan_annotations as _annotations
-    from .speech_plan_context import plan_signature
+def _reviewed_annotations(
+    session, revision_id: str, block_ids, *, signature: str | None = None
+) -> dict:
+    """The adopted plan's entries that hold on this revision, for these blocks.
+
+    All of a fitting plan's entries for them; of a stale plan, the entries its
+    per-block judgement keeps (unchanged blocks and edits that still fit).
+    ``signature`` is the revision's signature when the caller has already read
+    it. Only the entries of the blocks an edit touches are read and judged.
+    """
+    from . import performance_entries
+    from .performance_validity import plan_validity
+    from .speech_plan_context import signature_matches
 
     adopted = session.scalar(
         select(m.PerformancePlan).where(
@@ -157,21 +214,34 @@ def _reviewed_annotations(session, revision_id: str) -> dict:
             m.PerformancePlan.status == "adopted",
         )
     )
-    if adopted is not None and adopted.base_signature == plan_signature(
-        session, revision_id
-    ):
-        return _annotations(session, adopted)
-    return {}
+    if adopted is None:
+        return {}
+    annotations = performance_entries.annotations(session, adopted, block_ids)
+    if signature_matches(session, revision_id, adopted.base_signature, live=signature):
+        return annotations
+    return {
+        key: entry["annotation"]
+        for key, entry in plan_validity(
+            session, adopted, revision_id, annotations=annotations, block_ids=block_ids
+        ).entries.items()
+    }
 
 
 def effective_markup(
-    session, segment, characters: list[dict], annotations: dict | None = None
+    session,
+    segment,
+    characters: list[dict],
+    annotations: dict | None = None,
+    *,
+    signature: str | None = None,
 ) -> str:
     """Use reviewed casting if present, otherwise the accepted source structure."""
     from .speech_annotation_records import record_markup
 
     if annotations is None:
-        annotations = _reviewed_annotations(session, segment.plan_revision_id)
+        annotations = _reviewed_annotations(
+            session, segment.plan_revision_id, [segment.id], signature=signature
+        )
     text = segment.optimized_text or segment.text
     xml = record_markup(annotations.get(segment.id, {}))
     xml = xml or (segment.speech_plan_json or {}).get("speech_xml")
@@ -187,11 +257,17 @@ def effective_markup(
 
 
 def project_split_markup(
-    session, segment, values: list[dict], speech_cursor: int, session_id: str
+    session,
+    segment,
+    values: list[dict],
+    speech_cursor: int,
+    session_id: str,
+    *,
+    signature: str | None = None,
 ) -> None:
     characters = get_generation_controls(session, session_id)["characters"]
     text = segment.optimized_text or segment.text
-    xml = effective_markup(session, segment, characters)
+    xml = effective_markup(session, segment, characters, signature=signature)
     parsed = parse_speech_markup(
         xml, expected_segment_id=segment.id, expected_text=text, characters=characters
     )
@@ -230,9 +306,13 @@ def project_split_markup(
         )
 
 
-def project_merge_markup(session, left, right, values: dict, session_id: str) -> None:
+def project_merge_markup(
+    session, left, right, values: dict, session_id: str, *, signature: str | None = None
+) -> None:
     characters = get_generation_controls(session, session_id)["characters"]
-    annotations = _reviewed_annotations(session, left.plan_revision_id)
+    annotations = _reviewed_annotations(
+        session, left.plan_revision_id, [left.id, right.id], signature=signature
+    )
     left_speech = left.optimized_text or left.text
     right_speech = right.optimized_text or right.text
     values["speech_plan_json"]["speech_xml"] = join_speech_markup(
@@ -387,7 +467,7 @@ def prepare_resegmentation(
             "Supply at most 199 strictly increasing character boundaries inside the range."
         )
     characters = get_generation_controls(session, session_id)["characters"]
-    annotations = _reviewed_annotations(session, current.id)
+    annotations = _reviewed_annotations(session, current.id, [row.id for row in selected])
     source_markup = {
         row.id: effective_markup(session, row, characters, annotations)
         for row in selected

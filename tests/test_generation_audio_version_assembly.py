@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import event, select
 
 import tests.test_web_audio_assembly as support
+from pandrator.web import plan_blocks
 from pandrator.web.export_inputs import resolve_export_inputs
 from pandrator.web.generation_audio_versions import (
     audio_version_take_ids,
@@ -37,7 +38,7 @@ def rig():
     try:
         fixture.segment_ids = fixture._plan_with_takes()
         with fixture.database.session() as session:
-            segments = [session.get(GenerationSegment, key) for key in fixture.segment_ids]
+            segments = [plan_blocks.block_by_id(session, key) for key in fixture.segment_ids]
             ownership = job_creation_ownership(session, session_id=fixture.record.id)
             root = GenerationRun(session_id=fixture.record.id,
                                  plan_revision_id=segments[0].plan_revision_id,
@@ -313,7 +314,7 @@ def test_matching_and_export_resolution_distinguish_sides_after_manual_selection
     assert snapshot == _assembly_snapshot(rig, queued_before)
 
     with rig.database.session() as session:
-        segment = session.get(GenerationSegment, rig.segment_ids[0])
+        segment = plan_blocks.block_by_id(session, rig.segment_ids[0])
         baseline = session.get(AudioTake, rig.before[segment.id])
         manual = AudioTake(generation_segment_id=segment.id, generation_run_id=rig.root_id,
                            artifact_id=baseline.artifact_id, status="completed", is_active=False)
@@ -351,7 +352,7 @@ def test_inline_export_variant_carries_exact_side_and_partial_baseline(rig, side
         manifest = deepcopy(run.audio_version_json)
         manifest["target_segment_ids"] = list(rig.segment_ids)
         run.audio_version_json = manifest
-        session.get(GenerationSegment, rig.segment_ids[1]).status = "failed"
+        plan_blocks.block_by_id(session, rig.segment_ids[1]).status = "failed"
     after = finish(rig, "partial")
     prepared = rig.generation.prepare_assembly(
         rig.record.id, generation_run_id=rig.run_id, audio_version_side=side,

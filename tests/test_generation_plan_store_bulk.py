@@ -22,6 +22,7 @@ from sqlalchemy import event, func, select
 
 from pandrator.logic import speech_markup
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.credentials import redact_inline_secrets
 from pandrator.web.generation_controls import save_generation_controls
 from pandrator.web.generation_plan_store import (
@@ -166,9 +167,9 @@ def _rows(case, revision_id: str) -> list[dict[str, Any]]:  # noqa: F811
         rows = []
         for segment in segments:
             row = {
-                column.key: getattr(segment, column.key)
-                for column in m.GenerationSegment.__table__.columns
-                if column.key not in ignored
+                name: getattr(segment, name)
+                for name in (*plan_blocks.STATE_FIELDS, *plan_blocks.TIMESTAMP_FIELDS)
+                if name not in ignored
             }
             plan = dict(row["speech_plan_json"])
             if "speech_xml" in plan:
@@ -319,11 +320,18 @@ def test_committed_prepared_rows_are_not_inserted_again(case):  # noqa: F811
     assert (first_parses, first_ids) == (0, [row["id"] for row in prepared.rows])
     assert prepared.consumed
     # A second, forced store would reuse segment ids that now exist.
+    with case["services"]["database"].session() as session:
+        before = session.scalar(select(func.count()).select_from(m.generation_blocks_table))
     second, second_ids, second_parses = _store(case, session_id, records, prepared, force_new=True)
     assert second != first
     assert second_parses == 3
-    assert not set(second_ids) & set(first_ids)
+    # Nothing changed, so the second revision lists the first's blocks: its IDs
+    # equal the first's and no block row was written again.
+    assert second_ids == first_ids
     assert _rows(case, second) == _rows(case, first)
+    with case["services"]["database"].session() as session:
+        after = session.scalar(select(func.count()).select_from(m.generation_blocks_table))
+    assert after == before
 
 
 def test_prepared_rows_stay_usable_after_a_rolled_back_store(case):  # noqa: F811

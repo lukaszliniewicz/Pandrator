@@ -26,6 +26,7 @@ from .models import (
     SpeechPlanReview,
 )
 from .outcome_plans import resolve_workflow_inputs
+from .plan_revision_operations import written_by_an_edit
 from .settings_policy import RevisionConflict
 from .workflow_inputs import workflow_transformations
 
@@ -426,7 +427,7 @@ def _subtitle_plan_state(
         active_revision
         and (
             session.get(SpeechPlanReview, active_revision.id)
-            or active_revision.operation_json
+            or written_by_an_edit(active_revision.operation_json)
             or (active_revision.settings_json or {}).get("_prepared_for_review")
             or session.scalar(
                 select(GenerationSegment.id)
@@ -500,6 +501,13 @@ def materialize_subtitle_generation_plan(
             source_revision_id=source_revision_id,
             source_artifact_id=source_artifact.id,
             db_session=publication_session,
+        )
+        # A cue that only moved is a new block; its audio comes across as it
+        # does when the plan is prepared again by hand.
+        from .speech_plan_audio_reuse import inherit_after_store
+
+        inherit_after_store(
+            publication_session, context.database, session_id, previous_revision_id, revision_id
         )
     if revision_id != previous_revision_id:
         destination = context._next_available_path(

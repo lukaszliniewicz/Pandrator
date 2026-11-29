@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -16,8 +17,9 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from pandrator.runtime import DataPaths
+from pandrator.runtime import DataPaths, startup_status
 
+from . import block_content as _block_content  # noqa: F401  (keeps each block's content hash)
 from .artifacts import ArtifactService
 from .database import SCHEMA_HEAD, Database, upgrade_database
 from .models import (
@@ -41,6 +43,9 @@ from .settings_identity import settings_workspace_id
 MIGRATION_VERSION = 1
 GENERATION_PROMOTION_VERSION = 1
 _SECRET_KEYS = {"api_key", "token", "password", "secret", "access_token", "refresh_token"}
+logger = logging.getLogger(__name__)
+
+logger = logging.getLogger(__name__)
 
 
 def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
@@ -63,6 +68,18 @@ def _load_json(path: Path) -> Any:
             return json.load(handle)
     except (OSError, json.JSONDecodeError):
         return None
+
+
+def _web_schema(path: Path) -> str | None:
+    """Return the Alembic revision recorded by a readable web database."""
+    if not path.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(path)) as connection:
+            row = connection.execute("SELECT version_num FROM alembic_version").fetchone()
+    except sqlite3.DatabaseError:
+        return None
+    return str(row[0]) if row else None
 
 
 def _redact_mapping(value: Any) -> Any:
@@ -110,11 +127,35 @@ def _legacy_session_rows(paths: DataPaths) -> list[dict[str, Any]]:
     return rows
 
 
+def _copy_sqlite_database(source: Path, target: Path) -> None:
+    """Copy one SQLite database with SQLite's own online backup.
+
+    In WAL mode a database file holds only what has been checkpointed: the
+    newest commits wait in the ``-wal`` file beside it, so a byte copy can miss
+    them and a copy taken during a write can be torn. The backup reads through
+    the source connection and writes one self-contained file.
+    """
+    try:
+        with (
+            closing(sqlite3.connect(source, timeout=30)) as source_connection,
+            closing(sqlite3.connect(target)) as target_connection,
+        ):
+            source_connection.backup(target_connection)
+    except sqlite3.DatabaseError:
+        # A damaged or non-database file is still worth keeping a copy of.
+        logger.warning("Could not back up %s with SQLite; copying its bytes instead.", source)
+        target.unlink(missing_ok=True)
+        shutil.copy2(source, target)
+
+
 def create_metadata_backup(paths: DataPaths) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     backup = paths.backups / f"pre-web-{stamp}"
     backup.mkdir(parents=True, exist_ok=False)
-    candidates = [paths.legacy_database, paths.database, paths.root / "global_settings.json", paths.root / "config.json"]
+    for database in (paths.legacy_database, paths.database):
+        if database.is_file():
+            _copy_sqlite_database(database, backup / database.name)
+    candidates = [paths.root / "global_settings.json", paths.root / "config.json"]
     for candidate in candidates:
         if candidate.is_file():
             shutil.copy2(candidate, backup / candidate.name)
@@ -249,6 +290,7 @@ def _import_generation(database: Database, legacy_path: Path, record: SessionRec
         for index, item in enumerate(normalized):
             number = str(item.get("sentence_number") or index + 1)
             segment = GenerationSegment(
+                plan_id=revision.plan_id,
                 plan_revision_id=revision.id,
                 ordinal=index,
                 source_segment_ids_json=[source_segments[index].id] if index < len(source_segments) else [],
@@ -301,20 +343,29 @@ def _import_generation(database: Database, legacy_path: Path, record: SessionRec
 
 def import_legacy_data(paths: DataPaths) -> dict[str, Any]:
     paths.ensure()
+    if not paths.migration_marker.is_file() and not paths.migration_in_progress.is_file():
+        recovered_schema = _web_schema(paths.database)
+        if recovered_schema is not None:
+            _atomic_json(
+                paths.migration_marker,
+                {
+                    "version": MIGRATION_VERSION,
+                    "status": "complete",
+                    "recovered_at": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+            logger.warning(
+                "The migration marker was missing; kept the existing database (schema %s).",
+                recovered_schema,
+            )
     if paths.migration_marker.is_file():
         result = _load_json(paths.migration_marker) or {
             "version": MIGRATION_VERSION,
             "status": "complete",
         }
-        current_schema: str | None = None
-        if paths.database.is_file():
-            try:
-                with closing(sqlite3.connect(paths.database)) as connection:
-                    row = connection.execute("SELECT version_num FROM alembic_version").fetchone()
-                current_schema = str(row[0]) if row else None
-            except sqlite3.DatabaseError:
-                current_schema = None
+        current_schema = _web_schema(paths.database)
         if current_schema != SCHEMA_HEAD:
+            startup_status.report(startup_status.BACKUP)
             create_metadata_backup(paths)
         upgrade_database(paths.database)
         promoted = 0
@@ -345,6 +396,10 @@ def import_legacy_data(paths: DataPaths) -> dict[str, Any]:
         return result
 
     backup = create_metadata_backup(paths)
+    _atomic_json(
+        paths.migration_in_progress,
+        {"status": "importing", "started_at": datetime.now(timezone.utc).isoformat()},
+    )
     if paths.database.exists():
         incomplete = paths.database.with_name(f"{paths.database.name}.incomplete-{new_id()}")
         paths.database.replace(incomplete)
@@ -426,8 +481,10 @@ def import_legacy_data(paths: DataPaths) -> dict[str, Any]:
             "completed_at": datetime.now(timezone.utc).isoformat(),
         }
         _atomic_json(paths.migration_marker, result)
+        paths.migration_in_progress.unlink(missing_ok=True)
         return result
     except Exception:
         if paths.database.exists():
             paths.database.unlink()
+        paths.migration_in_progress.unlink(missing_ok=True)
         raise

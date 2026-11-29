@@ -13,8 +13,14 @@ from .models import Artifact, AudioTake, GenerationSegment
 ActiveRow = tuple[GenerationSegment, AudioTake | None, Artifact | None]
 
 
-def active_rows(session: Session, segment_ids: set[str]) -> dict[str, list[ActiveRow]]:
-    """Fetch current take and artifact metadata in bounded SQL batches."""
+def active_rows(
+    session: Session, segment_ids: set[str], revision_id: str
+) -> dict[str, list[ActiveRow]]:
+    """Fetch current take and artifact metadata in bounded SQL batches.
+
+    ``revision_id`` is the speech plan revision the cues belong to: a block
+    several revisions list must be read through that one listing.
+    """
     rows: dict[str, list[ActiveRow]] = {}
     ordered = sorted(segment_ids)
     for start in range(0, len(ordered), 400):
@@ -25,7 +31,10 @@ def active_rows(session: Session, segment_ids: set[str]) -> dict[str, list[Activ
                 AudioTake.is_active.is_(True),
             ))
             .outerjoin(Artifact, Artifact.id == AudioTake.artifact_id)
-            .where(GenerationSegment.id.in_(ordered[start:start + 400]))
+            .where(
+                GenerationSegment.id.in_(ordered[start:start + 400]),
+                GenerationSegment.plan_revision_id == revision_id,
+            )
         )
         for segment, take, artifact in session.execute(query):
             rows.setdefault(segment.id, []).append((segment, take, artifact))

@@ -14,6 +14,7 @@ import wave
 import pytest
 from sqlalchemy import event, func, select
 
+from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_review import parse_summary_flag
@@ -128,7 +129,7 @@ def apply_repair(w):
             session, w["sid"], w["base_id"], operation
         )
         for segment_id in result["affected_segment_ids"]:
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             segment.status = "completed"
             session.add(
                 AudioTake(

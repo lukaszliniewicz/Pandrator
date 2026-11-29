@@ -36,6 +36,7 @@
     GenerationEditQueue,
     collectStaleSegmentIds
   } from './generation-edit-queue';
+  import { isSuccessorInPlace } from './generation-segment-adoption';
   import {
     BookOpenText,
     Download,
@@ -1383,6 +1384,7 @@
     regenerateMenuOpen = false;
     try {
       const previousRows = payload.items;
+      const pinnedRevision = payload.plan_revision_id;
       if (selectedRun) settingsSourceRunId = selectedRun.id;
       const independentChanges =
         'text' in changes && !('optimized_text' in changes)
@@ -1404,7 +1406,21 @@
           [updated.previous_segment_id, updated.id]
         ]);
       }
-      if (updated.id !== item.id) {
+      if (isSuccessorInPlace(pinnedRevision, item.id, updated)) {
+        // Same plan, same place, new block ID: whatever pointed at the row
+        // follows it, and the view stays as the user left it.
+        const follow = (id: string) => (id === item.id ? updated.id : id);
+        selectedRows = selectedRows.map(follow);
+        selectedRow = follow(selectedRow);
+        selectionAnchor = follow(selectionAnchor);
+        previewSegmentId = follow(previewSegmentId);
+        try {
+          await generationStore.refreshSegment(updated, loadOptions());
+        } catch {
+          // The edit is saved either way; a full reload settles the row.
+          await load(true, true);
+        }
+      } else if (updated.id !== item.id) {
         selectedRunId = '';
         selectedRow = '';
         selectedRows = [];
@@ -2022,7 +2038,7 @@
     if (!selectedHistoryRun || outputRunBusy(selectedHistoryRun.id)) return;
     if (
       !window.confirm(
-        `Delete ${selectedHistoryRun.label}, including its audio takes, assembled audio, timing repairs, and regeneration history? This cannot be undone.`
+        `Delete ${selectedHistoryRun.label}, with its assembled audio, timing repairs, regeneration history and the audio takes it made? Takes that a later speech plan or another run uses are kept. This cannot be undone.`
       )
     )
       return;
@@ -3363,7 +3379,7 @@
                 outputRunBusy(selectedHistoryRun?.id ?? selectedRun.id)}
               class="action text-red-500"
               title={selectedRun
-                ? 'Delete this run and its generated audio'
+                ? 'Delete this run and the audio only it uses'
                 : 'Choose a run from Audio view to delete it'}
               ><Trash2 size={14} /> Delete run</button
             >

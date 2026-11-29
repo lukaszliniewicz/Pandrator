@@ -809,3 +809,116 @@ def test_concurrent_duplicate_preparations_each_adopt_their_owned_files(harness:
     for prepared in (first, second):
         assert h.paths.managed_path(prepared.snapshot.relative_path).is_file()
         assert h.paths.managed_path(prepared.audio.relative_path).is_file()
+
+
+def project_owner(h: Harness) -> tuple[SpeechInputOwner, str]:
+    """A retained input owner with a project and its source session."""
+    with h.database.session() as session:
+        record = SessionRecord(name="Retained owner", workflow_kind="audiobook")
+        project = create_session_project(session, record, workspace_id=h.owner.workspace_id)
+        return SpeechInputOwner(h.owner.workspace_id, project.id, record.id), project.id
+
+
+def test_one_check_reads_each_owner_root_once(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    h = harness
+    owner, _project_id = project_owner(h)
+    capture = h.capture(owner=owner)
+    prepared = h.prepare(capture)
+    pin = h.publish(capture, prepared)
+
+    from pandrator.web.projects import artifact_identity
+
+    reads: list[str] = []
+    original = artifact_identity.session_project
+
+    def counting(session, session_id):
+        reads.append(session_id)
+        return original(session, session_id)
+
+    monkeypatch.setattr(artifact_identity, "session_project", counting)
+    with h.database.snapshot_session() as session:
+        speech_inputs.check_speech_input(
+            session, pin, owner=owner, audio_sha256=prepared.audio.content_hash
+        )
+
+    # The owner and both artifacts resolve the same session once, not six times.
+    assert reads == [owner.session_id]
+    # The answer is the one the unshared reads gave: a valid input passes here,
+    # and loading the same pin still returns its material.
+    assert h.load(pin, owner=owner)["audio_cpp_reference_text"] == "Reviewed source."
+
+
+def test_the_check_still_refuses_an_artifact_of_another_owner(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = harness
+    owner, project_id = project_owner(h)
+    capture = h.capture(owner=owner)
+    prepared = h.prepare(capture)
+    pin = h.publish(capture, prepared)
+    with h.database.session() as session:
+        other_record = SessionRecord(name="Other owner", workflow_kind="audiobook")
+        other = create_session_project(session, other_record, workspace_id=h.owner.workspace_id)
+        other_project_id = other.id
+    assert other_project_id != project_id
+
+    with h.database.snapshot_session() as session:
+        header = session.get(Artifact, pin["artifact_id"])
+        assert header is not None
+        # The row still matches the owner in the database; only this check's
+        # in-memory artifact moved. The roots cache must not stand in for it.
+        header.project_id = other_project_id
+        with pytest.raises(SpeechInputError, match="different owner or state"):
+            speech_inputs.check_speech_input(session, pin, owner=owner)
+
+
+def test_the_check_still_refuses_a_project_without_its_source_session(harness: Harness) -> None:
+    h = harness
+    owner, project_id = project_owner(h)
+    with h.database.session() as session:
+        from pandrator.web.projects.models import Project
+
+        # The schema refuses a project whose source session points elsewhere
+        # (trigger pandrator_project_graph_projects_update), so the root is
+        # broken the one way it can be: its source session is no longer there.
+        second = SessionRecord(name="Second session", workflow_kind="audiobook")
+        create_session_project(
+            session, second, workspace_id=h.owner.workspace_id, project_id=project_id
+        )
+        owner = SpeechInputOwner(h.owner.workspace_id, project_id, second.id)
+        project = session.get(Project, project_id)
+        assert project is not None and project.source_session_id is not None
+        source_session_id = project.source_session_id
+    assert source_session_id != owner.session_id
+    capture = h.capture(owner=owner)
+    prepared = h.prepare(capture)
+    pin = h.publish(capture, prepared)
+    with h.database.snapshot_session() as session:
+        speech_inputs.check_speech_input(session, pin, owner=owner)
+
+    with h.database.immediate_session() as session:
+        session.execute(delete(SessionRecord).where(SessionRecord.id == source_session_id))
+
+    with h.database.snapshot_session() as session:
+        with pytest.raises(SpeechInputError, match="owner roots disagree"):
+            speech_inputs.check_speech_input(session, pin, owner=owner)
+
+
+def test_each_check_reads_the_owner_roots_of_its_own_transaction(harness: Harness) -> None:
+    h = harness
+    owner, _project_id = project_owner(h)
+    capture = h.capture(owner=owner)
+    prepared = h.prepare(capture)
+    pin = h.publish(capture, prepared)
+
+    with h.database.snapshot_session() as session:
+        speech_inputs.check_speech_input(session, pin, owner=owner)
+
+    with h.database.immediate_session() as session:
+        workspace = session.get(Workspace, owner.workspace_id)
+        assert workspace is not None
+        workspace.state = "archived"
+
+    with h.database.snapshot_session() as session:
+        with pytest.raises(SpeechInputError, match="owner roots disagree"):
+            speech_inputs.check_speech_input(session, pin, owner=owner)

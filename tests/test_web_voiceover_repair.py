@@ -6,10 +6,11 @@ from unittest.mock import patch
 
 from pydub import AudioSegment
 from pydub.generators import Sine
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select
 
 from pandrator.logic.dubbing.audio_sync import align_audio_blocks
 from pandrator.logic.dubbing.models import AudioAlignmentBlock
+from pandrator.web import plan_blocks
 from pandrator.web.database import Database
 from pandrator.web.generation_review import revision_history
 from pandrator.web.job_identity import job_creation_ownership
@@ -24,9 +25,14 @@ from pandrator.web.models import (
     GenerationSegment,
     Job,
     Segment,
+    generation_run_takes_table,
 )
 from pandrator.web.sessions import SessionService
-from pandrator.web.voiceover_repair import _load_groups, advance_timing
+from pandrator.web.voiceover_repair import (
+    _load_groups,
+    advance_timing,
+    preview_early_blocks,
+)
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from pandrator.web.workspace import GenerationService, WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
@@ -212,7 +218,7 @@ class VoiceoverRepairTests(unittest.TestCase):
     def select_alternate_closing_take(self):
         segment_id = self.segment_ids[-1]
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, segment_id)
+            segment = plan_blocks.block_by_id(session, segment_id)
             expected_revision = segment.revision
             original = session.scalar(
                 select(AudioTake).where(
@@ -399,6 +405,28 @@ class VoiceoverRepairTests(unittest.TestCase):
             guard = accepted.operation_json[GUARD_KEY]
             self.assertEqual(guard["base_state_hash"], repair_state_hash(session, self.revision_id))
             self.assertEqual(guard["result_state_hash"], repair_state_hash(session, self.active()))
+        # The staged run reads back only the takes it made itself: the clones
+        # of unchanged takes and the ones it synthesised.
+        staged_id = result["generation_run_id"]
+        _staged_groups, staged_takes = _load_groups(self.handlers, staged_id, own_takes=True)
+        with self.database.session() as session:
+            staged_segments = int(
+                session.scalar(
+                    select(func.count())
+                    .select_from(GenerationSegment)
+                    .where(
+                        GenerationSegment.plan_revision_id == self.active(),
+                        GenerationSegment.removed.is_(False),
+                    )
+                )
+                or 0
+            )
+            owners = {
+                session.get(AudioTake, take_id).generation_run_id
+                for take_id in staged_takes.values()
+            }
+        self.assertEqual(staged_segments, len(staged_takes))
+        self.assertEqual({staged_id}, owners)
 
     def _generate_with_identity_probe(self, probe):
         """Generate, calling ``probe`` while a staged split's audio identities are computed."""
@@ -625,12 +653,12 @@ class VoiceoverRepairTests(unittest.TestCase):
                     "performance_context_after": 1,
                 },
             }
-            first = session.get(GenerationSegment, self.segment_ids[0])
+            first = plan_blocks.block_by_id(session, self.segment_ids[0])
             first.speech_block_provenance_json = {
                 **dict(first.speech_block_provenance_json or {}),
                 "section_id": "religious-history",
             }
-            closing = session.get(GenerationSegment, self.segment_ids[-1])
+            closing = plan_blocks.block_by_id(session, self.segment_ids[-1])
             closing.speech_block_provenance_json = {
                 **dict(closing.speech_block_provenance_json or {}),
                 "section_id": "discussion",
@@ -900,7 +928,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.second = "weil natürliche Sprache hier wichtiger ist."
         self.plan()
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, self.segment_ids[0])
+            segment = plan_blocks.block_by_id(session, self.segment_ids[0])
             segment.language = "de"
             run = session.get(GenerationRun, self.run_id)
             run.settings_snapshot_json = {
@@ -974,7 +1002,7 @@ class VoiceoverRepairTests(unittest.TestCase):
     def test_estimated_internal_timing_is_not_a_trusted_repair_anchor(self):
         self.plan()
         with self.database.session() as session:
-            segment = session.get(GenerationSegment, self.segment_ids[0])
+            segment = plan_blocks.block_by_id(session, self.segment_ids[0])
             segment.speech_block_provenance_json = {
                 **segment.speech_block_provenance_json,
                 "risk_flags": ["estimated_internal_timing"],
@@ -1145,6 +1173,136 @@ class VoiceoverRepairTests(unittest.TestCase):
                     self.assertEqual(actual["original_audio_ms"], duration)
                     self.assertEqual(actual["start_delay_ms"], delay)
                     self.assertEqual(end + actual["drift_after_ms"], cursor)
+
+    def test_measuring_a_run_that_lists_takes_sees_every_block(self):
+        self.plan(enabled=False)
+        self.generate()
+        with self.database.session() as session:
+            produced = list(
+                session.scalars(
+                    select(AudioTake).where(AudioTake.generation_run_id == self.run_id)
+                )
+            )
+            self.assertEqual(len(self.segment_ids), len(produced))
+            keeping = GenerationRun(
+                session_id=self.record.id,
+                sequence_number=int(
+                    session.scalar(
+                        select(func.max(GenerationRun.sequence_number)).where(
+                            GenerationRun.session_id == self.record.id
+                        )
+                    )
+                    or 0
+                )
+                + 1,
+                plan_revision_id=self.revision_id,
+                status="completed",
+            )
+            session.add(keeping)
+            session.flush()
+            session.execute(
+                insert(generation_run_takes_table),
+                [
+                    {
+                        "run_id": keeping.id,
+                        "block_id": take.generation_segment_id,
+                        "take_id": take.id,
+                    }
+                    for take in produced
+                ],
+            )
+            keeping_id = keeping.id
+
+        groups, takes = _load_groups(self.handlers, keeping_id)
+
+        # A run that keeps the first pass without rendering it measures every
+        # block; a run that only counted its own takes would measure none and
+        # refuse.
+        self.assertEqual(set(self.segment_ids), set(takes))
+        self.assertEqual(len(self.segment_ids), len(groups))
+        for group in groups:
+            self.assertTrue(all(path.is_file() for path in group.paths))
+
+    def _regenerate_one_block_into_the_full_run(self, segment_id: str) -> str:
+        """Write a regenerate of one block into the full run, as a person would."""
+        with self.database.session() as session:
+            full = session.get(GenerationRun, self.run_id)
+            writer = GenerationRun(
+                session_id=self.record.id,
+                sequence_number=int(
+                    session.scalar(
+                        select(func.max(GenerationRun.sequence_number)).where(
+                            GenerationRun.session_id == self.record.id
+                        )
+                    )
+                    or 0
+                )
+                + 1,
+                plan_revision_id=self.revision_id,
+                source_generation_run_id=self.run_id,
+                output_generation_run_id=self.run_id,
+                operation="regenerate",
+                status="queued",
+                settings_snapshot_json=dict(full.settings_snapshot_json or {}),
+            )
+            session.add(writer)
+            session.flush()
+            writer_id = writer.id
+        with patch(
+            "pandrator.logic.tts_handler.text_to_audio",
+            side_effect=lambda *_args, **_kwargs: Sine(440).to_audio_segment(
+                duration=1000
+            ),
+        ):
+            regenerated = self.handlers.run_generation(
+                {
+                    "generation_run_id": writer_id,
+                    "operation": "regenerate",
+                    "segment_ids": [segment_id],
+                },
+                lambda *_args: None,
+                threading.Event(),
+            )
+        self.assertEqual("completed", regenerated["status"])
+        return writer_id
+
+    def test_repair_reads_a_regenerate_written_into_a_full_run_as_that_run(self):
+        self.plan(enabled=False)
+        result, _calls = self.generate()
+        self.assertEqual("completed", result["status"])
+        writer_id = self._regenerate_one_block_into_the_full_run(self.segment_ids[-1])
+
+        full_groups, full_takes = _load_groups(self.handlers, self.run_id)
+        writer_groups, writer_takes = _load_groups(self.handlers, writer_id)
+        self.assertEqual(full_takes, writer_takes)
+        self.assertEqual(len(self.segment_ids), len(writer_takes))
+        self.assertEqual(
+            [
+                (group.start_ms, group.end_ms, [item.id for item in group.segments])
+                for group in full_groups
+            ],
+            [
+                (group.start_ms, group.end_ms, [item.id for item in group.segments])
+                for group in writer_groups
+            ],
+        )
+
+        full_preview = preview_early_blocks(self.database, self.paths, self.run_id)
+        writer_preview = preview_early_blocks(self.database, self.paths, writer_id)
+        self.assertIsNone(writer_preview["skipped_reason"])
+        self.assertEqual(len(full_groups), full_preview["checked_count"])
+        self.assertEqual(
+            (
+                full_preview["checked_count"],
+                full_preview["candidate_count"],
+                full_preview["estimated_synthesis_calls"],
+            ),
+            (
+                writer_preview["checked_count"],
+                writer_preview["candidate_count"],
+                writer_preview["estimated_synthesis_calls"],
+            ),
+        )
 
     def test_timing_preview_measures_the_trimmed_block(self):
         self.plan(enabled=False)

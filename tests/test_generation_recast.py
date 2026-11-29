@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import func, select
 
 from pandrator.web import models as m
+from pandrator.web import plan_blocks
 from pandrator.web.generation_audio_identity import plan_audio_identities
 from pandrator.web.generation_cast_runtime import segment_render_parts
 from pandrator.web.generation_controls import get_generation_controls, save_generation_controls
@@ -42,8 +43,8 @@ def recast_case(case):
             cast={"narrator": {"voice": "Kore"}, "characters": {"fred": {"voice": "Puck"}}},
         )
         for segment_id in case["segment_ids"]:
-            session.get(m.GenerationSegment, segment_id).speaker = None
-        segment = session.get(m.GenerationSegment, case["segment_ids"][0])
+            plan_blocks.block_by_id(session, segment_id).speaker = None
+        segment = plan_blocks.block_by_id(session, case["segment_ids"][0])
         segment.text = "He said hello."
         segment.speech_plan_json = {
             "speech_xml": f'<segment id="{segment.id}">He said <dialogue><speaker ref="fred">hello.</speaker></dialogue></segment>'
@@ -102,7 +103,7 @@ def record(case, *, segment_ids=None):
                     status="completed",
                 )
             )
-            session.get(m.GenerationSegment, segment_id).status = "completed"
+            plan_blocks.block_by_id(session, segment_id).status = "completed"
         return run.id
 
 
@@ -180,7 +181,7 @@ def test_two_selectors_share_one_logical_segment(recast_case):
 def test_explicit_overrides_win(recast_case, kind):
     case = recast_case
     with case["services"]["database"].session() as session:
-        segment = session.get(m.GenerationSegment, case["segment_ids"][0])
+        segment = plan_blocks.block_by_id(session, case["segment_ids"][0])
         if kind == "segment":
             segment.voice = "Puck"
         else:
@@ -342,7 +343,7 @@ def test_recast_is_blocked_when_the_revision_lost_its_speaker_plan(recast_case):
 
 
 def test_recast_is_blocked_on_a_split_of_a_revision_with_an_adopted_speaker_plan(recast_case):
-    from tests.test_performance_plans import _adopted, _set_tts
+    from tests.test_performance_plans import _adopted, _drop_carried_plan, _set_tts
 
     case = recast_case
     adopted = _adopted(case)
@@ -353,11 +354,12 @@ def test_recast_is_blocked_on_a_split_of_a_revision_with_an_adopted_speaker_plan
     assert prepare(case)["preview"]["blocked_reason"] == (
         "No recordings need the selected voice changes."
     )
-    case["services"]["generation"].revise_topology(
+    split = case["services"]["generation"].revise_topology(
         case["session_id"],
         case["revision_id"],
         {"action": "split", "segment_id": case["segment_ids"][1], "cursor": 3, "text_layer": "display"},
     )
+    _drop_carried_plan(case, split["plan_revision_id"])
     # The split is the active revision now, and it carries no adopted plan.
     reason = prepare(case)["preview"]["blocked_reason"]
     assert "no adopted speaker plan" in reason
@@ -755,7 +757,7 @@ def test_incompatible_pending_speaker_outside_target_is_not_compiled(recast_case
             characters=controls["characters"],
             cast=controls["cast"],
         )
-        segment = session.get(m.GenerationSegment, outside_id)
+        segment = plan_blocks.block_by_id(session, outside_id)
         segment.speech_plan_json = {
             "speech_xml": f'<segment id="{outside_id}"><dialogue><speaker ref="other">{segment.text}</speaker></dialogue></segment>'
         }
@@ -873,6 +875,74 @@ def test_completed_recast_null_provider_overlay_matches_desired_cast(recast_case
     different = prepare(case)["preview"]
     assert different["selected_keys"] == ["character:fred"]
     assert different["generate_count"] == 1
+
+
+def test_a_recast_after_a_run_of_some_blocks_judges_each_block_by_its_own_run(
+    recast_case,
+):
+    """Fred's blocks are judged against the runs that rendered them.
+
+    The first run rendered every block; a start of the first block alone then
+    rendered it again, so that block's entry is in the second run and the
+    second block's in the first, which the second kept. Neither is unknown for
+    want of an entry.
+    """
+    import threading
+
+    from pydub import AudioSegment
+
+    from pandrator.web.tts_providers import TtsCapabilities
+
+    case = recast_case
+    services = case["services"]
+    database = services["database"]
+    ids = case["segment_ids"]
+    # Fred speaks in the first block and in the second, which the second run
+    # keeps.
+    with database.session() as session:
+        block = plan_blocks.block_by_id(session, ids[1])
+        block.text = "She said goodbye."
+        block.speech_plan_json = {
+            "speech_xml": (
+                f'<segment id="{ids[1]}">She said <dialogue>'
+                '<speaker ref="fred">goodbye.</speaker></dialogue></segment>'
+            )
+        }
+    record(case)
+    started = services["generation"].start(
+        case["session_id"],
+        speech_plan_revision_id=case["revision_id"],
+        segment_ids=[ids[0]],
+    )
+    with database.session() as session:
+        payload = dict(session.get(m.Job, started["job_id"]).payload_json or {})
+        stored = session.get(m.GenerationRun, started["id"]).settings_snapshot_json
+    assert stored["generation_control_snapshot"]["scope"] == [ids[0]]
+    handlers = services["workflow_handlers"]
+
+    def synthesize(text, _settings, **_kwargs):
+        return AudioSegment.silent(duration=40)
+
+    with (
+        patch.object(handlers.tts_providers, "synthesize", side_effect=synthesize),
+        patch.object(
+            handlers.tts_providers,
+            "synthesis_capabilities",
+            return_value=TtsCapabilities(default_batch_size=1, max_batch_size=1),
+        ),
+    ):
+        finished = handlers.run_generation(payload, lambda *_args: None, threading.Event())
+    assert finished["status"] == "partial"
+    with database.session() as session:
+        # This test runs the handler directly rather than a queue worker.
+        session.get(m.Job, started["job_id"]).status = "succeeded"
+    change(case)
+    preview = prepare(case, selector_keys=["character:fred"])["preview"]
+    assert preview["blocked_reason"] is None
+    fred = next(row for row in preview["selectors"] if row["key"] == "character:fred")
+    assert fred["affected_count"] == 2
+    assert fred["changed_count"] == 2
+    assert fred["unverified_count"] == 0 and fred["missing_count"] == 0
 
 
 def test_forced_unchanged_recast_resume_generates_before_clone_then_reuses_generated_take(

@@ -19,6 +19,12 @@ from .access.comparison_export_policy import (
 from .artifacts import sha256_file
 from .comparison_export_schemas import ComparisonExportRequest
 from .generation_audio_version_assembly import audio_version_assembly_selection
+from .generation_run_selection import (
+    answering_run,
+    candidate_order,
+    resolve_generation_run_take_ids,
+    run_take_candidates,
+)
 from .jobs import JobQueue
 from .models import (
     Artifact,
@@ -146,37 +152,91 @@ def _select_regular_take(
     from .projects.models import Project
 
     workspace = select(Project.workspace_id).where(Project.id == target_project).scalar_subquery()
-    statement = (select(AudioTake, GenerationRun, Artifact)
-        .join(GenerationRun, AudioTake.generation_run_id == GenerationRun.id)
-        .outerjoin(Artifact, and_(
-            Artifact.id == AudioTake.artifact_id, Artifact.session_id == session_id,
-            Artifact.project_id == target_project, Artifact.workspace_id == workspace,
-            Artifact.kind == "audio", Artifact.state == "current",
-        ))
-        .options(load_only(*COMPARISON_AUDIO_FIELDS, raiseload=True))
-        .where(AudioTake.generation_segment_id == segment.id,
-               AudioTake.status.in_(tuple(TERMINAL_TAKE_STATUSES)),
-               GenerationRun.session_id == session_id,
-               GenerationRun.plan_revision_id == selected_run.plan_revision_id,
-               GenerationRun.sequence_number <= selected_run.sequence_number))
-    if explicit_take_id is not None:
-        statement = statement.where(AudioTake.id == explicit_take_id)
-    else:
-        statement = statement.order_by(GenerationRun.sequence_number.desc(),
-                                      AudioTake.created_at.desc(), AudioTake.id.desc()).limit(1)
-    selected = session.execute(statement).one_or_none()
-    if selected is None:
-        if explicit_take_id is not None:
-            raise ValueError(
-                "The explicit take must be a completed or stale take for this segment, session, and run cutoff."
-            )
+    artifact_scope = and_(
+        Artifact.id == AudioTake.artifact_id, Artifact.session_id == session_id,
+        Artifact.project_id == target_project, Artifact.workspace_id == workspace,
+        Artifact.kind == "audio", Artifact.state == "current",
+    )
+    # The block's audio is the run's selection as assembly resolves it: a run
+    # that wrote into another answers as that run, and a standalone regenerate
+    # keeps the audio its guards pin, which may be a take made before an edit.
+    answering = answering_run(session, selected_run)
+    resolved_take_id = resolve_generation_run_take_ids(
+        session, selected_run, segment_ids=[segment.id]
+    ).get(segment.id)
+    wanted_take_id = explicit_take_id if explicit_take_id is not None else resolved_take_id
+    if wanted_take_id is None:
         raise ValueError(
             f"Segment {segment.ordinal + 1} has no completed or stale audio take at the selected run cutoff."
         )
-    take, _origin_run, artifact = selected
+    # The resolver's candidates, so a take the run only lists is a candidate
+    # too, and the origin run of a listed take is the run that lists it, as it
+    # was the run that held the copy. The segment's block is the same one.
+    candidates = run_take_candidates(
+        session_id, answering.plan_revision_id, answering.sequence_number
+    )
+    statement = (select(AudioTake, GenerationRun, Artifact)
+        .select_from(candidates)
+        .join(AudioTake, AudioTake.id == candidates.c.take_id)
+        .join(GenerationRun, GenerationRun.id == candidates.c.run_id)
+        .outerjoin(Artifact, artifact_scope)
+        .options(load_only(*COMPARISON_AUDIO_FIELDS, raiseload=True))
+        .where(candidates.c.segment_id == segment.id, candidates.c.take_id == wanted_take_id))
+    # One row in both cases: a take one run produced and a later run lists is
+    # two candidates, and the ranked order says which run is the origin.
+    selected = session.execute(
+        statement.order_by(*candidate_order(candidates)).limit(1)
+    ).one_or_none()
+    if selected is not None:
+        take, origin_run, artifact = selected
+    elif wanted_take_id == resolved_take_id:
+        # A take the run's guards pin: its origin is the run that made it when
+        # that run belongs to this session and plan and is no later than the
+        # answering run, and otherwise the run that holds it.
+        guarded = session.execute(
+            select(AudioTake, Artifact)
+            .outerjoin(Artifact, artifact_scope)
+            .options(load_only(*COMPARISON_AUDIO_FIELDS, raiseload=True))
+            .where(AudioTake.id == wanted_take_id, AudioTake.generation_segment_id == segment.id)
+        ).one_or_none()
+        if guarded is None:
+            raise ValueError(
+                f"Segment {segment.ordinal + 1} has no completed or stale audio take at the selected run cutoff."
+            )
+        take, artifact = guarded
+        origin_run = _guarded_origin(session, take, answering)
+    elif explicit_take_id is not None:
+        raise ValueError(
+            "The explicit take must be a completed or stale take for this segment, session, and run cutoff."
+        )
+    else:
+        raise ValueError(
+            f"Segment {segment.ordinal + 1} has no completed or stale audio take at the selected run cutoff."
+        )
     if artifact is None:
         raise ValueError("The selected audio take has no available artifact.")
-    return take, artifact, _origin_run
+    return take, artifact, origin_run
+
+
+def _guarded_origin(session, take: AudioTake, answering: GenerationRun) -> GenerationRun:
+    """The run that made a guarded take, if it is a fair origin; else the holder."""
+    if take.generation_run_id is None:
+        return answering
+    maker = session.get(GenerationRun, take.generation_run_id)
+    if (
+        maker is None
+        or maker.session_id != answering.session_id
+        or maker.sequence_number > answering.sequence_number
+        or _plan_id(session, maker.plan_revision_id) != _plan_id(session, answering.plan_revision_id)
+    ):
+        return answering
+    return maker
+
+
+def _plan_id(session, plan_revision_id: str) -> str | None:
+    return session.scalar(
+        select(GenerationPlanRevision.plan_id).where(GenerationPlanRevision.id == plan_revision_id)
+    )
 
 
 def _validate_source_file(
@@ -498,7 +558,7 @@ def revalidate_comparison_export_in_session(
                 or take.settings_hash != descriptor.get("take_settings_hash")
                 or origin_run is None
                 or origin_run.session_id != session_id
-                or origin_run.plan_revision_id != run.plan_revision_id
+                or _plan_id(session, origin_run.plan_revision_id) != _plan_id(session, run.plan_revision_id)
                 or origin_run.sequence_number > run.sequence_number
                 or origin_run.id != descriptor.get("origin_generation_run_id")
                 or origin_run.sequence_number != descriptor.get("origin_sequence_number")

@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from pandrator.logic import tts_handler
+from pandrator.logic.frozen import SharingMemo, copy_sharing_frozen
 from pandrator.logic.tts_service_identity import normalize_service_id
 from pandrator.runtime import DataPaths
 
@@ -124,7 +125,11 @@ class GenerationSpeechRuntime:
                 if canonical_model:
                     selected_ids.add(str(canonical_model).strip().casefold())
 
-            memo: dict[int, Any] = {}
+            # The catalogue's frozen fields (voice metadata, expressive
+            # capabilities, voice catalogues: 1.5 MB on audio.cpp) are shared,
+            # not thawed: every block and every part of a job carries this
+            # profile, and each copy of their settings would copy them again.
+            memo: dict[int, Any] = SharingMemo()
             canonical_profile = deepcopy(
                 {key: value for key, value in profile.items() if key != "model_catalog"},
                 memo,
@@ -216,7 +221,7 @@ class GenerationSpeechRuntime:
         self._prove(None)
         if self._catalogue is not None:
             binding = self._capture(settings)
-            profile = deepcopy(self._selected_profile(settings))
+            profile = copy_sharing_frozen(self._selected_profile(settings))
             settings = self._canonical(settings, profile)
             settings.update(model=binding.model, xtts_model=binding.model)
         else:
@@ -244,7 +249,9 @@ class GenerationSpeechRuntime:
                 raise ValueError(_CHANGED)
             with self._lock:
                 self._frozen_profiles[binding.service_id] = profile
-                self._runtime_profiles[binding.service_id] = deepcopy(hydrated_profile)
+                self._runtime_profiles[binding.service_id] = copy_sharing_frozen(
+                    hydrated_profile
+                )
             current = self._canonical(
                 current, hydrated_profile, selected_model=binding.model
             )

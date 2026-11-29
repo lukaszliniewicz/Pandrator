@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import models as m
+from .. import plan_blocks
 from ..assembly_silences import render_part_silences
 from ..generation_audio_identity import IDENTITY_KEY
 from ..recorded_speech_contracts import (
@@ -199,15 +200,18 @@ def _header_forest(session: Session, model: Any, ids: set[str], *, parent: str,
             chunk = sorted(pending)[start:start + 500]
             columns = [model.id, getattr(model, parent)]
             if segment_join:
-                columns += [model.generation_segment_id, model.generation_run_id, model.artifact_id,
-                            m.GenerationSegment.plan_revision_id]
+                # The block's own row, not its listings: several revisions may
+                # list the block a take belongs to.
+                blocks = m.generation_blocks_table
+                columns += [model.generation_segment_id, model.generation_run_id, model.artifact_id]
                 statement = select(*columns, m.GenerationPlan.session_id).join(
-                    m.GenerationSegment, m.GenerationSegment.id == model.generation_segment_id)
-                statement = statement.join(m.GenerationPlanRevision, m.GenerationPlanRevision.id == m.GenerationSegment.plan_revision_id)
+                    blocks, blocks.c.id == model.generation_segment_id
+                ).join(m.GenerationPlan, m.GenerationPlan.id == blocks.c.plan_id)
             else:
                 columns += [model.plan_revision_id, model.session_id, m.GenerationPlan.session_id.label("_owner_session_id")]
                 statement = select(*columns).join(m.GenerationPlanRevision, m.GenerationPlanRevision.id == model.plan_revision_id)
-            statement = statement.join(m.GenerationPlan, m.GenerationPlan.id == m.GenerationPlanRevision.plan_id).where(model.id.in_(chunk))
+                statement = statement.join(m.GenerationPlan, m.GenerationPlan.id == m.GenerationPlanRevision.plan_id)
+            statement = statement.where(model.id.in_(chunk))
             for row in session.execute(statement).mappings():
                 value = dict(row)
                 if value["session_id"] not in owner_sessions:
@@ -217,6 +221,16 @@ def _header_forest(session: Session, model: Any, ids: set[str], *, parent: str,
                 found[value["id"]] = value
         if set(found) != pending:
             raise _invalid()
+        if segment_join:
+            # A take's revision is the one its block arrived in, which is what
+            # copied provenance recorded for it.
+            arrived = plan_blocks.first_revisions(
+                session, {row["generation_segment_id"] for row in found.values()}
+            )
+            for row in found.values():
+                if row["generation_segment_id"] not in arrived:
+                    raise _invalid()
+                row["plan_revision_id"] = arrived[row["generation_segment_id"]]
         result.update(found)
         pending = {row[parent] for row in found.values() if row[parent] is not None} - result.keys()
     if pending:
