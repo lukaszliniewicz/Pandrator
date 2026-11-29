@@ -1,10 +1,16 @@
 import json
+import sqlite3
 import tempfile
+import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
+from pandrator_manager import doctor as doctor_module
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
+from pandrator_manager.doctor import ManagerDoctor
 from pandrator_manager.models import (
     HealthResult,
     HealthState,
@@ -177,6 +183,82 @@ class ManagerDoctorTests(unittest.TestCase):
         payload = response.get_json()
         self.assertIn("healthy", payload)
         self.assertGreater(len(payload["checks"]), 1)
+
+
+    def write_application_database(self):
+        database = self.layout.data / "pandrator.sqlite3"
+        database.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)")
+            connection.executemany(
+                "INSERT INTO t(v) VALUES (?)", (("x" * 300,) for _ in range(2000))
+            )
+
+    def test_a_stopping_manager_abandons_the_application_database_check(self):
+        # The check reads the whole database: minutes on a large library, and
+        # the daemon's shutdown waits for every request still running.
+        self.write_application_database()
+        stop = threading.Event()
+        with patch.object(doctor_module, "_STOP_CHECK_STEPS", 100):
+            running = self.check(self.application.doctor(stop=stop), "database.pandrator")
+            stop.set()
+            stopped = self.check(self.application.doctor(stop=stop), "database.pandrator")
+        self.assertEqual(running.status, "pass")
+        self.assertEqual(stopped.status, "warning")
+        self.assertIn("stopped", stopped.message)
+
+    def test_a_request_during_an_inspection_shares_it(self):
+        started, release = threading.Event(), threading.Event()
+        inspected = []
+        inspect = ManagerDoctor.inspect
+
+        def held(doctor):
+            inspected.append(doctor)
+            started.set()
+            release.wait(10)
+            return inspect(doctor)
+
+        reports = []
+        with patch.object(ManagerDoctor, "inspect", held):
+            first = threading.Thread(target=lambda: reports.append(self.application.doctor()))
+            first.start()
+            self.assertTrue(started.wait(10))
+            second = threading.Thread(target=lambda: reports.append(self.application.doctor()))
+            second.start()
+            second.join(0.3)
+            self.assertTrue(second.is_alive())
+            release.set()
+            first.join(10)
+            second.join(10)
+            self.assertEqual(len(inspected), 1)
+            self.assertIs(reports[0], reports[1])
+            self.application.doctor()
+        self.assertEqual(len(inspected), 2)
+
+    def test_the_api_stops_the_check_when_the_manager_shuts_down(self):
+        self.write_application_database()
+        self.application.instance_id = "doctor-test"
+        supervisor = ProcessSupervisor(
+            self.application.context,
+            self.application.store,
+            manager_instance_id="doctor-test",
+        )
+        shutting_down = threading.Event()
+        shutting_down.set()
+        api = create_api(
+            self.application,
+            supervisor,
+            client_secret="s" * 43,
+            shutdown_event=shutting_down,
+        )
+        with patch.object(doctor_module, "_STOP_CHECK_STEPS", 100):
+            response = api.test_client().get(
+                "/v1/doctor",
+                headers={"Authorization": f"Bearer {'s' * 43}"},
+            )
+        self.assertEqual(response.status_code, 200)
+        checks = {item["id"]: item for item in response.get_json()["checks"]}
+        self.assertEqual(checks["database.pandrator"]["status"], "warning")
 
 
 if __name__ == "__main__":

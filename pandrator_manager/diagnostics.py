@@ -21,6 +21,8 @@ from .network import load_network_configuration
 from .tls import select_ca_bundle
 
 if TYPE_CHECKING:
+    import threading
+
     from .application import ManagerApplication
     from .supervisor import ProcessSupervisor
 
@@ -293,6 +295,8 @@ def _log_files(layout) -> list[tuple[str, Path, int]]:
 def build_diagnostic_bundle(
     application: ManagerApplication,
     supervisor: ProcessSupervisor,
+    *,
+    stop: threading.Event | None = None,
 ) -> DiagnosticBundle:
     """Build a support ZIP in memory; no diagnostic copy is retained on disk."""
 
@@ -320,7 +324,7 @@ def build_diagnostic_bundle(
             application.context.layout
         ).model_dump(mode="json"),
         "doctor": application.doctor(
-            supervisor=supervisor
+            supervisor=supervisor, stop=stop
         ).model_dump(mode="json"),
         "components": _component_payload(application),
         "services": [
