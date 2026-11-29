@@ -397,6 +397,11 @@ class AudioIdentityContext:
             **adapt_runtime_settings("tts", snapshot.get("tts") or {}, _service_config_cache=self._service_config_cache),
             **adapt_runtime_settings("audio", snapshot.get("audio") or {}),
         }
+        # Whether saved per-block voices apply follows from ``self.settings``
+        # alone, which nothing changes after this point, and answering it
+        # normalises the whole speech provider catalogue: once per context,
+        # not once per block.
+        self._uses_segment_references: bool | None = None
         selected = snapshot.get("selected_segment_override") or {}
         self.selected_tts = filter_segment_tts_override(
             snapshot.get("tts") or {}, selected.get("tts") or {}
@@ -748,6 +753,13 @@ class AudioIdentityContext:
             return identity
         return {**identity, "performance_request_hash": compiled.fingerprint}
 
+    def _segment_references_apply(self) -> bool:
+        if self._uses_segment_references is None:
+            from .project_segment_speech import uses_segment_speech_references
+
+            self._uses_segment_references = uses_segment_speech_references(self.settings)
+        return self._uses_segment_references
+
     def for_segment(self, segment: GenerationSegment) -> dict[str, Any]:
         raise_if_abandoned()
         if self._cast_segment_ids is not None and segment.id not in self._cast_segment_ids:
@@ -768,7 +780,6 @@ class AudioIdentityContext:
         from .project_segment_speech import (
             SegmentSpeechReferenceIndex,
             has_selected_voice_override,
-            uses_segment_speech_references,
         )
 
         strict_single_voice = is_strict_single_voice(self.settings)
@@ -786,7 +797,7 @@ class AudioIdentityContext:
                 # A frozen choice, including inheritance, outranks mutable
                 # legacy columns and today's saved selection.
                 binding = deepcopy(entry["voice_binding"])
-            elif uses_segment_speech_references(self.settings):
+            elif self._segment_references_apply():
                 if self._segment_references is None:
                     self._segment_references = SegmentSpeechReferenceIndex(self.session)
                 saved_references = self._segment_references.for_revision(
