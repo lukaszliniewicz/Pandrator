@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "verified_on": "2026-10-09",
+  "verified_on": "2026-11-29",
   "families": {
     "qwen3_tts": {
       "license": {
@@ -128,7 +128,7 @@
         "instructions": true,
         "voice_design": true
       },
-      "language_note": "Upstream lists 30 languages and Chinese dialects; prompt conventions affect delivery.",
+      "language_note": "Upstream lists 30 languages and Chinese dialects; prompt conventions affect delivery. The reference transcript is used only with ultimate cloning on, which continues from the reference recording itself.",
       "voice_mode": "optional_cloning"
     },
     "magpie_tts": {
@@ -219,6 +219,11 @@
       "language_note": "Language is inferred from text by this audio.cpp route. Instructions select the instruct template."
     },
     "kugelaudio": {
+      "license": {
+        "name": "MIT",
+        "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
+        "commercial_use": "permitted"
+      },
       "voice_mode": "prebuilt",
       "reference_audio": "not_used",
       "reference_text": "not_used",
@@ -227,7 +232,7 @@
         "voice_design": false,
         "instructions": false
       },
-      "language_note": "23 documented languages. Presets select German or British English voices; accent quality varies across languages."
+      "language_note": "23 documented languages. Presets select German or British English voices; accent quality varies across languages. audio.cpp 0.9.6 can clone with KugelAudio, but the published GGUF files leave out the reference encoder that needs, so only the built-in voices are offered."
     },
     "kitten_tts2": {
       "voice_mode": "hybrid",
@@ -487,6 +492,101 @@
         "instructions": false
       },
       "language_note": "Seventeen documented languages, including Polish. Requires a linked WAV reference; upstream recommends 6–30 seconds. The reference transcript is not used. The converter repository licence does not replace the model-weight licence."
+    },
+    "voxmel_tts": {
+      "license": {
+        "name": "Apache-2.0 (model); MIT (Vocos)",
+        "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
+        "commercial_use": "permitted"
+      },
+      "voice_mode": "cloning",
+      "reference_audio": "required",
+      "reference_text": "required_with_reference",
+      "upstream_features": {
+        "voice_cloning": true,
+        "voice_design": false,
+        "instructions": false
+      },
+      "language_note": "English and Mandarin Chinese; the language follows the text. VoxMel has no built-in voices, so Pandrator asks for a reference recording and its exact transcript to keep one voice across a book."
+    },
+    "m5_tts": {
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
+        "commercial_use": "permitted"
+      },
+      "language_note": "Mandarin, Cantonese, Sichuanese, English, German, French, Japanese and Korean. VoiceClone needs a reference recording and its exact transcript; CustomVoice has one trained speaker."
+    },
+    "zonos2": {
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/Zyphra/ZONOS2-GGUF",
+        "commercial_use": "permitted"
+      },
+      "voice_mode": "cloning",
+      "reference_audio": "required",
+      "reference_text": "not_used",
+      "language_note": "Nine languages. The model takes no language setting and reads the text as written. It has no built-in voices, so Pandrator asks for a reference recording; no transcript is needed. The Q8_0 package needs about 9 GB of memory."
+    },
+    "zonos3": {
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/Zyphra/ZONOS3-Mini",
+        "commercial_use": "permitted"
+      },
+      "voice_mode": "cloning",
+      "reference_audio": "required",
+      "reference_text": "not_used",
+      "language_note": "Nine languages; the language setting chooses text normalisation only. It has no built-in voices, so Pandrator asks for a reference recording, of which the model uses the first 60 seconds; no transcript is needed."
+    },
+    "pocket_tts_small": {
+      "license": {
+        "name": "CC-BY-4.0",
+        "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
+        "commercial_use": "permitted_with_attribution"
+      },
+      "voice_mode": "hybrid",
+      "reference_audio": "optional",
+      "reference_text": "not_used",
+      "upstream_features": {
+        "voice_cloning": true,
+        "voice_design": false,
+        "instructions": false
+      },
+      "language_note": "English only. One built-in voice, Alba; a reference recording clones a voice without a transcript."
+    },
+    "tiny_voca": {
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/n4ze3m/tiny-voca",
+        "commercial_use": "permitted"
+      },
+      "language_note": "English only, with a male and a female voice and no cloning. A 20 MB model that runs quickly on a CPU."
+    },
+    "lfm3_audio": {
+      "license": {
+        "name": "LFM Open License v1.0",
+        "url": "https://huggingface.co/LiquidAI/LFM3-Audio-2B/blob/main/LICENSE",
+        "commercial_use": "conditional"
+      },
+      "voice_mode": "prebuilt",
+      "reference_audio": "not_used",
+      "reference_text": "not_used",
+      "upstream_features": {
+        "voice_cloning": false,
+        "voice_design": false,
+        "instructions": false
+      },
+      "language_note": "18 languages with a female and a male voice each, plus British and American English. No voice cloning. Commercial use is free only for organisations under USD 10 million yearly revenue."
+    },
+    "audio8_tts": {
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/audio-cpp/Audio8-TTS-Realistic-0.6b-GGUF",
+        "commercial_use": "permitted"
+      },
+      "reference_text": "recommended_with_reference",
+      "language_note": "Eleven languages. Upstream asks for a clean reference recording and the exact words spoken in it."
     }
   },
   "models": {
@@ -878,6 +978,12 @@
         "music_generation": true
       },
       "language_note": "A singing checkpoint rather than a narration voice. Requires a musical score and a 2–8 second clean singing reference."
+    },
+    "m5_tts_50m_voiceclone_f16": {
+      "reference_text": "required_with_reference"
+    },
+    "m5_tts_50m_voiceclone_q8_0": {
+      "reference_text": "required_with_reference"
     }
   },
   "language_support": {

@@ -12,7 +12,7 @@ from typing import Any
 
 from .audio_cpp_inventory_data import family_metadata
 
-REVIEWED_RUNTIME = "0.9.3"
+REVIEWED_RUNTIME = "0.9.6"
 NATIVE_SPLIT_ONLY_FAMILIES = frozenset({"f5_tts", "outetts"})
 NATIVE_SPLIT_NOTE = (
     "audio.cpp may split each Pandrator segment again inside this model. "
@@ -28,9 +28,11 @@ CHARACTER_CHUNK_FAMILIES = frozenset({
     "audio8_tts", "breeze_tts", "chatterbox", "chatterbox_turbo", "cosyvoice3",
     "dots_tts", "echo_tts", "fireredtts3", "fish_audio", "fish_drama3", "gradium_phonon", "higgs_audio_tts",
     "inflect_v2", "kitten_tts", "kitten_tts2", "kokoro_tts", "kugelaudio",
-    "lfm2_audio", "magpie_tts", "maya1", "ming3_audio", "ming3_tts", "moss_tts_local", "moss_tts_nano",
+    "lfm2_audio", "lfm3_audio", "m5_tts", "magpie_tts", "maya1", "ming3_audio", "ming3_tts",
+    "moss_tts_local", "moss_tts_nano",
     "moss_tts_v15", "moss_voicegen", "neutts", "outetts", "piper_tts",
-    "plapre", "qwen3_tts", "sanotts", "soprano_tts", "voxcpm1", "voxcpm2", "voxtral_tts", "xtts_v2", "zipvoice",
+    "plapre", "qwen3_tts", "sanotts", "soprano_tts", "tiny_voca", "voxcpm1", "voxcpm2",
+    "voxmel_tts", "voxtral_tts", "xtts_v2", "zipvoice", "zonos2", "zonos3",
 })
 
 
@@ -54,7 +56,8 @@ def native_character_chunk_default(family: str) -> int | None:
 def narration_character_policy(family: str, language: str = "en") -> tuple[int, str]:
     """Return the family policy; Qwen and VoxCPM2 use direct conservative targets."""
     family = _family(family)
-    cjk = language.lower().replace("_", "-").split("-", 1)[0] in {"zh", "ja", "ko"}
+    # Cantonese is written in Chinese characters: the same speech per character.
+    cjk = language.lower().replace("_", "-").split("-", 1)[0] in {"zh", "yue", "ja", "ko"}
     explicit = {
         "qwen3_tts": 350,
         "voxcpm1": 2000,
@@ -87,6 +90,18 @@ def narration_character_policy(family: str, language: str = "en") -> tuple[int, 
         # Q8 Vulkan generation was checked progressively through ~1280 chars
         # on an 8 GiB GPU. The shared reserve keeps the default below that run.
         "voxtral_tts": 1280,
+        # audio.cpp 0.9.6. Each segment is one request, so a model's output cap
+        # per chunk bounds the segment: VoxMel 30 s, M5-TTS 500 frames at
+        # 12.5 Hz (40 s), LFM3-Audio 512 frames of 80 ms (41 s), ZONOS2 2,000
+        # frames at 86.13 Hz (23 s). On a 0.9.6 server 476 characters of
+        # English came back whole from VoxMel, M5-TTS and LFM3-Audio as 21 to
+        # 28 s of speech (17 to 23 characters a second). ZONOS2 was not run;
+        # its target follows the same rate inside its shorter cap.
+        "voxmel_tts": 300,
+        "m5_tts": 300,
+        "lfm3_audio": 300,
+        "zonos2": 250,
+        "pocket_tts_small": 200,
     }
     if cjk:
         # Output frames are not text tokens. Short frame budgets need smaller
@@ -99,6 +114,12 @@ def narration_character_policy(family: str, language: str = "en") -> tuple[int, 
             # Korean Chatterbox has 384 speech tokens at 25 Hz: about 15 s.
             # A Latin-script character target cannot carry over to Hangul.
             "chatterbox": 70,
+            # Written Chinese, Japanese and Korean run at about four to five
+            # characters a second: the output caps above set these.
+            "voxmel_tts": 100,
+            "m5_tts": 120,
+            "lfm3_audio": 120,
+            "zonos2": 70,
         }
         if family in cjk_limits:
             return cjk_limits[family], f"audio.cpp {family} CJK output-budget policy"

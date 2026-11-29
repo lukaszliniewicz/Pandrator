@@ -152,6 +152,8 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
                 expected = "expr-voice-5-m"
             elif family == "qwen3_tts" and "customvoice" in model:
                 expected = "Aiden"
+            elif family == "lfm3_audio":
+                expected = "american_english_female"
             self.assertEqual(expected, AUDIO_CPP_MODEL_DEFAULT_VOICES[model])
 
     def test_builtin_and_external_profiles_share_copied_preset_maps(self) -> None:

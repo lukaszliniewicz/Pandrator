@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Protocol, TypeAlias
 
 from .audio_cpp_catalogue import package_metadata as _package_metadata
+from .audio_cpp_inventory_data import family_takes_reference_text
 from .audio_cpp_model_metadata import ModelCatalog as ModelCatalog
 from .audio_cpp_model_metadata import (
     _audio_cpp_model_metadata as _audio_cpp_model_metadata,
@@ -73,6 +74,9 @@ _LINKED_REFERENCE_TRANSCRIPT_FAMILIES = {
     "zipvoice": "ZipVoice",
     "outetts": "OuteTTS",
     "kitten_tts2": "KittenTTS2",
+    # The server answers 400 without the transcript.
+    "voxmel_tts": "VoxMel",
+    "m5_tts": "M5-TTS VoiceClone",
 }
 _AUK_GENERATOR_MODEL_IDS = frozenset(
     {
@@ -530,7 +534,7 @@ def _build_audio_cpp_audio_payload(
         reference_text
         and not is_prebuilt
         and not is_design
-        and family not in {"pocket_tts", "moss_tts_local", "xtts_v2"}
+        and family_takes_reference_text(family)
     ):
         payload["reference_text"] = reference_text
     voice_ref = raw_voice_ref
@@ -666,9 +670,8 @@ def _build_audio_cpp_audio_payload(
             for key, value in options.items()
             if str(key).strip().casefold() not in cloning_only_options
         }
-    if family == "moss_tts_local":
-        # MOSS-TTS-Local consumes the linked audio prompt but has no
-        # reference-transcript request field.
+    if not family_takes_reference_text(family):
+        # A stale transcript in a raw option bag would be rejected as unknown.
         options.pop("reference_text", None)
     if family in {"magpie_tts", "neutts"} and voice and not is_design:
         # Magpie consumes its selected preset as an option, not OpenAI's
@@ -700,6 +703,19 @@ def _build_audio_cpp_audio_payload(
             options["template_name"] = "voice_design"
     if linked_reference and family == "omnivoice" and not reference_text and not is_design:
         raise ValueError("OmniVoice linked voice references require a reviewed transcript.")
+    if family == "voxcpm2" and "ultimate_clone" in options:
+        # A model-wide setting: it means nothing for a voice without a
+        # recording, but a recording without its transcript is refused upstream.
+        if not linked_reference or is_design:
+            options.pop("ultimate_clone")
+        elif (
+            str(options["ultimate_clone"]).strip().lower() in {"true", "1"}
+            and not reference_text
+        ):
+            raise ValueError(
+                "VoxCPM2 ultimate cloning needs the exact transcript of the linked "
+                "reference recording; add it to the voice or turn ultimate cloning off."
+            )
     if linked_reference and family == "qwen3_tts" and not is_design:
         options["x_vector_only_mode"] = not bool(reference_text)
     # Compiler-owned transport safeguards take precedence over raw tuning.

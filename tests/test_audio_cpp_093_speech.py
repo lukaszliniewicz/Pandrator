@@ -12,7 +12,6 @@ from pandrator.logic.audio_cpp_parameters import (
     validate_model_options,
 )
 from pandrator.logic.audio_cpp_segmentation import (
-    REVIEWED_RUNTIME,
     narration_character_policy,
     native_character_chunk_default,
     single_segment_options,
@@ -306,7 +305,6 @@ def test_irodori_rf_default_is_40_and_unreviewed_variants_are_not_assigned_defau
     ],
 )
 def test_new_family_policies_and_whole_segment_native_chunking(family, latin, cjk):
-    assert REVIEWED_RUNTIME == "0.9.3"
     assert narration_character_policy(family, "en")[0] == latin
     assert narration_character_policy(family, "zh")[0] == cjk
     options = single_segment_options(family, "a" * 800, {"text_chunk_size": 20})

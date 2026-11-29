@@ -156,7 +156,7 @@ For sentence packing, patch `audiobook_sentence_packing` with `auto`, `sentences
 or `clauses`, and `audiobook_sentence_packing_threshold` with an integer from 1
 through 8,192. These settings apply to newly prepared audiobook narration.
 
-## audio.cpp 0.9.3 defaults
+## audio.cpp 0.9.6 defaults
 
 The following are automatic audiobook targets in characters for ordinary Latin
 script text. Language-specific targets are listed below. Quantizations of the
@@ -191,6 +191,8 @@ preference, not necessarily a hard model input limit.
 | `kokoro_tts` | 216 | 240 |
 | `kugelaudio` | 270 | 300 |
 | `lfm2_audio` | 180 | 200 |
+| `lfm3_audio` | 270 | 200 |
+| `m5_tts` | 270 | 200 |
 | `plapre` | 270 | 300 |
 | `magpie_tts` | 270 | 300 |
 | `maya1` | 270 | 300 |
@@ -207,17 +209,22 @@ preference, not necessarily a hard model input limit.
 | `outetts` | 230 | 256 |
 | `piper_tts` | 252 | 280 |
 | `pocket_tts` | 180 | Not a fixed request character default |
+| `pocket_tts_small` | 180 | Not a fixed request character default |
 | `qwen3_tts` | 350 | 8192 |
 | `sanotts` | 252 | 280 |
 | `soprano_tts` | 180 | 200 |
 | `sopro_tts` | 270 | Not a fixed request character default |
 | `supertonic` | 270 | Not a fixed request character default |
+| `tiny_voca` | 360 | 400 |
 | `vibevoice` | 270 | Not a fixed request character default |
 | `voxcpm1` | 1,800 | 2048 |
 | `voxcpm2` | 350 | 2048 |
+| `voxmel_tts` | 270 | 400 |
 | `voxtral_tts` | 1,152 | 300 |
 | `xtts_v2` | 230 | 256 |
 | `zipvoice` | 180 | 128 |
+| `zonos2` | 225 | 150 |
+| `zonos3` | 270 | 300 |
 
 Voxtral also has a **240-word** automatic target, below Mistral's recommendation
 of fewer than 300 words. Its default 2,048 output frames represent 80 ms each;
@@ -241,6 +248,11 @@ Chinese, Japanese and Korean; Magpie uses 90 for Chinese and Korean. Supertonic 
 Japanese and Korean. Confucius uses 72 for Chinese, Japanese, and Korean.
 Korean Chatterbox uses 63: its default 384 speech tokens allow only about
 15 seconds at the multilingual decoder's 25 tokens per second.
+The families added in 0.9.6 follow their output caps per request, since each
+segment is one request: VoxMel stops at 30 seconds, ZONOS2 at about 23, M5-TTS
+and LFM3-Audio at about 40. VoxMel uses 90 characters for Chinese, M5-TTS and
+LFM3-Audio 108 for Chinese, Japanese and Korean, and ZONOS2 63. Cantonese
+(`yue`) counts as Chinese wherever a family has a Chinese target.
 Irodori uses 72 characters and a 225-byte normalized-tokenizer budget: spaces
 expand to a three-byte metaspace marker, and the request guard reserves BOS and
 the v3 prefix within the 256-token checkpoint window. This conservative bound
@@ -269,7 +281,7 @@ Kokoro uses a 90-character target for Chinese and Japanese. Ming speech routes
 use 45 for CJK text. These are conservative application targets, not hard model
 context limits.
 
-F5 and OuteTTS are available for narration, with a limitation: audio.cpp 0.9.3
+F5 and OuteTTS are available for narration, with a limitation: audio.cpp 0.9.6
 exposes no way to disable F5's reference-dependent splitter or OuteTTS's
 context/output retry splitting. Pandrator still prepares and saves its own
 segments, and uses a full-segment character budget where supported, but the

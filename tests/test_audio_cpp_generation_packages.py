@@ -253,12 +253,13 @@ def test_yue2_and_minimax_h3_retain_exact_pinned_manifest_layouts():
             )
             for package_id in EXPECTED_GENERATION_IDS["yue2"]
         },
+        # The repository moved on for other files; these digests did not change.
         "minimax_h3_q4_k": (
-            "874fcb41ececda20bcbc0782d6b4ea7f7d069ea8",
+            "260c7cdefe0c7508190235869deae079782dd5e4",
             h3_fixed_files | {"dit.gguf"},
         ),
         "minimax_h3_q4_k_int8_dit": (
-            "874fcb41ececda20bcbc0782d6b4ea7f7d069ea8",
+            "260c7cdefe0c7508190235869deae079782dd5e4",
             h3_fixed_files | {"dit_int8.gguf"},
         ),
     }

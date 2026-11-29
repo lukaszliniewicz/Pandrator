@@ -68,14 +68,16 @@ def test_pinned_source_records_bind_exact_packages_and_keep_source_revisions():
     assert len(fish["languages"]) == len(fish["native_language_codes"]) == 83
 
     language_curation = catalogue.curation()["language_support"]
+    # Components, such as OmniVoice's RK3588 generator, have no language record.
     expected_source_bound_models = {
         package["id"]
         for package in packages.values()
-        if package["family"] in {"omnivoice", "fish_audio", "higgs_audio_tts"}
+        if catalogue.package_metadata(package["id"])["entry_role"] != "component"
+        and (package["family"] in {"omnivoice", "fish_audio", "higgs_audio_tts"}
         or (
             package["family"] == "dots_tts"
             and package["id"].startswith(("dots_tts_mf_", "dots_tts_soar_"))
-        )
+        ))
     }
     actual_source_bound_models = {
         model_id

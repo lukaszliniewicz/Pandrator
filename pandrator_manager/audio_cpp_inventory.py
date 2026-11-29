@@ -27,6 +27,8 @@ COMPONENT_IDS = frozenset(
         "auk_qwen_q8_0",
         "auk_vae_f32",
         "kokoro_82m_generator_rk3588",
+        "omnivoice_generator_front_rk3588",
+        "omnivoice_generator_rk3588",
         "piper_lessac_medium_decoder_rk3588",
         "qwen3_tts_0_6b_base_speech_decoder_rk3588",
         "vocos_mel_24khz",
@@ -122,6 +124,47 @@ XTTS_V2_VARIANTS = {
     "xtts_v2_gguf": "xtts-v2-gpt.gguf",
 }
 XTTS_V2_FIXED_FILES = frozenset({"xtts-v2-vocoder-f16.gguf", "mel_norms.bin"})
+# Speech packages whose backbone needs sibling GGUFs, reviewed against
+# audio.cpp 0.9.6. The server is given the backbone, listed first, and finds
+# the other files beside it. The 4-bit LFM3 backbones pair with Q8_0 mmproj.
+MULTI_FILE_SPEECH_LAYOUTS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "zonos2_q8_0": ("zonos2", ("zonos2-q8_0.gguf", "dac.gguf", "spk-encoder.gguf")),
+    "zonos3_mini_ptq": (
+        "zonos3",
+        ("backbone-ptq.gguf", "zac-keep2.gguf", "spk-encoder.gguf"),
+    ),
+    "zonos3_mini_ptq_raw_reference": (
+        "zonos3",
+        (
+            "backbone-ptq.gguf",
+            "zac-keep2.gguf",
+            "spk-encoder.gguf",
+            "zac-encoder.gguf",
+            "ssl-teacher.gguf",
+        ),
+    ),
+    "lfm3_audio_2b_q8_0": (
+        "lfm3_audio",
+        ("LFM3-Audio-2B-Q8_0.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf"),
+    ),
+    "lfm3_audio_2b_f16": (
+        "lfm3_audio",
+        ("LFM3-Audio-2B-F16.gguf", "mmproj-LFM3-Audio-2B-F16.gguf"),
+    ),
+    "lfm3_audio_2b_bf16": (
+        "lfm3_audio",
+        ("LFM3-Audio-2B-BF16.gguf", "mmproj-LFM3-Audio-2B-BF16.gguf"),
+    ),
+    "lfm3_audio_2b_q4_k_m": (
+        "lfm3_audio",
+        ("LFM3-Audio-2B-Q4_K_M.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf"),
+    ),
+    "lfm3_audio_2b_q4_0": (
+        "lfm3_audio",
+        ("LFM3-Audio-2B-Q4_0.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf"),
+    ),
+}
+MULTI_FILE_SPEECH_FAMILIES = frozenset(family for family, _ in MULTI_FILE_SPEECH_LAYOUTS.values())
 
 
 class InventoryError(ValueError):
@@ -310,6 +353,18 @@ def _is_exact_xtts_v2_layout(
     return len(manifest_paths) == len(expected_files) and set(manifest_paths) == expected_files
 
 
+def _is_exact_multi_file_speech_layout(
+    package_id: str,
+    family_id: str,
+    manifest_paths: tuple[str, ...],
+) -> bool:
+    reviewed = MULTI_FILE_SPEECH_LAYOUTS.get(package_id)
+    if reviewed is None or reviewed[0] != family_id:
+        return False
+    expected_files = frozenset(reviewed[1])
+    return len(manifest_paths) == len(expected_files) and set(manifest_paths) == expected_files
+
+
 def _yue2_session_options(
     package_id: str,
     family_id: str,
@@ -475,6 +530,12 @@ def _parse_package(
         package_id, family, manifest_paths
     ):
         raise InventoryError(f"Package {package_id!r} does not match a reviewed XTTS v2 layout.")
+    if (
+        family in MULTI_FILE_SPEECH_FAMILIES
+        and role == "model"
+        and not _is_exact_multi_file_speech_layout(package_id, family, manifest_paths)
+    ):
+        raise InventoryError(f"Package {package_id!r} does not match a reviewed {family} layout.")
     gguf_files = tuple(path for path in manifest_paths if path.casefold().endswith(".gguf"))
     if not gguf_files:
         raise InventoryError(f"Package {package_id!r} has no GGUF file.")
@@ -487,8 +548,14 @@ def _parse_package(
         yue2_layout = _is_exact_yue2_main_layout(package_id, family, manifest_paths)
         minimax_h3_layout = _is_exact_minimax_h3_layout(package_id, family, manifest_paths)
         xtts_v2_layout = _is_exact_xtts_v2_layout(package_id, family, manifest_paths)
+        speech_layout = _is_exact_multi_file_speech_layout(package_id, family, manifest_paths)
         if not (
-            lfm_layout or minimax_music3_layout or yue2_layout or minimax_h3_layout or xtts_v2_layout
+            lfm_layout
+            or minimax_music3_layout
+            or yue2_layout
+            or minimax_h3_layout
+            or xtts_v2_layout
+            or speech_layout
         ):
             raise InventoryError(f"Package {package_id!r} contains multiple GGUF files.")
     if package_id.startswith("dots_tts_edit_"):

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .audio_cpp_inventory_data import family_metadata as family_metadata
+from .audio_cpp_inventory_data import family_takes_reference_text
 from .audio_cpp_inventory_data import inventory as inventory
 from .audio_cpp_segmentation import NATIVE_SPLIT_NOTE, NATIVE_SPLIT_ONLY_FAMILIES
 from .language_capabilities import (
@@ -137,6 +138,29 @@ def _curated(package: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+# The Manager installs these sibling-GGUF speech layouts (its
+# MULTI_FILE_SPEECH_LAYOUTS); the two lists must agree.
+_MULTI_FILE_SPEECH_LAYOUTS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "zonos2_q8_0": ("zonos2", ("zonos2-q8_0.gguf", "dac.gguf", "spk-encoder.gguf")),
+    "zonos3_mini_ptq": ("zonos3", ("backbone-ptq.gguf", "zac-keep2.gguf", "spk-encoder.gguf")),
+    "zonos3_mini_ptq_raw_reference": (
+        "zonos3",
+        (
+            "backbone-ptq.gguf",
+            "zac-keep2.gguf",
+            "spk-encoder.gguf",
+            "zac-encoder.gguf",
+            "ssl-teacher.gguf",
+        ),
+    ),
+    "lfm3_audio_2b_q8_0": ("lfm3_audio", ("LFM3-Audio-2B-Q8_0.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf")),
+    "lfm3_audio_2b_f16": ("lfm3_audio", ("LFM3-Audio-2B-F16.gguf", "mmproj-LFM3-Audio-2B-F16.gguf")),
+    "lfm3_audio_2b_bf16": ("lfm3_audio", ("LFM3-Audio-2B-BF16.gguf", "mmproj-LFM3-Audio-2B-BF16.gguf")),
+    "lfm3_audio_2b_q4_k_m": ("lfm3_audio", ("LFM3-Audio-2B-Q4_K_M.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf")),
+    "lfm3_audio_2b_q4_0": ("lfm3_audio", ("LFM3-Audio-2B-Q4_0.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf")),
+}
+
+
 def _package_availability(package: dict[str, Any], speech_route: bool) -> dict[str, str]:
     available = package.get("availability") or {}
     if not speech_route:
@@ -159,6 +183,12 @@ def _package_availability(package: dict[str, Any], speech_route: bool) -> dict[s
             "status": "manual_setup",
             "reason": "Generator weights can be downloaded, but AuK also needs a Qwen2.5-Omni conditioning component and its VAE in a shared model directory. Manager does not install or bind those dependencies automatically.",
         }
+    if package.get("family") == "miotts":
+        # The GGUF's default codec path is the converter's own scratch folder.
+        return {
+            "status": "manual_setup",
+            "reason": "MioTTS also needs the separate MioCodec decoder, bound through its codec_model_path session option. Manager does not install or bind it automatically, so a MioTTS install cannot generate yet.",
+        }
     files = package.get("weight_manifest", {}).get("files", [])
     gguf_files = [str(item.get("path", "")) for item in files if str(item.get("path", "")).lower().endswith(".gguf")]
     backbones = [path for path in gguf_files if not Path(path).name.startswith(("mmproj-", "vocoder-", "tokenizer-"))]
@@ -173,9 +203,21 @@ def _package_availability(package: dict[str, Any], speech_route: bool) -> dict[s
     xtts_layout = package.get("family") == "xtts_v2" and xtts_gpt is not None and len(files) == 3 and {
         item.get("path") for item in files
     } == {xtts_gpt, "xtts-v2-vocoder-f16.gguf", "mel_norms.bin"}
+    reviewed = _MULTI_FILE_SPEECH_LAYOUTS.get(str(package.get("id")))
+    multi_file_layout = (
+        reviewed is not None
+        and package.get("family") == reviewed[0]
+        and len(files) == len(reviewed[1])
+        and {item.get("path") for item in files} == set(reviewed[1])
+    )
     if (
         package.get("format") != "gguf"
-        or (len(gguf_files) != 1 and not lfm_layout and not xtts_layout)
+        or (
+            len(gguf_files) != 1
+            and not lfm_layout
+            and not xtts_layout
+            and not multi_file_layout
+        )
     ):
         return {
             "status": "catalogued_only",
@@ -498,6 +540,9 @@ def package_metadata(model_id: str) -> dict[str, Any]:
             result[key].update(value)
         else:
             result[key] = copy.deepcopy(value)
+    if not family_takes_reference_text(package["family"]):
+        # The request builder withholds the transcript from these families.
+        result["reference_text"] = "not_used"
     if result["voice_mode"] == "unknown" and speech_route:
         speech_route = False
         result["pandrator_features"]["speech_generation"] = "unverified"
@@ -505,7 +550,7 @@ def package_metadata(model_id: str) -> dict[str, Any]:
             "status": "catalogued_only",
             "reason": "The exact voice and request contract for this variant is unverified; it is excluded from speech choices.",
         }
-    if package["family"] == "auk":
+    if package["family"] in {"auk", "miotts"}:
         result["pandrator_features"]["dependency_binding"] = "manual"
     if not speech_route and result["voice_mode"] != "unknown":
         result["voice_mode"] = "none"

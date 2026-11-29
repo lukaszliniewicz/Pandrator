@@ -1128,8 +1128,7 @@ class TTSHandlerTests(unittest.TestCase):
                 "language": "pl",
                 # Chatterbox's native transport policy supplies its chunk size.
                 "options": {"text_chunk_size": 128},
-                # This Chatterbox route cannot consume natural-language directions.
-                "reference_text": "Reference transcript.",
+                # Its spec lists no reference_text: it clones from the recording.
             },
             post.call_args.kwargs["json"],
         )
