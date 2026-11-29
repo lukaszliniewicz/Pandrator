@@ -7,9 +7,10 @@ import math
 import os
 import random
 import sqlite3
+import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -19,9 +20,12 @@ from typing import TypeVar
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session, sessionmaker
+
+from pandrator.runtime import startup_status
 
 from .maintenance_threads import MaintenanceThread
 
@@ -435,6 +439,7 @@ class Database:
 
 
 def upgrade_database(path: Path) -> None:
+    current: str | None = None
     if path.is_file():
         try:
             with closing(sqlite3.connect(path)) as connection:
@@ -443,6 +448,7 @@ def upgrade_database(path: Path) -> None:
                 ).fetchone()
             if row and row[0] == SCHEMA_HEAD:
                 return
+            current = str(row[0]) if row else None
         except sqlite3.DatabaseError:
             pass
     migrations = Path(__file__).with_name("migrations")
@@ -450,4 +456,110 @@ def upgrade_database(path: Path) -> None:
     config.set_main_option("script_location", str(migrations).replace("%", "%%"))
     # Alembic uses ConfigParser interpolation, but database paths may contain %.
     config.set_main_option("sqlalchemy.url", sqlite_url(path).replace("%", "%%"))
-    command.upgrade(config, "head")
+    steps = _pending_upgrade_steps(config, current)
+    if steps:
+        startup_status.report(startup_status.MIGRATING, step_count=len(steps))
+    else:
+        startup_status.report(startup_status.MIGRATING)
+    bridge = _UpgradeLogBridge(steps)
+    try:
+        bridge.install()
+        command.upgrade(config, "head")
+    finally:
+        bridge.remove()
+
+
+def _pending_upgrade_steps(config: Config, current: str | None) -> list[tuple[str, str]]:
+    """The revisions the upgrade will apply, in order, with their loggers.
+
+    What cannot be listed is not reported, but never stops the upgrade: a
+    broken or unknown migration tree must still fail with its own error.
+    """
+
+    try:
+        script = ScriptDirectory.from_config(config)
+        head = script.get_current_head() or "head"
+        walk = script.iterate_revisions(head, current or "base")
+        return [
+            (str(revision.revision), str(revision.module.__name__))
+            for revision in reversed(list(walk))
+        ]
+    except Exception as error:
+        logger.debug("Could not list the migrations to apply: %s", error)
+        return []
+
+
+def _upgrade_step(message: str, steps: Sequence[str]) -> str | None:
+    """The revision of an Alembic "Running upgrade A -> B, ..." line."""
+
+    _prefix, arrow, rest = message.partition(" -> ")
+    if not arrow:
+        return None
+    step = rest.split(",", 1)[0].strip()
+    return step if step in steps else None
+
+
+# The upgrade is the only logging before the server configures logging, so its
+# bridge prints in the form the Manager's service log expects.
+_UPGRADE_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+_ALEMBIC_MIGRATION_LOGGER = "alembic.runtime.migration"
+_MIGRATION_PACKAGE_LOGGER = "pandrator.web.migrations"
+
+
+class _UpgradeLogBridge(logging.Handler):
+    """Show the running upgrade in the service log and in the startup record.
+
+    Installed only for the length of the upgrade, on the loggers the upgrade
+    writes to, whose levels it raises to INFO and restores afterwards. The
+    root logger and every other logger keep their configuration, and no
+    record is stored anywhere but in the two places below.
+    """
+
+    def __init__(self, steps: Sequence[tuple[str, str]]) -> None:
+        super().__init__(logging.INFO)
+        self._step_ids = [step for step, _logger_name in steps]
+        # Alembic loads a migration as a loose module named after its file, so
+        # its own progress lines come from a logger outside the migrations
+        # package; both are taken from the same walk the upgrade follows.
+        self._logger_names = [_ALEMBIC_MIGRATION_LOGGER, _MIGRATION_PACKAGE_LOGGER]
+        for _step, logger_name in steps:
+            if logger_name not in self._logger_names:
+                self._logger_names.append(logger_name)
+        self._levels: list[tuple[logging.Logger, int]] = []
+
+    def install(self) -> None:
+        self.setFormatter(logging.Formatter(_UPGRADE_LOG_FORMAT))
+        for name in self._logger_names:
+            upgrade_logger = logging.getLogger(name)
+            self._levels.append((upgrade_logger, upgrade_logger.level))
+            upgrade_logger.setLevel(logging.INFO)
+            upgrade_logger.addHandler(self)
+
+    def remove(self) -> None:
+        for upgrade_logger, level in self._levels:
+            upgrade_logger.removeHandler(self)
+            upgrade_logger.setLevel(level)
+        self._levels.clear()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        # A failure here must never fail the upgrade or lose the transaction.
+        try:
+            sys.stderr.write(self.format(record) + "\n")
+            sys.stderr.flush()
+            self._record_progress(record)
+        except Exception:  # pragma: no cover - the log is not worth a failed start
+            self.handleError(record)
+
+    def _record_progress(self, record: logging.LogRecord) -> None:
+        message = record.getMessage()
+        if record.name == _ALEMBIC_MIGRATION_LOGGER:
+            step = _upgrade_step(message, self._step_ids)
+            if step is not None:
+                startup_status.report(
+                    startup_status.MIGRATING,
+                    step=step,
+                    step_index=self._step_ids.index(step) + 1,
+                )
+        else:
+            # A migration's own progress line; the step it belongs to stands.
+            startup_status.report(startup_status.MIGRATING, detail=message)

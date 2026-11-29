@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from pandrator.runtime import DataPaths
+from pandrator.runtime import DataPaths, startup_status
 
 from . import block_content as _block_content  # noqa: F401  (keeps each block's content hash)
 from .artifacts import ArtifactService
@@ -365,6 +365,7 @@ def import_legacy_data(paths: DataPaths) -> dict[str, Any]:
         }
         current_schema = _web_schema(paths.database)
         if current_schema != SCHEMA_HEAD:
+            startup_status.report(startup_status.BACKUP)
             create_metadata_backup(paths)
         upgrade_database(paths.database)
         promoted = 0

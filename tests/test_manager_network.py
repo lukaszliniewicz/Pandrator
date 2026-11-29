@@ -469,10 +469,14 @@ class PandratorServeNetworkTests(unittest.TestCase):
             )
 
     def test_https_profile_bootstraps_owner_without_leaking_secret(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
         args = self._args(
             host="127.0.0.1",
             public_url="https://pandrator.example",
             proxy_hops=1,
+            # The serve command records its startup in the data folder.
+            data_dir=folder.name,
         )
         paths = SimpleNamespace(root=Path("data-root"))
         database = mock.Mock()

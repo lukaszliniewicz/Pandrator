@@ -119,6 +119,11 @@ class DataPaths:
         """Advisory record used to detect overlapping standalone workers."""
         return self.root / "pandrator.worker.presence.json"
 
+    @property
+    def startup_status(self) -> Path:
+        """What the starting server is doing, before it can answer on a port."""
+        return self.root / "pandrator.startup.json"
+
     def ensure(self) -> "DataPaths":
         for directory in (
             self.root,

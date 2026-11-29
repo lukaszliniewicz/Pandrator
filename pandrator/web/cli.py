@@ -23,7 +23,7 @@ from urllib.parse import urlsplit, urlunsplit
 import requests
 from sqlalchemy import select
 
-from pandrator.runtime import DataPaths
+from pandrator.runtime import DataPaths, startup_status
 
 from .api import create_app
 from .api_server import ApiShutdownIncomplete
@@ -272,7 +272,14 @@ def _job_dict(job) -> dict:
 
 
 def command_migrate(args) -> int:
-    result = import_legacy_data(_paths(args))
+    paths = _paths(args)
+    startup_status.activate(paths)
+    try:
+        result = import_legacy_data(paths)
+    except Exception as error:
+        startup_status.fail(str(error))
+        raise
+    startup_status.finish()
     _emit(result, args.json)
     return 0
 
@@ -431,7 +438,14 @@ def command_serve(args) -> int:
         print(str(error), file=sys.stderr)
         return 3
 
-    paths, database = _database(args)
+    # The record must exist before the database work, which is the slow part.
+    startup_status.activate(_paths(args))
+    try:
+        paths, database = _database(args)
+    except Exception as error:
+        startup_status.fail(str(error))
+        raise
+    startup_status.report(startup_status.STARTING)
     initialized = False
     try:
         auth = AuthService(database)
@@ -441,32 +455,38 @@ def command_serve(args) -> int:
                 auth.initialize_owner(owner_password)
             except ValueError as error:
                 print(str(error), file=sys.stderr)
+                startup_status.fail(str(error))
                 return 3
             initialized = True
     finally:
         database.dispose()
         owner_password = ""
     if network.remote and not initialized:
-        print(
+        message = (
             "Remote mode requires an initialized owner password. Run "
             "'pandrator auth init' first or provide PANDRATOR_OWNER_PASSWORD "
-            "for first startup.",
-            file=sys.stderr,
+            "for first startup."
         )
+        print(message, file=sys.stderr)
+        startup_status.fail(message)
         return 3
 
     bootstrap = BootstrapTokenStore()
     initial = str(os.environ.get("PANDRATOR_BOOTSTRAP_TOKEN") or "").strip()
     if initial:
         bootstrap.add(initial)
-    app = create_app(
-        data_root=paths.root,
-        trusted_hosts=list(network.trusted_hosts),
-        proxy_hops=args.proxy_hops,
-        secure_cookies=network.public_scheme == "https",
-        bootstrap_tokens=bootstrap,
-        public_origin=network.browser_url,
-    )
+    try:
+        app = create_app(
+            data_root=paths.root,
+            trusted_hosts=list(network.trusted_hosts),
+            proxy_hops=args.proxy_hops,
+            secure_cookies=network.public_scheme == "https",
+            bootstrap_tokens=bootstrap,
+            public_origin=network.browser_url,
+        )
+    except Exception as error:
+        startup_status.fail(str(error))
+        raise
     retire_resources = True
     try:
         if args.open_browser:
@@ -480,6 +500,7 @@ def command_serve(args) -> int:
                 else ""
             )
         )
+        startup_status.finish()
         waitress_serve(
             app,
             host=args.host,

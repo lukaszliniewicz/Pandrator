@@ -13,6 +13,8 @@ Revision ID: 0090_revision_block_lists
 Revises: 0089_job_progress_state
 """
 
+import logging
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -25,6 +27,8 @@ revision = "0090_revision_block_lists"
 down_revision = "0089_job_progress_state"
 branch_labels = None
 depends_on = None
+
+_log = logging.getLogger(__name__)
 
 # Columns that stay on the block, in table order, between its key columns and
 # its timestamps.
@@ -80,7 +84,10 @@ def _count(table: str) -> int:
 
 
 def upgrade() -> None:
+    # The longest step of an upgrade reports where it is: on a large
+    # installation it runs for minutes and nothing else says so.
     blocks_before = _count("generation_segments")
+    _log.info("Migrating %s plan blocks.", f"{blocks_before:,}")
     op.create_table(
         "generation_revision_blocks",
         sa.Column("revision_id", sa.String(length=36), nullable=False),
@@ -99,6 +106,7 @@ def upgrade() -> None:
             "revision_id", "ordinal", name="uq_generation_revision_block_ordinal"
         ),
     )
+    _log.info("Filling the revision block lists.")
     op.execute(
         "INSERT INTO generation_revision_blocks "
         "(revision_id, block_id, ordinal, alignment_group, removed) "
@@ -112,6 +120,7 @@ def upgrade() -> None:
         ["block_id"],
     )
 
+    _log.info("Copying the blocks.")
     op.create_table(
         "generation_segments_0090",
         sa.Column("id", sa.String(length=36), nullable=False),
@@ -140,8 +149,10 @@ def upgrade() -> None:
         raise RuntimeError(
             "Cannot list plan blocks by revision: some blocks belong to no plan revision."
         )
+    _log.info("Replacing the block table.")
     op.drop_table("generation_segments")
     op.rename_table("generation_segments_0090", "generation_segments")
+    _log.info("Rebuilding the block indexes.")
     for column in _BLOCK_INDEXES:
         op.create_index(f"ix_generation_segments_{column}", "generation_segments", [column])
 
