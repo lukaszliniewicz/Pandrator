@@ -1603,7 +1603,7 @@ class _NoCatalogueKey:
         return getattr(tts_service_catalogue, name)
 
     @staticmethod
-    def _service_config_cache_key(_settings) -> str:
+    def _service_config_cache_key(_settings, _cache=None) -> str:
         return ""
 
 

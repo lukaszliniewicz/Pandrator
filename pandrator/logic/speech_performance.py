@@ -300,7 +300,7 @@ def resolve_capabilities(
     if cache_requested and _service_config_cache is not None:
         cache_key = (
             "resolved_capabilities",
-            catalogue._service_config_cache_key(settings),
+            catalogue._service_config_cache_key(settings, _service_config_cache),
             *(str(settings.get(name) or "") for name in (
                 "service", "tts_service", "openai_audio_endpoint", "xtts_model",
                 "silero_model", "elevenlabs_model", "model", "voice", "xtts_voice",

@@ -267,3 +267,74 @@ def test_frozen_catalogue_inputs_are_dumped_once_and_still_match_the_thawed_reco
     assert not holds_frozen(thawed["provider_configs"][0]["voice_metadata"])
     assert catalogue.get_service_config(thawed, "audio_cpp") == first
     assert len(builds) == 3
+
+
+def count_keyings(monkeypatch):
+    """Count the catalogue keys actually hashed, through their one walk."""
+    calls: list[int] = []
+    original = catalogue._keyable
+
+    def counted(value):
+        # The walk recurses through this name; only the top call is a key.
+        if isinstance(value, dict) and set(value) == set(catalogue._CATALOGUE_INPUT_KEYS):
+            calls.append(1)
+        return original(value)
+
+    monkeypatch.setattr(catalogue, "_keyable", counted)
+    return calls
+
+
+def test_a_request_cache_hashes_the_same_catalogue_inputs_once(monkeypatch):
+    settings = {"service": "xtts", **copy.deepcopy(_INPUT_VALUES)}
+    expected = catalogue._service_config_cache_key(settings)
+    keyings = count_keyings(monkeypatch)
+    cache: dict = {}
+
+    # A block's own settings share the request's catalogue inputs.
+    per_block = [{**settings, "voice": f"voice-{index}"} for index in range(5)]
+    keys = [catalogue._service_config_cache_key(item, cache) for item in per_block]
+
+    assert keys == [expected] * 5
+    assert len(keyings) == 1
+    # Without a request cache every call hashes, as before.
+    catalogue._service_config_cache_key(settings)
+    catalogue._service_config_cache_key(settings)
+    assert len(keyings) == 3
+
+
+def test_equal_inputs_that_are_other_objects_are_hashed_again_and_agree(monkeypatch):
+    settings = {"service": "xtts", **copy.deepcopy(_INPUT_VALUES)}
+    keyings = count_keyings(monkeypatch)
+    cache: dict = {}
+
+    first = catalogue._service_config_cache_key(settings, cache)
+    equal = catalogue._service_config_cache_key(copy.deepcopy(settings), cache)
+    changed = copy.deepcopy(settings)
+    changed["provider_configs"][0]["api_base"] = "http://fixture2.invalid"
+    other = catalogue._service_config_cache_key(changed, cache)
+
+    assert equal == first
+    assert other != first
+    assert len(keyings) == 3
+
+
+def test_the_request_memo_keeps_the_eight_newest_inputs(monkeypatch):
+    variants = []
+    for index in range(10):
+        values = copy.deepcopy(_INPUT_VALUES)
+        values["provider_configs"][0]["api_base"] = f"http://fixture{index}.invalid"
+        variants.append(values)
+    cache: dict = {}
+    for values in variants:
+        catalogue._service_config_cache_key(values, cache)
+    remembered = cache[catalogue._INPUTS_KEY_MEMO]
+    assert len(remembered) == catalogue._INPUTS_KEY_MEMO_SIZE == 8
+    # Newest first, holding the inputs themselves so no id is reused.
+    assert remembered[0][0][1] is variants[-1]["provider_configs"]
+
+    keyings = count_keyings(monkeypatch)
+    catalogue._service_config_cache_key(variants[-1], cache)
+    catalogue._service_config_cache_key(variants[2], cache)
+    assert len(keyings) == 0
+    catalogue._service_config_cache_key(variants[0], cache)
+    assert len(keyings) == 1

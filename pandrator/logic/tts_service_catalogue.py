@@ -1160,25 +1160,48 @@ def _keyable(value):
     return value
 
 
-def _service_config_cache_key(tts_settings) -> str:
+# Where a request cache keeps the keys it has already hashed, newest first.
+_INPUTS_KEY_MEMO = ("catalogue_inputs_keys",)
+_INPUTS_KEY_MEMO_SIZE = 8
+
+
+def _service_config_cache_key(tts_settings, _cache: dict | None = None) -> str:
     """Hash the settings inputs merged into the provider catalogue.
 
     The hash covers only the settings the catalogue build reads. Default
     pricing is clock-derived, so the process memo pairs this hash with today's
     date and a caller never has to hold a request-local cache to keep pricing
     current.
+
+    With a request cache, the key of inputs that are the very objects an
+    earlier call hashed is taken from it: a page of blocks asks for this key
+    dozens of times a block with the same settings, and on a real library
+    hashing them each time cost a fifth of the page. A caller that holds a
+    request cache therefore must not change these settings in place while it
+    lives; settings are read fresh for each request and frozen in a job.
     """
     if isinstance(tts_settings, Mapping):
-        relevant = {key: tts_settings.get(key) for key in _CATALOGUE_INPUT_KEYS}
+        inputs = tuple(tts_settings.get(key) for key in _CATALOGUE_INPUT_KEYS)
     else:
-        relevant = {
-            key: _read_setting(tts_settings, key) for key in _CATALOGUE_INPUT_KEYS
-        }
+        inputs = tuple(_read_setting(tts_settings, key) for key in _CATALOGUE_INPUT_KEYS)
+    remembered = _cache.get(_INPUTS_KEY_MEMO) if _cache is not None else None
+    if remembered:
+        for values, key in remembered:
+            if all(value is held for value, held in zip(inputs, values, strict=True)):
+                return key
+    relevant = dict(zip(_CATALOGUE_INPUT_KEYS, inputs, strict=True))
     try:
         normalized = json.dumps(_keyable(relevant), sort_keys=True, default=str)
     except (TypeError, ValueError):
         normalized = repr(relevant)
-    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    key = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    if _cache is not None:
+        # The entry holds the inputs themselves, so no id can be reused while
+        # the cache lives.
+        _cache[_INPUTS_KEY_MEMO] = [(inputs, key), *(remembered or ())][
+            :_INPUTS_KEY_MEMO_SIZE
+        ]
+    return key
 
 
 # Fields a lookup shares instead of copying. In the built audio.cpp record these
@@ -1251,7 +1274,10 @@ def _shared_service_configs(
         if _selected_service_id is not None
         else None
     )
-    inputs_key = _service_config_cache_key(tts_settings)
+    # A selected-service build leaves the request cache as it found it.
+    inputs_key = _service_config_cache_key(
+        tts_settings, _cache if selected_service_id is None else None
+    )
     cache_key: tuple[str, str] | None = None
     if _cache is not None and selected_service_id is None:
         cache_key = ("service_configs", inputs_key)
