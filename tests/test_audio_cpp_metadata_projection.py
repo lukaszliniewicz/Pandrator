@@ -171,11 +171,14 @@ def test_firered_base_and_instruct_keep_distinct_modes_and_controls():
     } <= set(instruct["capabilities"])
     assert instruct["pandrator_features"]["instruction_scope"] == "request"
     fire_red_notes = instruct["pandrator_features"]["capability_notes"]
+    # audio.cpp 0.9.6 takes the transcript as reference_text, not in the
+    # instruction slot as 0.8.1 did; directions apply only to voice design.
     assert any(
-        "instructions, emotion control, and voice design only without reference audio" in note
-        and "clone mode uses the instruction field as the reference transcript" in note
+        "only without reference audio, where it designs the voice" in note
+        and "without delivery directions" in note
         for note in fire_red_notes
     )
+    assert not any("instruction field" in note for note in fire_red_notes)
 
 
 def test_audio_cpp_projection_exposes_profile_scope_context_and_safe_notes():

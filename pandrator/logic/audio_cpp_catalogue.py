@@ -93,7 +93,9 @@ def _curated(package: dict[str, Any]) -> dict[str, Any]:
         "irodori_tts_v4_1_small_mf_q8_0",
     }:
         result.update(voice_mode="optional_cloning", reference_audio="optional", reference_text="unverified")
-        result.setdefault("upstream_features", {}).update(voice_cloning=True, voice_design=True)
+        result.setdefault("upstream_features", {}).update(
+            voice_cloning=True, voice_design=True, instructions=True
+        )
     if model in {"irodori_tts_500m_v3_f16", "irodori_tts_500m_v3_q8_0"}:
         result.update(voice_mode="optional_cloning", reference_audio="optional", reference_text="unverified")
         result.setdefault("upstream_features", {}).update(voice_cloning=True, voice_design=False)
@@ -607,7 +609,7 @@ def package_metadata(model_id: str) -> dict[str, Any]:
         capability_notes = _capability_notes(
             capability_notes,
             [
-                "FireRed Instruct supports instructions, emotion control, and voice design only without reference audio; clone mode uses the instruction field as the reference transcript."
+                "FireRed Instruct follows a description only without reference audio, where it designs the voice; with a reference recording it clones that voice from the recording and its transcript, without delivery directions."
             ],
         )
     result["pandrator_features"].update(

@@ -51,7 +51,7 @@
       },
       "voice_mode": "optional_cloning",
       "reference_audio": "optional",
-      "reference_text": "recommended",
+      "reference_text": "required_with_reference",
       "upstream_features": {
         "instructions": true,
         "emotion_control": true,
@@ -169,7 +169,7 @@
         "commercial_use": "permitted"
       },
       "reference_text": "recommended",
-      "language_note": "Cloning and voice design use different templates. With a reference recording, audio.cpp 0.8.1 uses the instruction slot for its transcript; additional delivery directions are unavailable.",
+      "language_note": "Cloning and voice design use different templates. With a reference recording the transcript goes with it, and delivery directions are not used; without one, Instruct designs the voice from its description.",
       "supported_languages": [
         "zh",
         "en",
@@ -642,21 +642,24 @@
         "name": "Apache-2.0",
         "url": "https://huggingface.co/FireRedTeam/FireRedAudio",
         "commercial_use": "permitted"
-      }
+      },
+      "reference_text": "recommended"
     },
     "glm_tts": {
       "license": {
         "name": "MIT",
         "url": "https://huggingface.co/zai-org/GLM-TTS",
         "commercial_use": "permitted"
-      }
+      },
+      "reference_text": "required_for_cloning"
     },
     "higgs_audio_tts": {
       "license": {
         "name": "Boson Higgs TTS 3 Research and Non-Commercial License, with a free Creator Use Grant",
         "url": "https://huggingface.co/bosonai/higgs-tts-3-4b/blob/main/LICENSE",
         "commercial_use": "conditional"
-      }
+      },
+      "reference_text": "recommended"
     },
     "inflect_v2": {
       "license": {
@@ -733,14 +736,19 @@
         "name": "Apache-2.0",
         "url": "https://huggingface.co/openbmb/VoxCPM-0.5B",
         "commercial_use": "permitted"
-      }
+      },
+      "reference_text": "recommended"
     },
     "zipvoice": {
       "license": {
         "name": "CC-BY-NC (model weights); Apache-2.0 (code)",
         "url": "https://huggingface.co/k2-fsa/ZipVoice",
         "commercial_use": "noncommercial"
-      }
+      },
+      "reference_text": "required_for_cloning"
+    },
+    "f5_tts": {
+      "reference_text": "required_for_cloning"
     }
   },
   "models": {
@@ -1186,28 +1194,32 @@
         "name": "Apache-2.0",
         "url": "https://huggingface.co/dots-studio/dots.tts-soar",
         "commercial_use": "permitted"
-      }
+      },
+      "reference_text": "recommended"
     },
     "dots_tts_mf_bf16": {
       "license": {
         "name": "Apache-2.0",
         "url": "https://huggingface.co/dots-studio/dots.tts-mf",
         "commercial_use": "permitted"
-      }
+      },
+      "reference_text": "recommended"
     },
     "dots_tts_soar_q8_0": {
       "license": {
         "name": "Apache-2.0",
         "url": "https://huggingface.co/dots-studio/dots.tts-soar",
         "commercial_use": "permitted"
-      }
+      },
+      "reference_text": "recommended"
     },
     "dots_tts_mf_q8_0": {
       "license": {
         "name": "Apache-2.0",
         "url": "https://huggingface.co/dots-studio/dots.tts-mf",
         "commercial_use": "permitted"
-      }
+      },
+      "reference_text": "recommended"
     },
     "habibi_unified": {
       "license": {

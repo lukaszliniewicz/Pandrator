@@ -77,6 +77,8 @@ _LINKED_REFERENCE_TRANSCRIPT_FAMILIES = {
     # The server answers 400 without the transcript.
     "voxmel_tts": "VoxMel",
     "m5_tts": "M5-TTS VoiceClone",
+    # The server refuses inline reference audio without it (500).
+    "fish_audio": "Fish Audio S2 Pro",
 }
 _AUK_GENERATOR_MODEL_IDS = frozenset(
     {
@@ -102,6 +104,23 @@ def _reject_known_unsupported_options(
     forbidden |= family_parameters.keys() - model_parameters.keys()
     for key in sorted(forbidden.intersection(options)):
         raise ValueError(f"Unknown audio.cpp option '{key}' for family '{family}'.")
+
+
+def _magpie_voice_id(voice: str) -> str:
+    """Return audio.cpp's name for a Magpie voice from Pandrator's catalogue.
+
+    The catalogue keeps NVIDIA's locale-qualified names, such as
+    ``Magpie-Multilingual.DE-DE.John Van Stan``, so voices sort by language
+    and saved settings stay valid. audio.cpp knows only the five speakers by
+    first name (Aria, Jason, John, Leo, Sofia) or by index; any other value
+    fails the request. The language travels separately, and a legacy emotion
+    suffix has no audio.cpp counterpart.
+    """
+
+    parts = voice.split(".")
+    if len(parts) >= 3 and parts[0] == "Magpie-Multilingual":
+        voice = parts[2]
+    return voice.split(" ", 1)[0]
 
 
 def _has_managed_wav_reference(reference: Any) -> bool:
@@ -315,7 +334,8 @@ def _audio_cpp_language(
     }:
         # These sessions infer language from text; a hint is not consumed.
         return ""
-    if family == "moss_voicegen":
+    if family in {"moss_voicegen", "moss_tts_v15"}:
+        # Both read a full language name; MOSS-TTS v1.5 does not understand codes.
         names = {"en": "English", "zh": "Chinese"}
         return names.get(iso, str(native_language))
     if family == "pocket_tts":
@@ -676,7 +696,7 @@ def _build_audio_cpp_audio_payload(
     if family in {"magpie_tts", "neutts"} and voice and not is_design:
         # Magpie consumes its selected preset as an option, not OpenAI's
         # top-level voice field.  A selected voice is authoritative.
-        options["voice_id"] = voice
+        options["voice_id"] = _magpie_voice_id(voice) if family == "magpie_tts" else voice
     if family == "pocket_tts" and reference_text and not is_design and not is_prebuilt:
         # Pocket's reviewed clone transcript is a request option.  It must win
         # over any stale value in a legacy raw option bag.

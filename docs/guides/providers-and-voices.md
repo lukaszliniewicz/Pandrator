@@ -129,6 +129,13 @@ out the reference encoder that needs. MioTTS decodes through a separate MioCodec
 file; the Manager now installs it with the model (299 MB) and removes it with
 the last MioTTS package. Before Manager 0.9.33 MioTTS could not generate.
 
+Fish Audio S2 Pro also needs the transcript when it clones, so Pandrator asks for
+it before sending the recording, as it does for F5-TTS, GLM-TTS and ZipVoice.
+MagpieTTS voices keep their per-language names in the voice list, but requests
+now carry the speaker's own name (Aria, Jason, John, Leo or Sofia): audio.cpp
+0.9.6 refuses the full name, so Magpie could not speak on it before 0.16.1.
+OmniVoice lists each tuning option once.
+
 Moving to 0.9.6 downloads no speech model again: every speech package keeps its
 files. Drama 3's repository has since replaced its files with a new checkpoint
 (16 to 23 GB each); Pandrator stays on the weights it was reviewed with.

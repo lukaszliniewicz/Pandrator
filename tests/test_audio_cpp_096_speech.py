@@ -3,7 +3,9 @@
 The transcript rules were checked against a 0.9.6 server: PocketTTS Small,
 ZONOS3, Sopro, Irodori, KugelAudio and Confucius4 reject a reference_text their
 spec does not list, and VoxMel and M5-TTS VoiceClone refuse a reference
-recording without one.
+recording without one, and so does Fish Audio S2 Pro (500, "requires
+reference_text option"). The capability review of 30 November found Magpie's
+catalogue names refused ("stoll"); the short speaker names pass.
 """
 
 from functools import partial
@@ -12,8 +14,15 @@ from types import SimpleNamespace
 import pytest
 
 from pandrator.logic.audio_cpp_catalogue import package_metadata
-from pandrator.logic.audio_cpp_inventory_data import family_takes_reference_text, inventory
-from pandrator.logic.audio_cpp_parameters import validate_model_options
+from pandrator.logic.audio_cpp_inventory_data import (
+    family_metadata,
+    family_takes_reference_text,
+    inventory,
+)
+from pandrator.logic.audio_cpp_parameters import (
+    request_parameters_for_model,
+    validate_model_options,
+)
 from pandrator.logic.audio_cpp_segmentation import (
     REVIEWED_RUNTIME,
     narration_character_policy,
@@ -90,7 +99,9 @@ def test_models_without_a_transcript_field_get_the_recording_alone(model):
     assert "reference_text" not in payload.get("options", {})
 
 
-@pytest.mark.parametrize("model", ["voxmel_tts_06b_q8_0", "m5_tts_50m_voiceclone_q8_0"])
+@pytest.mark.parametrize(
+    "model", ["voxmel_tts_06b_q8_0", "m5_tts_50m_voiceclone_q8_0", "fish_audio_s2_pro_q8_0"]
+)
 def test_models_that_need_the_transcript_refuse_a_recording_without_it(model):
     with pytest.raises(ValueError, match="matching reference transcript"):
         _payload(model, audio_cpp_voice_ref=WAV_REFERENCE)
@@ -236,3 +247,125 @@ def test_every_offered_speech_model_names_its_licence():
         assert package_metadata(model)["license"]["commercial_use"] == commercial_use, model
     # A variant nobody could read stays unverified rather than inheriting its family's.
     assert package_metadata("irodori_tts_v4_1_anime_q8_0")["license"]["name"] == "Not verified"
+
+
+def _spec_option(family, name):
+    return next(
+        option
+        for option in family_metadata(family)["options"]["request"]
+        if option["name"] == name
+    )
+
+
+def test_magpie_sends_the_speaker_names_audio_cpp_knows():
+    speakers = set(_spec_option("magpie_tts", "voice_id")["values"])
+    assert speakers == {"Aria", "Jason", "John", "Leo", "Sofia"}
+    # Every catalogue voice, legacy emotion variants included, reaches a known speaker.
+    for model in ("magpie_tts_q8_0", "magpie_tts_orig"):
+        for voice in AUDIO_CPP_MODEL_PRESETS[model]:
+            payload = _payload(model, language="en", speaker=voice)
+            assert payload["options"]["voice_id"] in speakers, voice
+            assert "voice" not in payload
+    payload = _payload(
+        "magpie_tts_q8_0", language="de", speaker="Magpie-Multilingual.DE-DE.John Van Stan"
+    )
+    assert payload["options"]["voice_id"] == "John"
+    assert payload["language"] == "de"
+    for voice, sent in (("Magpie-Multilingual.EN-US.Aria.Happy", "Aria"), ("Leo", "Leo"), ("2", "2")):
+        assert _payload("magpie_tts_q8_0", speaker=voice)["options"]["voice_id"] == sent
+
+
+def test_omnivoice_offers_each_option_once():
+    parameters = request_parameters_for_model("omnivoice", "omnivoice_q8_0")
+    for legacy, native in (
+        ("duration", "duration_sec"),
+        ("t_shift", "shift"),
+        ("audio_chunk_duration", "audio_chunk_duration_sec"),
+        ("audio_chunk_threshold", "audio_chunk_threshold_sec"),
+    ):
+        assert legacy in parameters and native not in parameters
+    # A value saved under the spec's name is sent once, under the offered one.
+    payload = _payload(
+        "omnivoice_q8_0",
+        audio_cpp_model_settings={"omnivoice_q8_0": {"shift": 0.2, "duration_sec": 3}},
+    )
+    assert payload["options"]["t_shift"] == 0.2
+    assert payload["options"]["duration"] == 3
+    assert "shift" not in payload["options"] and "duration_sec" not in payload["options"]
+    with pytest.raises(ValueError, match="Conflicting audio.cpp options"):
+        _payload(
+            "omnivoice_q8_0",
+            audio_cpp_model_settings={"omnivoice_q8_0": {"shift": 0.3, "t_shift": 0.2}},
+        )
+
+
+def test_options_pandrator_cannot_serve_are_not_offered():
+    # MioTTS best-of-N needs a Qwen3-ASR model the Manager does not install.
+    assert not [
+        name for name in request_parameters_for_model("miotts", "miotts_1_7b_q8_0")
+        if name.startswith("best_of_n")
+    ]
+    # IndexTTS2.0 refuses text_normalization=false; 2.5 can turn it off.
+    assert "text_normalization" not in request_parameters_for_model("index_tts2", "index_tts2_q8_0")
+    assert "text_normalization" in request_parameters_for_model("index_tts2", "index_tts2_5_q8_0")
+
+
+def test_fireredtts3_defaults_that_depend_on_the_request_are_described():
+    base = request_parameters_for_model("fireredtts3", "fireredtts3_base_q8_0")
+    instruct = request_parameters_for_model("fireredtts3", "fireredtts3_instruct_q8_0")
+    assert base["guidance_scale"]["default"] == 2
+    assert "default" not in instruct["guidance_scale"]
+    assert "1.2" in instruct["guidance_scale"]["default_note"]
+    for parameters in (base, instruct):
+        assert "default" not in parameters["text_chunk_size"]
+        assert "80" in parameters["text_chunk_size"]["default_note"]
+    magpie = request_parameters_for_model("magpie_tts", "magpie_tts_q8_0")["text_chunk_size"]
+    assert "default" not in magpie and "100" in magpie["default_note"]
+    notes = " ".join(package_metadata("fireredtts3_instruct_q8_0")["pandrator_features"]["capability_notes"])
+    assert "instruction field as the reference transcript" not in notes
+
+
+def test_transcript_labels_follow_the_spec():
+    labels = {}
+    for package in inventory()["packages"]:
+        metadata = package_metadata(package["id"])
+        if metadata["voice_mode"] != "none":
+            labels.setdefault(metadata["family"], set()).add(metadata["reference_text"])
+    assert "unverified" not in set().union(*labels.values())
+    for family in ("f5_tts", "glm_tts", "zipvoice"):
+        assert _spec_option(family, "reference_text")["required"] is True
+        assert labels[family] == {"required_for_cloning"}, family
+    assert labels["fish_audio"] == {"required_with_reference"}
+
+
+def test_streaming_only_options_are_not_offered_and_old_values_are_dropped():
+    for package in inventory()["packages"]:
+        metadata = package_metadata(package["id"])
+        if metadata["voice_mode"] == "none":
+            continue
+        parameters = request_parameters_for_model(metadata["family"], package["id"])
+        assert not [name for name in parameters if name.startswith("stream_")], package["id"]
+    payload = _payload(
+        "voxcpm2_q8_0",
+        audio_cpp_model_settings={"voxcpm2_q8_0": {"stream_chunk_policy": "eager", "seed": 3}},
+    )
+    assert "stream_chunk_policy" not in payload["options"]
+
+
+def test_supertonic_offers_one_speed_control():
+    parameters = request_parameters_for_model("supertonic", "supertonic_3_q8_0")
+    assert "speaking_rate" in parameters and "speed" not in parameters
+    assert validate_model_options("supertonic", {"speed": 1.1}) == {"speaking_rate": 1.1}
+
+
+def test_moss_tts_v15_gets_a_language_name():
+    for code, name in (("en", "English"), ("zh", "Chinese")):
+        payload = _payload("moss_tts_v15_q8_0_codec_f16", language=code)
+        assert payload["language"] == name
+
+
+def test_pocket_and_irodori_descriptions_match_the_spec():
+    max_tokens = request_parameters_for_model("pocket_tts", "pocket_tts_english_q8_0")["max_tokens"]
+    assert "not generated audio" in max_tokens["description"]
+    for model in ("irodori_tts_600m_v3_voicedesign_q8_0", "irodori_tts_v4_1_small_mf_q8_0"):
+        assert package_metadata(model)["upstream_features"]["instructions"] is True

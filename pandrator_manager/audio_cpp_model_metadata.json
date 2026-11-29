@@ -6328,24 +6328,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 16,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "stream_lookahead_margin": {
-          "default": 0,
-          "minimum": 0,
-          "type": "integer"
-        },
         "temperature": {
           "default": 0.9,
           "exclusive_minimum": 0,
@@ -6639,24 +6621,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 16,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "stream_lookahead_margin": {
-          "default": 0,
-          "minimum": 0,
-          "type": "integer"
-        },
         "temperature": {
           "default": 0.9,
           "exclusive_minimum": 0,
@@ -6947,24 +6911,6 @@
         "seed": {
           "default": 0,
           "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 16,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "stream_lookahead_margin": {
-          "default": 0,
           "minimum": 0,
           "type": "integer"
         },
@@ -16372,7 +16318,7 @@
       "precision": "bf16",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "recommended",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -16706,7 +16652,7 @@
       "precision": "q8_0",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "recommended",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -17040,7 +16986,7 @@
       "precision": "bf16",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "recommended",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -17374,7 +17320,7 @@
       "precision": "q8_0",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "recommended",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -19096,7 +19042,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "recommended",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -19440,7 +19386,7 @@
       "precision": "q8_0",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "recommended",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -19898,7 +19844,7 @@
       "family_label": "FireRedTTS3",
       "id": "fireredtts3_base_orig",
       "label": "FireRedTTS3 Base Orig GGUF",
-      "language_note": "Cloning and voice design use different templates. With a reference recording, audio.cpp 0.8.1 uses the instruction slot for its transcript; additional delivery directions are unavailable.",
+      "language_note": "Cloning and voice design use different templates. With a reference recording the transcript goes with it, and delivery directions are not used; without one, Instruct designs the voice from its description.",
       "language_support": {
         "catalogue_revision": "2026-10-08",
         "coverage": "exact",
@@ -20207,7 +20153,7 @@
           "type": "string"
         },
         "text_chunk_size": {
-          "default": 600,
+          "default_note": "80 when Chinese, Japanese or Korean characters dominate, otherwise 600.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -20314,7 +20260,7 @@
       "family_label": "FireRedTTS3",
       "id": "fireredtts3_base_q8_0",
       "label": "FireRedTTS3 Base Q8_0 GGUF",
-      "language_note": "Cloning and voice design use different templates. With a reference recording, audio.cpp 0.8.1 uses the instruction slot for its transcript; additional delivery directions are unavailable.",
+      "language_note": "Cloning and voice design use different templates. With a reference recording the transcript goes with it, and delivery directions are not used; without one, Instruct designs the voice from its description.",
       "language_support": {
         "catalogue_revision": "2026-10-08",
         "coverage": "exact",
@@ -20623,7 +20569,7 @@
           "type": "string"
         },
         "text_chunk_size": {
-          "default": 600,
+          "default_note": "80 when Chinese, Japanese or Korean characters dominate, otherwise 600.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -20739,7 +20685,7 @@
       "family_label": "FireRedTTS3",
       "id": "fireredtts3_instruct_orig",
       "label": "FireRedTTS3 Instruct Orig GGUF",
-      "language_note": "Cloning and voice design use different templates. With a reference recording, audio.cpp 0.8.1 uses the instruction slot for its transcript; additional delivery directions are unavailable.",
+      "language_note": "Cloning and voice design use different templates. With a reference recording the transcript goes with it, and delivery directions are not used; without one, Instruct designs the voice from its description.",
       "language_support": {
         "catalogue_revision": "2026-10-08",
         "coverage": "exact",
@@ -20993,7 +20939,7 @@
         "audio_insertion": "not_implemented",
         "capability_notes": [
           "The description changes voice identity; phrase delivery is not controlled.",
-          "FireRed Instruct supports instructions, emotion control, and voice design only without reference audio; clone mode uses the instruction field as the reference transcript."
+          "FireRed Instruct follows a description only without reference audio, where it designs the voice; with a reference recording it clones that voice from the recording and its transcript, without delivery directions."
         ],
         "emotion_control": "open_description",
         "instruction_scope": "request",
@@ -21018,7 +20964,7 @@
       },
       "request_parameters": {
         "guidance_scale": {
-          "default": 2,
+          "default_note": "1.2 for voice design, 2 when cloning.",
           "exclusive_minimum": 0,
           "type": "number"
         },
@@ -21051,7 +20997,7 @@
           "type": "string"
         },
         "text_chunk_size": {
-          "default": 600,
+          "default_note": "80 when Chinese, Japanese or Korean characters dominate, otherwise 600.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -21167,7 +21113,7 @@
       "family_label": "FireRedTTS3",
       "id": "fireredtts3_instruct_q8_0",
       "label": "FireRedTTS3 Instruct Q8_0 GGUF",
-      "language_note": "Cloning and voice design use different templates. With a reference recording, audio.cpp 0.8.1 uses the instruction slot for its transcript; additional delivery directions are unavailable.",
+      "language_note": "Cloning and voice design use different templates. With a reference recording the transcript goes with it, and delivery directions are not used; without one, Instruct designs the voice from its description.",
       "language_support": {
         "catalogue_revision": "2026-10-08",
         "coverage": "exact",
@@ -21421,7 +21367,7 @@
         "audio_insertion": "not_implemented",
         "capability_notes": [
           "The description changes voice identity; phrase delivery is not controlled.",
-          "FireRed Instruct supports instructions, emotion control, and voice design only without reference audio; clone mode uses the instruction field as the reference transcript."
+          "FireRed Instruct follows a description only without reference audio, where it designs the voice; with a reference recording it clones that voice from the recording and its transcript, without delivery directions."
         ],
         "emotion_control": "open_description",
         "instruction_scope": "request",
@@ -21446,7 +21392,7 @@
       },
       "request_parameters": {
         "guidance_scale": {
-          "default": 2,
+          "default_note": "1.2 for voice design, 2 when cloning.",
           "exclusive_minimum": 0,
           "type": "number"
         },
@@ -21479,7 +21425,7 @@
           "type": "string"
         },
         "text_chunk_size": {
-          "default": 600,
+          "default_note": "80 when Chinese, Japanese or Korean characters dominate, otherwise 600.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -22060,7 +22006,7 @@
       "precision": "bf16",
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "recommended",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -22751,7 +22697,7 @@
       "precision": "q8_0",
       "recommended_for": "Expressive speech and vocal events",
       "reference_audio": "optional",
-      "reference_text": "recommended",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -26328,7 +26274,7 @@
       "precision": "q8_0",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "required_for_cloning",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/mirek190/audio.cpp",
@@ -28173,7 +28119,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "required_for_cloning",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -28384,7 +28330,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "required_for_cloning",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -28595,7 +28541,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "required_for_cloning",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -28806,7 +28752,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "required_for_cloning",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -29017,7 +28963,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "required_for_cloning",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -29228,7 +29174,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "required_for_cloning",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -29439,7 +29385,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "required_for_cloning",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -29650,7 +29596,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "required_for_cloning",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -30825,7 +30771,7 @@
       "precision": "bf16",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "recommended",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -30847,19 +30793,6 @@
         },
         "seed": {
           "minimum": 0,
-          "type": "integer"
-        },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 32,
-          "minimum": 1,
           "type": "integer"
         },
         "temperature": {
@@ -31407,7 +31340,7 @@
       "precision": "q8_0",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "recommended",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -31429,19 +31362,6 @@
         },
         "seed": {
           "minimum": 0,
-          "type": "integer"
-        },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 32,
-          "minimum": 1,
           "type": "integer"
         },
         "temperature": {
@@ -35234,10 +35154,6 @@
           "minimum": 1,
           "type": "integer"
         },
-        "text_normalization": {
-          "default": true,
-          "type": "boolean"
-        },
         "top_k": {
           "default": 30,
           "minimum": 1,
@@ -35539,10 +35455,6 @@
           "maximum": 600,
           "minimum": 1,
           "type": "integer"
-        },
-        "text_normalization": {
-          "default": true,
-          "type": "boolean"
         },
         "top_k": {
           "default": 30,
@@ -35846,10 +35758,6 @@
           "minimum": 1,
           "type": "integer"
         },
-        "text_normalization": {
-          "default": true,
-          "type": "boolean"
-        },
         "top_k": {
           "default": 30,
           "minimum": 1,
@@ -36147,10 +36055,6 @@
           "maximum": 600,
           "minimum": 1,
           "type": "integer"
-        },
-        "text_normalization": {
-          "default": true,
-          "type": "boolean"
         },
         "top_k": {
           "default": 30,
@@ -36629,11 +36533,6 @@
           "default": 5,
           "type": "number"
         },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
-          "type": "integer"
-        },
         "sway_coeff": {
           "default": -1.0,
           "type": "number"
@@ -36905,11 +36804,6 @@
           "default": 5,
           "type": "number"
         },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
-          "type": "integer"
-        },
         "sway_coeff": {
           "default": -1.0,
           "type": "number"
@@ -36994,7 +36888,7 @@
         "instruction_scope": [
           "request"
         ],
-        "instruction_transport": "options.instruction",
+        "instruction_transport": "options.instruct",
         "instructions": "field",
         "model": "irodori_tts_600m_v3_voicedesign_f16",
         "multi_voice": {
@@ -37225,11 +37119,6 @@
           "default": 5,
           "type": "number"
         },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
-          "type": "integer"
-        },
         "sway_coeff": {
           "default": -1.0,
           "type": "number"
@@ -37276,7 +37165,7 @@
       ],
       "upstream_features": {
         "emotion_control": false,
-        "instructions": false,
+        "instructions": true,
         "multi_speaker": false,
         "music_generation": false,
         "sound_generation": false,
@@ -37315,7 +37204,7 @@
         "instruction_scope": [
           "request"
         ],
-        "instruction_transport": "options.instruction",
+        "instruction_transport": "options.instruct",
         "instructions": "field",
         "model": "irodori_tts_600m_v3_voicedesign_q8_0",
         "multi_voice": {
@@ -37546,11 +37435,6 @@
           "default": 5,
           "type": "number"
         },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
-          "type": "integer"
-        },
         "sway_coeff": {
           "default": -1.0,
           "type": "number"
@@ -37597,7 +37481,7 @@
       ],
       "upstream_features": {
         "emotion_control": false,
-        "instructions": false,
+        "instructions": true,
         "multi_speaker": false,
         "music_generation": false,
         "sound_generation": false,
@@ -37812,7 +37696,7 @@
         "instruction_scope": [
           "request"
         ],
-        "instruction_transport": "options.instruction",
+        "instruction_transport": "options.instruct",
         "instructions": "field",
         "model": "irodori_tts_v4_1_small_mf_f16",
         "multi_voice": {
@@ -38043,11 +37927,6 @@
           "default": 5,
           "type": "number"
         },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
-          "type": "integer"
-        },
         "sway_coeff": {
           "default": -1.0,
           "type": "number"
@@ -38094,7 +37973,7 @@
       ],
       "upstream_features": {
         "emotion_control": false,
-        "instructions": false,
+        "instructions": true,
         "multi_speaker": false,
         "music_generation": false,
         "sound_generation": false,
@@ -38133,7 +38012,7 @@
         "instruction_scope": [
           "request"
         ],
-        "instruction_transport": "options.instruction",
+        "instruction_transport": "options.instruct",
         "instructions": "field",
         "model": "irodori_tts_v4_1_small_mf_q8_0",
         "multi_voice": {
@@ -38364,11 +38243,6 @@
           "default": 5,
           "type": "number"
         },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
-          "type": "integer"
-        },
         "sway_coeff": {
           "default": -1.0,
           "type": "number"
@@ -38415,7 +38289,7 @@
       ],
       "upstream_features": {
         "emotion_control": false,
-        "instructions": false,
+        "instructions": true,
         "multi_speaker": false,
         "music_generation": false,
         "sound_generation": false,
@@ -38454,7 +38328,7 @@
         "instruction_scope": [
           "request"
         ],
-        "instruction_transport": "options.instruction",
+        "instruction_transport": "options.instruct",
         "instructions": "field",
         "model": "irodori_tts_v4_small_f16",
         "multi_voice": {
@@ -38685,11 +38559,6 @@
           "default": 5,
           "type": "number"
         },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
-          "type": "integer"
-        },
         "sway_coeff": {
           "default": -1.0,
           "type": "number"
@@ -38736,7 +38605,7 @@
       ],
       "upstream_features": {
         "emotion_control": false,
-        "instructions": false,
+        "instructions": true,
         "multi_speaker": false,
         "music_generation": false,
         "sound_generation": false,
@@ -38775,7 +38644,7 @@
         "instruction_scope": [
           "request"
         ],
-        "instruction_transport": "options.instruction",
+        "instruction_transport": "options.instruct",
         "instructions": "field",
         "model": "irodori_tts_v4_small_q8_0",
         "multi_voice": {
@@ -39006,11 +38875,6 @@
           "default": 5,
           "type": "number"
         },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
-          "type": "integer"
-        },
         "sway_coeff": {
           "default": -1.0,
           "type": "number"
@@ -39057,7 +38921,7 @@
       ],
       "upstream_features": {
         "emotion_control": false,
-        "instructions": false,
+        "instructions": true,
         "multi_speaker": false,
         "music_generation": false,
         "sound_generation": false,
@@ -45610,11 +45474,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "stream_frames_per_event": {
-          "default": 1,
-          "minimum": 1,
-          "type": "integer"
-        },
         "temperature": {
           "default": 1.0,
           "minimum": 0,
@@ -46039,11 +45898,6 @@
         },
         "seed": {
           "minimum": 0,
-          "type": "integer"
-        },
-        "stream_frames_per_event": {
-          "default": 1,
-          "minimum": 1,
           "type": "integer"
         },
         "temperature": {
@@ -46472,11 +46326,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "stream_frames_per_event": {
-          "default": 1,
-          "minimum": 1,
-          "type": "integer"
-        },
         "temperature": {
           "default": 1.0,
           "minimum": 0,
@@ -46903,11 +46752,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "stream_frames_per_event": {
-          "default": 1,
-          "minimum": 1,
-          "type": "integer"
-        },
         "temperature": {
           "default": 1.0,
           "minimum": 0,
@@ -47332,11 +47176,6 @@
         },
         "seed": {
           "minimum": 0,
-          "type": "integer"
-        },
-        "stream_frames_per_event": {
-          "default": 1,
-          "minimum": 1,
           "type": "integer"
         },
         "temperature": {
@@ -49930,7 +49769,7 @@
           "type": "string"
         },
         "text_chunk_size": {
-          "default": 300,
+          "default_note": "100 for Chinese and Korean, otherwise 300.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -50225,7 +50064,7 @@
           "type": "string"
         },
         "text_chunk_size": {
-          "default": 300,
+          "default_note": "100 for Chinese and Korean, otherwise 300.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -53317,20 +53156,6 @@
           ],
           "type": "string"
         },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "fixed",
-            "grow"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 4,
-          "maximum": 64,
-          "minimum": 1,
-          "type": "integer"
-        },
         "temperature": {
           "default": 0,
           "minimum": 0,
@@ -53682,20 +53507,6 @@
             "\u5feb\u901f"
           ],
           "type": "string"
-        },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "fixed",
-            "grow"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 4,
-          "maximum": 64,
-          "minimum": 1,
-          "type": "integer"
         },
         "temperature": {
           "default": 0,
@@ -55153,21 +54964,6 @@
         "value": "other"
       },
       "request_parameters": {
-        "best_of_n": {
-          "minimum": 1,
-          "type": "integer"
-        },
-        "best_of_n_enabled": {
-          "type": "boolean"
-        },
-        "best_of_n_language": {
-          "enum": [
-            "auto",
-            "en",
-            "ja"
-          ],
-          "type": "string"
-        },
         "do_sample": {
           "type": "boolean"
         },
@@ -55408,21 +55204,6 @@
         "value": "other"
       },
       "request_parameters": {
-        "best_of_n": {
-          "minimum": 1,
-          "type": "integer"
-        },
-        "best_of_n_enabled": {
-          "type": "boolean"
-        },
-        "best_of_n_language": {
-          "enum": [
-            "auto",
-            "en",
-            "ja"
-          ],
-          "type": "string"
-        },
         "do_sample": {
           "type": "boolean"
         },
@@ -55663,21 +55444,6 @@
         "value": "other"
       },
       "request_parameters": {
-        "best_of_n": {
-          "minimum": 1,
-          "type": "integer"
-        },
-        "best_of_n_enabled": {
-          "type": "boolean"
-        },
-        "best_of_n_language": {
-          "enum": [
-            "auto",
-            "en",
-            "ja"
-          ],
-          "type": "string"
-        },
         "do_sample": {
           "type": "boolean"
         },
@@ -70005,19 +69771,9 @@
           "exclusive_minimum": 0,
           "type": "number"
         },
-        "audio_chunk_duration_sec": {
-          "default": 15,
-          "minimum": 0,
-          "type": "number"
-        },
         "audio_chunk_threshold": {
           "default": 30,
           "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "audio_chunk_threshold_sec": {
-          "default": 30,
-          "minimum": 0,
           "type": "number"
         },
         "class_temperature": {
@@ -70030,10 +69786,6 @@
         },
         "duration": {
           "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "duration_sec": {
-          "minimum": 0,
           "type": "number"
         },
         "guidance_scale": {
@@ -70066,10 +69818,6 @@
           "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
-        },
-        "shift": {
-          "default": 0.1,
-          "type": "number"
         },
         "speed": {
           "default": 1,
@@ -74884,19 +74632,9 @@
           "exclusive_minimum": 0,
           "type": "number"
         },
-        "audio_chunk_duration_sec": {
-          "default": 15,
-          "minimum": 0,
-          "type": "number"
-        },
         "audio_chunk_threshold": {
           "default": 30,
           "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "audio_chunk_threshold_sec": {
-          "default": 30,
-          "minimum": 0,
           "type": "number"
         },
         "class_temperature": {
@@ -74909,10 +74647,6 @@
         },
         "duration": {
           "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "duration_sec": {
-          "minimum": 0,
           "type": "number"
         },
         "guidance_scale": {
@@ -74945,10 +74679,6 @@
           "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
-        },
-        "shift": {
-          "default": 0.1,
-          "type": "number"
         },
         "speed": {
           "default": 1,
@@ -79903,19 +79633,9 @@
           "exclusive_minimum": 0,
           "type": "number"
         },
-        "audio_chunk_duration_sec": {
-          "default": 15,
-          "minimum": 0,
-          "type": "number"
-        },
         "audio_chunk_threshold": {
           "default": 30,
           "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "audio_chunk_threshold_sec": {
-          "default": 30,
-          "minimum": 0,
           "type": "number"
         },
         "class_temperature": {
@@ -79928,10 +79648,6 @@
         },
         "duration": {
           "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "duration_sec": {
-          "minimum": 0,
           "type": "number"
         },
         "guidance_scale": {
@@ -79964,10 +79680,6 @@
           "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
-        },
-        "shift": {
-          "default": 0.1,
-          "type": "number"
         },
         "speed": {
           "default": 1,
@@ -84778,19 +84490,9 @@
           "exclusive_minimum": 0,
           "type": "number"
         },
-        "audio_chunk_duration_sec": {
-          "default": 15,
-          "minimum": 0,
-          "type": "number"
-        },
         "audio_chunk_threshold": {
           "default": 30,
           "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "audio_chunk_threshold_sec": {
-          "default": 30,
-          "minimum": 0,
           "type": "number"
         },
         "class_temperature": {
@@ -84803,10 +84505,6 @@
         },
         "duration": {
           "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "duration_sec": {
-          "minimum": 0,
           "type": "number"
         },
         "guidance_scale": {
@@ -84839,10 +84537,6 @@
           "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
-        },
-        "shift": {
-          "default": 0.1,
-          "type": "number"
         },
         "speed": {
           "default": 1,
@@ -97809,6 +97503,7 @@
         },
         "max_tokens": {
           "default": 50,
+          "description": "Text tokens the model reads per chunk, not generated audio.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -98035,6 +97730,7 @@
         },
         "max_tokens": {
           "default": 50,
+          "description": "Text tokens the model reads per chunk, not generated audio.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -98257,6 +97953,7 @@
         },
         "max_tokens": {
           "default": 50,
+          "description": "Text tokens the model reads per chunk, not generated audio.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -98483,6 +98180,7 @@
         },
         "max_tokens": {
           "default": 50,
+          "description": "Text tokens the model reads per chunk, not generated audio.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -98713,6 +98411,7 @@
         },
         "max_tokens": {
           "default": 50,
+          "description": "Text tokens the model reads per chunk, not generated audio.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -98943,6 +98642,7 @@
         },
         "max_tokens": {
           "default": 50,
+          "description": "Text tokens the model reads per chunk, not generated audio.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -99169,6 +98869,7 @@
         },
         "max_tokens": {
           "default": 50,
+          "description": "Text tokens the model reads per chunk, not generated audio.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -99395,6 +99096,7 @@
         },
         "max_tokens": {
           "default": 50,
+          "description": "Text tokens the model reads per chunk, not generated audio.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -99621,6 +99323,7 @@
         },
         "max_tokens": {
           "default": 50,
+          "description": "Text tokens the model reads per chunk, not generated audio.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -99847,6 +99550,7 @@
         },
         "max_tokens": {
           "default": 50,
+          "description": "Text tokens the model reads per chunk, not generated audio.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -100073,6 +99777,7 @@
         },
         "max_tokens": {
           "default": 50,
+          "description": "Text tokens the model reads per chunk, not generated audio.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -101619,6 +101324,7 @@
         },
         "max_tokens": {
           "default": 50,
+          "description": "Text tokens the model reads per chunk, not generated audio.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -101845,6 +101551,7 @@
         },
         "max_tokens": {
           "default": 50,
+          "description": "Text tokens the model reads per chunk, not generated audio.",
           "maximum": 9007199254740991,
           "minimum": 1,
           "type": "integer"
@@ -105202,19 +104909,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
-          "type": "integer"
-        },
         "subtalker_do_sample": {
           "default": true,
           "type": "boolean"
@@ -105576,19 +105270,6 @@
         "seed": {
           "maximum": 4294967295,
           "minimum": 0,
-          "type": "integer"
-        },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
           "type": "integer"
         },
         "subtalker_do_sample": {
@@ -106022,19 +105703,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
-          "type": "integer"
-        },
         "subtalker_do_sample": {
           "default": true,
           "type": "boolean"
@@ -106396,19 +106064,6 @@
         "seed": {
           "maximum": 4294967295,
           "minimum": 0,
-          "type": "integer"
-        },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
           "type": "integer"
         },
         "subtalker_do_sample": {
@@ -106774,19 +106429,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
-          "type": "integer"
-        },
         "subtalker_do_sample": {
           "default": true,
           "type": "boolean"
@@ -107148,19 +106790,6 @@
         "seed": {
           "maximum": 4294967295,
           "minimum": 0,
-          "type": "integer"
-        },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
           "type": "integer"
         },
         "subtalker_do_sample": {
@@ -107528,19 +107157,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
-          "type": "integer"
-        },
         "subtalker_do_sample": {
           "default": true,
           "type": "boolean"
@@ -107904,19 +107520,6 @@
         "seed": {
           "maximum": 4294967295,
           "minimum": 0,
-          "type": "integer"
-        },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
           "type": "integer"
         },
         "subtalker_do_sample": {
@@ -108284,19 +107887,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
-          "type": "integer"
-        },
         "subtalker_do_sample": {
           "default": true,
           "type": "boolean"
@@ -108660,19 +108250,6 @@
         "seed": {
           "maximum": 4294967295,
           "minimum": 0,
-          "type": "integer"
-        },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 12,
-          "minimum": 1,
           "type": "integer"
         },
         "subtalker_do_sample": {
@@ -124344,12 +123921,8 @@
           "type": "integer"
         },
         "speaking_rate": {
-          "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "speed": {
           "default": 1.05,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_mode": {
@@ -124712,12 +124285,8 @@
           "type": "integer"
         },
         "speaking_rate": {
-          "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "speed": {
           "default": 1.05,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_mode": {
@@ -125080,12 +124649,8 @@
           "type": "integer"
         },
         "speaking_rate": {
-          "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "speed": {
           "default": 1.05,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_mode": {
@@ -125448,12 +125013,8 @@
           "type": "integer"
         },
         "speaking_rate": {
-          "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "speed": {
           "default": 1.05,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_mode": {
@@ -131779,19 +131340,9 @@
           "exclusive_minimum": 0,
           "type": "number"
         },
-        "audio_chunk_duration_sec": {
-          "default": 15,
-          "minimum": 0,
-          "type": "number"
-        },
         "audio_chunk_threshold": {
           "default": 30,
           "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "audio_chunk_threshold_sec": {
-          "default": 30,
-          "minimum": 0,
           "type": "number"
         },
         "class_temperature": {
@@ -131804,10 +131355,6 @@
         },
         "duration": {
           "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "duration_sec": {
-          "minimum": 0,
           "type": "number"
         },
         "guidance_scale": {
@@ -131840,10 +131387,6 @@
           "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
-        },
-        "shift": {
-          "default": 0.1,
-          "type": "number"
         },
         "speed": {
           "default": 1,
@@ -132180,19 +131723,9 @@
           "exclusive_minimum": 0,
           "type": "number"
         },
-        "audio_chunk_duration_sec": {
-          "default": 15,
-          "minimum": 0,
-          "type": "number"
-        },
         "audio_chunk_threshold": {
           "default": 30,
           "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "audio_chunk_threshold_sec": {
-          "default": 30,
-          "minimum": 0,
           "type": "number"
         },
         "class_temperature": {
@@ -132205,10 +131738,6 @@
         },
         "duration": {
           "exclusive_minimum": 0,
-          "type": "number"
-        },
-        "duration_sec": {
-          "minimum": 0,
           "type": "number"
         },
         "guidance_scale": {
@@ -132241,10 +131770,6 @@
           "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
-        },
-        "shift": {
-          "default": 0.1,
-          "type": "number"
         },
         "speed": {
           "default": 1,
@@ -132470,7 +131995,7 @@
       "precision": "q8_0",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "recommended",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -132985,25 +132510,6 @@
         "seed": {
           "default": 1234,
           "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 4,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "stream_left_context": {
-          "default": 3,
-          "maximum": 8,
           "minimum": 0,
           "type": "integer"
         },
@@ -133529,25 +133035,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 4,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "stream_left_context": {
-          "default": 3,
-          "maximum": 8,
-          "minimum": 0,
-          "type": "integer"
-        },
         "text_chunk_mode": {
           "default": "tag_aware",
           "enum": [
@@ -134070,25 +133557,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 4,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "stream_left_context": {
-          "default": 3,
-          "maximum": 8,
-          "minimum": 0,
-          "type": "integer"
-        },
         "text_chunk_mode": {
           "default": "tag_aware",
           "enum": [
@@ -134608,25 +134076,6 @@
         "seed": {
           "default": 1234,
           "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "stream_chunk_policy": {
-          "default": "grow",
-          "enum": [
-            "grow",
-            "fixed"
-          ],
-          "type": "string"
-        },
-        "stream_frames_per_event": {
-          "default": 4,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "stream_left_context": {
-          "default": 3,
-          "maximum": 8,
           "minimum": 0,
           "type": "integer"
         },
@@ -138508,7 +137957,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "required_for_cloning",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/davidxifeng/zipvoice-gguf",
@@ -138727,7 +138176,7 @@
       "precision": "q8_0",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "unverified",
+      "reference_text": "required_for_cloning",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/davidxifeng/zipvoice-gguf",
