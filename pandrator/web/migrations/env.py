@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import logging
+import time
+
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
@@ -10,6 +13,9 @@ target_metadata = Base.metadata
 
 # Matches the time the Manager allows the server to start.
 MIGRATION_LOCK_WAIT_MS = 15 * 60 * 1000
+
+# The upgrade's log bridge shows this logger's lines on the progress page.
+_log = logging.getLogger("pandrator.web.migrations")
 
 
 def run_migrations_offline() -> None:
@@ -65,9 +71,20 @@ def run_migrations_online() -> None:
                 with context.begin_transaction():
                     context.run_migrations()
                 if is_sqlite:
+                    # Reads the whole database after a last step that may take
+                    # no time at all; without these lines the progress page
+                    # shows that step for minutes on a large library.
+                    _log.info("Checking every reference in the upgraded database.")
+                    checking = time.monotonic()
                     violations = connection.exec_driver_sql(
                         "PRAGMA foreign_key_check"
                     ).fetchmany(10)
+                    # The commit that follows can write gigabytes back from
+                    # the write-ahead log, so this line stands for it too.
+                    _log.info(
+                        "Checked every reference in %.1f s; saving the upgrade.",
+                        time.monotonic() - checking,
+                    )
                     if violations:
                         raise RuntimeError(
                             "SQLite foreign-key validation failed after "

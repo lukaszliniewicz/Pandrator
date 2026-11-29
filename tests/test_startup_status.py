@@ -386,12 +386,21 @@ def test_an_upgrade_reports_its_steps_and_its_log(tmp_path: Path, monkeypatch, c
     assert any(
         write["detail"] == "Moved the entries of 5 performance plans." for write in writes
     )
+    # The reference check after the last step reads the whole database and
+    # says so, instead of leaving the last step standing for minutes.
+    assert any(
+        write["step"] == "0094_generation_run_takes"
+        and write["detail"] == "Checking every reference in the upgraded database."
+        for write in writes
+    )
 
     assert "Running upgrade 0089_job_progress_state -> 0090_revision_block_lists" in errors
     assert "Running upgrade 0093_performance_plan_entries -> 0094_generation_run_takes" in errors
     assert "Migrating 98 plan blocks." in errors
     assert "Filling the revision block lists." in errors
     assert "Rebuilding the block indexes." in errors
+    assert "Checking every reference in the upgraded database." in errors
+    assert "Checked every reference in " in errors
 
     after = logger_state()
     for name, state in before.items():
