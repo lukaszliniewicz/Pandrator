@@ -27,6 +27,10 @@ COMPONENT_IDS = frozenset(
         "auk_qwen_q8_0",
         "auk_vae_f32",
         "kokoro_82m_generator_rk3588",
+        # MioTTS's decoder, installed with it and bound by session option.
+        "miocodec_f16",
+        "miocodec_orig",
+        "miocodec_q8_0",
         "omnivoice_generator_front_rk3588",
         "omnivoice_generator_rk3588",
         "piper_lessac_medium_decoder_rk3588",

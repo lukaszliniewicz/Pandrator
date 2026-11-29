@@ -204,7 +204,8 @@ def test_voxcpm_generations_remain_distinct_and_dialect_names_are_not_tags():
 def test_asr_alignment_and_voice_conversion_do_not_inherit_tts_or_language_agnostic():
     asr = catalogue.package_metadata("qwen3_asr_0_6b_q8_0")
     alignment = catalogue.package_metadata("qwen3_forced_aligner_0_6b_q8_0")
-    codec = catalogue.package_metadata("miocodec_q8_0")
+    # MioCodec, the earlier example, is now a component installed with MioTTS.
+    codec = catalogue.package_metadata("vevo2_q8_0")
 
     assert "tts" not in asr["language_support_by_operation"]
     assert asr["language_support"]["operation"] == "asr"

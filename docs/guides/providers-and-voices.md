@@ -125,7 +125,9 @@ models refuse it, and Chatterbox, IndexTTS2 and MioTTS clone from the recording
 alone. VoxCPM2 uses the transcript only with its new ultimate cloning setting
 on, which continues from the reference recording itself. KugelAudio keeps its
 built-in voices: 0.9.6 can clone with it, but the published model files leave
-out the reference encoder that needs.
+out the reference encoder that needs. MioTTS decodes through a separate MioCodec
+file; the Manager now installs it with the model (299 MB) and removes it with
+the last MioTTS package. Before Manager 0.9.33 MioTTS could not generate.
 
 Moving to 0.9.6 downloads no speech model again: every speech package keeps its
 files. Drama 3's repository has since replaced its files with a new checkpoint

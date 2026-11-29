@@ -200,9 +200,12 @@ def test_new_family_targets_stay_inside_one_request(family, latin, cjk):
     assert options["text_chunk_size"] >= latin
 
 
-def test_miotts_is_not_offered_until_its_codec_can_be_bound():
-    # A 0.9.6 server looked for MioCodec in the converter's scratch folder.
+def test_miotts_is_installable_with_its_codec_as_a_component():
+    # The Manager installs MioCodec with MioTTS and points the server at it.
     metadata = package_metadata("miotts_1_7b_q8_0")
-    assert metadata["package_availability"]["status"] == "manual_setup"
+    assert metadata["package_availability"]["status"] == "installable"
     assert "MioCodec" in metadata["package_availability"]["reason"]
-    assert metadata["pandrator_features"]["dependency_binding"] == "manual"
+    assert "dependency_binding" not in metadata["pandrator_features"]
+    for codec in ("miocodec_q8_0", "miocodec_f16", "miocodec_orig"):
+        assert package_metadata(codec)["entry_role"] == "component"
+

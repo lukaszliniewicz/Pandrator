@@ -122,6 +122,9 @@ def test_catalogue_covers_inventory_without_claiming_editing_or_installation():
         "yue2_vae_f16",
         "yue2_vae_f32",
         "kokoro_82m_generator_rk3588",
+        "miocodec_f16",
+        "miocodec_orig",
+        "miocodec_q8_0",
         "omnivoice_generator_front_rk3588",
         "omnivoice_generator_rk3588",
         "piper_lessac_medium_decoder_rk3588",
@@ -134,7 +137,7 @@ def test_catalogue_covers_inventory_without_claiming_editing_or_installation():
         ordinary_rows.extend(catalogue_page(limit=100, offset=offset)["items"])
     ordinary_ids = {item["id"] for item in ordinary_rows}
     inventory_ids = {package["id"] for package in packages}
-    assert ordinary_page["total"] == 469
+    assert ordinary_page["total"] == 466
     assert ordinary_ids == inventory_ids - component_ids
     assert ordinary_ids.isdisjoint(component_ids)
     qwen = package_metadata("qwen3_tts_1_7b_customvoice_q8_0")

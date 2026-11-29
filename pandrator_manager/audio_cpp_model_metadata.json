@@ -54723,140 +54723,19 @@
     },
     "miocodec_f16": {
       "capabilities": [],
-      "category": "audio_tools",
+      "category": "component",
       "description": "Lightweight neural audio codec that encodes 44.1 kHz audio into a low-rate 25 Hz discrete token stream and decodes tokens with speaker conditioning for efficient speech modeling.",
-      "entry_role": "model",
+      "entry_role": "component",
       "estimated_download_bytes": 452912544,
-      "expressive_capabilities": {
-        "acoustic_context": "not_enabled",
-        "backend": "audio_cpp",
-        "backend_version": "0.9.6",
-        "dialect": "none",
-        "emotion": {
-          "mode": "none",
-          "tags": []
-        },
-        "event_tags": {},
-        "instruction_kind": "none",
-        "instruction_scope": [],
-        "instruction_transport": "",
-        "instructions": "none",
-        "model": "miocodec_f16",
-        "multi_voice": {
-          "native": "not_implemented",
-          "pandrator": "sequential_parts"
-        },
-        "native_instruction_scope": [],
-        "notes": [],
-        "phrase_instruction_reliability": "none",
-        "phrase_instruction_transport": "none",
-        "profile_version": "2026-10-19.1",
-        "recommended_instruction_scope": "none",
-        "requires_instruction": false,
-        "schema_version": 1,
-        "semantic_context": "none",
-        "semantic_context_transport": "none",
-        "status": "unknown",
-        "timing": "not_guaranteed",
-        "uses_reference": false,
-        "voice_design": false,
-        "voice_design_workflow": "none",
-        "voice_mode": "none"
-      },
       "family": "miocodec",
       "family_label": "MioCodec",
       "id": "miocodec_f16",
       "label": "MioCodec 25Hz 44.1kHz v2 F16 GGUF",
       "language_note": "Upstream family coverage; quality varies by language and voice.",
       "language_support": {
-        "catalogue_revision": "2026-10-08",
-        "coverage": "unknown",
-        "discovery": "static",
-        "languages": [],
-        "model_id": "miocodec_f16",
-        "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
-        "native_language_codes": [],
-        "native_route": "audio_cpp:s2s:miocodec",
-        "note": "",
-        "operation": "s2s",
-        "provider_id": "audio_cpp",
-        "request_aliases": {},
-        "runtime_requirement": "0.9.6",
-        "schema_version": 1,
-        "source_ids": [],
-        "source_key": "",
-        "source_revision": "audio.cpp@0.9.6",
-        "sources": [
-          {
-            "source_type": "provider_metadata",
-            "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/audio_tools.md"
-          },
-          {
-            "source_type": "provider_metadata",
-            "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
-          }
-        ]
+        "languages": []
       },
-      "language_support_by_operation": {
-        "s2s": {
-          "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
-          "discovery": "static",
-          "languages": [],
-          "model_id": "miocodec_f16",
-          "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
-          "native_language_codes": [],
-          "native_route": "audio_cpp:s2s:miocodec",
-          "note": "",
-          "operation": "s2s",
-          "provider_id": "audio_cpp",
-          "request_aliases": {},
-          "runtime_requirement": "0.9.6",
-          "schema_version": 1,
-          "source_ids": [],
-          "source_key": "",
-          "source_revision": "audio.cpp@0.9.6",
-          "sources": [
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/audio_tools.md"
-            },
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
-            }
-          ]
-        },
-        "voice_conversion": {
-          "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
-          "discovery": "static",
-          "languages": [],
-          "model_id": "miocodec_f16",
-          "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
-          "native_language_codes": [],
-          "native_route": "audio_cpp:vc:miocodec",
-          "note": "",
-          "operation": "voice_conversion",
-          "provider_id": "audio_cpp",
-          "request_aliases": {},
-          "runtime_requirement": "0.9.6",
-          "schema_version": 1,
-          "source_ids": [],
-          "source_key": "",
-          "source_revision": "audio.cpp@0.9.6",
-          "sources": [
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/audio_tools.md"
-            },
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
-            }
-          ]
-        }
-      },
+      "language_support_by_operation": {},
       "license": {
         "commercial_use": "unknown",
         "name": "Not verified",
@@ -54878,7 +54757,7 @@
         "speech_editing": "not_implemented",
         "speech_generation": "catalogued_only",
         "streaming": "not_implemented",
-        "timing": "not_guaranteed",
+        "timing": "none",
         "vocal_events": "none",
         "voice_design": "none"
       },
@@ -54891,16 +54770,12 @@
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
         "value": "other"
       },
-      "request_parameters": {},
       "sources": [
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/audio_tools.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
       "supported_languages": [],
-      "tasks": [
-        "vc",
-        "s2s"
-      ],
+      "tasks": [],
       "upstream_features": {
         "emotion_control": false,
         "instructions": false,
@@ -54910,7 +54785,7 @@
         "speech_editing": false,
         "streaming": false,
         "voice_cloning": false,
-        "voice_conversion": true,
+        "voice_conversion": false,
         "voice_design": false
       },
       "upstream_status": "supported",
@@ -54919,140 +54794,19 @@
     },
     "miocodec_orig": {
       "capabilities": [],
-      "category": "audio_tools",
+      "category": "component",
       "description": "Lightweight neural audio codec that encodes 44.1 kHz audio into a low-rate 25 Hz discrete token stream and decodes tokens with speaker conditioning for efficient speech modeling.",
-      "entry_role": "model",
+      "entry_role": "component",
       "estimated_download_bytes": 905709120,
-      "expressive_capabilities": {
-        "acoustic_context": "not_enabled",
-        "backend": "audio_cpp",
-        "backend_version": "0.9.6",
-        "dialect": "none",
-        "emotion": {
-          "mode": "none",
-          "tags": []
-        },
-        "event_tags": {},
-        "instruction_kind": "none",
-        "instruction_scope": [],
-        "instruction_transport": "",
-        "instructions": "none",
-        "model": "miocodec_orig",
-        "multi_voice": {
-          "native": "not_implemented",
-          "pandrator": "sequential_parts"
-        },
-        "native_instruction_scope": [],
-        "notes": [],
-        "phrase_instruction_reliability": "none",
-        "phrase_instruction_transport": "none",
-        "profile_version": "2026-10-19.1",
-        "recommended_instruction_scope": "none",
-        "requires_instruction": false,
-        "schema_version": 1,
-        "semantic_context": "none",
-        "semantic_context_transport": "none",
-        "status": "unknown",
-        "timing": "not_guaranteed",
-        "uses_reference": false,
-        "voice_design": false,
-        "voice_design_workflow": "none",
-        "voice_mode": "none"
-      },
       "family": "miocodec",
       "family_label": "MioCodec",
       "id": "miocodec_orig",
       "label": "MioCodec 25Hz 44.1kHz v2 Original-Dtype GGUF",
       "language_note": "Upstream family coverage; quality varies by language and voice.",
       "language_support": {
-        "catalogue_revision": "2026-10-08",
-        "coverage": "unknown",
-        "discovery": "static",
-        "languages": [],
-        "model_id": "miocodec_orig",
-        "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
-        "native_language_codes": [],
-        "native_route": "audio_cpp:s2s:miocodec",
-        "note": "",
-        "operation": "s2s",
-        "provider_id": "audio_cpp",
-        "request_aliases": {},
-        "runtime_requirement": "0.9.6",
-        "schema_version": 1,
-        "source_ids": [],
-        "source_key": "",
-        "source_revision": "audio.cpp@0.9.6",
-        "sources": [
-          {
-            "source_type": "provider_metadata",
-            "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/audio_tools.md"
-          },
-          {
-            "source_type": "provider_metadata",
-            "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
-          }
-        ]
+        "languages": []
       },
-      "language_support_by_operation": {
-        "s2s": {
-          "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
-          "discovery": "static",
-          "languages": [],
-          "model_id": "miocodec_orig",
-          "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
-          "native_language_codes": [],
-          "native_route": "audio_cpp:s2s:miocodec",
-          "note": "",
-          "operation": "s2s",
-          "provider_id": "audio_cpp",
-          "request_aliases": {},
-          "runtime_requirement": "0.9.6",
-          "schema_version": 1,
-          "source_ids": [],
-          "source_key": "",
-          "source_revision": "audio.cpp@0.9.6",
-          "sources": [
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/audio_tools.md"
-            },
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
-            }
-          ]
-        },
-        "voice_conversion": {
-          "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
-          "discovery": "static",
-          "languages": [],
-          "model_id": "miocodec_orig",
-          "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
-          "native_language_codes": [],
-          "native_route": "audio_cpp:vc:miocodec",
-          "note": "",
-          "operation": "voice_conversion",
-          "provider_id": "audio_cpp",
-          "request_aliases": {},
-          "runtime_requirement": "0.9.6",
-          "schema_version": 1,
-          "source_ids": [],
-          "source_key": "",
-          "source_revision": "audio.cpp@0.9.6",
-          "sources": [
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/audio_tools.md"
-            },
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
-            }
-          ]
-        }
-      },
+      "language_support_by_operation": {},
       "license": {
         "commercial_use": "unknown",
         "name": "Not verified",
@@ -55074,7 +54828,7 @@
         "speech_editing": "not_implemented",
         "speech_generation": "catalogued_only",
         "streaming": "not_implemented",
-        "timing": "not_guaranteed",
+        "timing": "none",
         "vocal_events": "none",
         "voice_design": "none"
       },
@@ -55087,16 +54841,12 @@
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
         "value": "other"
       },
-      "request_parameters": {},
       "sources": [
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/audio_tools.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
       "supported_languages": [],
-      "tasks": [
-        "vc",
-        "s2s"
-      ],
+      "tasks": [],
       "upstream_features": {
         "emotion_control": false,
         "instructions": false,
@@ -55106,7 +54856,7 @@
         "speech_editing": false,
         "streaming": false,
         "voice_cloning": false,
-        "voice_conversion": true,
+        "voice_conversion": false,
         "voice_design": false
       },
       "upstream_status": "supported",
@@ -55115,140 +54865,19 @@
     },
     "miocodec_q8_0": {
       "capabilities": [],
-      "category": "audio_tools",
+      "category": "component",
       "description": "Lightweight neural audio codec that encodes 44.1 kHz audio into a low-rate 25 Hz discrete token stream and decodes tokens with speaker conditioning for efficient speech modeling.",
-      "entry_role": "model",
+      "entry_role": "component",
       "estimated_download_bytes": 299068928,
-      "expressive_capabilities": {
-        "acoustic_context": "not_enabled",
-        "backend": "audio_cpp",
-        "backend_version": "0.9.6",
-        "dialect": "none",
-        "emotion": {
-          "mode": "none",
-          "tags": []
-        },
-        "event_tags": {},
-        "instruction_kind": "none",
-        "instruction_scope": [],
-        "instruction_transport": "",
-        "instructions": "none",
-        "model": "miocodec_q8_0",
-        "multi_voice": {
-          "native": "not_implemented",
-          "pandrator": "sequential_parts"
-        },
-        "native_instruction_scope": [],
-        "notes": [],
-        "phrase_instruction_reliability": "none",
-        "phrase_instruction_transport": "none",
-        "profile_version": "2026-10-19.1",
-        "recommended_instruction_scope": "none",
-        "requires_instruction": false,
-        "schema_version": 1,
-        "semantic_context": "none",
-        "semantic_context_transport": "none",
-        "status": "unknown",
-        "timing": "not_guaranteed",
-        "uses_reference": false,
-        "voice_design": false,
-        "voice_design_workflow": "none",
-        "voice_mode": "none"
-      },
       "family": "miocodec",
       "family_label": "MioCodec",
       "id": "miocodec_q8_0",
       "label": "MioCodec 25Hz 44.1kHz v2 Q8_0 GGUF",
       "language_note": "Upstream family coverage; quality varies by language and voice.",
       "language_support": {
-        "catalogue_revision": "2026-10-08",
-        "coverage": "unknown",
-        "discovery": "static",
-        "languages": [],
-        "model_id": "miocodec_q8_0",
-        "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
-        "native_language_codes": [],
-        "native_route": "audio_cpp:s2s:miocodec",
-        "note": "",
-        "operation": "s2s",
-        "provider_id": "audio_cpp",
-        "request_aliases": {},
-        "runtime_requirement": "0.9.6",
-        "schema_version": 1,
-        "source_ids": [],
-        "source_key": "",
-        "source_revision": "audio.cpp@0.9.6",
-        "sources": [
-          {
-            "source_type": "provider_metadata",
-            "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/audio_tools.md"
-          },
-          {
-            "source_type": "provider_metadata",
-            "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
-          }
-        ]
+        "languages": []
       },
-      "language_support_by_operation": {
-        "s2s": {
-          "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
-          "discovery": "static",
-          "languages": [],
-          "model_id": "miocodec_q8_0",
-          "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
-          "native_language_codes": [],
-          "native_route": "audio_cpp:s2s:miocodec",
-          "note": "",
-          "operation": "s2s",
-          "provider_id": "audio_cpp",
-          "request_aliases": {},
-          "runtime_requirement": "0.9.6",
-          "schema_version": 1,
-          "source_ids": [],
-          "source_key": "",
-          "source_revision": "audio.cpp@0.9.6",
-          "sources": [
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/audio_tools.md"
-            },
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
-            }
-          ]
-        },
-        "voice_conversion": {
-          "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
-          "discovery": "static",
-          "languages": [],
-          "model_id": "miocodec_q8_0",
-          "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
-          "native_language_codes": [],
-          "native_route": "audio_cpp:vc:miocodec",
-          "note": "",
-          "operation": "voice_conversion",
-          "provider_id": "audio_cpp",
-          "request_aliases": {},
-          "runtime_requirement": "0.9.6",
-          "schema_version": 1,
-          "source_ids": [],
-          "source_key": "",
-          "source_revision": "audio.cpp@0.9.6",
-          "sources": [
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/audio_tools.md"
-            },
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
-            }
-          ]
-        }
-      },
+      "language_support_by_operation": {},
       "license": {
         "commercial_use": "unknown",
         "name": "Not verified",
@@ -55270,7 +54899,7 @@
         "speech_editing": "not_implemented",
         "speech_generation": "catalogued_only",
         "streaming": "not_implemented",
-        "timing": "not_guaranteed",
+        "timing": "none",
         "vocal_events": "none",
         "voice_design": "none"
       },
@@ -55283,16 +54912,12 @@
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
         "value": "other"
       },
-      "request_parameters": {},
       "sources": [
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/audio_tools.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/gguf.md"
       ],
       "supported_languages": [],
-      "tasks": [
-        "vc",
-        "s2s"
-      ],
+      "tasks": [],
       "upstream_features": {
         "emotion_control": false,
         "instructions": false,
@@ -55302,7 +54927,7 @@
         "speech_editing": false,
         "streaming": false,
         "voice_cloning": false,
-        "voice_conversion": true,
+        "voice_conversion": false,
         "voice_design": false
       },
       "upstream_status": "supported",
@@ -55445,14 +55070,13 @@
         "url": ""
       },
       "package_availability": {
-        "reason": "MioTTS also needs the separate MioCodec decoder, bound through its codec_model_path session option. Manager does not install or bind it automatically, so a MioTTS install cannot generate yet.",
-        "status": "manual_setup"
+        "reason": "Available through Pandrator Manager, which also installs its MioCodec decoder (299 MB); installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
         "audio_insertion": "not_implemented",
         "capability_notes": [],
-        "dependency_binding": "manual",
         "emotion_control": "none",
         "instruction_scope": "none",
         "instructions": "none",
@@ -55700,14 +55324,13 @@
         "url": ""
       },
       "package_availability": {
-        "reason": "MioTTS also needs the separate MioCodec decoder, bound through its codec_model_path session option. Manager does not install or bind it automatically, so a MioTTS install cannot generate yet.",
-        "status": "manual_setup"
+        "reason": "Available through Pandrator Manager, which also installs its MioCodec decoder (299 MB); installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
         "audio_insertion": "not_implemented",
         "capability_notes": [],
-        "dependency_binding": "manual",
         "emotion_control": "none",
         "instruction_scope": "none",
         "instructions": "none",
@@ -55955,14 +55578,13 @@
         "url": ""
       },
       "package_availability": {
-        "reason": "MioTTS also needs the separate MioCodec decoder, bound through its codec_model_path session option. Manager does not install or bind it automatically, so a MioTTS install cannot generate yet.",
-        "status": "manual_setup"
+        "reason": "Available through Pandrator Manager, which also installs its MioCodec decoder (299 MB); installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
         "audio_insertion": "not_implemented",
         "capability_notes": [],
-        "dependency_binding": "manual",
         "emotion_control": "none",
         "instruction_scope": "none",
         "instructions": "none",

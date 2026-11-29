@@ -16,6 +16,7 @@ from ..components.audiocpp import (
     AUDIO_CPP_MODEL_REVISION,
     AUDIO_CPP_VERSION,
     AudioCppModelPackage,
+    component_packages,
     model_package,
     server_config,
 )
@@ -333,6 +334,9 @@ class ComponentStagingTasks(ComponentSourceTasks):
             raise UnsupportedTask(str(error)) from error
         if len({package.id for package in packages}) != len(packages):
             raise UnsupportedTask("The audio.cpp model package contract contains duplicates.")
+        # Components a selected model needs are installed and verified with it.
+        components = list(component_packages(package.id for package in packages))
+        installed = [*packages, *components]
 
         effective = str(task.inputs.get("effective_compute") or "cpu")
         # Model selections and repairs can change a slot without changing the
@@ -355,7 +359,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                         strict=True,
                     )
                 )
-                for package in packages
+                for package in installed
             ) and (
                 not task.inputs.get("kokoro_japanese")
                 or kokoro_japanese_ready(
@@ -366,6 +370,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                     "staged_path": str(target),
                     "revision": revision,
                     "models": [package.id for package in packages],
+                    "components": [package.id for package in components],
                     "reused": True,
                 }
 
@@ -420,7 +425,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 "The verified audio.cpp archive did not contain the expected "
                 "archive-root files: " + ", ".join(missing) + "."
             )
-        self._pin_audio_cpp_model_specs(unpacked / "model_specs", packages)
+        self._pin_audio_cpp_model_specs(unpacked / "model_specs", installed)
         target.mkdir(parents=True, exist_ok=True)
         for source in unpacked.iterdir():
             destination = target / source.name
@@ -449,7 +454,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
         model_installer_environment = {
             "SSL_CERT_FILE": str(select_ca_bundle(execution.context.environment).path)
         }
-        for package in packages:
+        for package in installed:
             execution.check_cancelled()
             reuse_mode = reuse_verified_package(
                 active_slot, models_root, package,
@@ -537,13 +542,14 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 "effective_backend": effective,
                 "assets": selected_assets,
                 "models": [package.id for package in packages],
+                "components": [package.id for package in components],
                 "model_revisions": {
                     package.id: package.revision
-                    for package in packages
+                    for package in installed
                 },
                 "model_repositories": {
                     package.id: package.repository
-                    for package in packages
+                    for package in installed
                 },
                 # Retain the historical summary field for older readers;
                 # model_revisions is authoritative when packages have mixed pins.
@@ -559,6 +565,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
             "staged_path": str(target),
             "revision": revision,
             "models": [package.id for package in packages],
+            "components": [package.id for package in components],
             "assets": selected_assets,
             "model_manager": invocations,
             "reused_models": reused_models,

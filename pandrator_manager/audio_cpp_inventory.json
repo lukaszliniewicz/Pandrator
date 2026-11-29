@@ -36015,6 +36015,7 @@
         "unverified_files": [],
         "verified": true
       },
+      "category": "component",
       "default": false,
       "download": {
         "gated": false,
@@ -36022,6 +36023,7 @@
         "repo": "audio-cpp/audio.cpp-gguf",
         "revision": "main"
       },
+      "entry_role": "component",
       "family": "miocodec",
       "files": [
         "MioCodec-25Hz-44.1kHz-v2-GGUF/miocodec-25hz-44khz-v2-f16.gguf"
@@ -36032,6 +36034,7 @@
       "precision": "f16",
       "strip_prefix": "MioCodec-25Hz-44.1kHz-v2-GGUF",
       "target_directory": "MioCodec-25Hz-44.1kHz-v2-GGUF",
+      "tasks": [],
       "weight_manifest": {
         "files": [
           {
@@ -36060,6 +36063,7 @@
         "unverified_files": [],
         "verified": true
       },
+      "category": "component",
       "default": false,
       "download": {
         "gated": false,
@@ -36067,6 +36071,7 @@
         "repo": "audio-cpp/audio.cpp-gguf",
         "revision": "main"
       },
+      "entry_role": "component",
       "family": "miocodec",
       "files": [
         "MioCodec-25Hz-44.1kHz-v2-GGUF/miocodec-25hz-44khz-v2-orig.gguf"
@@ -36077,6 +36082,7 @@
       "precision": "orig",
       "strip_prefix": "MioCodec-25Hz-44.1kHz-v2-GGUF",
       "target_directory": "MioCodec-25Hz-44.1kHz-v2-GGUF",
+      "tasks": [],
       "weight_manifest": {
         "files": [
           {
@@ -36105,6 +36111,7 @@
         "unverified_files": [],
         "verified": true
       },
+      "category": "component",
       "default": true,
       "download": {
         "gated": false,
@@ -36112,6 +36119,7 @@
         "repo": "audio-cpp/audio.cpp-gguf",
         "revision": "main"
       },
+      "entry_role": "component",
       "family": "miocodec",
       "files": [
         "MioCodec-25Hz-44.1kHz-v2-GGUF/miocodec-25hz-44khz-v2-q8_0.gguf"
@@ -36122,6 +36130,7 @@
       "precision": "q8_0",
       "strip_prefix": "MioCodec-25Hz-44.1kHz-v2-GGUF",
       "target_directory": "MioCodec-25Hz-44.1kHz-v2-GGUF",
+      "tasks": [],
       "weight_manifest": {
         "files": [
           {

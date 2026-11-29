@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from ..audio_cpp_packages import (
@@ -285,6 +286,40 @@ def model_package(package_id: str) -> AudioCppModelPackage:
         raise ValueError(f"audio.cpp does not support model package {package_id!r}.") from None
 
 
+# Components a model family cannot run without, each with the session option
+# that points the server at it. They are installed with the model and leave
+# with it. MioTTS decodes through MioCodec: the default path in its GGUF is
+# the converter's scratch folder, and a 0.9.6 server reads only the
+# family-prefixed option (the plain spelling is ignored).
+MODEL_COMPONENTS: dict[str, tuple[tuple[str, str], ...]] = {
+    "miotts": (("miocodec_q8_0", "miotts.codec_model_path"),),
+}
+
+
+def component_packages(model_ids: Iterable[str]) -> tuple[AudioCppModelPackage, ...]:
+    """Return the components the given model packages need, each once."""
+
+    found: dict[str, AudioCppModelPackage] = {}
+    for model_id in model_ids:
+        for component_id, _option in MODEL_COMPONENTS.get(model_package(model_id).family, ()):
+            found.setdefault(component_id, model_package(component_id))
+    return tuple(found.values())
+
+
+def component_download_bytes(component_id: str) -> int:
+    """Return a component's download size from the pinned inventory, if known."""
+
+    try:
+        from ..audio_cpp_inventory import inventory
+    except ImportError:
+        return 0
+    for row in inventory().get("packages", []):
+        if isinstance(row, dict) and row.get("id") == component_id:
+            files = row.get("weight_manifest", {}).get("files", [])
+            return sum(int(item.get("size") or 0) for item in files if isinstance(item, dict))
+    return 0
+
+
 def _platform_error(system: str, architecture: str, compute: ComputeVariant) -> ValueError:
     return ValueError(
         f"audio.cpp has no pinned v{AUDIO_CPP_VERSION} runtime artifact for "
@@ -375,6 +410,8 @@ def server_config(
                     "fish_drama3.cpu_expert_layers": 0,
                 }
             )
+        for component_id, option in MODEL_COMPONENTS.get(package.family, ()):
+            session_options[option] = model_package(component_id).config_path
         if session_options:
             entry["session_options"] = session_options
         if package.family == "soprano_tts":

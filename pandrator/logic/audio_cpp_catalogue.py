@@ -183,12 +183,6 @@ def _package_availability(package: dict[str, Any], speech_route: bool) -> dict[s
             "status": "manual_setup",
             "reason": "Generator weights can be downloaded, but AuK also needs a Qwen2.5-Omni conditioning component and its VAE in a shared model directory. Manager does not install or bind those dependencies automatically.",
         }
-    if package.get("family") == "miotts":
-        # The GGUF's default codec path is the converter's own scratch folder.
-        return {
-            "status": "manual_setup",
-            "reason": "MioTTS also needs the separate MioCodec decoder, bound through its codec_model_path session option. Manager does not install or bind it automatically, so a MioTTS install cannot generate yet.",
-        }
     files = package.get("weight_manifest", {}).get("files", [])
     gguf_files = [str(item.get("path", "")) for item in files if str(item.get("path", "")).lower().endswith(".gguf")]
     backbones = [path for path in gguf_files if not Path(path).name.startswith(("mmproj-", "vocoder-", "tokenizer-"))]
@@ -222,6 +216,11 @@ def _package_availability(package: dict[str, Any], speech_route: bool) -> dict[s
         return {
             "status": "catalogued_only",
             "reason": "This package layout needs a dedicated installation adapter.",
+        }
+    if package.get("family") == "miotts":
+        return {
+            "status": "installable",
+            "reason": "Available through Pandrator Manager, which also installs its MioCodec decoder (299 MB); installation and a compatible runtime are required.",
         }
     return {
         "status": "installable",
@@ -550,7 +549,7 @@ def package_metadata(model_id: str) -> dict[str, Any]:
             "status": "catalogued_only",
             "reason": "The exact voice and request contract for this variant is unverified; it is excluded from speech choices.",
         }
-    if package["family"] in {"auk", "miotts"}:
+    if package["family"] == "auk":
         result["pandrator_features"]["dependency_binding"] = "manual"
     if not speech_route and result["voice_mode"] != "unknown":
         result["voice_mode"] = "none"
