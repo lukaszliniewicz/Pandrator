@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
-import secrets
 import time
 import uuid
 from datetime import timedelta
@@ -59,7 +57,14 @@ from .artifact_selection import (
     stage_history,
     trash_stage_artifact,
 )
-from .auth import ALL_SCOPES, MCP_BOOTSTRAP_SCOPES, LoginThrottle, normalize_scopes
+from .auth import (
+    ALL_SCOPES,
+    BOOTSTRAP_TOKEN_SECONDS,
+    MCP_BOOTSTRAP_SCOPES,
+    LoginThrottle,
+    issue_manager_browser_token,
+    normalize_scopes,
+)
 from .automation_routes import register_automation_routes
 from .credentials import (
     redact_inline_secrets,
@@ -93,6 +98,8 @@ from .job_commands import (
 )
 from .job_inputs import artifact_job_ownership
 from .managed_services import binding_for_provider, normalize_tts_provider_id
+from .manager_credential import is_loopback_address as _is_loopback_address
+from .manager_credential import manager_credential_refusal
 from .manager_proxy import register_manager_routes
 from .media_edit_dispatch_routes import register_media_edit_dispatch_routes
 from .media_edit_routes import register_media_edit_routes
@@ -165,16 +172,6 @@ from .workflow_routes import (
 )
 from .workspace_recovery_routes import register_workspace_recovery_routes
 from .workspace_routes import register_workspace_routes
-
-
-def _is_loopback_address(value: object) -> bool:
-    candidate = str(value or "").split("%", 1)[0]
-    try:
-        address = ipaddress.ip_address(candidate)
-    except ValueError:
-        return False
-    mapped = getattr(address, "ipv4_mapped", None)
-    return bool(address.is_loopback or (mapped and mapped.is_loopback))
 
 
 def _session_payload(record) -> dict[str, Any]:
@@ -541,47 +538,13 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     def manager_authentication_error():
         """Validate the Manager's loopback-only launch credential."""
 
-        if not _is_loopback_address(request.remote_addr):
-            return error_response(
-                "manager_authentication_failed",
-                "The manager launch credential is invalid.",
-                401,
-            )
-        credential_value = str(
-            os.environ.get("PANDRATOR_MANAGER_CREDENTIAL") or ""
-        ).strip()
-        if not credential_value:
-            return error_response(
-                "manager_not_configured",
-                "This Pandrator process was not started by Pandrator Manager.",
-                503,
-            )
-        try:
-            credential_path = Path(credential_value).expanduser().resolve(strict=True)
-            if credential_path.stat().st_size > 4096:
-                raise OSError("Manager credential file is unexpectedly large.")
-            expected = credential_path.read_text(encoding="utf-8").strip()
-        except OSError:
-            return error_response(
-                "manager_credential_unavailable",
-                "The manager launch credential is unavailable.",
-                503,
-            )
-        authorization = request.headers.get("Authorization", "")
-        supplied = (
-            authorization[7:].strip() if authorization.startswith("Bearer ") else ""
+        refusal = manager_credential_refusal(
+            request.remote_addr, request.headers.get("Authorization", "")
         )
-        if (
-            not supplied
-            or not expected
-            or not secrets.compare_digest(supplied, expected)
-        ):
-            return error_response(
-                "manager_authentication_failed",
-                "The manager launch credential is invalid.",
-                401,
-            )
-        return None
+        if refusal is None:
+            return None
+        code, message, status = refusal
+        return error_response(code, message, status)
 
     @app.post("/api/v1/auth/manager-browser-bootstrap")
     def auth_manager_browser_bootstrap():
@@ -590,23 +553,16 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         authentication_error = manager_authentication_error()
         if authentication_error is not None:
             return authentication_error
-        if auth.collaboration_enabled():
-            return jsonify({"login_required": True})
         try:
-            account = auth.initial_account()
+            token = issue_manager_browser_token(auth, bootstrap)
         except PermissionError:
             return error_response("administrator_required", "The initial Administrator is inactive.", 403)
+        if token is None:
+            return jsonify({"login_required": True})
         return jsonify(
             {
-                "token": bootstrap.issue(
-                    subject="owner",
-                    kind="owner_session",
-                    scopes=ALL_SCOPES,
-                    client_id="pandrator-manager-browser",
-                    user_id=account.user_id,
-                    auth_revision=account.auth_revision,
-                ),
-                "expires_in_seconds": 120,
+                "token": token,
+                "expires_in_seconds": BOOTSTRAP_TOKEN_SECONDS,
                 "scopes": sorted(ALL_SCOPES),
             }
         )

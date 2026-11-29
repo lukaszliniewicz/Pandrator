@@ -8,10 +8,25 @@ from urllib.parse import quote
 
 import requests
 
-from ..errors import PandratorMcpError
+from ..errors import (
+    APPLICATION_STARTING_CODE,
+    APPLICATION_STARTING_MESSAGE,
+    PandratorMcpError,
+)
 from ..targets import ResolvedTarget, TargetProfile
 from .application import ApplicationClient
 from .manager_proxy import ApplicationProxyManagerGateway
+
+
+def _error_code(response: requests.Response) -> str:
+    """The error code of an API error answer, or nothing."""
+
+    try:
+        payload = response.json()
+    except ValueError:
+        return ""
+    error = payload.get("error") if isinstance(payload, dict) else None
+    return str(error.get("code") or "") if isinstance(error, dict) else ""
 
 
 def _manager_client(workspace: str):
@@ -105,6 +120,14 @@ def bootstrap_local_application(
             timeout=(3, 10),
             allow_redirects=False,
         )
+        if grant_response.status_code == 503 and _error_code(grant_response) == (
+            APPLICATION_STARTING_CODE
+        ):
+            raise PandratorMcpError(
+                "application_unavailable",
+                APPLICATION_STARTING_MESSAGE,
+                retryable=True,
+            )
         if grant_response.status_code != 200:
             raise PandratorMcpError(
                 "authentication_required",

@@ -755,6 +755,71 @@ class ApplicationClientTests(unittest.TestCase):
         self.assertEqual("inspect_state", uncertain_write.exception.details["retry_policy"])
         self.assertEqual(1, len(session.calls))
 
+    def test_a_server_that_is_getting_ready_is_reported_as_such(self):
+        origin = "http://127.0.0.1:8097"
+        starting = {
+            "error": {
+                "code": "starting",
+                "message": "Pandrator is getting ready.",
+                "details": None,
+                "request_id": "",
+            }
+        }
+        session = FakeSession([FakeResponse(503, starting), FakeResponse(503, {})])
+        client = ApplicationClient(
+            local_registry(origin).bind("local"),
+            CredentialResolver(()),
+            session=session,
+            local_bootstrap=lambda _target, _session: "csrf-value",
+        )
+        with self.assertRaises(PandratorMcpError) as getting_ready:
+            client._request_json("/api/v1/test", authenticated=False)
+        self.assertEqual("application_unavailable", getting_ready.exception.code)
+        self.assertIn("getting ready", str(getting_ready.exception))
+        self.assertTrue(getting_ready.exception.retryable)
+        # Any other 503 is still the server refusing.
+        with self.assertRaises(PandratorMcpError) as refused:
+            client._request_json("/api/v1/test", authenticated=False)
+        self.assertEqual("downstream_unavailable", refused.exception.code)
+
+    def test_the_local_sign_in_says_when_the_server_is_getting_ready(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from pandrator_mcp.clients import local_manager
+
+        starting = {"error": {"code": "starting", "message": "Getting ready."}}
+        target = SimpleNamespace(
+            workspace="/workspace",
+            discovered_manager_instance_id=None,
+            application=SimpleNamespace(origin="http://127.0.0.1:8097"),
+        )
+        manager = SimpleNamespace(
+            descriptor=SimpleNamespace(instance_id="manager-1"), secret="secret"
+        )
+
+        class JsonResponse(FakeResponse):
+            def json(self) -> Any:
+                return json.loads(self.body)
+
+        class PostSession(FakeSession):
+            def post(self, url: str, **kwargs: Any) -> FakeResponse:
+                self.calls.append({"url": url, **kwargs})
+                return self.responses.pop(0)
+
+        with mock.patch.object(local_manager, "_manager_client", return_value=manager):
+            with self.assertRaises(PandratorMcpError) as getting_ready:
+                local_manager.bootstrap_local_application(
+                    target, PostSession([JsonResponse(503, starting)])
+                )
+            self.assertEqual("application_unavailable", getting_ready.exception.code)
+            self.assertTrue(getting_ready.exception.retryable)
+            with self.assertRaises(PandratorMcpError) as refused:
+                local_manager.bootstrap_local_application(
+                    target, PostSession([JsonResponse(401, {})])
+                )
+            self.assertEqual("authentication_required", refused.exception.code)
+
     def test_session_purge_timeouts_reach_transport_with_scoped_ceiling(self):
         origin = "http://127.0.0.1:8097"
         session = FakeSession([FakeResponse(200, {}) for _ in range(5)])

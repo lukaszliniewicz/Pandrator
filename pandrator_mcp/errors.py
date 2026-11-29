@@ -154,6 +154,14 @@ class ToolFailure(BaseModel):
     next_actions: list[NextAction] = Field(default_factory=list)
 
 
+# A server answers 503 with this code while it prepares its library.
+APPLICATION_STARTING_CODE = "starting"
+APPLICATION_STARTING_MESSAGE = (
+    "Pandrator is getting ready: its library is being prepared or upgraded. "
+    "Try again in a minute."
+)
+
+
 class PandratorMcpError(RuntimeError):
     """Internal typed exception converted to a model-safe ToolFailure."""
 

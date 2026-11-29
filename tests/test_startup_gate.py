@@ -12,6 +12,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import secrets
 import signal
 import socket
 import sqlite3
@@ -31,9 +32,10 @@ from werkzeug.test import Client
 
 from pandrator.runtime import DataPaths, startup_status
 from pandrator.web import cli
-from pandrator.web.api import static_directory
+from pandrator.web.api import create_app, static_directory
+from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.database import SCHEMA_HEAD
-from pandrator.web.startup_gate import StartupGate
+from pandrator.web.startup_gate import MANAGER_BROWSER_BOOTSTRAP_PATH, StartupGate
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/schema-0089-cast-book.sql.gz"
@@ -89,10 +91,17 @@ def free_port() -> int:
 class ServeRun:
     """A real ``serve`` process of this tree, stopped however its test ends."""
 
-    def __init__(self, paths: DataPaths, port: int, *arguments: str) -> None:
+    def __init__(
+        self,
+        paths: DataPaths,
+        port: int,
+        *arguments: str,
+        environment: dict[str, str] | None = None,
+    ) -> None:
         self.paths = paths
         self.port = port
         self.arguments = arguments
+        self.environment = environment or {}
         self.stdout_path = paths.root / "serve.stdout.log"
         self.stderr_path = paths.root / "serve.stderr.log"
         self.process: subprocess.Popen[bytes] | None = None
@@ -123,7 +132,7 @@ class ServeRun:
             stdin=subprocess.DEVNULL,
             stdout=self._handles[0],
             stderr=self._handles[1],
-            env=subprocess_environment(),
+            env={**subprocess_environment(), **self.environment},
         )
         return self
 
@@ -564,3 +573,169 @@ def test_serve_listens_before_it_prepares(
         "Pandrator API listening on http://127.0.0.1:8791 (getting ready)"
         in capsys.readouterr().out
     )
+
+
+MANAGER_SECRET = "synthetic-local-manager-secret"
+
+
+def manager_credential(tmp_path: Path) -> Path:
+    credential = tmp_path / "manager-credential"
+    credential.write_text(MANAGER_SECRET + "\n", encoding="utf-8")
+    return credential
+
+
+def test_h1_the_manager_gets_a_browser_token_while_the_server_prepares(
+    reporter: DataPaths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Open in the Manager asks for a sign-in token; the gate checks and holds it."""
+
+    monkeypatch.setenv("PANDRATOR_MANAGER_CREDENTIAL", str(manager_credential(tmp_path)))
+    gate = StartupGate(
+        trusted_hosts=[],
+        remote=False,
+        static_dir=STATIC,
+        database_name="pandrator.sqlite3",
+        manager_handoff=True,
+    )
+    client = Client(gate)
+    manager = {"Authorization": f"Bearer {MANAGER_SECRET}"}
+    loopback = {"REMOTE_ADDR": "127.0.0.1"}
+
+    handed = client.post(
+        MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, environ_base=loopback
+    )
+    assert handed.status_code == 200
+    payload = handed.get_json()
+    assert payload["expires_in_seconds"] == 120
+    token = payload["token"]
+    assert len(token) >= 32
+
+    # The app's own credential rule, before the app exists.
+    wrong = client.post(
+        MANAGER_BROWSER_BOOTSTRAP_PATH,
+        headers={"Authorization": "Bearer not-the-secret"},
+        environ_base=loopback,
+    )
+    assert wrong.status_code == 401
+    assert wrong.get_json()["error"]["code"] == "manager_authentication_failed"
+    elsewhere = client.post(
+        MANAGER_BROWSER_BOOTSTRAP_PATH,
+        headers=manager,
+        environ_base={"REMOTE_ADDR": "192.0.2.7"},
+    )
+    assert elsewhere.status_code == 401
+
+    # Behind a proxy the peer is the proxy, so the gate hands out nothing.
+    proxied = Client(gate_for())
+    held = proxied.post(
+        MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, environ_base=loopback
+    )
+    assert held.status_code == 503
+    assert held.get_json()["error"]["code"] == "starting"
+
+    granted: list[list[str]] = []
+    gate.open(tiny_app, grant_pending=granted.append)
+    assert granted == [[token]]
+    # From now on the app answers the handoff itself.
+    after = client.post(
+        MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, environ_base=loopback
+    )
+    assert after.get_data() == b"the app"
+
+    monkeypatch.delenv("PANDRATOR_MANAGER_CREDENTIAL")
+    unmanaged = Client(
+        StartupGate(
+            trusted_hosts=[],
+            remote=False,
+            static_dir=STATIC,
+            database_name="pandrator.sqlite3",
+            manager_handoff=True,
+        )
+    )
+    refused = unmanaged.post(
+        MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, environ_base=loopback
+    )
+    assert refused.status_code == 503
+    assert refused.get_json()["error"]["code"] == "manager_not_configured"
+
+
+def test_h2_a_token_handed_out_while_preparing_signs_the_browser_in_once(
+    tmp_path: Path,
+) -> None:
+    bootstrap = BootstrapTokenStore()
+    app = create_app(data_root=tmp_path, testing=True, bootstrap_tokens=bootstrap)
+    try:
+        token = secrets.token_urlsafe(32)
+        cli.grant_pending_browser_tokens(app, bootstrap, [token])
+        browser = app.test_client()
+        signed_in = browser.post("/api/v1/auth/bootstrap", json={"token": token})
+        assert signed_in.status_code == 200, signed_in.get_json()
+        again = app.test_client().post("/api/v1/auth/bootstrap", json={"token": token})
+        assert again.status_code == 401
+    finally:
+        app.extensions["pandrator"]["services"].close()
+
+
+def test_h3_a_token_taken_while_preparing_counts_its_time_from_the_open() -> None:
+    store = BootstrapTokenStore()
+    upgraded_for = 600.0
+    raw = store.issue()
+    unpostponed = BootstrapTokenStore()
+    stale = unpostponed.issue()
+    # Issued before an upgrade that took longer than a token lives.
+    for held, token in ((store, raw), (unpostponed, stale)):
+        held._tokens[token[:12]].expires_at = time.monotonic() + 120 - upgraded_for
+    before = store._tokens[raw[:12]].expires_at
+    store.postpone(-5)
+    assert store._tokens[raw[:12]].expires_at == before
+    store.postpone(upgraded_for)
+    assert store.consume(raw)
+    assert not unpostponed.consume(stale)
+
+
+def test_h4_open_in_the_manager_during_an_upgrade_signs_the_browser_in(
+    tmp_path: Path,
+) -> None:
+    startup_status._reset()
+    paths = data_folder_with_0089(tmp_path, "h4")
+    credential = manager_credential(tmp_path)
+    run = ServeRun(
+        paths,
+        free_port(),
+        "--no-open-browser",
+        environment={"PANDRATOR_MANAGER_CREDENTIAL": str(credential)},
+    )
+    url = BASE.format(port=run.port)
+    manager = {"Authorization": f"Bearer {MANAGER_SECRET}"}
+    with run:
+        lock = sqlite3.connect(paths.database, isolation_level=None)
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+            wait_for_health(
+                run,
+                lambda answer: answer["startup"]["phase"]
+                in {startup_status.BACKUP, startup_status.MIGRATING},
+            )
+            handed = requests.post(
+                url + MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, timeout=10
+            )
+            assert handed.status_code == 200, handed.text
+            token = handed.json()["token"]
+        finally:
+            lock.execute("ROLLBACK")
+            lock.close()
+
+        wait_for_health(run, lambda answer: answer["ready"] is True, timeout=300)
+        browser = requests.Session()
+        signed_in = browser.post(
+            url + "/api/v1/auth/bootstrap", json={"token": token}, timeout=10
+        )
+        assert signed_in.status_code == 200, signed_in.text
+        assert browser.get(url + "/api/v1/sessions", timeout=10).status_code == 200
+        # And the app's own handoff, now that it is open.
+        later = requests.post(
+            url + MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, timeout=10
+        )
+        assert later.status_code == 200
+        assert later.json()["token"] != token
+        run.terminate()

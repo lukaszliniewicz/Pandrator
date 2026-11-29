@@ -10,6 +10,7 @@ import shutil
 import socket
 import sys
 import threading
+import time
 import traceback
 import uuid
 import webbrowser
@@ -30,7 +31,12 @@ from .api import create_app, static_directory
 from .api_server import ApiShutdownIncomplete
 from .api_server import serve_api as waitress_serve
 from .artifacts import ArtifactService, sha256_file
-from .auth import ALL_SCOPES, AuthService, BootstrapTokenStore
+from .auth import (
+    ALL_SCOPES,
+    AuthService,
+    BootstrapTokenStore,
+    issue_manager_browser_token,
+)
 from .automation_enrollment import AutomationEnrollmentService
 from .bundles import SessionBundleService
 from .database import Database
@@ -439,6 +445,24 @@ STOPPED_WHILE_PREPARING = (
 )
 
 
+def grant_pending_browser_tokens(
+    app: Any, bootstrap: BootstrapTokenStore, tokens: list[str]
+) -> None:
+    """Register the browser tokens the holding app gave the Manager.
+
+    Each is registered as the app's own handoff would have issued it, so in
+    collaboration mode, or with the initial Administrator inactive, none is,
+    and the browser asks to sign in, as it would have.
+    """
+
+    auth = app.extensions["pandrator"]["services"].auth
+    for token in tokens:
+        try:
+            issue_manager_browser_token(auth, bootstrap, token=token)
+        except PermissionError:
+            continue
+
+
 def command_serve(args) -> int:
     owner_password = str(
         os.environ.pop("PANDRATOR_OWNER_PASSWORD", "") or ""
@@ -463,9 +487,11 @@ def command_serve(args) -> int:
         remote=network.remote,
         static_dir=static_directory(),
         database_name=paths.database.name,
+        manager_handoff=not args.proxy_hops,
     )
     stop = threading.Event()
     exit_code = 0
+    listening_at = time.monotonic()
 
     def refuse(message: str) -> None:
         """Record why the server cannot serve, and stop it listening."""
@@ -516,11 +542,20 @@ def command_serve(args) -> int:
             startup_status.fail(f"{type(error).__name__}: {error}")
             exit_code = 3
             return
+        # Tokens taken while preparing count their time from now.
+        bootstrap.postpone(time.monotonic() - listening_at)
         # Ready first, then the app: the health that says ready is its own.
         startup_status.finish()
-        gate.open(app)
+        gate.open(
+            app,
+            grant_pending=lambda tokens: grant_pending_browser_tokens(
+                app, bootstrap, tokens
+            ),
+        )
 
     def on_listening() -> None:
+        nonlocal listening_at
+        listening_at = time.monotonic()
         print(
             f"Pandrator API listening on http://{args.host}:{args.port}"
             + (

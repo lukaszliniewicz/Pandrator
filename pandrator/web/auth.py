@@ -97,6 +97,11 @@ class BootstrapToken:
     auth_revision: int | None = None
 
 
+# How long a bootstrap token can be redeemed once the app can take it.
+BOOTSTRAP_TOKEN_SECONDS = 120
+MANAGER_BROWSER_CLIENT_ID = "pandrator-manager-browser"
+
+
 class BootstrapTokenStore:
     """One-use local browser tokens supplied by the supervising launcher."""
 
@@ -106,7 +111,7 @@ class BootstrapTokenStore:
 
     def issue(
         self,
-        ttl_seconds: int = 120,
+        ttl_seconds: int = BOOTSTRAP_TOKEN_SECONDS,
         *,
         subject: str = "owner",
         kind: PrincipalKind = "owner_session",
@@ -114,7 +119,10 @@ class BootstrapTokenStore:
         client_id: str | None = None,
         user_id: str | None = None,
         auth_revision: int | None = None,
+        token: str | None = None,
     ) -> str:
+        """Register a token and return it; ``token`` is one handed out already."""
+
         selected_scopes = normalize_scopes(scopes)
         if kind not in PRINCIPAL_KINDS:
             raise ValueError("The bootstrap principal kind is invalid.")
@@ -122,7 +130,7 @@ class BootstrapTokenStore:
             raise ValueError("Manager bootstrap cannot grant Administrator authority.")
         if (user_id is None) != (auth_revision is None):
             raise ValueError("Bootstrap account identity and revision must be supplied together.")
-        raw = secrets.token_urlsafe(32)
+        raw = token if token is not None else secrets.token_urlsafe(32)
         prefix = raw[:12]
         with self._lock:
             self._tokens[prefix] = BootstrapToken(
@@ -137,12 +145,26 @@ class BootstrapTokenStore:
             )
         return raw
 
-    def add(self, raw: str, ttl_seconds: int = 120) -> None:
+    def add(self, raw: str, ttl_seconds: int = BOOTSTRAP_TOKEN_SECONDS) -> None:
         with self._lock:
             self._tokens[raw[:12]] = BootstrapToken(
                 _token_digest(raw),
                 time.monotonic() + max(10, ttl_seconds),
             )
+
+    def postpone(self, seconds: float) -> None:
+        """Expire every token this much later.
+
+        ``serve`` takes tokens before its app exists, which can be minutes
+        while the database is upgraded; a token's time starts when the app can
+        redeem it.
+        """
+
+        if seconds <= 0:
+            return
+        with self._lock:
+            for record in self._tokens.values():
+                record.expires_at += seconds
 
     def consume_grant(self, raw: str) -> BootstrapToken | None:
         prefix = str(raw or "")[:12]
@@ -156,6 +178,33 @@ class BootstrapTokenStore:
 
     def consume(self, raw: str) -> bool:
         return self.consume_grant(raw) is not None
+
+
+def issue_manager_browser_token(
+    auth: AuthService,
+    bootstrap: BootstrapTokenStore,
+    *,
+    token: str | None = None,
+) -> str | None:
+    """A full local-owner browser token for the trusted Manager.
+
+    Nothing when people sign in themselves (collaboration is on). Raises
+    ``PermissionError`` when the initial Administrator is inactive. ``token``
+    registers one the holding application handed out before the app existed.
+    """
+
+    if auth.collaboration_enabled():
+        return None
+    account = auth.initial_account()
+    return bootstrap.issue(
+        subject="owner",
+        kind="owner_session",
+        scopes=ALL_SCOPES,
+        client_id=MANAGER_BROWSER_CLIENT_ID,
+        user_id=account.user_id,
+        auth_revision=account.auth_revision,
+        token=token,
+    )
 
 
 @dataclass(slots=True)

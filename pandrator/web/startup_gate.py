@@ -6,13 +6,20 @@ and answers with a small holding application in the meantime, so that the
 Manager finds a healthy server within seconds and a browser gets a page that
 opens the app when it is ready. From :meth:`StartupGate.open` on, every
 request goes to the app itself.
+
+The Manager opens a browser with a sign-in token it asks the server for. The
+gate checks the Manager's credential and hands out a token at once, which the
+app registers when it opens, so the browser waits on the progress page and
+arrives signed in.
 """
 
 from __future__ import annotations
 
 import json
+import secrets
+import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from functools import cache
 from importlib import resources
 from pathlib import Path
@@ -27,6 +34,8 @@ from pandrator.runtime import startup_status
 from pandrator.version import PANDRATOR_VERSION
 
 from .api import DEFAULT_TRUSTED_HOSTS
+from .auth import ALL_SCOPES, BOOTSTRAP_TOKEN_SECONDS
+from .manager_credential import manager_credential_refusal
 
 # What the app's error envelope says while the app itself cannot answer.
 STARTING_CODE = "starting"
@@ -36,6 +45,10 @@ STARTING_MESSAGE = (
 )
 WAITING_TEXT = "Pandrator is getting ready."
 RETRY_AFTER_SECONDS = "5"
+
+MANAGER_BROWSER_BOOTSTRAP_PATH = "/api/v1/auth/manager-browser-bootstrap"
+# Each one is a click on Open in the Manager; more waiting than this is noise.
+PENDING_BROWSER_TOKENS = 16
 
 # The page's own assets, which the app serves from its built frontend too.
 ASSET_TYPES = {
@@ -105,12 +118,17 @@ class StartupGate:
         remote: bool,
         static_dir: Path,
         database_name: str,
+        manager_handoff: bool = False,
     ) -> None:
         self._trusted_hosts = list(trusted_hosts) or list(DEFAULT_TRUSTED_HOSTS)
         self.remote = remote
         self.static_dir = Path(static_dir)
         self.database_name = database_name
+        # Off behind a proxy, where the peer address is the proxy's.
+        self.manager_handoff = manager_handoff
         self._app: WSGIApplication | None = None
+        self._lock = threading.Lock()
+        self._pending_browser_tokens: list[str] = []
 
     @property
     def app(self) -> WSGIApplication | None:
@@ -118,10 +136,25 @@ class StartupGate:
 
         return self._app
 
-    def open(self, app: WSGIApplication) -> None:
-        """Serve the app from now on; the assignment itself needs no lock."""
+    def open(
+        self,
+        app: WSGIApplication,
+        *,
+        grant_pending: Callable[[list[str]], None] | None = None,
+    ) -> None:
+        """Serve the app from now on.
 
-        self._app = app
+        ``grant_pending`` registers the browser tokens handed out meanwhile.
+        It runs under the gate's lock, so no handoff falls between it and the
+        app.
+        """
+
+        with self._lock:
+            pending = list(self._pending_browser_tokens)
+            self._pending_browser_tokens.clear()
+            if pending and grant_pending is not None:
+                grant_pending(pending)
+            self._app = app
 
     def __call__(
         self, environ: WSGIEnvironment, start_response: StartResponse
@@ -149,6 +182,12 @@ class StartupGate:
         read = method in {"GET", "HEAD"}
         if read and path == "/api/v1/health":
             return self._send(environ, start_response, self._health())
+        if (
+            self.manager_handoff
+            and method == "POST"
+            and path == MANAGER_BROWSER_BOOTSTRAP_PATH
+        ):
+            return self._manager_browser_handoff(environ, start_response)
         if path.startswith("/api/"):
             return self._send(environ, start_response, self._starting())
         if read and path in ASSET_TYPES:
@@ -191,24 +230,70 @@ class StartupGate:
             headers={"Cache-Control": "no-store"},
         )
 
-    @staticmethod
-    def _starting() -> Response:
+    def _manager_browser_handoff(
+        self, environ: WSGIEnvironment, start_response: StartResponse
+    ) -> Iterable[bytes]:
+        """A browser token for the Manager, redeemable once the app is open."""
+
+        refusal = manager_credential_refusal(
+            environ.get("REMOTE_ADDR"), str(environ.get("HTTP_AUTHORIZATION") or "")
+        )
+        if refusal is not None:
+            code, message, status = refusal
+            return self._send(
+                environ, start_response, self._error(code, message, status)
+            )
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            app = self._app
+            if app is None:
+                self._pending_browser_tokens.append(token)
+                del self._pending_browser_tokens[:-PENDING_BROWSER_TOKENS]
+        if app is not None:
+            # Opened since the request arrived: the app answers it.
+            return app(environ, start_response)
+        return self._send(
+            environ,
+            start_response,
+            Response(
+                json.dumps(
+                    {
+                        "token": token,
+                        "expires_in_seconds": BOOTSTRAP_TOKEN_SECONDS,
+                        "scopes": sorted(ALL_SCOPES),
+                    }
+                ),
+                mimetype="application/json",
+                headers={"Cache-Control": "no-store"},
+            ),
+        )
+
+    @classmethod
+    def _starting(cls) -> Response:
         """The API's own error shape, for a client that will ask again."""
+
+        return cls._error(STARTING_CODE, STARTING_MESSAGE, 503, STARTING_HEADERS)
+
+    @staticmethod
+    def _error(
+        code: str, message: str, status: int, headers: dict[str, str] | None = None
+    ) -> Response:
+        """An error in the app's envelope."""
 
         return Response(
             json.dumps(
                 {
                     "error": {
-                        "code": STARTING_CODE,
-                        "message": STARTING_MESSAGE,
+                        "code": code,
+                        "message": message,
                         "details": None,
                         "request_id": "",
                     }
                 }
             ),
-            status=503,
+            status=status,
             mimetype="application/json",
-            headers=STARTING_HEADERS,
+            headers=headers,
         )
 
     def _asset(self, path: str) -> Response:

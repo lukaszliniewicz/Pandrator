@@ -17,7 +17,12 @@ from urllib.parse import quote
 import requests
 
 from ..credentials import CredentialResolver
-from ..errors import FailureCode, PandratorMcpError
+from ..errors import (
+    APPLICATION_STARTING_CODE,
+    APPLICATION_STARTING_MESSAGE,
+    FailureCode,
+    PandratorMcpError,
+)
 from ..network_policy import TargetMode, normalize_origin
 from ..request_context import correlation_headers
 from ..targets import ResolvedTarget, TargetBinding
@@ -610,6 +615,13 @@ class ApplicationClient(
             raise PandratorMcpError(
                 "rate_limited",
                 "Pandrator is rate limiting this principal.",
+                details={"status": status_code},
+                retryable=True,
+            )
+        if status_code == 503 and downstream_code == APPLICATION_STARTING_CODE:
+            raise PandratorMcpError(
+                "application_unavailable",
+                APPLICATION_STARTING_MESSAGE,
                 details={"status": status_code},
                 retryable=True,
             )
