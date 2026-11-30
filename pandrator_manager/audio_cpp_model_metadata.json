@@ -127564,7 +127564,7 @@
     "vibevoice_1_5b_bf16": {
       "capabilities": [
         "multilingual",
-        "prebuilt_voices"
+        "voice_cloning"
       ],
       "category": "tts",
       "description": "Microsoft long-form multi-speaker TTS model for expressive conversational audio such as podcasts, supporting up to 90 minutes of speech with as many as four speakers.",
@@ -127601,16 +127601,16 @@
         "semantic_context_transport": "none",
         "status": "unknown",
         "timing": "not_guaranteed",
-        "uses_reference": false,
+        "uses_reference": true,
         "voice_design": false,
         "voice_design_workflow": "none",
-        "voice_mode": "prebuilt"
+        "voice_mode": "cloning"
       },
       "family": "vibevoice",
       "family_label": "VibeVoice",
       "id": "vibevoice_1_5b_bf16",
       "label": "VibeVoice 1.5B BF16 GGUF",
-      "language_note": "Upstream family coverage; quality varies by language and voice.",
+      "language_note": "English and Chinese. VibeVoice has no built-in voices, so Pandrator asks for a reference recording, which keeps one voice through a book; no transcript is needed. The whole recording goes with every block, and 10 to 20 seconds is plenty.",
       "language_support": {
         "catalogue_revision": "2026-10-08",
         "coverage": "exact",
@@ -127710,7 +127710,7 @@
       },
       "precision": "bf16",
       "recommended_for": "",
-      "reference_audio": "not_used",
+      "reference_audio": "required",
       "reference_text": "not_used",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
@@ -127780,18 +127780,18 @@
         "sound_generation": false,
         "speech_editing": false,
         "streaming": true,
-        "voice_cloning": false,
+        "voice_cloning": true,
         "voice_conversion": false,
         "voice_design": false
       },
       "upstream_status": "supported",
       "verified_runtime": "0.9.6",
-      "voice_mode": "prebuilt"
+      "voice_mode": "cloning"
     },
     "vibevoice_1_5b_q8_0": {
       "capabilities": [
         "multilingual",
-        "prebuilt_voices"
+        "voice_cloning"
       ],
       "category": "tts",
       "description": "Microsoft long-form multi-speaker TTS model for expressive conversational audio such as podcasts, supporting up to 90 minutes of speech with as many as four speakers.",
@@ -127828,16 +127828,16 @@
         "semantic_context_transport": "none",
         "status": "unknown",
         "timing": "not_guaranteed",
-        "uses_reference": false,
+        "uses_reference": true,
         "voice_design": false,
         "voice_design_workflow": "none",
-        "voice_mode": "prebuilt"
+        "voice_mode": "cloning"
       },
       "family": "vibevoice",
       "family_label": "VibeVoice",
       "id": "vibevoice_1_5b_q8_0",
       "label": "VibeVoice 1.5B Q8_0 GGUF",
-      "language_note": "Upstream family coverage; quality varies by language and voice.",
+      "language_note": "English and Chinese. VibeVoice has no built-in voices, so Pandrator asks for a reference recording, which keeps one voice through a book; no transcript is needed. The whole recording goes with every block, and 10 to 20 seconds is plenty.",
       "language_support": {
         "catalogue_revision": "2026-10-08",
         "coverage": "exact",
@@ -127937,7 +127937,7 @@
       },
       "precision": "q8_0",
       "recommended_for": "",
-      "reference_audio": "not_used",
+      "reference_audio": "required",
       "reference_text": "not_used",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
@@ -128007,18 +128007,18 @@
         "sound_generation": false,
         "speech_editing": false,
         "streaming": true,
-        "voice_cloning": false,
+        "voice_cloning": true,
         "voice_conversion": false,
         "voice_design": false
       },
       "upstream_status": "supported",
       "verified_runtime": "0.9.6",
-      "voice_mode": "prebuilt"
+      "voice_mode": "cloning"
     },
     "vibevoice_7b_q8_0": {
       "capabilities": [
         "multilingual",
-        "prebuilt_voices"
+        "voice_cloning"
       ],
       "category": "tts",
       "description": "Microsoft long-form multi-speaker TTS model for expressive conversational audio such as podcasts, supporting up to 90 minutes of speech with as many as four speakers.",
@@ -128055,16 +128055,16 @@
         "semantic_context_transport": "none",
         "status": "unknown",
         "timing": "not_guaranteed",
-        "uses_reference": false,
+        "uses_reference": true,
         "voice_design": false,
         "voice_design_workflow": "none",
-        "voice_mode": "prebuilt"
+        "voice_mode": "cloning"
       },
       "family": "vibevoice",
       "family_label": "VibeVoice",
       "id": "vibevoice_7b_q8_0",
       "label": "VibeVoice 7B Q8_0 GGUF",
-      "language_note": "Upstream family coverage; quality varies by language and voice.",
+      "language_note": "English and Chinese. VibeVoice has no built-in voices, so Pandrator asks for a reference recording, which keeps one voice through a book; no transcript is needed. The whole recording goes with every block, and 10 to 20 seconds is plenty.",
       "language_support": {
         "catalogue_revision": "2026-10-08",
         "coverage": "exact",
@@ -128164,7 +128164,7 @@
       },
       "precision": "q8_0",
       "recommended_for": "",
-      "reference_audio": "not_used",
+      "reference_audio": "required",
       "reference_text": "not_used",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
@@ -128234,13 +128234,13 @@
         "sound_generation": false,
         "speech_editing": false,
         "streaming": true,
-        "voice_cloning": false,
+        "voice_cloning": true,
         "voice_conversion": false,
         "voice_design": false
       },
       "upstream_status": "supported",
       "verified_runtime": "0.9.6",
-      "voice_mode": "prebuilt"
+      "voice_mode": "cloning"
     },
     "vibevoice_asr_f16": {
       "capabilities": [],

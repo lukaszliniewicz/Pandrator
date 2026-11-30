@@ -136,6 +136,12 @@ now carry the speaker's own name (Aria, Jason, John, Leo or Sofia): audio.cpp
 0.9.6 refuses the full name, so Magpie could not speak on it before 0.16.1.
 OmniVoice lists each tuning option once.
 
+VibeVoice never spoke through Pandrator before 0.16.1: it reads only lines that
+name a speaker ("Speaker 1: ..."), and Pandrator sent plain text. Each block now
+goes as one such line. VibeVoice has no built-in voices, so it is now a cloning
+model: Pandrator asks for a reference recording (10 to 20 seconds is plenty) and
+no transcript, and that recording keeps one voice through a book.
+
 Moving to 0.9.6 downloads no speech model again: every speech package keeps its
 files. Drama 3's repository has since replaced its files with a new checkpoint
 (16 to 23 GB each); Pandrator stays on the weights it was reviewed with.

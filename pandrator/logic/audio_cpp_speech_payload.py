@@ -437,6 +437,12 @@ def _build_audio_cpp_audio_payload(
         raise ValueError("IndexTTS2 requires a linked WAV reference audio file.")
     if family == "xtts_v2" and not _has_managed_wav_reference(raw_voice_ref):
         raise ValueError("XTTS v2 requires a linked WAV reference audio file.")
+    if family == "vibevoice" and not linked_reference:
+        # No built-in voices: audio.cpp refuses a voice name, and with no
+        # reference at all the voice would change from block to block.
+        raise ValueError(
+            "VibeVoice has no built-in voices and requires a linked reference recording."
+        )
     if (
         family in {"ming3_tts", "ming3_audio"}
         and linked_reference
@@ -800,6 +806,11 @@ def _build_audio_cpp_audio_payload(
             options["voice_id"] = selected
     validate_segment_text_window(model, payload["input"])
     options = single_segment_options(family, payload["input"], options)
+    if family == "vibevoice":
+        # VibeVoice reads only "Speaker N:" lines (0.9.6 answers 500 without
+        # one) and drops any line without its own label, so the segment goes
+        # as one line for its one speaker.
+        payload["input"] = "Speaker 1: " + " ".join(str(payload["input"]).split())
     if options:
         payload["options"] = options
     return payload

@@ -729,7 +729,16 @@
         "name": "MIT; the model card limits use to research",
         "url": "https://huggingface.co/microsoft/VibeVoice-1.5B",
         "commercial_use": "conditional"
-      }
+      },
+      "voice_mode": "cloning",
+      "reference_audio": "required",
+      "reference_text": "not_used",
+      "upstream_features": {
+        "voice_cloning": true,
+        "voice_design": false,
+        "instructions": false
+      },
+      "language_note": "English and Chinese. VibeVoice has no built-in voices, so Pandrator asks for a reference recording, which keeps one voice through a book; no transcript is needed. The whole recording goes with every block, and 10 to 20 seconds is plenty."
     },
     "voxcpm1": {
       "license": {

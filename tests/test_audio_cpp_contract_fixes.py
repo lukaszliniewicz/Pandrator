@@ -149,12 +149,19 @@ def test_non_tts_native_fields_are_rejected_from_selected_and_legacy_options(
     "model", ("moss_ttsd_q4_k_codec_f16", "vibevoice_1_5b_q8_0")
 )
 def test_legacy_options_reject_server_reference_paths_but_keep_unknown_fields(model):
+    # VibeVoice refuses to run without a linked reference, so give it one.
+    linked = (
+        {"audio_cpp_voice_ref": {"sample_id": "managed-reference"}}
+        if model.startswith("vibevoice")
+        else {}
+    )
     with pytest.raises(
         ValueError, match=re.escape("Unknown audio.cpp option 'voice_samples'")
     ):
         _payload(
             model,
             audio_cpp_options={"voice_samples": "/srv/private/reference.wav"},
+            **linked,
         )
 
     payload = _payload(

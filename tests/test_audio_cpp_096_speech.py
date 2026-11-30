@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from pandrator.logic import tts_handler
 from pandrator.logic.audio_cpp_catalogue import package_metadata
 from pandrator.logic.audio_cpp_inventory_data import (
     family_metadata,
@@ -369,3 +370,55 @@ def test_pocket_and_irodori_descriptions_match_the_spec():
     assert "not generated audio" in max_tokens["description"]
     for model in ("irodori_tts_600m_v3_voicedesign_q8_0", "irodori_tts_v4_1_small_mf_q8_0"):
         assert package_metadata(model)["upstream_features"]["instructions"] is True
+
+
+def test_vibevoice_text_goes_as_one_labelled_speaker_line():
+    # 0.9.6 refuses text without "Speaker N:" lines (500) and drops any line
+    # without its own label; one labelled line answered 200 on the server.
+    text = "The keeper climbed the stairs.\nAt the top, the lamp was out."
+    linked = {"audio_cpp_voice_ref": WAV_REFERENCE}
+    for model in ("vibevoice_1_5b_q8_0", "vibevoice_7b_q8_0"):
+        payload = _payload(model, text=text, language="en", **linked)
+        assert payload["input"] == (
+            "Speaker 1: The keeper climbed the stairs. At the top, the lamp was out."
+        )
+    # Other families keep the segment's own text.
+    assert _payload("kokoro_82m_q8_0", text=text, language="en")["input"] == text
+    # Through the real request path, performance compiler included.
+    payload = tts_handler._build_audio_cpp_audio_payload(
+        text, {"model": "vibevoice_1_5b_q8_0", "language": "en", **linked}, {}
+    )
+    assert payload["input"] == (
+        "Speaker 1: The keeper climbed the stairs. At the top, the lamp was out."
+    )
+
+
+def test_vibevoice_clones_from_the_linked_reference_only():
+    # No built-in voices upstream; an inline voice_ref with one labelled line
+    # answered 200 on 0.9.6 and its pitch followed the reference.
+    for model in ("vibevoice_1_5b_bf16", "vibevoice_1_5b_q8_0", "vibevoice_7b_q8_0"):
+        metadata = package_metadata(model)
+        assert metadata["voice_mode"] == "cloning"
+        assert metadata["reference_audio"] == "required"
+        assert metadata["reference_text"] == "not_used"
+        assert "voice_cloning" in metadata["capabilities"]
+        assert "prebuilt_voices" not in metadata["capabilities"]
+    payload = _payload(
+        "vibevoice_1_5b_q8_0",
+        text="She opened the letter.",
+        language="en",
+        audio_cpp_voice_ref=WAV_REFERENCE,
+        audio_cpp_reference_text=TRANSCRIPT,
+    )
+    assert payload == {
+        "model": "vibevoice_1_5b_q8_0",
+        "input": "Speaker 1: She opened the letter.",
+        "response_format": "wav",
+        "language": "en",
+        "voice_ref": WAV_REFERENCE,
+    }
+    # Without a recording: a voice name is refused upstream, and no voice at all
+    # would drift from block to block.
+    for settings in ({}, {"speaker": "Alice"}):
+        with pytest.raises(ValueError, match="requires a linked reference recording"):
+            _payload("vibevoice_1_5b_q8_0", text="She opened the letter.", **settings)
