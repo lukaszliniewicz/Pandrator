@@ -21,11 +21,27 @@ without first writing a temporary host file. Its normal stages are:
 5. **Assemble** — select takes and construct the intended audio sequence.
 6. **Export** — package assembled audio with format, metadata, and cover choices.
    Before executing an export plan, read its `export_audio`: the assembled
-   version it will use, or the `candidates` to choose from. Pick one and plan
-   again with its `generation_run_id`, or, for a candidate with no run, ask the
-   user before removing the assemblies they do not want with
-   `pandrator_delete_output` (permanent), then plan again and read the new
-   plan's `export_audio`.
+   version it will use, or the `candidates` to choose from. A named `version`
+   whose `assembly_id` is null (audio with no assembly record) is not bound to
+   the export: if another assembly completes before the export runs, the
+   export may use that one instead, so do not assemble between planning and
+   executing. Each version says
+   `run_exportable`: only a run where it is true can be named. Pick a candidate
+   whose `run_exportable` is true and plan again with its `generation_run_id`
+   (and its `audio_version_side`, when it has one: `before` and `after` are a
+   recast run's two assemblies). For a candidate whose run is not exportable,
+   read its `run_status`: wait for a `running`, `queued`, `pausing` or `pause_requested` run (or
+   resume a `paused` one), then read again; complete a `partial` run with a
+   regenerate that names it; for any other status, or when none of these is
+   possible, ask the user before removing the assembly with
+   `pandrator_delete_output` (permanent). For a candidate with no run, ask
+   the user before removing the assemblies they do not want with
+   `pandrator_delete_output` (permanent), then plan again and read
+   the new plan's `export_audio`. A plan that names a regenerate run reports it
+   under `chosen_run`; when `chosen_run.output_generation_run_id` is set, that
+   run holds the audio: choose it only when `chosen_run.output_run_exportable`
+   is true, and otherwise treat it as a non-exportable run by its
+   `output_run_status`.
 
 Whole-document speech optimization and generation-time batch optimization are
 alternative places to perform the same kind of transformation. Review the plan

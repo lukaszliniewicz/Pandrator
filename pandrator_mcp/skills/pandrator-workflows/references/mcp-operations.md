@@ -199,11 +199,23 @@ instead of substituting current settings. Returned origins make this explicit.
    effective value; check it and its origin (a voiceover over sound normally
    wants `mixed`). Read `export_audio` before executing: it names the audio
    version the export will use (run, assembly time, plan revision), or lists
-   `candidates` when it cannot tell: plan again with a candidate's
-   `generation_run_id`, or, for one with no run, ask the user before removing
-   the assemblies they do not want with `pandrator_delete_output` (permanent),
-   then plan again. A plan that names a run reports `status: "chosen_run"` and
-   that run under `chosen_run`. Read `speech_timing`: `timing_drift` gives the worst block
+   `candidates` when it cannot tell. A named `version` whose `assembly_id` is
+   null (audio with no assembly record) is not bound to the export: if another
+   assembly completes before the export runs, the export may use that one
+   instead, so do not assemble between planning and executing. Each says
+   `run_exportable`: plan again
+   with the `generation_run_id` (and `audio_version_side`, when it has one) of
+   a candidate where it is true. For a candidate whose run is not exportable,
+   read its `run_status`: wait for a `running`, `queued`, `pausing` or `pause_requested` run (or
+   resume a `paused` one), then read again; complete a `partial` run with a
+   regenerate that names it; for any other status, or when none of these is
+   possible, ask the user before removing it with `pandrator_delete_output`
+   (permanent). For one with no run, ask the user before removing the assemblies they
+   do not want with `pandrator_delete_output` (permanent), then plan again. A plan that names a run reports
+   `status: "chosen_run"` and that run under `chosen_run`; when its
+   `output_generation_run_id` is set, that run holds the audio: choose it only
+   when `output_run_exportable` is true, and otherwise treat it as a
+   non-exportable run by its `output_run_status`. Read `speech_timing`: `timing_drift` gives the worst block
    and cue lag and the late cues, `tail` says whether speech outruns the
    video. `synchronization_speed` defaults to 1.15 and the plan warns above
    1.2; for a language that runs long, condense the text rather than raise the

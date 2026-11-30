@@ -8,7 +8,7 @@ import ipaddress
 import json
 import logging
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
@@ -22,11 +22,18 @@ from .accounts.execution_actor import UserActor, actor_from_principal, execution
 from .auth import Principal
 from .credentials import contains_inline_secret, is_sensitive_field
 from .database import Database
-from .export_audio_version import active_plan_assemblies, describe_export_audio
+from .export_audio_version import (
+    active_plan_assemblies,
+    describe_export_audio,
+    run_can_be_exported,
+    utc_aware,
+    utc_iso,
+)
 from .export_contract import (
     export_requires_generation_assembly,
     export_uses_generated_audio,
 )
+from .generation_audio_versions import audio_version_take_ids
 from .idempotency import IdempotencyService
 from .jobs import JobQueue
 from .models import (
@@ -128,16 +135,6 @@ def _step_will_run(step: dict[str, Any]) -> bool:
     """Return whether the plan will perform this step instead of reusing."""
 
     return str(step.get("decision") or "") in _RUN_DECISIONS
-
-
-def _aware(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
-
-
-def _iso(value: datetime | None) -> str | None:
-    return _aware(value).isoformat() if value is not None else None
 
 
 def _safe_endpoint(value: object) -> str | None:
@@ -503,7 +500,7 @@ class WorkflowExecutionPlanService:
                 "included_stages": list(record.included_stages_json or []),
                 "status": record.status,
                 "revision": record.revision,
-                "trashed_at": _iso(record.trashed_at),
+                "trashed_at": utc_iso(record.trashed_at),
             },
             "outcome": {
                 "revision": outcome.revision if outcome else 0,
@@ -585,7 +582,7 @@ class WorkflowExecutionPlanService:
             "generation_plan": {
                 "id": generation_plan.id if generation_plan else None,
                 "updated_at": (
-                    _iso(generation_plan.updated_at) if generation_plan else None
+                    utc_iso(generation_plan.updated_at) if generation_plan else None
                 ),
                 "active_revision_id": (
                     generation_plan.active_revision_id if generation_plan else None
@@ -616,7 +613,7 @@ class WorkflowExecutionPlanService:
                     "settings_digest": canonical_digest(
                         item.settings_snapshot_json or {}
                     ),
-                    "updated_at": _iso(item.updated_at),
+                    "updated_at": utc_iso(item.updated_at),
                 }
                 for item in generation_runs
             ],
@@ -628,7 +625,7 @@ class WorkflowExecutionPlanService:
                     "artifact_id": item.artifact_id,
                     "settings_hash": item.settings_hash,
                     "settings_digest": canonical_digest(item.settings_json or {}),
-                    "updated_at": _iso(item.updated_at),
+                    "updated_at": utc_iso(item.updated_at),
                 }
                 for item in output_assemblies
             ],
@@ -1240,12 +1237,20 @@ class WorkflowExecutionPlanService:
                     return None
                 from .workspace import find_matching_output_assembly
 
+                side = str(settings.get("audio_version_side") or "after")
                 assembly, _snapshot, _hash = find_matching_output_assembly(
                     db_session,
                     session_id=session_id,
                     run=run,
                     resolved_settings_snapshot=resolved_snapshot,
-                    audio_version_side=str(settings.get("audio_version_side") or "after"),
+                    audio_version_side=side,
+                )
+                # A regenerate may write its audio into another run; that run
+                # is the one to choose, if it can be exported.
+                output_run = (
+                    db_session.get(GenerationRun, run.output_generation_run_id)
+                    if run.output_generation_run_id
+                    else None
                 )
                 revision_number = db_session.scalar(
                     select(GenerationPlanRevision.revision_number).where(
@@ -1261,9 +1266,28 @@ class WorkflowExecutionPlanService:
                         "run_sequence_number": run.sequence_number,
                         "plan_revision_id": run.plan_revision_id,
                         "plan_revision_number": revision_number,
+                        "audio_version_side": (
+                            side if audio_version_take_ids(run, side) is not None else None
+                        ),
+                        "output_generation_run_id": (
+                            output_run.id if output_run is not None else None
+                        ),
+                        "output_run_sequence_number": (
+                            output_run.sequence_number if output_run is not None else None
+                        ),
+                        # Each regenerate leaves its own result on the run it wrote
+                        # into, so that run may no longer be one export accepts.
+                        "output_run_status": (
+                            output_run.status if output_run is not None else None
+                        ),
+                        "output_run_exportable": (
+                            run_can_be_exported(output_run)
+                            if output_run is not None
+                            else None
+                        ),
                         "assembly_id": assembly.id if assembly is not None else None,
                         "assembled_at": (
-                            _iso(assembly.created_at) if assembly is not None else None
+                            utc_iso(assembly.created_at) if assembly is not None else None
                         ),
                     },
                 }
@@ -1304,7 +1328,7 @@ class WorkflowExecutionPlanService:
                 OutputAssembly.artifact_id == candidates[0].id,
                 OutputAssembly.status == "completed",
             )
-            .order_by(OutputAssembly.created_at.desc())
+            .order_by(OutputAssembly.created_at.desc(), OutputAssembly.id.desc())
             .limit(1)
         )
 
@@ -2143,8 +2167,8 @@ class WorkflowExecutionPlanService:
                 "subject": principal.subject,
                 "kind": principal.kind,
             },
-            "created_at": _iso(now),
-            "expires_at": _iso(expires_at),
+            "created_at": utc_iso(now),
+            "expires_at": utc_iso(expires_at),
         }
         if any(
             step.get("stage") == "transcribe" and _step_will_run(step)
@@ -2260,7 +2284,7 @@ class WorkflowExecutionPlanService:
             return {
                 "plan_digest": record.plan_digest,
                 **public_plan,
-                "consumed_at": _iso(record.consumed_at),
+                "consumed_at": utc_iso(record.consumed_at),
                 "resulting_work_id": record.resulting_job_id,
             }
 
@@ -2319,7 +2343,7 @@ class WorkflowExecutionPlanService:
                     "plan_digest_mismatch",
                     "The supplied workflow plan digest does not match.",
                 )
-            if _aware(record.expires_at) <= utcnow():
+            if utc_aware(record.expires_at) <= utcnow():
                 raise WorkflowPlanError(
                     "plan_expired",
                     "The workflow plan expired and must be recreated.",

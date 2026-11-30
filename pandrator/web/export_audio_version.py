@@ -27,6 +27,10 @@ from .models import (
     SessionRecord,
 )
 
+# Statuses of a run that can still complete.
+_COMPLETABLE_STATUSES = frozenset(
+    {"partial", "queued", "running", "pausing", "pause_requested", "paused"}
+)
 AMBIGUOUS_VERSIONS_SENTENCE = (
     "Multiple assembled audio versions are available. Select a completed "
     "audio version and export again."
@@ -36,12 +40,28 @@ AMBIGUOUS_VERSIONS_SENTENCE = (
 MESSAGE_CANDIDATE_LIMIT = 10
 
 
-def utc_iso(moment: datetime) -> str:
+def utc_aware(moment: datetime) -> datetime:
     """A stored time as aware UTC; SQLite hands back naive UTC values."""
 
     if moment.tzinfo is None:
-        return moment.replace(tzinfo=UTC).isoformat()
-    return moment.astimezone(UTC).isoformat()
+        return moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC)
+
+
+def utc_iso(moment: datetime | None) -> str | None:
+    """A stored time as an aware UTC ISO string, or None for no time."""
+
+    return utc_aware(moment).isoformat() if moment is not None else None
+
+
+def run_can_be_exported(run: GenerationRun) -> bool:
+    """Whether an export that names this run is accepted.
+
+    Mirrors the refusal in ``export_inputs`` and the export plan: only a
+    completed run, or one that holds a recast audio version, can be exported.
+    """
+
+    return run.status == "completed" or run.audio_version_json is not None
 
 
 def describe_export_audio(db_session: Session, session_id: str) -> dict[str, Any]:
@@ -143,7 +163,10 @@ def describe_assemblies(
 ) -> list[dict[str, Any]]:
     """Describe each assembled audio artifact: run, time and plan revision.
 
-    Newest first. Nothing here names a path, a file or any text.
+    Newest first. Nothing here names a path, a file or any text. ``run_status``
+    and ``run_exportable`` say whether an export that names the run is
+    accepted, and ``audio_version_side`` tells a recast run's before and after
+    assemblies apart; all three are null for an assembly made without a run.
     """
 
     artifact_list = list(artifacts)
@@ -206,12 +229,20 @@ def describe_assemblies(
         revision_id = stored_revisions.get(artifact.id) or None
         counted_id = counted_revisions.get(artifact.id)
         moment = assembly.created_at if assembly is not None else artifact.created_at
-        aware = moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment
-        described.append((aware, {
+        settings = (
+            assembly.settings_json
+            if assembly is not None and isinstance(assembly.settings_json, dict)
+            else {}
+        )
+        side = settings.get("audio_version_side") if run is not None else None
+        described.append((utc_aware(moment), {
             "assembly_id": assembly.id if assembly is not None else None,
             "artifact_id": artifact.id,
             "generation_run_id": run.id if run is not None else None,
             "run_sequence_number": run.sequence_number if run is not None else None,
+            "run_status": run.status if run is not None else None,
+            "run_exportable": run_can_be_exported(run) if run is not None else None,
+            "audio_version_side": side if side in {"before", "after"} else None,
             "plan_revision_id": revision_id,
             "plan_revision_number": revision_numbers.get(revision_id) if revision_id else None,
             "active_revision": bool(
@@ -253,7 +284,16 @@ def _candidate_line(item: Mapping[str, Any]) -> str:
     else:
         # No run can choose it, so name the file's artifact for removal.
         label = f"no run (artifact {item.get('artifact_id')})"
-    parts = [label, f"assembled {item.get('assembled_at')}"]
+    parts = [label]
+    side = item.get("audio_version_side")
+    if side in {"before", "after"}:
+        parts.append(f"{side} recast audio")
+    if item.get("run_exportable") is False:
+        status = item.get("run_status") or "not completed"
+        # A run that was canceled or failed can no longer complete.
+        ending = " until the run is completed" if status in _COMPLETABLE_STATUSES else ""
+        parts.append(f"{status}, cannot be chosen{ending}")
+    parts.append(f"assembled {item.get('assembled_at')}")
     revision = item.get("plan_revision_number")
     if revision is not None:
         parts.append(f"plan revision {revision}")

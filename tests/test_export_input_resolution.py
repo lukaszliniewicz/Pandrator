@@ -5,10 +5,10 @@ import threading
 import unittest
 import wave
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from unittest import mock
 
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
@@ -16,6 +16,7 @@ from pandrator.web.export_audio_version import (
     MESSAGE_CANDIDATE_LIMIT,
     ambiguous_versions_message,
     describe_export_audio,
+    utc_iso,
 )
 from pandrator.web.export_contract import build_export_contract
 from pandrator.web.models import (
@@ -24,14 +25,18 @@ from pandrator.web.models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
+    GenerationSegment,
     OutputAssembly,
+    generation_revision_blocks_table,
 )
 from pandrator.web.output_settings_snapshot import build_output_settings_snapshot
 from pandrator.web.sessions import SessionService
 from pandrator.web.settings_policy import stable_hash
 from pandrator.web.source_resolution import resolve_media_source
+from pandrator.web.workflow_generation_finalization import finalize_generation_run
 from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace import SourceLibraryService
+from pandrator.web.workspace import GenerationService, SourceLibraryService
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -425,9 +430,24 @@ class ExportInputResolutionTests(unittest.TestCase):
         return ids
 
     def add_assembly(
-        self, name, revision_id, *, minutes, run_number=None, store_revision=True
+        self,
+        name,
+        revision_id,
+        *,
+        minutes,
+        run_number=None,
+        store_revision=True,
+        run_status="completed",
+        recast=False,
+        side=None,
+        run_id=None,
     ):
-        """An assembled audio artifact, its assembly and (optionally) its run."""
+        """An assembled audio artifact, its assembly and (optionally) its run.
+
+        ``run_id`` puts the assembly on a run made earlier; ``recast`` makes a
+        new run hold a recast audio version, and ``side`` stores which side of
+        it the assembly was made from.
+        """
 
         path = self.session_dir / f"{name}.wav"
         with wave.open(str(path), "wb") as audio:
@@ -438,13 +458,15 @@ class ExportInputResolutionTests(unittest.TestCase):
         )
         moment = datetime(2026, 11, 21, 10, 0, tzinfo=UTC) + timedelta(minutes=minutes)
         with self.database.session() as session:
-            run_id = None
             if run_number is not None:
                 run = GenerationRun(
                     session_id=self.session.id,
                     plan_revision_id=revision_id,
                     sequence_number=run_number,
-                    status="completed",
+                    status=run_status,
+                    audio_version_json=(
+                        {"version": 1, "kind": "recast"} if recast else None
+                    ),
                 )
                 session.add(run)
                 session.flush()
@@ -454,9 +476,10 @@ class ExportInputResolutionTests(unittest.TestCase):
                 generation_run_id=run_id,
                 status="completed",
                 artifact_id=artifact.id,
-                settings_json=(
-                    {"plan_revision_id": revision_id} if store_revision else {}
-                ),
+                settings_json={
+                    **({"plan_revision_id": revision_id} if store_revision else {}),
+                    **({"audio_version_side": side} if side else {}),
+                },
                 created_at=moment,
             )
             session.add(assembly)
@@ -655,3 +678,288 @@ class ExportInputResolutionTests(unittest.TestCase):
         self.assertEqual(revisions[1], candidate["plan_revision_id"])
         self.assertEqual(2, candidate["plan_revision_number"])
         self.assertFalse(candidate["active_revision"])
+
+    def finalize_regenerate_into(
+        self, revision_id, output_run_id, *, run_number, declined=0
+    ):
+        """Run a regenerate into another run and settle it as 0.16 does.
+
+        ``finalize_generation_run`` writes the regenerate's result onto the
+        output run too, so a later regenerate can leave that run ``partial``.
+        """
+
+        with self.database.session() as session:
+            run = GenerationRun(
+                session_id=self.session.id,
+                plan_revision_id=revision_id,
+                sequence_number=run_number,
+                status="running",
+                operation="regenerate",
+                output_generation_run_id=output_run_id,
+            )
+            session.add(run)
+            session.flush()
+            run_id = run.id
+        final_status, _incomplete = finalize_generation_run(
+            self.database,
+            run_id=run_id,
+            output_run_id=output_run_id,
+            plan_revision_id=revision_id,
+            operation="regenerate",
+            repair_requested=False,
+            declined=declined,
+        )
+        return run_id, final_status
+
+    def test_a_partial_run_with_a_current_assembly_is_named_but_not_exportable(self):
+        """0.16: a later regenerate can leave the run an earlier one completed into partial."""
+
+        self.new_audiobook_session("Partial output run")
+        revisions = self.add_plan_with_revisions()
+        made = self.add_assembly("output", revisions[1], minutes=5, run_number=3)
+        first, first_status = self.finalize_regenerate_into(
+            revisions[1], made[2], run_number=4
+        )
+        self.assertEqual("completed", first_status)
+        version = self.describe()["version"]
+        self.assertEqual(made[2], version["generation_run_id"])
+        self.assertEqual("completed", version["run_status"])
+        self.assertIs(True, version["run_exportable"])
+
+        second, second_status = self.finalize_regenerate_into(
+            revisions[1], made[2], run_number=5, declined=1
+        )
+        self.assertEqual("partial", second_status)
+        description = self.describe()
+        self.assertEqual("named", description["status"])
+        version = description["version"]
+        # The read names the output run, never a regenerate, and the earlier
+        # regenerate stays completed while the run it wrote into is partial.
+        self.assertEqual(made[2], version["generation_run_id"])
+        with self.database.session() as session:
+            self.assertEqual("completed", session.get(GenerationRun, first).status)
+            self.assertEqual("partial", session.get(GenerationRun, second).status)
+        self.assertEqual("partial", version["run_status"])
+        self.assertIs(False, version["run_exportable"])
+        self.assertIsNone(version["audio_version_side"])
+        # Export still accepts a no-run export of that assembly; only a named
+        # run is refused.
+        result = self.handlers.export(
+            self.unpinned_payload(), mock.Mock(), threading.Event()
+        )
+        _exported, output = self.artifacts.resolve(result["artifact_ids"][0])
+        self.assertEqual(made[3].read_bytes(), output.read_bytes())
+
+    def test_a_completed_run_is_exportable(self):
+        self.new_audiobook_session("Completed run")
+        revisions = self.add_plan_with_revisions()
+        self.add_assembly("done", revisions[1], minutes=5, run_number=1)
+        version = self.describe()["version"]
+        self.assertEqual("completed", version["run_status"])
+        self.assertIs(True, version["run_exportable"])
+
+    def test_an_assembly_without_a_run_has_null_run_fields(self):
+        self.new_audiobook_session("No run fields")
+        revisions = self.add_plan_with_revisions()
+        self.add_assembly("no-run", revisions[1], minutes=5)
+        version = self.describe()["version"]
+        for key in ("run_status", "run_exportable", "audio_version_side"):
+            self.assertIn(key, version)
+            self.assertIsNone(version[key])
+
+    def test_refusal_says_a_partial_candidate_cannot_be_chosen(self):
+        self.new_audiobook_session("Partial candidate")
+        revisions = self.add_plan_with_revisions(3)
+        partial = self.add_assembly(
+            "partial", revisions[0], minutes=4, run_number=1, run_status="partial"
+        )
+        done = self.add_assembly("done", revisions[0], minutes=7, run_number=2)
+        canceled = self.add_assembly(
+            "canceled", revisions[0], minutes=9, run_number=3, run_status="canceled"
+        )
+        description = self.describe()
+        self.assertEqual("ambiguous", description["status"])
+        flags = {
+            item["generation_run_id"]: item["run_exportable"]
+            for item in description["candidates"]
+        }
+        self.assertEqual({partial[2]: False, done[2]: True, canceled[2]: False}, flags)
+        with self.assertRaises(ValueError) as refused:
+            self.handlers.export(
+                self.unpinned_payload(), mock.Mock(), threading.Event()
+            )
+        message = str(refused.exception)
+        self.assertTrue(message.startswith(
+            "Multiple assembled audio versions are available. Select a "
+            "completed audio version and export again."
+        ))
+        self.assertRegex(
+            message,
+            rf"run 1 \({partial[2]}\), partial, cannot be chosen until the run is completed, assembled",
+        )
+        self.assertRegex(message, rf"run 2 \({done[2]}\), assembled")
+        # A canceled run can never complete, so it is not told to wait.
+        self.assertRegex(
+            message,
+            rf"run 3 \({canceled[2]}\), canceled, cannot be chosen, assembled",
+        )
+        self.assertEqual(2, message.count("cannot be chosen"))
+        self.assertEqual(1, message.count("until the run is completed"))
+
+    def test_a_recast_runs_before_and_after_assemblies_are_told_apart(self):
+        self.new_audiobook_session("Recast sides")
+        revisions = self.add_plan_with_revisions()
+        after = self.add_assembly(
+            "after", revisions[1], minutes=9, run_number=2, recast=True, side="after"
+        )
+        before = self.add_assembly(
+            "before",
+            revisions[1],
+            minutes=6,
+            run_id=after[2],
+            side="before",
+        )
+        description = self.describe()
+        self.assertEqual("ambiguous", description["status"])
+        sides = {
+            item["artifact_id"]: item["audio_version_side"]
+            for item in description["candidates"]
+        }
+        self.assertEqual({after[0].id: "after", before[0].id: "before"}, sides)
+        for item in description["candidates"]:
+            self.assertIs(True, item["run_exportable"])
+        message = ambiguous_versions_message(description["candidates"])
+        self.assertIn("before recast audio", message)
+        self.assertIn("after recast audio", message)
+        self.assertLess(
+            message.index("after recast audio"), message.index("before recast audio")
+        )
+        self.assertNotIn("cannot be chosen", message)
+
+    def test_revisions_that_share_blocks_name_the_active_revisions_assembly(self):
+        from pandrator.web.jobs import JobQueue
+
+        self.new_audiobook_session("Shared blocks")
+        service = GenerationService(
+            self.database, JobQueue(self.database), WorkspaceSettingsService(self.database)
+        )
+        created = service.create_plan(
+            self.session.id,
+            source_revision_id=None,
+            segments=[{"text": f"Block {number} sentence."} for number in range(1, 4)],
+        )
+        older = created["active_revision_id"]
+        with self.database.session() as session:
+            first_block = session.scalar(
+                select(GenerationSegment.id)
+                .where(GenerationSegment.plan_revision_id == older)
+                .order_by(GenerationSegment.ordinal)
+            )
+        with self.database.immediate_session() as session:
+            result = service.revise_topology_in_session(
+                session,
+                self.session.id,
+                older,
+                {
+                    "action": "split",
+                    "segment_id": first_block,
+                    "cursor": 2,
+                    "text_layer": "display",
+                },
+            )
+        newer = result["plan_revision_id"]
+        with self.database.session() as session:
+            self.assertEqual(
+                newer,
+                session.scalar(
+                    select(GenerationPlan.active_revision_id).where(
+                        GenerationPlan.session_id == self.session.id
+                    )
+                ),
+            )
+            shared = set(
+                session.scalars(
+                    select(generation_revision_blocks_table.c.block_id).where(
+                        generation_revision_blocks_table.c.revision_id == older
+                    )
+                )
+            ) & set(
+                session.scalars(
+                    select(generation_revision_blocks_table.c.block_id).where(
+                        generation_revision_blocks_table.c.revision_id == newer
+                    )
+                )
+            )
+        # The derived revision carries blocks over rather than copying them.
+        self.assertTrue(shared)
+        self.add_assembly("older", older, minutes=4, run_number=1)
+        active = self.add_assembly(
+            "active", newer, minutes=8, run_number=2, run_status="partial"
+        )
+        description = self.describe()
+        self.assertEqual("named", description["status"])
+        version = description["version"]
+        self.assertEqual(active[0].id, version["artifact_id"])
+        self.assertEqual(newer, version["plan_revision_id"])
+        self.assertTrue(version["active_revision"])
+        self.assertEqual("partial", version["run_status"])
+        self.assertIs(False, version["run_exportable"])
+
+    def test_the_current_session_assembly_breaks_ties_by_id_like_the_description(self):
+        from pandrator.web.workflow_plans import WorkflowExecutionPlanService
+
+        self.new_audiobook_session("Tie")
+        revisions = self.add_plan_with_revisions()
+        made = self.add_assembly("tied", revisions[1], minutes=5)
+        moment = datetime(2026, 11, 21, 10, 5, tzinfo=UTC)
+        with self.database.session() as session:
+            session.get(OutputAssembly, made[1]).created_at = moment
+            # The higher id is stored first: on a tie SQLite hands back the
+            # latest row, so a query that ignores ids returns the lower id.
+            for assembly_id in ("ffffffff-high-id", "00000000-low-id"):
+                session.add(
+                    OutputAssembly(
+                        id=assembly_id,
+                        session_id=self.session.id,
+                        status="completed",
+                        artifact_id=made[0].id,
+                        settings_json={"plan_revision_id": revisions[1]},
+                        created_at=moment,
+                    )
+                )
+        described = self.describe()["version"]["assembly_id"]
+        statements = []
+
+        def record(_connection, _cursor, statement, *_args):
+            statements.append(statement)
+
+        with self.database.session() as session:
+            event.listen(session.get_bind(), "before_cursor_execute", record)
+            try:
+                chosen = WorkflowExecutionPlanService._current_session_assembly(
+                    session, self.session.id
+                )
+            finally:
+                event.remove(session.get_bind(), "before_cursor_execute", record)
+            self.assertEqual("ffffffff-high-id", chosen.id)
+        self.assertEqual(described, chosen.id)
+        # SQLite happens to return the highest id on a tie; the ordering is
+        # what keeps another database from choosing differently.
+        ordered = [item for item in statements if "FROM output_assemblies" in item]
+        self.assertTrue(ordered)
+        for statement in ordered:
+            self.assertRegex(
+                " ".join(statement.split()),
+                r"ORDER BY output_assemblies\.created_at DESC, output_assemblies\.id DESC",
+            )
+
+    def test_utc_iso_serves_naive_aware_and_missing_times(self):
+        self.assertIsNone(utc_iso(None))
+        self.assertEqual(
+            "2026-11-21T10:09:00+00:00", utc_iso(datetime(2026, 11, 21, 10, 9))
+        )
+        plus_two = timezone(timedelta(hours=2))
+        self.assertEqual(
+            "2026-11-21T10:09:00+00:00",
+            utc_iso(datetime(2026, 11, 21, 12, 9, tzinfo=plus_two)),
+        )

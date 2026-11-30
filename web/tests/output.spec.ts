@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import { mockExportJobs } from './fixtures/export-jobs';
 
 async function signIn(page: Page) {
@@ -857,7 +857,12 @@ test('a version read held from an earlier removal does not replace a later one',
   const held = new Promise<void>((resolve) => {
     releaseHeld = resolve;
   });
-  let heldDelivered = false;
+  let heldRequest: Request | null = null;
+  let heldFinished = false;
+  // The page has the held answer once the browser finishes its request.
+  page.on('requestfinished', (request) => {
+    if (request === heldRequest) heldFinished = true;
+  });
   await page.route(
     `**/api/v1/sessions/${session.id}/export-audio`,
     async (route) => {
@@ -871,9 +876,9 @@ test('a version read held from an earlier removal does not replace a later one',
       } else if (removed.length === 1) {
         // The read after the first removal answers last, with what was
         // true before the second removal.
+        heldRequest = route.request();
         await held;
         await reply(ambiguous('artifact-b', 'artifact-c'));
-        heldDelivered = true;
       } else {
         await reply({
           status: 'named',
@@ -915,7 +920,14 @@ test('a version read held from an earlier removal does not replace a later one',
   await removeButtons.first().click();
   await expect.poll(() => removed).toEqual(['artifact-a', 'artifact-b']);
   await expect(note).toContainText('This export will use');
-  await expect.poll(() => heldDelivered).toBe(true);
+  await expect.poll(() => heldFinished).toBe(true);
+  // Let the page parse and apply that answer before checking it was ignored.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => setTimeout(resolve, 50))
+      )
+  );
   // The earlier read's answer arrived last and is ignored.
   await expect(note).toContainText('This export will use');
   await expect(marks).toHaveCount(0);

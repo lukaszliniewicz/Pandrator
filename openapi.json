@@ -26684,7 +26684,7 @@
     },
     "/api/v1/sessions/{sessionId}/export-audio": {
       "get": {
-        "description": "Read-only. Names the one current assembled audio an export that selects no generation run would use, or lists the candidates when it cannot tell, each with its run, assembly time and plan revision. Never changes the choice.",
+        "description": "Read-only. Names the one current assembled audio an export that selects no generation run would use, or lists the candidates when it cannot tell, each with its run, whether that run can be exported, its recast side, assembly time and plan revision. Never changes the choice. A named version with no assembly_id (audio with no assembly record) is not bound to an export planned from it: an assembly completed before the export runs may be used instead.",
         "operationId": "getExportAudioVersion",
         "parameters": [
           {
@@ -26714,12 +26714,27 @@
                             "type": "string"
                           },
                           "assembled_at": {
+                            "format": "date-time",
                             "type": "string"
                           },
                           "assembly_id": {
                             "type": [
                               "string",
                               "null"
+                            ]
+                          },
+                          "audio_version_side": {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "before",
+                                  "after"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
                             ]
                           },
                           "generation_run_id": {
@@ -26740,9 +26755,21 @@
                               "null"
                             ]
                           },
+                          "run_exportable": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
                           "run_sequence_number": {
                             "type": [
                               "integer",
+                              "null"
+                            ]
+                          },
+                          "run_status": {
+                            "type": [
+                              "string",
                               "null"
                             ]
                           }
@@ -26752,6 +26779,9 @@
                           "artifact_id",
                           "generation_run_id",
                           "run_sequence_number",
+                          "run_status",
+                          "run_exportable",
+                          "audio_version_side",
                           "plan_revision_id",
                           "plan_revision_number",
                           "active_revision",
@@ -26781,12 +26811,27 @@
                               "type": "string"
                             },
                             "assembled_at": {
+                              "format": "date-time",
                               "type": "string"
                             },
                             "assembly_id": {
                               "type": [
                                 "string",
                                 "null"
+                              ]
+                            },
+                            "audio_version_side": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "before",
+                                    "after"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
                               ]
                             },
                             "generation_run_id": {
@@ -26807,9 +26852,21 @@
                                 "null"
                               ]
                             },
+                            "run_exportable": {
+                              "type": [
+                                "boolean",
+                                "null"
+                              ]
+                            },
                             "run_sequence_number": {
                               "type": [
                                 "integer",
+                                "null"
+                              ]
+                            },
+                            "run_status": {
+                              "type": [
+                                "string",
                                 "null"
                               ]
                             }
@@ -26819,6 +26876,9 @@
                             "artifact_id",
                             "generation_run_id",
                             "run_sequence_number",
+                            "run_status",
+                            "run_exportable",
+                            "audio_version_side",
                             "plan_revision_id",
                             "plan_revision_number",
                             "active_revision",

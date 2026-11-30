@@ -11,7 +11,10 @@ export type ExportAudioNote = {
   versions: string[];
 };
 
-/** A version in the page's words: the run's own label, when, which revision. */
+/**
+ * A version in the page's words: the run's own label, its recast side, when,
+ * which revision, and a mark when its run cannot be exported.
+ */
 export function exportAudioVersionLabel(
   version: ExportAudioVersion,
   runs: Pick<GenerationRun, 'id' | 'label'>[]
@@ -31,11 +34,23 @@ export function exportAudioVersionLabel(
     : Number.isNaN(parsed)
       ? String(version.assembled_at)
       : new Date(parsed).toLocaleString();
+  const side = version.audio_version_side
+    ? `${version.audio_version_side} recast audio`
+    : '';
+  const unavailable =
+    version.run_exportable === false
+      ? `(${version.run_status || 'not completed'}, cannot be selected)`
+      : '';
   const revision =
     version.plan_revision_number != null
       ? `plan revision ${version.plan_revision_number}${version.active_revision ? ' (active)' : ''}`
       : '';
-  return [runLabel, when ? `assembled ${when}` : '', revision]
+  return [
+    [runLabel, unavailable].filter(Boolean).join(' '),
+    side,
+    when ? `assembled ${when}` : '',
+    revision
+  ]
     .filter(Boolean)
     .join(' · ');
 }

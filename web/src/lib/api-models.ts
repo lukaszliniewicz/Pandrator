@@ -1640,6 +1640,11 @@ export type ExportAudioVersion = {
   artifact_id: string;
   generation_run_id: string | null;
   run_sequence_number: number | null;
+  /** The run's status; `run_exportable` says whether an export may name it. */
+  run_status?: string | null;
+  run_exportable?: boolean | null;
+  /** Which side of a recast run this assembly was made from. */
+  audio_version_side?: 'before' | 'after' | null;
   plan_revision_id: string | null;
   plan_revision_number: number | null;
   active_revision: boolean;

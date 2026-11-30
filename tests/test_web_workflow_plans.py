@@ -2213,6 +2213,9 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             "artifact_id": "artifact-without-assembly",
             "generation_run_id": None,
             "run_sequence_number": None,
+            "run_status": None,
+            "run_exportable": None,
+            "audio_version_side": None,
             "plan_revision_id": None,
             "plan_revision_number": None,
             "active_revision": False,
@@ -2337,6 +2340,172 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertEqual(run_id, chosen["generation_run_id"])
         self.assertIsNone(chosen["assembly_id"])
         self.assertIsNone(chosen["assembled_at"])
+
+    def _extra_run(self, run_id, **fields):
+        """A second run on the revision of ``run_id``."""
+
+        with self.extension["database"].session() as db_session:
+            base = db_session.get(GenerationRun, run_id)
+            run = GenerationRun(
+                session_id=base.session_id,
+                plan_revision_id=base.plan_revision_id,
+                sequence_number=fields.pop("sequence_number", 2),
+                status=fields.pop("status", "completed"),
+                **fields,
+            )
+            db_session.add(run)
+            db_session.flush()
+            return run.id
+
+    def _finalized_regenerate_into(self, output_run_id, *, sequence_number, declined=0):
+        """A regenerate settled by the real finalization, as 0.16 writes it."""
+
+        from pandrator.web.workflow_generation_finalization import (
+            finalize_generation_run,
+        )
+
+        database = self.extension["database"]
+        run_id = self._extra_run(
+            output_run_id,
+            sequence_number=sequence_number,
+            status="running",
+            operation="regenerate",
+            source_generation_run_id=output_run_id,
+            output_generation_run_id=output_run_id,
+        )
+        with database.session() as db_session:
+            revision_id = db_session.get(GenerationRun, run_id).plan_revision_id
+        final_status, _incomplete = finalize_generation_run(
+            database,
+            run_id=run_id,
+            output_run_id=output_run_id,
+            plan_revision_id=revision_id,
+            operation="regenerate",
+            repair_requested=False,
+            declined=declined,
+        )
+        return run_id, final_status
+
+    def test_a_chosen_regenerate_run_names_the_run_it_wrote_into(self):
+        session_id, _artifact_id, _asset_id = self._ready_session(
+            workflow_kind="voiceover",
+            suffix="mp4",
+        )
+        output = {"export_mode": "media", "audio_mode": "mixed"}
+        output_run_id = self._assembly_for_plan(session_id, output)
+        first_id, first_status = self._finalized_regenerate_into(
+            output_run_id, sequence_number=2
+        )
+        self.assertEqual("completed", first_status)
+
+        def chosen_for(run_id):
+            plan = self._plan(
+                session_id,
+                target_stage="export",
+                overrides={"output": {**output, "generation_run_id": run_id}},
+                continuation=False,
+            )
+            return plan["export_audio"]["chosen_run"]
+
+        chosen = chosen_for(first_id)
+        self.assertEqual(first_id, chosen["generation_run_id"])
+        # The regenerate holds no assembly of its own; the run it wrote into does.
+        self.assertIsNone(chosen["assembly_id"])
+        self.assertEqual(output_run_id, chosen["output_generation_run_id"])
+        self.assertEqual(1, chosen["output_run_sequence_number"])
+        self.assertEqual("completed", chosen["output_run_status"])
+        self.assertIs(True, chosen["output_run_exportable"])
+        self.assertIsNone(chosen["audio_version_side"])
+
+        # A run that wrote into no other run names none.
+        chosen = chosen_for(output_run_id)
+        self.assertIsNone(chosen["output_generation_run_id"])
+        self.assertIsNone(chosen["output_run_sequence_number"])
+        self.assertIsNone(chosen["output_run_status"])
+        self.assertIsNone(chosen["output_run_exportable"])
+
+        # A later regenerate leaves the run partial; the first still completed
+        # and can be planned, but the run it points at is one export refuses.
+        second_id, second_status = self._finalized_regenerate_into(
+            output_run_id, sequence_number=3, declined=1
+        )
+        self.assertEqual("partial", second_status)
+        chosen = chosen_for(first_id)
+        self.assertEqual(first_id, chosen["generation_run_id"])
+        self.assertEqual(output_run_id, chosen["output_generation_run_id"])
+        self.assertEqual("partial", chosen["output_run_status"])
+        self.assertIs(False, chosen["output_run_exportable"])
+        # The regenerate that left it partial is itself partial, so it is refused.
+        with self.extension["database"].session() as db_session:
+            self.assertEqual("partial", db_session.get(GenerationRun, second_id).status)
+
+    def test_a_chosen_recast_run_reports_the_side_planned(self):
+        session_id, _artifact_id, _asset_id = self._ready_session(
+            workflow_kind="voiceover",
+            suffix="mp4",
+        )
+        output = {"export_mode": "media", "audio_mode": "mixed"}
+        base_id = self._assembly_for_plan(session_id, output)
+        recast_id = self._extra_run(
+            base_id,
+            audio_version_json={
+                "version": 1,
+                "kind": "recast",
+                "before_take_ids": {},
+                "after_take_ids": {},
+            },
+        )
+        for side, expected in (("before", "before"), ("after", "after"), (None, "after")):
+            with self.subTest(side=side):
+                chosen_output = {**output, "generation_run_id": recast_id}
+                if side:
+                    chosen_output["audio_version_side"] = side
+                # Reading a recast side needs its pinned takes; the choice of
+                # side is what is under test, so the assembly lookup is stubbed.
+                with patch(
+                    "pandrator.web.workspace.find_matching_output_assembly",
+                    return_value=(None, {}, ""),
+                ):
+                    plan = self._plan(
+                        session_id,
+                        target_stage="export",
+                        overrides={"output": chosen_output},
+                        continuation=False,
+                    )
+                chosen = plan["export_audio"]["chosen_run"]
+                self.assertEqual(expected, chosen["audio_version_side"])
+
+    def test_an_unpinned_export_plan_says_whether_the_named_run_can_be_exported(self):
+        session_id, _artifact_id, _asset_id = self._ready_session(
+            workflow_kind="voiceover",
+            suffix="mp4",
+        )
+        output = {"export_mode": "media", "audio_mode": "mixed"}
+        run_id = self._assembly_for_plan(session_id, output)
+        plan = self._plan(
+            session_id,
+            target_stage="export",
+            overrides={"output": output},
+            continuation=False,
+        )
+        version = plan["export_audio"]["version"]
+        self.assertEqual("completed", version["run_status"])
+        self.assertIs(True, version["run_exportable"])
+
+        # A run left partial by a regenerate keeps its current assembly.
+        with self.extension["database"].session() as db_session:
+            db_session.get(GenerationRun, run_id).status = "partial"
+        plan = self._plan(
+            session_id,
+            target_stage="export",
+            overrides={"output": output},
+            continuation=False,
+        )
+        version = plan["export_audio"]["version"]
+        self.assertEqual("named", plan["export_audio"]["status"])
+        self.assertEqual(run_id, version["generation_run_id"])
+        self.assertEqual("partial", version["run_status"])
+        self.assertIs(False, version["run_exportable"])
 
     def test_export_plan_lists_the_candidates_when_none_is_singled_out(self):
         session_id, _artifact_id, _asset_id = self._ready_session(
