@@ -1147,11 +1147,13 @@ export const artifactApi = {
       includeDeleted?: boolean;
       outputOnly?: boolean;
       role?: string;
+      offset?: number;
     } = {}
   ) => {
     const query = new URLSearchParams();
     if (options.sessionId) query.set('session_id', options.sessionId);
     if (options.limit) query.set('limit', String(options.limit));
+    if (options.offset) query.set('offset', String(options.offset));
     if (options.includeDeleted) query.set('include_deleted', 'true');
     if (options.outputOnly) query.set('output_only', 'true');
     if (options.role) query.set('role', options.role);

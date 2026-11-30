@@ -244,6 +244,21 @@
   ): kind is 'export.create' | 'export.variant' {
     return kind === 'export.create' || kind === 'export.variant';
   }
+  async function listAssemblies() {
+    const items: ArtifactRecord[] = [];
+    for (;;) {
+      const page = await artifactApi.list({
+        sessionId,
+        limit: 500,
+        offset: items.length,
+        outputOnly: true,
+        role: 'assembled_audio'
+      });
+      items.push(...page.items);
+      // A bound, in case a page ever came back full forever.
+      if (page.items.length < 500 || items.length >= 20_000) return { items };
+    }
+  }
   async function load() {
     const revision = ++loadRevision;
     const audioRevision = ++exportAudioRevision;
@@ -266,14 +281,9 @@
       jobPayload
     ] = await Promise.all([
       artifactApi.list({ sessionId, limit: 300, outputOnly: true }),
-      // Assemblies load on their own, so an export candidate the note asks
-      // to remove has its row even when 300 newer outputs fill the list.
-      artifactApi.list({
-        sessionId,
-        limit: 500,
-        outputOnly: true,
-        role: 'assembled_audio'
-      }),
+      // Assemblies load on their own, every page of them, so an export
+      // candidate the note asks to remove always has its row.
+      listAssemblies(),
       generationApi.runs(sessionId),
       sessionApi.get(sessionId),
       sessionApi.settings(sessionId, 'output'),
@@ -523,6 +533,8 @@
       // later assembly removal or load supersedes this read.
       if (assembly) {
         const audioRevision = ++exportAudioRevision;
+        // The old note may name the assembly just removed.
+        exportAudio = null;
         const described = await generationApi
           .exportAudio(sessionId)
           .catch(() => null);
