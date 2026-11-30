@@ -34261,6 +34261,9 @@
       "precision": "f16",
       "strip_prefix": "M5-TTS-GGUF",
       "target_directory": "M5-TTS-GGUF",
+      "tasks": [
+        "tts"
+      ],
       "weight_manifest": {
         "files": [
           {
@@ -34306,6 +34309,9 @@
       "precision": "q8_0",
       "strip_prefix": "M5-TTS-GGUF",
       "target_directory": "M5-TTS-GGUF",
+      "tasks": [
+        "tts"
+      ],
       "weight_manifest": {
         "files": [
           {
@@ -37473,6 +37479,9 @@
       "precision": "f32",
       "strip_prefix": "MossFormer2-GGUF",
       "target_directory": "MossFormer2-GGUF",
+      "tasks": [
+        "s2s"
+      ],
       "weight_manifest": {
         "files": [
           {
@@ -37518,6 +37527,9 @@
       "precision": "f16",
       "strip_prefix": "MossFormer2-GGUF",
       "target_directory": "MossFormer2-GGUF",
+      "tasks": [
+        "s2s"
+      ],
       "weight_manifest": {
         "files": [
           {
@@ -37563,6 +37575,9 @@
       "precision": "f16",
       "strip_prefix": "MossFormer2-GGUF",
       "target_directory": "MossFormer2-GGUF",
+      "tasks": [
+        "sep"
+      ],
       "weight_manifest": {
         "files": [
           {
@@ -37608,6 +37623,9 @@
       "precision": "f32",
       "strip_prefix": "MossFormer2-GGUF",
       "target_directory": "MossFormer2-GGUF",
+      "tasks": [
+        "sep"
+      ],
       "weight_manifest": {
         "files": [
           {
@@ -45280,6 +45298,9 @@
       "precision": "f16",
       "strip_prefix": "SoulX-Singer-SVC-GGUF",
       "target_directory": "SoulX-Singer-SVC-GGUF",
+      "tasks": [
+        "svc"
+      ],
       "weight_manifest": {
         "files": [
           {
@@ -45325,6 +45346,9 @@
       "precision": "q8_0",
       "strip_prefix": "SoulX-Singer-SVC-GGUF",
       "target_directory": "SoulX-Singer-SVC-GGUF",
+      "tasks": [
+        "svc"
+      ],
       "weight_manifest": {
         "files": [
           {
@@ -45370,6 +45394,9 @@
       "precision": "f16",
       "strip_prefix": "SoulX-Singer-GGUF",
       "target_directory": "SoulX-Singer-GGUF",
+      "tasks": [
+        "music"
+      ],
       "weight_manifest": {
         "files": [
           {
@@ -45415,6 +45442,9 @@
       "precision": "q8_0",
       "strip_prefix": "SoulX-Singer-GGUF",
       "target_directory": "SoulX-Singer-GGUF",
+      "tasks": [
+        "music"
+      ],
       "weight_manifest": {
         "files": [
           {

@@ -422,3 +422,68 @@ def test_vibevoice_clones_from_the_linked_reference_only():
     for settings in ({}, {"speaker": "Alice"}):
         with pytest.raises(ValueError, match="requires a linked reference recording"):
             _payload("vibevoice_1_5b_q8_0", text="She opened the letter.", **settings)
+
+
+@pytest.mark.parametrize(
+    "model", ["voxmel_tts_06b_q8_0", "m5_tts_50m_voiceclone_q8_0", "fish_audio_s2_pro_q8_0"]
+)
+def test_a_transcript_saved_as_an_option_still_satisfies_the_check(model):
+    # A transcript saved before the reference field existed lives in the
+    # options; the request goes out with it instead of being refused.
+    payload = _payload(
+        model,
+        audio_cpp_voice_ref=WAV_REFERENCE,
+        audio_cpp_options={"reference_text": TRANSCRIPT},
+    )
+    sent = payload.get("reference_text") or payload.get("options", {}).get("reference_text")
+    assert sent == TRANSCRIPT
+    with pytest.raises(ValueError, match="matching reference transcript"):
+        _payload(model, audio_cpp_voice_ref=WAV_REFERENCE, audio_cpp_options={})
+
+
+def test_controls_for_other_tasks_are_not_speech_tuning():
+    lfm3 = request_parameters_for_model("lfm3_audio", "lfm3_audio_2b_q8_0")
+    for name in ("chat", "enable_thinking", "return_codes", "max_audio_tail_frames",
+                 "audio_chunk_mode", "text_temperature"):
+        assert name not in lfm3, name
+    assert {"temperature", "top_k", "max_tokens"} <= set(lfm3)
+    with pytest.raises(ValueError, match="Unknown audio.cpp option 'chat'"):
+        validate_model_options("lfm3_audio", {"chat": True}, model_id="lfm3_audio_2b_q8_0")
+    assert "return_codes" not in request_parameters_for_model("lfm2_audio", "lfm2_audio_1_5b_q8_0")
+    # Encoding a reference returns an .npy artifact, never speech.
+    for family, model in (("zonos2", "zonos2_q8_0"), ("zonos3", "zonos3_mini_ptq"),
+                          ("zonos3", "zonos3_mini_ptq_raw_reference")):
+        assert "encode_reference_only" not in request_parameters_for_model(family, model)
+
+
+def test_zonos3_reference_mode_needs_the_raw_reference_package():
+    assert "speaker_mode" not in request_parameters_for_model("zonos3", "zonos3_mini_ptq")
+    raw = request_parameters_for_model("zonos3", "zonos3_mini_ptq_raw_reference")
+    assert raw["speaker_mode"]["enum"] == ["embedding", "reference"]
+
+
+def test_options_that_must_be_positive_refuse_zero():
+    speed = request_parameters_for_model("cosyvoice3", "cosyvoice3_q8_0")["speed"]
+    assert speed["exclusive_minimum"] == 0
+    with pytest.raises(ValueError, match="greater than 0"):
+        validate_model_options("cosyvoice3", {"speed": 0})
+    assert validate_model_options("cosyvoice3", {"speed": 1.2}) == {"speed": 1.2}
+    steps = request_parameters_for_model("voxcpm1", "voxcpm1_0_5b_q8_0")["num_inference_steps"]
+    assert steps["minimum"] == 1
+
+
+def test_package_tasks_follow_each_checkpoint():
+    for model in ("m5_tts_50m_customvoice_f16", "m5_tts_50m_customvoice_q8_0"):
+        metadata = package_metadata(model)
+        assert metadata["tasks"] == ["tts"]
+        assert metadata["upstream_features"]["voice_cloning"] is False
+    assert package_metadata("m5_tts_50m_voiceclone_q8_0")["upstream_features"]["voice_cloning"]
+    expected = {
+        "mossformer2_se_48k_f32": ["s2s"],
+        "mossformer2_sr_48k_f16": ["s2s"],
+        "mossformer2_ss_16k_f16": ["sep"],
+        "soulx_singer_svc_q8_0": ["svc"],
+        "soulx_singer_svs_q8_0": ["music"],
+    }
+    for model, tasks in expected.items():
+        assert package_metadata(model)["tasks"] == tasks, model

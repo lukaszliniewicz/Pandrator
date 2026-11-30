@@ -24,6 +24,7 @@ from .models import (
     GenerationPlanRevision,
     GenerationRun,
     OutputAssembly,
+    SessionRecord,
 )
 
 AMBIGUOUS_VERSIONS_SENTENCE = (
@@ -48,7 +49,9 @@ def describe_export_audio(db_session: Session, session_id: str) -> dict[str, Any
 
     ``status`` is ``named`` (``version`` is the one assembly), ``ambiguous``
     (``version`` is null and ``candidates`` lists every assembly, newest first)
-    or ``none`` (no current assembled audio).
+    or ``none`` (no audio the export could use). With no current assembly the
+    export falls back to the workflow's legacy audio role, so that audio is
+    named here too, with no assembly or run.
     """
 
     current = tuple(
@@ -65,10 +68,32 @@ def describe_export_audio(db_session: Session, session_id: str) -> dict[str, Any
     narrowed = active_plan_assemblies(db_session, session_id, current)
     details = describe_assemblies(db_session, session_id, narrowed)
     if not details:
-        return {"status": "none", "version": None, "candidates": []}
+        legacy = _legacy_audio(db_session, session_id)
+        if legacy is None:
+            return {"status": "none", "version": None, "candidates": []}
+        details = describe_assemblies(db_session, session_id, (legacy,))
     if len(details) == 1:
         return {"status": "named", "version": details[0], "candidates": []}
     return {"status": "ambiguous", "version": None, "candidates": details}
+
+
+def _legacy_audio(db_session: Session, session_id: str) -> Artifact | None:
+    """The newest current legacy audio ``select_generated_audio`` falls back to."""
+
+    workflow_kind = db_session.scalar(
+        select(SessionRecord.workflow_kind).where(SessionRecord.id == session_id)
+    )
+    role = "audiobook_audio" if workflow_kind == "audiobook" else "dubbing_audio"
+    return db_session.scalars(
+        select(Artifact)
+        .where(
+            Artifact.session_id == session_id,
+            Artifact.role == role,
+            Artifact.state == "current",
+        )
+        .order_by(Artifact.created_at.desc(), Artifact.id.desc())
+        .limit(1)
+    ).first()
 
 
 def active_plan_assemblies(

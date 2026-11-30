@@ -1146,6 +1146,7 @@ export const artifactApi = {
       limit?: number;
       includeDeleted?: boolean;
       outputOnly?: boolean;
+      role?: string;
     } = {}
   ) => {
     const query = new URLSearchParams();
@@ -1153,6 +1154,7 @@ export const artifactApi = {
     if (options.limit) query.set('limit', String(options.limit));
     if (options.includeDeleted) query.set('include_deleted', 'true');
     if (options.outputOnly) query.set('output_only', 'true');
+    if (options.role) query.set('role', options.role);
     return typedApiJson<'/api/v1/artifacts', 'get', ItemPage<ArtifactRecord>>(
       '/api/v1/artifacts',
       'get',

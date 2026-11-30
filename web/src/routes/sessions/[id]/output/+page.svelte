@@ -259,19 +259,34 @@
       });
     const [
       artifactPayload,
+      assemblyPayload,
       runPayload,
       sessionPayload,
       settingsPayload,
       jobPayload
     ] = await Promise.all([
       artifactApi.list({ sessionId, limit: 300, outputOnly: true }),
+      // Assemblies load on their own, so an export candidate the note asks
+      // to remove has its row even when 300 newer outputs fill the list.
+      artifactApi.list({
+        sessionId,
+        limit: 500,
+        outputOnly: true,
+        role: 'assembled_audio'
+      }),
       generationApi.runs(sessionId),
       sessionApi.get(sessionId),
       sessionApi.settings(sessionId, 'output'),
       jobApi.exports(sessionId)
     ]);
     if (revision !== loadRevision) return;
-    artifacts = artifactPayload.items
+    const listed = new Map(
+      [...artifactPayload.items, ...assemblyPayload.items].map((item) => [
+        item.id,
+        item
+      ])
+    );
+    artifacts = [...listed.values()]
       .filter(
         (item) =>
           item.role === 'export' ||

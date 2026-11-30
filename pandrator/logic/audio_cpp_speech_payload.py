@@ -469,6 +469,7 @@ def _build_audio_cpp_audio_payload(
     if (
         linked_reference
         and not reference_text
+        and not legacy_reference_text
         and not is_design
         and not is_prebuilt
         and family in _LINKED_REFERENCE_TRANSCRIPT_FAMILIES

@@ -217,7 +217,8 @@ _PACKAGE_TASK_OVERRIDES: dict[str, tuple[str, list[str]]] = {
     "dots_tts_edit_bf16": ("tools", ["edit"]),
     "dots_tts_edit_q8_0": ("tools", ["edit"]),
 }
-_SPEECH_TASK_OVERRIDES: dict[str, list[str]] = {
+# Packages whose checkpoint does only part of what its family spec lists.
+_TASK_OVERRIDES: dict[str, list[str]] = {
     "maya1_orig": ["tts", "design"],
     "maya1_q8_0": ["tts", "design"],
     "irodori_tts_600m_v3_voicedesign_f16": ["tts", "clone", "design"],
@@ -228,6 +229,19 @@ _SPEECH_TASK_OVERRIDES: dict[str, list[str]] = {
     "irodori_tts_500m_v3_q8_0": ["tts", "clone"],
     "irodori_tts_v4_1_anime_q8_0": ["tts"],
     "moss_voicegen_bf16_codec_f16_decode": ["design"],
+    # M5-TTS CustomVoice has one trained speaker and cannot clone.
+    "m5_tts_50m_customvoice_f16": ["tts"],
+    "m5_tts_50m_customvoice_q8_0": ["tts"],
+    # MossFormer2: enhancement and super-resolution, or separation.
+    "mossformer2_se_48k_f32": ["s2s"],
+    "mossformer2_sr_48k_f16": ["s2s"],
+    "mossformer2_ss_16k_f16": ["sep"],
+    "mossformer2_ss_16k_f32": ["sep"],
+    # SoulX-Singer: voice conversion (SVC) or singing synthesis (SVS).
+    "soulx_singer_svc_f16": ["svc"],
+    "soulx_singer_svc_q8_0": ["svc"],
+    "soulx_singer_svs_f16": ["music"],
+    "soulx_singer_svs_q8_0": ["music"],
 }
 
 
@@ -237,8 +251,8 @@ def _package_role_annotations(package_id: str) -> dict[str, Any]:
     if package_id in _PACKAGE_TASK_OVERRIDES:
         category, tasks = _PACKAGE_TASK_OVERRIDES[package_id]
         return {"category": category, "tasks": tasks.copy()}
-    if package_id in _SPEECH_TASK_OVERRIDES:
-        return {"tasks": _SPEECH_TASK_OVERRIDES[package_id].copy()}
+    if package_id in _TASK_OVERRIDES:
+        return {"tasks": _TASK_OVERRIDES[package_id].copy()}
     return {}
 
 

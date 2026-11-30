@@ -4804,6 +4804,7 @@
       },
       "request_parameters": {
         "duration_sec": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "guidance_scale": {
@@ -5019,6 +5020,7 @@
       },
       "request_parameters": {
         "duration_sec": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "guidance_scale": {
@@ -5234,6 +5236,7 @@
       },
       "request_parameters": {
         "duration_sec": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "guidance_scale": {
@@ -5449,6 +5452,7 @@
       },
       "request_parameters": {
         "duration_sec": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "seed": {
@@ -5651,6 +5655,7 @@
       },
       "request_parameters": {
         "duration_sec": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "seed": {
@@ -5853,6 +5858,7 @@
       },
       "request_parameters": {
         "duration_sec": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "seed": {
@@ -12766,6 +12772,7 @@
         },
         "speed": {
           "default": 1.0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_mode": {
@@ -13043,6 +13050,7 @@
         },
         "speed": {
           "default": 1.0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_mode": {
@@ -26526,6 +26534,7 @@
         },
         "temperature": {
           "default": 0.3,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_size": {
@@ -26745,6 +26754,7 @@
         },
         "temperature": {
           "default": 0.3,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_size": {
@@ -30797,6 +30807,7 @@
         },
         "temperature": {
           "default": 0.8,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_mode": {
@@ -30821,6 +30832,7 @@
         },
         "top_p": {
           "default": 0.8,
+          "exclusive_minimum": 0,
           "type": "number"
         }
       },
@@ -31366,6 +31378,7 @@
         },
         "temperature": {
           "default": 0.8,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_mode": {
@@ -31390,6 +31403,7 @@
         },
         "top_p": {
           "default": 0.8,
+          "exclusive_minimum": 0,
           "type": "number"
         }
       },
@@ -34135,6 +34149,7 @@
         },
         "duration_scale": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "emotion_alpha": {
@@ -34179,6 +34194,7 @@
         },
         "temperature": {
           "default": 0.8,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text": {
@@ -34195,6 +34211,7 @@
           "type": "string"
         },
         "text_chunk_size": {
+          "minimum": 1,
           "type": "integer"
         },
         "text_chunk_tokens": {
@@ -34456,6 +34473,7 @@
         },
         "duration_scale": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "emotion_alpha": {
@@ -34500,6 +34518,7 @@
         },
         "temperature": {
           "default": 0.8,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text": {
@@ -34516,6 +34535,7 @@
           "type": "string"
         },
         "text_chunk_size": {
+          "minimum": 1,
           "type": "integer"
         },
         "text_chunk_tokens": {
@@ -34777,6 +34797,7 @@
         },
         "duration_scale": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "emotion_alpha": {
@@ -34821,6 +34842,7 @@
         },
         "temperature": {
           "default": 0.8,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text": {
@@ -34837,6 +34859,7 @@
           "type": "string"
         },
         "text_chunk_size": {
+          "minimum": 1,
           "type": "integer"
         },
         "text_chunk_tokens": {
@@ -35086,6 +35109,7 @@
         },
         "duration_scale": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "emotion_alpha": {
@@ -35130,6 +35154,7 @@
         },
         "temperature": {
           "default": 0.8,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text": {
@@ -35146,6 +35171,7 @@
           "type": "string"
         },
         "text_chunk_size": {
+          "minimum": 1,
           "type": "integer"
         },
         "text_chunk_tokens": {
@@ -35388,6 +35414,7 @@
         },
         "duration_scale": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "emotion_alpha": {
@@ -35432,6 +35459,7 @@
         },
         "temperature": {
           "default": 0.8,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text": {
@@ -35448,6 +35476,7 @@
           "type": "string"
         },
         "text_chunk_size": {
+          "minimum": 1,
           "type": "integer"
         },
         "text_chunk_tokens": {
@@ -35690,6 +35719,7 @@
         },
         "duration_scale": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "emotion_alpha": {
@@ -35734,6 +35764,7 @@
         },
         "temperature": {
           "default": 0.8,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text": {
@@ -35750,6 +35781,7 @@
           "type": "string"
         },
         "text_chunk_size": {
+          "minimum": 1,
           "type": "integer"
         },
         "text_chunk_tokens": {
@@ -35988,6 +36020,7 @@
         },
         "duration_scale": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "emotion_alpha": {
@@ -36032,6 +36065,7 @@
         },
         "temperature": {
           "default": 0.8,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text": {
@@ -36048,6 +36082,7 @@
           "type": "string"
         },
         "text_chunk_size": {
+          "minimum": 1,
           "type": "integer"
         },
         "text_chunk_tokens": {
@@ -41005,6 +41040,7 @@
         },
         "speed": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_mode": {
@@ -41241,6 +41277,7 @@
         },
         "speed": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_size": {
@@ -41538,6 +41575,7 @@
         },
         "speed": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_size": {
@@ -43491,10 +43529,6 @@
           "minimum": 1,
           "type": "integer"
         },
-        "return_codes": {
-          "default": false,
-          "type": "boolean"
-        },
         "seed": {
           "minimum": 0,
           "type": "integer"
@@ -43753,10 +43787,6 @@
         "max_tokens": {
           "minimum": 1,
           "type": "integer"
-        },
-        "return_codes": {
-          "default": false,
-          "type": "boolean"
         },
         "seed": {
           "minimum": 0,
@@ -44017,10 +44047,6 @@
           "minimum": 1,
           "type": "integer"
         },
-        "return_codes": {
-          "default": false,
-          "type": "boolean"
-        },
         "seed": {
           "minimum": 0,
           "type": "integer"
@@ -44279,10 +44305,6 @@
         "max_tokens": {
           "minimum": 1,
           "type": "integer"
-        },
-        "return_codes": {
-          "default": false,
-          "type": "boolean"
         },
         "seed": {
           "minimum": 0,
@@ -44543,10 +44565,6 @@
           "minimum": 1,
           "type": "integer"
         },
-        "return_codes": {
-          "default": false,
-          "type": "boolean"
-        },
         "seed": {
           "minimum": 0,
           "type": "integer"
@@ -44806,10 +44824,6 @@
           "minimum": 1,
           "type": "integer"
         },
-        "return_codes": {
-          "default": false,
-          "type": "boolean"
-        },
         "seed": {
           "minimum": 0,
           "type": "integer"
@@ -45068,10 +45082,6 @@
         "max_tokens": {
           "minimum": 1,
           "type": "integer"
-        },
-        "return_codes": {
-          "default": false,
-          "type": "boolean"
         },
         "seed": {
           "minimum": 0,
@@ -45429,34 +45439,6 @@
         "value": "other"
       },
       "request_parameters": {
-        "audio_chunk_duration_sec": {
-          "default": 300,
-          "minimum": 1,
-          "type": "number"
-        },
-        "audio_chunk_mode": {
-          "default": "auto",
-          "enum": [
-            "auto",
-            "fixed",
-            "vad",
-            "none"
-          ],
-          "type": "string"
-        },
-        "chat": {
-          "default": false,
-          "type": "boolean"
-        },
-        "enable_thinking": {
-          "default": false,
-          "type": "boolean"
-        },
-        "max_audio_tail_frames": {
-          "default": 375,
-          "minimum": 0,
-          "type": "integer"
-        },
         "max_tokens": {
           "minimum": 1,
           "type": "integer"
@@ -45465,10 +45447,6 @@
           "default": 1.1,
           "minimum": 0.01,
           "type": "number"
-        },
-        "return_codes": {
-          "default": false,
-          "type": "boolean"
         },
         "seed": {
           "minimum": 0,
@@ -45491,16 +45469,6 @@
         "text_chunk_size": {
           "default": 200,
           "minimum": 1,
-          "type": "integer"
-        },
-        "text_temperature": {
-          "default": 0,
-          "minimum": 0,
-          "type": "number"
-        },
-        "text_top_k": {
-          "default": 0,
-          "minimum": 0,
           "type": "integer"
         },
         "top_k": {
@@ -45855,34 +45823,6 @@
         "value": "other"
       },
       "request_parameters": {
-        "audio_chunk_duration_sec": {
-          "default": 300,
-          "minimum": 1,
-          "type": "number"
-        },
-        "audio_chunk_mode": {
-          "default": "auto",
-          "enum": [
-            "auto",
-            "fixed",
-            "vad",
-            "none"
-          ],
-          "type": "string"
-        },
-        "chat": {
-          "default": false,
-          "type": "boolean"
-        },
-        "enable_thinking": {
-          "default": false,
-          "type": "boolean"
-        },
-        "max_audio_tail_frames": {
-          "default": 375,
-          "minimum": 0,
-          "type": "integer"
-        },
         "max_tokens": {
           "minimum": 1,
           "type": "integer"
@@ -45891,10 +45831,6 @@
           "default": 1.1,
           "minimum": 0.01,
           "type": "number"
-        },
-        "return_codes": {
-          "default": false,
-          "type": "boolean"
         },
         "seed": {
           "minimum": 0,
@@ -45917,16 +45853,6 @@
         "text_chunk_size": {
           "default": 200,
           "minimum": 1,
-          "type": "integer"
-        },
-        "text_temperature": {
-          "default": 0,
-          "minimum": 0,
-          "type": "number"
-        },
-        "text_top_k": {
-          "default": 0,
-          "minimum": 0,
           "type": "integer"
         },
         "top_k": {
@@ -46281,34 +46207,6 @@
         "value": "other"
       },
       "request_parameters": {
-        "audio_chunk_duration_sec": {
-          "default": 300,
-          "minimum": 1,
-          "type": "number"
-        },
-        "audio_chunk_mode": {
-          "default": "auto",
-          "enum": [
-            "auto",
-            "fixed",
-            "vad",
-            "none"
-          ],
-          "type": "string"
-        },
-        "chat": {
-          "default": false,
-          "type": "boolean"
-        },
-        "enable_thinking": {
-          "default": false,
-          "type": "boolean"
-        },
-        "max_audio_tail_frames": {
-          "default": 375,
-          "minimum": 0,
-          "type": "integer"
-        },
         "max_tokens": {
           "minimum": 1,
           "type": "integer"
@@ -46317,10 +46215,6 @@
           "default": 1.1,
           "minimum": 0.01,
           "type": "number"
-        },
-        "return_codes": {
-          "default": false,
-          "type": "boolean"
         },
         "seed": {
           "minimum": 0,
@@ -46343,16 +46237,6 @@
         "text_chunk_size": {
           "default": 200,
           "minimum": 1,
-          "type": "integer"
-        },
-        "text_temperature": {
-          "default": 0,
-          "minimum": 0,
-          "type": "number"
-        },
-        "text_top_k": {
-          "default": 0,
-          "minimum": 0,
           "type": "integer"
         },
         "top_k": {
@@ -46707,34 +46591,6 @@
         "value": "other"
       },
       "request_parameters": {
-        "audio_chunk_duration_sec": {
-          "default": 300,
-          "minimum": 1,
-          "type": "number"
-        },
-        "audio_chunk_mode": {
-          "default": "auto",
-          "enum": [
-            "auto",
-            "fixed",
-            "vad",
-            "none"
-          ],
-          "type": "string"
-        },
-        "chat": {
-          "default": false,
-          "type": "boolean"
-        },
-        "enable_thinking": {
-          "default": false,
-          "type": "boolean"
-        },
-        "max_audio_tail_frames": {
-          "default": 375,
-          "minimum": 0,
-          "type": "integer"
-        },
         "max_tokens": {
           "minimum": 1,
           "type": "integer"
@@ -46743,10 +46599,6 @@
           "default": 1.1,
           "minimum": 0.01,
           "type": "number"
-        },
-        "return_codes": {
-          "default": false,
-          "type": "boolean"
         },
         "seed": {
           "minimum": 0,
@@ -46769,16 +46621,6 @@
         "text_chunk_size": {
           "default": 200,
           "minimum": 1,
-          "type": "integer"
-        },
-        "text_temperature": {
-          "default": 0,
-          "minimum": 0,
-          "type": "number"
-        },
-        "text_top_k": {
-          "default": 0,
-          "minimum": 0,
           "type": "integer"
         },
         "top_k": {
@@ -47133,34 +46975,6 @@
         "value": "other"
       },
       "request_parameters": {
-        "audio_chunk_duration_sec": {
-          "default": 300,
-          "minimum": 1,
-          "type": "number"
-        },
-        "audio_chunk_mode": {
-          "default": "auto",
-          "enum": [
-            "auto",
-            "fixed",
-            "vad",
-            "none"
-          ],
-          "type": "string"
-        },
-        "chat": {
-          "default": false,
-          "type": "boolean"
-        },
-        "enable_thinking": {
-          "default": false,
-          "type": "boolean"
-        },
-        "max_audio_tail_frames": {
-          "default": 375,
-          "minimum": 0,
-          "type": "integer"
-        },
         "max_tokens": {
           "minimum": 1,
           "type": "integer"
@@ -47169,10 +46983,6 @@
           "default": 1.1,
           "minimum": 0.01,
           "type": "number"
-        },
-        "return_codes": {
-          "default": false,
-          "type": "boolean"
         },
         "seed": {
           "minimum": 0,
@@ -47195,16 +47005,6 @@
         "text_chunk_size": {
           "default": 200,
           "minimum": 1,
-          "type": "integer"
-        },
-        "text_temperature": {
-          "default": 0,
-          "minimum": 0,
-          "type": "number"
-        },
-        "text_top_k": {
-          "default": 0,
-          "minimum": 0,
           "type": "integer"
         },
         "top_k": {
@@ -48140,8 +47940,7 @@
         "zh"
       ],
       "tasks": [
-        "tts",
-        "clone"
+        "tts"
       ],
       "upstream_features": {
         "emotion_control": false,
@@ -48151,7 +47950,7 @@
         "sound_generation": false,
         "speech_editing": false,
         "streaming": true,
-        "voice_cloning": true,
+        "voice_cloning": false,
         "voice_conversion": false,
         "voice_design": false
       },
@@ -48386,8 +48185,7 @@
         "zh"
       ],
       "tasks": [
-        "tts",
-        "clone"
+        "tts"
       ],
       "upstream_features": {
         "emotion_control": false,
@@ -48397,7 +48195,7 @@
         "sound_generation": false,
         "speech_editing": false,
         "streaming": true,
-        "voice_cloning": true,
+        "voice_cloning": false,
         "voice_conversion": false,
         "voice_design": false
       },
@@ -59011,6 +58809,7 @@
         },
         "repetition_penalty": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "seed": {
@@ -59020,6 +58819,7 @@
         },
         "temperature": {
           "default": 1.7,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_mode": {
@@ -59038,6 +58838,7 @@
         },
         "text_temperature": {
           "default": 1.5,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_top_k": {
@@ -59358,6 +59159,7 @@
         },
         "repetition_penalty": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "seed": {
@@ -59367,6 +59169,7 @@
         },
         "temperature": {
           "default": 1.7,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_mode": {
@@ -59385,6 +59188,7 @@
         },
         "text_temperature": {
           "default": 1.5,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_top_k": {
@@ -61311,31 +61115,6 @@
               "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/mossformer2.md"
             }
           ]
-        },
-        "sep": {
-          "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
-          "discovery": "static",
-          "languages": [],
-          "model_id": "mossformer2_se_48k_f32",
-          "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
-          "native_language_codes": [],
-          "native_route": "audio_cpp:sep:mossformer2",
-          "note": "",
-          "operation": "sep",
-          "provider_id": "audio_cpp",
-          "request_aliases": {},
-          "runtime_requirement": "0.9.6",
-          "schema_version": 1,
-          "source_ids": [],
-          "source_key": "",
-          "source_revision": "audio.cpp@0.9.6",
-          "sources": [
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/mossformer2.md"
-            }
-          ]
         }
       },
       "license": {
@@ -61378,7 +61157,6 @@
       ],
       "supported_languages": [],
       "tasks": [
-        "sep",
         "s2s"
       ],
       "upstream_features": {
@@ -61494,31 +61272,6 @@
               "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/mossformer2.md"
             }
           ]
-        },
-        "sep": {
-          "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
-          "discovery": "static",
-          "languages": [],
-          "model_id": "mossformer2_sr_48k_f16",
-          "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
-          "native_language_codes": [],
-          "native_route": "audio_cpp:sep:mossformer2",
-          "note": "",
-          "operation": "sep",
-          "provider_id": "audio_cpp",
-          "request_aliases": {},
-          "runtime_requirement": "0.9.6",
-          "schema_version": 1,
-          "source_ids": [],
-          "source_key": "",
-          "source_revision": "audio.cpp@0.9.6",
-          "sources": [
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/mossformer2.md"
-            }
-          ]
         }
       },
       "license": {
@@ -61561,7 +61314,6 @@
       ],
       "supported_languages": [],
       "tasks": [
-        "sep",
         "s2s"
       ],
       "upstream_features": {
@@ -61629,15 +61381,15 @@
       "language_note": "Upstream family coverage; quality varies by language and voice.",
       "language_support": {
         "catalogue_revision": "2026-10-08",
-        "coverage": "unknown",
+        "coverage": "independent",
         "discovery": "static",
         "languages": [],
         "model_id": "mossformer2_ss_16k_f16",
         "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
         "native_language_codes": [],
-        "native_route": "audio_cpp:s2s:mossformer2",
+        "native_route": "audio_cpp:sep:mossformer2",
         "note": "",
-        "operation": "s2s",
+        "operation": "sep",
         "provider_id": "audio_cpp",
         "request_aliases": {},
         "runtime_requirement": "0.9.6",
@@ -61653,34 +61405,9 @@
         ]
       },
       "language_support_by_operation": {
-        "s2s": {
-          "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
-          "discovery": "static",
-          "languages": [],
-          "model_id": "mossformer2_ss_16k_f16",
-          "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
-          "native_language_codes": [],
-          "native_route": "audio_cpp:s2s:mossformer2",
-          "note": "",
-          "operation": "s2s",
-          "provider_id": "audio_cpp",
-          "request_aliases": {},
-          "runtime_requirement": "0.9.6",
-          "schema_version": 1,
-          "source_ids": [],
-          "source_key": "",
-          "source_revision": "audio.cpp@0.9.6",
-          "sources": [
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/mossformer2.md"
-            }
-          ]
-        },
         "sep": {
           "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
+          "coverage": "independent",
           "discovery": "static",
           "languages": [],
           "model_id": "mossformer2_ss_16k_f16",
@@ -61744,8 +61471,7 @@
       ],
       "supported_languages": [],
       "tasks": [
-        "sep",
-        "s2s"
+        "sep"
       ],
       "upstream_features": {
         "emotion_control": false,
@@ -61812,15 +61538,15 @@
       "language_note": "Upstream family coverage; quality varies by language and voice.",
       "language_support": {
         "catalogue_revision": "2026-10-08",
-        "coverage": "unknown",
+        "coverage": "independent",
         "discovery": "static",
         "languages": [],
         "model_id": "mossformer2_ss_16k_f32",
         "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
         "native_language_codes": [],
-        "native_route": "audio_cpp:s2s:mossformer2",
+        "native_route": "audio_cpp:sep:mossformer2",
         "note": "",
-        "operation": "s2s",
+        "operation": "sep",
         "provider_id": "audio_cpp",
         "request_aliases": {},
         "runtime_requirement": "0.9.6",
@@ -61836,34 +61562,9 @@
         ]
       },
       "language_support_by_operation": {
-        "s2s": {
-          "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
-          "discovery": "static",
-          "languages": [],
-          "model_id": "mossformer2_ss_16k_f32",
-          "model_revision": "260c7cdefe0c7508190235869deae079782dd5e4",
-          "native_language_codes": [],
-          "native_route": "audio_cpp:s2s:mossformer2",
-          "note": "",
-          "operation": "s2s",
-          "provider_id": "audio_cpp",
-          "request_aliases": {},
-          "runtime_requirement": "0.9.6",
-          "schema_version": 1,
-          "source_ids": [],
-          "source_key": "",
-          "source_revision": "audio.cpp@0.9.6",
-          "sources": [
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/mossformer2.md"
-            }
-          ]
-        },
         "sep": {
           "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
+          "coverage": "independent",
           "discovery": "static",
           "languages": [],
           "model_id": "mossformer2_ss_16k_f32",
@@ -61927,8 +61628,7 @@
       ],
       "supported_languages": [],
       "tasks": [
-        "sep",
-        "s2s"
+        "sep"
       ],
       "upstream_features": {
         "emotion_control": false,
@@ -100010,6 +99710,7 @@
           "type": "integer"
         },
         "temperature": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_size": {
@@ -100230,6 +99931,7 @@
           "type": "integer"
         },
         "temperature": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_size": {
@@ -100450,6 +100152,7 @@
           "type": "integer"
         },
         "temperature": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_size": {
@@ -100670,6 +100373,7 @@
           "type": "integer"
         },
         "temperature": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_size": {
@@ -100890,6 +100594,7 @@
           "type": "integer"
         },
         "temperature": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_size": {
@@ -101110,6 +100815,7 @@
           "type": "integer"
         },
         "temperature": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_size": {
@@ -118681,6 +118387,7 @@
         },
         "repetition_penalty": {
           "default": 1.2,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "seed": {
@@ -118879,6 +118586,7 @@
         },
         "repetition_penalty": {
           "default": 1.2,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "seed": {
@@ -119080,6 +118788,7 @@
       },
       "request_parameters": {
         "max_duration_sec": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "min_duration_sec": {
@@ -119091,6 +118800,7 @@
           "type": "integer"
         },
         "reference_duration_sec": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "seed": {
@@ -119299,6 +119009,7 @@
       },
       "request_parameters": {
         "max_duration_sec": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "min_duration_sec": {
@@ -119310,6 +119021,7 @@
           "type": "integer"
         },
         "reference_duration_sec": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "seed": {
@@ -120757,9 +120469,9 @@
         "model_id": "soulx_singer_svc_f16",
         "model_revision": "ded36295f789661e590e4bf6ad49a25470cf830d",
         "native_language_codes": [],
-        "native_route": "audio_cpp:music:soulx_singer",
+        "native_route": "audio_cpp:svc:soulx_singer",
         "note": "",
-        "operation": "music",
+        "operation": "svc",
         "provider_id": "audio_cpp",
         "request_aliases": {},
         "runtime_requirement": "0.9.6",
@@ -120775,31 +120487,6 @@
         ]
       },
       "language_support_by_operation": {
-        "music": {
-          "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
-          "discovery": "static",
-          "languages": [],
-          "model_id": "soulx_singer_svc_f16",
-          "model_revision": "ded36295f789661e590e4bf6ad49a25470cf830d",
-          "native_language_codes": [],
-          "native_route": "audio_cpp:music:soulx_singer",
-          "note": "",
-          "operation": "music",
-          "provider_id": "audio_cpp",
-          "request_aliases": {},
-          "runtime_requirement": "0.9.6",
-          "schema_version": 1,
-          "source_ids": [],
-          "source_key": "",
-          "source_revision": "audio.cpp@0.9.6",
-          "sources": [
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/soulx_singer.md"
-            }
-          ]
-        },
         "svc": {
           "catalogue_revision": "2026-10-08",
           "coverage": "unknown",
@@ -120866,14 +120553,13 @@
       ],
       "supported_languages": [],
       "tasks": [
-        "music",
         "svc"
       ],
       "upstream_features": {
         "emotion_control": false,
         "instructions": false,
         "multi_speaker": false,
-        "music_generation": true,
+        "music_generation": false,
         "sound_generation": false,
         "speech_editing": false,
         "streaming": false,
@@ -120940,9 +120626,9 @@
         "model_id": "soulx_singer_svc_q8_0",
         "model_revision": "ded36295f789661e590e4bf6ad49a25470cf830d",
         "native_language_codes": [],
-        "native_route": "audio_cpp:music:soulx_singer",
+        "native_route": "audio_cpp:svc:soulx_singer",
         "note": "",
-        "operation": "music",
+        "operation": "svc",
         "provider_id": "audio_cpp",
         "request_aliases": {},
         "runtime_requirement": "0.9.6",
@@ -120958,31 +120644,6 @@
         ]
       },
       "language_support_by_operation": {
-        "music": {
-          "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
-          "discovery": "static",
-          "languages": [],
-          "model_id": "soulx_singer_svc_q8_0",
-          "model_revision": "ded36295f789661e590e4bf6ad49a25470cf830d",
-          "native_language_codes": [],
-          "native_route": "audio_cpp:music:soulx_singer",
-          "note": "",
-          "operation": "music",
-          "provider_id": "audio_cpp",
-          "request_aliases": {},
-          "runtime_requirement": "0.9.6",
-          "schema_version": 1,
-          "source_ids": [],
-          "source_key": "",
-          "source_revision": "audio.cpp@0.9.6",
-          "sources": [
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/soulx_singer.md"
-            }
-          ]
-        },
         "svc": {
           "catalogue_revision": "2026-10-08",
           "coverage": "unknown",
@@ -121049,14 +120710,13 @@
       ],
       "supported_languages": [],
       "tasks": [
-        "music",
         "svc"
       ],
       "upstream_features": {
         "emotion_control": false,
         "instructions": false,
         "multi_speaker": false,
-        "music_generation": true,
+        "music_generation": false,
         "sound_generation": false,
         "speech_editing": false,
         "streaming": false,
@@ -121165,31 +120825,6 @@
               "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/soulx_singer.md"
             }
           ]
-        },
-        "svc": {
-          "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
-          "discovery": "static",
-          "languages": [],
-          "model_id": "soulx_singer_svs_f16",
-          "model_revision": "ded36295f789661e590e4bf6ad49a25470cf830d",
-          "native_language_codes": [],
-          "native_route": "audio_cpp:svc:soulx_singer",
-          "note": "",
-          "operation": "svc",
-          "provider_id": "audio_cpp",
-          "request_aliases": {},
-          "runtime_requirement": "0.9.6",
-          "schema_version": 1,
-          "source_ids": [],
-          "source_key": "",
-          "source_revision": "audio.cpp@0.9.6",
-          "sources": [
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/soulx_singer.md"
-            }
-          ]
         }
       },
       "license": {
@@ -121232,8 +120867,7 @@
       ],
       "supported_languages": [],
       "tasks": [
-        "music",
-        "svc"
+        "music"
       ],
       "upstream_features": {
         "emotion_control": false,
@@ -121348,31 +120982,6 @@
               "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/soulx_singer.md"
             }
           ]
-        },
-        "svc": {
-          "catalogue_revision": "2026-10-08",
-          "coverage": "unknown",
-          "discovery": "static",
-          "languages": [],
-          "model_id": "soulx_singer_svs_q8_0",
-          "model_revision": "ded36295f789661e590e4bf6ad49a25470cf830d",
-          "native_language_codes": [],
-          "native_route": "audio_cpp:svc:soulx_singer",
-          "note": "",
-          "operation": "svc",
-          "provider_id": "audio_cpp",
-          "request_aliases": {},
-          "runtime_requirement": "0.9.6",
-          "schema_version": 1,
-          "source_ids": [],
-          "source_key": "",
-          "source_revision": "audio.cpp@0.9.6",
-          "sources": [
-            {
-              "source_type": "provider_metadata",
-              "url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.6/docs/models/soulx_singer.md"
-            }
-          ]
         }
       },
       "license": {
@@ -121415,8 +121024,7 @@
       ],
       "supported_languages": [],
       "tasks": [
-        "music",
-        "svc"
+        "music"
       ],
       "upstream_features": {
         "emotion_control": false,
@@ -127729,6 +127337,7 @@
         },
         "max_length_times": {
           "default": 2,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "max_tokens": {
@@ -127748,6 +127357,7 @@
         },
         "temperature": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "top_k": {
@@ -127956,6 +127566,7 @@
         },
         "max_length_times": {
           "default": 2,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "max_tokens": {
@@ -127975,6 +127586,7 @@
         },
         "temperature": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "top_k": {
@@ -128183,6 +127795,7 @@
         },
         "max_length_times": {
           "default": 2,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "max_tokens": {
@@ -128202,6 +127815,7 @@
         },
         "temperature": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "top_k": {
@@ -132016,6 +131630,7 @@
         },
         "num_inference_steps": {
           "default": 10,
+          "minimum": 1,
           "type": "integer"
         },
         "retry_badcase": {
@@ -132023,9 +131638,11 @@
         },
         "retry_badcase_max_times": {
           "default": 3,
+          "minimum": 1,
           "type": "integer"
         },
         "retry_badcase_ratio_threshold": {
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "seed": {
@@ -137966,6 +137583,7 @@
       "request_parameters": {
         "feat_scale": {
           "default": 0.1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "guidance_scale": {
@@ -137990,10 +137608,12 @@
         },
         "shift": {
           "default": 0.5,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "speed": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "target_rms": {
@@ -138185,6 +137805,7 @@
       "request_parameters": {
         "feat_scale": {
           "default": 0.1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "guidance_scale": {
@@ -138209,10 +137830,12 @@
         },
         "shift": {
           "default": 0.5,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "speed": {
           "default": 1,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "target_rms": {
@@ -138435,10 +138058,6 @@
           "type": "boolean"
         },
         "clean_speaker_background": {
-          "default": false,
-          "type": "boolean"
-        },
-        "encode_reference_only": {
           "default": false,
           "type": "boolean"
         },
@@ -138730,10 +138349,6 @@
         "condition_buckets": {
           "type": "string"
         },
-        "encode_reference_only": {
-          "default": false,
-          "type": "boolean"
-        },
         "fmax": {
           "type": "number"
         },
@@ -138792,14 +138407,6 @@
         "soft_limit": {
           "default": true,
           "type": "boolean"
-        },
-        "speaker_mode": {
-          "default": "embedding",
-          "enum": [
-            "embedding",
-            "reference"
-          ],
-          "type": "string"
         },
         "speaking_rate_bps": {
           "type": "number"
@@ -139044,10 +138651,6 @@
       "request_parameters": {
         "condition_buckets": {
           "type": "string"
-        },
-        "encode_reference_only": {
-          "default": false,
-          "type": "boolean"
         },
         "fmax": {
           "type": "number"

@@ -598,6 +598,29 @@ class ExportInputResolutionTests(unittest.TestCase):
             {"status": "none", "version": None, "candidates": []}, self.describe()
         )
 
+    def test_export_audio_names_legacy_audio_the_export_falls_back_to(self):
+        # With no assembly, the audiobook export uses current audiobook_audio
+        # (select_generated_audio); the description must not say "none".
+        self.new_audiobook_session("Legacy audio")
+        path = self.session_dir / "legacy.wav"
+        with wave.open(str(path), "wb") as audio:
+            audio.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            audio.writeframes(b"\x00\x00" * 320)
+        legacy = self.artifacts.register(
+            path, kind="audio", role="audiobook_audio", session_id=self.session.id
+        )
+        described = self.describe()
+        self.assertEqual("named", described["status"])
+        self.assertEqual(legacy.id, described["version"]["artifact_id"])
+        self.assertIsNone(described["version"]["assembly_id"])
+        self.assertIsNone(described["version"]["generation_run_id"])
+        self.assertEqual([], described["candidates"])
+        # A voiceover session's export falls back to dubbing_audio, not this.
+        self.session = SessionService(self.database).create(
+            "Other kind", workflow_kind="voiceover"
+        )
+        self.assertEqual("none", self.describe()["status"])
+
     def test_candidate_without_a_run_is_listed_as_no_run(self):
         self.new_audiobook_session("No run")
         revisions = self.add_plan_with_revisions()

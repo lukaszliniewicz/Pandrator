@@ -85,7 +85,26 @@ _TTS_UNSUPPORTED_NATIVE_OPTIONS = {
         "text_temperature",
         "text_top_k",
         "stream_frames_per_event",
+        # Speech-to-speech only: returns a reply artifact, not speech.
+        "return_codes",
     },
+    # LFM3-Audio's ASR (chat, thinking, audio chunking, text sampling) and
+    # speech-to-speech (reply artifact, audio tail) controls; speech keeps
+    # max_tokens and the audio-code sampling controls.
+    "lfm3_audio": {
+        "chat",
+        "enable_thinking",
+        "audio_chunk_mode",
+        "audio_chunk_duration_sec",
+        "text_temperature",
+        "text_top_k",
+        "return_codes",
+        "max_audio_tail_frames",
+    },
+    # These return a reference artifact instead of speech.
+    "zonos2": {"encode_reference_only"},
+    "zonos3": {"encode_reference_only"},
+    "vieneu_v3_turbo": {"encode_reference_only"},
     # The edit operation owns this field; the speech request builder must not
     # expose it as a TTS tuning control.
     "dots_tts": {"use_xvector", "vocoder_merge_steps"},
@@ -115,6 +134,29 @@ _TTS_UNSUPPORTED_NATIVE_OPTIONS = {
     # enables it.
     "miotts": {"best_of_n", "best_of_n_enabled", "best_of_n_language"},
 }
+# Native options whose audio.cpp descriptions say the value must be positive
+# but whose inventory entries carry no lower bound. Conditional rules ("when
+# sampling", "nonpositive values disable") are left alone.
+_POSITIVE_NATIVE_OPTIONS: dict[str, frozenset[str]] = {
+    "auk": frozenset({"duration_sec"}),
+    "cosyvoice3": frozenset({"speed"}),
+    "gradium_phonon": frozenset({"temperature"}),
+    "higgs_audio_tts": frozenset({"temperature", "top_p"}),
+    "index_tts2": frozenset({"temperature", "duration_scale", "text_chunk_size"}),
+    "kitten_tts": frozenset({"speed"}),
+    "kokoro_tts": frozenset({"speed"}),
+    "moss_tts_nano": frozenset({"temperature", "repetition_penalty", "text_temperature"}),
+    "pocket_tts_small": frozenset({"temperature"}),
+    "soprano_tts": frozenset({"repetition_penalty"}),
+    "sopro_tts": frozenset({"max_duration_sec", "reference_duration_sec"}),
+    "vevo2": frozenset({"temperature", "repetition_penalty"}),
+    "vibevoice": frozenset({"max_length_times", "temperature"}),
+    "voxcpm1": frozenset(
+        {"num_inference_steps", "retry_badcase_max_times", "retry_badcase_ratio_threshold"}
+    ),
+    "zipvoice": frozenset({"shift", "speed", "feat_scale"}),
+}
+_ZONOS3_RAW_REFERENCE_MODEL_IDS = frozenset({"zonos3_mini_ptq_raw_reference"})
 _AUK_FLASH_MODEL_IDS = frozenset(
     {"auk_flash_f16", "auk_flash_f32", "auk_flash_q8_0"}
 )
@@ -549,6 +591,18 @@ def request_parameters_for_family(family: str) -> dict[str, dict[str, Any]]:
         ):
             merged["default"] = native["default"]
         derived[name] = merged
+    for name in _POSITIVE_NATIVE_OPTIONS.get(normalized, frozenset()):
+        descriptor = derived.get(name)
+        if (
+            descriptor is not None
+            and descriptor.get("type") in {"integer", "number"}
+            and "minimum" not in descriptor
+            and "exclusive_minimum" not in descriptor
+        ):
+            if descriptor["type"] == "integer":
+                descriptor["minimum"] = 1
+            else:
+                descriptor["exclusive_minimum"] = 0
     if normalized == "qwen3_tts":
         max_tokens = derived.get("max_tokens")
         if max_tokens is not None:
@@ -577,6 +631,13 @@ def request_parameters_for_model(
             default_source="pandrator_policy",
             description="French uses Kyutai's 0.3 default; audio.cpp's fallback is 0.7.",
         )
+    if (
+        normalized_family == "zonos3"
+        and normalized_model_id not in _ZONOS3_RAW_REFERENCE_MODEL_IDS
+    ):
+        # Reference mode needs zac-encoder.gguf and ssl-teacher.gguf, which
+        # only the raw-reference package installs.
+        parameters.pop("speaker_mode", None)
     if normalized_family == "voxtral_tts":
         parameters["max_tokens"]["description"] = (
             "Generated audio frames per segment (80 ms each), not text tokens."

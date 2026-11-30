@@ -49,6 +49,16 @@ SPEECH_TASK_VARIANTS = {
     "moss_tts_v15_bf16_codec_f16": ["tts", "clone"],
     "moss_tts_v15_q4_k_codec_f16": ["tts", "clone"],
     "moss_tts_v15_q8_0_codec_f16": ["tts", "clone"],
+    "m5_tts_50m_customvoice_f16": ["tts"],
+    "m5_tts_50m_customvoice_q8_0": ["tts"],
+    "mossformer2_se_48k_f32": ["s2s"],
+    "mossformer2_sr_48k_f16": ["s2s"],
+    "mossformer2_ss_16k_f16": ["sep"],
+    "mossformer2_ss_16k_f32": ["sep"],
+    "soulx_singer_svc_f16": ["svc"],
+    "soulx_singer_svc_q8_0": ["svc"],
+    "soulx_singer_svs_f16": ["music"],
+    "soulx_singer_svs_q8_0": ["music"],
 }
 
 

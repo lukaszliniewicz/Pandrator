@@ -118,8 +118,11 @@ import time
 from pathlib import Path
 child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
 Path({str(child_pid_path)!r}).write_text(str(child.pid), encoding='ascii')
-time.sleep(0.5)
+time.sleep(2)
 """
+    # The launcher must outlive the supervisor's first readiness check: a
+    # launcher already gone by then counts as a failed start (Windows CI was
+    # slow enough to miss 0.5 s).
     return ManagedProcessSpec(
         service_id="escaped.child",
         component_id="fake",
