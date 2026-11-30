@@ -166,10 +166,20 @@ it reuses or prepares and reports `speech_timing`. Without a run ID the export
 uses the session's current assembly, the one made from the active speech plan.
 Read `export_audio` before executing: it names the version the export will use
 (its run, assembly time and plan revision), or, when it cannot tell, lists
-`candidates`; pick one and plan again with its `generation_run_id`, or, for a
-candidate with no run, ask the user before removing the assemblies they do not
-want with `pandrator_delete_output` (permanent), then plan again. A plan that
-names a run reports `status: "chosen_run"` and that run under `chosen_run`.
+`candidates`. Each says `run_exportable`; pick one where it is true and plan
+again with its `generation_run_id` and, when it has one, its
+`audio_version_side` (a recast run's `before` and `after` assemblies). For a
+candidate whose run is not exportable, read its `run_status`: wait for a
+`running`, `queued` or `pausing` run (or resume a `paused` one), then read
+again; complete a `partial` run with a regenerate that names it; for any other
+status, or when none of these is possible, ask the user before removing it with
+`pandrator_delete_output` (permanent). For a candidate with no run, ask the user
+before removing the assemblies they do not want with `pandrator_delete_output`
+(permanent), then plan again. A plan that names a
+run reports `status: "chosen_run"` and that run under `chosen_run`; when its
+`output_generation_run_id` is set, that run holds the audio: choose it only
+when `output_run_exportable` is true, and otherwise treat it as a
+non-exportable run by its `output_run_status`.
 Execute that immutable plan and poll it to terminal before planning another
 dependent output.
 

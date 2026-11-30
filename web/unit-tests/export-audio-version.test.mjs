@@ -19,6 +19,9 @@ const version = (overrides = {}) => ({
   artifact_id: 'artifact-3',
   generation_run_id: 'run-3',
   run_sequence_number: 3,
+  run_status: 'completed',
+  run_exportable: true,
+  audio_version_side: null,
   plan_revision_id: 'revision-2',
   plan_revision_number: 2,
   active_revision: true,
@@ -147,4 +150,20 @@ test('the none headline points to Generation', () => {
     runs
   );
   assert.match(none.headline, /Assemble the current recordings in Generation/);
+});
+
+test('a run that cannot be exported is marked, and a recast side is named', () => {
+  assert.equal(
+    labelOf(version({ run_status: 'partial', run_exportable: false }), runs),
+    `Run 3: regenerate · 12 segments (partial, cannot be selected) · assembled ${stamp('2026-11-21T10:09:00+00:00')} · plan revision 2 (active)`
+  );
+  assert.equal(
+    labelOf(version({ audio_version_side: 'before' }), runs),
+    `Run 3: regenerate · 12 segments · before recast audio · assembled ${stamp('2026-11-21T10:09:00+00:00')} · plan revision 2 (active)`
+  );
+  // A read from an older server carries neither field.
+  const older = version();
+  delete older.run_exportable;
+  delete older.audio_version_side;
+  assert.doesNotMatch(labelOf(older, runs), /cannot be selected|recast audio/);
 });
