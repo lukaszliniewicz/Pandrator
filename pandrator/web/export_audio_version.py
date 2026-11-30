@@ -266,7 +266,7 @@ def _candidate_line(item: Mapping[str, Any]) -> str:
     if item.get("run_exportable") is False:
         status = item.get("run_status") or "not completed"
         # A run that was canceled or failed can no longer complete.
-        ending = " until the run completes" if status in _COMPLETABLE_STATUSES else ""
+        ending = " until the run is completed" if status in _COMPLETABLE_STATUSES else ""
         parts.append(f"{status}, cannot be chosen{ending}")
     parts.append(f"assembled {item.get('assembled_at')}")
     revision = item.get("plan_revision_number")

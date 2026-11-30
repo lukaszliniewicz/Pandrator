@@ -202,7 +202,7 @@ instead of substituting current settings. Returned origins make this explicit.
    `candidates` when it cannot tell. Each says `run_exportable`: plan again
    with the `generation_run_id` (and `audio_version_side`, when it has one) of
    a candidate where it is true. For a candidate whose run is not exportable,
-   read its `run_status`: wait for a `running`, `queued` or `pausing` run (or
+   read its `run_status`: wait for a `running`, `queued`, `pausing` or `pause_requested` run (or
    resume a `paused` one), then read again; complete a `partial` run with a
    regenerate that names it; for any other status, or when none of these is
    possible, ask the user before removing it with `pandrator_delete_output`

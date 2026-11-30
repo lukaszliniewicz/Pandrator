@@ -772,7 +772,7 @@ class ExportInputResolutionTests(unittest.TestCase):
         ))
         self.assertRegex(
             message,
-            rf"run 1 \({partial[2]}\), partial, cannot be chosen until the run completes, assembled",
+            rf"run 1 \({partial[2]}\), partial, cannot be chosen until the run is completed, assembled",
         )
         self.assertRegex(message, rf"run 2 \({done[2]}\), assembled")
         # A canceled run can never complete, so it is not told to wait.
@@ -781,7 +781,7 @@ class ExportInputResolutionTests(unittest.TestCase):
             rf"run 3 \({canceled[2]}\), canceled, cannot be chosen, assembled",
         )
         self.assertEqual(2, message.count("cannot be chosen"))
-        self.assertEqual(1, message.count("until the run completes"))
+        self.assertEqual(1, message.count("until the run is completed"))
 
     def test_a_recast_runs_before_and_after_assemblies_are_told_apart(self):
         self.new_audiobook_session("Recast sides")

@@ -170,7 +170,7 @@ Read `export_audio` before executing: it names the version the export will use
 again with its `generation_run_id` and, when it has one, its
 `audio_version_side` (a recast run's `before` and `after` assemblies). For a
 candidate whose run is not exportable, read its `run_status`: wait for a
-`running`, `queued` or `pausing` run (or resume a `paused` one), then read
+`running`, `queued`, `pausing` or `pause_requested` run (or resume a `paused` one), then read
 again; complete a `partial` run with a regenerate that names it; for any other
 status, or when none of these is possible, ask the user before removing it with
 `pandrator_delete_output` (permanent). For a candidate with no run, ask the user

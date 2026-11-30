@@ -26,7 +26,7 @@ without first writing a temporary host file. Its normal stages are:
    whose `run_exportable` is true and plan again with its `generation_run_id`
    (and its `audio_version_side`, when it has one: `before` and `after` are a
    recast run's two assemblies). For a candidate whose run is not exportable,
-   read its `run_status`: wait for a `running`, `queued` or `pausing` run (or
+   read its `run_status`: wait for a `running`, `queued`, `pausing` or `pause_requested` run (or
    resume a `paused` one), then read again; complete a `partial` run with a
    regenerate that names it; for any other status, or when none of these is
    possible, ask the user before removing the assembly with
