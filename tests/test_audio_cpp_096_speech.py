@@ -140,6 +140,16 @@ def test_voxcpm2_sends_the_transcript_for_ultimate_cloning_only_when_it_can():
     with pytest.raises(ValueError, match="ultimate cloning needs the exact transcript"):
         _payload(model, audio_cpp_voice_ref=WAV_REFERENCE, **ultimate)
 
+    # A transcript saved the old way, in the options, is the transcript.
+    legacy = _payload(
+        model,
+        audio_cpp_voice_ref=WAV_REFERENCE,
+        audio_cpp_options={"ultimate_clone": True, "reference_text": TRANSCRIPT},
+    )
+    assert TRANSCRIPT in (
+        legacy.get("reference_text"), legacy.get("options", {}).get("reference_text")
+    )
+
     # A model-wide setting means nothing for a voice without a recording.
     plain = _payload(model, **ultimate)
     assert "ultimate_clone" not in plain.get("options", {})

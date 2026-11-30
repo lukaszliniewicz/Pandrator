@@ -1630,6 +1630,102 @@ test('Create export rejects mixed media when generated audio is unavailable', as
   expect(assemblyCalls).toBe(0);
 });
 
+test('Create export accepts legacy audio when nothing was assembled', async ({
+  page
+}) => {
+  await signIn(page);
+  const { session, headers } = await createSession(page, 'voiceover');
+  const uploaded = await page.request.post('/api/v1/uploads', {
+    headers,
+    multipart: {
+      session_id: session.id,
+      purpose: 'source',
+      file: {
+        name: 'source-video.mp4',
+        mimeType: 'video/mp4',
+        buffer: Buffer.from('media fixture')
+      }
+    }
+  });
+  expect(uploaded.ok()).toBeTruthy();
+  await attachExportSubtitles(
+    page,
+    session.id,
+    headers,
+    (await uploaded.json()).source_asset_id
+  );
+
+  let exportCalls = 0;
+  await page.route(
+    `**/api/v1/sessions/${session.id}/generation-runs*`,
+    async (route) => {
+      await route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ items: [] })
+      });
+    }
+  );
+  // The export falls back to current dubbing audio from before assemblies.
+  await page.route('**/api/v1/artifacts?*', async (route) => {
+    const url = new URL(route.request().url());
+    const response = await route.fetch();
+    const payload = await response.json();
+    if (
+      url.searchParams.get('output_only') === 'true' &&
+      !url.searchParams.get('role')
+    )
+      payload.items = [
+        {
+          id: 'legacy-dubbing-audio',
+          session_id: session.id,
+          kind: 'audio',
+          role: 'dubbing_audio',
+          state: 'current',
+          path: 'legacy-dubbing.wav',
+          mime_type: 'audio/wav',
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        },
+        ...(payload.items ?? [])
+      ];
+    await route.fulfill({ response, json: payload });
+  });
+  await page.route(
+    `**/api/v1/sessions/${session.id}/stages/export/run`,
+    async (route) => {
+      exportCalls += 1;
+      await route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: 'legacy-export-job',
+          kind: 'export.create',
+          session_id: session.id,
+          status: 'queued',
+          progress: 0,
+          created_at: new Date().toISOString()
+        })
+      });
+    }
+  );
+
+  await page.goto(`/sessions/${session.id}/output`);
+  await page.getByLabel('Audio result').selectOption('mixed');
+  await page.getByRole('button', { name: 'Create export' }).click();
+  await expect(page.getByText(/Export legacy-e was submitted/)).toBeVisible({
+    timeout: 10_000
+  });
+  await expect(
+    page.getByText(
+      'Assemble the current recordings in Generation before exporting.',
+      // The page's version note says more; this is the guard's refusal.
+      { exact: true }
+    )
+  ).toHaveCount(0);
+  expect(exportCalls).toBe(1);
+  // The reload after submitting may still be reading through the mock.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('video output replaces the frozen-tail limit with a per-export choice', async ({
   page
 }) => {

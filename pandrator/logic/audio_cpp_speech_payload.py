@@ -728,7 +728,14 @@ def _build_audio_cpp_audio_payload(
                     "FireRedTTS3 Instruct without reference audio requires a voice description."
                 )
             options["template_name"] = "voice_design"
-    if linked_reference and family == "omnivoice" and not reference_text and not is_design:
+    # A transcript saved the old way, in the options, counts as the transcript.
+    effective_reference_text = reference_text or legacy_reference_text
+    if (
+        linked_reference
+        and family == "omnivoice"
+        and not effective_reference_text
+        and not is_design
+    ):
         raise ValueError("OmniVoice linked voice references require a reviewed transcript.")
     if family == "voxcpm2" and "ultimate_clone" in options:
         # A model-wide setting: it means nothing for a voice without a
@@ -737,14 +744,14 @@ def _build_audio_cpp_audio_payload(
             options.pop("ultimate_clone")
         elif (
             str(options["ultimate_clone"]).strip().lower() in {"true", "1"}
-            and not reference_text
+            and not effective_reference_text
         ):
             raise ValueError(
                 "VoxCPM2 ultimate cloning needs the exact transcript of the linked "
                 "reference recording; add it to the voice or turn ultimate cloning off."
             )
     if linked_reference and family == "qwen3_tts" and not is_design:
-        options["x_vector_only_mode"] = not bool(reference_text)
+        options["x_vector_only_mode"] = not bool(effective_reference_text)
     # Compiler-owned transport safeguards take precedence over raw tuning.
     # In particular, Fish's generated bracket controls require tag-aware splits.
     options.update(compiled.request_options)

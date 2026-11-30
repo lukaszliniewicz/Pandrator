@@ -394,11 +394,20 @@
             : {})
         }
       };
+      // The export falls back to the workflow's legacy audio when nothing
+      // was assembled, as the version description does.
+      const legacyAudioRole =
+        session?.workflow_kind === 'audiobook'
+          ? 'audiobook_audio'
+          : 'dubbing_audio';
       if (
         usesGeneratedAudio &&
         !exportRunId &&
         !artifacts.some(
-          (item) => item.role === 'assembled_audio' && item.state === 'current'
+          (item) =>
+            (item.role === 'assembled_audio' ||
+              item.role === legacyAudioRole) &&
+            item.state === 'current'
         )
       )
         throw new Error(
