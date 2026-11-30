@@ -268,6 +268,11 @@ test('expanded stage survives version selection refresh', async ({ page }) => {
   );
   await page.goto(`/sessions/${id}`);
   const transcribe = card(page, 'Transcribe media');
+  // The card settles on the mocked workflow before the click; a click on
+  // the first render was lost once in Firefox on Windows.
+  await expect(
+    transcribe.getByTestId('stage-disclosure-summary')
+  ).toContainText('Selected v2');
   const toggle = transcribe.getByTestId('stage-disclosure-toggle');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');

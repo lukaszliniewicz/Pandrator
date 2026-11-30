@@ -171,8 +171,13 @@ test('overview tools and narration help are discoverable; both views show run me
       .filter({ hasText: 'Saved. Generation updates untouched narration' })
   ).toBeVisible();
   await page.reload();
-  await settings.locator('summary').click();
-  await expect(dialogue).toHaveValue('off');
+  // A refresh just after the reload can render the card again, closed; open
+  // it until the saved value shows (lost once in Firefox on Ubuntu CI).
+  await expect(async () => {
+    if (!(await settings.evaluate((el) => (el as HTMLDetailsElement).open)))
+      await settings.locator('summary').click();
+    await expect(dialogue).toHaveValue('off', { timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
 });
 
 test('manual annotations preserve words, support phrase directions and protect against concurrent saves', async ({

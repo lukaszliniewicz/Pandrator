@@ -110,6 +110,14 @@ HTTPServer(('127.0.0.1',{port}), Handler).serve_forever()
     )
 
 
+def launcher_release_path(child_pid_path: Path) -> Path:
+    return child_pid_path.with_name("launcher.release")
+
+
+def release_launcher(child_pid_path: Path) -> None:
+    launcher_release_path(child_pid_path).write_text("", encoding="ascii")
+
+
 def escaped_child_spec(directory: str, child_pid_path: Path) -> ManagedProcessSpec:
     code = f"""
 import subprocess
@@ -118,8 +126,14 @@ import time
 from pathlib import Path
 child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
 Path({str(child_pid_path)!r}).write_text(str(child.pid), encoding='ascii')
-time.sleep(0.5)
+release = Path({str(launcher_release_path(child_pid_path))!r})
+deadline = time.monotonic() + 60
+while not release.exists() and time.monotonic() < deadline:
+    time.sleep(0.05)
 """
+    # The launcher exits when the test releases it, not on a timer: one gone
+    # before the supervisor's first readiness check counts as a failed start,
+    # and Windows CI was slow enough to outlast fixed sleeps of 0.5 and 2 s.
     return ManagedProcessSpec(
         service_id="escaped.child",
         component_id="fake",
@@ -282,6 +296,7 @@ class SupervisorIntegrationTests(unittest.TestCase):
             supervisor.register(spec)
             service = supervisor.start(spec.service_id)
             launcher_pid = service.process.pid
+            release_launcher(child_pid_path)
             deadline = time.monotonic() + 3
             while not child_pid_path.exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
@@ -309,6 +324,7 @@ class SupervisorIntegrationTests(unittest.TestCase):
             first.register(spec)
             started = first.start(spec.service_id)
             launcher_pid = started.process.pid
+            release_launcher(child_pid_path)
             deadline = time.monotonic() + 3
             while not child_pid_path.exists() and time.monotonic() < deadline:
                 time.sleep(0.05)

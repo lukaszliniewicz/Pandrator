@@ -68,14 +68,16 @@ def test_pinned_source_records_bind_exact_packages_and_keep_source_revisions():
     assert len(fish["languages"]) == len(fish["native_language_codes"]) == 83
 
     language_curation = catalogue.curation()["language_support"]
+    # Components, such as OmniVoice's RK3588 generator, have no language record.
     expected_source_bound_models = {
         package["id"]
         for package in packages.values()
-        if package["family"] in {"omnivoice", "fish_audio", "higgs_audio_tts"}
+        if catalogue.package_metadata(package["id"])["entry_role"] != "component"
+        and (package["family"] in {"omnivoice", "fish_audio", "higgs_audio_tts"}
         or (
             package["family"] == "dots_tts"
             and package["id"].startswith(("dots_tts_mf_", "dots_tts_soar_"))
-        )
+        ))
     }
     actual_source_bound_models = {
         model_id
@@ -202,7 +204,8 @@ def test_voxcpm_generations_remain_distinct_and_dialect_names_are_not_tags():
 def test_asr_alignment_and_voice_conversion_do_not_inherit_tts_or_language_agnostic():
     asr = catalogue.package_metadata("qwen3_asr_0_6b_q8_0")
     alignment = catalogue.package_metadata("qwen3_forced_aligner_0_6b_q8_0")
-    codec = catalogue.package_metadata("miocodec_q8_0")
+    # MioCodec, the earlier example, is now a component installed with MioTTS.
+    codec = catalogue.package_metadata("vevo2_q8_0")
 
     assert "tts" not in asr["language_support_by_operation"]
     assert asr["language_support"]["operation"] == "asr"

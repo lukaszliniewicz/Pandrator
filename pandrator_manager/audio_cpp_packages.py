@@ -9,6 +9,22 @@ AUDIO_CPP_MODEL_REPOSITORY = "audio-cpp/audio.cpp-gguf"
 AUDIO_CPP_MODEL_REVISION = "dc6fecccc2b0c6bdda0a8b2f38fa61394fee0b9c"
 
 
+# Files audio.cpp finds beside a backbone; the server is given the backbone.
+_LFM_SIBLING_PREFIXES = ("mmproj-", "vocoder-", "tokenizer-")
+_ZONOS_SIBLINGS = frozenset(
+    {"dac.gguf", "spk-encoder.gguf", "zac-keep2.gguf", "zac-encoder.gguf", "ssl-teacher.gguf"}
+)
+
+
+def _is_sibling_gguf(family: str, path: str) -> bool:
+    name = Path(path).name
+    if family in {"lfm2_audio", "lfm3_audio"}:
+        return name.startswith(_LFM_SIBLING_PREFIXES)
+    if family in {"zonos2", "zonos3"}:
+        return name in _ZONOS_SIBLINGS
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class AudioCppModelPackage:
     """A package id and its pinned model-spec output layout."""
@@ -57,9 +73,7 @@ class AudioCppModelPackage:
             return f"models/{self.target_directory}/{dit_file}"
         gguf = next(
             path for path in self.files
-            if path.casefold().endswith(".gguf") and (
-                self.family != "lfm2_audio" or not Path(path).name.startswith(("mmproj-", "vocoder-", "tokenizer-"))
-            )
+            if path.casefold().endswith(".gguf") and not _is_sibling_gguf(self.family, path)
         )
         return f"models/{self.target_directory}/{gguf}"
 

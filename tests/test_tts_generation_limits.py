@@ -48,7 +48,7 @@ def test_runtime_defaults_are_separate_from_model_caps(model, family, chunk, out
     assert metadata["runtime_chunk_characters"] == chunk
     assert metadata.get("runtime_output_budget") == output
     assert not (_CAP_KEYS & metadata.keys())
-    assert "/v0.9.3/" in metadata["source_urls"][0]
+    assert "/v0.9.6/" in metadata["source_urls"][0]
 
 
 def test_explicit_family_selects_shared_policy_for_unfamiliar_package_id():

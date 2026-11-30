@@ -143,10 +143,12 @@ def resolve_generation_run_take_ids(
     if scoped_ids == []:
         return {}
 
+    # Uncorrelated: the query it filters reads the same table, and SQLAlchemy
+    # 2.1 refuses a subquery that auto-correlation leaves without a FROM.
     eligible_segments = select(GenerationSegment.id).where(
         GenerationSegment.plan_revision_id == run.plan_revision_id,
         GenerationSegment.removed.is_(False),
-    )
+    ).correlate(None)
     if scoped_ids is not None:
         eligible_segments = eligible_segments.where(
             GenerationSegment.id.in_(scoped_ids)

@@ -24,7 +24,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
-RUNTIME_VERSION = "0.9.3"
+RUNTIME_VERSION = "0.9.6"
 SCHEMA_VERSION = 1
 SOURCE_URL = f"https://github.com/0xShug0/audio.cpp/tree/v{RUNTIME_VERSION}/model_specs"
 GITHUB_DOCS_BASE = f"https://github.com/0xShug0/audio.cpp/blob/v{RUNTIME_VERSION}/"
@@ -183,6 +183,12 @@ _COMPONENT_IDS = frozenset(
         "auk_qwen_q8_0",
         "auk_vae_f32",
         "kokoro_82m_generator_rk3588",
+        # MioTTS's decoder, installed with it and bound by session option.
+        "miocodec_f16",
+        "miocodec_orig",
+        "miocodec_q8_0",
+        "omnivoice_generator_front_rk3588",
+        "omnivoice_generator_rk3588",
         "piper_lessac_medium_decoder_rk3588",
         "qwen3_tts_0_6b_base_speech_decoder_rk3588",
         "vocos_mel_24khz",
@@ -190,6 +196,17 @@ _COMPONENT_IDS = frozenset(
         "yue2_vae_f32",
     }
 )
+# Packages kept at the weights they were reviewed with although their spec
+# asks for ``main``. Drama 3's repository replaced its default files with a
+# new checkpoint after audio.cpp 0.9.3 (16 to 23 GB each); audio.cpp 0.9.6
+# still documents the earlier one, and moving would download the model again
+# for everyone who has it and change its voice without a review.
+_REVISION_PINS: dict[str, str] = {
+    "fish_drama3_q2_experts_q8_backbone": "17a5b40c5dc2c2be986f5371a7e650108b828e29",
+    "fish_drama3_q3_experts_q8_backbone": "17a5b40c5dc2c2be986f5371a7e650108b828e29",
+    "fish_drama3_q4_backbone": "17a5b40c5dc2c2be986f5371a7e650108b828e29",
+    "fish_drama3_q4_experts_q8_backbone": "17a5b40c5dc2c2be986f5371a7e650108b828e29",
+}
 _YUE2_MAIN_PACKAGE_IDS = frozenset(
     {"yue2_main_bf16", "yue2_main_q4_0", "yue2_main_q8_0"}
 )
@@ -200,7 +217,8 @@ _PACKAGE_TASK_OVERRIDES: dict[str, tuple[str, list[str]]] = {
     "dots_tts_edit_bf16": ("tools", ["edit"]),
     "dots_tts_edit_q8_0": ("tools", ["edit"]),
 }
-_SPEECH_TASK_OVERRIDES: dict[str, list[str]] = {
+# Packages whose checkpoint does only part of what its family spec lists.
+_TASK_OVERRIDES: dict[str, list[str]] = {
     "maya1_orig": ["tts", "design"],
     "maya1_q8_0": ["tts", "design"],
     "irodori_tts_600m_v3_voicedesign_f16": ["tts", "clone", "design"],
@@ -211,6 +229,19 @@ _SPEECH_TASK_OVERRIDES: dict[str, list[str]] = {
     "irodori_tts_500m_v3_q8_0": ["tts", "clone"],
     "irodori_tts_v4_1_anime_q8_0": ["tts"],
     "moss_voicegen_bf16_codec_f16_decode": ["design"],
+    # M5-TTS CustomVoice has one trained speaker and cannot clone.
+    "m5_tts_50m_customvoice_f16": ["tts"],
+    "m5_tts_50m_customvoice_q8_0": ["tts"],
+    # MossFormer2: enhancement and super-resolution, or separation.
+    "mossformer2_se_48k_f32": ["s2s"],
+    "mossformer2_sr_48k_f16": ["s2s"],
+    "mossformer2_ss_16k_f16": ["sep"],
+    "mossformer2_ss_16k_f32": ["sep"],
+    # SoulX-Singer: voice conversion (SVC) or singing synthesis (SVS).
+    "soulx_singer_svc_f16": ["svc"],
+    "soulx_singer_svc_q8_0": ["svc"],
+    "soulx_singer_svs_f16": ["music"],
+    "soulx_singer_svs_q8_0": ["music"],
 }
 
 
@@ -220,8 +251,8 @@ def _package_role_annotations(package_id: str) -> dict[str, Any]:
     if package_id in _PACKAGE_TASK_OVERRIDES:
         category, tasks = _PACKAGE_TASK_OVERRIDES[package_id]
         return {"category": category, "tasks": tasks.copy()}
-    if package_id in _SPEECH_TASK_OVERRIDES:
-        return {"tasks": _SPEECH_TASK_OVERRIDES[package_id].copy()}
+    if package_id in _TASK_OVERRIDES:
+        return {"tasks": _TASK_OVERRIDES[package_id].copy()}
     return {}
 
 
@@ -530,6 +561,10 @@ def build_snapshot(
     specs = load_specs(specs_dir)
     families = [_flatten_family(spec) for spec in specs]
     packages = flatten_packages(specs)
+    for package in packages:
+        pinned = _REVISION_PINS.get(package["id"])
+        if pinned is not None:
+            package["download"]["revision"] = pinned
     client = client or MetadataClient(cache_dir or Path("/tmp/audio-cpp-inventory-cache"))
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for package in packages:

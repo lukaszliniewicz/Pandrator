@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sqlite3
+import threading
 from collections.abc import Iterable
 from contextlib import closing
 from datetime import datetime, timezone
@@ -75,14 +76,27 @@ def _read_json(path: Path) -> tuple[dict[str, Any] | None, str | None]:
     return value, None
 
 
-def _sqlite_health(path: Path) -> tuple[str, dict[str, Any]]:
-    """Inspect an existing database through SQLite's read-only URI."""
+# SQLite virtual machine steps between two looks at the stop event.
+_STOP_CHECK_STEPS = 10_000
+
+
+def _sqlite_health(
+    path: Path, stop: threading.Event | None = None
+) -> tuple[str, dict[str, Any]]:
+    """Inspect an existing database through SQLite's read-only URI.
+
+    ``quick_check`` reads the whole file, minutes for a library of several
+    gigabytes on a busy disk. When ``stop`` is set the check is abandoned, so a
+    Manager that is shutting down does not wait for it.
+    """
 
     if not path.is_file():
         return "missing", {"path": str(path)}
     uri = path.resolve(strict=False).as_uri() + "?mode=ro"
     try:
         with closing(sqlite3.connect(uri, uri=True, timeout=5)) as connection:
+            if stop is not None:
+                connection.set_progress_handler(stop.is_set, _STOP_CHECK_STEPS)
             quick_check = [
                 str(row[0])
                 for row in connection.execute("PRAGMA quick_check").fetchall()
@@ -91,6 +105,8 @@ def _sqlite_health(path: Path) -> tuple[str, dict[str, Any]]:
                 connection.execute("PRAGMA user_version").fetchone()[0]
             )
     except (OSError, sqlite3.Error) as error:
+        if stop is not None and stop.is_set():
+            return "stopped", {"path": str(path)}
         return "error", {
             "path": str(path),
             "error_type": type(error).__name__,
@@ -116,11 +132,13 @@ class ManagerDoctor:
         registry: ComponentRegistry,
         *,
         supervisor: ProcessSupervisor | None = None,
+        stop: threading.Event | None = None,
     ) -> None:
         self.context = context
         self.store = store
         self.registry = registry
         self.supervisor = supervisor
+        self.stop = stop
         self.planner = Planner(context, registry)
 
     def inspect(self) -> DoctorReport:
@@ -261,10 +279,13 @@ class ManagerDoctor:
             **details,
         )
         app_database = layout.data / "pandrator.sqlite3"
-        app_state, app_details = _sqlite_health(app_database)
+        app_state, app_details = _sqlite_health(app_database, self.stop)
         if app_state == "missing":
             status = "warning"
             message = "Pandrator application database is not present."
+        elif app_state == "stopped":
+            status = "warning"
+            message = "The Manager stopped before the application database was checked."
         elif app_state == "ok":
             status = "pass"
             message = "Pandrator application database passed SQLite integrity checks."

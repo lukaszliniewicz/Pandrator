@@ -272,7 +272,14 @@ def test_terminal_drain_can_flush_full_buffer_before_success(runtime, monkeypatc
 
     assert Worker(queue, "owner", {"burst": handler}).run_once()
     assert queue.get(job.id).status == "succeeded"
-    assert len(_logs(queue, job.id)) == 256
+    # Only this handler's records: a loaded runner can add its own warning
+    # (a slow database write) while the job's logs are captured.
+    burst = [
+        record
+        for record in _logs(queue, job.id)
+        if str(record.get("message", "")).startswith("terminal-burst-")
+    ]
+    assert len(burst) == 256
 
 
 def test_capture_preserves_external_root_level_change():

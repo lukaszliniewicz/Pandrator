@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Protocol, TypeAlias
 
 from .audio_cpp_catalogue import package_metadata as _package_metadata
+from .audio_cpp_inventory_data import family_takes_reference_text
 from .audio_cpp_model_metadata import ModelCatalog as ModelCatalog
 from .audio_cpp_model_metadata import (
     _audio_cpp_model_metadata as _audio_cpp_model_metadata,
@@ -73,6 +74,11 @@ _LINKED_REFERENCE_TRANSCRIPT_FAMILIES = {
     "zipvoice": "ZipVoice",
     "outetts": "OuteTTS",
     "kitten_tts2": "KittenTTS2",
+    # The server answers 400 without the transcript.
+    "voxmel_tts": "VoxMel",
+    "m5_tts": "M5-TTS VoiceClone",
+    # The server refuses inline reference audio without it (500).
+    "fish_audio": "Fish Audio S2 Pro",
 }
 _AUK_GENERATOR_MODEL_IDS = frozenset(
     {
@@ -98,6 +104,23 @@ def _reject_known_unsupported_options(
     forbidden |= family_parameters.keys() - model_parameters.keys()
     for key in sorted(forbidden.intersection(options)):
         raise ValueError(f"Unknown audio.cpp option '{key}' for family '{family}'.")
+
+
+def _magpie_voice_id(voice: str) -> str:
+    """Return audio.cpp's name for a Magpie voice from Pandrator's catalogue.
+
+    The catalogue keeps NVIDIA's locale-qualified names, such as
+    ``Magpie-Multilingual.DE-DE.John Van Stan``, so voices sort by language
+    and saved settings stay valid. audio.cpp knows only the five speakers by
+    first name (Aria, Jason, John, Leo, Sofia) or by index; any other value
+    fails the request. The language travels separately, and a legacy emotion
+    suffix has no audio.cpp counterpart.
+    """
+
+    parts = voice.split(".")
+    if len(parts) >= 3 and parts[0] == "Magpie-Multilingual":
+        voice = parts[2]
+    return voice.split(" ", 1)[0]
 
 
 def _has_managed_wav_reference(reference: Any) -> bool:
@@ -311,7 +334,8 @@ def _audio_cpp_language(
     }:
         # These sessions infer language from text; a hint is not consumed.
         return ""
-    if family == "moss_voicegen":
+    if family in {"moss_voicegen", "moss_tts_v15"}:
+        # Both read a full language name; MOSS-TTS v1.5 does not understand codes.
         names = {"en": "English", "zh": "Chinese"}
         return names.get(iso, str(native_language))
     if family == "pocket_tts":
@@ -413,6 +437,12 @@ def _build_audio_cpp_audio_payload(
         raise ValueError("IndexTTS2 requires a linked WAV reference audio file.")
     if family == "xtts_v2" and not _has_managed_wav_reference(raw_voice_ref):
         raise ValueError("XTTS v2 requires a linked WAV reference audio file.")
+    if family == "vibevoice" and not linked_reference:
+        # No built-in voices: audio.cpp refuses a voice name, and with no
+        # reference at all the voice would change from block to block.
+        raise ValueError(
+            "VibeVoice has no built-in voices and requires a linked reference recording."
+        )
     if (
         family in {"ming3_tts", "ming3_audio"}
         and linked_reference
@@ -439,6 +469,7 @@ def _build_audio_cpp_audio_payload(
     if (
         linked_reference
         and not reference_text
+        and not legacy_reference_text
         and not is_design
         and not is_prebuilt
         and family in _LINKED_REFERENCE_TRANSCRIPT_FAMILIES
@@ -530,7 +561,7 @@ def _build_audio_cpp_audio_payload(
         reference_text
         and not is_prebuilt
         and not is_design
-        and family not in {"pocket_tts", "moss_tts_local", "xtts_v2"}
+        and family_takes_reference_text(family)
     ):
         payload["reference_text"] = reference_text
     voice_ref = raw_voice_ref
@@ -666,14 +697,13 @@ def _build_audio_cpp_audio_payload(
             for key, value in options.items()
             if str(key).strip().casefold() not in cloning_only_options
         }
-    if family == "moss_tts_local":
-        # MOSS-TTS-Local consumes the linked audio prompt but has no
-        # reference-transcript request field.
+    if not family_takes_reference_text(family):
+        # A stale transcript in a raw option bag would be rejected as unknown.
         options.pop("reference_text", None)
     if family in {"magpie_tts", "neutts"} and voice and not is_design:
         # Magpie consumes its selected preset as an option, not OpenAI's
         # top-level voice field.  A selected voice is authoritative.
-        options["voice_id"] = voice
+        options["voice_id"] = _magpie_voice_id(voice) if family == "magpie_tts" else voice
     if family == "pocket_tts" and reference_text and not is_design and not is_prebuilt:
         # Pocket's reviewed clone transcript is a request option.  It must win
         # over any stale value in a legacy raw option bag.
@@ -698,10 +728,30 @@ def _build_audio_cpp_audio_payload(
                     "FireRedTTS3 Instruct without reference audio requires a voice description."
                 )
             options["template_name"] = "voice_design"
-    if linked_reference and family == "omnivoice" and not reference_text and not is_design:
+    # A transcript saved the old way, in the options, counts as the transcript.
+    effective_reference_text = reference_text or legacy_reference_text
+    if (
+        linked_reference
+        and family == "omnivoice"
+        and not effective_reference_text
+        and not is_design
+    ):
         raise ValueError("OmniVoice linked voice references require a reviewed transcript.")
+    if family == "voxcpm2" and "ultimate_clone" in options:
+        # A model-wide setting: it means nothing for a voice without a
+        # recording, but a recording without its transcript is refused upstream.
+        if not linked_reference or is_design:
+            options.pop("ultimate_clone")
+        elif (
+            str(options["ultimate_clone"]).strip().lower() in {"true", "1"}
+            and not effective_reference_text
+        ):
+            raise ValueError(
+                "VoxCPM2 ultimate cloning needs the exact transcript of the linked "
+                "reference recording; add it to the voice or turn ultimate cloning off."
+            )
     if linked_reference and family == "qwen3_tts" and not is_design:
-        options["x_vector_only_mode"] = not bool(reference_text)
+        options["x_vector_only_mode"] = not bool(effective_reference_text)
     # Compiler-owned transport safeguards take precedence over raw tuning.
     # In particular, Fish's generated bracket controls require tag-aware splits.
     options.update(compiled.request_options)
@@ -764,6 +814,11 @@ def _build_audio_cpp_audio_payload(
             options["voice_id"] = selected
     validate_segment_text_window(model, payload["input"])
     options = single_segment_options(family, payload["input"], options)
+    if family == "vibevoice":
+        # VibeVoice reads only "Speaker N:" lines (0.9.6 answers 500 without
+        # one) and drops any line without its own label, so the segment goes
+        # as one line for its one speaker.
+        payload["input"] = "Speaker 1: " + " ".join(str(payload["input"]).split())
     if options:
         payload["options"] = options
     return payload

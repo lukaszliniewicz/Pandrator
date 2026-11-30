@@ -758,3 +758,56 @@ def test_retry_proves_recorded_original_segment_before_response_or_digest_lookup
         "api_idempotency.response_json" in sql or "api_idempotency.request_digest" in sql
         for sql in statements
     )
+
+
+def test_page_of_blocks_asks_once_whether_saved_voices_apply(cast_project, monkeypatch):
+    """Whether saved per-block voices apply is one answer for a whole page.
+
+    With a custom speech endpoint, answering it normalises the whole provider
+    catalogue. In a project that does not render strictly in one voice (one
+    made before that mode, as here, or a cast one) the identity pass asked
+    again for every block, which on a real book was 70 % of the page of
+    blocks; a page of six now asks as often as a page of two.
+    """
+    from pandrator.web import project_segment_speech
+
+    p = cast_project
+    with execution_actor_scope(None):
+        p.r.f.services.workspace_settings.update(
+            p.source["id"],
+            "tts",
+            1,
+            {
+                "service": "audio_cpp",
+                "model": MODEL,
+                "voice": "workshop-reference",
+                "language": "en",
+                "voice_mode_version": 0,
+            },
+        )
+        p.r.f.services.generation.create_plan(
+            p.source["id"],
+            source_revision_id=None,
+            settings={},
+            segments=[{"text": f"Sentence number {index}."} for index in range(6)],
+        )
+    asked: list[bool] = []
+    answer = project_segment_speech.uses_segment_speech_references
+
+    def counted(settings):
+        asked.append(True)
+        return answer(settings)
+
+    monkeypatch.setattr(project_segment_speech, "uses_segment_speech_references", counted)
+
+    def asked_for(limit: int) -> int:
+        asked.clear()
+        page = body(
+            p.r.f.users.alice.get(
+                f"/api/v1/sessions/{p.source['id']}/generation-segments?limit={limit}"
+            )
+        )
+        assert len(page["items"]) == limit
+        return len(asked)
+
+    assert asked_for(6) == asked_for(2) > 0

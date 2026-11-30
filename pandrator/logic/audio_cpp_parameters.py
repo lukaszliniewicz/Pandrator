@@ -85,7 +85,26 @@ _TTS_UNSUPPORTED_NATIVE_OPTIONS = {
         "text_temperature",
         "text_top_k",
         "stream_frames_per_event",
+        # Speech-to-speech only: returns a reply artifact, not speech.
+        "return_codes",
     },
+    # LFM3-Audio's ASR (chat, thinking, audio chunking, text sampling) and
+    # speech-to-speech (reply artifact, audio tail) controls; speech keeps
+    # max_tokens and the audio-code sampling controls.
+    "lfm3_audio": {
+        "chat",
+        "enable_thinking",
+        "audio_chunk_mode",
+        "audio_chunk_duration_sec",
+        "text_temperature",
+        "text_top_k",
+        "return_codes",
+        "max_audio_tail_frames",
+    },
+    # These return a reference artifact instead of speech.
+    "zonos2": {"encode_reference_only"},
+    "zonos3": {"encode_reference_only"},
+    "vieneu_v3_turbo": {"encode_reference_only"},
     # The edit operation owns this field; the speech request builder must not
     # expose it as a TTS tuning control.
     "dots_tts": {"use_xvector", "vocoder_merge_steps"},
@@ -110,7 +129,34 @@ _TTS_UNSUPPORTED_NATIVE_OPTIONS = {
         "context_text",
         "same_speaker",
     },
+    # Best-of-N ranks candidates with a Qwen3-ASR model beside the MioTTS
+    # files, which the Manager does not install, and the session never
+    # enables it.
+    "miotts": {"best_of_n", "best_of_n_enabled", "best_of_n_language"},
 }
+# Native options whose audio.cpp descriptions say the value must be positive
+# but whose inventory entries carry no lower bound. Conditional rules ("when
+# sampling", "nonpositive values disable") are left alone.
+_POSITIVE_NATIVE_OPTIONS: dict[str, frozenset[str]] = {
+    "auk": frozenset({"duration_sec"}),
+    "cosyvoice3": frozenset({"speed"}),
+    "gradium_phonon": frozenset({"temperature"}),
+    "higgs_audio_tts": frozenset({"temperature", "top_p"}),
+    "index_tts2": frozenset({"temperature", "duration_scale", "text_chunk_size"}),
+    "kitten_tts": frozenset({"speed"}),
+    "kokoro_tts": frozenset({"speed"}),
+    "moss_tts_nano": frozenset({"temperature", "repetition_penalty", "text_temperature"}),
+    "pocket_tts_small": frozenset({"temperature"}),
+    "soprano_tts": frozenset({"repetition_penalty"}),
+    "sopro_tts": frozenset({"max_duration_sec", "reference_duration_sec"}),
+    "vevo2": frozenset({"temperature", "repetition_penalty"}),
+    "vibevoice": frozenset({"max_length_times", "temperature"}),
+    "voxcpm1": frozenset(
+        {"num_inference_steps", "retry_badcase_max_times", "retry_badcase_ratio_threshold"}
+    ),
+    "zipvoice": frozenset({"shift", "speed", "feat_scale"}),
+}
+_ZONOS3_RAW_REFERENCE_MODEL_IDS = frozenset({"zonos3_mini_ptq_raw_reference"})
 _AUK_FLASH_MODEL_IDS = frozenset(
     {"auk_flash_f16", "auk_flash_f32", "auk_flash_q8_0"}
 )
@@ -277,7 +323,10 @@ AUDIO_CPP_REQUEST_PARAMETERS_BY_FAMILY: dict[str, dict[str, dict[str, Any]]] = {
         "top_k": _integer(default=80, minimum=1),
         "guidance_scale": _number(default=2.5, minimum=0),
         "max_tokens": _integer(default=500, minimum=1),
-        "text_chunk_size": _integer(default=300, minimum=1),
+        "text_chunk_size": {
+            **_integer(minimum=1),
+            "default_note": "100 for Chinese and Korean, otherwise 300.",
+        },
         "text_chunk_mode": {**_CHUNK_MODE, "default": "default"},
     },
     "chatterbox": {
@@ -314,7 +363,10 @@ AUDIO_CPP_REQUEST_PARAMETERS_BY_FAMILY: dict[str, dict[str, dict[str, Any]]] = {
     "pocket_tts": {
         "seed": copy.deepcopy(_UINT32_OPTIONAL),
         "max_steps": _integer(default=0, minimum=0),
-        "max_tokens": _integer(default=50, minimum=1),
+        "max_tokens": {
+            **_integer(default=50, minimum=1),
+            "description": "Text tokens the model reads per chunk, not generated audio.",
+        },
         "temperature": _number(exclusive_minimum=0),
         "noise_clamp": _number(default=-1),
         "eos_threshold": _number(default=-4),
@@ -327,7 +379,10 @@ AUDIO_CPP_REQUEST_PARAMETERS_BY_FAMILY: dict[str, dict[str, dict[str, Any]]] = {
         "num_inference_steps": _integer(default=10, minimum=1),
         "guidance_scale": _number(default=2, exclusive_minimum=0),
         "stop_threshold": _number(default=0.5, minimum=0, maximum=1),
-        "text_chunk_size": _integer(default=600, minimum=1),
+        "text_chunk_size": {
+            **_integer(minimum=1),
+            "default_note": "80 when Chinese, Japanese or Korean characters dominate, otherwise 600.",
+        },
         "text_chunk_mode": {**_CHUNK_MODE, "default": "default"},
     },
     "breeze_tts": {
@@ -365,6 +420,7 @@ _AUDIO_CPP_OPTION_ALIASES: dict[str, dict[str, str]] = {
     },
     "index_tts2": {"duration_factor": "duration_scale"},
     "inflect_v2": {"speaking_rate": "speed"},
+    "supertonic": {"speaking_rate": "speed"},
     "sanotts": {"speaking_rate": "speed"},
     "sopro_tts": {
         "max_seconds": "max_duration_sec",
@@ -372,6 +428,14 @@ _AUDIO_CPP_OPTION_ALIASES: dict[str, dict[str, str]] = {
         "ref_seconds": "reference_duration_sec",
     },
     "zipvoice": {"t_shift": "shift", "lang": "language"},
+    # The spec lists the names on the right; audio.cpp still accepts the
+    # ones on the left (0.9.6, probed) and refuses a request with both.
+    "omnivoice": {
+        "duration": "duration_sec",
+        "t_shift": "shift",
+        "audio_chunk_duration": "audio_chunk_duration_sec",
+        "audio_chunk_threshold": "audio_chunk_threshold_sec",
+    },
     "moss_tts_v15": {"tokens": "duration_frames"},
 }
 
@@ -408,9 +472,20 @@ def _alias_values_equal(left: Any, right: Any) -> bool:
     return isinstance(equal, bool) and equal
 
 
-def _normalize_option_aliases(family: str, options: Mapping[str, Any]) -> dict[str, Any]:
-    """Return a copy with known old/native option spellings consolidated."""
+def _is_streaming_option(name: Any) -> bool:
+    # Pandrator renders whole segments; audio.cpp applies these only to a
+    # streaming response and ignores them offline.
+    return str(name).startswith("stream_")
 
+
+def _normalize_option_aliases(family: str, options: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a copy with known old/native option spellings consolidated.
+
+    Streaming-only options are dropped, so a value saved before they left the
+    tuning panel does not fail a request.
+    """
+
+    options = {key: value for key, value in options.items() if not _is_streaming_option(key)}
     normalized_family = _normalized_family_name(family)
     aliases = _AUDIO_CPP_OPTION_ALIASES.get(normalized_family, {})
     if not aliases:
@@ -485,10 +560,10 @@ def request_parameters_for_family(family: str) -> dict[str, dict[str, Any]]:
             request_options = []
         if isinstance(request_options, list):
             for option in request_options:
-                if (
-                    isinstance(option, Mapping)
-                    and option.get("name")
+                if isinstance(option, Mapping) and (
+                    option.get("name")
                     in _TTS_UNSUPPORTED_NATIVE_OPTIONS.get(normalized, set())
+                    or _is_streaming_option(option.get("name"))
                 ):
                     continue
                 native_option = option
@@ -516,6 +591,18 @@ def request_parameters_for_family(family: str) -> dict[str, dict[str, Any]]:
         ):
             merged["default"] = native["default"]
         derived[name] = merged
+    for name in _POSITIVE_NATIVE_OPTIONS.get(normalized, frozenset()):
+        descriptor = derived.get(name)
+        if (
+            descriptor is not None
+            and descriptor.get("type") in {"integer", "number"}
+            and "minimum" not in descriptor
+            and "exclusive_minimum" not in descriptor
+        ):
+            if descriptor["type"] == "integer":
+                descriptor["minimum"] = 1
+            else:
+                descriptor["exclusive_minimum"] = 0
     if normalized == "qwen3_tts":
         max_tokens = derived.get("max_tokens")
         if max_tokens is not None:
@@ -533,10 +620,8 @@ def request_parameters_for_model(
 
     parameters = request_parameters_for_family(family)
     normalized_family = str(family or "").strip().lower()
-    if (
-        normalized_family == "auk"
-        and str(model_id or "").strip().casefold() in _AUK_FLASH_MODEL_IDS
-    ):
+    normalized_model_id = str(model_id or "").strip().casefold()
+    if normalized_family == "auk" and normalized_model_id in _AUK_FLASH_MODEL_IDS:
         for name in _AUK_FLASH_BASE_ONLY_OPTIONS:
             parameters.pop(name, None)
     if normalized_family == "pocket_tts" and model_id.startswith("pocket_tts_french_"):
@@ -546,16 +631,30 @@ def request_parameters_for_model(
             default_source="pandrator_policy",
             description="French uses Kyutai's 0.3 default; audio.cpp's fallback is 0.7.",
         )
+    if (
+        normalized_family == "zonos3"
+        and normalized_model_id not in _ZONOS3_RAW_REFERENCE_MODEL_IDS
+    ):
+        # Reference mode needs zac-encoder.gguf and ssl-teacher.gguf, which
+        # only the raw-reference package installs.
+        parameters.pop("speaker_mode", None)
     if normalized_family == "voxtral_tts":
         parameters["max_tokens"]["description"] = (
             "Generated audio frames per segment (80 ms each), not text tokens."
         )
+    if normalized_family == "index_tts2" and not normalized_model_id.startswith("index_tts2_5"):
+        # IndexTTS2.0 refuses text_normalization=false, its only use.
+        parameters.pop("text_normalization", None)
+    if normalized_family == "fireredtts3" and "instruct" in normalized_model_id:
+        guidance = parameters.get("guidance_scale")
+        if guidance is not None:
+            guidance.pop("default", None)
+            guidance["default_note"] = "1.2 for voice design, 2 when cloning."
     if normalized_family == "irodori_tts" and "num_inference_steps" in parameters:
         steps = parameters["num_inference_steps"]
-        normalized_model = str(model_id or "").strip().casefold()
-        if normalized_model in _IRODORI_MF_MODEL_IDS:
+        if normalized_model_id in _IRODORI_MF_MODEL_IDS:
             steps["default"] = 4
-        elif normalized_model in _IRODORI_RF_MODEL_IDS:
+        elif normalized_model_id in _IRODORI_RF_MODEL_IDS:
             steps.setdefault("default", 40)
     return parameters
 

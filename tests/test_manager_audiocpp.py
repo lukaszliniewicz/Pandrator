@@ -17,9 +17,11 @@ from pandrator_manager.components.audiocpp import (
     AUDIO_CPP_VERSION,
     MODEL_PACKAGES,
     SUPPORTED_MODEL_IDS,
+    component_download_bytes,
     resolve_assets,
     server_config,
 )
+from pandrator_manager.components.builtin import AudioCppComponentDriver
 from pandrator_manager.components.catalog import PRESENTATIONS, presentation_for
 from pandrator_manager.components.slots import (
     active_component_path,
@@ -248,14 +250,14 @@ class AudioCppManagerTests(unittest.TestCase):
         self.assertEqual(1, len(assets))
         self.assertEqual("cuda_binary", assets[0].kind)
         self.assertEqual(
-            "audio-v0.9.3-bin-ubuntu-x64-cuda12.8-colab.tar.gz",
+            "audio-v0.9.6-bin-ubuntu-x64-cuda12.8-colab.tar.gz",
             assets[0].name,
         )
         self.assertEqual(
-            "5be3e8d515fb244387de87958668ebb729d9442de6a53df12e4c718ea918419d",
+            "0cd6629b4e328a21bcf4a2359fe7ed615e1dc562073d01c8723c45cb7b724ffe",
             assets[0].sha256,
         )
-        self.assertEqual("0.9.3", assets[0].version)
+        self.assertEqual("0.9.6", assets[0].version)
         self.assertEqual(AUDIO_CPP_RELEASE_BASE, assets[0].release_base)
         self.assertEqual(
             f"{assets[0].release_base}/{assets[0].name}", assets[0].url
@@ -772,6 +774,97 @@ class AudioCppManagerTests(unittest.TestCase):
             self.assertFalse(retried["reused"])
             self.assertEqual(result["revision"], retried["revision"])
             self.assertEqual(2, run.call_count)
+
+    def test_miotts_installs_with_its_codec_and_the_server_is_pointed_at_it(self):
+        # A 0.9.6 server looked for MioCodec in the converter's scratch folder
+        # without the family-prefixed session option.
+        model, codec = MODEL_PACKAGES["miotts_1_7b_q8_0"], MODEL_PACKAGES["miocodec_q8_0"]
+        self.assertEqual("component", codec.role)
+        self.assertNotIn(codec.id, SUPPORTED_MODEL_IDS)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            application = create_application(root / "workspace")
+            plan = application.plan(
+                kind=OperationKind.INSTALL,
+                desired={
+                    "audio_cpp": DesiredComponentState(
+                        compute=ComputeVariant.CPU, options={"models": [model.id]}
+                    )
+                },
+                persist=False,
+            )
+            stage = next(task for task in plan.tasks if task.kind == "stage_audio_cpp")
+            self.assertEqual([model.id], stage.inputs["models"])
+            self.assertEqual(
+                component_download_bytes(model.id) + component_download_bytes(codec.id) + 1024**3,
+                stage.estimated_download_bytes,
+            )
+            archive = root / "audio-cpp-runtime.zip"
+            _write_audio_cpp_archive(archive, application.context.system, [model.id, codec.id])
+            execution = OperationTaskContext(
+                context=application.context,
+                store=application.store,
+                registry=application.registry,
+                supervisor=None,
+                operation=SimpleNamespace(id="audio-cpp-miotts"),
+                plan=plan,
+                prior_results={},
+                cancellation=CancellationToken(),
+            )
+            digests = {}
+
+            def install_model(spec):
+                argv = list(spec.argv)
+                package = MODEL_PACKAGES[argv[3]]
+                models_root = Path(argv[argv.index("--models-root") + 1])
+                for path, sha256 in zip(
+                    package.required_paths(models_root), package.sha256, strict=True
+                ):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(package.id.encode())
+                    digests[path] = sha256
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with (
+                mock.patch(
+                    "pandrator_manager.operations.handlers.ArtifactDownloader.download",
+                    return_value=archive,
+                ),
+                mock.patch(
+                    "pandrator_manager.operations.handlers.CommandRunner.run",
+                    side_effect=install_model,
+                ) as run,
+                mock.patch.object(
+                    FilesystemTaskHandler, "_sha256_file", side_effect=lambda path: digests[path]
+                ),
+            ):
+                result = FilesystemTaskHandler().execute(execution, stage)
+
+            self.assertEqual(
+                [model.id, codec.id], [call.args[0].argv[3] for call in run.call_args_list]
+            )
+            target = Path(result["staged_path"])
+            self.assertEqual([model.id], result["models"])
+            self.assertEqual([codec.id], result["components"])
+            config = json.loads((target / "server.json").read_text(encoding="utf-8"))
+            self.assertEqual([model.id], [entry["id"] for entry in config["models"]])
+            self.assertEqual(
+                {
+                    "miotts.codec_model_path":
+                        "models/MioCodec-25Hz-44.1kHz-v2-GGUF/miocodec-25hz-44khz-v2-q8_0.gguf"
+                },
+                config["models"][0]["session_options"],
+            )
+            self.assertTrue((target / config["models"][0]["session_options"]["miotts.codec_model_path"]).is_file())
+            install = json.loads((target / "install.json").read_text(encoding="utf-8"))
+            self.assertEqual(([model.id], [codec.id]), (install["models"], install["components"]))
+            receipt = json.loads(codec.marker_path(target / "models").read_text(encoding="utf-8"))
+            self.assertTrue(receipt["provenance"]["digest_verified"])
+
+            # Without its codec the model is not installed, so the next plan adds it back.
+            self.assertEqual((model.id,), AudioCppComponentDriver.installed_model_ids(target))
+            codec.required_paths(target / "models")[0].unlink()
+            self.assertEqual((), AudioCppComponentDriver.installed_model_ids(target))
 
     def test_audio_cpp_stage_revision_is_stable_for_reuse_and_scoped_to_operation(self):
         with tempfile.TemporaryDirectory() as directory:

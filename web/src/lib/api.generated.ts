@@ -2450,6 +2450,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/export-audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audio version an export with no run chosen would use
+         * @description Read-only. Names the one current assembled audio an export that selects no generation run would use, or lists the candidates when it cannot tell, each with its run, whether that run can be exported, its recast side, assembly time and plan revision. Never changes the choice. A named version with no assembly_id (audio with no assembly record) is not bound to an export planned from it: an assembly completed before the export runs may be used instead.
+         */
+        get: operations["getExportAudioVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/forks": {
         parameters: {
             query?: never;
@@ -5789,7 +5809,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.16.0
+             * @default 0.16.1
              */
             application_version?: string;
             /** Canonical Origin */
@@ -19253,6 +19273,80 @@ export interface operations {
         responses: {
             /** @description Document and subtitle revisions */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getExportAudioVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version, the candidates, or neither */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        candidates: {
+                            active_revision: boolean;
+                            artifact_id: string;
+                            /** Format: date-time */
+                            assembled_at: string;
+                            assembly_id: string | null;
+                            audio_version_side: ("before" | "after") | null;
+                            generation_run_id: string | null;
+                            plan_revision_id: string | null;
+                            plan_revision_number: number | null;
+                            run_exportable: boolean | null;
+                            run_sequence_number: number | null;
+                            run_status: string | null;
+                        }[];
+                        /** @enum {string} */
+                        status: "named" | "ambiguous" | "none";
+                        version: {
+                            active_revision: boolean;
+                            artifact_id: string;
+                            /** Format: date-time */
+                            assembled_at: string;
+                            assembly_id: string | null;
+                            audio_version_side: ("before" | "after") | null;
+                            generation_run_id: string | null;
+                            plan_revision_id: string | null;
+                            plan_revision_number: number | null;
+                            run_exportable: boolean | null;
+                            run_sequence_number: number | null;
+                            run_status: string | null;
+                        } | null;
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Session not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

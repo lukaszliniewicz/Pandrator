@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .audio_cpp_inventory_data import family_metadata as family_metadata
+from .audio_cpp_inventory_data import family_takes_reference_text
 from .audio_cpp_inventory_data import inventory as inventory
 from .audio_cpp_segmentation import NATIVE_SPLIT_NOTE, NATIVE_SPLIT_ONLY_FAMILIES
 from .language_capabilities import (
@@ -92,7 +93,9 @@ def _curated(package: dict[str, Any]) -> dict[str, Any]:
         "irodori_tts_v4_1_small_mf_q8_0",
     }:
         result.update(voice_mode="optional_cloning", reference_audio="optional", reference_text="unverified")
-        result.setdefault("upstream_features", {}).update(voice_cloning=True, voice_design=True)
+        result.setdefault("upstream_features", {}).update(
+            voice_cloning=True, voice_design=True, instructions=True
+        )
     if model in {"irodori_tts_500m_v3_f16", "irodori_tts_500m_v3_q8_0"}:
         result.update(voice_mode="optional_cloning", reference_audio="optional", reference_text="unverified")
         result.setdefault("upstream_features", {}).update(voice_cloning=True, voice_design=False)
@@ -137,6 +140,29 @@ def _curated(package: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+# The Manager installs these sibling-GGUF speech layouts (its
+# MULTI_FILE_SPEECH_LAYOUTS); the two lists must agree.
+_MULTI_FILE_SPEECH_LAYOUTS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "zonos2_q8_0": ("zonos2", ("zonos2-q8_0.gguf", "dac.gguf", "spk-encoder.gguf")),
+    "zonos3_mini_ptq": ("zonos3", ("backbone-ptq.gguf", "zac-keep2.gguf", "spk-encoder.gguf")),
+    "zonos3_mini_ptq_raw_reference": (
+        "zonos3",
+        (
+            "backbone-ptq.gguf",
+            "zac-keep2.gguf",
+            "spk-encoder.gguf",
+            "zac-encoder.gguf",
+            "ssl-teacher.gguf",
+        ),
+    ),
+    "lfm3_audio_2b_q8_0": ("lfm3_audio", ("LFM3-Audio-2B-Q8_0.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf")),
+    "lfm3_audio_2b_f16": ("lfm3_audio", ("LFM3-Audio-2B-F16.gguf", "mmproj-LFM3-Audio-2B-F16.gguf")),
+    "lfm3_audio_2b_bf16": ("lfm3_audio", ("LFM3-Audio-2B-BF16.gguf", "mmproj-LFM3-Audio-2B-BF16.gguf")),
+    "lfm3_audio_2b_q4_k_m": ("lfm3_audio", ("LFM3-Audio-2B-Q4_K_M.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf")),
+    "lfm3_audio_2b_q4_0": ("lfm3_audio", ("LFM3-Audio-2B-Q4_0.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf")),
+}
+
+
 def _package_availability(package: dict[str, Any], speech_route: bool) -> dict[str, str]:
     available = package.get("availability") or {}
     if not speech_route:
@@ -173,13 +199,30 @@ def _package_availability(package: dict[str, Any], speech_route: bool) -> dict[s
     xtts_layout = package.get("family") == "xtts_v2" and xtts_gpt is not None and len(files) == 3 and {
         item.get("path") for item in files
     } == {xtts_gpt, "xtts-v2-vocoder-f16.gguf", "mel_norms.bin"}
+    reviewed = _MULTI_FILE_SPEECH_LAYOUTS.get(str(package.get("id")))
+    multi_file_layout = (
+        reviewed is not None
+        and package.get("family") == reviewed[0]
+        and len(files) == len(reviewed[1])
+        and {item.get("path") for item in files} == set(reviewed[1])
+    )
     if (
         package.get("format") != "gguf"
-        or (len(gguf_files) != 1 and not lfm_layout and not xtts_layout)
+        or (
+            len(gguf_files) != 1
+            and not lfm_layout
+            and not xtts_layout
+            and not multi_file_layout
+        )
     ):
         return {
             "status": "catalogued_only",
             "reason": "This package layout needs a dedicated installation adapter.",
+        }
+    if package.get("family") == "miotts":
+        return {
+            "status": "installable",
+            "reason": "Available through Pandrator Manager, which also installs its MioCodec decoder (299 MB); installation and a compatible runtime are required.",
         }
     return {
         "status": "installable",
@@ -498,6 +541,9 @@ def package_metadata(model_id: str) -> dict[str, Any]:
             result[key].update(value)
         else:
             result[key] = copy.deepcopy(value)
+    if not family_takes_reference_text(package["family"]):
+        # The request builder withholds the transcript from these families.
+        result["reference_text"] = "not_used"
     if result["voice_mode"] == "unknown" and speech_route:
         speech_route = False
         result["pandrator_features"]["speech_generation"] = "unverified"
@@ -563,7 +609,7 @@ def package_metadata(model_id: str) -> dict[str, Any]:
         capability_notes = _capability_notes(
             capability_notes,
             [
-                "FireRed Instruct supports instructions, emotion control, and voice design only without reference audio; clone mode uses the instruction field as the reference transcript."
+                "FireRed Instruct follows a description only without reference audio, where it designs the voice; with a reference recording it clones that voice from the recording and its transcript, without delivery directions."
             ],
         )
     result["pandrator_features"].update(

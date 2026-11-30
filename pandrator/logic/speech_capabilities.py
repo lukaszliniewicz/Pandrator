@@ -541,7 +541,7 @@ def capabilities_for_model(
     elif audio_cpp and normalized in _IRODORI_DESIGN_MODELS:
         profile.update(status="documented", dialect="instructions", instructions="field",
             instruction_scope=["request"], voice_design=True,
-            instruction_kind="voice_description", instruction_transport="options.instruction",
+            instruction_kind="voice_description", instruction_transport="options.instruct",
             emotion={"mode": "open_description", "tags": []})
         profile["notes"].append("The description changes voice identity; linked reference remains available; phrase delivery is not controlled.")
     elif audio_cpp and normalized in _IRODORI_500_MODELS:

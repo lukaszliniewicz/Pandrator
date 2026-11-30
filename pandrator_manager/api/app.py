@@ -980,12 +980,14 @@ def create_api(
     @api.get("/v1/doctor")
     def doctor():
         return jsonify(
-            application.doctor(supervisor=supervisor).model_dump(mode="json")
+            application.doctor(supervisor=supervisor, stop=api_shutdown).model_dump(
+                mode="json"
+            )
         )
 
     @api.get("/v1/diagnostics/bundle")
     def diagnostics_bundle():
-        bundle = build_diagnostic_bundle(application, supervisor)
+        bundle = build_diagnostic_bundle(application, supervisor, stop=api_shutdown)
         return send_file(
             BytesIO(bundle.payload),
             mimetype="application/zip",

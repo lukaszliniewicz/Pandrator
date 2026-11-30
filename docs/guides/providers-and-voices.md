@@ -91,11 +91,11 @@ starting generation.
 
 ## audio.cpp runtime versions
 
-The Manager pins audio.cpp **0.9.3** for Linux CPU/Vulkan/CUDA and Windows
+The Manager pins audio.cpp **0.9.6** for Linux CPU/Vulkan/CUDA and Windows
 CPU/Vulkan/CUDA, with SHA-256-verified upstream archives. Linux CPU and Vulkan
 use the portable builds. Windows CUDA uses the 12.4 binary plus its bundled
 cudart runtime archive. Linux CUDA uses the upstream
-`audio-v0.9.3-bin-ubuntu-x64-cuda12.8-colab.tar.gz` binary best-effort: the
+`audio-v0.9.6-bin-ubuntu-x64-cuda12.8-colab.tar.gz` binary best-effort: the
 colab tag means it was built for Colab (CUDA 12.8), it ships without a bundled
 runtime. It needs a compatible NVIDIA driver and system CUDA 12 libraries
 (including cuBLAS and cuFFT), NCCL 2, and OpenSSL 3. It has not been tested on
@@ -106,8 +106,47 @@ Saved model IDs, voices and generation settings stay selected. Download manifest
 are independently pinned; a catalogue refresh can advance weight revisions and
 require replacement downloads even when a model's name stays the same.
 
-The catalogue contains 130 families and 413 packages, including the retained
-legacy Kitten TTS 2 package. New speech routes include English Phonon, seven-language
+The catalogue contains 152 families and 480 packages, including the retained
+legacy Kitten TTS 2 package. audio.cpp 0.9.6 adds seven speech families.
+ZONOS3-Mini (1.2 GB) and ZONOS2 (8.8 GB) clone a voice from a reference
+recording in nine languages and need no transcript. VoxMel clones English and
+Mandarin voices and needs the reference's exact transcript, as does M5-TTS
+VoiceClone; M5's CustomVoice checkpoint has one trained speaker. PocketTTS Small
+speaks English with its built-in Alba voice or a cloned one. tiny-voca is a
+20 MB English model with a male and a female voice. LFM3-Audio speaks 18
+languages with a female and a male voice each and cannot clone; its LFM Open
+License limits free commercial use to organisations under USD 10 million yearly
+revenue. ZONOS and VoxMel have no built-in voices, so Pandrator asks for a
+reference recording, which keeps one voice through a book.
+
+A voice's reference transcript goes only to models whose audio.cpp contract
+reads one; Sopro, Irodori, KugelAudio, Confucius4 and the ZONOS and PocketTTS
+models refuse it, and Chatterbox, IndexTTS2 and MioTTS clone from the recording
+alone. VoxCPM2 uses the transcript only with its new ultimate cloning setting
+on, which continues from the reference recording itself. KugelAudio keeps its
+built-in voices: 0.9.6 can clone with it, but the published model files leave
+out the reference encoder that needs. MioTTS decodes through a separate MioCodec
+file; the Manager now installs it with the model (299 MB) and removes it with
+the last MioTTS package. Before Manager 0.9.33 MioTTS could not generate.
+
+Fish Audio S2 Pro also needs the transcript when it clones, so Pandrator asks for
+it before sending the recording, as it does for F5-TTS, GLM-TTS and ZipVoice.
+MagpieTTS voices keep their per-language names in the voice list, but requests
+now carry the speaker's own name (Aria, Jason, John, Leo or Sofia): audio.cpp
+0.9.6 refuses the full name, so Magpie could not speak on it before 0.16.1.
+OmniVoice lists each tuning option once.
+
+VibeVoice never spoke through Pandrator before 0.16.1: it reads only lines that
+name a speaker ("Speaker 1: ..."), and Pandrator sent plain text. Each block now
+goes as one such line. VibeVoice has no built-in voices, so it is now a cloning
+model: Pandrator asks for a reference recording (10 to 20 seconds is plenty) and
+no transcript, and that recording keeps one voice through a book.
+
+Moving to 0.9.6 downloads no speech model again: every speech package keeps its
+files. Drama 3's repository has since replaced its files with a new checkpoint
+(16 to 23 GB each); Pandrator stays on the weights it was reviewed with.
+
+Speech routes added in 0.9.3 include English Phonon, seven-language
 Ming 3.0 TTS, XTTS v2 and experimental English/Chinese Ming 3.0 Audio. XTTS needs
 a linked WAV reference and uses the non-commercial Coqui Public Model License.
 Phonon uses a preset latent voice and cannot clone a reference recording.
@@ -135,7 +174,7 @@ new enums, text controls and defaults. Load/session controls remain part of the
 managed package configuration. The catalogue also lists new recognition,
 restoration and other audio models; catalogue membership does not imply a
 corresponding Pandrator workflow or acoustic verification. See the
-[release](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.3).
+[release](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.6).
 
 ### Drama 3
 

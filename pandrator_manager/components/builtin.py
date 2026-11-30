@@ -29,6 +29,8 @@ from .audiocpp import (
     AUDIO_CPP_VERSION,
     MODEL_PACKAGES,
     SUPPORTED_MODEL_IDS,
+    component_download_bytes,
+    component_packages,
     resolve_assets,
     source_markers_for,
 )
@@ -519,10 +521,15 @@ class AudioCppComponentDriver(MarkerComponentDriver):
             item.get("id") for item in config["models"]
             if isinstance(item, dict) and isinstance(item.get("id"), str)
         }
+        # A model counts only with the components it runs on.
         return tuple(
             package.id for package in MODEL_PACKAGES.values()
             if package.id in configured
-            and all(path.is_file() for path in package.required_paths(active / "models"))
+            and all(
+                path.is_file()
+                for item in (package, *component_packages((package.id,)))
+                for path in item.required_paths(active / "models")
+            )
         )
 
     @staticmethod
@@ -681,6 +688,10 @@ class AudioCppComponentDriver(MarkerComponentDriver):
         }
         models_to_download = list(dict.fromkeys([*added_models, *model_refreshes]))
         model_download_bytes = sum(model_sizes[model_id] for model_id in models_to_download)
+        model_download_bytes += sum(
+            component_download_bytes(component.id)
+            for component in component_packages(models_to_download)
+        )
         previous_compute = (
             inspection.resolved.compute
             if has_verified_install and inspection.resolved is not None

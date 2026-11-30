@@ -437,8 +437,11 @@ def test_irodori_exact_variants_and_reference_behavior(model: str, supported: bo
     payload = _payload(model, **settings)
     assert payload["options"]["no_ref"] is True
     if supported:
-        assert payload["options"]["instruction"] == "A warm voice"
+        # The spec's name; 0.9.3 and 0.9.6 also take the legacy "instruction".
+        assert payload["options"]["instruct"] == "A warm voice"
+        assert "instruction" not in payload["options"]
     else:
+        assert "instruct" not in payload["options"]
         assert "instruction" not in payload["options"]
     linked = _payload(model, audio_cpp_voice_ref={"sample_id": "local"}, audio_cpp_options={"no_ref": True}, **settings)
     assert linked["options"]["no_ref"] is False

@@ -94,7 +94,7 @@ def test_non_tts_native_fields_are_not_projected_or_selected(family, forbidden):
 @pytest.mark.parametrize(
     ("family", "model", "forbidden"),
     (
-        ("lfm2_audio", "lfm2_audio_1_5b_f16", "stream_frames_per_event"),
+        ("lfm2_audio", "lfm2_audio_1_5b_f16", "text_temperature"),
         ("dots_tts", "dots_tts_mf_q8_0", "vocoder_merge_steps"),
     ),
 )
@@ -110,6 +110,15 @@ def test_additional_operation_specific_fields_reject_selected_and_legacy_options
         ValueError, match=re.escape(f"Unknown audio.cpp option '{forbidden}'")
     ):
         _payload(model, audio_cpp_options={forbidden: None})
+
+
+def test_a_saved_streaming_option_is_dropped_not_refused():
+    # Offline generation ignores stream_* options, and some were offered
+    # before 0.16.1, so a saved value must not fail the request.
+    model = "lfm2_audio_1_5b_f16"
+    assert "stream_frames_per_event" not in request_parameters_for_family("lfm2_audio")
+    payload = _payload(model, audio_cpp_model_settings={model: {"stream_frames_per_event": 4}})
+    assert "stream_frames_per_event" not in payload.get("options", {})
 
 
 @pytest.mark.parametrize(
@@ -140,12 +149,19 @@ def test_non_tts_native_fields_are_rejected_from_selected_and_legacy_options(
     "model", ("moss_ttsd_q4_k_codec_f16", "vibevoice_1_5b_q8_0")
 )
 def test_legacy_options_reject_server_reference_paths_but_keep_unknown_fields(model):
+    # VibeVoice refuses to run without a linked reference, so give it one.
+    linked = (
+        {"audio_cpp_voice_ref": {"sample_id": "managed-reference"}}
+        if model.startswith("vibevoice")
+        else {}
+    )
     with pytest.raises(
         ValueError, match=re.escape("Unknown audio.cpp option 'voice_samples'")
     ):
         _payload(
             model,
             audio_cpp_options={"voice_samples": "/srv/private/reference.wav"},
+            **linked,
         )
 
     payload = _payload(

@@ -7,7 +7,11 @@ from .audio_cpp_catalogue import family_metadata, speech_model_catalog
 from .audio_cpp_inventory_data import inventory
 from .audio_cpp_parameters import request_parameters_for_model
 from .audio_cpp_segmentation import narration_character_policy
-from .preset_voice_metadata import CLASSIC_KITTEN_PRESETS, decorate_preset_voices
+from .preset_voice_metadata import (
+    CLASSIC_KITTEN_PRESETS,
+    LFM3_AUDIO_VOICES,
+    decorate_preset_voices,
+)
 
 OPENAI_ADAPTER = "openai_compatible"
 AUDIO_CPP_ADAPTER = "audio_cpp"
@@ -189,7 +193,14 @@ def _audio_cpp_model_preset(model: dict) -> list[str] | None:
             if "_jp_" in model_id
             else ["us_male", "us_female", "uk_male", "uk_female"]
         )
-    if family in {"kitten_tts2", "kugelaudio", "neutts", "plapre", "voxtral_tts", "ming3_tts", "ming3_audio"}:
+    if family == "lfm3_audio":
+        return list(LFM3_AUDIO_VOICES)
+    if family == "pocket_tts_small":
+        return ["alba"]
+    if family in {
+        "kitten_tts2", "kugelaudio", "m5_tts", "neutts", "plapre", "tiny_voca",
+        "voxtral_tts", "ming3_tts", "ming3_audio",
+    }:
         options = family_metadata(family).get("options", {}).get("request", [])
         return next(
             (
@@ -229,6 +240,8 @@ for _audio_cpp_model in AUDIO_CPP_MODEL_CATALOG:
         _audio_cpp_default_voice = "af_heart"
     elif str(_audio_cpp_model.get("family") or "") == "voxtral_tts":
         _audio_cpp_default_voice = "casual_male"
+    elif str(_audio_cpp_model.get("family") or "") == "lfm3_audio":
+        _audio_cpp_default_voice = "american_english_female"
     elif (
         str(_audio_cpp_model.get("family") or "") == "qwen3_tts"
         and "customvoice" in _audio_cpp_model_id

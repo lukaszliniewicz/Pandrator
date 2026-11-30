@@ -1635,6 +1635,28 @@ export type OutputAssembly = {
   updated_at?: string;
 };
 
+export type ExportAudioVersion = {
+  assembly_id: string | null;
+  artifact_id: string;
+  generation_run_id: string | null;
+  run_sequence_number: number | null;
+  /** The run's status; `run_exportable` says whether an export may name it. */
+  run_status?: string | null;
+  run_exportable?: boolean | null;
+  /** Which side of a recast run this assembly was made from. */
+  audio_version_side?: 'before' | 'after' | null;
+  plan_revision_id: string | null;
+  plan_revision_number: number | null;
+  active_revision: boolean;
+  assembled_at: string;
+};
+
+export type ExportAudioDescription = {
+  status: 'named' | 'ambiguous' | 'none';
+  version: ExportAudioVersion | null;
+  candidates: ExportAudioVersion[];
+};
+
 export type UsageSummary = {
   total_cost_usd?: number | null;
   commercial?: boolean;

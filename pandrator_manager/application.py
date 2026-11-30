@@ -39,6 +39,15 @@ class OperationQueue(Protocol):
     def enqueue(self, operation_id: str) -> None: ...
 
 
+class _DoctorRun:
+    """One Doctor inspection under way, which later requests wait for and share."""
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.report: DoctorReport | None = None
+        self.error: BaseException | None = None
+
+
 class ManagerApplication:
     def __init__(
         self,
@@ -66,6 +75,8 @@ class ManagerApplication:
         # share this process-local lock.  It is intentionally owned by the
         # application so every composition path can use the same instance.
         self.lifecycle_lock = threading.RLock()
+        self._doctor_lock = threading.Lock()
+        self._doctor_run: _DoctorRun | None = None
 
     def configure_release_trust(self, trust_root: TrustStore) -> None:
         """Inject a test/release-qualification root at the composition boundary."""
@@ -135,13 +146,48 @@ class ManagerApplication:
             active_operation_id=active[0].id if active else None,
         )
 
-    def doctor(self, *, supervisor=None) -> DoctorReport:
-        return ManagerDoctor(
-            self.context,
-            self.store,
-            self.registry,
-            supervisor=supervisor,
-        ).inspect()
+    def doctor(
+        self, *, supervisor=None, stop: threading.Event | None = None
+    ) -> DoctorReport:
+        """Inspect the workspace, or share an inspection already under way.
+
+        The inspection reads the whole application database. A client that
+        gives up waiting and asks again joins the running inspection instead
+        of starting a second full read beside it. ``stop`` abandons that read
+        when the Manager shuts down.
+        """
+
+        with self._doctor_lock:
+            run = self._doctor_run
+            leading = run is None
+            if run is None:
+                run = self._doctor_run = _DoctorRun()
+        if not leading:
+            run.done.wait()
+            if run.report is None:
+                raise ManagerError(
+                    "doctor_failed",
+                    "The Doctor inspection this request joined did not finish.",
+                    None,
+                    500,
+                ) from run.error
+            return run.report
+        try:
+            run.report = ManagerDoctor(
+                self.context,
+                self.store,
+                self.registry,
+                supervisor=supervisor,
+                stop=stop,
+            ).inspect()
+            return run.report
+        except BaseException as error:
+            run.error = error
+            raise
+        finally:
+            with self._doctor_lock:
+                self._doctor_run = None
+            run.done.set()
 
     def legacy_report(self) -> LegacyImportReport | None:
         return LegacyImporter(

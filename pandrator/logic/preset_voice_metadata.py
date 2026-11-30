@@ -21,7 +21,7 @@ from .audio_cpp_inventory_data import family_metadata, inventory
 
 _AUDIO_CPP_SOURCE = (
     "https://github.com/0xShug0/audio.cpp/blob/"
-    "41c1f8ffa0d13a1b7e366e30ea5fe5ab8d169d48/docs/models/"
+    "04a37f2e80ff2dbcdd84cc67848a970bd02a73e0/docs/models/"
 )
 _LANGUAGES = {
     "ar": "Arabic",
@@ -61,6 +61,31 @@ _MAGPIE = {
     "HI-IN": "hi",
     "JA-JP": "ja",
 }
+# LFM3-Audio names each voice after its language: <language>_<gender>.
+_LFM3_LANGUAGES = {
+    "arabic": ("Arabic", "ar"),
+    "danish": ("Danish", "da"),
+    "german": ("German", "de"),
+    "greek": ("Greek", "el"),
+    "british_english": ("British English", "en-gb"),
+    "american_english": ("American English", "en"),
+    "finnish": ("Finnish", "fi"),
+    "french": ("French", "fr"),
+    "hebrew": ("Hebrew", "he"),
+    "italian": ("Italian", "it"),
+    "japanese": ("Japanese", "ja"),
+    "korean": ("Korean", "ko"),
+    "dutch": ("Dutch", "nl"),
+    "polish": ("Polish", "pl"),
+    "portuguese": ("Portuguese", "pt"),
+    "spanish": ("Spanish", "es"),
+    "swedish": ("Swedish", "sv"),
+    "turkish": ("Turkish", "tr"),
+    "chinese": ("Chinese", "zh"),
+}
+LFM3_AUDIO_VOICES = tuple(
+    f"{region}_{gender}" for region in _LFM3_LANGUAGES for gender in ("female", "male")
+)
 _KITTEN_PRESETS = {
     str(voice).lower()
     for option in family_metadata("kitten_tts2").get("options", {}).get("request", [])
@@ -273,6 +298,19 @@ def preset_voice_info(family: str, model: str, voice: str) -> dict[str, Any]:
                 label="Native accent: British English",
                 accent="British",
             )
+    if family == "pocket_tts_small" and key == "alba":
+        return _info("Alba", language="en")
+    if family == "tiny_voca" and key in {"m2", "f2"}:
+        gender = "male" if key == "m2" else "female"
+        return _info(f"{gender.title()} ({voice})", gender, "en")
+    if family == "lfm3_audio":
+        match = re.fullmatch(r"([a-z_]+)_(female|male)", key)
+        if match and match.group(1) in _LFM3_LANGUAGES:
+            label, language = _LFM3_LANGUAGES[match.group(1)]
+            gender = match.group(2)
+            return _info(f"{label} · {gender.title()}", gender, language, label=label)
+    if family == "m5_tts" and "customvoice" in model and key == "1":
+        return _info("Speaker 1", label="Voice language not documented")
     if family == "neutts" and key in _NEUTTS_PRESETS:
         return _info(voice.title(), label="Voice language not documented")
     if family == "supertonic" and re.fullmatch(r"[fm][1-5]", key):
@@ -367,6 +405,10 @@ def _preferred(family: str) -> dict[str, str]:
         }
     if family == "kugelaudio":
         return {"de": "default", "en": "english_female", "en-gb": "english_female"}
+    if family == "lfm3_audio":
+        return {language: f"{region}_female" for region, (_, language) in _LFM3_LANGUAGES.items()}
+    if family == "tiny_voca":
+        return {"en": "M2"}
     return {}
 
 
@@ -451,6 +493,8 @@ def decorate_preset_voices(service: dict[str, Any], *, include_defaults: bool = 
             "magpie_tts": "Magpie-Multilingual.EN-US.Sofia",
             "kitten_tts2": "Bruno",
             "kugelaudio": "default",
+            "lfm3_audio": "american_english_female",
+            "tiny_voca": "M2",
         }.get(family, "")
         selected = str((service.get("default_voices") or {}).get(model) or "")
         if not selected and model == service.get("default_model"):
