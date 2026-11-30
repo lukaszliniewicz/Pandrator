@@ -44,7 +44,9 @@ def export_audio_paths() -> dict:
                     "selects no generation run would use, or lists the candidates when "
                     "it cannot tell, each with its run, whether that run can be exported, "
                     "its recast side, assembly time and plan revision. Never changes "
-                    "the choice."
+                    "the choice. A named version with no assembly_id (audio with no "
+                    "assembly record) is not bound to an export planned from it: an "
+                    "assembly completed before the export runs may be used instead."
                 ),
                 "security": [
                     {"cookieAuth": []},

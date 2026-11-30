@@ -199,7 +199,11 @@ instead of substituting current settings. Returned origins make this explicit.
    effective value; check it and its origin (a voiceover over sound normally
    wants `mixed`). Read `export_audio` before executing: it names the audio
    version the export will use (run, assembly time, plan revision), or lists
-   `candidates` when it cannot tell. Each says `run_exportable`: plan again
+   `candidates` when it cannot tell. A named `version` whose `assembly_id` is
+   null (audio with no assembly record) is not bound to the export: if another
+   assembly completes before the export runs, the export may use that one
+   instead, so do not assemble between planning and executing. Each says
+   `run_exportable`: plan again
    with the `generation_run_id` (and `audio_version_side`, when it has one) of
    a candidate where it is true. For a candidate whose run is not exportable,
    read its `run_status`: wait for a `running`, `queued`, `pausing` or `pause_requested` run (or

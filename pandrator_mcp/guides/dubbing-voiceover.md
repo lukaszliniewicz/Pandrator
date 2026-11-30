@@ -166,7 +166,10 @@ it reuses or prepares and reports `speech_timing`. Without a run ID the export
 uses the session's current assembly, the one made from the active speech plan.
 Read `export_audio` before executing: it names the version the export will use
 (its run, assembly time and plan revision), or, when it cannot tell, lists
-`candidates`. Each says `run_exportable`; pick one where it is true and plan
+`candidates`. A named `version` whose `assembly_id` is null (audio with no
+assembly record) is not bound to the export: if another assembly completes
+before the export runs, the export may use that one instead, so do not
+assemble between planning and executing. Each says `run_exportable`; pick one where it is true and plan
 again with its `generation_run_id` and, when it has one, its
 `audio_version_side` (a recast run's `before` and `after` assemblies). For a
 candidate whose run is not exportable, read its `run_status`: wait for a

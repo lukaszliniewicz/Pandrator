@@ -2459,7 +2459,7 @@ export interface paths {
         };
         /**
          * Audio version an export with no run chosen would use
-         * @description Read-only. Names the one current assembled audio an export that selects no generation run would use, or lists the candidates when it cannot tell, each with its run, whether that run can be exported, its recast side, assembly time and plan revision. Never changes the choice.
+         * @description Read-only. Names the one current assembled audio an export that selects no generation run would use, or lists the candidates when it cannot tell, each with its run, whether that run can be exported, its recast side, assembly time and plan revision. Never changes the choice. A named version with no assembly_id (audio with no assembly record) is not bound to an export planned from it: an assembly completed before the export runs may be used instead.
          */
         get: operations["getExportAudioVersion"];
         put?: never;

@@ -21,7 +21,11 @@ without first writing a temporary host file. Its normal stages are:
 5. **Assemble** — select takes and construct the intended audio sequence.
 6. **Export** — package assembled audio with format, metadata, and cover choices.
    Before executing an export plan, read its `export_audio`: the assembled
-   version it will use, or the `candidates` to choose from. Each version says
+   version it will use, or the `candidates` to choose from. A named `version`
+   whose `assembly_id` is null (audio with no assembly record) is not bound to
+   the export: if another assembly completes before the export runs, the
+   export may use that one instead, so do not assemble between planning and
+   executing. Each version says
    `run_exportable`: only a run where it is true can be named. Pick a candidate
    whose `run_exportable` is true and plan again with its `generation_run_id`
    (and its `audio_version_side`, when it has one: `before` and `after` are a
