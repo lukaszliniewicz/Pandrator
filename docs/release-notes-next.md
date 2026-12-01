@@ -17,6 +17,15 @@
   seed works as before.
 - Moving to 0.9.7 downloads no installed speech model again.
 
+## Workflow plans
+
+- A workflow plan that would generate speech and then export is refused
+  before anything runs. Generated takes reach an export only once they are
+  assembled, so such a plan synthesised every block and then exported the
+  audio assembled earlier (or the run it named), or failed when there was
+  none. The refusal names the way forward: a direct export of the audio
+  already there, or generating first and then a direct export of that run.
+
 ## Manager
 
 - `pandrator-manager update --component ID` keeps the component's stored

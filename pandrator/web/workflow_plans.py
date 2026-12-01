@@ -2004,6 +2004,53 @@ class WorkflowExecutionPlanService:
                     "remove it from reuse_stages or let it run.",
                     422,
                 )
+            generation = next(
+                (
+                    step
+                    for step in steps
+                    if step.get("stage") == "generate_audio" and _step_will_run(step)
+                ),
+                None,
+            )
+            export_settings = resolved.payload.get("settings")
+            if (
+                target_stage == "export"
+                and generation
+                and export_uses_generated_audio(
+                    workflow_kind=resolved.workflow_kind,
+                    settings=(
+                        export_settings if isinstance(export_settings, dict) else {}
+                    ),
+                )
+            ):
+                # Generation inside a continuation stops at takes; only an
+                # assembly reaches an export, and assembling stays a review
+                # step. Such an export would render the audio assembled before,
+                # or the run it names, after synthesising every block for
+                # nothing (or fail for want of any audio). The stage keeps no
+                # result of its own, so reuse_stages cannot skip it; a direct
+                # export plan runs no prerequisite and assembles a named run.
+                status = (export_audio or {}).get("status")
+                existing = {
+                    "chosen_run": " To export the chosen run as it is, plan the "
+                    "export with continuation set to false.",
+                    "named": " To export the audio assembled now, plan the "
+                    "export with continuation set to false.",
+                    "ambiguous": " To export audio generated earlier, plan the "
+                    "export with continuation set to false and the "
+                    "generation_run_id of the run you want.",
+                }.get(str(status or ""), "")
+                raise WorkflowPlanError(
+                    "export_excludes_generation",
+                    "This plan generates speech and then exports, but the "
+                    "export cannot contain the new takes: an export uses "
+                    "assembled audio, and new takes are assembled only after "
+                    f"review.{existing} To export new audio, plan the "
+                    "'generate_audio' stage, then plan the export of its run "
+                    "with continuation set to false and that generation_run_id.",
+                    422,
+                    details={"stage": "generate_audio"},
+                )
             execution_job_kind = resolved.job_kind
         else:
             steps, execution_job_kind = self._direct_steps(
