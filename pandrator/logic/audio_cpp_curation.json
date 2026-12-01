@@ -237,7 +237,7 @@
         "voice_design": false,
         "instructions": false
       },
-      "language_note": "23 documented languages. Presets select German or British English voices; accent quality varies across languages. audio.cpp 0.9.6 can clone with KugelAudio, but the published GGUF files leave out the reference encoder that needs, so only the built-in voices are offered."
+      "language_note": "23 documented languages. Presets select German or British English voices; accent quality varies across languages. audio.cpp 0.9.7 can clone with KugelAudio, but the published GGUF files leave out the reference encoder that needs, so only the built-in voices are offered."
     },
     "kitten_tts2": {
       "voice_mode": "hybrid",
@@ -1404,6 +1404,221 @@
         "url": "https://huggingface.co/vibevoice/VibeVoice-7B",
         "commercial_use": "conditional"
       }
+    },
+    "kitten_tts_mini_0_8_orig": {
+      "supported_languages": [
+        "en"
+      ]
+    },
+    "kitten_tts_2_mini_f32": {
+      "supported_languages": [
+        "en",
+        "de",
+        "es",
+        "it",
+        "pt",
+        "ru",
+        "hi",
+        "fr",
+        "da",
+        "fi",
+        "ko",
+        "nl",
+        "sv",
+        "sw",
+        "tr"
+      ],
+      "preset_voices": [
+        "da.freja",
+        "da.mads",
+        "da.rasmus",
+        "de.diana",
+        "de.edith",
+        "de.eleanor",
+        "de.felix",
+        "de.grace",
+        "de.greta",
+        "de.iris",
+        "de.jonas",
+        "de.lena",
+        "de.martha",
+        "de.otis",
+        "de.serena",
+        "de.vincent",
+        "en.danny",
+        "en.diana",
+        "en.edith",
+        "en.eleanor",
+        "en.grace",
+        "en.iris",
+        "en.martha",
+        "en.max",
+        "en.otis",
+        "en.serena",
+        "en.vincent",
+        "es.carmen",
+        "es.diana",
+        "es.diego",
+        "es.edith",
+        "es.eleanor",
+        "es.grace",
+        "es.iris",
+        "es.javier",
+        "es.lucia",
+        "es.martha",
+        "es.otis",
+        "es.serena",
+        "es.vincent",
+        "fi.aino",
+        "fi.eero",
+        "fi.helmi",
+        "fi.juho",
+        "fi.ville",
+        "fr.antoine",
+        "fr.camille",
+        "fr.chloe",
+        "fr.etienne",
+        "fr.julien",
+        "fr.louis",
+        "fr.manon",
+        "fr.mathis",
+        "hi.ananya",
+        "hi.arjun",
+        "hi.priya",
+        "hi.vikram",
+        "it.chiara",
+        "it.diana",
+        "it.edith",
+        "it.eleanor",
+        "it.giulia",
+        "it.grace",
+        "it.iris",
+        "it.luca",
+        "it.marco",
+        "it.martha",
+        "it.otis",
+        "it.serena",
+        "it.vincent",
+        "ko.jihoon",
+        "ko.minjun",
+        "ko.seoyeon",
+        "nl.bram",
+        "nl.daan",
+        "nl.fenna",
+        "nl.joris",
+        "nl.sanne",
+        "pt.beatriz",
+        "pt.camila",
+        "pt.diana",
+        "pt.edith",
+        "pt.eleanor",
+        "pt.grace",
+        "pt.iris",
+        "pt.martha",
+        "pt.otis",
+        "pt.rafael",
+        "pt.serena",
+        "pt.thiago",
+        "pt.vincent",
+        "ru.anastasia",
+        "ru.diana",
+        "ru.dmitri",
+        "ru.edith",
+        "ru.eleanor",
+        "ru.grace",
+        "ru.iris",
+        "ru.ivan",
+        "ru.martha",
+        "ru.natasha",
+        "ru.otis",
+        "ru.serena",
+        "ru.vincent",
+        "sv.astrid",
+        "sv.elsa",
+        "sv.oskar",
+        "sw.baraka",
+        "sw.juma",
+        "sw.neema",
+        "sw.zawadi",
+        "tr.elif",
+        "tr.zeynep"
+      ],
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/KittenML/kitten-tts-2-mini",
+        "commercial_use": "permitted"
+      },
+      "language_note": "Fifteen languages, each with its own voices; a voice speaks only its own language. Japanese needs phonemes prepared outside Pandrator and is not offered."
+    },
+    "kale_tts_1_nano_f32": {
+      "preset_voices": [
+        "kenzie",
+        "simone",
+        "amy",
+        "frankie",
+        "darlene",
+        "owen",
+        "toby",
+        "jack",
+        "earl",
+        "magnus"
+      ],
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/KaleComputer/kale-tts-1-nano",
+        "commercial_use": "permitted"
+      },
+      "language_note": "English: eight American voices and two British (Amy, Jack).",
+      "recommended_for": "Small English preset voices for CPU use"
+    },
+    "kale_tts_1_tiny_f32": {
+      "preset_voices": [
+        "kenzie",
+        "simone",
+        "amy",
+        "frankie",
+        "darlene",
+        "owen",
+        "toby",
+        "jack",
+        "earl",
+        "magnus"
+      ],
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/KaleComputer/kale-tts-1-tiny",
+        "commercial_use": "permitted"
+      },
+      "language_note": "English: eight American voices and two British (Amy, Jack).",
+      "recommended_for": "Small English preset voices for CPU use"
+    },
+    "pocket_tts_greek_bf16": {
+      "supported_languages": [
+        "el"
+      ],
+      "preset_voices": [
+        "eleni"
+      ],
+      "license": {
+        "name": "CC-BY-4.0",
+        "url": "https://huggingface.co/myned-ai/pocket-tts-greek",
+        "commercial_use": "permitted"
+      },
+      "language_note": "A community Greek fine-tune with one voice, Eleni. English voices and reference clones from other PocketTTS packages do not carry over."
+    },
+    "pocket_tts_greek_q8_0": {
+      "supported_languages": [
+        "el"
+      ],
+      "preset_voices": [
+        "eleni"
+      ],
+      "license": {
+        "name": "CC-BY-4.0",
+        "url": "https://huggingface.co/myned-ai/pocket-tts-greek",
+        "commercial_use": "permitted"
+      },
+      "language_note": "A community Greek fine-tune with one voice, Eleni. English voices and reference clones from other PocketTTS packages do not carry over."
     }
   },
   "language_support": {

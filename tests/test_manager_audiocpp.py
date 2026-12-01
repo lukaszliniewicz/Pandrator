@@ -251,14 +251,14 @@ class AudioCppManagerTests(unittest.TestCase):
         self.assertEqual(1, len(assets))
         self.assertEqual("cuda_binary", assets[0].kind)
         self.assertEqual(
-            "audio-v0.9.6-bin-ubuntu-x64-cuda12.8-colab.tar.gz",
+            "audio-v0.9.7-bin-ubuntu-x64-cuda12.8-colab.tar.gz",
             assets[0].name,
         )
         self.assertEqual(
-            "0cd6629b4e328a21bcf4a2359fe7ed615e1dc562073d01c8723c45cb7b724ffe",
+            "c4f4467c43f1b08c946eb9b9fa51bbe89b10e86f91df1fe44c662ff200b6b7d0",
             assets[0].sha256,
         )
-        self.assertEqual("0.9.6", assets[0].version)
+        self.assertEqual("0.9.7", assets[0].version)
         self.assertEqual(AUDIO_CPP_RELEASE_BASE, assets[0].release_base)
         self.assertEqual(
             f"{assets[0].release_base}/{assets[0].name}", assets[0].url

@@ -255,11 +255,11 @@ def test_yue2_and_minimax_h3_retain_exact_pinned_manifest_layouts():
         },
         # The repository moved on for other files; these digests did not change.
         "minimax_h3_q4_k": (
-            "260c7cdefe0c7508190235869deae079782dd5e4",
+            "6ce7ba8b319aa35d385a9481d69fc03de14ac72f",
             h3_fixed_files | {"dit.gguf"},
         ),
         "minimax_h3_q4_k_int8_dit": (
-            "260c7cdefe0c7508190235869deae079782dd5e4",
+            "6ce7ba8b319aa35d385a9481d69fc03de14ac72f",
             h3_fixed_files | {"dit_int8.gguf"},
         ),
     }

@@ -21,13 +21,16 @@ from .audio_cpp_inventory_data import family_metadata, inventory
 
 _AUDIO_CPP_SOURCE = (
     "https://github.com/0xShug0/audio.cpp/blob/"
-    "04a37f2e80ff2dbcdd84cc67848a970bd02a73e0/docs/models/"
+    "b913f2e4cfc731eb97712af5545d80f3dbd68cad/docs/models/"
 )
 _LANGUAGES = {
     "ar": "Arabic",
+    "da": "Danish",
     "de": "German",
+    "el": "Greek",
     "en": "English",
     "es": "Spanish",
+    "fi": "Finnish",
     "fr": "French",
     "hi": "Hindi",
     "it": "Italian",
@@ -35,6 +38,9 @@ _LANGUAGES = {
     "ko": "Korean",
     "nl": "Dutch",
     "pt": "Portuguese",
+    "sv": "Swedish",
+    "sw": "Swahili",
+    "tr": "Turkish",
     "zh": "Chinese",
     "vi": "Vietnamese",
     "ru": "Russian",
@@ -248,6 +254,15 @@ def preset_voice_info(family: str, model: str, voice: str) -> dict[str, Any]:
             return _info("Alba", language="en")
         if key == "cosette" and "french" in model:
             return _info("Cosette", language="fr")
+        if key == "eleni" and "greek" in model:
+            return _info("Eleni", language="el")
+    if family == "kale_tts":
+        # Ten English designed voices; upstream publishes no gender for them.
+        return _info(
+            voice.title(),
+            language="en",
+            accent="British" if key in {"amy", "jack"} else "American",
+        )
     if family == "kitten_tts" and model == "kitten_tts_mini_0_8_orig":
         name = CLASSIC_KITTEN_PRESETS.get(key) or next(
             (name for name in CLASSIC_KITTEN_PRESETS.values() if name.lower() == key),
@@ -255,6 +270,11 @@ def preset_voice_info(family: str, model: str, voice: str) -> dict[str, Any]:
         )
         if name:
             return _info(name, language="en")
+    if family == "kitten_tts" and model == "kitten_tts_2_mini_f32":
+        match = re.fullmatch(r"([a-z]{2})\.(.+)", key)
+        if match:
+            language, name = match.groups()
+            return _info(name.title(), language=language)
     if family == "kitten_tts2" and key in _KITTEN_PRESETS:
         language_presets = {
             "arabic": "ar",
@@ -409,6 +429,26 @@ def _preferred(family: str) -> dict[str, str]:
         return {language: f"{region}_female" for region, (_, language) in _LFM3_LANGUAGES.items()}
     if family == "tiny_voca":
         return {"en": "M2"}
+    if family == "kale_tts":
+        return {"en": "kenzie", "en-us": "kenzie", "en-gb": "amy"}
+    if family == "kitten_tts":
+        # KittenTTS 2 Mini's voices are language-qualified; the first voice of
+        # each curated language follows upstream's own example for English.
+        from .audio_cpp_catalogue import curation
+
+        voices = (
+            (curation().get("models") or {}).get("kitten_tts_2_mini_f32", {}).get(
+                "preset_voices"
+            )
+            or []
+        )
+        preferred = {"en": "en.eleanor"}
+        for voice in voices:
+            language = str(voice).split(".", 1)[0]
+            preferred.setdefault(language, str(voice))
+        return preferred
+    if family == "pocket_tts":
+        return {"el": "eleni"}
     return {}
 
 
@@ -461,6 +501,7 @@ def decorate_preset_voices(service: dict[str, Any], *, include_defaults: bool = 
                 "qwen3_tts": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
                 "supertonic": "https://supertone-inc.github.io/supertonic-py/voices/",
                 "kitten_tts": "https://huggingface.co/KittenML/kitten-tts-mini-0.8/blob/main/config.json",
+                "kale_tts": "https://huggingface.co/KaleComputer/kale-tts-1-nano",
             }
             if info.get("pandrator_preset"):
                 info["sources"] = [
@@ -495,6 +536,11 @@ def decorate_preset_voices(service: dict[str, Any], *, include_defaults: bool = 
             "kugelaudio": "default",
             "lfm3_audio": "american_english_female",
             "tiny_voca": "M2",
+            # Families with several packages: this only matters for the
+            # packages whose voice list holds the named voice.
+            "kale_tts": "kenzie",
+            "kitten_tts": "en.eleanor",
+            "pocket_tts": "eleni",
         }.get(family, "")
         selected = str((service.get("default_voices") or {}).get(model) or "")
         if not selected and model == service.get("default_model"):

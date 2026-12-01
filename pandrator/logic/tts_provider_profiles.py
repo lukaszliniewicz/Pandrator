@@ -174,7 +174,9 @@ def _audio_cpp_model_preset(model: dict) -> list[str] | None:
     if family == "magpie_tts":
         return magpie_voice_catalog()
     if family == "kitten_tts":
-        return list(CLASSIC_KITTEN_PRESETS)
+        # 0.9.7's family spec lists both Mini 0.8's classic names and the
+        # language-qualified TTS2 voices; only Mini 0.8 uses the classic set.
+        return list(CLASSIC_KITTEN_PRESETS) if model_id == "kitten_tts_mini_0_8_orig" else None
     if family == "pocket_tts" and "pocket_tts_english_" in model_id:
         if model_id.endswith("_safetensors"):
             package = next((row for row in inventory()["packages"] if row["id"] == model_id), {})
@@ -242,6 +244,13 @@ for _audio_cpp_model in AUDIO_CPP_MODEL_CATALOG:
         _audio_cpp_default_voice = "casual_male"
     elif str(_audio_cpp_model.get("family") or "") == "lfm3_audio":
         _audio_cpp_default_voice = "american_english_female"
+    elif _audio_cpp_model_id == "kitten_tts_mini_0_8_orig":
+        # 0.9.7's spec dropped the classic default; this is what its server
+        # picks with no voice (Leo).
+        _audio_cpp_default_voice = "expr-voice-5-m"
+    elif _audio_cpp_model_id == "kitten_tts_2_mini_f32":
+        # Upstream's own example voice for the language-qualified voices.
+        _audio_cpp_default_voice = "en.eleanor"
     elif (
         str(_audio_cpp_model.get("family") or "") == "qwen3_tts"
         and "customvoice" in _audio_cpp_model_id

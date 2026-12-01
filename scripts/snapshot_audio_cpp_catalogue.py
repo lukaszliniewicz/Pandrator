@@ -24,7 +24,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
-RUNTIME_VERSION = "0.9.6"
+RUNTIME_VERSION = "0.9.7"
 SCHEMA_VERSION = 1
 SOURCE_URL = f"https://github.com/0xShug0/audio.cpp/tree/v{RUNTIME_VERSION}/model_specs"
 GITHUB_DOCS_BASE = f"https://github.com/0xShug0/audio.cpp/blob/v{RUNTIME_VERSION}/"
@@ -198,9 +198,10 @@ _COMPONENT_IDS = frozenset(
 )
 # Packages kept at the weights they were reviewed with although their spec
 # asks for ``main``. Drama 3's repository replaced its default files with a
-# new checkpoint after audio.cpp 0.9.3 (16 to 23 GB each); audio.cpp 0.9.6
-# still documents the earlier one, and moving would download the model again
-# for everyone who has it and change its voice without a review.
+# new checkpoint after audio.cpp 0.9.3 (16 to 23 GB each). audio.cpp 0.9.7
+# documents that one as V2 and keeps the earlier one as V1; moving to V2 would
+# download the model again for everyone who has it and change its voice
+# without a review.
 _REVISION_PINS: dict[str, str] = {
     "fish_drama3_q2_experts_q8_backbone": "17a5b40c5dc2c2be986f5371a7e650108b828e29",
     "fish_drama3_q3_experts_q8_backbone": "17a5b40c5dc2c2be986f5371a7e650108b828e29",

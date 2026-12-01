@@ -91,23 +91,31 @@ starting generation.
 
 ## audio.cpp runtime versions
 
-The Manager pins audio.cpp **0.9.6** for Linux CPU/Vulkan/CUDA and Windows
+The Manager pins audio.cpp **0.9.7** for Linux CPU/Vulkan/CUDA and Windows
 CPU/Vulkan/CUDA, with SHA-256-verified upstream archives. Linux CPU and Vulkan
 use the portable builds. Windows CUDA uses the 12.4 binary plus its bundled
 cudart runtime archive. Linux CUDA uses the upstream
-`audio-v0.9.6-bin-ubuntu-x64-cuda12.8-colab.tar.gz` binary best-effort: the
+`audio-v0.9.7-bin-ubuntu-x64-cuda12.8-colab.tar.gz` binary best-effort: the
 colab tag means it was built for Colab (CUDA 12.8), it ships without a bundled
 runtime. It needs a compatible NVIDIA driver and system CUDA 12 libraries
 (including cuBLAS and cuFFT), NCCL 2, and OpenSSL 3. It has not been tested on
 local NVIDIA hardware. Use Vulkan when those dependencies are unavailable. Staging refuses
 an unexpected archive layout instead of installing a broken slot.
 
+The Linux archives need glibc 2.38 on CPU and Vulkan and 2.35 on CUDA, measured
+from their symbol versions. Before it downloads anything the Manager compares
+that floor with the system's C library and stops the plan when the system is
+older, naming both versions; Ubuntu 24.04, Debian 13 and Fedora 39 or newer pass,
+Ubuntu 22.04 and Debian 12 do not. On a system whose version it cannot read it
+warns and continues. 0.16.1's 0.9.6 archives needed 2.43, which is why local
+speech would not install on those newer systems.
+
 Saved model IDs, voices and generation settings stay selected. Download manifests
 are independently pinned; a catalogue refresh can advance weight revisions and
 require replacement downloads even when a model's name stays the same.
 
-The catalogue contains 152 families and 480 packages, including the retained
-legacy Kitten TTS 2 package. audio.cpp 0.9.6 adds seven speech families.
+The catalogue contains 158 families and 501 packages, including the retained
+legacy Kitten TTS 2 package. audio.cpp 0.9.6 added seven speech families.
 ZONOS3-Mini (1.2 GB) and ZONOS2 (8.8 GB) clone a voice from a reference
 recording in nine languages and need no transcript. VoxMel clones English and
 Mandarin voices and needs the reference's exact transcript, as does M5-TTS
@@ -124,7 +132,7 @@ reads one; Sopro, Irodori, KugelAudio, Confucius4 and the ZONOS and PocketTTS
 models refuse it, and Chatterbox, IndexTTS2 and MioTTS clone from the recording
 alone. VoxCPM2 uses the transcript only with its new ultimate cloning setting
 on, which continues from the reference recording itself. KugelAudio keeps its
-built-in voices: 0.9.6 can clone with it, but the published model files leave
+built-in voices: 0.9.7 can clone with it, but the published model files leave
 out the reference encoder that needs. MioTTS decodes through a separate MioCodec
 file; the Manager now installs it with the model (299 MB) and removes it with
 the last MioTTS package. Before Manager 0.9.33 MioTTS could not generate.
@@ -142,7 +150,7 @@ goes as one such line. VibeVoice has no built-in voices, so it is now a cloning
 model: Pandrator asks for a reference recording (10 to 20 seconds is plenty) and
 no transcript, and that recording keeps one voice through a book.
 
-Moving to 0.9.6 downloads no speech model again: every speech package keeps its
+Moving to 0.9.7 downloads no speech model again: every speech package keeps its
 files. Drama 3's repository has since replaced its files with a new checkpoint
 (16 to 23 GB each); Pandrator stays on the weights it was reviewed with.
 
@@ -174,7 +182,19 @@ new enums, text controls and defaults. Load/session controls remain part of the
 managed package configuration. The catalogue also lists new recognition,
 restoration and other audio models; catalogue membership does not imply a
 corresponding Pandrator workflow or acoustic verification. See the
-[release](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.6).
+[release](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.7).
+
+audio.cpp 0.9.7 adds six families, one of them a speech one. kale-tts-1 Nano and
+Tiny are small English models with ten designed voices, eight American and two
+British (Amy and Jack), and at most 510 phoneme symbols per sentence. KittenTTS 2
+Mini joins the Kitten family with fifteen languages and 113 language-qualified
+voices: a voice speaks only its own language, so Pandrator refuses a mismatched
+pair, and Japanese text needs phonemes it cannot prepare. PocketTTS Greek is a
+community fine-tune with one voice, Eleni; English voices and reference clones
+from the other PocketTTS packages do not carry over. Two listed packages are not
+offered: Phonon 40M French and Multilingual are CC-BY-NC-4.0 checkpoints upstream
+gates behind access conditions, and Qwen3-TTS 0.6B CustomVoice keeps its GGUF
+files in a third party's repository.
 
 ### Drama 3
 

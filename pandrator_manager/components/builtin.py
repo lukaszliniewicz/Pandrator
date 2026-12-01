@@ -662,6 +662,7 @@ class AudioCppComponentDriver(MarkerComponentDriver):
                         "sha256": asset.sha256,
                         "runtime_variant": asset.runtime_variant.value,
                         "kind": asset.kind,
+                        "minimum_glibc": asset.minimum_glibc,
                     }
                     for asset in assets
                 ],

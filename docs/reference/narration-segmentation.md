@@ -156,7 +156,7 @@ For sentence packing, patch `audiobook_sentence_packing` with `auto`, `sentences
 or `clauses`, and `audiobook_sentence_packing_threshold` with an integer from 1
 through 8,192. These settings apply to newly prepared audiobook narration.
 
-## audio.cpp 0.9.6 defaults
+## audio.cpp 0.9.7 defaults
 
 The following are automatic audiobook targets in characters for ordinary Latin
 script text. Language-specific targets are listed below. Quantizations of the
@@ -186,6 +186,7 @@ preference, not necessarily a hard model input limit.
 | `index_tts2` | 270 | Not a fixed request character default |
 | `inflect_v2` | 252 | 280 |
 | `irodori_tts` | 72 | Not a fixed request character default |
+| `kale_tts` | 270 | 400 |
 | `kitten_tts` | 360 | 400 |
 | `kitten_tts2` | 540 | 380 |
 | `kokoro_tts` | 216 | 240 |

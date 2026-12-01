@@ -79,8 +79,19 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
         }
         for model in french_pocket:
             self.assertEqual(["cosette"], AUDIO_CPP_MODEL_PRESETS[model])
+        greek_pocket = {
+            model for model in models_by_family["pocket_tts"] if "pocket_tts_greek_" in model
+        }
+        for model in greek_pocket:
+            # The community Greek fine-tune packages one voice, Eleni.
+            self.assertEqual(["eleni"], AUDIO_CPP_MODEL_PRESETS[model])
         self.assertFalse(
-            (set(models_by_family["pocket_tts"]) - set(english_pocket) - french_pocket)
+            (
+                set(models_by_family["pocket_tts"])
+                - set(english_pocket)
+                - french_pocket
+                - greek_pocket
+            )
             & set(AUDIO_CPP_MODEL_PRESETS)
         )
 
@@ -148,6 +159,9 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
                 expected = "Bruno"
             elif family == "neutts":
                 expected = "emily"
+            elif model == "kitten_tts_2_mini_f32":
+                # Upstream's own example voice, not the first spec entry.
+                expected = "en.eleanor"
             elif family == "kitten_tts":
                 expected = "expr-voice-5-m"
             elif family == "qwen3_tts" and "customvoice" in model:
