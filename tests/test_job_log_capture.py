@@ -282,6 +282,44 @@ def test_terminal_drain_can_flush_full_buffer_before_success(runtime, monkeypatc
     assert len(burst) == 256
 
 
+def test_terminal_drain_waits_for_a_briefly_held_writer(runtime, monkeypatch):
+    # A finished job's last logs must survive another connection's short write,
+    # including the job's own heartbeat, instead of being dropped at the fence.
+    database, queue = runtime
+    job = queue.enqueue("capture")
+    held = threading.Event()
+    draining = threading.Event()
+    flush = _JobLogHandler.flush_pending
+
+    def observed_flush(capture, max_records=20, *, deadline=None):
+        if deadline is not None:
+            draining.set()
+        return flush(capture, max_records, deadline=deadline)
+
+    monkeypatch.setattr(_JobLogHandler, "flush_pending", observed_flush)
+
+    def hold_writer():
+        with database.immediate_session():
+            held.set()
+            # Released shortly after the terminal drain starts, so its first
+            # write meets a busy writer; the fallback keeps the fence reachable.
+            if draining.wait(3):
+                time.sleep(0.05)
+
+    def handler(_payload, _progress, _cancel):
+        holder.start()
+        assert held.wait(3)
+        logging.warning("tail-after-writer-held")
+        return {}
+
+    holder = threading.Thread(target=hold_writer)
+    assert Worker(queue, "owner", {"capture": handler}).run_once()
+    holder.join(timeout=5)
+    assert not holder.is_alive()
+    assert queue.get(job.id).status == "succeeded"
+    assert "tail-after-writer-held" in [row["message"] for row in _logs(queue, job.id)]
+
+
 def test_capture_preserves_external_root_level_change():
     root = logging.getLogger()
     original = root.level
