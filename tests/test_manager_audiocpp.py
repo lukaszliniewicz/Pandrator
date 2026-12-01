@@ -131,6 +131,17 @@ def _present_audio_cpp_inspection(context: ManagerContext, model_ids: tuple[str,
 
 
 class AudioCppManagerTests(unittest.TestCase):
+    def setUp(self):
+        # Staging runs the host preflight, whose glibc check would otherwise
+        # read the machine running the tests: ubuntu-22.04 runners have 2.35,
+        # below audio.cpp's Linux floor. The check has its own tests.
+        patcher = mock.patch(
+            "pandrator_manager.components.host.host_glibc_version",
+            return_value=(2, 43),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_qwen_voicedesign_package_is_pinned_as_vdes(self):
         package = MODEL_PACKAGES["qwen3_tts_1_7b_voicedesign_q8_0"]
         presentation = PRESENTATIONS["audio_cpp"]

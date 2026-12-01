@@ -23,6 +23,15 @@ from pandrator_manager.models import ComputeVariant, DesiredComponentState, Oper
 from pandrator_manager.operations.handlers import FilesystemTaskHandler, OperationTaskContext
 
 
+@pytest.fixture(autouse=True)
+def _new_enough_glibc(monkeypatch):
+    # Staging runs the host preflight, whose glibc check would otherwise read
+    # the machine running the tests (2.35 on ubuntu-22.04 runners).
+    monkeypatch.setattr(
+        "pandrator_manager.components.host.host_glibc_version", lambda: (2, 43)
+    )
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 

@@ -91,8 +91,9 @@ def test_windows_plan_has_no_glibc_check(tmp_path: Path):
 def test_host_glibc_version_reads_the_running_c_library(monkeypatch):
     from pandrator_manager.components import host
 
+    # raising=False: Windows' os has no confstr to replace.
     monkeypatch.setattr(
-        host.os, "confstr", lambda name: "glibc 2.39" if name else None
+        host.os, "confstr", lambda name: "glibc 2.39" if name else None, raising=False
     )
     assert host.host_glibc_version() == (2, 39)
 
@@ -103,6 +104,9 @@ def test_host_glibc_version_reads_the_running_c_library(monkeypatch):
     assert host.host_glibc_version() is None
 
     monkeypatch.setattr(host.os, "confstr", lambda _name: "musl 1.2")
+    assert host.host_glibc_version() is None
+
+    monkeypatch.delattr(host.os, "confstr")
     assert host.host_glibc_version() is None
 
 
