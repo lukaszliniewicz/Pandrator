@@ -5809,7 +5809,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.16.1
+             * @default 0.16.2
              */
             application_version?: string;
             /** Canonical Origin */
