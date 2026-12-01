@@ -58,7 +58,7 @@ def _model_refresh_confirmations(
     definition: ComponentDefinition,
     tasks: tuple[TaskSpec, ...],
 ) -> list[ConfirmationRequirement]:
-    """Ask before downloading retained models whose files differ from the pins."""
+    """Ask before downloading retained models not verified against the pins."""
 
     labels = {model.id: model.label for model in definition.models}
     sizes = {
@@ -84,8 +84,9 @@ def _model_refresh_confirmations(
                 key=f"refresh-models:{definition.id}",
                 message=(
                     f"Download again {count} installed {definition.label} "
-                    f"model{'s' if count != 1 else ''} whose files differ from "
-                    f"the versions this Manager pins (about {size}): {names}."
+                    f"model{'s' if count != 1 else ''} whose files differ from, "
+                    f"or cannot be checked against, the versions this Manager "
+                    f"pins (about {size}): {names}."
                 ),
             )
         )

@@ -257,6 +257,7 @@ class _FakeManagerClient:
 
     def __init__(self) -> None:
         self.components_calls = 0
+        self.status_calls = 0
         self.plan_calls: list[dict[str, object]] = []
         self.items = [
             {
@@ -273,6 +274,12 @@ class _FakeManagerClient:
             },
             {"definition": {"id": "silero"}, "desired": None},
         ]
+
+    def status(self) -> dict[str, object]:
+        # The revision must be read before the settings it guards.
+        self.status_calls += 1
+        assert self.components_calls == 0
+        return {"configuration_revision": 7}
 
     def components(self) -> list[dict[str, object]]:
         self.components_calls += 1
@@ -336,14 +343,79 @@ class ManagerCliStoredSettingsTests(unittest.TestCase):
         self.assertEqual({}, state.options)
         self.assertTrue(state.present)
 
+    def test_stored_settings_are_planned_against_the_revision_they_came_from(self):
+        client, _desired = self._run("update", "--component", "audio_cpp")
+
+        self.assertEqual(1, client.status_calls)
+        self.assertEqual(7, client.plan_calls[0]["expected_revision"])
+
+    def test_a_given_expected_revision_is_kept(self):
+        client, _desired = self._run(
+            "update", "--component", "audio_cpp", "--expected-revision", "3"
+        )
+
+        self.assertEqual(0, client.status_calls)
+        self.assertEqual(3, client.plan_calls[0]["expected_revision"])
+
     def test_remove_never_asks_for_the_stored_state(self):
         client, desired = self._run("remove", "--component", "audio_cpp")
 
         self.assertEqual(0, client.components_calls)
+        self.assertEqual(0, client.status_calls)
+        self.assertIsNone(client.plan_calls[0]["expected_revision"])
         state = desired["audio_cpp"]
         self.assertFalse(state.present)
         self.assertEqual(ComputeVariant.AUTO, state.compute)
         self.assertEqual({}, state.options)
+
+
+class StoredSettingsInspectionTests(unittest.TestCase):
+    def test_unusable_stored_settings_do_not_hide_the_other_components(self):
+        # A model this Manager no longer offers, or a GPU backend that went
+        # away, makes the stored settings fail to resolve. The components list
+        # (the Manager page, `list`, and the CLI's update of any component)
+        # must still answer; planning those settings must still be refused.
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            stored = DesiredComponentState(
+                compute=ComputeVariant.CPU,
+                options={"models": ["retired_model_q8_0"]},
+            )
+            application.store.save_component(
+                ComponentInspection(
+                    component_id="audio_cpp", state=ComponentState.ABSENT
+                ),
+                desired=stored,
+            )
+
+            items = {
+                item["definition"]["id"]: item
+                for item in application.list_components()
+            }
+            self.assertIn("silero", items)
+            audio_cpp = items["audio_cpp"]
+            self.assertEqual(["retired_model_q8_0"], audio_cpp["desired"]["options"]["models"])
+            self.assertIsNone(audio_cpp["inspection"]["resolved"])
+            self.assertTrue(
+                any(
+                    problem.startswith("The stored settings cannot be used: ")
+                    and "retired_model_q8_0" in problem
+                    for problem in audio_cpp["inspection"]["problems"]
+                )
+            )
+            self.assertIn("audio_cpp", application.probe(persist=False))
+
+            with self.assertRaises(ValueError):
+                application.plan(
+                    kind=OperationKind.UPDATE,
+                    desired={"audio_cpp": stored},
+                    persist=False,
+                )
+            application.plan(
+                kind=OperationKind.INSTALL,
+                desired={"silero": DesiredComponentState()},
+                persist=False,
+            )
 
 
 class StateStoreTests(unittest.TestCase):

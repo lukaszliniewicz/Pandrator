@@ -1619,6 +1619,32 @@
         "commercial_use": "permitted"
       },
       "language_note": "A community Greek fine-tune with one voice, Eleni. English voices and reference clones from other PocketTTS packages do not carry over."
+    },
+    "gradium_phonon_40m_fr_q8_0": {
+      "license": {
+        "name": "CC-BY-NC-4.0",
+        "url": "https://huggingface.co/gradium/phonon-40m-fr",
+        "commercial_use": "noncommercial"
+      },
+      "supported_languages": [
+        "fr"
+      ],
+      "language_note": "Experimental French preset speech from the French checkpoint. Voices use latent voice files; a reference recording cannot clone a voice."
+    },
+    "gradium_phonon_40m_multilingual_q8_0": {
+      "license": {
+        "name": "CC-BY-NC-4.0",
+        "url": "https://huggingface.co/gradium/phonon-40m-multilingual",
+        "commercial_use": "noncommercial"
+      },
+      "supported_languages": [
+        "en",
+        "fr",
+        "de",
+        "es",
+        "pt"
+      ],
+      "language_note": "Experimental preset speech in English, French, German, Spanish and Portuguese; the language follows the input text. Voices use latent voice files; a reference recording cannot clone a voice."
     }
   },
   "language_support": {

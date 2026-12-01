@@ -27,7 +27,7 @@ SINGLE_SEGMENT_SESSION_CHARACTERS = 65536
 CHARACTER_CHUNK_FAMILIES = frozenset({
     "audio8_tts", "breeze_tts", "chatterbox", "chatterbox_turbo", "cosyvoice3",
     "dots_tts", "echo_tts", "fireredtts3", "fish_audio", "fish_drama3", "gradium_phonon", "higgs_audio_tts",
-    "inflect_v2", "kitten_tts", "kitten_tts2", "kokoro_tts", "kugelaudio",
+    "inflect_v2", "kale_tts", "kitten_tts", "kitten_tts2", "kokoro_tts", "kugelaudio",
     "lfm2_audio", "lfm3_audio", "m5_tts", "magpie_tts", "maya1", "ming3_audio", "ming3_tts",
     "moss_tts_local", "moss_tts_nano",
     "moss_tts_v15", "moss_voicegen", "neutts", "outetts", "piper_tts",

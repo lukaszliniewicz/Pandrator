@@ -41,6 +41,8 @@ def test_metadata_has_only_evidenced_caps_and_shared_default_policy(service, mod
         ("qwen3_tts_1_7b_base_q8_0", "qwen3_tts", 8192, {"fallback_value": 2048, "unit": "codec_frames", "source": "checkpoint_generation_config"}),
         ("breeze_tts_2_q8_0", "breeze_tts", 600, {"value": 1500, "unit": "acoustic_frames"}),
         ("voxcpm2_q8_0", "voxcpm2", 2048, {"value": 4096, "unit": "audio_tokens"}),
+        # Native 400 is reported; Pandrator's own 300-character policy stays.
+        ("kale_tts_1_nano_f32", "kale_tts", 400, None),
     ],
 )
 def test_runtime_defaults_are_separate_from_model_caps(model, family, chunk, output):

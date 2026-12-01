@@ -23,7 +23,7 @@ The catalogue moves to audio.cpp 0.9.7: 158 families and 501 packages. Each new 
 - **KittenTTS 2 Mini** speaks fifteen languages with 113 voices, each named with its language (`en.eleanor`, `de.diana`). Apache-2.0. A voice speaks only its own language: Pandrator refuses a voice of another language before the request, naming both, instead of failing on the server. English defaults to Eleanor. Japanese is not offered; the model needs phonemes prepared elsewhere for it.
 - **PocketTTS Greek** speaks Greek with the voice Eleni. CC-BY-4.0. A request without a voice or reference recording now sends the model's default voice; 0.9.7 refused it otherwise.
 - **KittenTTS Mini 0.8** keeps Leo as its default voice and English as its only language.
-- **Not offered:** Phonon 40M, whose CC-BY-NC-4.0 weights upstream gates behind access conditions, and Qwen3-TTS 0.6B CustomVoice, whose weights live in a third party's repository.
+- **Not offered:** Phonon 40M, whose CC-BY-NC-4.0 weights upstream gates behind access conditions, and Qwen3-TTS 0.6B CustomVoice, whose weights live in a third party's repository. The model catalogue still lists Phonon 40M, now with its own licence and languages (French; English, French, German, Spanish and Portuguese), so the commercial-use filter no longer shows it as permitted.
 
 ## Speech requests
 
@@ -36,8 +36,9 @@ The catalogue moves to audio.cpp 0.9.7: 158 families and 501 packages. Each new 
 ## Manager 0.9.34
 
 - Installs audio.cpp 0.9.7, after the glibc check above.
-- **`pandrator-manager update --component ID` keeps the component's settings.** It built each component from scratch, so audio.cpp's update failed with "The manager could not complete the request". It now starts from the settings the Manager stores (compute, quantization and model selection) unless the command gives them, and a request without a model selection is answered with a message that says how to select models.
-- **An update that downloads installed models again asks first.** When installed models' files differ from the versions the Manager pins, the plan lists each model and the total size and asks before it starts. The Manager page and the in-app dialog show it as they show other confirmations.
+- **`pandrator-manager update --component ID` keeps the component's settings.** It built each component from scratch, so audio.cpp's update failed with "The manager could not complete the request". It now starts from the settings the Manager stores (compute, quantization and model selection) unless the command gives them, and a request without a model selection is answered with a message that says how to select models. The plan is tied to the configuration those settings came from, so a change made elsewhere in the meantime is reported as a conflict instead of being overwritten.
+- **Stored settings that no longer work no longer hide every component.** When a component's stored settings cannot be used on this machine any more (a GPU backend that went away, a model the Manager no longer offers), the component list, and with it the Manager page, `pandrator-manager list` and updates of other components, failed. That component now shows the reason as a problem, and planning those settings is still refused.
+- **An update that downloads installed models again asks first.** When installed models' files differ from the versions the Manager pins, or their receipts are missing so they cannot be checked, the plan lists each model and the total size and asks before it starts. The Manager page and the in-app dialog show it as they show other confirmations.
 
 ## Known issue
 

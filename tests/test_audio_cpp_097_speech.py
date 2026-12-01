@@ -171,6 +171,36 @@ def test_excluded_packages_are_catalogued_only_on_both_sides():
         )
 
 
+def test_phonon_40m_checkpoints_carry_their_own_licence_and_languages():
+    # The catalogue lists them though they are not offered, so its licence and
+    # language filters must not inherit the English 31m checkpoint's values.
+    from pandrator.logic.audio_cpp_catalogue import catalogue_page, package_metadata
+
+    expected = {
+        "gradium_phonon_40m_fr_q8_0": ["fr"],
+        "gradium_phonon_40m_multilingual_q8_0": ["de", "en", "es", "fr", "pt"],
+    }
+    for package_id, languages in expected.items():
+        metadata = package_metadata(package_id)
+        assert metadata["license"]["name"] == "CC-BY-NC-4.0"
+        assert metadata["license"]["commercial_use"] == "noncommercial"
+        assert "phonon-40m" in metadata["license"]["url"]
+        assert sorted(metadata["supported_languages"]) == languages
+        assert sorted(metadata["language_support"]["languages"]) == languages
+    english = package_metadata("gradium_phonon_31m_en_q8_0")
+    assert english["license"]["name"] == "Apache-2.0"
+    assert english["supported_languages"] == ["en"]
+
+    def ids(**filters):
+        page = catalogue_page(family="gradium_phonon", limit=100, **filters)
+        return {item["id"] for item in page["items"]}
+
+    assert not set(expected) & ids(commercial_use="permitted")
+    assert set(expected) <= ids(commercial_use="noncommercial")
+    assert set(expected) <= ids(language="fr")
+    assert ids(language="de") & set(expected) == {"gradium_phonon_40m_multilingual_q8_0"}
+
+
 @pytest.mark.parametrize("package_id", EXCLUDED_PACKAGES)
 def test_catalogue_only_packages_are_refused_at_admission(package_id):
     # C2.

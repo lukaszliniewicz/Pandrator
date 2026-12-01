@@ -786,7 +786,15 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command in {"plan", "install", "update", "repair", "remove"}:
             kind = args.operation_kind or OperationKind(args.kind)
             stored: dict[str, Mapping[str, Any]] | None = None
+            expected_revision = args.expected_revision
             if kind != OperationKind.REMOVE and args.component:
+                if expected_revision is None:
+                    # Read before the settings, so a change made elsewhere
+                    # after this read is a conflict, not stale settings
+                    # planned over the newer ones.
+                    expected_revision = int(
+                        client.status()["configuration_revision"]
+                    )
                 stored = {}
                 for item in client.components():
                     current = item.get("desired")
@@ -799,7 +807,7 @@ def main(argv: list[str] | None = None) -> int:
                     listed_components_present=kind != OperationKind.REMOVE,
                     stored=stored,
                 ),
-                expected_revision=args.expected_revision,
+                expected_revision=expected_revision,
                 idempotency_key=(
                     f"{args.idempotency_key}:plan"
                     if args.idempotency_key

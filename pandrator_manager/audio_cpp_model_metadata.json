@@ -28187,18 +28187,18 @@
       "family_label": "Gradium Phonon",
       "id": "gradium_phonon_40m_fr_q8_0",
       "label": "Phonon 40m French Q8_0 GGUF (Noncommercial)",
-      "language_note": "Experimental English preset speech. Voices use latent voice files; a reference recording cannot clone a voice.",
+      "language_note": "Experimental French preset speech from the French checkpoint. Voices use latent voice files; a reference recording cannot clone a voice.",
       "language_support": {
         "catalogue_revision": "2026-10-08",
         "coverage": "exact",
         "discovery": "static",
         "languages": [
-          "en"
+          "fr"
         ],
         "model_id": "gradium_phonon_40m_fr_q8_0",
         "model_revision": "6ce7ba8b319aa35d385a9481d69fc03de14ac72f",
         "native_language_codes": [
-          "en"
+          "fr"
         ],
         "native_route": "audio_cpp:tts:gradium_phonon",
         "note": "",
@@ -28227,12 +28227,12 @@
           "coverage": "exact",
           "discovery": "static",
           "languages": [
-            "en"
+            "fr"
           ],
           "model_id": "gradium_phonon_40m_fr_q8_0",
           "model_revision": "6ce7ba8b319aa35d385a9481d69fc03de14ac72f",
           "native_language_codes": [
-            "en"
+            "fr"
           ],
           "native_route": "audio_cpp:tts:gradium_phonon",
           "note": "",
@@ -28257,9 +28257,9 @@
         }
       },
       "license": {
-        "commercial_use": "permitted",
-        "name": "Apache-2.0",
-        "url": "https://huggingface.co/gradium/phonon-31m-en-audiocpp"
+        "commercial_use": "noncommercial",
+        "name": "CC-BY-NC-4.0",
+        "url": "https://huggingface.co/gradium/phonon-40m-fr"
       },
       "package_availability": {
         "reason": "It is catalogued only: a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions.",
@@ -28331,12 +28331,12 @@
         }
       },
       "sources": [
-        "https://huggingface.co/gradium/phonon-31m-en-audiocpp",
+        "https://huggingface.co/gradium/phonon-40m-fr",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.7/docs/models/gradium_phonon.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.7/docs/gguf.md"
       ],
       "supported_languages": [
-        "en"
+        "fr"
       ],
       "tasks": [
         "tts"
@@ -28359,6 +28359,7 @@
     },
     "gradium_phonon_40m_multilingual_q8_0": {
       "capabilities": [
+        "multilingual",
         "prebuilt_voices"
       ],
       "category": "tts",
@@ -28407,18 +28408,26 @@
       "family_label": "Gradium Phonon",
       "id": "gradium_phonon_40m_multilingual_q8_0",
       "label": "Phonon 40m Multilingual Q8_0 GGUF (Noncommercial)",
-      "language_note": "Experimental English preset speech. Voices use latent voice files; a reference recording cannot clone a voice.",
+      "language_note": "Experimental preset speech in English, French, German, Spanish and Portuguese; the language follows the input text. Voices use latent voice files; a reference recording cannot clone a voice.",
       "language_support": {
         "catalogue_revision": "2026-10-08",
         "coverage": "exact",
         "discovery": "static",
         "languages": [
-          "en"
+          "de",
+          "en",
+          "es",
+          "fr",
+          "pt"
         ],
         "model_id": "gradium_phonon_40m_multilingual_q8_0",
         "model_revision": "6ce7ba8b319aa35d385a9481d69fc03de14ac72f",
         "native_language_codes": [
-          "en"
+          "en",
+          "fr",
+          "de",
+          "es",
+          "pt"
         ],
         "native_route": "audio_cpp:tts:gradium_phonon",
         "note": "",
@@ -28447,12 +28456,20 @@
           "coverage": "exact",
           "discovery": "static",
           "languages": [
-            "en"
+            "de",
+            "en",
+            "es",
+            "fr",
+            "pt"
           ],
           "model_id": "gradium_phonon_40m_multilingual_q8_0",
           "model_revision": "6ce7ba8b319aa35d385a9481d69fc03de14ac72f",
           "native_language_codes": [
-            "en"
+            "en",
+            "fr",
+            "de",
+            "es",
+            "pt"
           ],
           "native_route": "audio_cpp:tts:gradium_phonon",
           "note": "",
@@ -28477,9 +28494,9 @@
         }
       },
       "license": {
-        "commercial_use": "permitted",
-        "name": "Apache-2.0",
-        "url": "https://huggingface.co/gradium/phonon-31m-en-audiocpp"
+        "commercial_use": "noncommercial",
+        "name": "CC-BY-NC-4.0",
+        "url": "https://huggingface.co/gradium/phonon-40m-multilingual"
       },
       "package_availability": {
         "reason": "It is catalogued only: a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions.",
@@ -28551,12 +28568,16 @@
         }
       },
       "sources": [
-        "https://huggingface.co/gradium/phonon-31m-en-audiocpp",
+        "https://huggingface.co/gradium/phonon-40m-multilingual",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.7/docs/models/gradium_phonon.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.7/docs/gguf.md"
       ],
       "supported_languages": [
-        "en"
+        "de",
+        "en",
+        "es",
+        "fr",
+        "pt"
       ],
       "tasks": [
         "tts"

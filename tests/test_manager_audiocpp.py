@@ -677,7 +677,8 @@ class AudioCppManagerTests(unittest.TestCase):
         size = _approximate_size(int(model.estimated_download_bytes or 0))
         self.assertIn(
             f"Download again 1 installed {definition.label} model whose files "
-            "differ from the versions this Manager pins",
+            "differ from, or cannot be checked against, the versions this "
+            "Manager pins",
             downloads[0].message,
         )
         self.assertIn(f"about {size}", downloads[0].message)
