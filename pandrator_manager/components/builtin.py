@@ -591,12 +591,12 @@ class AudioCppComponentDriver(MarkerComponentDriver):
     ) -> ResolvedComponentState:
         resolved = super().resolve(context, definition, desired)
         models = desired.options.get("models")
-        if models is None:
-            raise ValueError("audio.cpp option 'models' must be a nonempty list.")
-        elif not isinstance(models, list):
-            raise ValueError("audio.cpp option 'models' must be a nonempty list.")
-        else:
-            selected = list(models)
+        if models is None or not isinstance(models, list):
+            raise ValueError(
+                "audio.cpp needs a model selection: send options.models (the "
+                "full list) or options.add_models (models to add)."
+            )
+        selected = list(models)
         if not selected:
             raise ValueError("audio.cpp option 'models' must be a nonempty list.")
         unsupported = [

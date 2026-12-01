@@ -246,6 +246,106 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
         self.assertTrue(payload["output_root_configured"])
 
 
+class _FakePlan:
+    def model_dump(self, *, mode: str = "python") -> dict[str, object]:
+        del mode
+        return {"id": "fake-plan"}
+
+
+class _FakeManagerClient:
+    """Answer the CLI's read and plan calls without a manager daemon."""
+
+    def __init__(self) -> None:
+        self.components_calls = 0
+        self.plan_calls: list[dict[str, object]] = []
+        self.items = [
+            {
+                "definition": {"id": "audio_cpp"},
+                "desired": {
+                    "present": True,
+                    "compute": "vulkan",
+                    "quantization": None,
+                    "options": {
+                        "models": ["kokoro_82m_q8_0"],
+                        "drama3_memory": "disk",
+                    },
+                },
+            },
+            {"definition": {"id": "silero"}, "desired": None},
+        ]
+
+    def components(self) -> list[dict[str, object]]:
+        self.components_calls += 1
+        return self.items
+
+    def create_plan(self, kind, desired, **kwargs) -> _FakePlan:
+        self.plan_calls.append({"kind": kind, "desired": desired, **kwargs})
+        return _FakePlan()
+
+
+class ManagerCliStoredSettingsTests(unittest.TestCase):
+    def _run(self, *arguments: str) -> tuple[_FakeManagerClient, dict]:
+        with tempfile.TemporaryDirectory() as directory:
+            client = _FakeManagerClient()
+            output = StringIO()
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.ManagerClient.ensure_running",
+                    return_value=client,
+                ),
+                redirect_stdout(output),
+            ):
+                result = manager_cli_main(
+                    ["--workspace", directory, "--json", *arguments]
+                )
+
+        self.assertEqual(0, result)
+        self.assertEqual(1, len(client.plan_calls))
+        desired = client.plan_calls[0]["desired"]
+        self.assertIsInstance(desired, dict)
+        return client, desired
+
+    def test_update_keeps_the_stored_settings(self):
+        client, desired = self._run("update", "--component", "audio_cpp")
+
+        stored = client.items[0]["desired"]
+        self.assertIsInstance(stored, dict)
+        state = desired["audio_cpp"]
+        self.assertEqual(ComputeVariant.VULKAN, state.compute)
+        self.assertIsNone(state.quantization)
+        self.assertEqual(stored["options"], state.options)
+        self.assertIsNot(stored["options"], state.options)
+        self.assertTrue(state.present)
+
+    def test_update_takes_the_given_compute_and_keeps_the_stored_options(self):
+        client, desired = self._run("update", "--component", "audio_cpp:cpu")
+
+        stored = client.items[0]["desired"]
+        self.assertIsInstance(stored, dict)
+        state = desired["audio_cpp"]
+        self.assertEqual(ComputeVariant.CPU, state.compute)
+        self.assertEqual(stored["options"], state.options)
+        self.assertTrue(state.present)
+
+    def test_install_without_stored_state_keeps_the_auto_default(self):
+        _client, desired = self._run("install", "--component", "silero")
+
+        state = desired["silero"]
+        self.assertEqual(ComputeVariant.AUTO, state.compute)
+        self.assertIsNone(state.quantization)
+        self.assertEqual({}, state.options)
+        self.assertTrue(state.present)
+
+    def test_remove_never_asks_for_the_stored_state(self):
+        client, desired = self._run("remove", "--component", "audio_cpp")
+
+        self.assertEqual(0, client.components_calls)
+        state = desired["audio_cpp"]
+        self.assertFalse(state.present)
+        self.assertEqual(ComputeVariant.AUTO, state.compute)
+        self.assertEqual({}, state.options)
+
+
 class StateStoreTests(unittest.TestCase):
     def test_wal_mode_is_configured_at_initialization_not_each_read(self):
         with tempfile.TemporaryDirectory() as directory:
