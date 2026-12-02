@@ -150,8 +150,9 @@ goes as one such line. VibeVoice has no built-in voices, so it is now a cloning
 model: Pandrator asks for a reference recording (10 to 20 seconds is plenty) and
 no transcript, and that recording keeps one voice through a book.
 
-Moving to 0.9.7 downloads no speech model again: every speech package keeps its
-files. Drama 3's repository has since replaced its files with a new checkpoint
+Moving to 0.9.7 keeps installed speech models: every speech package keeps its
+files. Only a model whose receipt is missing or does not confirm its files is
+downloaded again, and the Manager asks first. Drama 3's repository has since replaced its files with a new checkpoint
 (16 to 23 GB each); Pandrator stays on the weights it was reviewed with.
 
 Speech routes added in 0.9.3 include English Phonon, seven-language

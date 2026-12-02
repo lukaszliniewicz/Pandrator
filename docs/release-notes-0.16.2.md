@@ -4,7 +4,7 @@
 
 **Local speech works again on most Linux systems: Manager 0.9.34 moves to audio.cpp 0.9.7, which needs a much older C library than 0.9.6, and checks the system before it installs anything. It also brings new voices in fifteen languages.**
 
-- **Download Manager 0.9.34.** The Manager does not update itself: download it with the links above and run it over the old one. It updates Pandrator to 0.16.2 and audio.cpp to 0.9.7, and downloads no speech model again.
+- **Download Manager 0.9.34.** The Manager does not update itself: download it with the links above and run it over the old one. It updates Pandrator to 0.16.2 and audio.cpp to 0.9.7 and keeps your speech models; if it cannot verify one, it asks before downloading it again.
 - **Linux.** audio.cpp 0.9.6, shipped with 0.16.1, needs glibc 2.43, so local speech could not run on Ubuntu 24.04, Debian 13 or Fedora 39 to 43. 0.9.7 needs glibc 2.38, and its CUDA build 2.35, which Ubuntu 22.04 and Debian 12 have too. The Manager now checks the system's glibc before it downloads anything and says which version is needed.
 - **New voices.** kale-tts-1 Nano and Tiny (ten English voices, two of them British), KittenTTS 2 Mini (fifteen languages, 113 voices) and PocketTTS Greek.
 - **Manager fixes.** `pandrator-manager update --component` keeps the component's settings instead of failing, and an update that would download installed speech models again lists them with their size and asks first.

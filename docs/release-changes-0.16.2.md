@@ -6,7 +6,7 @@ Changes since [0.16.1](release-notes-0.16.1.md). The speech engine moves to audi
 
 - **Manager 0.9.34 is a separate download.** The Manager does not look for a new version of itself. Download it from the release and run it over the old one: it updates Pandrator to 0.16.2 and audio.cpp to 0.9.7.
 - **No database migration.** 0.16.0, 0.16.1 and 0.16.2 open the same library. From 0.15, the first start upgrades the database one way, as described in the [0.16.0 changes](release-changes-0.16.0.md#upgrading).
-- **No speech model is downloaded again.** No package already offered changes its files. Many record a newer revision of the same files, and the Manager compares file digests, not revisions.
+- **Installed speech models are not downloaded again.** No package already offered changes its files. Many record a newer revision of the same files, and the Manager compares file digests, not revisions. The exception is a model whose receipt is missing or does not confirm its files: the Manager lists it with its size and asks before downloading it again.
 
 ## Linux and glibc
 
