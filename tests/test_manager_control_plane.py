@@ -976,6 +976,25 @@ class ApiContractTests(unittest.TestCase):
                 self.assertEqual("validation_error", error["code"])
                 self.assertIn("audio.cpp", error["message"])
 
+        # An update that carries no option at all must not answer 500 with an
+        # internal error: the resolver's refusal names the missing selection.
+        missing_options = self.client.post(
+            "/v1/plans",
+            headers={
+                **self.auth,
+                "Idempotency-Key": "plan-validation-missing-options",
+            },
+            json={
+                "kind": "update",
+                "desired": {"audio_cpp": {"compute": "cpu", "options": {}}},
+            },
+        )
+        self.assertEqual(400, missing_options.status_code)
+        missing_error = missing_options.get_json()["error"]
+        self.assertEqual("validation_error", missing_error["code"])
+        self.assertIn("audio.cpp", missing_error["message"])
+        self.assertIn("options.models", missing_error["message"])
+
         invalid_compute = self.client.post(
             "/v1/plans",
             headers={

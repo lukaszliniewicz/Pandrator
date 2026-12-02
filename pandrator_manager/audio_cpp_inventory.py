@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -21,6 +22,23 @@ COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SPEECH_TASKS = frozenset({"tts", "clone", "design", "vdes"})
 CATALOGUE_ONLY_FAMILIES = frozenset({"vevo2"})
+# Packages the inventory lists but Pandrator must not offer: a copy taken
+# outside upstream's own access gate is not ours to redistribute, or the
+# weights sit in a repository this Manager does not download from.
+CATALOGUE_ONLY_PACKAGES: Mapping[str, str] = {
+    "gradium_phonon_40m_fr_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "gradium_phonon_40m_multilingual_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "qwen3_tts_0_6b_customvoice_bf16": (
+        "its weights live in a third party's repository"
+    ),
+    "qwen3_tts_0_6b_customvoice_q8_0": (
+        "its weights live in a third party's repository"
+    ),
+}
 COMPONENT_IDS = frozenset(
     {
         "auk_qwen_bf16",
@@ -566,6 +584,11 @@ def _parse_package(
         raise InventoryError(f"Package {package_id!r} is an editing variant, catalogued only.")
     if package_id == "voxcpm2_vocalrender_pro":
         raise InventoryError(f"Package {package_id!r} requires a score-conditioned singing workflow.")
+    catalogue_only_reason = CATALOGUE_ONLY_PACKAGES.get(package_id)
+    if catalogue_only_reason is not None:
+        raise InventoryError(
+            f"Package {package_id!r} is catalogued only: {catalogue_only_reason}"
+        )
     if role == "model" and family not in GENERATION_FAMILIES and (
         not tasks & SPEECH_TASKS or family in CATALOGUE_ONLY_FAMILIES
     ):

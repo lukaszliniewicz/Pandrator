@@ -1403,8 +1403,13 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertEqual([], warnings_for(21, {"tts": {"voice": "Other voice"}}))
         self.assertEqual([[revision_id], [revision_id]], calls)
 
-    def test_generate_audio_plan_warns_when_an_explicit_rerun_repeats_every_take(self):
-        """Rerunning generation explicitly still synthesises every block."""
+    def test_export_plan_that_generates_speech_is_refused(self):
+        """Takes generated inside a continuation never reach its export.
+
+        Generation there stops at takes, and only an assembly is exported, so
+        the export would render older audio, or fail for want of any, after
+        synthesising every block. The plan is refused before anything runs.
+        """
 
         session_id, _artifact_id, _asset_id = self._ready_session(
             workflow_kind="voiceover",
@@ -1412,28 +1417,103 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             included_stages=["generate_audio", "export"],
         )
         self._prepared_generation_plan(session_id)
+        jobs_before = self._job_count()
 
-        with patch(
-            "pandrator.web.generation_review.revision_history",
-            return_value={
-                "items": [{"active_segment_count": 12, "reusable_segment_count": 12}]
-            },
-        ):
-            plan = self._plan(
-                session_id,
-                target_stage="export",
-                rerun_stages=["generate_audio"],
+        for arguments in ({}, {"rerun_stages": ["generate_audio"]}):
+            with self.subTest(**arguments):
+                error = self._plan_error(
+                    session_id, target_stage="export", **arguments
+                )
+                self.assertEqual("export_excludes_generation", error["code"])
+                # Nothing was generated yet, so keeping it is no route.
+                self.assertEqual(
+                    "This plan generates speech and then exports, but the export "
+                    "cannot contain the new takes: an export uses assembled audio, "
+                    "and new takes are assembled only after review. To export new "
+                    "audio, plan the 'generate_audio' stage, then plan the export "
+                    "of its run with continuation set to false and that "
+                    "generation_run_id.",
+                    error["message"],
+                )
+        self.assertEqual(jobs_before, self._job_count())
+        with self.extension["database"].session() as db_session:
+            self.assertEqual(
+                0,
+                db_session.scalar(
+                    select(func.count())
+                    .select_from(WorkflowExecutionPlan)
+                    .where(WorkflowExecutionPlan.session_id == session_id)
+                ),
             )
 
-        by_stage = {step["stage"]: step for step in plan["ordered_steps"]}
-        self.assertEqual("rerun_explicit", by_stage["generate_audio"]["decision"])
-        self.assertTrue(
-            [
-                warning
-                for warning in plan["warnings"]
-                if "(12) already has a reusable take" in warning
-            ],
-            plan["warnings"],
+    def test_export_plan_that_would_regenerate_offers_the_assembled_audio(self):
+        """With audio already assembled, a direct export is the other route.
+
+        The generation stage keeps no result of its own, so reuse_stages
+        cannot skip it; the refusal must not offer that.
+        """
+
+        output = {"export_mode": "media", "audio_mode": "mixed"}
+        session_id, _source_id, _asset_id = self._ready_session(
+            workflow_kind="voiceover",
+            suffix="mp4",
+            included_stages=["generate_audio", "export"],
+        )
+        run_id = self._assembly_for_plan(session_id, output)
+        artifact_id, _assembly_id = self._current_takes_assembly(session_id)
+
+        error = self._plan_error(
+            session_id,
+            target_stage="export",
+            overrides={"output": output},
+            rerun_stages=["generate_audio"],
+        )
+        self.assertEqual("export_excludes_generation", error["code"])
+        self.assertIn(
+            "review. To export the audio assembled now, plan the export with "
+            "continuation set to false. To export new audio,",
+            error["message"],
+        )
+        self.assertNotIn("reuse_stages", error["message"])
+
+        # A plan naming a run exported that run, after a synthesis it never
+        # used; the way out is the direct plan, not the same request again.
+        chosen = self._plan_error(
+            session_id,
+            target_stage="export",
+            overrides={"output": {**output, "generation_run_id": run_id}},
+        )
+        self.assertEqual("export_excludes_generation", chosen["code"])
+        self.assertIn(
+            "review. To export the chosen run as it is, plan the export with "
+            "continuation set to false. To export new audio,",
+            chosen["message"],
+        )
+
+        # The audio read is best effort; the refusal does not depend on it.
+        with patch.object(
+            WorkflowExecutionPlanService, "_export_audio_version", return_value=None
+        ):
+            unread = self._plan_error(
+                session_id,
+                target_stage="export",
+                overrides={"output": output},
+            )
+        self.assertEqual("export_excludes_generation", unread["code"])
+        self.assertIn("review. To export new audio,", unread["message"])
+
+        direct = self._plan(
+            session_id,
+            target_stage="export",
+            overrides={"output": output},
+            continuation=False,
+        )
+        self.assertNotIn(
+            "generate_audio", [step["stage"] for step in direct["ordered_steps"]]
+        )
+        self.assertEqual("named", direct["export_audio"]["status"])
+        self.assertEqual(
+            artifact_id, direct["export_audio"]["version"]["artifact_id"]
         )
 
     def test_generate_audio_plan_warns_about_an_inherited_unverified_route(self):

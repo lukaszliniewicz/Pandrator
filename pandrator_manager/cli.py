@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -232,6 +234,11 @@ def _parser() -> argparse.ArgumentParser:
             action="append",
             default=[],
             metavar="ID[:COMPUTE[:QUANTIZATION]]",
+            help=(
+                "Component to plan. COMPUTE and QUANTIZATION default to the "
+                "component's stored settings, or auto when none are stored; "
+                "its other settings are kept."
+            ),
         )
         plan.add_argument("--absent", action="append", default=[], metavar="ID")
         plan.add_argument("--expected-revision", type=int)
@@ -301,23 +308,42 @@ def _desired(
     args: argparse.Namespace,
     *,
     listed_components_present: bool = True,
+    stored: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, DesiredComponentState]:
+    """Build the requested state, filling unstated parts from stored settings.
+
+    ``stored`` maps a component ID to the desired state the Manager keeps for
+    it. It is used only for listed components: a ``--component`` value keeps
+    the stored compute, quantization and options unless the spec gives them.
+    ``--absent`` and ``remove`` start from nothing, as before.
+    """
     desired: dict[str, DesiredComponentState] = {}
     for value in args.component:
         parts = value.split(":", 2)
         component_id = parts[0].strip()
         if not component_id:
             raise ValueError("Component ID cannot be empty.")
-        compute = (
-            ComputeVariant(parts[1].lower())
-            if len(parts) > 1 and parts[1]
-            else ComputeVariant.AUTO
+        current = (stored or {}).get(component_id) or {}
+        given_compute = (
+            parts[1].lower() if len(parts) > 1 and parts[1] else None
         )
-        quantization = parts[2].strip() or None if len(parts) > 2 else None
+        if given_compute is not None:
+            compute = ComputeVariant(given_compute)
+        else:
+            compute = ComputeVariant(
+                str(current.get("compute") or ComputeVariant.AUTO.value)
+            )
+        quantization = (
+            parts[2].strip() or None
+            if len(parts) > 2
+            else current.get("quantization")
+        )
+        options = copy.deepcopy(current.get("options") or {})
         desired[component_id] = DesiredComponentState(
             present=listed_components_present,
             compute=compute,
             quantization=quantization,
+            options=options,
         )
     for component_id in args.absent:
         selected = str(component_id).strip()
@@ -759,13 +785,29 @@ def main(argv: list[str] | None = None) -> int:
             payload = items
         elif args.command in {"plan", "install", "update", "repair", "remove"}:
             kind = args.operation_kind or OperationKind(args.kind)
+            stored: dict[str, Mapping[str, Any]] | None = None
+            expected_revision = args.expected_revision
+            if kind != OperationKind.REMOVE and args.component:
+                if expected_revision is None:
+                    # Read before the settings, so a change made elsewhere
+                    # after this read is a conflict, not stale settings
+                    # planned over the newer ones.
+                    expected_revision = int(
+                        client.status()["configuration_revision"]
+                    )
+                stored = {}
+                for item in client.components():
+                    current = item.get("desired")
+                    if isinstance(current, dict):
+                        stored[str(item["definition"]["id"])] = current
             plan = client.create_plan(
                 kind,
                 _desired(
                     args,
                     listed_components_present=kind != OperationKind.REMOVE,
+                    stored=stored,
                 ),
-                expected_revision=args.expected_revision,
+                expected_revision=expected_revision,
                 idempotency_key=(
                     f"{args.idempotency_key}:plan"
                     if args.idempotency_key

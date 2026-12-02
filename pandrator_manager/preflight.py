@@ -10,8 +10,10 @@ from urllib.parse import urlsplit
 
 from .artifacts import ArtifactDownloader, ArtifactSpec
 from .components import ComponentRegistry
+from .components import host as host_probe
 from .components.host import (
     detect_compute,
+    parse_glibc_version,
     require_compute_available,
     resolve_auto_compute,
 )
@@ -361,6 +363,54 @@ class HostPreflight:
                         ]
                         if isinstance(assets, list)
                         else [],
+                    },
+                )
+            )
+            floors = []
+            if isinstance(assets, list):
+                floors = [
+                    str(item["minimum_glibc"])
+                    for item in assets
+                    if isinstance(item, dict) and item.get("minimum_glibc")
+                ]
+            if not floors:
+                # Windows archives carry no C library floor, so no check.
+                continue
+            floor_parts = parse_glibc_version(max(floors, key=parse_glibc_version))
+            floor_text = ".".join(str(part) for part in floor_parts)
+            version = str(task.inputs.get("version") or "")
+            # Read the host at call time so a plan and its execution recheck
+            # the machine that is actually running, and tests can patch it.
+            detected_glibc = host_probe.host_glibc_version()
+            detected_text = (
+                ".".join(str(part) for part in detected_glibc)
+                if detected_glibc is not None
+                else None
+            )
+            if detected_glibc is None:
+                status = "warning"
+                message = (
+                    "Could not read this system's C library version; audio.cpp "
+                    f"{version} needs glibc {floor_text} or newer."
+                )
+            elif detected_glibc < floor_parts:
+                status = "error"
+                message = (
+                    f"audio.cpp {version} needs glibc {floor_text} or newer; this "
+                    f"system has glibc {detected_text}. Ubuntu 24.04, Debian 13 and "
+                    "Fedora 39 or newer have it."
+                )
+            else:
+                status = "pass"
+                message = f"glibc {detected_text} meets audio.cpp's floor of {floor_text}."
+            checks.append(
+                PreflightCheck(
+                    code=f"glibc.{task.component_id}",
+                    status=status,
+                    message=message,
+                    details={
+                        "minimum_glibc": floor_text,
+                        "host_glibc": detected_text,
                     },
                 )
             )

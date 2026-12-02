@@ -17,10 +17,12 @@ from .audio_cpp_parameters import (
 )
 from .audio_cpp_segmentation import single_segment_options, validate_segment_text_window
 from .preset_voice_metadata import (
+    _LANGUAGES,
     kokoro_voice_language,
     language_default_voice,
     preferred_preset_voice,
 )
+from .tts_provider_profiles import AUDIO_CPP_MODEL_DEFAULT_VOICES
 
 ModelMetadataReader: TypeAlias = Callable[[str, dict], dict[str, object]]
 ModelLanguageReader: TypeAlias = Callable[[str, object, dict | None], str]
@@ -716,6 +718,11 @@ def _build_audio_cpp_audio_payload(
             # The native parser uses stoi, then casts to uint32_t. Preserve
             # all 32 seed bits using its accepted signed decimal spelling.
             numeric_seed = int(native_seed)
+            if numeric_seed == 0xFFFFFFFF:
+                raise ValueError(
+                    "MOSS VoiceGen cannot use seed 4294967295: audio.cpp reads it "
+                    "as -1, which means a random seed. Choose another seed."
+                )
             options["seed"] = numeric_seed if numeric_seed < 2**31 else numeric_seed - 2**32
     if family == "cosyvoice3":
         options["template_name"] = "instruct" if compiled.instructions else "zero_shot"
@@ -812,6 +819,46 @@ def _build_audio_cpp_audio_payload(
         payload["voice"] = selected
         if "voice_id" in options:
             options["voice_id"] = selected
+    if model.casefold() == "kitten_tts_2_mini_f32":
+        # Every TTS2 Mini voice speaks one language, and upstream refuses a
+        # mismatched pair (500, "Kitten voice en.eleanor does not belong to
+        # language de").
+        configured = (endpoint.get("default_voices_by_language") or {}).get(model) or {}
+        selected = str(
+            voice
+            or options.get("voice_id")
+            or language_default_voice(configured, raw_language)
+            or preferred_preset_voice(family, raw_language)
+            or "en.eleanor"
+        ).strip()
+        prefix, dot, _ = selected.partition(".")
+        if dot and language:
+            spoken_base = prefix.casefold()
+            text_base = language.split("-", 1)[0].casefold()
+            if spoken_base != text_base:
+                spoken = _LANGUAGES.get(spoken_base, prefix)
+                written = _LANGUAGES.get(text_base, language)
+                raise ValueError(
+                    "Choose a KittenTTS voice for the speech language: "
+                    f"{selected} speaks {spoken}, the text is {written}."
+                )
+        payload["voice"] = selected
+        if "voice_id" in options:
+            options["voice_id"] = selected
+    if (
+        family == "pocket_tts"
+        and not is_design
+        and not linked_reference
+        and not payload.get("voice")
+    ):
+        # A PocketTTS session always needs a voice (0.9.7 answers 500
+        # "PocketTTS session prepare() requires a session voice"). The Greek
+        # package has one, Eleni.
+        default_voice = AUDIO_CPP_MODEL_DEFAULT_VOICES.get(model)
+        if default_voice:
+            payload["voice"] = default_voice
+            if "voice_id" in options:
+                options["voice_id"] = default_voice
     validate_segment_text_window(model, payload["input"])
     options = single_segment_options(family, payload["input"], options)
     if family == "vibevoice":

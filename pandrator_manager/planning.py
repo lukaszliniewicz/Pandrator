@@ -17,6 +17,7 @@ from .context import ManagerContext
 from .environments import PIXI_VERSION
 from .errors import RevisionConflict
 from .models import (
+    ComponentDefinition,
     ComponentInspection,
     ComponentState,
     ConfirmationRequirement,
@@ -34,6 +35,62 @@ class PlannerValidationError(ValueError):
     def __init__(self, message: str) -> None:
         bounded_message = " ".join(str(message).split())[:2_000]
         super().__init__(bounded_message or "The requested plan is invalid.")
+
+
+def _approximate_size(value: int) -> str:
+    """Format a byte count like the Manager page, or name an unknown size."""
+
+    if not value:
+        return "an unknown amount"
+    units = ("B", "KB", "MB", "GB", "TB")
+    amount = float(value)
+    index = 0
+    while amount >= 1024 and index < len(units) - 1:
+        amount /= 1024
+        index += 1
+    formatted = (
+        f"{amount:.0f}" if amount >= 10 or index == 0 else f"{amount:.1f}"
+    )
+    return f"{formatted} {units[index]}"
+
+
+def _model_refresh_confirmations(
+    definition: ComponentDefinition,
+    tasks: tuple[TaskSpec, ...],
+) -> list[ConfirmationRequirement]:
+    """Ask before downloading retained models not verified against the pins."""
+
+    labels = {model.id: model.label for model in definition.models}
+    sizes = {
+        model.id: int(model.estimated_download_bytes or 0)
+        for model in definition.models
+    }
+    requirements: list[ConfirmationRequirement] = []
+    for task in tasks:
+        refreshes = task.inputs.get("model_refreshes")
+        if not isinstance(refreshes, list) or not refreshes:
+            continue
+        count = len(refreshes)
+        names = ", ".join(
+            labels.get(str(model_id), str(model_id))
+            for model_id in refreshes
+        )
+        size = _approximate_size(
+            sum(sizes.get(str(model_id), 0) for model_id in refreshes)
+        )
+        requirements.append(
+            ConfirmationRequirement(
+                kind="download",
+                key=f"refresh-models:{definition.id}",
+                message=(
+                    f"Download again {count} installed {definition.label} "
+                    f"model{'s' if count != 1 else ''} whose files differ from, "
+                    f"or cannot be checked against, the versions this Manager "
+                    f"pins (about {size}): {names}."
+                ),
+            )
+        )
+    return requirements
 
 
 class Planner:
@@ -287,10 +344,17 @@ class Planner:
             normalized,
             persisted_desired=persisted_desired,
         )
-        inspections = {
-            component_id: self.inspect(component_id, state)
-            for component_id, state in normalized.items()
-        }
+        inspections: dict[str, ComponentInspection] = {}
+        for component_id, state in normalized.items():
+            try:
+                inspections[component_id] = self.inspect(component_id, state)
+            except PlannerValidationError:
+                raise
+            except ValueError as error:
+                # A driver's resolver refusal names the component it refused.
+                raise PlannerValidationError(
+                    f"{component_id}: {error}"
+                ) from error
         ordered_components = list(
             self.registry.resolve_dependencies(
                 component_id
@@ -345,6 +409,9 @@ class Planner:
                     )
                 else:
                     tasks = ()
+                confirmations.extend(
+                    _model_refresh_confirmations(definition, tasks)
+                )
             elif inspection.state in {
                 ComponentState.PRESENT,
                 ComponentState.DEGRADED,

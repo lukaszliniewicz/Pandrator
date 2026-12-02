@@ -29,23 +29,23 @@ opens Pandrator in your browser. Older workspace data can still be imported.
 For the retired Qt desktop interface, use an
 [older release](https://github.com/lukaszliniewicz/Pandrator/releases).
 
-[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.16.1/PandratorManager-0.9.33-windows-x86_64.exe)
-[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.16.1/PandratorManager-0.9.33-x86_64.AppImage)
+[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.16.2/PandratorManager-0.9.34-windows-x86_64.exe)
+[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.16.2/PandratorManager-0.9.34-x86_64.AppImage)
 
-Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.16.1 / Manager 0.9.33
+Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.16.2 / Manager 0.9.34
 
 [All downloads & release notes](https://github.com/lukaszliniewicz/Pandrator/releases/latest)
 · [Installation help](docs/getting-started/installation.md)
 · [User guides](docs/README.md)
 
-## New in 0.16.1
+## New in 0.16.2
 
-- **Download Manager 0.9.33** from the links above: it does not update itself, and it brings audio.cpp 0.9.6 and seven new speech models, among them ZONOS3-Mini, VoxMel and LFM3-Audio.
-- **MioTTS and VibeVoice speak for the first time**, and MagpieTTS works on the new engine.
-- **Every offered speech model names its licence**, and each model's voice and transcript rules were checked against audio.cpp's specifications.
+- **Download Manager 0.9.34** from the links above: it does not update itself, and it brings audio.cpp 0.9.7.
+- **Local speech works again on most Linux systems**: 0.9.7 needs glibc 2.38 (2.35 for CUDA) instead of 2.43, and the Manager checks the system before it installs.
+- **New voices**: kale-tts-1 (English), KittenTTS 2 Mini (fifteen languages) and PocketTTS Greek.
 - **Coming from 0.15?** The first start upgrades the library's database one way, after a backup; see the [0.16.0 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.16.0).
 
-See the [0.16.1 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.16.1) and [detailed changes](docs/release-changes-0.16.1.md).
+See the [0.16.2 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.16.2) and [detailed changes](docs/release-changes-0.16.2.md).
 
 ## Try your first workflow
 

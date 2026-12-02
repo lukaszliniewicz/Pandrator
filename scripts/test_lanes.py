@@ -43,6 +43,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_audio_cpp_092_speech.py",
         "tests/test_audio_cpp_093_speech.py",
         "tests/test_audio_cpp_096_speech.py",
+        "tests/test_audio_cpp_097_speech.py",
         "tests/test_audio_cpp_092_segmentation.py",
         "tests/test_audio_cpp_092_options.py",
         "tests/test_audio_cpp_drama3_speech.py",

@@ -106,9 +106,9 @@ def test_unknown_model_does_not_silently_gain_cloning():
 
 
 def test_catalogue_covers_inventory_without_claiming_editing_or_installation():
-    assert len(inventory()["families"]) == 152
+    assert len(inventory()["families"]) == 158
     packages = inventory()["packages"]
-    assert len(packages) == 480
+    assert len(packages) == 501
 
     # Component rows are excluded from the ordinary paginated catalogue.
     component_ids = {
@@ -137,7 +137,7 @@ def test_catalogue_covers_inventory_without_claiming_editing_or_installation():
         ordinary_rows.extend(catalogue_page(limit=100, offset=offset)["items"])
     ordinary_ids = {item["id"] for item in ordinary_rows}
     inventory_ids = {package["id"] for package in packages}
-    assert ordinary_page["total"] == 466
+    assert ordinary_page["total"] == 487
     assert ordinary_ids == inventory_ids - component_ids
     assert ordinary_ids.isdisjoint(component_ids)
     qwen = package_metadata("qwen3_tts_1_7b_customvoice_q8_0")
@@ -235,9 +235,11 @@ def test_editing_variants_remain_catalogue_only():
 
 def test_moss_design_maps_instruction_language_and_full_width_seed():
     model = "moss_voicegen_bf16_codec_f16_decode"
-    result = payload("Hello.", settings(model, language="en", generation_prompt="Warm baritone", audio_cpp_seed=4294967295), {})
+    # 4294967295 is refused: audio.cpp reads its signed spelling as -1, which
+    # means a random seed. The bit-preserving conversion still covers the rest.
+    result = payload("Hello.", settings(model, language="en", generation_prompt="Warm baritone", audio_cpp_seed=4294967294), {})
     assert result["options"]["instruct"] == "Warm baritone"
     assert "instructions" not in result
     assert result["options"]["language"] == "English"
-    assert result["options"]["seed"] == -1
+    assert result["options"]["seed"] == -2
     assert "language" not in result and "seed" not in result

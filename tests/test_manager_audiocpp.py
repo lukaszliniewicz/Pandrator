@@ -40,6 +40,7 @@ from pandrator_manager.operations.handlers import (
     FilesystemTaskHandler,
     OperationTaskContext,
 )
+from pandrator_manager.planning import _approximate_size
 from pandrator_manager.tls import select_ca_bundle
 
 
@@ -130,6 +131,17 @@ def _present_audio_cpp_inspection(context: ManagerContext, model_ids: tuple[str,
 
 
 class AudioCppManagerTests(unittest.TestCase):
+    def setUp(self):
+        # Staging runs the host preflight, whose glibc check would otherwise
+        # read the machine running the tests: ubuntu-22.04 runners have 2.35,
+        # below audio.cpp's Linux floor. The check has its own tests.
+        patcher = mock.patch(
+            "pandrator_manager.components.host.host_glibc_version",
+            return_value=(2, 43),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_qwen_voicedesign_package_is_pinned_as_vdes(self):
         package = MODEL_PACKAGES["qwen3_tts_1_7b_voicedesign_q8_0"]
         presentation = PRESENTATIONS["audio_cpp"]
@@ -250,14 +262,14 @@ class AudioCppManagerTests(unittest.TestCase):
         self.assertEqual(1, len(assets))
         self.assertEqual("cuda_binary", assets[0].kind)
         self.assertEqual(
-            "audio-v0.9.6-bin-ubuntu-x64-cuda12.8-colab.tar.gz",
+            "audio-v0.9.7-bin-ubuntu-x64-cuda12.8-colab.tar.gz",
             assets[0].name,
         )
         self.assertEqual(
-            "0cd6629b4e328a21bcf4a2359fe7ed615e1dc562073d01c8723c45cb7b724ffe",
+            "c4f4467c43f1b08c946eb9b9fa51bbe89b10e86f91df1fe44c662ff200b6b7d0",
             assets[0].sha256,
         )
-        self.assertEqual("0.9.6", assets[0].version)
+        self.assertEqual("0.9.7", assets[0].version)
         self.assertEqual(AUDIO_CPP_RELEASE_BASE, assets[0].release_base)
         self.assertEqual(
             f"{assets[0].release_base}/{assets[0].name}", assets[0].url
@@ -266,7 +278,9 @@ class AudioCppManagerTests(unittest.TestCase):
     def test_plan_requires_model_selection(self):
         with tempfile.TemporaryDirectory() as directory:
             application = create_application(directory)
-            with self.assertRaisesRegex(ValueError, "models.*nonempty"):
+            with self.assertRaisesRegex(
+                ValueError, r"audio_cpp: audio\.cpp needs a model selection.*options\.models"
+            ):
                 application.plan(
                     kind=OperationKind.INSTALL,
                     desired={
@@ -605,6 +619,93 @@ class AudioCppManagerTests(unittest.TestCase):
         self.assertEqual([model_id], stage.inputs["model_refreshes"])
         self.assertEqual(expected_bytes, stage.estimated_download_bytes)
         self.assertEqual(int(expected_bytes * 1.25), stage.estimated_disk_bytes)
+
+    def _refresh_plan(self, application, inspection, model_id: str):
+        with mock.patch.object(
+            type(application.planner),
+            "inspect",
+            return_value=inspection,
+        ):
+            return application.plan(
+                kind=OperationKind.UPDATE,
+                desired={
+                    "audio_cpp": DesiredComponentState(
+                        compute=ComputeVariant.CPU,
+                        options={"models": [model_id]},
+                    )
+                },
+                persist=False,
+            )
+
+    def test_update_plan_asks_before_downloading_installed_models_again(self):
+        model_id = "qwen3_tts_1_7b_base_q8_0"
+        package = MODEL_PACKAGES[model_id]
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            definition, _driver, inspection = _present_audio_cpp_inspection(
+                application.context,
+                (model_id,),
+            )
+            _write_active_audio_cpp_slot(
+                application.context,
+                {
+                    model_id: {
+                        "package_id": package.id,
+                        "provenance": {
+                            "digest_verified": True,
+                            "sha256": {
+                                filename: "0" * 64 for filename in package.files
+                            },
+                        },
+                    }
+                },
+            )
+            plan = self._refresh_plan(application, inspection, model_id)
+
+        downloads = [
+            confirmation
+            for confirmation in plan.confirmations
+            if confirmation.kind == "download"
+        ]
+        self.assertEqual(1, len(downloads))
+        self.assertEqual("refresh-models:audio_cpp", downloads[0].key)
+        model = next(
+            item
+            for item in presentation_for("audio_cpp").models
+            if item.id == model_id
+        )
+        size = _approximate_size(int(model.estimated_download_bytes or 0))
+        self.assertIn(
+            f"Download again 1 installed {definition.label} model whose files "
+            "differ from, or cannot be checked against, the versions this "
+            "Manager pins",
+            downloads[0].message,
+        )
+        self.assertIn(f"about {size}", downloads[0].message)
+        self.assertIn(model.label, downloads[0].message)
+
+    def test_update_plan_with_matching_receipt_does_not_ask_to_download_again(self):
+        model_id = "qwen3_tts_1_7b_base_q8_0"
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            _definition, _driver, inspection = _present_audio_cpp_inspection(
+                application.context,
+                (model_id,),
+            )
+            _write_active_audio_cpp_slot(
+                application.context,
+                {model_id: _current_model_receipt(model_id)},
+            )
+            plan = self._refresh_plan(application, inspection, model_id)
+
+        self.assertEqual(
+            [],
+            [
+                confirmation
+                for confirmation in plan.confirmations
+                if confirmation.kind == "download"
+            ],
+        )
 
     def test_offline_plan_fails_before_model_manager_can_use_network(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1274,6 +1375,15 @@ class AudioCppManagerTests(unittest.TestCase):
             self.assertEqual(1, len(executed_commands))
             self.assertEqual(str(fake_runtime_python), executed_commands[0][0])
             self.assertNotEqual(fake_launcher, executed_commands[0][0])
+
+
+class ManagerPlanSizeFormattingTests(unittest.TestCase):
+    def test_approximate_size_matches_the_manager_page_format(self):
+        self.assertEqual("an unknown amount", _approximate_size(0))
+        self.assertEqual("512 B", _approximate_size(512))
+        self.assertEqual("1.5 KB", _approximate_size(1536))
+        self.assertEqual("28 GB", _approximate_size(30_448_413_556))
+        self.assertEqual("2.5 GB", _approximate_size(5 * 1024**3 // 2))
 
 
 if __name__ == "__main__":

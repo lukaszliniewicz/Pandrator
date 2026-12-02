@@ -25,7 +25,6 @@ from pandrator.logic.audio_cpp_parameters import (
     validate_model_options,
 )
 from pandrator.logic.audio_cpp_segmentation import (
-    REVIEWED_RUNTIME,
     narration_character_policy,
     single_segment_options,
 )
@@ -68,10 +67,6 @@ def _payload(model, *, text="Hello there.", **settings):
         validate_options=validate_model_options,
         get_performance_compiler=lambda: compile_request,
     )
-
-
-def test_reviewed_runtime_is_0_9_6():
-    assert REVIEWED_RUNTIME == "0.9.6"
 
 
 @pytest.mark.parametrize(

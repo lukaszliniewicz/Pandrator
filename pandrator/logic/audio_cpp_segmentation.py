@@ -12,7 +12,7 @@ from typing import Any
 
 from .audio_cpp_inventory_data import family_metadata
 
-REVIEWED_RUNTIME = "0.9.6"
+REVIEWED_RUNTIME = "0.9.7"
 NATIVE_SPLIT_ONLY_FAMILIES = frozenset({"f5_tts", "outetts"})
 NATIVE_SPLIT_NOTE = (
     "audio.cpp may split each Pandrator segment again inside this model. "
@@ -27,7 +27,7 @@ SINGLE_SEGMENT_SESSION_CHARACTERS = 65536
 CHARACTER_CHUNK_FAMILIES = frozenset({
     "audio8_tts", "breeze_tts", "chatterbox", "chatterbox_turbo", "cosyvoice3",
     "dots_tts", "echo_tts", "fireredtts3", "fish_audio", "fish_drama3", "gradium_phonon", "higgs_audio_tts",
-    "inflect_v2", "kitten_tts", "kitten_tts2", "kokoro_tts", "kugelaudio",
+    "inflect_v2", "kale_tts", "kitten_tts", "kitten_tts2", "kokoro_tts", "kugelaudio",
     "lfm2_audio", "lfm3_audio", "m5_tts", "magpie_tts", "maya1", "ming3_audio", "ming3_tts",
     "moss_tts_local", "moss_tts_nano",
     "moss_tts_v15", "moss_voicegen", "neutts", "outetts", "piper_tts",
@@ -83,6 +83,10 @@ def narration_character_policy(family: str, language: str = "en") -> tuple[int, 
         "irodori_tts": 80,
         "kokoro_tts": 100 if language.lower().startswith(("zh", "ja")) else 240,
         "gradium_phonon": 200,
+        # kale-tts takes at most 510 phoneme symbols and 4096 prosody frames
+        # per sentence. Its 400-character native chunk is a splitting default,
+        # not a guarantee; 300 characters of English stay well inside it.
+        "kale_tts": 300,
         "ming3_tts": 50 if cjk else 300,
         "ming3_audio": 50 if cjk else 100,
         # Mistral recommends fewer than 300 words. The additional word budget

@@ -259,7 +259,7 @@ class ManagerApplication:
                 definition.id,
                 (None, None),
             )
-            inspection = self.planner.inspect(definition.id, desired)
+            inspection = self._inspect_stored(definition.id, desired)
             result.append(
                 {
                     "definition": definition.model_dump(mode="json"),
@@ -285,6 +285,36 @@ class ManagerApplication:
             )
         return result
 
+    def _inspect_stored(
+        self,
+        component_id: str,
+        desired: DesiredComponentState | None,
+    ) -> ComponentInspection:
+        """Inspect a component with its stored settings, or report why they fail.
+
+        Stored settings can stop resolving on this host: a GPU backend that
+        went away, or a model this Manager no longer offers. Reading the
+        components must still answer for all of them, so the refusal becomes a
+        problem on that component instead of failing the whole list (and with
+        it the Manager page and the CLI's update of any other component).
+        Planning those settings is still refused.
+        """
+        try:
+            return self.planner.inspect(component_id, desired)
+        except ValueError as error:
+            if desired is None:
+                raise
+            inspection = self.planner.inspect(component_id, None)
+            return inspection.model_copy(
+                update={
+                    "desired": desired,
+                    "problems": (
+                        *inspection.problems,
+                        f"The stored settings cannot be used: {error}",
+                    ),
+                }
+            )
+
     def probe(
         self,
         component_ids: tuple[str, ...] | None = None,
@@ -298,7 +328,7 @@ class ManagerApplication:
         inspections: dict[str, ComponentInspection] = {}
         for component_id in selected:
             desired = stored.get(component_id, (None, None))[0]
-            inspection = self.planner.inspect(component_id, desired)
+            inspection = self._inspect_stored(component_id, desired)
             inspections[component_id] = inspection
             if persist:
                 self.store.save_component(inspection, desired=desired)

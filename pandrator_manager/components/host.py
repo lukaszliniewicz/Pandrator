@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes.util
 import functools
+import os
 import re
 import shutil
 import subprocess
@@ -248,6 +249,34 @@ def normalized_architecture(value: str) -> str:
     if architecture == "arm64":
         return "aarch64"
     return architecture
+
+
+def parse_glibc_version(value: str) -> tuple[int, ...]:
+    """Parse a dotted numeric version such as "2.38" into (2, 38)."""
+
+    text = str(value or "").strip()
+    parts = text.split(".")
+    if not text or any(not part.isdigit() for part in parts):
+        raise ValueError(f"Not a dotted numeric version: {value!r}")
+    return tuple(int(part) for part in parts)
+
+
+def host_glibc_version() -> tuple[int, ...] | None:
+    """The running C library's glibc version, or None when it is not glibc or unknown."""
+
+    try:
+        value = os.confstr("CS_GNU_LIBC_VERSION")
+    except (AttributeError, ValueError, OSError):
+        return None
+    if not value:
+        return None
+    name, _, version = str(value).strip().partition(" ")
+    if name.casefold() != "glibc":
+        return None
+    try:
+        return parse_glibc_version(version)
+    except ValueError:
+        return None
 
 
 def detect_compute(

@@ -248,7 +248,13 @@ class ComponentInspection(StrictModel):
 
 
 class ConfirmationRequirement(StrictModel):
-    kind: Literal["license", "destructive", "restart", "elevation"]
+    kind: Literal[
+        "license",
+        "destructive",
+        "restart",
+        "elevation",
+        "download",
+    ]
     key: str
     message: str
     url: str | None = None

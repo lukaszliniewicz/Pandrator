@@ -26,6 +26,22 @@ from .language_capabilities import (
 )
 
 _LANGUAGE_CODE_PATTERN = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+# Mirrors the Manager's admission rule for packages the inventory lists but
+# Pandrator must not offer; keep the two mappings in step.
+CATALOGUE_ONLY_PACKAGES = {
+    "gradium_phonon_40m_fr_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "gradium_phonon_40m_multilingual_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "qwen3_tts_0_6b_customvoice_bf16": (
+        "its weights live in a third party's repository"
+    ),
+    "qwen3_tts_0_6b_customvoice_q8_0": (
+        "its weights live in a third party's repository"
+    ),
+}
 _OPERATION_BY_TASK = {
     "asr": "asr",
     "align": "alignment",
@@ -125,6 +141,7 @@ def _curated(package: dict[str, Any]) -> dict[str, Any]:
             "portuguese": "pt",
             "spanish": "es",
             "french": "fr",
+            "greek": "el",
         }.items():
             if name in model:
                 result["supported_languages"] = [code]
@@ -165,6 +182,12 @@ _MULTI_FILE_SPEECH_LAYOUTS: dict[str, tuple[str, tuple[str, ...]]] = {
 
 def _package_availability(package: dict[str, Any], speech_route: bool) -> dict[str, str]:
     available = package.get("availability") or {}
+    catalogue_only_reason = CATALOGUE_ONLY_PACKAGES.get(str(package.get("id", "")))
+    if catalogue_only_reason is not None:
+        return {
+            "status": "catalogued_only",
+            "reason": f"It is catalogued only: {catalogue_only_reason}.",
+        }
     if not speech_route:
         return {
             "status": "catalogued_only",
@@ -678,6 +701,7 @@ def speech_model_catalog() -> list[dict[str, Any]]:
     return [
         item
         for package in inventory()["packages"]
+        if package["id"] not in CATALOGUE_ONLY_PACKAGES
         if (item := package_metadata(package["id"]))["entry_role"] == "model"
         and item["voice_mode"] not in {"none", "unknown"}
     ]
