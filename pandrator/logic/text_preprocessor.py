@@ -43,6 +43,8 @@ SINGLE_QUOTATION_MARK_PATTERN = re.compile(
 CLOSING_SPLIT_PUNCTUATION = "\"')]}“‘”’»›」』》〟〞〃）］｝〕】〉》〘〙〚〛"
 
 TERMINAL_PUNCTUATION = frozenset(".!?…。！？｡．‥⋯﹒﹖﹗")
+REPLACEABLE_TRAILING_PUNCTUATION = frozenset(",;:")
+TRAILING_CUTOFF_DASHES = ("—", "–", "--")
 CLOSING_TERMINAL_PUNCTUATION = frozenset(
     "\"'“‘”’»›」』》〟〞〃)]}）］｝〕】〉》〘〙〚〛"
 )
@@ -146,13 +148,18 @@ def _split_structural_text_blocks(text: str) -> list[dict]:
     return blocks
 
 
-def _ends_with_terminal_punctuation(text: str) -> bool:
+def _terminal_content_end(text: str) -> int:
     terminal_index = len(text)
     while terminal_index > 0 and (
         text[terminal_index - 1] in CLOSING_TERMINAL_PUNCTUATION
         or text[terminal_index - 1].isspace()
     ):
         terminal_index -= 1
+    return terminal_index
+
+
+def _ends_with_terminal_punctuation(text: str) -> bool:
+    terminal_index = _terminal_content_end(text)
     return terminal_index > 0 and text[terminal_index - 1] in TERMINAL_PUNCTUATION
 
 
@@ -166,7 +173,35 @@ def _ensure_line_terminal_punctuation(text: str) -> str:
         if not paragraph:
             continue
 
-        if not _ends_with_terminal_punctuation(paragraph):
+        terminal_index = _terminal_content_end(paragraph)
+        if terminal_index > 0 and paragraph[terminal_index - 1] in TERMINAL_PUNCTUATION:
+            pass
+        elif (
+            terminal_index > 0
+            and paragraph[terminal_index - 1] in REPLACEABLE_TRAILING_PUNCTUATION
+        ):
+            while True:
+                prefix = paragraph[: terminal_index - 1].rstrip()
+                suffix = paragraph[terminal_index:]
+                prefix_end = _terminal_content_end(prefix)
+                if (
+                    prefix_end > 0
+                    and prefix[prefix_end - 1] in REPLACEABLE_TRAILING_PUNCTUATION
+                ):
+                    paragraph = prefix + suffix
+                    terminal_index = prefix_end
+                    continue
+                if prefix_end > 0 and (
+                    prefix[prefix_end - 1] in TERMINAL_PUNCTUATION
+                    or prefix[:prefix_end].endswith(TRAILING_CUTOFF_DASHES)
+                ):
+                    paragraph = prefix + suffix
+                else:
+                    paragraph = prefix + "." + suffix
+                break
+        elif terminal_index > 0 and paragraph[:terminal_index].endswith(TRAILING_CUTOFF_DASHES):
+            pass
+        else:
             paragraph += "."
         paragraphs.append(paragraph)
     return "\n\n".join(paragraphs)

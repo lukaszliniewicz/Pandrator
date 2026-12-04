@@ -236,6 +236,124 @@ class TextPreprocessorTests(unittest.TestCase):
             'He asked “Stop”』.',
         )
 
+    def test_trailing_comma_semicolon_and_colon_become_full_stop_in_place(self):
+        cases = [
+            ("Dear Father,", "Dear Father."),
+            ("She wrote:", "She wrote."),
+            ("First item;", "First item."),
+            ('"Wait,"', '"Wait."'),
+            ("He asked “Wait,”", "He asked “Wait.”"),
+            ("(first item;)", "(first item.)"),
+            ("[note:]", "[note.]"),
+            ("« Bonjour, »", "« Bonjour. »"),
+            ("Elle écrivit :", "Elle écrivit."),
+            ("« Elle écrivit : »", "« Elle écrivit. »"),
+            ("Premier point\u202f;", "Premier point."),
+            ("123 Main St.,", "123 Main St."),
+            ("123 Main St.,,", "123 Main St."),
+            ("Wait…,", "Wait…"),
+            ('He asked, "Really?",', 'He asked, "Really?"'),
+            ("Wait—,", "Wait—"),
+            ("Wait—,,", "Wait—"),
+            ('"Wait—,"', '"Wait—"'),
+            ("Dear Father,,", "Dear Father."),
+            ("Wait;,", "Wait."),
+            ("Note:,", "Note."),
+            ('He said "Wait,",', 'He said "Wait."'),
+            ('He said ("Wait,"),', 'He said ("Wait.")'),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(_ensure_line_terminal_punctuation(source), expected)
+
+    def test_trailing_dash_keeps_cutoff_without_appending_full_stop(self):
+        cases = [
+            "Wait—",
+            "Wait–",
+            "Wait--",
+            '"I never meant to—"',
+            "“Wait–”",
+            '"Wait--"',
+            "(Wait—)",
+            "He asked “Wait—”』",
+        ]
+        for source in cases:
+            with self.subTest(source=source):
+                self.assertEqual(_ensure_line_terminal_punctuation(source), source)
+        self.assertEqual(_ensure_line_terminal_punctuation("Wait-"), "Wait-.")
+
+    def test_existing_terminal_punctuation_and_plain_paragraph_behavior_preserved(self):
+        unchanged = [
+            "Hello.",
+            "Stop!",
+            "Really?",
+            "And then…",
+            "これはテストです。",
+            "次の行です！",
+            "質問です？",
+        ]
+        for source in unchanged:
+            with self.subTest(source=source):
+                self.assertEqual(_ensure_line_terminal_punctuation(source), source)
+        self.assertEqual(_ensure_line_terminal_punctuation("Chapter One"), "Chapter One.")
+
+    @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text")
+    def test_mid_paragraph_dash_clause_still_coalesces_in_sentence_mode(self, split_text):
+        split_text.return_value = ["He stopped—", "then turned back."]
+        rows = preprocess_text(
+            "He stopped— then turned back.",
+            {
+                "language": "en",
+                "audiobook_preparation": True,
+                "audiobook_sentence_packing": "sentences",
+                "enable_sentence_appending": False,
+                "enable_nemo_normalization": False,
+                "max_sentence_length": 350,
+            },
+        )
+        self.assertEqual(
+            [row["original_sentence"] for row in rows],
+            ["He stopped— then turned back."],
+        )
+
+    @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text", return_value=None)
+    def test_preprocess_text_normalizes_trailing_punctuation_in_legacy_and_audiobook_modes(
+        self, _split_text
+    ):
+        source = (
+            '"Wait,"\n\n'
+            "She wrote:\n\n"
+            "(first item;)\n\n"
+            '"I never meant to—"\n\n'
+            "Wait–\n\n"
+            "Wait--\n\n"
+            "Chapter One"
+        )
+        expected = [
+            '"Wait."',
+            "She wrote.",
+            "(first item.)",
+            '"I never meant to—"',
+            "Wait–",
+            "Wait--",
+            "Chapter One.",
+        ]
+        for audiobook_preparation in (False, True):
+            with self.subTest(audiobook_preparation=audiobook_preparation):
+                rows = preprocess_text(
+                    source,
+                    {
+                        "language": "en",
+                        "audiobook_preparation": audiobook_preparation,
+                        "enable_sentence_splitting": True,
+                        "enable_sentence_appending": False,
+                        "enable_nemo_normalization": False,
+                        "max_sentence_length": 200,
+                        "tts_service": "XTTS",
+                    },
+                )
+                self.assertEqual([row["original_sentence"] for row in rows], expected)
+
     def test_preprocessor_pipeline_integration(self):
         settings = {
             "pdf_preprocessed": False,
