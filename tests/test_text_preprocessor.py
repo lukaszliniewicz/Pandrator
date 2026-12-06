@@ -266,6 +266,110 @@ class TextPreprocessorTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(_ensure_line_terminal_punctuation(source), expected)
 
+    def test_greek_trailing_question_mark_is_terminal_punctuation(self):
+        cases = [
+            ("Τι κάνεις;", "Τι κάνεις;"),
+            ("Τι κάνεις\u037e", "Τι κάνεις\u037e"),
+            ("«Τι κάνεις;»", "«Τι κάνεις;»"),
+            ('"Τι κάνεις;"', '"Τι κάνεις;"'),
+            ("Τι κάνεις;,", "Τι κάνεις;"),
+            ("Τι κάνεις;,,", "Τι κάνεις;"),
+            ("Αγαπητέ πατέρα,", "Αγαπητέ πατέρα."),
+            ("Έγραψε:", "Έγραψε."),
+            ("«Έγραψε:»", "«Έγραψε.»"),
+            ("Πρώτο σημείο", "Πρώτο σημείο."),
+            ("Περίμενε—", "Περίμενε—"),
+        ]
+        for language in ("el", "el-GR", "EL", "el_gr"):
+            for source, expected in cases:
+                with self.subTest(language=language, source=source):
+                    self.assertEqual(
+                        _ensure_line_terminal_punctuation(source, language), expected
+                    )
+
+    def test_other_languages_still_replace_a_trailing_greek_question_mark(self):
+        for language in ("en", "fr", "de", "ru", "", None):
+            for source, expected in (
+                ("Τι κάνεις;", "Τι κάνεις."),
+                ("«Τι κάνεις;»", "«Τι κάνεις.»"),
+                ("Τι κάνεις;,", "Τι κάνεις."),
+                # U+037E is only ever a question mark, so every language keeps it.
+                ("Τι κάνεις\u037e", "Τι κάνεις\u037e"),
+                ("«Τι κάνεις\u037e»", "«Τι κάνεις\u037e»"),
+            ):
+                with self.subTest(language=language, source=source):
+                    self.assertEqual(
+                        _ensure_line_terminal_punctuation(source, language), expected
+                    )
+        self.assertEqual(_ensure_line_terminal_punctuation("Τι κάνεις;"), "Τι κάνεις.")
+
+    def test_automatic_language_keeps_a_trailing_question_mark_in_mostly_greek_paragraphs(
+        self,
+    ):
+        cases = [
+            # Greek paragraphs keep `;`; other clause marks still become a full stop.
+            ("Τι κάνεις;", "Τι κάνεις;"),
+            ("«Τι κάνεις;»", "«Τι κάνεις;»"),
+            ("Τι κάνεις;,", "Τι κάνεις;"),
+            ("Αγαπητέ πατέρα,", "Αγαπητέ πατέρα."),
+            # English paragraphs end a trailing `;` with a full stop.
+            ("He paused;", "He paused."),
+            ("«He paused;»", "«He paused.»"),
+            # Mixed paragraphs follow the majority of their letters.
+            ("Είπε ότι το Paris είναι ωραίο;", "Είπε ότι το Paris είναι ωραίο;"),
+            ("He said the word καλά;", "He said the word καλά."),
+            # Half Greek is not mostly Greek.
+            ("abcd αβγδ;", "abcd αβγδ."),
+            # No letters at all is not Greek.
+            ("123;", "123."),
+            # U+037E stays in every case.
+            ("He asked\u037e", "He asked\u037e"),
+        ]
+        for language in ("auto", "AUTO"):
+            for source, expected in cases:
+                with self.subTest(language=language, source=source):
+                    self.assertEqual(
+                        _ensure_line_terminal_punctuation(source, language), expected
+                    )
+        with self.subTest("each paragraph is judged on its own letters"):
+            self.assertEqual(
+                _ensure_line_terminal_punctuation("Τι κάνεις;\n\nHe paused;", "auto"),
+                "Τι κάνεις;\n\nHe paused.",
+            )
+
+    @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text", return_value=None)
+    def test_preprocess_text_keeps_greek_question_marks_in_legacy_and_audiobook_modes(
+        self, _split_text
+    ):
+        source = (
+            "Τι κάνεις;\n\n«Τι κάνεις;»\n\nΠού πας\u037e\n\nΑγαπητέ πατέρα,\n\nΚαλά."
+        )
+        greek = ["Τι κάνεις;", "«Τι κάνεις;»", "Πού πας\u037e", "Αγαπητέ πατέρα.", "Καλά."]
+        expected = {
+            "el": greek,
+            "el-GR": greek,
+            "auto": greek,
+            "en": ["Τι κάνεις.", "«Τι κάνεις.»", "Πού πας\u037e", "Αγαπητέ πατέρα.", "Καλά."],
+        }
+        for language, sentences in expected.items():
+            for audiobook_preparation in (False, True):
+                with self.subTest(
+                    language=language, audiobook_preparation=audiobook_preparation
+                ):
+                    rows = preprocess_text(
+                        source,
+                        {
+                            "language": language,
+                            "audiobook_preparation": audiobook_preparation,
+                            "enable_sentence_splitting": True,
+                            "enable_sentence_appending": False,
+                            "enable_nemo_normalization": False,
+                            "max_sentence_length": 200,
+                            "tts_service": "XTTS",
+                        },
+                    )
+                    self.assertEqual([row["original_sentence"] for row in rows], sentences)
+
     def test_trailing_dash_keeps_cutoff_without_appending_full_stop(self):
         cases = [
             "Wait—",

@@ -42,8 +42,13 @@ SINGLE_QUOTATION_MARK_PATTERN = re.compile(
 )
 CLOSING_SPLIT_PUNCTUATION = "\"')]}“‘”’»›」』》〟〞〃）］｝〕】〉》〘〙〚〛"
 
-TERMINAL_PUNCTUATION = frozenset(".!?…。！？｡．‥⋯﹒﹖﹗")
+# U+037E is the Greek question mark in every language. Greek also writes it as
+# ASCII `;`, which elsewhere is a clause mark (see _terminal_punctuation_for).
+_LETTER = regex.compile(r"\p{L}")
+_GREEK_LETTER = regex.compile(r"(?=\p{Greek})\p{L}")
+TERMINAL_PUNCTUATION = frozenset(".!?…。！？｡．‥⋯﹒﹖﹗\u037e")
 REPLACEABLE_TRAILING_PUNCTUATION = frozenset(",;:")
+GREEK_QUESTION_MARKS = frozenset(";")
 TRAILING_CUTOFF_DASHES = ("—", "–", "--")
 CLOSING_TERMINAL_PUNCTUATION = frozenset(
     "\"'“‘”’»›」』》〟〞〃)]}）］｝〕】〉》〘〙〚〛"
@@ -158,12 +163,61 @@ def _terminal_content_end(text: str) -> int:
     return terminal_index
 
 
-def _ends_with_terminal_punctuation(text: str) -> bool:
+def _mostly_greek_letters(text: str) -> bool:
+    """Whether more than half of the letters in `text` are Greek."""
+    return len(_GREEK_LETTER.findall(text)) * 2 > len(_LETTER.findall(text))
+
+
+def _terminal_punctuation_for(language: str, text: str = "") -> frozenset[str]:
+    """Terminal punctuation for a language, and for `text` when the language is `auto`.
+
+    Greek writes its question mark as ASCII `;`, so a Greek paragraph that ends in
+    one is already finished. That holds for `el` and, when the language is left on
+    `auto`, for a `text` whose letters are mostly Greek. Every other case keeps the
+    common set, where a trailing `;` is only a clause mark; U+037E is terminal in
+    every language.
+    """
+    base = str(language or "").lower().replace("_", "-").split("-")[0]
+    if base == "el" or (base == "auto" and _mostly_greek_letters(text)):
+        return TERMINAL_PUNCTUATION | GREEK_QUESTION_MARKS
+    return TERMINAL_PUNCTUATION
+
+
+def _ends_with_terminal_punctuation(
+    text: str, terminal_punctuation: frozenset[str] = TERMINAL_PUNCTUATION
+) -> bool:
     terminal_index = _terminal_content_end(text)
-    return terminal_index > 0 and text[terminal_index - 1] in TERMINAL_PUNCTUATION
+    return terminal_index > 0 and text[terminal_index - 1] in terminal_punctuation
 
 
-def _ensure_line_terminal_punctuation(text: str) -> str:
+def _replace_trailing_clause_punctuation(
+    paragraph: str, terminal_index: int, terminal_punctuation: frozenset[str]
+) -> str:
+    """End a paragraph that stops on a comma, semicolon or colon with one full stop.
+
+    `terminal_index` is `_terminal_content_end(paragraph)`, so `paragraph[terminal_index - 1]`
+    is the clause mark. Any closing quotes or brackets after it stay where they are.
+    Stacked clause marks collapse into the one full stop. If the text before the
+    mark already ends in terminal punctuation or a cut-off dash, nothing is appended.
+    """
+    clause_marks = REPLACEABLE_TRAILING_PUNCTUATION - terminal_punctuation
+    while True:
+        prefix = paragraph[: terminal_index - 1].rstrip()
+        suffix = paragraph[terminal_index:]
+        prefix_end = _terminal_content_end(prefix)
+        if prefix_end > 0 and prefix[prefix_end - 1] in clause_marks:
+            paragraph = prefix + suffix
+            terminal_index = prefix_end
+            continue
+        if prefix_end > 0 and (
+            prefix[prefix_end - 1] in terminal_punctuation
+            or prefix[:prefix_end].endswith(TRAILING_CUTOFF_DASHES)
+        ):
+            return prefix + suffix
+        return prefix + "." + suffix
+
+
+def _ensure_line_terminal_punctuation(text: str, language: str = "en") -> str:
     """Treat one newline as wrapping and two or more as a paragraph break."""
     normalized = re.sub(r"\r\n?", "\n", text)
     paragraphs = []
@@ -173,32 +227,15 @@ def _ensure_line_terminal_punctuation(text: str) -> str:
         if not paragraph:
             continue
 
+        terminal_punctuation = _terminal_punctuation_for(language, paragraph)
+        clause_marks = REPLACEABLE_TRAILING_PUNCTUATION - terminal_punctuation
         terminal_index = _terminal_content_end(paragraph)
-        if terminal_index > 0 and paragraph[terminal_index - 1] in TERMINAL_PUNCTUATION:
+        if _ends_with_terminal_punctuation(paragraph, terminal_punctuation):
             pass
-        elif (
-            terminal_index > 0
-            and paragraph[terminal_index - 1] in REPLACEABLE_TRAILING_PUNCTUATION
-        ):
-            while True:
-                prefix = paragraph[: terminal_index - 1].rstrip()
-                suffix = paragraph[terminal_index:]
-                prefix_end = _terminal_content_end(prefix)
-                if (
-                    prefix_end > 0
-                    and prefix[prefix_end - 1] in REPLACEABLE_TRAILING_PUNCTUATION
-                ):
-                    paragraph = prefix + suffix
-                    terminal_index = prefix_end
-                    continue
-                if prefix_end > 0 and (
-                    prefix[prefix_end - 1] in TERMINAL_PUNCTUATION
-                    or prefix[:prefix_end].endswith(TRAILING_CUTOFF_DASHES)
-                ):
-                    paragraph = prefix + suffix
-                else:
-                    paragraph = prefix + "." + suffix
-                break
+        elif terminal_index > 0 and paragraph[terminal_index - 1] in clause_marks:
+            paragraph = _replace_trailing_clause_punctuation(
+                paragraph, terminal_index, terminal_punctuation
+            )
         elif terminal_index > 0 and paragraph[:terminal_index].endswith(TRAILING_CUTOFF_DASHES):
             pass
         else:
@@ -557,7 +594,7 @@ def _process_chunk_legacy(chunk: str, settings: dict) -> list[dict]:
             continue
 
         for paragraph_text in re.split(r"\n{2,}", block["text"]):
-            body_text = _ensure_line_terminal_punctuation(paragraph_text.strip())
+            body_text = _ensure_line_terminal_punctuation(paragraph_text.strip(), language)
             if not body_text:
                 continue
 
@@ -714,7 +751,7 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
             if normalize_all_caps:
                 paragraph_text = normalize_all_caps_words(paragraph_text)
 
-            body_text = _ensure_line_terminal_punctuation(paragraph_text.strip())
+            body_text = _ensure_line_terminal_punctuation(paragraph_text.strip(), language)
             if not body_text:
                 continue
 
