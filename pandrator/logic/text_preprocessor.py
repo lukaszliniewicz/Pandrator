@@ -761,7 +761,7 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
                 ) if sentence.strip()
             ]
             if preserve_sentences:
-                sentences = _coalesce_nonterminal_sentence_splits(sentences)
+                sentences = _coalesce_nonterminal_sentence_splits(sentences, language)
 
             dialogue_annotation = dialogue_annotations[paragraph_index]
             for sentence_index, sentence in enumerate(sentences):
@@ -837,11 +837,18 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
     return split_sentences
 
 
-def _coalesce_nonterminal_sentence_splits(sentences: list[str]) -> list[str]:
-    """Keep neural clause cuts inside their source sentence before budget checks."""
+def _coalesce_nonterminal_sentence_splits(
+    sentences: list[str], language: str = "en"
+) -> list[str]:
+    """Keep neural clause cuts inside their source sentence before budget checks.
+
+    `sentences` are one paragraph's, so under `auto` the paragraph's letters decide
+    whether a trailing `;` ends a sentence, as in `_ensure_line_terminal_punctuation`.
+    """
+    terminal_punctuation = _terminal_punctuation_for(language, " ".join(sentences))
     complete = []
     for sentence in sentences:
-        if complete and not _ends_with_terminal_punctuation(complete[-1]):
+        if complete and not _ends_with_terminal_punctuation(complete[-1], terminal_punctuation):
             complete[-1] = _join_narration_fragments((complete[-1], sentence))
         else:
             complete.append(sentence)

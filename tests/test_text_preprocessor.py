@@ -9,6 +9,7 @@ from pandrator.logic import sentence_segmenter
 from pandrator.logic.text_pipeline_cache import TextPipelineCache, active, using
 from pandrator.logic.text_preprocessor import (
     CHUNK_SIZE,
+    _coalesce_nonterminal_sentence_splits,
     _ensure_line_terminal_punctuation,
     _get_sentence_splitter,
     _parallel_preprocess_text,
@@ -369,6 +370,47 @@ class TextPreprocessorTests(unittest.TestCase):
                         },
                     )
                     self.assertEqual([row["original_sentence"] for row in rows], sentences)
+
+    @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text")
+    def test_greek_question_mark_ends_a_sentence_when_whole_sentences_are_kept(
+        self, split_text
+    ):
+        split_text.return_value = ["Τι κάνεις;", "Καλά είμαι."]
+        expected = {
+            "el": ["Τι κάνεις;", "Καλά είμαι."],
+            "auto": ["Τι κάνεις;", "Καλά είμαι."],
+            "en": ["Τι κάνεις; Καλά είμαι."],
+        }
+        for language, sentences in expected.items():
+            with self.subTest(language=language):
+                rows = preprocess_text(
+                    "Τι κάνεις; Καλά είμαι.",
+                    {
+                        "language": language,
+                        "audiobook_preparation": True,
+                        "audiobook_sentence_packing": "sentences",
+                        "enable_sentence_appending": False,
+                        "enable_nemo_normalization": False,
+                        "max_sentence_length": 350,
+                    },
+                )
+                self.assertEqual([row["original_sentence"] for row in rows], sentences)
+
+    def test_automatic_language_coalesces_by_the_paragraph_letters(self):
+        cases = [
+            (["Τι κάνεις;", "Καλά είμαι."], ["Τι κάνεις;", "Καλά είμαι."]),
+            (["He paused;", "Then he left."], ["He paused; Then he left."]),
+            # The English majority decides, though the cut sentence is Greek.
+            (
+                ["Τι κάνεις;", "he asked, and then he walked away."],
+                ["Τι κάνεις; he asked, and then he walked away."],
+            ),
+        ]
+        for sentences, expected in cases:
+            with self.subTest(sentences=sentences):
+                self.assertEqual(
+                    _coalesce_nonterminal_sentence_splits(sentences, "auto"), expected
+                )
 
     def test_trailing_dash_keeps_cutoff_without_appending_full_stop(self):
         cases = [
