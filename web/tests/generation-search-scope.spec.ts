@@ -130,10 +130,24 @@ test('audiobook search hides behind a toggle and keeps single-text behavior', as
   await page.getByLabel('Replace in generation segments').fill('dog');
   await page.getByRole('button', { name: 'Match whole word' }).click();
   await expect(page.getByText('1 / 2', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Replace all' }).click();
-  const fields = page.locator('.speech-editing-text');
-  await expect(fields.nth(0)).toHaveText('A dog waits.');
-  await expect(fields.nth(1)).toHaveText('A catfish and dog.');
+  await replaceAndWaitForSave(page, sessionId, 'Replace all');
+  // The open search lists only matching rows, so once it refreshes after the
+  // replace it lists none. The fields show the new text only until then;
+  // check them in the full list after closing the search.
+  await expect(page.getByText('No matches')).toBeVisible();
+  await expect(page.locator('tbody tr[data-segment-id]')).toHaveCount(0);
+  // In speech mode the replace writes the spoken text and keeps the script.
+  const saved = (await segmentTexts(page, sessionId)).sort(
+    (a, b) => a.ordinal - b.ordinal
+  );
+  expect(saved.map((item) => item.optimized_text)).toEqual([
+    'A dog waits.',
+    'A catfish and dog.'
+  ]);
+  expect(saved.map((item) => item.text)).toEqual([
+    'A cat waits.',
+    'A catfish and cat.'
+  ]);
   await page.screenshot({
     path: test.info().outputPath('audiobook-no-scope.png')
   });
@@ -141,7 +155,10 @@ test('audiobook search hides behind a toggle and keeps single-text behavior', as
   await toggle.click();
   await expect(find).toBeHidden();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  const fields = page.locator('.speech-editing-text');
   await expect(fields).toHaveCount(2);
+  await expect(fields.nth(0)).toHaveText('A dog waits.');
+  await expect(fields.nth(1)).toHaveText('A catfish and dog.');
 });
 
 test('voiceover scope selector targets cue text or TTS text only', async ({
@@ -199,7 +216,11 @@ test('voiceover scope selector targets cue text or TTS text only', async ({
   );
 });
 
-async function replaceAndWaitForSave(page: Page, sessionId: string) {
+async function replaceAndWaitForSave(
+  page: Page,
+  sessionId: string,
+  button = 'Replace'
+) {
   // The editor updates optimistically; persisted text is safe to read only
   // after the PATCH has committed.
   const [saved] = await Promise.all([
@@ -209,7 +230,7 @@ async function replaceAndWaitForSave(page: Page, sessionId: string) {
           `/api/v1/sessions/${sessionId}/generation-segments` &&
         response.request().method() === 'PATCH'
     ),
-    page.getByRole('button', { name: 'Replace', exact: true }).click()
+    page.getByRole('button', { name: button, exact: true }).click()
   ]);
   expect(saved.ok()).toBeTruthy();
 }
