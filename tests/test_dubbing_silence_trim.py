@@ -8,6 +8,8 @@ guards, both assembly backends and the fit that a trimmed block now makes.
 
 from __future__ import annotations
 
+import math
+import random
 import shutil
 import tempfile
 import unittest
@@ -61,6 +63,25 @@ class SpeechEdgesTests(unittest.TestCase):
         self.assertLessEqual(abs(tail_ms - TAKE_TAIL_MS), frame_ms)
         self.assertEqual(0, lead_ms % frame_ms)
         self.assertEqual(0, tail_ms % frame_ms)
+
+    def test_frame_level_is_exact_for_every_sample_width(self):
+        source = random.Random(7)
+        for width in (1, 2, 3, 4):
+            extremes = b"\xff" * (width - 1) + b"\x7f" + b"\x00" * (width - 1) + b"\x80"
+            # The odd byte at the end is an incomplete sample and does not count.
+            for frame in (extremes, source.randbytes(480 * width) + b"\x01" * (width - 1)):
+                samples = [
+                    int.from_bytes(frame[at : at + width], "little", signed=True)
+                    for at in range(0, len(frame) - width + 1, width)
+                ]
+                expected = math.sqrt(sum(value**2 for value in samples) / len(samples))
+                with self.subTest(width=width, samples=len(samples)):
+                    self.assertAlmostEqual(
+                        expected / 2 ** (8 * width - 1),
+                        audio_sync._pcm_frame_rms_fraction(frame, width),
+                        places=12,
+                    )
+        self.assertEqual(0.0, audio_sync._pcm_frame_rms_fraction(b"\x01", 2))
 
     def test_audio_that_is_silent_throughout_is_never_trimmed(self):
         self.assertEqual(

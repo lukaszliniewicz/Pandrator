@@ -70,6 +70,27 @@ _ALLOWED_EXTENSIONS = frozenset(
         "zip",
     }
 )
+# Already compressed: deflating these again costs time and saves almost nothing.
+_STORED_EXTENSIONS = frozenset(
+    {
+        "docx",
+        "epub",
+        "flac",
+        "jpeg",
+        "jpg",
+        "m4a",
+        "mkv",
+        "mov",
+        "mp3",
+        "mp4",
+        "ogg",
+        "opus",
+        "png",
+        "webm",
+        "webp",
+        "zip",
+    }
+)
 _CHUNK_SIZE = 1024 * 1024
 
 
@@ -1296,7 +1317,10 @@ class ProjectExportBundleService:
         info = zipfile.ZipInfo(filename, date_time=(1980, 1, 1, 0, 0, 0))
         info.create_system = 3
         info.external_attr = 0o100644 << 16
-        info.compress_type = zipfile.ZIP_DEFLATED
+        extension = PurePosixPath(filename).suffix.removeprefix(".").lower()
+        info.compress_type = (
+            zipfile.ZIP_STORED if extension in _STORED_EXTENSIONS else zipfile.ZIP_DEFLATED
+        )
         info.flag_bits = 0
         return info
 
@@ -1381,7 +1405,9 @@ class ProjectExportBundleService:
                         info.is_dir()
                         or (info.external_attr >> 16) != 0o100644
                         or info.date_time != (1980, 1, 1, 0, 0, 0)
-                        or info.compress_type != zipfile.ZIP_DEFLATED
+                        # Bundles published earlier have every member deflated.
+                        or info.compress_type
+                        not in {zipfile.ZIP_DEFLATED, self._zip_info(info.filename).compress_type}
                     ):
                         raise ProjectExportBundleError(
                             "bundle_publication_invalid",

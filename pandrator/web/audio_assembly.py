@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterable, cast
 
+import numpy as np
 from pydub import AudioSegment
 
 from pandrator.logic.local_audio_decode import load_local_audio_segment
@@ -339,6 +340,49 @@ def _fade_filter(part: AudioAssemblyPart) -> str:
     return ",".join(filters)
 
 
+@dataclass(frozen=True)
+class _LinearFades:
+    """The fades ``_fade_filter`` asks FFmpeg for, in frames of the source.
+
+    Sample for sample what FFmpeg's ``afade`` gives for 16-bit audio: gains run
+    in a straight line and round toward zero. Like the filter, the fade-out is
+    placed by the part's recorded duration, and what follows it is silent.
+    """
+
+    in_frames: int
+    out_start: int
+    out_frames: int
+
+    @classmethod
+    def for_part(cls, part: AudioAssemblyPart, sample_rate_hz: int) -> _LinearFades:
+        def frames(milliseconds: int) -> int:
+            return (sample_rate_hz * milliseconds + 500) // 1000
+
+        fade_out_ms = min(part.fade_out_ms, part.expected_duration_ms)
+        return cls(
+            in_frames=frames(min(part.fade_in_ms, part.expected_duration_ms)),
+            out_start=frames(part.expected_duration_ms - fade_out_ms),
+            out_frames=frames(fade_out_ms),
+        )
+
+    def apply(self, data: bytes, first_frame: int, channels: int) -> bytes:
+        """Fade one run of 16-bit PCM that starts at ``first_frame`` of the source."""
+        end_frame = first_frame + len(data) // (PCM_SAMPLE_WIDTH_BYTES * channels)
+        fades_in = first_frame < self.in_frames
+        fades_out = self.out_frames > 0 and end_frame > self.out_start
+        if not fades_in and not fades_out:
+            return data
+        frame = np.arange(first_frame, end_frame)[:, None]
+        samples = np.frombuffer(data, dtype="<i2", count=len(frame) * channels)
+        samples = samples.reshape(-1, channels).astype(np.float64)
+        if fades_in:
+            samples = np.trunc(samples * np.clip(frame / self.in_frames, 0.0, 1.0))
+        if fades_out:
+            remaining = self.out_start + self.out_frames - frame
+            samples = np.trunc(samples * np.clip(remaining / self.out_frames, 0.0, 1.0))
+        return samples.astype("<i2").tobytes()
+
+
 def _normalize_part(
     part: AudioAssemblyPart,
     destination: Path,
@@ -409,6 +453,7 @@ def _copy_direct_pcm_wav(
     encoding: AudioEncodingSettings,
     cancel_event: threading.Event | None,
     internal_silences: tuple[AudioSilenceInsertion, ...] = (),
+    fades: _LinearFades | None = None,
     before_io: Callable[[], None] | None = None,
 ) -> int | None:
     copied = 0
@@ -436,6 +481,8 @@ def _copy_direct_pcm_wav(
                 if not frames:
                     raise MediaProcessError("Source PCM ended before its declared frame bounds.")
                 count = len(frames) // (encoding.sample_width_bytes * encoding.channels)
+                if fades is not None:
+                    frames = fades.apply(frames, source_position, encoding.channels)
                 writer.writeframesraw(frames)
                 source_position += count
                 copied += count
@@ -559,16 +606,15 @@ def _assemble_streaming(
                 for chapter_index in chapters_by_part.get(index, ()):
                     chapter_starts[chapter_index] = actual_start_ms
 
-                copied_frames = None
-                if not part.fade_in_ms and not part.fade_out_ms:
-                    copied_frames = _copy_direct_pcm_wav(
-                        part.path,
-                        writer,
-                        encoding=encoding,
-                        cancel_event=cancel_event,
-                        internal_silences=part.internal_silences,
-                        before_io=before_io,
-                    )
+                copied_frames = _copy_direct_pcm_wav(
+                    part.path,
+                    writer,
+                    encoding=encoding,
+                    cancel_event=cancel_event,
+                    internal_silences=part.internal_silences,
+                    fades=_LinearFades.for_part(part, encoding.sample_rate_hz),
+                    before_io=before_io,
+                )
                 if copied_frames is None:
                     normalized = temporary_path / f"part-{index + 1:06d}.wav"
                     _normalize_part(
