@@ -340,7 +340,7 @@ def test_sqlite_non_wal_journal_mode_does_not_downgrade_synchronous(
 def test_0095_fresh_and_legacy_upgrade_cover_all_foreign_keys_and_query_plans(
     tmp_path: Path,
 ) -> None:
-    assert SCHEMA_HEAD == "0096_generation_read_summary_columns"
+    assert SCHEMA_HEAD == "0097_recast_audio_version_segments"
     fresh = tmp_path / "fresh.sqlite3"
     assert ScriptDirectory.from_config(_alembic_config(fresh)).get_current_head() == SCHEMA_HEAD
     upgrade_database(fresh)

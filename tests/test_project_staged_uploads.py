@@ -410,7 +410,7 @@ def test_fresh_history_and_staged_flag_downgrade_guard(case):
     with case.database.engine.connect() as connection:
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == "0096_generation_read_summary_columns"
+            == "0097_recast_audio_version_segments"
         )
         column = next(
             item

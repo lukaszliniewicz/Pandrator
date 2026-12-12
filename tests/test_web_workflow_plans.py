@@ -2529,34 +2529,53 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         )
         output = {"export_mode": "media", "audio_mode": "mixed"}
         base_id = self._assembly_for_plan(session_id, output)
-        recast_id = self._extra_run(
-            base_id,
-            audio_version_json={
-                "version": 1,
-                "kind": "recast",
-                "before_take_ids": {},
-                "after_take_ids": {},
-            },
-        )
-        for side, expected in (("before", "before"), ("after", "after"), (None, "after")):
-            with self.subTest(side=side):
-                chosen_output = {**output, "generation_run_id": recast_id}
-                if side:
-                    chosen_output["audio_version_side"] = side
-                # Reading a recast side needs its pinned takes; the choice of
-                # side is what is under test, so the assembly lookup is stubbed.
-                with patch(
-                    "pandrator.web.workspace.find_matching_output_assembly",
-                    return_value=(None, {}, ""),
-                ):
-                    plan = self._plan(
-                        session_id,
-                        target_stage="export",
-                        overrides={"output": chosen_output},
-                        continuation=False,
-                    )
-                chosen = plan["export_audio"]["chosen_run"]
-                self.assertEqual(expected, chosen["audio_version_side"])
+        recast_runs = [
+            (
+                "v1",
+                self._extra_run(
+                    base_id,
+                    audio_version_json={
+                        "version": 1,
+                        "kind": "recast",
+                        "before_take_ids": {},
+                        "after_take_ids": {},
+                    },
+                ),
+            ),
+            (
+                "v2",
+                self._extra_run(
+                    base_id,
+                    sequence_number=3,
+                    audio_version_json={
+                        "version": 2,
+                        "kind": "recast",
+                        "selectors": [],
+                        "undone": False,
+                    },
+                ),
+            ),
+        ]
+        for version_label, recast_id in recast_runs:
+            for side, expected in (("before", "before"), ("after", "after"), (None, "after")):
+                with self.subTest(version=version_label, side=side):
+                    chosen_output = {**output, "generation_run_id": recast_id}
+                    if side:
+                        chosen_output["audio_version_side"] = side
+                    # Reading a recast side needs its pinned takes; the choice of
+                    # side is what is under test, so the assembly lookup is stubbed.
+                    with patch(
+                        "pandrator.web.workspace.find_matching_output_assembly",
+                        return_value=(None, {}, ""),
+                    ):
+                        plan = self._plan(
+                            session_id,
+                            target_stage="export",
+                            overrides={"output": chosen_output},
+                            continuation=False,
+                        )
+                    chosen = plan["export_audio"]["chosen_run"]
+                    self.assertEqual(expected, chosen["audio_version_side"])
 
     def test_an_unpinned_export_plan_says_whether_the_named_run_can_be_exported(self):
         session_id, _artifact_id, _asset_id = self._ready_session(

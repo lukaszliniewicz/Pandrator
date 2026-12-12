@@ -34,7 +34,7 @@ from .maintenance_threads import MaintenanceThread
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_HEAD = "0096_generation_read_summary_columns"
+SCHEMA_HEAD = "0097_recast_audio_version_segments"
 _WriteResult = TypeVar("_WriteResult")
 BACKGROUND_CHECKPOINT_SECONDS = 1.0
 # With background checkpoints a commit still checkpoints inline once the WAL

@@ -18,7 +18,7 @@ from .access.assembly_execution_policy import require_assembly_execution
 from .access.assembly_input_policy import AssemblyCoverInput, require_assembly_cover
 from .artifacts import ArtifactService
 from .generation_audio_version_assembly import revalidate_audio_version_assembly
-from .generation_audio_versions import audio_version_take_ids
+from .generation_audio_versions import ensure_recast_audio_version
 from .generation_run_selection import resolve_generation_run_take_ids
 from .models import (
     Artifact,
@@ -228,7 +228,7 @@ def assemble_generation_output(
                 for key in ("generation_run_id", "plan_revision_id", "audio_version_side",
                             "audio_version_take_ids", "audio_version_selection_hash")
             }
-            is_recast = selected_run is not None and audio_version_take_ids(selected_run) is not None
+            is_recast = ensure_recast_audio_version(selected_run)
             if is_recast or settings_container.get("audio_version_take_ids") is not None:
                 selected = revalidate_audio_version_assembly(
                     session, session_id,

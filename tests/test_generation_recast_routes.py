@@ -1,13 +1,17 @@
 """Shared recast admission, retry and undo contracts in a disposable app."""
 
-from copy import deepcopy
 from uuid import uuid4
 
 from sqlalchemy import select
 
 from pandrator.web import models as m
 from pandrator.web import plan_blocks
-from pandrator.web.generation_audio_versions import record_audio_version_take
+from pandrator.web.generation_audio_versions import (
+    audio_version_summary,
+    audio_version_take_ids,
+    audio_version_target_segment_ids,
+    record_audio_version_take,
+)
 from pandrator.web.generation_recast_workspace import start_recast_in_session
 from pandrator.web.settings_policy import RevisionConflict
 from tests.test_generation_recast import case as case
@@ -41,7 +45,7 @@ def finish(case, run_id):
     database = case["services"]["database"]
     with database.session() as session:
         run = session.get(m.GenerationRun, run_id)
-        segment_id = run.audio_version_json["target_segment_ids"][0]
+        segment_id = audio_version_target_segment_ids(run)[0]
         original = session.scalar(select(m.AudioTake).where(
             m.AudioTake.generation_segment_id == segment_id, m.AudioTake.is_active.is_(True)
         ))
@@ -56,7 +60,7 @@ def finish(case, run_id):
         record_audio_version_take(session, run.id, replacement, applied=True)
         run.status = "completed"
         session.get(m.Job, run.job_id).status = "succeeded"
-        return segment_id, replacement.id, run.audio_version_json["before_take_ids"][segment_id]
+        return segment_id, replacement.id, audio_version_take_ids(run, "before")[segment_id]
 
 
 def test_start_pins_baseline_and_retry_replays_without_repreparing(recast_case, monkeypatch):
@@ -65,7 +69,7 @@ def test_start_pins_baseline_and_retry_replays_without_repreparing(recast_case, 
     with case["services"]["database"].session() as session:
         stored = session.get(m.GenerationRun, run["id"])
         assert stored.output_generation_run_id is None
-        assert len(stored.audio_version_json["before_take_ids"]) == 3
+        assert len(audio_version_take_ids(stored, "before")) == 3
         assert stored.settings_snapshot_json["generation_recast_controls_revision"] > 0
     monkeypatch.setattr("pandrator.web.generation_recast.prepare_recast",
                         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("Retry recompiled")))
@@ -136,7 +140,7 @@ def test_before_after_reads_and_atomic_undo_preserve_manifest_and_cast(recast_ca
     preview = case["client"].post(path + "/undo-preview", json={}, headers=case["headers"])
     assert preview.json["restore_count"] == 1, preview.json
     with case["services"]["database"].session() as session:
-        before_manifest = deepcopy(session.get(m.GenerationRun, run["id"]).audio_version_json)
+        before_after = audio_version_take_ids(session.get(m.GenerationRun, run["id"]), "after")
     response = case["client"].post(path + "/undo", json={"expected_selection_hash": preview.json["selection_hash"]},
         headers={**case["headers"], "Idempotency-Key": str(uuid4())})
     assert response.status_code == 200, response.json
@@ -145,9 +149,9 @@ def test_before_after_reads_and_atomic_undo_preserve_manifest_and_cast(recast_ca
         selected = session.scalar(select(m.AudioTake).where(m.AudioTake.generation_segment_id == segment_id,
                                                             m.AudioTake.is_active.is_(True)))
         assert selected.id == baseline_id
-        manifest = session.get(m.GenerationRun, run["id"]).audio_version_json
-        assert manifest["after_take_ids"] == before_manifest["after_take_ids"]
-        assert manifest["undone"]
+        stored = session.get(m.GenerationRun, run["id"])
+        assert audio_version_take_ids(stored, "after") == before_after
+        assert audio_version_summary(stored)["undone"]
     assert case["client"].get(f"/api/v1/sessions/{case['session_id']}/generation-controls").json["cast"]["characters"]["fred"]["voice"] == "Fenrir"
 
 

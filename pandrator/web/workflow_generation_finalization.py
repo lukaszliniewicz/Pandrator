@@ -9,7 +9,10 @@ from sqlalchemy import func, select
 
 from . import plan_blocks
 from .database import Database
-from .generation_audio_versions import audio_version_summary
+from .generation_audio_versions import (
+    audio_version_summary,
+    ensure_recast_audio_version,
+)
 from .generation_run_selection import resolve_generation_run_take_ids
 from .models import (
     Artifact,
@@ -48,7 +51,11 @@ def finalize_generation_run(
         run = session.get(GenerationRun, run_id)
         if run is None:
             raise KeyError(run_id)
-        version_summary = audio_version_summary(run)
+        version_summary = (
+            audio_version_summary(run, session=session)
+            if ensure_recast_audio_version(run)
+            else None
+        )
         if version_summary is not None:
             incomplete = int(version_summary["remaining_count"])
             repair_requested = False

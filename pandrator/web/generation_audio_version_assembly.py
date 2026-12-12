@@ -7,7 +7,10 @@ from typing import Any
 from sqlalchemy import and_, select
 from sqlalchemy.orm import Session, load_only
 
-from .generation_audio_versions import audio_version_take_ids
+from .generation_audio_versions import (
+    audio_version_take_ids,
+    ensure_recast_audio_version,
+)
 from .models import (
     Artifact,
     AudioTake,
@@ -30,7 +33,8 @@ def audio_version_assembly_selection(
     """Read a bounded exact selection; never compile speech or inspect files."""
     if side not in {"before", "after"}:
         raise ValueError("Audio version side must be before or after.")
-    take_ids = audio_version_take_ids(run, side) if run else None
+    is_recast = ensure_recast_audio_version(run)
+    take_ids = audio_version_take_ids(run, side, session=session) if (run and is_recast) else None
     if take_ids is None or run is None:
         if side == "before":
             raise ValueError("Before audio is available only for a recast generation run.")

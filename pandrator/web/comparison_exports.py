@@ -19,13 +19,14 @@ from .access.comparison_export_policy import (
 from .artifacts import sha256_file
 from .comparison_export_schemas import ComparisonExportRequest
 from .generation_audio_version_assembly import audio_version_assembly_selection
+from .generation_audio_versions import ensure_recast_audio_version
 from .generation_run_selection import (
     answering_run,
     candidate_order,
     resolve_generation_run_take_ids,
     run_take_candidates,
 )
-from .generation_run_summary import run_has_audio_version, run_settings_snapshot_hash
+from .generation_run_summary import run_settings_snapshot_hash
 from .jobs import JobQueue
 from .models import (
     Artifact,
@@ -396,19 +397,7 @@ def prepare_comparison_export(
                 session, session_id, requested["generation_run_id"]
             )
             segment = _require_segment(session, requested["segment_id"], revision.id)
-            if run_has_audio_version(run):
-                run_audio_version = run.audio_version_json
-                is_recast = bool(
-                    isinstance(run_audio_version, dict)
-                    and run_audio_version.get("version") == 1
-                    and run_audio_version.get("kind") == "recast"
-                )
-                if not is_recast:
-                    raise ValueError(
-                        "The selected generation run has an invalid audio-version selection."
-                    )
-            else:
-                is_recast = False
+            is_recast = ensure_recast_audio_version(run)
             recast_selection_hash = None
             if is_recast:
                 selection, pinned_rows = audio_version_assembly_selection(
@@ -526,18 +515,7 @@ def revalidate_comparison_export_in_session(
             raise ValueError("The comparison export source selection changed after it was prepared.")
 
         side = str(descriptor.get("audio_version_side") or "")
-        if run_has_audio_version(run):
-            run_audio_version = run.audio_version_json
-            recast = bool(
-                isinstance(run_audio_version, dict)
-                and run_audio_version.get("kind") == "recast"
-            )
-            if not recast:
-                raise ValueError(
-                    "The selected generation run has an invalid audio-version selection."
-                )
-        else:
-            recast = False
+        recast = ensure_recast_audio_version(run)
         if recast:
             cache_key = (run.id, side)
             selection = recast_cache.get(cache_key)

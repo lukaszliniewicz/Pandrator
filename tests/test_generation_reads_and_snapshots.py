@@ -1607,7 +1607,7 @@ def test_r7_assembly_invalidation_publication_and_story_8_3_has_audio_version_ha
 
 
 def test_migration_0096_upgrade_backfill_downgrade_and_idempotency(tmp_path: Path) -> None:
-    assert SCHEMA_HEAD == "0096_generation_read_summary_columns"
+    assert SCHEMA_HEAD == "0097_recast_audio_version_segments"
     env = _bootstrap(
         tmp_path,
         segments=[
@@ -1674,11 +1674,11 @@ def test_migration_0096_upgrade_backfill_downgrade_and_idempotency(tmp_path: Pat
             )
         conn.commit()
 
-    # Upgrade to 0096.
+    # Upgrade to head (0097, through 0096).
     command.upgrade(cfg, "head")
     with closing(sqlite3.connect(db_path)) as conn:
         assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == (
-            "0096_generation_read_summary_columns",
+            "0097_recast_audio_version_segments",
         )
         cols = {row[1] for row in conn.execute("PRAGMA table_info(generation_runs)").fetchall()}
         expected_new_cols = {
@@ -1791,7 +1791,7 @@ def test_migration_0096_upgrade_backfill_downgrade_and_idempotency(tmp_path: Pat
     command.upgrade(cfg, "head")
     with closing(sqlite3.connect(db_path)) as conn:
         assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == (
-            "0096_generation_read_summary_columns",
+            "0097_recast_audio_version_segments",
         )
         assert conn.execute("SELECT count(*) FROM generation_runs").fetchone() == (4,)
         assert (

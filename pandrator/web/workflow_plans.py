@@ -33,7 +33,7 @@ from .export_contract import (
     export_requires_generation_assembly,
     export_uses_generated_audio,
 )
-from .generation_audio_versions import audio_version_take_ids
+from .generation_audio_versions import ensure_recast_audio_version
 from .generation_run_summary import (
     run_has_audio_version,
     run_settings_snapshot_hash,
@@ -1273,7 +1273,7 @@ class WorkflowExecutionPlanService:
                         "plan_revision_id": run.plan_revision_id,
                         "plan_revision_number": revision_number,
                         "audio_version_side": (
-                            side if audio_version_take_ids(run, side) is not None else None
+                            side if ensure_recast_audio_version(run) else None
                         ),
                         "output_generation_run_id": (
                             output_run.id if output_run is not None else None

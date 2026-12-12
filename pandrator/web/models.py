@@ -1455,6 +1455,35 @@ generation_run_takes_table = Table(
 )
 
 
+# Per-segment rows of a v2 recast audio version. Only run_id is a foreign key
+# (CASCADE on run deletion); segment_id and *_take_id are immutable historical
+# strings so deleting a block or take never silently alters a pinned manifest
+# or turns a missing baseline take into a NULL clear during undo checks.
+generation_audio_version_segments_table = Table(
+    "generation_audio_version_segments",
+    Base.metadata,
+    Column(
+        "run_id",
+        String(36),
+        ForeignKey("generation_runs.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("segment_id", String(36), primary_key=True),
+    Column("is_target", Boolean, nullable=False, default=False),
+    Column("target_ordinal", Integer, nullable=True),
+    Column("before_take_id", String(36), nullable=True),
+    Column("generated_take_id", String(36), nullable=True),
+    Column("applied_take_id", String(36), nullable=True),
+    Column("applied_take_revision", Integer, nullable=True),
+    Index(
+        "ix_generation_audio_version_segments_run_applied",
+        "run_id",
+        "segment_id",
+        sqlite_where=text("applied_take_id IS NOT NULL"),
+    ),
+)
+
+
 class GenerationSegment(Base):
     """A block as one revision lists it.
 

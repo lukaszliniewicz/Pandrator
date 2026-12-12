@@ -11,7 +11,10 @@ from pandrator.runtime import DataPaths, PathBoundaryError
 
 from .access.contracts import AccessContext
 from .database import Database
-from .generation_audio_versions import audio_version_take_ids
+from .generation_audio_versions import (
+    audio_version_take_ids,
+    ensure_recast_audio_version,
+)
 from .generation_run_selection import (
     answering_run,
     listed_take_ids,
@@ -56,6 +59,7 @@ _RUN_COLUMNS = (
     GenerationRun.operation,
     GenerationRun.output_generation_run_id,
     GenerationRun.settings_snapshot_json,
+    GenerationRun.has_audio_version,
     GenerationRun.audio_version_json,
     GenerationRun.created_at,
 )
@@ -222,7 +226,12 @@ def _generation_run_coverage(
     segment_ordinals = {str(segment_id): int(ordinal) for segment_id, ordinal in segment_rows}
 
     try:
-        version_selection = audio_version_take_ids(run, audio_version_side)
+        is_recast = ensure_recast_audio_version(run)
+        version_selection = (
+            audio_version_take_ids(run, audio_version_side, session=session)
+            if is_recast
+            else None
+        )
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError("The selected audio version is invalid.") from error
 

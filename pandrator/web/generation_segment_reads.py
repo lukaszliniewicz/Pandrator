@@ -20,7 +20,6 @@ from .frozen_scope import frozen_block_scope, settings_beyond_scope
 from .generation_run_selection import resolve_generation_run_take_ids
 from .generation_run_summary import (
     run_audio_settings,
-    run_has_audio_version,
     run_uses_segment_speech_references,
 )
 from .models import (
@@ -176,17 +175,17 @@ class GenerationSegmentReader:
                 )
                 if selected_run is None or selected_run.session_id != session_id:
                     raise KeyError(generation_run_id)
-            from .generation_audio_versions import audio_version_take_ids
+            from .generation_audio_versions import (
+                audio_version_take_ids,
+                ensure_recast_audio_version,
+            )
 
             if audio_version_side not in {"before", "after"}:
                 raise ValueError("Audio version side must be before or after.")
-            pinned = (
-                audio_version_take_ids(selected_run, audio_version_side)
-                if selected_run is not None and run_has_audio_version(selected_run)
-                else None
-            )
-            if audio_version_side == "before" and pinned is None:
+            is_recast = ensure_recast_audio_version(selected_run)
+            if audio_version_side == "before" and not is_recast:
                 raise ValueError("A before view requires a recast audio version.")
+            pinned: dict[str, str] | None = None
             plan = session.scalar(
                 select(GenerationPlan).where(GenerationPlan.session_id == session_id)
             )
@@ -540,14 +539,22 @@ class GenerationSegmentReader:
             takes_by_segment: dict[str, list[AudioTake]] = {}
             artifacts_by_id: dict[str, Artifact] = {}
             take_stats_by_segment: dict[str, dict[str, Any]] = {}
-            if rows and selected_run is not None and pinned is None:
-                # Match assembly's chronological cutoff, not whichever newer
-                # take happens to be active while reviewing an earlier run.
-                pinned = resolve_generation_run_take_ids(
-                    session,
-                    selected_run,
-                    segment_ids=[row.id for row in rows],
-                )
+            if rows and selected_run is not None:
+                if is_recast:
+                    pinned = audio_version_take_ids(
+                        selected_run,
+                        audio_version_side,
+                        session=session,
+                        segment_ids=[row.id for row in rows],
+                    )
+                else:
+                    # Match assembly's chronological cutoff, not whichever newer
+                    # take happens to be active while reviewing an earlier run.
+                    pinned = resolve_generation_run_take_ids(
+                        session,
+                        selected_run,
+                        segment_ids=[row.id for row in rows],
+                    )
             if rows:
                 page_segment_ids = [item.id for item in rows]
                 if take_history == "full":

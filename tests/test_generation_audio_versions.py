@@ -1,6 +1,5 @@
 """Disposable backend evidence for exact recast manifests and selection undo."""
 
-from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,6 +11,8 @@ from sqlalchemy import inspect, select
 from pandrator.web import plan_blocks
 from pandrator.web.database import Database, sqlite_url, upgrade_database
 from pandrator.web.generation_audio_versions import (
+    audio_version_applied_take_ids,
+    audio_version_generated_take_ids,
     audio_version_summary,
     audio_version_take_ids,
     audio_version_undo_updates,
@@ -213,9 +214,15 @@ def test_generated_after_differs_from_before_even_when_manual_selection_wins(rig
         produced = _produced(session, rig, applied=False)
         assert audio_version_take_ids(run)[rig.segments[0]] == produced.id
         assert audio_version_take_ids(run, "before") == before
-        assert run.audio_version_json["applied_take_ids"] == {}
+        assert audio_version_applied_take_ids(run) == {}
         assert session.get(AudioTake, rig.takes[0]).is_active is True
-        frozen = deepcopy(run.audio_version_json)
+        frozen = (
+            audio_version_take_ids(run, "before"),
+            audio_version_take_ids(run, "after"),
+            audio_version_generated_take_ids(run),
+            audio_version_applied_take_ids(run),
+            audio_version_summary(run),
+        )
         foreign = GenerationRun(session_id=rig.session_id, plan_revision_id=rig.revision_id,
                                 sequence_number=3, output_generation_run_id=rig.run_id)
         session.add(foreign)
@@ -223,7 +230,13 @@ def test_generated_after_differs_from_before_even_when_manual_selection_wins(rig
         record_audio_version_take(session, foreign.id, produced, True)
         _finish(session, rig)
         record_audio_version_take(session, rig.run_id, produced, True)
-        assert run.audio_version_json == frozen
+        assert (
+            audio_version_take_ids(run, "before"),
+            audio_version_take_ids(run, "after"),
+            audio_version_generated_take_ids(run),
+            audio_version_applied_take_ids(run),
+            audio_version_summary(run),
+        ) == frozen
 
 
 def test_explicit_missing_target_has_no_invented_baseline_and_undo_clears_selection(rig):
@@ -278,7 +291,8 @@ def test_undo_restores_only_applied_audio_and_preserves_cast_and_frozen_maps(rig
         run = _initialize(session, rig)
         _produced(session, rig)
         _finish(session, rig)
-        maps_before = deepcopy(run.audio_version_json)
+        before_before = audio_version_take_ids(run, "before")
+        before_after = audio_version_take_ids(run, "after")
         segment = plan_blocks.block_by_id(session, rig.segments[0])
         segment.voice = "New voice kept by undo"
         preview = preview_audio_version_undo(session, run.id)
@@ -288,8 +302,8 @@ def test_undo_restores_only_applied_audio_and_preserves_cast_and_frozen_maps(rig
             service.select_take_in_session(session, segment_id, take_id, revision)
         mark_audio_version_undone(session, run.id)
         assert segment.voice == "New voice kept by undo" and segment.speaker == "Original speaker"
-        assert run.audio_version_json["before_take_ids"] == maps_before["before_take_ids"]
-        assert run.audio_version_json["after_take_ids"] == maps_before["after_take_ids"]
+        assert audio_version_take_ids(run, "before") == before_before
+        assert audio_version_take_ids(run, "after") == before_after
         assert preview_audio_version_undo(session, run.id)["restore_count"] == 0
         assert audio_version_summary(run)["undone"] is True
 
@@ -382,9 +396,9 @@ def test_publication_records_produced_manifest_without_overwriting_manual_select
         )
         publish_generation_take(session, Registry(), publication, usage_event_factory=None,
                                 mark_stale=mark_output_assemblies_stale)
-        take = session.get(AudioTake, run.audio_version_json["generated_take_ids"][rig.segments[0]])
+        take = session.get(AudioTake, audio_version_generated_take_ids(run)[rig.segments[0]])
         assert take.is_active is False and selected.is_active is True
-        assert run.audio_version_json["applied_take_ids"] == {}
+        assert audio_version_applied_take_ids(run) == {}
 
 
 @pytest.mark.parametrize("race", ["cast", "selection", "none"])
@@ -453,7 +467,7 @@ def test_recast_copy_publication_retains_alternative_and_respects_adoption_races
         publish_generation_take(session, Registry(), publication, usage_event_factory=None,
                                 mark_stale=mark_output_assemblies_stale)
         session.flush()
-        produced_id = run.audio_version_json["generated_take_ids"][source.id]
+        produced_id = audio_version_generated_take_ids(run)[source.id]
         produced = session.get(AudioTake, produced_id)
         copied = session.scalar(select(AudioTake).where(
             AudioTake.generation_segment_id == target.id, AudioTake.parent_take_id == produced.id,
@@ -463,4 +477,4 @@ def test_recast_copy_publication_retains_alternative_and_respects_adoption_races
         if race != "none":
             session.refresh(original)
             assert original.is_active and inherited.is_active
-            assert run.audio_version_json["applied_take_ids"] == {}
+            assert audio_version_applied_take_ids(run) == {}

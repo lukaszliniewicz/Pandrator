@@ -345,6 +345,7 @@ class RunHistoryContext(RepairHistoryContext):
     blocking_jobs: list[Job]
     assemblies_by_run_id: dict[str, OutputAssembly]
     assembly_versions_by_run_id: dict[str, dict[str, OutputAssembly]]
+    audio_version_summaries_by_run_id: dict[str, dict[str, Any]]
     take_counts: dict[str, int]
     visible_sequences: dict[str, int]
 
@@ -634,6 +635,9 @@ class GenerationHistoryReader:
                 if event.generation_run_id is not None:
                     usage_by_run_id.setdefault(event.generation_run_id, []).append(event)
 
+        from .generation_audio_versions import audio_version_summaries
+
+        audio_version_summaries_by_run_id = audio_version_summaries(session, runs)
         visible_sequences = self._visible_run_sequences(runs, histories)
         return {
             "workflow_kind": getattr(session.get(SessionRecord, session_id), "workflow_kind", None),
@@ -646,6 +650,7 @@ class GenerationHistoryReader:
             "blocking_jobs": blocking_jobs,
             "assemblies_by_run_id": assembly_by_run_id,
             "assembly_versions_by_run_id": assembly_versions_by_run_id,
+            "audio_version_summaries_by_run_id": audio_version_summaries_by_run_id,
             "take_counts": take_counts,
             "usage_by_run_id": usage_by_run_id,
             "visible_sequences": visible_sequences,
@@ -1282,9 +1287,13 @@ class GenerationHistoryReader:
             "created_at": run.created_at.isoformat(),
             "updated_at": run.updated_at.isoformat(),
         }
-        from .generation_audio_versions import audio_version_summary
+        preloaded_summaries = context.get("audio_version_summaries_by_run_id")
+        if preloaded_summaries is not None:
+            version = preloaded_summaries.get(run.id)
+        else:
+            from .generation_audio_versions import audio_version_summary
 
-        version = audio_version_summary(run)
+            version = audio_version_summary(run, session=session)
         if version is not None:
             payload["audio_version"] = version
             payload["audio_version_assemblies"] = {

@@ -33,9 +33,22 @@ from .access.generation_execution_policy import (
     require_generation_execution,
 )
 from .assembly_silences import remap_render_parts_after_rvc
+from .generation_audio_versions import (
+    audio_version_generated_take_ids,
+    audio_version_target_segment_ids,
+    ensure_recast_audio_version,
+)
 from .generation_progress import JobProgressState, open_job_progress_state
 from .jobs import JobQueue
-from .models import Artifact, AudioTake, GenerationRun, GenerationSegment, new_id, utcnow
+from .models import (
+    Artifact,
+    AudioTake,
+    GenerationRun,
+    GenerationSegment,
+    generation_audio_version_segments_table,
+    new_id,
+    utcnow,
+)
 from .speech_input_contracts import SpeechInputOwner
 from .tts_provider_contracts import TtsSynthesisResult, synthesize_with_optional_timing
 from .voice_execution_identity import voice_execution_workspace
@@ -283,8 +296,22 @@ def _run_generation(
         run.status = "running"
         run.updated_at = utcnow()
         settings_snapshot = dict(run.settings_snapshot_json or {})
-        audio_version = run.audio_version_json
-        is_audio_version = audio_version is not None
+        is_audio_version = ensure_recast_audio_version(run)
+        audio_version_version = (
+            int((run.audio_version_json or {}).get("version") or 0)
+            if is_audio_version
+            else None
+        )
+        audio_version_target_ids = (
+            audio_version_target_segment_ids(run, session=session)
+            if is_audio_version
+            else None
+        )
+        audio_version_v1_generated_ids = (
+            list((audio_version_generated_take_ids(run, session=session) or {}).values())
+            if is_audio_version and audio_version_version == 1
+            else None
+        )
         session_id = run.session_id
         plan_revision_id = run.plan_revision_id
         run_sequence_number = run.sequence_number
@@ -315,8 +342,8 @@ def _run_generation(
         # requests. Stored identities of other blocks are not compared; a block
         # in scope without a stored identity counts as changed.
         identity_scope = (
-            audio_version["target_segment_ids"]
-            if audio_version is not None
+            audio_version_target_ids
+            if audio_version_target_ids is not None
             else sorted(selected_ids)
             if selected_ids
             else None
@@ -411,24 +438,54 @@ def _run_generation(
         from .generation_audio_identity import take_reuse_reason
 
         selected_by_id = {segment.id: segment for segment in selected_segments}
-        completed_takes_query = select(AudioTake, Artifact).join(
+        completed_takes_base = select(AudioTake, Artifact).join(
             Artifact, Artifact.id == AudioTake.artifact_id,
         ).where(
             AudioTake.generation_run_id == output_run_id,
             AudioTake.status == "completed",
             AudioTake.artifact_id.is_not(None),
         )
-        if audio_version is not None:
-            completed_takes_query = completed_takes_query.where(
-                AudioTake.id.in_(list(audio_version["generated_take_ids"].values()))
-            )
-        completed_take_ids = {
-            take.generation_segment_id
-            for take, artifact in session.execute(completed_takes_query)
-            if take.generation_segment_id in selected_by_id
-            and take_reuse_reason(selected_by_id[take.generation_segment_id], take, artifact,
-                                  audio_identities[take.generation_segment_id]) == "reusable"
-        }
+        if is_audio_version and audio_version_version == 2:
+            seg_table = generation_audio_version_segments_table
+            row_batches = [
+                session.execute(
+                    completed_takes_base.where(
+                        AudioTake.id.in_(
+                            select(seg_table.c.generated_take_id).where(
+                                seg_table.c.run_id == run_id,
+                                seg_table.c.generated_take_id.is_not(None),
+                            )
+                        )
+                    )
+                )
+            ]
+        elif is_audio_version and audio_version_v1_generated_ids is not None:
+            row_batches = [
+                session.execute(
+                    completed_takes_base.where(
+                        AudioTake.id.in_(
+                            audio_version_v1_generated_ids[offset : offset + 500]
+                        )
+                    )
+                )
+                for offset in range(0, len(audio_version_v1_generated_ids), 500)
+            ]
+        else:
+            row_batches = [session.execute(completed_takes_base)]
+        completed_take_ids: set[str] = set()
+        for batch in row_batches:
+            for take, artifact in batch:
+                if (
+                    take.generation_segment_id in selected_by_id
+                    and take_reuse_reason(
+                        selected_by_id[take.generation_segment_id],
+                        take,
+                        artifact,
+                        audio_identities[take.generation_segment_id],
+                    )
+                    == "reusable"
+                ):
+                    completed_take_ids.add(take.generation_segment_id)
     if not segment_ids:
         with context.database.session() as session:
             run = session.get(GenerationRun, run_id)

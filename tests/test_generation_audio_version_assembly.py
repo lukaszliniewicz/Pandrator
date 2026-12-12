@@ -5,7 +5,7 @@ from copy import deepcopy
 from unittest import mock
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import event, insert, select, update
 
 import tests.test_web_audio_assembly as support
 from pandrator.web import plan_blocks
@@ -23,6 +23,7 @@ from pandrator.web.models import (
     GenerationSegment,
     Job,
     OutputAssembly,
+    generation_audio_version_segments_table,
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.sessions import SessionService
@@ -168,8 +169,8 @@ def test_take_lookup_batches_at_500_ids(rig):
 
     with rig.database.session() as session:
         run = session.get(GenerationRun, rig.run_id)
-        value = deepcopy(run.audio_version_json)
         original = session.get(AudioTake, rig.before[rig.segment_ids[0]])
+        extra_rows = []
         for index in range(501):
             segment = GenerationSegment(plan_revision_id=run.plan_revision_id,
                                         ordinal=index + 2, text=f"Retained {index}")
@@ -179,8 +180,17 @@ def test_take_lookup_batches_at_500_ids(rig):
                              artifact_id=original.artifact_id, status="completed")
             session.add(take)
             session.flush()
-            value["before_take_ids"][segment.id] = take.id
-        run.audio_version_json = value
+            extra_rows.append({
+                "run_id": run.id,
+                "segment_id": segment.id,
+                "is_target": False,
+                "target_ordinal": None,
+                "before_take_id": take.id,
+                "generated_take_id": None,
+                "applied_take_id": None,
+                "applied_take_revision": None,
+            })
+        session.execute(insert(generation_audio_version_segments_table), extra_rows)
     batch_sizes = []
 
     def capture(_connection, _cursor, statement, parameters, _context, _executemany):
@@ -203,10 +213,15 @@ def test_take_lookup_batches_at_500_ids(rig):
 def test_missing_baseline_or_artifact_rejects(rig, side):
     finish(rig, generated=False)
     with rig.database.session() as session:
-        run = session.get(GenerationRun, rig.run_id)
-        value = deepcopy(run.audio_version_json)
-        value[f"{side}_take_ids"].pop(rig.segment_ids[1])
-        run.audio_version_json = value
+        seg_table = generation_audio_version_segments_table
+        session.execute(
+            update(seg_table)
+            .where(
+                seg_table.c.run_id == rig.run_id,
+                seg_table.c.segment_id == rig.segment_ids[1],
+            )
+            .values(before_take_id=None, generated_take_id=None)
+        )
     with pytest.raises(ValueError, match="complete baseline"):
         queue(rig, side)
 
@@ -234,10 +249,12 @@ def test_preview_map_drift_rejects_before_enqueue(rig):
     finish(rig)
     prepared = rig.generation.prepare_assembly(rig.record.id, generation_run_id=rig.run_id)
     with rig.database.session() as session:
-        run = session.get(GenerationRun, rig.run_id)
-        value = deepcopy(run.audio_version_json)
-        value["after_take_ids"] = dict(rig.before)
-        run.audio_version_json = value
+        seg_table = generation_audio_version_segments_table
+        session.execute(
+            update(seg_table)
+            .where(seg_table.c.run_id == rig.run_id)
+            .values(generated_take_id=None)
+        )
     with rig.database.immediate_session() as session, pytest.raises(RevisionConflict):
         rig.generation.create_assembly_in_session(session, rig.record.id,
                                                   generation_run_id=rig.run_id, prepared=prepared)
@@ -255,10 +272,12 @@ def test_worker_rejects_pin_drift_before_rendering(rig):
     finish(rig)
     queued = queue(rig)
     with rig.database.session() as session:
-        run = session.get(GenerationRun, rig.run_id)
-        value = deepcopy(run.audio_version_json)
-        value["after_take_ids"] = dict(rig.before)
-        run.audio_version_json = value
+        seg_table = generation_audio_version_segments_table
+        session.execute(
+            update(seg_table)
+            .where(seg_table.c.run_id == rig.run_id)
+            .values(generated_take_id=None)
+        )
     with pytest.raises(RevisionConflict):
         render(rig, queued)
 
@@ -348,10 +367,15 @@ def test_matching_and_export_resolution_distinguish_sides_after_manual_selection
 @pytest.mark.parametrize("side", ["before", "after"])
 def test_inline_export_variant_carries_exact_side_and_partial_baseline(rig, side):
     with rig.database.session() as session:
-        run = session.get(GenerationRun, rig.run_id)
-        manifest = deepcopy(run.audio_version_json)
-        manifest["target_segment_ids"] = list(rig.segment_ids)
-        run.audio_version_json = manifest
+        seg_table = generation_audio_version_segments_table
+        session.execute(
+            update(seg_table)
+            .where(
+                seg_table.c.run_id == rig.run_id,
+                seg_table.c.segment_id == rig.segment_ids[1],
+            )
+            .values(is_target=True, target_ordinal=1)
+        )
         plan_blocks.block_by_id(session, rig.segment_ids[1]).status = "failed"
     after = finish(rig, "partial")
     prepared = rig.generation.prepare_assembly(

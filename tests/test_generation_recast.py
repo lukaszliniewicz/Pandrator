@@ -995,8 +995,13 @@ def test_forced_unchanged_recast_resume_generates_before_clone_then_reuses_gener
         paused = handlers.run_generation(payload, lambda *_args: None, threading.Event())
         assert paused["status"] == "paused" and calls == []
         with database.session() as session:
+            from pandrator.web.generation_audio_versions import (
+                audio_version_generated_take_ids,
+                audio_version_take_ids,
+            )
+
             run = session.get(m.GenerationRun, started["id"])
-            assert run.audio_version_json["generated_take_ids"] == {}
+            assert audio_version_generated_take_ids(run) == {}
             run.pause_requested = False
         resumed = handlers.run_generation(
             {**payload, "operation": "resume"}, lambda *_args: None, threading.Event()
@@ -1007,9 +1012,9 @@ def test_forced_unchanged_recast_resume_generates_before_clone_then_reuses_gener
         with database.session() as session:
             run = session.get(m.GenerationRun, started["id"])
             target_id = prepared["target_segment_ids"][0]
-            generated_id = run.audio_version_json["generated_take_ids"][target_id]
-            assert generated_id != run.audio_version_json["before_take_ids"][target_id]
-            assert run.audio_version_json["after_take_ids"][target_id] == generated_id
+            generated_id = audio_version_generated_take_ids(run)[target_id]
+            assert generated_id != audio_version_take_ids(run, "before")[target_id]
+            assert audio_version_take_ids(run, "after")[target_id] == generated_id
             run.status = "paused"
         call_count = len(calls)
         repeated = handlers.run_generation(
