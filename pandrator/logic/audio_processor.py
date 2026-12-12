@@ -5,6 +5,7 @@ import logging
 import os
 import subprocess
 import tempfile
+import wave
 
 # Mutagen imports for metadata
 from mutagen.flac import FLAC, Picture
@@ -27,6 +28,29 @@ from .media_input_policy import (
 def apply_fade(audio_data: AudioSegment, fade_in: int, fade_out: int) -> AudioSegment:
     """Applies fade in and fade out to an AudioSegment."""
     return audio_data.fade_in(fade_in).fade_out(fade_out)
+
+
+def _wav_duration_ms(wav_filename: str) -> int:
+    """Return WAV duration in milliseconds from header metadata, falling back to decode."""
+    try:
+        file_size = os.path.getsize(wav_filename)
+        with wave.open(wav_filename, "rb") as reader:
+            framerate = reader.getframerate()
+            sampwidth = reader.getsampwidth()
+            nchannels = reader.getnchannels()
+            nframes = reader.getnframes()
+            expected_bytes = nframes * sampwidth * nchannels
+            if (
+                reader.getcomptype() == "NONE"
+                and framerate > 0
+                and sampwidth > 0
+                and nchannels > 0
+                and expected_bytes <= file_size
+            ):
+                return int(round(nframes * 1000 / framerate))
+    except (EOFError, OSError, wave.Error):
+        pass
+    return len(load_local_audio_segment(wav_filename))
 
 def save_output(
     session_name: str,
@@ -74,12 +98,12 @@ def save_output(
         wav_filename = os.path.join(sentence_wavs_dir, f"{session_name}_sentence_{sentence_number}.wav")
         if os.path.exists(wav_filename):
             wav_files.append(wav_filename)
-            audio = load_local_audio_segment(wav_filename)
-            
+            duration_ms = _wav_duration_ms(wav_filename)
+
             if sentence_dict.get("chapter") == "yes":
                 chapters.append((current_time_ms / 1000, sentence_dict.get("original_sentence", "")))
-            
-            current_time_ms += len(audio)
+
+            current_time_ms += duration_ms
 
     if not wav_files:
         logging.warning("No WAV files found to concatenate.")

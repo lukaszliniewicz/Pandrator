@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+import numpy as np
+
 from ..media_input_policy import (
     LOCAL_MEDIA_INPUT_OPTIONS,
     MEDIA_PROBE_TIMEOUT_SECONDS,
@@ -170,25 +172,59 @@ def trim_silence_enabled_from_settings(settings: Any) -> bool:
     return bool(value)
 
 
-def _pcm_frame_rms_fraction(frame: bytes, sample_width: int) -> float:
+def _as_byte_view(data: bytes | bytearray | memoryview) -> memoryview:
+    view = memoryview(data)
+    if view.ndim == 1 and view.format == "B" and view.c_contiguous:
+        return view
+    if view.c_contiguous:
+        return view.cast("B", shape=[view.nbytes])
+    return memoryview(view.tobytes())
+
+
+def _pcm_frame_rms_fraction(
+    frame: bytes | bytearray | memoryview, sample_width: int
+) -> float:
     """Return one PCM frame's RMS as a fraction of full scale."""
     if sample_width <= 0:
         return 0.0
-    samples = len(frame) // sample_width
+    byte_view = _as_byte_view(frame)
+    samples = len(byte_view) // sample_width
     if samples <= 0:
         return 0.0
-    total = 0.0
-    for offset in range(0, samples * sample_width, sample_width):
-        value = int.from_bytes(
-            frame[offset : offset + sample_width], "little", signed=True
+    sample_bytes = samples * sample_width
+    view = byte_view[:sample_bytes]
+    if sample_width == 1:
+        arr = np.frombuffer(view, dtype="<i1").astype(np.float64)
+        total = float(np.dot(arr, arr))
+    elif sample_width == 2:
+        arr = np.frombuffer(view, dtype="<i2").astype(np.float64)
+        total = float(np.dot(arr, arr))
+    elif sample_width == 3:
+        triplets = np.frombuffer(view, dtype=np.uint8).reshape(samples, 3)
+        raw = (
+            triplets[:, 0].astype(np.int32)
+            | (triplets[:, 1].astype(np.int32) << 8)
+            | (triplets[:, 2].astype(np.int32) << 16)
         )
-        total += float(value) * float(value)
+        signed = (raw ^ 0x800000) - 0x800000
+        arr = signed.astype(np.float64)
+        total = float(np.dot(arr, arr))
+    elif sample_width == 4:
+        arr = np.frombuffer(view, dtype="<i4").astype(np.float64)
+        total = float(np.dot(arr, arr))
+    else:
+        total = 0.0
+        for offset in range(0, sample_bytes, sample_width):
+            value = int.from_bytes(
+                view[offset : offset + sample_width], "little", signed=True
+            )
+            total += float(value) * float(value)
     full_scale = float(1 << (8 * sample_width - 1))
     return math.sqrt(total / samples) / full_scale
 
 
 def speech_edges_ms(
-    raw: bytes,
+    raw: bytes | bytearray | memoryview,
     *,
     sample_rate: int,
     channels: int,
@@ -206,13 +242,14 @@ def speech_edges_ms(
         return (0, 0)
     frame_samples = max(1, int(round(sample_rate * frame_ms / 1000)))
     stride = frame_samples * channels * sample_width
-    if stride <= 0 or len(raw) < stride:
+    raw_view = _as_byte_view(raw)
+    if stride <= 0 or len(raw_view) < stride:
         return (0, 0)
-    frame_count = (len(raw) + stride - 1) // stride
+    frame_count = (len(raw_view) + stride - 1) // stride
     threshold = 10.0 ** (float(threshold_dbfs) / 20.0)
 
     def silent(index: int) -> bool:
-        frame = raw[index * stride : (index + 1) * stride]
+        frame = raw_view[index * stride : (index + 1) * stride]
         return _pcm_frame_rms_fraction(frame, sample_width) < threshold
 
     lead_frames = 0
@@ -911,6 +948,46 @@ def _align_audio_blocks_streaming(
     return str(destination)
 
 
+def _join_pydub_parts(
+    parts: list[Any],
+    *,
+    default_frame_rate: int = 11025,
+    default_channels: int = 1,
+    default_sample_width: int = 2,
+) -> Any:
+    """Join pydub AudioSegment pieces in O(N) time with one PCM allocation."""
+    from pydub import AudioSegment
+
+    if not parts:
+        return AudioSegment(
+            data=b"",
+            sample_width=default_sample_width,
+            frame_rate=default_frame_rate,
+            channels=default_channels,
+        )
+    target_channels = max(max(int(seg.channels) for seg in parts), default_channels)
+    target_rate = max(max(int(seg.frame_rate) for seg in parts), default_frame_rate)
+    target_width = max(max(int(seg.sample_width) for seg in parts), default_sample_width)
+    chunks: list[bytes] = []
+    for seg in parts:
+        normalized = seg
+        if normalized.sample_width != target_width:
+            normalized = normalized.set_sample_width(target_width)
+        if normalized.frame_rate != target_rate:
+            normalized = normalized.set_frame_rate(target_rate)
+        if normalized.channels != target_channels:
+            normalized = normalized.set_channels(target_channels)
+        raw = normalized.raw_data
+        if raw:
+            chunks.append(raw)
+    return AudioSegment(
+        data=b"".join(chunks),
+        sample_width=target_width,
+        frame_rate=target_rate,
+        channels=target_channels,
+    )
+
+
 def align_audio_blocks(
     alignment_blocks: list[AudioAlignmentBlock],
     session_dir: str | os.PathLike[str],
@@ -955,7 +1032,7 @@ def align_audio_blocks(
     if not alignment_blocks:
         raise AudioSyncError("No generated speech blocks were supplied for synchronization.")
     ordered_blocks = sorted(alignment_blocks, key=lambda item: (item.start_ms, item.end_ms, item.number))
-    final_audio = AudioSegment.silent(duration=0)
+    final_parts: list[Any] = []
     current_time = 0
     maximum_speed = min(4.0, max(1.0, float(speed_up_percent) / 100.0))
     sentence_gap = max(0, min(5000, int(sentence_gap_ms)))
@@ -973,16 +1050,25 @@ def align_audio_blocks(
         speech_window_duration = max(1, int(block.end_ms) - int(block.start_ms))
 
         if current_time < block_start_ms:
-            final_audio += AudioSegment.silent(duration=block_start_ms - current_time)
+            final_parts.append(AudioSegment.silent(duration=block_start_ms - current_time))
             current_time = block_start_ms
         drift_at_start = max(0, current_time - block_start_ms)
-        block_audio = AudioSegment.silent(duration=0)
+        block_parts: list[Any] = []
+        block_has_audio = False
+        block_ms_acc = 0.0
         for wav_path in block.audio_files:
             if not wav_path.exists():
                 raise AudioSyncError(f"Speech block {block.number} is missing generated audio: {wav_path.name}")
-            if len(block_audio) > 0:
-                block_audio += AudioSegment.silent(duration=sentence_gap)
-            block_audio += AudioSegment.from_wav(wav_path)
+            if block_has_audio and sentence_gap > 0:
+                block_parts.append(AudioSegment.silent(duration=sentence_gap))
+                block_ms_acc += sentence_gap
+            segment = AudioSegment.from_wav(wav_path)
+            block_parts.append(segment)
+            frame_bytes = max(1, int(segment.frame_rate) * int(segment.frame_width))
+            block_ms_acc += len(segment.raw_data or b"") * 1000.0 / frame_bytes
+            if round(block_ms_acc) > 0:
+                block_has_audio = True
+        block_audio = _join_pydub_parts(block_parts)
         trimmed_lead_ms = 0
         trimmed_tail_ms = 0
         if trim_silence:
@@ -1054,17 +1140,17 @@ def align_audio_blocks(
                 applied_speed = 1.0
                 processed_audio = block_audio
         if adjustment.start_delay_ms > 0:
-            final_audio += AudioSegment.silent(duration=adjustment.start_delay_ms)
+            final_parts.append(AudioSegment.silent(duration=adjustment.start_delay_ms))
             current_time += adjustment.start_delay_ms
         # Absolute placement of this block's processed speech in the output
         # timeline, after start delay and accumulated drift.
         speech_start_ms = current_time
-        final_audio += processed_audio
+        final_parts.append(processed_audio)
         current_time += len(processed_audio)
         speech_end_ms = current_time
         silence_after_ms = max(effective_gap, slot_end_ms - current_time)
         if silence_after_ms:
-            final_audio += AudioSegment.silent(duration=silence_after_ms)
+            final_parts.append(AudioSegment.silent(duration=silence_after_ms))
             current_time += silence_after_ms
         drift_after_ms = max(0, current_time - slot_end_ms)
         effective_speed = original_audio_duration / max(1, len(processed_audio))
@@ -1101,6 +1187,7 @@ def align_audio_blocks(
             drift_after_ms,
         )
 
+    final_audio = _join_pydub_parts(final_parts)
     destination = Path(output_path) if output_path else session_path / "aligned_audio.wav"
     destination.parent.mkdir(parents=True, exist_ok=True)
     final_audio.export(destination, format="wav")

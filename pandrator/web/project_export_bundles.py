@@ -70,6 +70,48 @@ _ALLOWED_EXTENSIONS = frozenset(
     }
 )
 _CHUNK_SIZE = 1024 * 1024
+_PRECOMPRESSED_ZIP_EXTENSIONS = frozenset(
+    {
+        ".m4b",
+        ".m4a",
+        ".mp3",
+        ".opus",
+        ".ogg",
+        ".oga",
+        ".aac",
+        ".flac",
+        ".mp4",
+        ".mkv",
+        ".webm",
+        ".mov",
+        ".m4v",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".avif",
+        ".gif",
+        ".docx",
+        ".epub",
+        ".zip",
+        ".gz",
+        ".zst",
+        ".7z",
+    }
+)
+_BUNDLE_DEFLATE_LEVEL = 6
+
+
+def _zip_compress_type(filename: str) -> int:
+    if PurePosixPath(filename).suffix.lower() in _PRECOMPRESSED_ZIP_EXTENSIONS:
+        return zipfile.ZIP_STORED
+    return zipfile.ZIP_DEFLATED
+
+
+def _allowed_zip_compress_types(filename: str) -> frozenset[int]:
+    if _zip_compress_type(filename) == zipfile.ZIP_STORED:
+        return frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+    return frozenset({zipfile.ZIP_DEFLATED})
 
 
 _FileVersion = tuple[int, int, int, int, int]
@@ -1279,7 +1321,10 @@ class ProjectExportBundleService:
         info = zipfile.ZipInfo(filename, date_time=(1980, 1, 1, 0, 0, 0))
         info.create_system = 3
         info.external_attr = 0o100644 << 16
-        info.compress_type = zipfile.ZIP_DEFLATED
+        info.compress_type = _zip_compress_type(filename)
+        info._compresslevel = (  # type: ignore[attr-defined]
+            _BUNDLE_DEFLATE_LEVEL if info.compress_type == zipfile.ZIP_DEFLATED else None
+        )
         info.flag_bits = 0
         return info
 
@@ -1364,7 +1409,7 @@ class ProjectExportBundleService:
                         info.is_dir()
                         or (info.external_attr >> 16) != 0o100644
                         or info.date_time != (1980, 1, 1, 0, 0, 0)
-                        or info.compress_type != zipfile.ZIP_DEFLATED
+                        or info.compress_type not in _allowed_zip_compress_types(info.filename)
                     ):
                         raise ProjectExportBundleError(
                             "bundle_publication_invalid",
@@ -1765,7 +1810,7 @@ class ProjectExportBundleService:
                 zip_staged,
                 "w",
                 compression=zipfile.ZIP_DEFLATED,
-                compresslevel=9,
+                compresslevel=_BUNDLE_DEFLATE_LEVEL,
                 allowZip64=True,
             ) as archive:
                 manifest_info = self._zip_info("manifest.json")
