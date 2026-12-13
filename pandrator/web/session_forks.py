@@ -525,6 +525,11 @@ class SessionForkService:
                 old_revision_id = str((artifact.metadata_json or {}).get("revision_id") or "")
                 if old_revision_id:
                     old_to_new_revisions[old_revision_id] = revision.id
+                    original_revision = session.get(DocumentRevision, old_revision_id)
+                    if original_revision is not None:
+                        revision.attribution_json = deepcopy(
+                            original_revision.attribution_json
+                        )
                 new_segments: list[Segment] = []
                 for item in segments:
                     segment = Segment(
@@ -663,6 +668,7 @@ class SessionForkService:
                     content_hash=original.content_hash,
                     reviewed=original.reviewed,
                     settings_hash=original.settings_hash,
+                    attribution_json=deepcopy(original.attribution_json),
                     created_at=original.created_at,
                 )
                 session.add(revision)

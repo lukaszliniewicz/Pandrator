@@ -48,6 +48,7 @@ def preview_subtitle_passages(
         "revision": column.get("revision"),
         "revision_id": column.get("revision_id"),
         "composition_hash": column.get("composition_hash"),
+        "attribution": column.get("attribution"),
         "language": column.get("language"),
         "total_passages": len(source),
         "matched_passages": len(matched),
