@@ -138,7 +138,9 @@ class BranchPassagesWriteRequest(BaseModel):
     expected_head_revision: int = Field(ge=1, strict=True)
     passages: list[BranchPassageWrite] = Field(min_length=1, max_length=5_000)
     rebase: Literal["none", "passages"]
-    on_behalf_of: BranchOnBehalfOf | None = None
+    # Required, as section 7 shows it: an S3 write always asserts on whose
+    # behalf it was written, person or model.
+    on_behalf_of: BranchOnBehalfOf
     note: str = Field(default="", max_length=2_000)
     dry_run: StrictBool = False
 

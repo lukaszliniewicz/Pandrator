@@ -118,7 +118,7 @@ def validate_attribution(value: object) -> dict[str, Any]:
     }
 
 
-def actor_from_principal(principal: _PrincipalLike) -> dict[str, Any]:
+def attribution_actor_from_principal(principal: _PrincipalLike) -> dict[str, Any]:
     """The ``actor`` half of Attribution A, from the resolved principal only."""
     kind = getattr(principal, "kind", None)
     return {
@@ -137,7 +137,7 @@ def attribution_from_principal(
     """Build Attribution A for a request, with the actor from its principal."""
     return validate_attribution(
         {
-            "actor": actor_from_principal(principal),
+            "actor": attribution_actor_from_principal(principal),
             "on_behalf_of": on_behalf_of,
             "note": note,
         }
@@ -168,14 +168,17 @@ def attribution_from_actor(actor: object) -> dict[str, Any] | None:
 def reviewed_for(attribution: dict[str, Any] | None) -> bool:
     """Whether a person stands behind a revision made with this attribution.
 
-    A browser save by an account, or a write asserted as a person's, counts.
-    A model's write, and a token write with no ``on_behalf_of``, does not.
+    Only a write asserted as a model's (``written_as: "model"``) is not
+    reviewed. A browser save, and a bare token write with no
+    ``on_behalf_of``, are their actor's own acts and count as reviewed.
     Internal callers that pass no attribution keep the historical reviewed
-    meaning of the review save path.
+    meaning of the review save path. Deliberateness for continuation reuse
+    is recorded separately (``saved_review`` on the artifact), so a model
+    write is still reused without being called reviewed.
     """
     if attribution is None:
         return True
     on_behalf_of = attribution.get("on_behalf_of")
-    if isinstance(on_behalf_of, dict) and on_behalf_of.get("written_as") == "person":
-        return True
-    return attribution.get("actor", {}).get("via") == "browser"
+    if isinstance(on_behalf_of, dict) and on_behalf_of.get("written_as") == "model":
+        return False
+    return True

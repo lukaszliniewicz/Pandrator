@@ -2226,7 +2226,10 @@ class SubtitleReviewService:
                 adapt_runtime_settings("subtitles", diagnostic_settings), None,
                 language=document.language or "", language_origin="reviewed_document",
             ),
-            "reviewed": revision_reviewed, "has_speaker_metadata": bool(speakers),
+            # Deliberate work for continuation reuse, independent of whether
+            # a person stands behind it as reviewed (see reviewed_for).
+            "reviewed": revision_reviewed, "saved_review": True,
+            "has_speaker_metadata": bool(speakers),
             "speaker_count": len(speakers),
             "uncertain_segment_count": sum(
                 item["review_state"] == "uncertain" for item in normalized

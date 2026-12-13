@@ -388,6 +388,12 @@ def plan_write(
 
     live_rows = source_passages(session, live) if live is not None else []
     live_by_id = {str(row["id"]): row for row in live_rows}
+    live_revision = _live_revision_number(session, live)
+    head_moved = (
+        live is None
+        or live.id != expected_id
+        or live_revision != int(body["expected_head_revision"])
+    )
     applied: list[str] = []
     applied_by_id: dict[str, Mapping[str, Any]] = {}
     conflicts: list[dict[str, Any]] = []
@@ -395,7 +401,16 @@ def plan_write(
         passage_id = str(passage["id"])
         trimmed = str(passage["text"]).strip()
         live_row = live_by_id.get(passage_id)
-        if live_row is None:
+        expected_row = expected_by_id[passage_id]
+        # Passage ids are positional and a cue save can renumber them, so
+        # after a move the same id can name a different passage. Only a
+        # live row still covering the expected window is the same passage;
+        # anything else is gone, however alike its text may be.
+        shifted = head_moved and live_row is not None and (
+            (int(live_row["start_ms"]), int(live_row["end_ms"]))
+            != (int(expected_row["start_ms"]), int(expected_row["end_ms"]))
+        )
+        if live_row is None or shifted:
             conflicts.append({
                 "id": passage_id, "reason": "gone",
                 "current_text": None, "current_sha256": None,
@@ -411,13 +426,6 @@ def plan_write(
                 "id": passage_id, "reason": "changed",
                 "current_text": current_text, "current_sha256": _sha(current_text),
             })
-
-    live_revision = _live_revision_number(session, live)
-    head_moved = (
-        live is None
-        or live.id != expected_id
-        or live_revision != int(body["expected_head_revision"])
-    )
     if head_moved and (str(body["rebase"]) == "none" or not applied):
         raise HeadMoved(_head_payload(session, live), conflicts)
     if not applied:

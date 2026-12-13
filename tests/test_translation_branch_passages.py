@@ -434,7 +434,7 @@ def test_s3_sparse_person_write_attribution_stable_ids_and_selection(case):
     assert items[1]["attribution"] is None
 
 
-def test_s3_model_and_bare_token_writes_are_not_reviewed(case):
+def test_s3_model_write_is_not_reviewed_but_still_deliberate(case):
     head = _head(case)
     pid = case.english_ids[0]
     body = _body(case, head, [(pid, TRANSLATION_CUES[0], "Hallo aus dem Modell.", {})],
@@ -445,15 +445,21 @@ def test_s3_model_and_bare_token_writes_are_not_reviewed(case):
     assert revision is not None and revision.reviewed is False
     assert revision.attribution_json["on_behalf_of"]["written_as"] == "model"
     assert revision.attribution_json["actor"]["via"] == "token"
+    with case.database.session() as db:
+        artifact = db.get(m.Artifact, response.get_json()["head"]["artifact_id"])
+        assert (artifact.metadata_json or {}).get("saved_review") is True
+    # Deliberate work is reused by continuation even when not reviewed.
+    assert _translate_freshness(case)["settings_match"] is True
 
+
+def test_s3_without_on_behalf_of_is_refused(case):
     head = _head(case)
-    body = _body(case, head, [(pid, "Hallo aus dem Modell.", "Hallo ohne Namen.", {})],
+    pid = case.english_ids[0]
+    body = _body(case, head, [(pid, TRANSLATION_CUES[0], "Hallo ohne Namen.", {})],
                  on_behalf_of=None, note="")
     response = _post(case, body, key=str(uuid.uuid4()))
-    assert response.status_code == 201, response.get_json()
-    revision = _revision_of(case, response.get_json()["head"]["artifact_id"])
-    assert revision is not None and revision.reviewed is False
-    assert revision.attribution_json["on_behalf_of"] is None
+    assert response.status_code == 422, response.get_json()
+    assert _head(case)["artifact_id"] == head["artifact_id"]
 
 
 def test_s3_actor_comes_from_principal_never_the_body(case):
@@ -586,7 +592,7 @@ def test_s3_dry_run_replay_and_key_conflict(case):
     body = _body(case, head, [(pid, TRANSLATION_CUES[0], "Nur ein Entwurf.", {})])
     body["dry_run"] = True
     dry = _post(case, body, key=str(uuid.uuid4()))
-    assert dry.status_code == 201, dry.get_json()
+    assert dry.status_code == 200, dry.get_json()
     assert dry.get_json()["head"]["artifact_id"] == head["artifact_id"]
     assert dry.get_json()["applied"] == [pid]
     assert _head(case)["artifact_id"] == head["artifact_id"]
@@ -712,9 +718,12 @@ def test_browser_save_and_token_cue_save_attribution(case):
     )
     assert token_saved.status_code == 201, token_saved.get_json()
     revision = _revision_of(case, token_saved.get_json()["artifact_id"])
-    assert revision is not None and revision.reviewed is False
+    # A bare token write is its owner's own act: reviewed, and deliberate,
+    # so workflow continuation reuses it instead of retranslating over it.
+    assert revision is not None and revision.reviewed is True
     assert revision.attribution_json["actor"]["via"] == "token"
     assert revision.attribution_json["actor"]["token_id"] == case.token_record.id
+    assert _translate_freshness(case)["settings_match"] is True
 
 
 def test_subtitle_export_artifact_records_translation_lineage(case):
@@ -811,3 +820,269 @@ def test_export_manifest_carries_translation_lineage(case):
         == case.initial_artifact_id
     )
     assert languages[0]["artifacts"][0]["source_translation_revision"] == 1
+
+
+def _translate_freshness(case):
+    from pandrator.web.workflow_prerequisites import WorkflowPrerequisiteService
+
+    service = WorkflowPrerequisiteService(case.database, case.services.paths)
+    entries = service.prerequisite_freshness(case.branch_session_id, "export")
+    return next(entry for entry in entries if entry["stage"] == "translate")
+
+
+def _browser_cue_save(case, transform):
+    stage = case.services.subtitle_review.documents(
+        case.branch_session_id
+    )["stages"]["translation"]
+    allowed = (
+        "id", "turn_id", "source_passage_ids", "starts_new_turn", "origin_segment_id",
+        "split_boundary_id", "start_ms", "end_ms", "text", "speaker", "review_state",
+        "review_note", "evidence_ids", "uncertain_source_cue_ids",
+    )
+    segments = [
+        {key: segment[key] for key in allowed if key in segment}
+        for segment in deepcopy(stage["segments"])
+    ]
+    segments = transform(segments)
+    head = _head(case)
+    response = case.client.post(
+        f"/api/v1/sessions/{case.branch_session_id}/subtitles/translation/review",
+        json={
+            "source_artifact_id": head["artifact_id"],
+            "expected_source_hash": head["content_hash"],
+            "expected_revision": stage["revision"],
+            "segments": segments,
+        },
+        headers={**case.csrf_headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert response.status_code == 201, response.get_json()
+    return response
+
+
+def _dispatch_translation(case, translations):
+    """Run one logical dispatch translation on the branch checkpoint."""
+    checkpoint_id = case.branch["source_checkpoint_artifact_id"]
+    created = case.client.post(
+        f"/api/v1/sessions/{case.branch_session_id}/dispatch-runs",
+        json={"kind": "translation", "source_artifact_id": checkpoint_id},
+        headers=dict(case.csrf_headers),
+    )
+    assert created.status_code == 201, created.get_json()
+    claimed = case.client.post(
+        f"/api/v1/dispatch-runs/{created.get_json()['id']}/claim",
+        json={}, headers={**case.csrf_headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert claimed.status_code == 200, claimed.get_json()
+    claim = claimed.get_json()
+    submitted = case.client.post(
+        f"/api/v1/dispatch-batches/{claim['batch_id']}/submit",
+        json={
+            "lease_token": claim["lease_token"],
+            "result": {"kind": "translation", "translations": translations},
+        },
+        headers={**case.csrf_headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert submitted.status_code == 200, submitted.get_json()
+    return claim
+
+
+def test_s3_stale_write_after_cue_delete_reports_gone(case):
+    # Dispatch output ids are positional (p000001, p000002, ...), the same
+    # numbering a cue save renumbers to, so a stale write can land on the
+    # wrong passage unless the window is checked.
+    span = _passages(case)["passages"]
+    _dispatch_translation(case, [
+        {"cue_id": 1, "text": "Hallo von der Quelle."},
+        {"cue_id": 2, "text": "Eine zweite Quellenzeile."},
+        {"cue_id": 3, "text": "Die dritte Quellenzeile."},
+    ])
+    rows = _passages(case)["passages"]
+    ids = [row["id"] for row in rows]
+    assert ids == ["p000001", "p000002", "p000003"]
+    head = _head(case)
+    made = _post(case, _body(case, head, [
+        (ids[1], rows[1]["text"], "Ja.", {}),
+        (ids[2], rows[2]["text"], "Ja.", {}),
+    ]), key=str(uuid.uuid4()))
+    assert made.status_code == 201, made.get_json()
+    head_b = made.get_json()["head"]
+
+    _browser_cue_save(case, lambda segments: segments[1:])
+    live = _passages(case)["passages"]
+    assert [(r["id"], r["start_ms"], r["text"]) for r in live] == [
+        ("p000001", 3000, "Ja."), ("p000002", 6000, "Ja."),
+    ]
+
+    stale = _post(case, _body(case, head_b, [
+        (ids[1], "Ja.", "Nein, das zweite.", {}),
+    ], rebase="passages"), key=str(uuid.uuid4()))
+    assert stale.status_code == 409, stale.get_json()
+    error = stale.get_json()["error"]
+    assert error["code"] == "head_moved"
+    assert error["details"]["conflicts"] == [{
+        "id": ids[1], "reason": "gone", "current_text": None, "current_sha256": None,
+    }]
+    assert [r["text"] for r in _passages(case)["passages"]] == ["Ja.", "Ja."]
+
+
+def test_s3_race_between_plan_and_publish_replans_once(case, monkeypatch):
+    rows = _passages(case)["passages"]
+    ids = [row["id"] for row in rows]
+    head1 = _head(case)
+    review = case.services.subtitle_review
+    original = review.prepare_passage_review
+    fired = {"done": False}
+
+    def racing(*args, **kwargs):
+        prepared = original(*args, **kwargs)
+        if not fired["done"] and not kwargs.get("dry_run"):
+            fired["done"] = True
+            other = _post(case, _body(case, head1, [
+                (ids[2], rows[2]["text"], "Andere Zeile.", {}),
+            ]), key=str(uuid.uuid4()))
+            assert other.status_code == 201, other.get_json()
+        return prepared
+
+    monkeypatch.setattr(review, "prepare_passage_review", racing)
+    mine = _post(case, _body(case, head1, [
+        (ids[0], rows[0]["text"], "Meine Zeile.", {}),
+    ], rebase="passages"), key=str(uuid.uuid4()))
+    assert mine.status_code == 201, mine.get_json()
+    result = mine.get_json()
+    assert result["applied"] == [ids[0]]
+    assert result["rebased_from"] == head1["artifact_id"]
+    texts = {r["id"]: r["text"] for r in _passages(case)["passages"]}
+    assert texts[ids[0]] == "Meine Zeile."
+    assert texts[ids[2]] == "Andere Zeile."
+
+
+def test_s3_noop_writes_no_revision(case):
+    head = _head(case)
+    pid = case.english_ids[0]
+    response = _post(case, _body(case, head, [
+        (pid, TRANSLATION_CUES[0], TRANSLATION_CUES[0], {}),
+    ]), key=str(uuid.uuid4()))
+    assert response.status_code == 201, response.get_json()
+    result = response.get_json()
+    assert result["head"]["artifact_id"] == head["artifact_id"]
+    assert result["applied"] == [pid]
+    assert result["conflicts"] == []
+    assert result["rebased_from"] is None
+    revisions = _get(
+        case, f"/api/v1/translation-branches/{case.branch_id}/revisions"
+    ).get_json()["items"]
+    assert len(revisions) == 1
+
+
+def test_selected_older_revision_is_served_and_written(case):
+    rows = _passages(case)["passages"]
+    ids = [row["id"] for row in rows]
+    head1 = _head(case)
+    made = _post(case, _body(case, head1, [
+        (ids[1], rows[1]["text"], "Zweite, neue Fassung.", {}),
+    ]), key=str(uuid.uuid4()))
+    assert made.status_code == 201, made.get_json()
+    head2 = made.get_json()["head"]
+    with execution_actor_scope(actor_from_principal(case.principal)):
+        with case.database.immediate_session() as db:
+            choose_artifact(db, case.branch_session_id, "translate", head1["artifact_id"])
+
+    document = _passages(case)
+    assert document["head"]["artifact_id"] == head1["artifact_id"]
+    assert document["passages"][1]["text"] == TRANSLATION_CUES[1]
+    project = _get(case, f"/api/v1/translation-projects/{case.project['id']}").get_json()
+    assert (
+        project["project"]["branches"][0]["selected_translation"]["artifact_id"]
+        == head1["artifact_id"]
+    )
+
+    refused = _post(case, _body(case, head2, [
+        (ids[0], rows[0]["text"], "Auf der neueren Fassung.", {}),
+    ]), key=str(uuid.uuid4()))
+    assert refused.status_code == 409, refused.get_json()
+    assert (
+        refused.get_json()["error"]["details"]["head"]["artifact_id"]
+        == head1["artifact_id"]
+    )
+
+    written = _post(case, _body(case, head1, [
+        (ids[0], rows[0]["text"], "Auf der gewählten Fassung.", {}),
+    ]), key=str(uuid.uuid4()))
+    assert written.status_code == 201, written.get_json()
+    texts = {r["id"]: r["text"] for r in _passages(case)["passages"]}
+    assert texts[ids[0]] == "Auf der gewählten Fassung."
+    assert texts[ids[1]] == TRANSLATION_CUES[1]
+
+
+def test_s3_dry_run_runtime_error_is_not_a_500(case, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("Subtitle document head changed; refresh the review.")
+
+    monkeypatch.setattr(case.services.subtitle_review, "prepare_passage_review", boom)
+    head = _head(case)
+    pid = case.english_ids[0]
+    body = _body(case, head, [(pid, TRANSLATION_CUES[0], "Entwurf.", {})])
+    body["dry_run"] = True
+    response = _post(case, body, key=str(uuid.uuid4()))
+    assert response.status_code == 409, response.get_json()
+    assert response.get_json()["error"]["code"] == "head_moved"
+
+
+def test_dispatch_translation_ids_and_english_rules(case):
+    checkpoint_id = case.branch["source_checkpoint_artifact_id"]
+    created = case.client.post(
+        f"/api/v1/sessions/{case.branch_session_id}/dispatch-runs",
+        json={"kind": "translation", "source_artifact_id": checkpoint_id},
+        headers=dict(case.csrf_headers),
+    )
+    assert created.status_code == 201, created.get_json()
+    run = created.get_json()
+    claimed = case.client.post(
+        f"/api/v1/dispatch-runs/{run['id']}/claim",
+        json={}, headers={**case.csrf_headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert claimed.status_code == 200, claimed.get_json()
+    claim = claimed.get_json()
+    cues = claim["batch"]["cues"]
+    assert len(cues) == 3, cues
+    cue_ids = [cue.get("cue_id", index + 1) for index, cue in enumerate(cues)]
+    submitted = case.client.post(
+        f"/api/v1/dispatch-batches/{claim['batch_id']}/submit",
+        json={
+            "lease_token": claim["lease_token"],
+            "result": {
+                "kind": "translation",
+                "translations": [
+                    {"cue_ids": [cue_ids[0], cue_ids[1]], "text": "Hallo aus beiden Zeilen."},
+                    {"cue_id": cue_ids[2], "text": "Die dritte Zeile."},
+                ],
+            },
+        },
+        headers={**case.csrf_headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert submitted.status_code == 200, submitted.get_json()
+
+    document = _passages(case)
+    rows = document["passages"]
+    assert [r["text"] for r in rows] == ["Hallo aus beiden Zeilen.", "Die dritte Zeile."]
+    # The merge keeps the stored correspondence to both English passages.
+    assert rows[0]["source_text"] == f"{SOURCE_CUES[0][2]} {SOURCE_CUES[1][2]}"
+    assert rows[0]["source_sha256"] == _sha(rows[0]["source_text"])
+    assert rows[1]["source_text"] == SOURCE_CUES[2][2]
+    assert [r["id"] for r in rows] == ["p000001", "p000002"]
+
+    # A cue save renumbers and drops the stored English references: the
+    # merged passage then has no English, while the 1:1 passage still
+    # finds its English by exact window.
+    def edit(segments):
+        for segment in segments:
+            if segment["text"] == "Die dritte Zeile.":
+                segment["text"] = "Die dritte Zeile, korrigiert."
+        return segments
+
+    _browser_cue_save(case, edit)
+    after = _passages(case)["passages"]
+    assert len(after) == 2
+    assert after[0]["source_text"] is None
+    assert after[0]["source_sha256"] is None
+    assert after[1]["source_text"] == SOURCE_CUES[2][2]
