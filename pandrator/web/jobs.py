@@ -144,9 +144,11 @@ class JobQueue:
         self,
         database: Database,
         secret_redactor: SecretRedactor | None = None,
+        on_event_committed: Callable[[], None] | None = None,
     ):
         self.database = database
         self.secret_redactor = secret_redactor or SecretRedactor(database)
+        self.on_event_committed = on_event_committed
 
     def redact_diagnostic(self, value: Any) -> Any:
         """Remove credential-shaped fields and known secret values from diagnostics."""
@@ -237,6 +239,8 @@ class JobQueue:
             job_id=job_id, event_type=event_type, payload_json=event_payload
         )
         session.add(event)
+        if self.on_event_committed is not None:
+            self.database.after_commit(session, self.on_event_committed)
         return event
 
     def log(

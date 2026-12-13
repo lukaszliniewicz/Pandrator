@@ -7,6 +7,12 @@ from typing import Protocol
 
 import requests
 
+from .http_session_pool import default_http_session
+
+
+def _http_session() -> requests.Session:
+    return default_http_session()
+
 
 class FileIdsExtractor(Protocol):
     def __call__(self, payload: object, *, allowed_purposes: AbstractSet[str]) -> list[str]: ...
@@ -29,7 +35,7 @@ def get_xtts_speakers(
     discovered_voice_ids: list[str] = []
     for voices_url in _openai_voice_catalog_urls(normalized_base_url):
         try:
-            response = requests.get(
+            response = _http_session().get(
                 voices_url,
                 headers=_openai_auth_headers(),
                 timeout=8,
@@ -51,7 +57,7 @@ def get_xtts_speakers(
     for purpose in discoverable_file_purposes():
         for files_url in _openai_files_urls(normalized_base_url):
             try:
-                response = requests.get(
+                response = _http_session().get(
                     files_url,
                     headers=_openai_auth_headers(),
                     params={"purpose": purpose, "limit": 10000},
@@ -90,7 +96,7 @@ def get_xtts_models(
 
     for models_url in _openai_models_urls(normalized_base_url):
         try:
-            response = requests.get(
+            response = _http_session().get(
                 models_url,
                 headers=_openai_auth_headers(),
                 timeout=8,

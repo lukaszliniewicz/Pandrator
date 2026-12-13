@@ -250,6 +250,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     capability_service = services.capabilities
     jobs = services.jobs
     work = services.work
+    event_broadcaster = services.event_broadcaster
     sessions = services.sessions
     artifacts = services.artifacts
     workflows = services.workflows
@@ -1763,52 +1764,93 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
 
         def stream():
             nonlocal cursor, reset_reason
-            if reset_reason:
-                yield (
-                    f"id: {cursor}\n"
-                    "event: stream.reset\n"
-                    f"data: {json.dumps({'cursor': cursor, 'reason': reset_reason})}\n\n"
-                )
-                reset_reason = None
-            deadline = time.monotonic() + 25
-            while time.monotonic() < deadline:
-                try:
-                    with database.snapshot_session() as db_session:
-                        page = work.events_after_in_session(db_session, access, cursor)
-                        retained = work.event_bounds_in_session(db_session)
-                except AccessDenied:
-                    return
-                if retained.oldest and cursor < retained.oldest - 1:
-                    cursor = retained.latest
+            with event_broadcaster.subscribe(initial_bounds=bounds) as subscription:
+                if reset_reason:
                     yield (
                         f"id: {cursor}\n"
                         "event: stream.reset\n"
-                        f"data: {json.dumps({'cursor': cursor, 'reason': 'cursor_expired'})}\n\n"
+                        f"data: {json.dumps({'cursor': cursor, 'reason': reset_reason})}\n\n"
                     )
-                    continue
-                new_events = page.items
-                if new_events:
-                    last_visible_id = cursor
-                    for event in new_events:
-                        cursor = event.id
-                        last_visible_id = event.id
-                        payload = _sse_event_payload(event)
-                        yield (
-                            f"id: {event.id}\n"
-                            f"event: {event.event_type}\n"
-                            f"data: {json.dumps(payload)}\n\n"
-                        )
-                    cursor = page.next_cursor
-                    if cursor > last_visible_id:
-                        # Advance the browser reconnect cursor without exposing
-                        # worker log records to every open tab.
-                        yield (f"id: {cursor}\nevent: stream.cursor\ndata: {{}}\n\n")
-                elif page.next_cursor > cursor:
-                    cursor = page.next_cursor
-                    yield (f"id: {cursor}\nevent: stream.cursor\ndata: {{}}\n\n")
-                else:
-                    yield ": heartbeat\n\n"
-                time.sleep(1)
+                    reset_reason = None
+                deadline = time.monotonic() + 25
+                first_pass = True
+                last_heartbeat_at = time.monotonic()
+                while True:
+                    now = time.monotonic()
+                    if now >= deadline:
+                        break
+                    hub_bounds, version, closed = subscription.snapshot()
+                    if closed:
+                        return
+                    has_change = hub_bounds.latest > cursor or (
+                        hub_bounds.oldest > 0 and cursor < hub_bounds.oldest - 1
+                    )
+                    if has_change:
+                        try:
+                            with database.snapshot_session() as db_session:
+                                page = work.events_after_in_session(db_session, access, cursor)
+                                retained = work.event_bounds_in_session(db_session)
+                        except AccessDenied:
+                            return
+                        if retained.oldest and cursor < retained.oldest - 1:
+                            cursor = retained.latest
+                            yield (
+                                f"id: {cursor}\n"
+                                "event: stream.reset\n"
+                                f"data: {json.dumps({'cursor': cursor, 'reason': 'cursor_expired'})}\n\n"
+                            )
+                            first_pass = False
+                            last_heartbeat_at = time.monotonic()
+                            continue
+                        previous_cursor = cursor
+                        new_events = page.items
+                        if new_events:
+                            last_visible_id = cursor
+                            for event in new_events:
+                                cursor = event.id
+                                last_visible_id = event.id
+                                payload = _sse_event_payload(event)
+                                yield (
+                                    f"id: {event.id}\n"
+                                    f"event: {event.event_type}\n"
+                                    f"data: {json.dumps(payload)}\n\n"
+                                )
+                            cursor = page.next_cursor
+                            if cursor > last_visible_id:
+                                # Advance the browser reconnect cursor without exposing
+                                # worker log records to every open tab.
+                                yield (f"id: {cursor}\nevent: stream.cursor\ndata: {{}}\n\n")
+                        elif page.next_cursor > cursor:
+                            cursor = page.next_cursor
+                            yield (f"id: {cursor}\nevent: stream.cursor\ndata: {{}}\n\n")
+                        else:
+                            yield ": heartbeat\n\n"
+                        first_pass = False
+                        last_heartbeat_at = time.monotonic()
+                        if cursor > previous_cursor and cursor < hub_bounds.latest:
+                            continue
+                    elif first_pass:
+                        yield ": heartbeat\n\n"
+                        first_pass = False
+                        last_heartbeat_at = time.monotonic()
+
+                    now = time.monotonic()
+                    remaining = deadline - now
+                    if remaining <= 0:
+                        break
+                    wait_seconds = min(
+                        max(0.01, 1.0 - (now - last_heartbeat_at)),
+                        remaining,
+                    )
+                    changed, closed = subscription.wait(version, timeout=wait_seconds)
+                    if closed:
+                        return
+                    now = time.monotonic()
+                    if now >= deadline:
+                        break
+                    if not changed:
+                        yield ": heartbeat\n\n"
+                        last_heartbeat_at = now
 
         return Response(
             stream(),

@@ -52,7 +52,9 @@ def test_discovery_key_resolver_retains_zero_argument_call(monkeypatch, method, 
         return _response(payload={"batch_synthesis": {"supported": True, "streaming": True}})
 
     monkeypatch.setattr(tts_handler, "_resolve_kobold_qwen_api_key", resolve)
-    monkeypatch.setattr(tts_handler.requests, "get", request)
+    monkeypatch.setattr(
+        requests.Session, "get", lambda _session, url, **options: request(url, **options)
+    )
     result = getattr(tts_handler, method)(BASE_URL, api_key=explicit_key)
     assert result is True if method == "_kobold_qwen_is_ready" else result["supported"] is True
     assert resolver_calls == ([] if explicit_key else [((), {})])
@@ -83,7 +85,9 @@ def test_single_request_retains_policy_argument_and_return_identity(monkeypatch,
 
     monkeypatch.setattr(tts_handler, "_resolve_kobold_qwen_api_key", resolve)
     monkeypatch.setattr(tts_handler, "_build_kobold_qwen_payload", build)
-    monkeypatch.setattr(tts_handler.requests, "post", post)
+    monkeypatch.setattr(
+        requests.Session, "post", lambda _session, url, **options: post(url, **options)
+    )
     assert tts_handler._request_kobold_qwen_audio("Test.", settings, BASE_URL) is response
     assert calls[:2] == [("key", (settings,), {}), ("payload", ("Test.", settings), {})]
     assert calls[0][1][0] is settings and calls[1][1][1] is settings
@@ -161,7 +165,9 @@ def test_http_batch_resolves_each_callback_when_it_is_used(monkeypatch, host_mod
 
     monkeypatch.setattr(tts_handler, "_resolve_kobold_qwen_api_key", resolve)
     monkeypatch.setattr(tts_handler, "_build_kobold_qwen_payload", first_builder)
-    monkeypatch.setattr(tts_handler.requests, "post", post)
+    monkeypatch.setattr(
+        requests.Session, "post", lambda _session, url, **options: post(url, **options)
+    )
     try:
         assert next(stream)["audio"] is first_audio
         monkeypatch.setattr(tts_handler, "_decode_audio_bytes", second_decoder)
@@ -219,7 +225,7 @@ def test_http_batch_clears_response_before_close_on_exception(monkeypatch, fail_
         events.append(("admit", response.close_count))
 
     monkeypatch.setattr(response, "close", observed_close)
-    monkeypatch.setattr(kobold_qwen_http.requests, "post", lambda *_args, **_kwargs: response)
+    monkeypatch.setattr(requests.Session, "post", lambda *_args, **_kwargs: response)
     batch = kobold_qwen_http._iter_kobold_qwen_batch_audio_http(
         [{"id": "0", "text": "Text.", "settings": {}}],
         base_url=BASE_URL,
@@ -250,7 +256,7 @@ def test_empty_http_batch_skips_policy_and_http(monkeypatch):
         "_decode_audio_bytes",
     ):
         monkeypatch.setattr(tts_handler, name, unused)
-    monkeypatch.setattr(tts_handler.requests, "post", unused)
+    monkeypatch.setattr(requests.Session, "post", unused)
     assert list(tts_handler._iter_kobold_qwen_batch_audio_http([], base_url=BASE_URL)) == []
 
 

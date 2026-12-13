@@ -39,6 +39,7 @@ from .application_services import ApplicationServices
 from .auth import NetworkZone, Principal
 from .credentials import contains_inline_secret
 from .database import current_write_scope
+from .http_compression import register_http_compression
 from .public_links.contracts import ProjectLinkContext, PublicLinkError
 from .update_maintenance import update_maintenance_active
 
@@ -753,6 +754,8 @@ class ApiGuards:
                         )
                         if scope_token is not None:
                             current_write_scope.reset(scope_token)
+
+        register_http_compression(app)
 
         @app.after_request
         def _security_headers(response):

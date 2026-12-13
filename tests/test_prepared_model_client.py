@@ -38,7 +38,11 @@ def transport(monkeypatch: pytest.MonkeyPatch):
         return replies.pop(0) if len(replies) > 1 else replies[0]
 
     monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests.Session, "post", lambda _session, url, **kwargs: post(url, **kwargs))
     monkeypatch.setattr(requests, "get", lambda *_a, **_kw: pytest.fail("Inference probed a catalogue"))
+    monkeypatch.setattr(
+        requests.Session, "get", lambda *_a, **_kw: pytest.fail("Inference probed a catalogue")
+    )
     monkeypatch.setattr(tts_handler, "_build_xtts_openai_payload", lambda *_: dict(PAYLOAD))
     return calls, replies
 

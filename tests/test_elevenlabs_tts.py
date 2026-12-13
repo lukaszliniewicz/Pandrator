@@ -305,7 +305,7 @@ def test_blank_legacy_model_is_rejected_by_preview_and_runtime_before_http():
 
 
 class ElevenLabsCatalogueTests(unittest.TestCase):
-    @patch("pandrator.logic.tts_handler.requests.get")
+    @patch("requests.Session.get")
     def test_strict_model_catalogue_surfaces_auth_failure_without_body(self, get):
         response = Mock(status_code=401)
         response.raise_for_status.side_effect = requests.HTTPError(
@@ -321,7 +321,7 @@ class ElevenLabsCatalogueTests(unittest.TestCase):
         self.assertEqual(401, raised.exception.status_code)
         self.assertNotIn("secret-looking body", str(raised.exception))
 
-    @patch("pandrator.logic.tts_handler.requests.get")
+    @patch("requests.Session.get")
     def test_strict_voice_catalogue_surfaces_transport_failure(self, get):
         get.side_effect = requests.ConnectionError("network details")
 
@@ -333,7 +333,7 @@ class ElevenLabsCatalogueTests(unittest.TestCase):
         self.assertEqual(0, raised.exception.status_code)
         self.assertNotIn("network details", str(raised.exception))
 
-    @patch("pandrator.logic.tts_handler.requests.get")
+    @patch("requests.Session.get")
     def test_models_parse_only_tts_models_and_authoritative_languages(self, get):
         get.return_value = _response(
             [
@@ -359,7 +359,7 @@ class ElevenLabsCatalogueTests(unittest.TestCase):
         )
         self.assertEqual("https://api.elevenlabs.io/v1/models", get.call_args.args[0])
 
-    @patch("pandrator.logic.tts_handler.requests.get")
+    @patch("requests.Session.get")
     def test_voices_parse_v2_schema_and_follow_pagination(self, get):
         get.side_effect = [
             _response(

@@ -54,7 +54,7 @@ def _single_request(monkeypatch: pytest.MonkeyPatch, response: _Response) -> lis
         return response
 
     monkeypatch.setattr(kobold_qwen_http, "_openai_audio_speech_urls", lambda _url: ["speech-a"])
-    monkeypatch.setattr(kobold_qwen_http.requests, "post", post)
+    monkeypatch.setattr(kobold_qwen_http, "_http_session", lambda: SimpleNamespace(post=post))
     return calls
 
 
@@ -96,7 +96,7 @@ def test_default_deny_prevents_single_and_batch_speech_posts(
     monkeypatch.setattr(
         kobold_qwen_http, "_openai_audio_speech_batch_urls", lambda _url: ["batch-a"]
     )
-    monkeypatch.setattr(kobold_qwen_http.requests, "post", post_batch)
+    monkeypatch.setattr(kobold_qwen_http, "_http_session", lambda: SimpleNamespace(post=post_batch))
 
     def unrelated_outer_authorizer() -> None:
         return None
@@ -136,7 +136,7 @@ def test_single_speech_preserves_payload_and_rechecks_before_fallback_post(
     monkeypatch.setattr(
         kobold_qwen_http, "_should_try_next_openai_candidate", lambda status: status == 404
     )
-    monkeypatch.setattr(kobold_qwen_http.requests, "post", post)
+    monkeypatch.setattr(kobold_qwen_http, "_http_session", lambda: SimpleNamespace(post=post))
     authorizer_calls = 0
 
     def authorize() -> None:
@@ -220,7 +220,7 @@ def test_batch_speech_preserves_payload_decoding_and_response_lifecycle(
     monkeypatch.setattr(
         kobold_qwen_http, "_openai_audio_speech_batch_urls", lambda _url: ["batch-a"]
     )
-    monkeypatch.setattr(kobold_qwen_http.requests, "post", post)
+    monkeypatch.setattr(kobold_qwen_http, "_http_session", lambda: SimpleNamespace(post=post))
     response_states: list[bool] = []
     authorizer_calls = 0
 
@@ -272,7 +272,7 @@ def test_read_ahead_copies_actor_and_authorizer_and_propagates_retry_denial(
     monkeypatch.setattr(
         kobold_qwen_http, "_should_try_next_openai_candidate", lambda status: status == 404
     )
-    monkeypatch.setattr(kobold_qwen_http.requests, "post", post)
+    monkeypatch.setattr(kobold_qwen_http, "_http_session", lambda: SimpleNamespace(post=post))
 
     actor = UserActor(
         user_id="synthetic-user",

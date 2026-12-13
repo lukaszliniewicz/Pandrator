@@ -128,6 +128,7 @@ def test_silero_request_uses_native_alias_from_model_evidence(monkeypatch, langu
     response.raise_for_status.return_value = None
     post = Mock(return_value=response)
     monkeypatch.setattr(tts_handler.requests, "post", post)
+    monkeypatch.setattr(tts_handler.requests.Session, "post", post)
     monkeypatch.setattr(tts_handler, "_decode_audio_response", lambda _response: object())
 
     tts_handler.text_to_audio(
@@ -152,6 +153,7 @@ def test_unknown_silero_model_uses_record_alias_without_legacy_rewrite(monkeypat
     response.raise_for_status.return_value = None
     post = Mock(return_value=response)
     monkeypatch.setattr(tts_handler.requests, "post", post)
+    monkeypatch.setattr(tts_handler.requests.Session, "post", post)
     monkeypatch.setattr(tts_handler, "_decode_audio_response", lambda _response: object())
     monkeypatch.setattr(
         tts_handler,
@@ -201,6 +203,7 @@ def test_exact_audio_cpp_language_rejection_happens_before_compile_or_http(monke
 
     post = Mock(side_effect=AssertionError("unsupported language reached HTTP"))
     monkeypatch.setattr(tts_handler.requests, "post", post)
+    monkeypatch.setattr(tts_handler.requests.Session, "post", post)
     with pytest.raises(ValueError, match="does not support 'az'"):
         tts_handler.text_to_audio("Hello", settings, _audio_cpp_lock_held=True)
     post.assert_not_called()
@@ -234,6 +237,7 @@ def test_kobold_qwen_builder_validates_before_compiler(monkeypatch):
     monkeypatch.setattr(tts_language_preflight, "validate_tts_language", reject)
     monkeypatch.setattr(speech_performance, "compile_for_provider", compiler)
     monkeypatch.setattr(tts_handler.requests, "post", post)
+    monkeypatch.setattr(tts_handler.requests.Session, "post", post)
 
     with pytest.raises(ValueError, match="unsupported language"):
         tts_handler._build_kobold_qwen_payload(

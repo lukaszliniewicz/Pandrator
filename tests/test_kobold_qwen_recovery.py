@@ -40,7 +40,9 @@ def controlled_get(monkeypatch):
                 raise outcome
             return outcome
 
-        monkeypatch.setattr(tts_handler.requests, "get", get)
+        monkeypatch.setattr(
+            requests.Session, "get", lambda _session, url, **options: get(url, **options)
+        )
         return calls
 
     return install

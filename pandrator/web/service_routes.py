@@ -174,6 +174,7 @@ def register_service_routes(
     database = services.database
     paths = services.paths
     tts_catalogue = services.tts_catalogue
+    service_http_pool = services.service_http_pool
     jobs = services.jobs
     error_response = context.guards.error_response
     require_auth = context.guards.require_auth
@@ -450,7 +451,7 @@ def register_service_routes(
             return error_response("xtts_service_unavailable", endpoint_error, 503)
         try:
             fence()
-            wrapper_response = requests.get(
+            wrapper_response = service_http_pool.session().get(
                 _xtts_models_endpoint(endpoint_base),
                 headers={
                     "Accept": "application/json",
@@ -505,7 +506,7 @@ def register_service_routes(
         wrapper: dict[str, str] | None = None
         try:
             fence()
-            health_response = requests.get(
+            health_response = service_http_pool.session().get(
                 _xtts_health_endpoint(endpoint_base),
                 headers={
                     "Accept": "application/json",
@@ -597,7 +598,7 @@ def register_service_routes(
 
         try:
             fence()
-            wrapper_response = requests.post(
+            wrapper_response = service_http_pool.session().post(
                 _xtts_models_endpoint(endpoint_base),
                 data=body,
                 headers={
@@ -710,7 +711,7 @@ def register_service_routes(
             return error_response("xtts_service_unavailable", endpoint_error, 503)
         try:
             fence()
-            wrapper_response = requests.delete(
+            wrapper_response = service_http_pool.session().delete(
                 _xtts_models_endpoint(endpoint_base, model_id),
                 headers={
                     "Accept": "application/json",

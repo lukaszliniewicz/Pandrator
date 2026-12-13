@@ -88,7 +88,9 @@ def test_native_http_reader_preserves_completed_and_normalized_failed_events(
         requests_seen.append((url, options))
         return response
 
-    monkeypatch.setattr(tts_handler.requests, "post", request)
+    monkeypatch.setattr(
+        requests.Session, "post", lambda _session, url, **options: request(url, **options)
+    )
     events = list(
         tts_handler.iter_kobold_qwen_batch_audio(
             _items(), base_url="http://qwen.invalid:8042", api_key="fixture-key"
@@ -114,7 +116,7 @@ def test_native_http_reader_propagates_bad_ndjson_and_closes_response(
     monkeypatch, reader_threads, host_model_acquisition
 ):
     response = CountingResponse(["not valid JSON"])
-    monkeypatch.setattr(tts_handler.requests, "post", lambda *_args, **_options: response)
+    monkeypatch.setattr(requests.Session, "post", lambda *_args, **_options: response)
     with pytest.raises(RuntimeError, match="invalid NDJSON"):
         list(
             tts_handler.iter_kobold_qwen_batch_audio(
@@ -183,7 +185,7 @@ def test_native_reader_cancellation_stops_after_the_inflight_result(
     cancel = threading.Event()
     cancel.set()
     response = CountingResponse([_completed_event("0"), _completed_event("1")])
-    monkeypatch.setattr(tts_handler.requests, "post", lambda *_args, **_options: response)
+    monkeypatch.setattr(requests.Session, "post", lambda *_args, **_options: response)
     events = list(
         tts_handler.iter_kobold_qwen_batch_audio(
             _items(),
@@ -201,7 +203,9 @@ def test_empty_reader_does_not_start_a_worker_or_request(monkeypatch, reader_thr
     def request(*_args, **_options):
         pytest.fail("An empty batch must not request synthesis")
 
-    monkeypatch.setattr(tts_handler.requests, "post", request)
+    monkeypatch.setattr(
+        requests.Session, "post", lambda _session, url, **options: request(url, **options)
+    )
     assert list(tts_handler.iter_kobold_qwen_batch_audio([])) == []
     assert reader_threads == []
 
@@ -213,7 +217,7 @@ def test_native_reader_http_error_closes_its_unconsumed_response(
     response.status_code = 500
     response.reason = "controlled server failure"
     response.url = "http://qwen.invalid:8042/v1/audio/speech/batch"
-    monkeypatch.setattr(tts_handler.requests, "post", lambda *_args, **_options: response)
+    monkeypatch.setattr(requests.Session, "post", lambda *_args, **_options: response)
     try:
         with pytest.raises(requests.HTTPError) as caught:
             list(

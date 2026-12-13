@@ -11,11 +11,13 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from . import audio_cpp_yue2_adapter as yue2_adapter
 from .audio_cpp_generation_parameters import parameters_for_model
+from .audio_cpp_inventory_data import inventory as _shared_inventory
 
 DEFAULT_MODEL_ID = "stable_audio_3_small_sfx_q8_0"
 MINIMUM_RUNTIME_VERSION = "0.9.1"
@@ -542,16 +544,26 @@ def _load_inventory(path: Path | None = None) -> dict[str, Any]:
     return loaded
 
 
-_MODELS, _UNAVAILABLE_MODELS = build_registry(_load_inventory())
+@lru_cache(maxsize=1)
+def _registry() -> tuple[dict[str, ModelSpec], list[dict[str, str | bool]]]:
+    try:
+        loaded = _shared_inventory()
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError("Could not read the pinned audio.cpp model inventory.") from error
+    if not isinstance(loaded, dict):
+        raise ValueError("Pinned audio.cpp model inventory must be an object.")
+    return build_registry(loaded)
 
 
+@lru_cache(maxsize=1)
 def model_ids() -> tuple[str, ...]:
+    models, _ = _registry()
     return tuple(
         sorted(
-            _MODELS,
+            models,
             key=lambda model_id: (
                 0 if model_id == DEFAULT_MODEL_ID else 1,
-                _MODEL_ORDER[_MODELS[model_id].family],
+                _MODEL_ORDER[models[model_id].family],
                 model_id,
             ),
         )
@@ -559,8 +571,9 @@ def model_ids() -> tuple[str, ...]:
 
 
 def get_model(model_id: str) -> ModelSpec:
+    models, _ = _registry()
     try:
-        return _MODELS[model_id]
+        return models[model_id]
     except KeyError:
         raise ValueError(f"Unknown audio.cpp generation model {model_id!r}.") from None
 
@@ -570,7 +583,8 @@ def all_models() -> tuple[ModelSpec, ...]:
 
 
 def unavailable_models() -> list[dict[str, str | bool]]:
-    return [dict(item) for item in _UNAVAILABLE_MODELS]
+    _, unavailable = _registry()
+    return [dict(item) for item in unavailable]
 
 
 def seed_maximum(model_id: str) -> int:

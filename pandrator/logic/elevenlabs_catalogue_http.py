@@ -6,6 +6,12 @@ from typing import Protocol
 
 import requests
 
+from .http_session_pool import default_http_session
+
+
+def _http_session() -> requests.Session:
+    return default_http_session()
+
 
 class CatalogErrorFactory(Protocol):
     def __call__(
@@ -30,7 +36,7 @@ def get_elevenlabs_model_catalog(
     """Fetch the currently available TTS models and authoritative languages."""
     url = f"{normalize_base_url(base_url)}/v1/models"
     try:
-        response = requests.get(
+        response = _http_session().get(
             url,
             headers=auth_headers(api_key),
             timeout=15,
@@ -101,7 +107,7 @@ def get_elevenlabs_voice_catalog(
     incomplete = False
     try:
         for _page in range(20):
-            response = requests.get(
+            response = _http_session().get(
                 url,
                 headers=auth_headers(api_key),
                 params=params,

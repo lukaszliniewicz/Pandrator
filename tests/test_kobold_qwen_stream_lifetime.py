@@ -139,15 +139,15 @@ def stalled_server(request):
 
     base_url = f"{protocol}://127.0.0.1:{server.server_port}"
     if protocol == "https":
-        original_post = requests.post
+        original_post = requests.Session.post
         fixture_request_url = f"{base_url}/v1/audio/speech/batch"
 
-        def post_with_fixture_certificate(url, *args, **kwargs):
+        def post_with_fixture_certificate(self, url, *args, **kwargs):
             if url == fixture_request_url:
                 kwargs["verify"] = str(certificate_path)
-            return original_post(url, *args, **kwargs)
+            return original_post(self, url, *args, **kwargs)
 
-        monkeypatch.setattr(requests, "post", post_with_fixture_certificate)
+        monkeypatch.setattr(requests.Session, "post", post_with_fixture_certificate)
 
     worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
     worker.start()

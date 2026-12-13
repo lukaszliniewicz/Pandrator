@@ -1765,7 +1765,7 @@ class TTSHandlerTests(unittest.TestCase):
 
     @pytest.mark.usefixtures("host_model_acquisition")
     def test_kobold_qwen_payload_construction(self):
-        with patch("requests.post") as mock_post:
+        with patch("requests.Session.post") as mock_post:
             mock_post.return_value.status_code = 200
             mock_post.return_value.content = b"fake audio content"
 
@@ -1817,7 +1817,7 @@ class TTSHandlerTests(unittest.TestCase):
             }
         }
 
-        with patch("pandrator.logic.tts_handler.requests.get", return_value=response):
+        with patch("requests.Session.get", return_value=response):
             capabilities = tts_handler.get_kobold_qwen_batch_capabilities("http://localhost:8042")
 
         self.assertTrue(capabilities["supported"])
@@ -1838,7 +1838,7 @@ class TTSHandlerTests(unittest.TestCase):
                     '{"batch_synthesis":{"supported":true,"streaming":true,'
                     '"protocol":"ndjson-v1","' + field + '":1e309}}'
                 ).encode()
-                with patch.object(tts_handler.requests, "get", return_value=response):
+                with patch.object(requests.Session, "get", return_value=response):
                     capabilities = tts_handler.get_kobold_qwen_batch_capabilities(
                         "http://fixture.invalid", api_key="fixture-key",
                     )
@@ -1880,7 +1880,7 @@ class TTSHandlerTests(unittest.TestCase):
         decoded = object()
         with (
             patch(
-                "pandrator.logic.tts_handler.requests.post",
+                "requests.Session.post",
                 return_value=response,
             ) as post,
             patch(
@@ -1931,7 +1931,7 @@ class TTSHandlerTests(unittest.TestCase):
 
     @pytest.mark.usefixtures("host_model_acquisition")
     def test_kobold_qwen_forwards_generation_prompt_only_to_custom_voice(self):
-        with patch("requests.post") as mock_post:
+        with patch("requests.Session.post") as mock_post:
             mock_post.return_value.status_code = 200
             tts_handler._request_kobold_qwen_audio(
                 "Hello world",
@@ -1947,7 +1947,7 @@ class TTSHandlerTests(unittest.TestCase):
             mock_post.call_args.kwargs["json"]["instructions"],
         )
 
-        with patch("requests.post") as mock_post:
+        with patch("requests.Session.post") as mock_post:
             mock_post.return_value.status_code = 200
             tts_handler._request_kobold_qwen_audio(
                 "Hello world",
@@ -1977,7 +1977,7 @@ class TTSHandlerTests(unittest.TestCase):
 
     @pytest.mark.usefixtures("host_model_acquisition")
     def test_kobold_qwen_current_model_overrides_stale_legacy_alias(self):
-        with patch("requests.post") as mock_post:
+        with patch("requests.Session.post") as mock_post:
             mock_post.return_value.status_code = 200
             tts_handler._request_kobold_qwen_audio(
                 "Hello world",
@@ -2038,7 +2038,7 @@ class TTSHandlerTests(unittest.TestCase):
 
     def test_kobold_qwen_catalogue_seeds_kobo_as_a_cloning_voice(self):
         with patch(
-            "requests.get",
+            "requests.Session.get",
             side_effect=tts_handler.requests.exceptions.ConnectionError("offline"),
         ):
             catalogue = tts_handler.get_kobold_qwen_voice_catalog(
@@ -2065,7 +2065,7 @@ class TTSHandlerTests(unittest.TestCase):
         voices_response.raise_for_status.return_value = None
 
         with patch(
-            "pandrator.logic.tts_handler.requests.get",
+            "requests.Session.get",
             side_effect=[models_response, voices_response],
         ) as get:
             self.assertEqual(

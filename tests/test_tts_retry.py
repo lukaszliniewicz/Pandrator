@@ -322,7 +322,7 @@ def test_kobold_qwen_post_timeout_is_clamped_and_stops_expired_fallback():
     with (
         host_model_acquisition_scope(),
         patch.object(kobold_qwen_http, "_openai_audio_speech_urls", return_value=urls),
-        patch.object(kobold_qwen_http.requests, "post", side_effect=post),
+        patch.object(requests.Session, "post", side_effect=post),
         retry_budget_scope(1, clock=clock),
         pytest.raises(TtsRetryBudgetExceeded),
     ):
@@ -352,7 +352,7 @@ def test_kobold_qwen_readiness_recomputes_timeout_for_health_fallback():
         return response
 
     with (
-        patch.object(kobold_qwen_http.requests, "get", side_effect=get),
+        patch.object(requests.Session, "get", side_effect=get),
         retry_budget_scope(2, clock=clock),
     ):
         ready = kobold_qwen_http._kobold_qwen_is_ready(
@@ -383,7 +383,7 @@ def test_readiness_budget_expiry_is_wrapped_with_last_provider_failure():
     with (
         patch.object(tts_handler, "_TTS_RETRY_GATE", gate),
         patch.object(tts_handler, "_request_kobold_qwen_audio", return_value=limited),
-        patch.object(kobold_qwen_http.requests, "get", side_effect=get),
+        patch.object(requests.Session, "get", side_effect=get),
         retry_budget_scope(1, clock=clock),
         pytest.raises(tts_handler.TtsGenerationError) as raised,
     ):

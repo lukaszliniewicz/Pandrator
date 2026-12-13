@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any
 
 from ..audio_cpp_packages import (
     AUDIO_CPP_MODEL_REPOSITORY as AUDIO_CPP_MODEL_REPOSITORY,
@@ -70,7 +72,7 @@ MANUAL_MODEL_IDS = (
 )
 
 
-MODEL_PACKAGES: dict[str, AudioCppModelPackage] = {
+_MANUAL_MODEL_PACKAGES: dict[str, AudioCppModelPackage] = {
     "qwen3_tts_1_7b_base_q8_0": AudioCppModelPackage(
         id="qwen3_tts_1_7b_base_q8_0",
         family="qwen3_tts",
@@ -199,23 +201,60 @@ MODEL_PACKAGES: dict[str, AudioCppModelPackage] = {
 }
 
 
-try:
-    from ..audio_cpp_inventory import load_audio_cpp_packages
+_MODEL_PACKAGES: dict[str, AudioCppModelPackage] = {}
 
-    _INVENTORY_PACKAGES = load_audio_cpp_packages()
-except (ImportError, OSError, ValueError):
-    # The manager remains usable with its reviewed built-in packages when a
-    # mirrored inventory is absent from a source checkout or an older wheel.
-    _INVENTORY_PACKAGES = ()
 
-for _package in _INVENTORY_PACKAGES:
-    if _package.id not in MODEL_PACKAGES:
-        MODEL_PACKAGES[_package.id] = _package
+@lru_cache(maxsize=1)
+def _ensure_model_packages_loaded() -> tuple[dict[str, AudioCppModelPackage], tuple[str, ...]]:
+    try:
+        from ..audio_cpp_inventory import load_audio_cpp_packages
 
-SUPPORTED_MODEL_IDS = MANUAL_MODEL_IDS + tuple(
-    package.id for package in _INVENTORY_PACKAGES
-    if package.role == "model" and package.id not in MANUAL_MODEL_IDS
-)
+        inventory_packages = load_audio_cpp_packages()
+    except (ImportError, OSError, ValueError):
+        # The manager remains usable with its reviewed built-in packages when a
+        # mirrored inventory is absent from a source checkout or an older wheel.
+        inventory_packages = ()
+    packages = dict(_MANUAL_MODEL_PACKAGES)
+    for package in inventory_packages:
+        if package.id not in packages:
+            packages[package.id] = package
+    # Populate the persistent dict in place so callers holding a reference to
+    # MODEL_PACKAGES stay aligned across cache reloads.
+    _MODEL_PACKAGES.clear()
+    _MODEL_PACKAGES.update(packages)
+    supported = MANUAL_MODEL_IDS + tuple(
+        package.id
+        for package in inventory_packages
+        if package.role == "model" and package.id not in MANUAL_MODEL_IDS
+    )
+    return _MODEL_PACKAGES, supported
+
+
+def model_packages() -> dict[str, AudioCppModelPackage]:
+    """Return all reviewed and inventory-backed audio.cpp model packages lazily."""
+
+    packages, _ = _ensure_model_packages_loaded()
+    return packages
+
+
+def supported_model_ids() -> tuple[str, ...]:
+    """Return all installable audio.cpp model package IDs lazily."""
+
+    _, supported = _ensure_model_packages_loaded()
+    return supported
+
+
+if TYPE_CHECKING:
+    MODEL_PACKAGES: dict[str, AudioCppModelPackage]
+    SUPPORTED_MODEL_IDS: tuple[str, ...]
+
+
+def __getattr__(name: str) -> Any:
+    if name == "MODEL_PACKAGES":
+        return model_packages()
+    if name == "SUPPORTED_MODEL_IDS":
+        return supported_model_ids()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # Public alias matching the naming used by the other native driver.
 # Digests: upstream v0.9.7 release assets, published 2026-11-30 from commit
@@ -286,7 +325,7 @@ ASSETS: dict[tuple[str, str, ComputeVariant], tuple[AudioCppAsset, ...]] = {
 
 def model_package(package_id: str) -> AudioCppModelPackage:
     try:
-        return MODEL_PACKAGES[package_id]
+        return model_packages()[package_id]
     except KeyError:
         raise ValueError(f"audio.cpp does not support model package {package_id!r}.") from None
 

@@ -62,6 +62,9 @@ class GetScript:
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(tts_handler.requests, "get", self.get)
+        monkeypatch.setattr(
+            requests.Session, "get", lambda _session, url, **options: self.get(url, **options)
+        )
 
     def assert_consumed(self) -> None:
         assert self.index == len(self.steps), "Unconsumed scripted GETs"

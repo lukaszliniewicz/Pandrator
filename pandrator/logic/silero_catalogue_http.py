@@ -5,6 +5,12 @@ from collections.abc import Callable
 
 import requests
 
+from .http_session_pool import default_http_session
+
+
+def _http_session() -> requests.Session:
+    return default_http_session()
+
 
 def get_silero_model_catalog(
     base_url: str,
@@ -14,7 +20,7 @@ def get_silero_model_catalog(
 ) -> list[dict[str, object]]:
     """Return model metadata, including installation and licence state."""
     try:
-        response = requests.get(
+        response = _http_session().get(
             f"{_normalize_base_url(base_url, default_base_url())}/v1/models",
             timeout=10,
         )
@@ -46,7 +52,7 @@ def get_silero_voice_catalog(
     }
     params = {key: value for key, value in params.items() if value != ""}
     try:
-        response = requests.get(
+        response = _http_session().get(
             f"{_normalize_base_url(base_url, default_base_url())}/v1/audio/voices",
             params=params,
             timeout=15,

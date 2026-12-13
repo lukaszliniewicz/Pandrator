@@ -341,7 +341,10 @@ def test_qwen_preparation_uses_workspace_key_without_an_implicit_publish(design,
         response._content = json.dumps({"voices": [{"id": "workshop-ref", "type": "cloned"}] if present else []}).encode()
         return response
 
-    monkeypatch.setattr("pandrator.logic.kobold_qwen_http.requests.get", get)
+    monkeypatch.setattr(
+        "pandrator.logic.kobold_qwen_http._http_session",
+        lambda: SimpleNamespace(get=get),
+    )
     handlers, run = worker(f)
     monkeypatch.setattr(handlers, "publish_voice", lambda *_a, **_k: pytest.fail("Preview implicitly published another provider resource"))
     # Only the preparation boundary is under test; acquisition/inference is a later R3 gate.
@@ -393,7 +396,11 @@ def test_member_registered_worker_uses_prepared_models_without_acquisition(desig
         return response
 
     monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests.Session, "post", lambda _session, url, **options: post(url, **options))
     monkeypatch.setattr(requests, "get", lambda *_a, **_kw: pytest.fail("Inference probed a catalogue"))
+    monkeypatch.setattr(
+        requests.Session, "get", lambda *_a, **_kw: pytest.fail("Inference probed a catalogue")
+    )
     monkeypatch.setattr(tts_handler, "_TTS_RETRY_GATE", TtsRetryGate())
     monkeypatch.setattr(tts_handler, "wait_for_retry", lambda *_a, **_kw: pytest.fail("Retried permanent model state"))
     _handlers, run = worker(f)

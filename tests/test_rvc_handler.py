@@ -16,7 +16,7 @@ def wav_bytes() -> bytes:
 
 
 class RVCHandlerTests(unittest.TestCase):
-    @patch("pandrator.logic.rvc_handler.requests.get")
+    @patch("requests.Session.get")
     def test_is_available_uses_health_endpoint(self, get):
         get.return_value = Mock(
             json=lambda: {"ready": True},
@@ -29,7 +29,7 @@ class RVCHandlerTests(unittest.TestCase):
             timeout=rvc_handler.RVC_HEALTH_TIMEOUT_SECONDS,
         )
 
-    @patch("pandrator.logic.rvc_handler.requests.post")
+    @patch("requests.Session.post")
     def test_process_with_rvc_posts_audio_and_parameters(self, post):
         post.return_value = Mock(ok=True, content=wav_bytes())
         source = AudioSegment.silent(duration=100)
@@ -45,7 +45,7 @@ class RVCHandlerTests(unittest.TestCase):
         self.assertEqual(request.kwargs["data"]["pitch"], 2)
         self.assertEqual(request.kwargs["data"]["volume_envelope"], 0.75)
 
-    @patch("pandrator.logic.rvc_handler.requests.post")
+    @patch("requests.Session.post")
     def test_upload_copies_model_and_refreshes_service(self, post):
         post.return_value = Mock(raise_for_status=lambda: None)
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -8,6 +8,7 @@ WebUI, the CLI, and future native clients.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 from ..models import (
     ComponentCapability,
@@ -981,12 +982,13 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
 }
 
 
+@lru_cache(maxsize=1)
 def _audio_cpp_models() -> tuple[ComponentModel, ...]:
     import json
     from pathlib import Path
 
     from ..audio_cpp_inventory import inventory
-    from .audiocpp import MODEL_PACKAGES
+    from .audiocpp import model_packages
 
     data = inventory()
     packages = {item["id"]: item for item in data["packages"]}
@@ -1005,7 +1007,7 @@ def _audio_cpp_models() -> tuple[ComponentModel, ...]:
     if not isinstance(projected_models, dict):
         raise RuntimeError("Generated audio.cpp metadata has no model projection.")
     models = []
-    for model_id, package in MODEL_PACKAGES.items():
+    for model_id, package in model_packages().items():
         if package.role != "model":
             continue
         info = projected_models.get(model_id)

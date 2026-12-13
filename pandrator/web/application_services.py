@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pandrator.logic.http_session_pool import ThreadLocalSessionPool
 from pandrator.runtime import DataPaths
 
 from .agent_run_commands import AgentRunCommands
@@ -20,6 +21,7 @@ from .capabilities import CapabilityService, crispasr_install_preferences
 from .credentials import SecretRedactor
 from .database import BACKGROUND_CHECKPOINT_SECONDS, Database
 from .dispatch import DispatchRunService
+from .event_broadcaster import EventBroadcaster
 from .global_settings import GlobalSettingsService
 from .idempotency import IdempotencyService
 from .identity import ApplicationIdentityService
@@ -76,6 +78,7 @@ class ApplicationServices:
     jobs: JobQueue
     quick_transcriptions: QuickTranscriptionService
     work: WorkService
+    event_broadcaster: EventBroadcaster
     identity: ApplicationIdentityService
     sessions: SessionService
     session_forks: SessionForkService
@@ -92,6 +95,7 @@ class ApplicationServices:
     workflow_plans: WorkflowExecutionPlanService
     workflow_handlers: WorkflowHandlers
     manager_bridge: LocalManagerProxy
+    service_http_pool: ThreadLocalSessionPool
     tts_providers: TtsProviderRegistry
     tts_catalogue: TtsCatalogueService
     workspace_settings: WorkspaceSettingsService
@@ -166,6 +170,9 @@ class ApplicationServices:
             jobs = JobQueue(database, secret_redactor=redactor)
             quick_transcriptions = QuickTranscriptionService(database, paths, jobs)
             work = WorkService(jobs, redactor)
+            event_broadcaster = EventBroadcaster(database, work)
+            jobs.on_event_committed = event_broadcaster.notify
+            cleanup.callback(event_broadcaster.close)
             identity = ApplicationIdentityService(
                 database,
                 public_origin=public_origin,
@@ -203,6 +210,8 @@ class ApplicationServices:
             )
             manager_bridge = LocalManagerProxy()
             cleanup.callback(manager_bridge.close)
+            service_http_pool = ThreadLocalSessionPool()
+            cleanup.callback(service_http_pool.close)
             tts_providers = TtsProviderRegistry()
             cleanup.callback(tts_providers.close)
             workflow_handlers = WorkflowHandlers(
@@ -291,6 +300,7 @@ class ApplicationServices:
                 idempotency=idempotency,
                 jobs=jobs,
                 work=work,
+                event_broadcaster=event_broadcaster,
                 quick_transcriptions=quick_transcriptions,
                 identity=identity,
                 sessions=sessions,
@@ -308,6 +318,7 @@ class ApplicationServices:
                 workflow_plans=workflow_plans,
                 workflow_handlers=workflow_handlers,
                 manager_bridge=manager_bridge,
+                service_http_pool=service_http_pool,
                 tts_providers=tts_providers,
                 tts_catalogue=tts_catalogue,
                 workspace_settings=workspace_settings,
@@ -346,12 +357,18 @@ class ApplicationServices:
                 "Cannot retire application resources while maintenance is still active."
             )
         try:
-            self.tts_providers.close()
+            self.event_broadcaster.close()
         finally:
             try:
-                self.manager_bridge.close()
+                self.tts_providers.close()
             finally:
-                self.database.dispose()
+                try:
+                    self.service_http_pool.close()
+                finally:
+                    try:
+                        self.manager_bridge.close()
+                    finally:
+                        self.database.dispose()
 
     def extension_mapping(self) -> dict[str, Any]:
         """Return the stable test/plugin surface exposed through Flask."""
@@ -369,6 +386,7 @@ class ApplicationServices:
             "jobs": self.jobs,
             "quick_transcriptions": self.quick_transcriptions,
             "work": self.work,
+            "event_broadcaster": self.event_broadcaster,
             "identity": self.identity,
             "sessions": self.sessions,
             "session_forks": self.session_forks,
@@ -382,6 +400,7 @@ class ApplicationServices:
             "workflow_plans": self.workflow_plans,
             "workflow_handlers": self.workflow_handlers,
             "manager_bridge": self.manager_bridge,
+            "service_http_pool": self.service_http_pool,
             "tts_providers": self.tts_providers,
             "tts_catalogue": self.tts_catalogue,
             "workspace_settings": self.workspace_settings,

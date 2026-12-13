@@ -655,7 +655,7 @@ def curation() -> dict[str, Any]:
 def validated_inventory_packages(path: str | Path | None = None) -> tuple[InventoryPackage, ...]:
     """Return only package rows that satisfy the install eligibility contract."""
 
-    payload = load_audio_cpp_inventory(path)
+    payload = inventory() if path is None else load_audio_cpp_inventory(path)
     families = _family_rows(payload)
     rows = _sequence(payload.get("packages"), "packages")
     result: list[InventoryPackage] = []

@@ -71,7 +71,7 @@ def test_model_list_normalizes_wrapper_creation_time(
         mock.patch.object(
             app.extensions["pandrator"]["tts_catalogue"], "snapshot", return_value=(catalogue, 0)
         ),
-        mock.patch.object(requests, "get", side_effect=[wrapper, health]) as get,
+        mock.patch.object(requests.Session, "get", side_effect=[wrapper, health]) as get,
     ):
         response = client.get("/api/v1/services/tts/xtts/models", headers=headers)
 

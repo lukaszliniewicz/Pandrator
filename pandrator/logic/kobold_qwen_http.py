@@ -10,6 +10,7 @@ from typing import Protocol, TypedDict
 import requests
 from pydub import AudioSegment
 
+from .http_session_pool import default_http_session
 from .kobold_qwen_contracts import KoboldQwenBatchAudioEvent, KoboldQwenBatchCapabilities
 from .model_acquisition import (
     model_inference_uses_prepared_endpoint,
@@ -38,6 +39,9 @@ from .tts_service_catalogue import (
 # for that one-time preparation instead of failing at the normal TTS timeout.
 KOBOLD_QWEN_MODEL_PREPARATION_TIMEOUT_SECONDS = 1800
 
+def _http_session() -> requests.Session:
+    return default_http_session()
+
 
 class _RedirectOptions(TypedDict, total=False):
     allow_redirects: bool
@@ -58,7 +62,7 @@ def _kobold_qwen_is_ready(
             {"allow_redirects": False} if current_tts_io_policy() is not None else {}
         )
         check_tts_io()
-        response = requests.get(
+        response = _http_session().get(
             f"{normalized_base_url}/readyz",
             headers=headers,
             timeout=request_timeout(2),
@@ -77,7 +81,7 @@ def _kobold_qwen_is_ready(
             {"allow_redirects": False} if current_tts_io_policy() is not None else {}
         )
         check_tts_io()
-        response = requests.get(
+        response = _http_session().get(
             f"{normalized_base_url}/health",
             headers=headers,
             timeout=request_timeout(2),
@@ -120,7 +124,7 @@ def _request_kobold_qwen_audio(
             if prepared_only or current_tts_io_policy() is not None else {}
         )
         check_tts_io()
-        response = requests.post(
+        response = _http_session().post(
             speech_url,
             headers=_openai_auth_headers(api_key),
             json=payload,
@@ -163,7 +167,7 @@ def get_kobold_qwen_batch_capabilities(
                 {"allow_redirects": False} if current_tts_io_policy() is not None else {}
             )
             check_tts_io()
-            response = requests.get(
+            response = _http_session().get(
                 url, headers=headers, timeout=2, **redirect_options,
             )
         except requests.RequestException:
@@ -259,7 +263,7 @@ def _iter_kobold_qwen_batch_audio_http(
             if prepared_only or current_tts_io_policy() is not None else {}
         )
         check_tts_io()
-        response = requests.post(
+        response = _http_session().post(
             batch_url,
             headers=_openai_auth_headers(resolved_api_key),
             json=request_payload,
@@ -365,7 +369,7 @@ def check_kobold_qwen_connection(
                 {"allow_redirects": False} if current_tts_io_policy() is not None else {}
             )
             check_tts_io()
-            response = requests.get(
+            response = _http_session().get(
                 probe_url,
                 headers=_openai_auth_headers(api_key),
                 timeout=4,
@@ -400,7 +404,7 @@ def get_kobold_qwen_models(
                 {"allow_redirects": False} if current_tts_io_policy() is not None else {}
             )
             check_tts_io()
-            response = requests.get(
+            response = _http_session().get(
                 models_url,
                 headers=_openai_auth_headers(api_key),
                 timeout=8,
@@ -446,7 +450,7 @@ def get_kobold_qwen_voice_catalog(
                 {"allow_redirects": False} if current_tts_io_policy() is not None else {}
             )
             check_tts_io()
-            response = requests.get(
+            response = _http_session().get(
                 voices_url,
                 headers=_openai_auth_headers(api_key),
                 timeout=8,

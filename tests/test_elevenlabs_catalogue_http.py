@@ -65,7 +65,9 @@ class GetScript:
         return step.result
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(tts_handler.requests, "get", self.get)
+        monkeypatch.setattr(
+            requests.Session, "get", lambda _session, url, **options: self.get(url, **options)
+        )
 
     def assert_consumed(self) -> None:
         assert self.index == len(self.steps)
@@ -203,7 +205,9 @@ def test_default_models_endpoint_and_blank_key_omit_auth_header(monkeypatch: pyt
         calls.append(url)
         return response([])
 
-    monkeypatch.setattr(tts_handler.requests, "get", get)
+    monkeypatch.setattr(
+        requests.Session, "get", lambda _session, url, **options: get(url, **options)
+    )
     assert tts_handler.get_elevenlabs_model_catalog(api_key="  ") == []
     assert calls == ["https://api.elevenlabs.io/v1/models"]
 
@@ -456,7 +460,9 @@ def test_adapter_rejects_incomplete_catalogue_instead_of_enriching_partial_rows(
     def get(url: str, **options: object) -> requests.Response:
         return (models if url == models.url else voices).get(url, **options)
 
-    monkeypatch.setattr(tts_handler.requests, "get", get)
+    monkeypatch.setattr(
+        requests.Session, "get", lambda _session, url, **options: get(url, **options)
+    )
     with pytest.raises(TtsProviderError) as raised:
         ElevenLabsAdapter("elevenlabs").enrich_catalog(
             {"id": "elevenlabs", "api_base": BASE}, api_key="fixture-key"
@@ -508,7 +514,9 @@ def test_status_policy_rebound_during_get_is_resolved_after_http_failure(
         monkeypatch.setattr(tts_handler, "_elevenlabs_catalog_status", status)
         return result
 
-    monkeypatch.setattr(tts_handler.requests, "get", get)
+    monkeypatch.setattr(
+        requests.Session, "get", lambda _session, url, **options: get(url, **options)
+    )
     with pytest.raises(tts_handler.ElevenLabsCatalogError) as raised:
         catalogue(kind, strict=True)
     assert_error(raised.value, kind, 429)
@@ -535,7 +543,9 @@ def test_error_class_rebound_during_get_is_used_for_strict_failure(
         monkeypatch.setattr(tts_handler, "ElevenLabsCatalogError", LateCatalogError)
         return result
 
-    monkeypatch.setattr(tts_handler.requests, "get", get)
+    monkeypatch.setattr(
+        requests.Session, "get", lambda _session, url, **options: get(url, **options)
+    )
     with pytest.raises(LateCatalogError) as raised:
         catalogue(kind, strict=True)
     assert constructors == [(kind, 500, False)]
@@ -570,7 +580,9 @@ def test_voice_headers_rebound_during_get_are_resolved_for_the_next_page(
         calls.append("second")
         return response({"voices": [{"voice_id": "voice-1"}], "has_more": False})
 
-    monkeypatch.setattr(tts_handler.requests, "get", get)
+    monkeypatch.setattr(
+        requests.Session, "get", lambda _session, url, **options: get(url, **options)
+    )
     assert catalogue("voices", strict=True) == [{"voice_id": "voice-1"}]
     assert calls == ["first", "second"]
 

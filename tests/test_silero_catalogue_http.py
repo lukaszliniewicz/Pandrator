@@ -42,7 +42,9 @@ def fetch(
             raise result
         return result
 
-    monkeypatch.setattr(tts_handler.requests, "get", get)
+    monkeypatch.setattr(
+        requests.Session, "get", lambda _session, url, **options: get(url, **options)
+    )
     try:
         if kind == "models":
             return tts_handler.get_silero_model_catalog("  http://provider.invalid///  ")
@@ -124,7 +126,9 @@ def test_voice_query_normalization_and_unavailable_flag(monkeypatch: pytest.Monk
         calls.append(url)
         return result
 
-    monkeypatch.setattr(tts_handler.requests, "get", get)
+    monkeypatch.setattr(
+        requests.Session, "get", lambda _session, url, **options: get(url, **options)
+    )
     assert tts_handler.get_silero_voice_catalog(
         BASE, model=" v5_cis_base_nostress ", language="UK", include_unavailable=True
     ) == [{"id": "ukr_igor", "available": False}]
@@ -153,7 +157,7 @@ def test_base_normalization_retains_request_error_boundary(
         raise AssertionError("GET must not follow failed base normalization")
 
     monkeypatch.setattr(tts_handler, "_normalize_base_url", normalize)
-    monkeypatch.setattr(tts_handler.requests, "get", forbidden_get)
+    monkeypatch.setattr(requests.Session, "get", forbidden_get)
     call = (
         tts_handler.get_silero_model_catalog
         if kind == "models"
@@ -186,7 +190,7 @@ def test_voice_language_normalization_error_propagates_before_base_resolution(
 
     monkeypatch.setattr(tts_handler, "normalize_silero_language_code", normalize_language)
     monkeypatch.setattr(tts_handler, "_normalize_base_url", forbidden_base)
-    monkeypatch.setattr(tts_handler.requests, "get", forbidden_get)
+    monkeypatch.setattr(requests.Session, "get", forbidden_get)
     with pytest.raises(ValueError) as raised:
         tts_handler.get_silero_voice_catalog(BASE, language="uk")
     assert raised.value is error
@@ -221,7 +225,9 @@ def test_voice_language_policy_can_replace_later_base_policy(monkeypatch: pytest
         return response({"data": [{"id": "late-voice"}]})
 
     monkeypatch.setattr(tts_handler, "normalize_silero_language_code", normalize_language)
-    monkeypatch.setattr(tts_handler.requests, "get", get)
+    monkeypatch.setattr(
+        requests.Session, "get", lambda _session, url, **options: get(url, **options)
+    )
     assert tts_handler.get_silero_voice_catalog("", language="uk") == [{"id": "late-voice"}]
     assert languages == ["uk"]
     assert bases == [("", late_base)]

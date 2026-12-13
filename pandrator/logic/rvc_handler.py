@@ -10,9 +10,14 @@ import shutil
 import requests
 from pydub import AudioSegment
 
+from .http_session_pool import default_http_session
+
 RVC_API_URL = os.environ.get("PANDRATOR_RVC_API_URL", "http://127.0.0.1:8050").rstrip("/")
 RVC_HEALTH_TIMEOUT_SECONDS = 1.0
 RVC_REQUEST_TIMEOUT_SECONDS = 600.0
+
+def _http_session() -> requests.Session:
+    return default_http_session()
 
 
 def _response_error_message(response: requests.Response) -> str:
@@ -27,7 +32,7 @@ def _response_error_message(response: requests.Response) -> str:
 def is_rvc_available() -> bool:
     """Return whether the selected RVC service is online and ready."""
     try:
-        response = requests.get(f"{RVC_API_URL}/health", timeout=RVC_HEALTH_TIMEOUT_SECONDS)
+        response = _http_session().get(f"{RVC_API_URL}/health", timeout=RVC_HEALTH_TIMEOUT_SECONDS)
         response.raise_for_status()
         return bool(response.json().get("ready"))
     except (requests.RequestException, ValueError):
@@ -38,7 +43,7 @@ def get_rvc_models(rvc_models_dir: str) -> list[str]:
     """Return model names reported by the RVC service."""
     del rvc_models_dir
     try:
-        response = requests.get(
+        response = _http_session().get(
             f"{RVC_API_URL}/v1/models",
             timeout=RVC_HEALTH_TIMEOUT_SECONDS,
         )
@@ -72,7 +77,7 @@ def process_with_rvc(audio_segment: AudioSegment, settings: dict) -> AudioSegmen
     }
 
     try:
-        response = requests.post(
+        response = _http_session().post(
             f"{RVC_API_URL}/v1/convert",
             files={"audio": ("input.wav", audio_buffer, "audio/wav")},
             data=data,
@@ -99,7 +104,7 @@ def upload_rvc_model(pth_file: str, index_file: str, rvc_models_dir: str) -> str
     shutil.copy(index_file, os.path.join(model_dir, f"{model_name}{index_ext}"))
 
     try:
-        response = requests.post(
+        response = _http_session().post(
             f"{RVC_API_URL}/v1/models/refresh",
             timeout=RVC_HEALTH_TIMEOUT_SECONDS,
         )

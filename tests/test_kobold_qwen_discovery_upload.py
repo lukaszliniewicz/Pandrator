@@ -51,7 +51,9 @@ def controlled_get(monkeypatch):
                 raise outcome
             return outcome
 
-        monkeypatch.setattr(tts_handler.requests, "get", get)
+        monkeypatch.setattr(
+        requests.Session, "get", lambda _session, url, **options: get(url, **options)
+    )
         return calls
 
     return install
@@ -579,7 +581,9 @@ def test_connection_looks_up_voice_candidates_after_resolving_credentials(monkey
         return _response(200 if url.endswith("late-voices") else 404)
 
     monkeypatch.setattr(tts_handler, "_resolve_kobold_qwen_api_key", resolve)
-    monkeypatch.setattr(tts_handler.requests, "get", get)
+    monkeypatch.setattr(
+        requests.Session, "get", lambda _session, url, **options: get(url, **options)
+    )
     assert tts_handler.check_kobold_qwen_connection(BASE_URL)
     assert calls[0] == ("catalogue", ORIGIN)
     assert [call[1] for call in calls[1:]] == [
@@ -606,7 +610,9 @@ def test_models_look_up_parser_merge_and_preferred_list_when_used(monkeypatch, k
         monkeypatch.setattr(tts_handler, "_extract_models_from_openai_payload", parse)
         return _response(payload=payload)
 
-    monkeypatch.setattr(tts_handler.requests, "get", get)
+    monkeypatch.setattr(
+        requests.Session, "get", lambda _session, url, **options: get(url, **options)
+    )
     assert tts_handler.get_kobold_qwen_models(BASE_URL) == ["configured:late", "parsed:late"]
     assert calls == [("parse", payload), ("merge", ["configured:late"], ["parsed:late"])]
     assert key_resolver == [((), {})]
@@ -619,7 +625,9 @@ def test_catalogue_keeps_provider_seeds_live_after_http(monkeypatch, key_resolve
         monkeypatch.setattr(tts_handler, "KOBOLD_QWEN_SAMPLE_VOICE", "late:sample")
         return _response(payload={"data": [{"id": "Late:Preset"}, {"id": "opaque/voice"}]})
 
-    monkeypatch.setattr(tts_handler.requests, "get", get)
+    monkeypatch.setattr(
+        requests.Session, "get", lambda _session, url, **options: get(url, **options)
+    )
     assert tts_handler.get_kobold_qwen_voice_catalog(BASE_URL) == [
         {"id": "Late:Preset", "type": "preset", "model": ""},
         {"id": "opaque/voice", "type": "cloned", "model": ""},

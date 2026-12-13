@@ -17,10 +17,13 @@ def inventory() -> dict[str, Any]:
     )
 
 
-def family_metadata(family: str) -> dict[str, Any]:
+def _raw_family_metadata(family: str) -> dict[str, Any]:
     family = {"fish_audio_s2": "fish_audio"}.get(family, family)
-    found = next((row for row in inventory()["families"] if row["id"] == family), {})
-    return copy.deepcopy(found)
+    return next((row for row in inventory()["families"] if row["id"] == family), {})
+
+
+def family_metadata(family: str) -> dict[str, Any]:
+    return copy.deepcopy(_raw_family_metadata(family))
 
 
 def family_takes_reference_text(family: str) -> bool:
@@ -35,7 +38,7 @@ def family_takes_reference_text(family: str) -> bool:
     """
     if family == "voxcpm2":
         return True
-    request_options = (family_metadata(family).get("options") or {}).get("request") or []
+    request_options = (_raw_family_metadata(family).get("options") or {}).get("request") or []
     return any(
         isinstance(option, Mapping) and option.get("name") == "reference_text"
         for option in request_options

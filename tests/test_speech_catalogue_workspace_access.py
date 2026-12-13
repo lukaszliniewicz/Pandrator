@@ -515,9 +515,12 @@ def test_actual_administrator_live_model_control_uses_own_workspace(case, catalo
     own = save(ac, ah, records=[connection("ALICE", identifier="xtts")])
     calls = []
     monkeypatch.setattr(
-        "pandrator.web.service_routes.requests.get",
-        lambda url, **_kwargs: (
-            calls.append(url) or SimpleNamespace(status_code=200, json=lambda: {"data": []})
+        case.app.extensions["pandrator"]["services"].service_http_pool,
+        "session",
+        lambda: SimpleNamespace(
+            get=lambda url, **_kwargs: (
+                calls.append(url) or SimpleNamespace(status_code=200, json=lambda: {"data": []})
+            )
         ),
     )
     assert ac.get("/api/v1/services/tts/xtts/models").status_code == 403

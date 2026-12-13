@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .components import ComponentRegistry
-from .components.audiocpp import SUPPORTED_MODEL_IDS
+from .components.audiocpp import supported_model_ids
 from .context import ManagerContext
 from .environments import PIXI_VERSION
 from .errors import RevisionConflict
@@ -241,7 +241,7 @@ class Planner:
         one canonical payload.
         """
 
-        supported: set[str] = set(SUPPORTED_MODEL_IDS)
+        supported: set[str] = set(supported_model_ids())
         for component_id, state in normalized.items():
             options = state.options
             model_keys = {"models", "add_models"}.intersection(options)

@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.error import URLError
 from urllib.request import urlopen
 
@@ -27,12 +28,12 @@ from ..provider_policy import provider_metadata_for
 from .audiocpp import (
     AUDIO_CPP_PORT,
     AUDIO_CPP_VERSION,
-    MODEL_PACKAGES,
-    SUPPORTED_MODEL_IDS,
     component_download_bytes,
     component_packages,
+    model_packages,
     resolve_assets,
     source_markers_for,
+    supported_model_ids,
 )
 from .audiocpp_kokoro import kokoro_japanese_download_bytes
 from .catalog import presentation_for
@@ -523,7 +524,7 @@ class AudioCppComponentDriver(MarkerComponentDriver):
         }
         # A model counts only with the components it runs on.
         return tuple(
-            package.id for package in MODEL_PACKAGES.values()
+            package.id for package in model_packages().values()
             if package.id in configured
             and all(
                 path.is_file()
@@ -541,8 +542,9 @@ class AudioCppComponentDriver(MarkerComponentDriver):
         """Return retained packages without a receipt matching their pinned digests."""
         active = active_component_path(context.layout, definition.id)
         refreshes: list[str] = []
+        packages = model_packages()
         for model_id in retained_model_ids:
-            package = MODEL_PACKAGES[model_id]
+            package = packages[model_id]
             if active is None:
                 refreshes.append(model_id)
                 continue
@@ -599,13 +601,14 @@ class AudioCppComponentDriver(MarkerComponentDriver):
         selected = list(models)
         if not selected:
             raise ValueError("audio.cpp option 'models' must be a nonempty list.")
+        supported_ids = supported_model_ids()
         unsupported = [
             value
             for value in selected
-            if not isinstance(value, str) or value not in SUPPORTED_MODEL_IDS
+            if not isinstance(value, str) or value not in supported_ids
         ]
         if unsupported:
-            supported = ", ".join(SUPPORTED_MODEL_IDS)
+            supported = ", ".join(supported_ids)
             raise ValueError(
                 "audio.cpp only supports these model package IDs: "
                 f"{supported}; unsupported selection: {unsupported!r}."
@@ -704,8 +707,9 @@ class AudioCppComponentDriver(MarkerComponentDriver):
             or AUDIO_CPP_VERSION not in str(inspection.installed_revision or "")
         )
         runtime_allowance = 1024 * 1024 * 1024 if runtime_refresh else 0
+        packages = model_packages()
         kokoro_count = sum(
-            MODEL_PACKAGES[model_id].family == "kokoro_tts" for model_id in selected_models
+            packages[model_id].family == "kokoro_tts" for model_id in selected_models
         )
         japanese = resolved.options.get("kokoro_japanese") == "enabled" and kokoro_count > 0
         japanese_download = kokoro_japanese_download_bytes(context.system) if japanese else 0
@@ -814,199 +818,211 @@ def _component(
     )
 
 
-BUILTIN_COMPONENTS: tuple[ComponentDefinition, ...] = (
-    _component(
-        "pandrator",
-        "Pandrator",
-        path="app",
-        markers=("Pandrator/pyproject.toml", "Pandrator/pandrator/web/cli.py"),
-        source_markers=("pyproject.toml", "pandrator/web/cli.py"),
-        compute=(ComputeVariant.CPU,),
-        repo_url="https://github.com/lukaszliniewicz/Pandrator.git",
-        required_runtime_tools=("pixi",),
-    ),
-    _component(
-        "audio_cpp",
-        "Local speech models (audio.cpp)",
-        path="services/audio_cpp",
-        markers=(),
-        source_markers=("audiocpp_server", "tools/model_manager_v2.py", "server.json"),
-        compute=(ComputeVariant.CPU, ComputeVariant.VULKAN, ComputeVariant.CUDA),
-        port=AUDIO_CPP_PORT,
-        service_key="tts.audio_cpp",
-        driver="audio_cpp",
-        supported_architectures=("AMD64", "amd64", "x86_64"),
-    ),
-    _component(
-        "xtts",
-        "XTTS v2",
-        path="services/xtts",
-        markers=("xtts2_api/run.py", "xtts2_api/pyproject.toml"),
-        source_markers=("run.py", "pyproject.toml"),
-        compute=(ComputeVariant.CPU, ComputeVariant.CUDA),
-        repo_url="https://github.com/lukaszliniewicz/xtts2_api.git",
-        source_revision="9d9421080b7db528215d6e63867b95956d36af90",
-        port=8020,
-        service_key="tts.xtts",
-        required_runtime_tools=("pixi",),
-    ),
-    _component(
-        "voxcpm",
-        "VoxCPM2",
-        path="services/voxcpm",
-        markers=("voxcpm_fastapi/run.py", "voxcpm_fastapi/pyproject.toml"),
-        source_markers=("run.py", "pyproject.toml", "pandrator-manager-run.py"),
-        compute=(ComputeVariant.CPU, ComputeVariant.CUDA),
-        repo_url="https://github.com/lukaszliniewicz/voxcpm_fastapi.git",
-        port=8021,
-        service_key="tts.voxcpm",
-        required_runtime_tools=("pixi",),
-    ),
-    _component(
-        "fish_speech",
-        "Fish S2 Pro",
-        path="services/fish_speech",
-        markers=("fishs2-cpp-fastapi/run.py", "fishs2-cpp-fastapi/pyproject.toml"),
-        source_markers=("run.py", "pyproject.toml"),
-        compute=(
-            ComputeVariant.CPU,
-            ComputeVariant.CUDA,
-            ComputeVariant.VULKAN,
-            ComputeVariant.METAL,
+@lru_cache(maxsize=1)
+def _builtin_components() -> tuple[ComponentDefinition, ...]:
+    return (
+        _component(
+            "pandrator",
+            "Pandrator",
+            path="app",
+            markers=("Pandrator/pyproject.toml", "Pandrator/pandrator/web/cli.py"),
+            source_markers=("pyproject.toml", "pandrator/web/cli.py"),
+            compute=(ComputeVariant.CPU,),
+            repo_url="https://github.com/lukaszliniewicz/Pandrator.git",
+            required_runtime_tools=("pixi",),
         ),
-        repo_url="https://github.com/lukaszliniewicz/fishs2-cpp-fastapi.git",
-        port=8022,
-        service_key="tts.fish_speech",
-        required_runtime_tools=("pixi",),
-    ),
-    _component(
-        "voxtral",
-        "Voxtral",
-        path="services/voxtral",
-        markers=("voxtral-fastapi",),
-        source_markers=("run.sh",),
-        compute=(ComputeVariant.WGPU,),
-        repo_url="https://github.com/lukaszliniewicz/voxtral-fastapi.git",
-        port=8000,
-        service_key="tts.voxtral",
-        required_runtime_tools=("pixi",),
-    ),
-    _component(
-        "kokoro",
-        "Kokoro",
-        path="services/kokoro",
-        markers=("Kokoro-FastAPI/api/src/main.py",),
-        source_markers=(
-            "api/src/main.py",
-            ".pandrator-manager/pixi.toml",
-            "pandrator-manager-run.py",
+        _component(
+            "audio_cpp",
+            "Local speech models (audio.cpp)",
+            path="services/audio_cpp",
+            markers=(),
+            source_markers=("audiocpp_server", "tools/model_manager_v2.py", "server.json"),
+            compute=(ComputeVariant.CPU, ComputeVariant.VULKAN, ComputeVariant.CUDA),
+            port=AUDIO_CPP_PORT,
+            service_key="tts.audio_cpp",
+            driver="audio_cpp",
+            supported_architectures=("AMD64", "amd64", "x86_64"),
         ),
-        compute=(
-            ComputeVariant.CPU,
-            ComputeVariant.CUDA,
-            ComputeVariant.ROCM,
-            ComputeVariant.METAL,
+        _component(
+            "xtts",
+            "XTTS v2",
+            path="services/xtts",
+            markers=("xtts2_api/run.py", "xtts2_api/pyproject.toml"),
+            source_markers=("run.py", "pyproject.toml"),
+            compute=(ComputeVariant.CPU, ComputeVariant.CUDA),
+            repo_url="https://github.com/lukaszliniewicz/xtts2_api.git",
+            source_revision="9d9421080b7db528215d6e63867b95956d36af90",
+            port=8020,
+            service_key="tts.xtts",
+            required_runtime_tools=("pixi",),
         ),
-        repo_url="https://github.com/remsky/Kokoro-FastAPI.git",
-        port=8880,
-        service_key="tts.kokoro",
-        required_runtime_tools=("pixi",),
-    ),
-    _component(
-        "silero",
-        "Silero",
-        path="services/silero",
-        markers=("silero-fastapi/pyproject.toml", "silero-fastapi/pixi.lock"),
-        source_markers=("pyproject.toml", "pixi.lock"),
-        compute=(ComputeVariant.CPU,),
-        repo_url="https://github.com/lukaszliniewicz/silero-fastapi.git",
-        port=8001,
-        service_key="tts.silero",
-        required_runtime_tools=("pixi",),
-    ),
-    _component(
-        "crispasr",
-        "CrispASR",
-        path="services/crispasr",
-        markers=("CrispASR/install.json",),
-        source_markers=("install.json",),
-        compute=(
-            ComputeVariant.CPU,
-            ComputeVariant.CUDA,
-            ComputeVariant.VULKAN,
-            ComputeVariant.METAL,
+        _component(
+            "voxcpm",
+            "VoxCPM2",
+            path="services/voxcpm",
+            markers=("voxcpm_fastapi/run.py", "voxcpm_fastapi/pyproject.toml"),
+            source_markers=("run.py", "pyproject.toml", "pandrator-manager-run.py"),
+            compute=(ComputeVariant.CPU, ComputeVariant.CUDA),
+            repo_url="https://github.com/lukaszliniewicz/voxcpm_fastapi.git",
+            port=8021,
+            service_key="tts.voxcpm",
+            required_runtime_tools=("pixi",),
         ),
-        supported_actions=("install", "update", "repair", "remove"),
-    ),
-    _component(
-        "rvc",
-        "RVC",
-        path="services/rvc",
-        markers=("rvc-python/run.py", "rvc-python/pyproject.toml"),
-        source_markers=("run.py", "pyproject.toml"),
-        compute=(ComputeVariant.CPU, ComputeVariant.CUDA),
-        repo_url="https://github.com/lukaszliniewicz/rvc-python.git",
-        port=8050,
-        service_key="audio.rvc",
-        required_runtime_tools=("pixi",),
-    ),
-    _component(
-        "chatterbox",
-        "Chatterbox",
-        path="services/chatterbox",
-        markers=("chatterbox-fastapi/run.py", "chatterbox-fastapi/pyproject.toml"),
-        source_markers=("run.py", "pyproject.toml"),
-        compute=(ComputeVariant.CPU, ComputeVariant.CUDA),
-        repo_url="https://github.com/lukaszliniewicz/chatterbox-fastapi.git",
-        port=8040,
-        service_key="tts.chatterbox",
-        required_runtime_tools=("pixi",),
-    ),
-    _component(
-        "qwen_tts",
-        "Qwen3 TTS",
-        path="services/qwen_tts",
-        markers=("kobold-qwen-fastapi/run.py", "kobold-qwen-fastapi/pyproject.toml"),
-        source_markers=("run.py", "pyproject.toml"),
-        compute=(
-            ComputeVariant.CPU,
-            ComputeVariant.CUDA,
-            ComputeVariant.VULKAN,
-            ComputeVariant.METAL,
+        _component(
+            "fish_speech",
+            "Fish S2 Pro",
+            path="services/fish_speech",
+            markers=("fishs2-cpp-fastapi/run.py", "fishs2-cpp-fastapi/pyproject.toml"),
+            source_markers=("run.py", "pyproject.toml"),
+            compute=(
+                ComputeVariant.CPU,
+                ComputeVariant.CUDA,
+                ComputeVariant.VULKAN,
+                ComputeVariant.METAL,
+            ),
+            repo_url="https://github.com/lukaszliniewicz/fishs2-cpp-fastapi.git",
+            port=8022,
+            service_key="tts.fish_speech",
+            required_runtime_tools=("pixi",),
         ),
-        repo_url="https://github.com/lukaszliniewicz/kobold-qwen-fastapi.git",
-        port=8042,
-        service_key="tts.qwen",
-        required_runtime_tools=("pixi",),
-    ),
-    _component(
-        "magpie",
-        "Magpie",
-        path="services/magpie",
-        markers=("magpie-fastapi/run.py", "magpie-fastapi/pyproject.toml"),
-        source_markers=("run.py", "pyproject.toml"),
-        compute=(ComputeVariant.CPU, ComputeVariant.CUDA),
-        repo_url="https://github.com/lukaszliniewicz/magpie-fastapi.git",
-        port=8030,
-        service_key="tts.magpie",
-        required_runtime_tools=("pixi",),
-    ),
-    _component(
-        "xtts_finetuning",
-        "XTTS fine-tuning",
-        path="services/xtts_finetuning",
-        markers=("easy_xtts_trainer/requirements.txt",),
-        source_markers=("requirements.txt",),
-        compute=(ComputeVariant.CPU, ComputeVariant.CUDA),
-        repo_url="https://github.com/lukaszliniewicz/easy_xtts_trainer.git",
-        dependencies=("xtts",),
-        supported_actions=("remove",),
-    ),
-)
+        _component(
+            "voxtral",
+            "Voxtral",
+            path="services/voxtral",
+            markers=("voxtral-fastapi",),
+            source_markers=("run.sh",),
+            compute=(ComputeVariant.WGPU,),
+            repo_url="https://github.com/lukaszliniewicz/voxtral-fastapi.git",
+            port=8000,
+            service_key="tts.voxtral",
+            required_runtime_tools=("pixi",),
+        ),
+        _component(
+            "kokoro",
+            "Kokoro",
+            path="services/kokoro",
+            markers=("Kokoro-FastAPI/api/src/main.py",),
+            source_markers=(
+                "api/src/main.py",
+                ".pandrator-manager/pixi.toml",
+                "pandrator-manager-run.py",
+            ),
+            compute=(
+                ComputeVariant.CPU,
+                ComputeVariant.CUDA,
+                ComputeVariant.ROCM,
+                ComputeVariant.METAL,
+            ),
+            repo_url="https://github.com/remsky/Kokoro-FastAPI.git",
+            port=8880,
+            service_key="tts.kokoro",
+            required_runtime_tools=("pixi",),
+        ),
+        _component(
+            "silero",
+            "Silero",
+            path="services/silero",
+            markers=("silero-fastapi/pyproject.toml", "silero-fastapi/pixi.lock"),
+            source_markers=("pyproject.toml", "pixi.lock"),
+            compute=(ComputeVariant.CPU,),
+            repo_url="https://github.com/lukaszliniewicz/silero-fastapi.git",
+            port=8001,
+            service_key="tts.silero",
+            required_runtime_tools=("pixi",),
+        ),
+        _component(
+            "crispasr",
+            "CrispASR",
+            path="services/crispasr",
+            markers=("CrispASR/install.json",),
+            source_markers=("install.json",),
+            compute=(
+                ComputeVariant.CPU,
+                ComputeVariant.CUDA,
+                ComputeVariant.VULKAN,
+                ComputeVariant.METAL,
+            ),
+            supported_actions=("install", "update", "repair", "remove"),
+        ),
+        _component(
+            "rvc",
+            "RVC",
+            path="services/rvc",
+            markers=("rvc-python/run.py", "rvc-python/pyproject.toml"),
+            source_markers=("run.py", "pyproject.toml"),
+            compute=(ComputeVariant.CPU, ComputeVariant.CUDA),
+            repo_url="https://github.com/lukaszliniewicz/rvc-python.git",
+            port=8050,
+            service_key="audio.rvc",
+            required_runtime_tools=("pixi",),
+        ),
+        _component(
+            "chatterbox",
+            "Chatterbox",
+            path="services/chatterbox",
+            markers=("chatterbox-fastapi/run.py", "chatterbox-fastapi/pyproject.toml"),
+            source_markers=("run.py", "pyproject.toml"),
+            compute=(ComputeVariant.CPU, ComputeVariant.CUDA),
+            repo_url="https://github.com/lukaszliniewicz/chatterbox-fastapi.git",
+            port=8040,
+            service_key="tts.chatterbox",
+            required_runtime_tools=("pixi",),
+        ),
+        _component(
+            "qwen_tts",
+            "Qwen3 TTS",
+            path="services/qwen_tts",
+            markers=("kobold-qwen-fastapi/run.py", "kobold-qwen-fastapi/pyproject.toml"),
+            source_markers=("run.py", "pyproject.toml"),
+            compute=(
+                ComputeVariant.CPU,
+                ComputeVariant.CUDA,
+                ComputeVariant.VULKAN,
+                ComputeVariant.METAL,
+            ),
+            repo_url="https://github.com/lukaszliniewicz/kobold-qwen-fastapi.git",
+            port=8042,
+            service_key="tts.qwen",
+            required_runtime_tools=("pixi",),
+        ),
+        _component(
+            "magpie",
+            "Magpie",
+            path="services/magpie",
+            markers=("magpie-fastapi/run.py", "magpie-fastapi/pyproject.toml"),
+            source_markers=("run.py", "pyproject.toml"),
+            compute=(ComputeVariant.CPU, ComputeVariant.CUDA),
+            repo_url="https://github.com/lukaszliniewicz/magpie-fastapi.git",
+            port=8030,
+            service_key="tts.magpie",
+            required_runtime_tools=("pixi",),
+        ),
+        _component(
+            "xtts_finetuning",
+            "XTTS fine-tuning",
+            path="services/xtts_finetuning",
+            markers=("easy_xtts_trainer/requirements.txt",),
+            source_markers=("requirements.txt",),
+            compute=(ComputeVariant.CPU, ComputeVariant.CUDA),
+            repo_url="https://github.com/lukaszliniewicz/easy_xtts_trainer.git",
+            dependencies=("xtts",),
+            supported_actions=("remove",),
+        ),
+    )
+
+
+if TYPE_CHECKING:
+    BUILTIN_COMPONENTS: tuple[ComponentDefinition, ...]
+
+
+def __getattr__(name: str) -> Any:
+    if name == "BUILTIN_COMPONENTS":
+        return _builtin_components()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def builtin_registry() -> ComponentRegistry:
     return ComponentRegistry(
-        definitions=BUILTIN_COMPONENTS,
+        definitions=_builtin_components(),
         drivers=(MarkerComponentDriver(), AudioCppComponentDriver()),
     )

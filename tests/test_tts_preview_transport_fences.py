@@ -354,7 +354,7 @@ def test_qwen_get_fallback_cannot_swallow_proof_loss(
         events.append("get")
         return response(404)
 
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(requests.Session, "get", get)
     calls: dict[str, Callable[[], Any]] = {
         "ready": lambda: tts_handler._kobold_qwen_is_ready("https://synthetic.invalid", api_key="namespace"),
         "recovery": lambda: tts_handler._wait_for_kobold_qwen_recovery("https://synthetic.invalid", api_key="namespace", timeout_seconds=1),
@@ -375,7 +375,7 @@ def test_qwen_single_keeps_model_authorizer_and_fences_each_post(monkeypatch: py
         events.append("post")
         return response(404)
 
-    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests.Session, "post", post)
 
     def call() -> requests.Response:
         return kobold_qwen_http._request_kobold_qwen_audio(
@@ -450,7 +450,7 @@ def test_qwen_batch_fences_candidate_posts_without_changing_batch_format(
         payloads.append(options["json"])
         return response(404)
 
-    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(requests.Session, "post", post)
     settings = {"model": "synthetic-model"}
     with model_acquisition_scope(lambda: events.append("acquire")), tts_io_scope(proof_after(allowed, events)):
         with pytest.raises(TtsIoDenied):

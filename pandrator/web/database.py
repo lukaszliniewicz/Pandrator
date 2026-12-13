@@ -131,12 +131,22 @@ class _TimedConnection(sqlite3.Connection):
     """
 
     write_measurement: _WriteMeasurement | None = None
+    post_commit_callbacks: list[Callable[[], None]] | None = None
 
     def commit(self) -> None:
         super().commit()
+        callbacks = self.post_commit_callbacks
+        self.post_commit_callbacks = None
         _close_write_measurement(self, "commit")
+        if callbacks:
+            for callback in callbacks:
+                try:
+                    callback()
+                except Exception:
+                    logger.debug("Post-commit callback failed", exc_info=True)
 
     def rollback(self) -> None:
+        self.post_commit_callbacks = None
         try:
             super().rollback()
         finally:
@@ -412,6 +422,19 @@ class Database:
             if session is not None:
                 session.close()
             connection.close()
+
+    def after_commit(self, session: Session, callback: Callable[[], None]) -> None:
+        """Schedule a callback to run strictly after the session's SQLite commit."""
+
+        connection = session.connection()
+        fairy = connection.connection
+        raw = getattr(fairy, "driver_connection", getattr(fairy, "dbapi_connection", None))
+        if isinstance(raw, _TimedConnection):
+            callbacks = raw.post_commit_callbacks
+            if callbacks is None:
+                raw.post_commit_callbacks = [callback]
+            elif callback not in callbacks:
+                callbacks.append(callback)
 
     def dispose(self) -> None:
         self._checkpoint_stop.set()
