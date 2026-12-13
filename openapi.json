@@ -676,6 +676,210 @@
         "title": "BootstrapRequest",
         "type": "object"
       },
+      "BranchOnBehalfAcceptedBy": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 191,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:/-]+$",
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "name"
+        ],
+        "title": "BranchOnBehalfAcceptedBy",
+        "type": "object"
+      },
+      "BranchOnBehalfOf": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BranchOnBehalfAcceptedBy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 191,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:/-]+$",
+            "title": "Subject",
+            "type": "string"
+          },
+          "system": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "System",
+            "type": "string"
+          },
+          "worker": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Worker"
+          },
+          "written_as": {
+            "enum": [
+              "person",
+              "model"
+            ],
+            "title": "Written As",
+            "type": "string"
+          }
+        },
+        "required": [
+          "system",
+          "subject",
+          "name",
+          "written_as"
+        ],
+        "title": "BranchOnBehalfOf",
+        "type": "object"
+      },
+      "BranchPassageWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_text_sha256": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Expected Text Sha256",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "review_note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Review Note"
+          },
+          "review_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "clear",
+                  "uncertain"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Review State"
+          },
+          "text": {
+            "maxLength": 1000000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "expected_text_sha256",
+          "text"
+        ],
+        "title": "BranchPassageWrite",
+        "type": "object"
+      },
+      "BranchPassagesWriteRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "expected_head_artifact_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Expected Head Artifact Id",
+            "type": "string"
+          },
+          "expected_head_revision": {
+            "minimum": 1,
+            "title": "Expected Head Revision",
+            "type": "integer"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Note",
+            "type": "string"
+          },
+          "on_behalf_of": {
+            "$ref": "#/components/schemas/BranchOnBehalfOf"
+          },
+          "passages": {
+            "items": {
+              "$ref": "#/components/schemas/BranchPassageWrite"
+            },
+            "maxItems": 5000,
+            "minItems": 1,
+            "title": "Passages",
+            "type": "array"
+          },
+          "rebase": {
+            "enum": [
+              "none",
+              "passages"
+            ],
+            "title": "Rebase",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_head_artifact_id",
+          "expected_head_revision",
+          "passages",
+          "rebase",
+          "on_behalf_of"
+        ],
+        "title": "BranchPassagesWriteRequest",
+        "type": "object"
+      },
       "BundleExportRequest": {
         "additionalProperties": false,
         "properties": {
@@ -37363,6 +37567,202 @@
           {
             "nativeOAuth": [
               "app.run"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/translation-branches/{branchId}/passages": {
+      "get": {
+        "operationId": "getTranslationBranchPassages",
+        "parameters": [
+          {
+            "description": "Compact returns bounded metadata without branch readiness histories.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "enum": [
+                "full",
+                "compact"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "branchId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Translation project state"
+          },
+          "404": {
+            "description": "Session, checkpoint, or project not found"
+          },
+          "409": {
+            "description": "Changed revision, source, or duplicate language"
+          },
+          "422": {
+            "description": "Invalid project request"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "operationId": "saveTranslationBranchPassages",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "branchId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchPassagesWriteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Translation project state"
+          },
+          "404": {
+            "description": "Session, checkpoint, or project not found"
+          },
+          "409": {
+            "description": "Changed revision, source, or duplicate language"
+          },
+          "422": {
+            "description": "Invalid project request"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/translation-branches/{branchId}/revisions": {
+      "get": {
+        "operationId": "listTranslationBranchRevisions",
+        "parameters": [
+          {
+            "description": "Compact returns bounded metadata without branch readiness histories.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "enum": [
+                "full",
+                "compact"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "branchId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Translation project state"
+          },
+          "404": {
+            "description": "Session, checkpoint, or project not found"
+          },
+          "409": {
+            "description": "Changed revision, source, or duplicate language"
+          },
+          "422": {
+            "description": "Invalid project request"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
             ]
           }
         ]

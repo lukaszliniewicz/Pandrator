@@ -4849,6 +4849,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/translation-branches/{branchId}/passages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getTranslationBranchPassages"];
+        put?: never;
+        post: operations["saveTranslationBranchPassages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/translation-branches/{branchId}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTranslationBranchRevisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/translation-project-operations/{operationId}": {
         parameters: {
             query?: never;
@@ -5942,6 +5974,78 @@ export interface components {
         BootstrapRequest: {
             /** Token */
             token: string;
+        };
+        /** BranchOnBehalfAcceptedBy */
+        BranchOnBehalfAcceptedBy: {
+            /** Name */
+            name: string;
+            /** Subject */
+            subject: string;
+        };
+        /** BranchOnBehalfOf */
+        BranchOnBehalfOf: {
+            /** @default null */
+            accepted_by?: components["schemas"]["BranchOnBehalfAcceptedBy"] | null;
+            /** Name */
+            name: string;
+            /** Subject */
+            subject: string;
+            /** System */
+            system: string;
+            /**
+             * Worker
+             * @default null
+             */
+            worker?: string | null;
+            /**
+             * Written As
+             * @enum {string}
+             */
+            written_as: "person" | "model";
+        };
+        /** BranchPassageWrite */
+        BranchPassageWrite: {
+            /** Expected Text Sha256 */
+            expected_text_sha256: string;
+            /** Id */
+            id: string;
+            /**
+             * Review Note
+             * @default null
+             */
+            review_note?: string | null;
+            /**
+             * Review State
+             * @default null
+             */
+            review_state?: ("clear" | "uncertain") | null;
+            /** Text */
+            text: string;
+        };
+        /** BranchPassagesWriteRequest */
+        BranchPassagesWriteRequest: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run?: boolean;
+            /** Expected Head Artifact Id */
+            expected_head_artifact_id: string;
+            /** Expected Head Revision */
+            expected_head_revision: number;
+            /**
+             * Note
+             * @default
+             */
+            note?: string;
+            on_behalf_of: components["schemas"]["BranchOnBehalfOf"];
+            /** Passages */
+            passages: components["schemas"]["BranchPassageWrite"][];
+            /**
+             * Rebase
+             * @enum {string}
+             */
+            rebase: "none" | "passages";
         };
         /** BundleExportRequest */
         BundleExportRequest: {
@@ -26405,6 +26509,153 @@ export interface operations {
             };
             /** @description Temporary data expired or was deleted */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTranslationBranchPassages: {
+        parameters: {
+            query?: {
+                /** @description Compact returns bounded metadata without branch readiness histories. */
+                view?: "full" | "compact";
+            };
+            header?: never;
+            path: {
+                branchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Translation project state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Session, checkpoint, or project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Changed revision, source, or duplicate language */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid project request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    saveTranslationBranchPassages: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                branchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BranchPassagesWriteRequest"];
+            };
+        };
+        responses: {
+            /** @description Translation project state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Session, checkpoint, or project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Changed revision, source, or duplicate language */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid project request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listTranslationBranchRevisions: {
+        parameters: {
+            query?: {
+                /** @description Compact returns bounded metadata without branch readiness histories. */
+                view?: "full" | "compact";
+            };
+            header?: never;
+            path: {
+                branchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Translation project state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Session, checkpoint, or project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Changed revision, source, or duplicate language */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid project request */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

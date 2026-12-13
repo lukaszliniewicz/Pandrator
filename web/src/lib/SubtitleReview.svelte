@@ -519,14 +519,14 @@
         ? `${behalf.name}, through the IARF Network`
         : behalf.name;
     }
+    if (attribution.actor.user_id === appState.principal?.user_id) {
+      return (
+        appState.principal?.display_name ||
+        appState.principal?.login_name ||
+        'This account'
+      );
+    }
     if (attribution.actor.via === 'browser') {
-      if (attribution.actor.user_id === appState.principal?.user_id) {
-        return (
-          appState.principal?.display_name ||
-          appState.principal?.login_name ||
-          'This account'
-        );
-      }
       return 'Saved in Pandrator';
     }
     return attribution.actor.via === 'token'

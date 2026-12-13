@@ -18,25 +18,15 @@ async function setup(page: Page) {
     }
   });
   expect(response.ok()).toBeTruthy();
-  return response.json();
+  return { session: await response.json(), principal: auth.principal };
 }
 
-test('subtitle review shows who made each revision', async ({ page }) => {
-  test.setTimeout(90_000);
-  const session = await setup(page);
+async function stubReview(
+  page: Page,
+  session: { id: string },
+  attribution: unknown
+) {
   const id = `captions-${session.id}`;
-  const attribution = {
-    actor: { user_id: 'token-user-id', via: 'token', token_id: 'token-1' },
-    on_behalf_of: {
-      system: 'iarf-network',
-      subject: 'wp-user:123',
-      name: 'Gudrun',
-      written_as: 'person',
-      accepted_by: null,
-      worker: null
-    },
-    note: 'Checked against the recording.'
-  };
   const record = {
     artifact_id: id,
     role: 'transcription',
@@ -185,11 +175,50 @@ test('subtitle review shows who made each revision', async ({ page }) => {
         }
       })
   );
+  return id;
+}
+
+test('subtitle review shows a person through the IARF Network', async ({
+  page
+}) => {
+  test.setTimeout(90_000);
+  const { session } = await setup(page);
+  const id = await stubReview(page, session, {
+    actor: { user_id: 'token-user-id', via: 'token', token_id: 'token-1' },
+    on_behalf_of: {
+      system: 'iarf-network',
+      subject: 'wp-user:123',
+      name: 'Gudrun',
+      written_as: 'person',
+      accepted_by: null,
+      worker: null
+    },
+    note: 'Checked against the recording.'
+  });
 
   await page.goto(`/sessions/${session.id}/text?review=${id}`);
   const review = page.getByRole('dialog', { name: 'Compare and refine' });
   await expect(review).toBeVisible();
   await expect(review.getByTestId('revision-attribution')).toHaveText(
     'Gudrun, through the IARF Network'
+  );
+});
+
+test('subtitle review names the owner for their own bare token write', async ({
+  page
+}) => {
+  test.setTimeout(90_000);
+  const { session, principal } = await setup(page);
+  const id = await stubReview(page, session, {
+    actor: { user_id: principal.user_id, via: 'token', token_id: 'token-1' },
+    on_behalf_of: null,
+    note: ''
+  });
+
+  await page.goto(`/sessions/${session.id}/text?review=${id}`);
+  const review = page.getByRole('dialog', { name: 'Compare and refine' });
+  await expect(review).toBeVisible();
+  await expect(review.getByTestId('revision-attribution')).toHaveText(
+    principal.display_name || principal.login_name
   );
 });
