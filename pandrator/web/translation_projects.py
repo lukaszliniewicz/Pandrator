@@ -209,6 +209,51 @@ def _validate_new_source_checkpoint_choice(
         )
 
 
+def _composition_hash(
+    session: Session,
+    artifact: Artifact,
+    revision: DocumentRevision | None,
+) -> str | None:
+    """The composition hash a save of this artifact was made under.
+
+    Canonical passage saves store it on the artifact; other saves carry it
+    as the revision's settings hash. Failing both, the live resolved hash
+    is used where the caller may resolve settings, else None.
+    """
+    stored = (artifact.metadata_json or {}).get("composition_hash")
+    if isinstance(stored, str) and stored:
+        return stored
+    if revision is not None and revision.settings_hash:
+        return revision.settings_hash
+    if not artifact.session_id:
+        return None
+    try:
+        service = WorkspaceSettingsService.__new__(WorkspaceSettingsService)
+        _, composition = service.resolve_in_session(
+            session, artifact.session_id, sections=["subtitles"]
+        )
+    except Exception:
+        return None
+    return composition or None
+
+
+def selected_translation_payload(
+    session: Session, artifact: Artifact | None
+) -> dict[str, Any] | None:
+    """The selected translation's identity, as S1 reports it per branch."""
+    if artifact is None:
+        return None
+    revision_id = str((artifact.metadata_json or {}).get("revision_id") or "") or None
+    revision = session.get(DocumentRevision, revision_id) if revision_id else None
+    return {
+        "artifact_id": artifact.id,
+        "revision_id": revision_id,
+        "revision": revision.revision_number if revision is not None else None,
+        "content_hash": artifact.content_hash,
+        "composition_hash": _composition_hash(session, artifact, revision),
+    }
+
+
 def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[str, Any]:
     record = session.get(SessionRecord, branch.session_id)
     if record is None:
@@ -282,6 +327,9 @@ def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[
         "trashed_at": record.trashed_at.isoformat() if record.trashed_at else None,
         "translation_artifact_id": (
             selected.id if selected is not None else current.id if current else None
+        ),
+        "selected_translation": selected_translation_payload(
+            session, selected if selected is not None else current
         ),
         "translation_status": translation_status,
         "active_translation_run_id": active_run.id if active_run else None,
