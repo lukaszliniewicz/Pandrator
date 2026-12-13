@@ -80,6 +80,9 @@ class WritePlan:
     applied: list[str]
     conflicts: list[dict[str, Any]]
     rebased_from: str | None
+    # Every applied passage already equals the live text (and review
+    # fields), so landing the write would only mint an identical revision.
+    noop: bool = False
 
 
 def _sha(text: str) -> str:
@@ -121,15 +124,24 @@ def _translation_artifacts(
     )
 
 
-def _selected_artifact(
+def _explicit_selection(
     session: Session, branch: TranslationProjectBranch, artifacts: list[Artifact]
 ) -> Artifact | None:
-    """The F1 selected-or-current translation artifact, when one exists."""
     selection = session.get(SessionStageSelection, (branch.session_id, "translate"))
     if selection is not None and selection.artifact_id:
         for artifact in artifacts:
             if artifact.id == selection.artifact_id:
                 return artifact
+    return None
+
+
+def _selected_artifact(
+    session: Session, branch: TranslationProjectBranch, artifacts: list[Artifact]
+) -> Artifact | None:
+    """The F1 selected-or-current translation artifact, when one exists."""
+    selected = _explicit_selection(session, branch, artifacts)
+    if selected is not None:
+        return selected
     for artifact in artifacts:
         if artifact.state == "current":
             return artifact
@@ -141,13 +153,17 @@ def head_artifact(
 ) -> Artifact | None:
     """The branch's head translation artifact.
 
-    The head is the artifact of the newest translation document's active
-    revision; the selected or current artifact stands in when no document
-    revision resolves.
+    An explicit selection wins, so S1, S2 and S3 always agree and a write
+    never silently replaces the owner's chosen revision. Otherwise the
+    head is the artifact of the newest translation document's active
+    revision, with the current artifact as fallback.
     """
     artifacts = _translation_artifacts(session, branch)
     if not artifacts:
         return None
+    selected = _explicit_selection(session, branch, artifacts)
+    if selected is not None:
+        return selected
     document = session.scalar(
         select(Document)
         .where(
@@ -397,6 +413,7 @@ def plan_write(
     applied: list[str] = []
     applied_by_id: dict[str, Mapping[str, Any]] = {}
     conflicts: list[dict[str, Any]] = []
+    changed = False
     for passage in sent:
         passage_id = str(passage["id"])
         trimmed = str(passage["text"]).strip()
@@ -420,6 +437,19 @@ def plan_write(
         ):
             applied.append(passage_id)
             applied_by_id[passage_id] = passage
+            sent_note = passage.get("review_note")
+            if trimmed != str(live_row["text"]):
+                changed = True
+            elif passage.get("review_state") is not None and str(
+                passage["review_state"]
+            ) != str(live_row.get("review_state") or "clear"):
+                changed = True
+            elif sent_note is not None and " ".join(
+                str(sent_note).split()
+            )[:4_000].strip() != " ".join(
+                str(live_row.get("review_note") or "").split()
+            )[:4_000].strip():
+                changed = True
         else:
             current_text = str(live_row["text"])
             conflicts.append({
@@ -470,7 +500,12 @@ def plan_write(
         applied=applied,
         conflicts=conflicts,
         rebased_from=expected_id if head_moved else None,
+        noop=bool(applied) and not changed,
     )
+
+
+class _RetryWrite(Exception):
+    """Internal: the head moved under us; re-plan once and retry."""
 
 
 class BranchPassageWriter:
@@ -511,7 +546,12 @@ class BranchPassageWriter:
         idempotency_key: object,
         authorize,
     ) -> tuple[dict[str, Any], int, bool]:
-        """Apply a sparse write; ``authorize(session, action)`` gates access."""
+        """Apply a sparse write; ``authorize(session, action)`` gates access.
+
+        If another write lands between planning and publishing, the write
+        is re-planned once against the fresh head and retried; a second
+        failure answers from that fresh plan.
+        """
         services = self.services
         key = services.idempotency.validate_key(idempotency_key)
         digest_payload = {
@@ -522,90 +562,121 @@ class BranchPassageWriter:
             principal, on_behalf_of=body.get("on_behalf_of"), note=str(body.get("note") or "")
         )
         dry_run = bool(body.get("dry_run"))
+        last_cause: Exception | None = None
 
-        with services.database.snapshot_session() as session:
-            authorize(session, ProjectAction.EDIT)
-            if not dry_run:
-                replayed = self._replay(
-                    session, principal=principal, branch_id=branch_id,
-                    payload=digest_payload, key=key,
-                )
-                if replayed is not None:
-                    return replayed[0], replayed[1], True
-            branch, _project = resolve_branch(session, branch_id)
-            plan = plan_write(session, branch, body)
-            assert plan.live_head is not None and plan.live_revision is not None
+        for _attempt in range(2):
+            prepared: PreparedSubtitleReview | None = None
+            published_paths: list[Path] = []
+            try:
+                with services.database.snapshot_session() as session:
+                    authorize(session, ProjectAction.EDIT)
+                    if not dry_run:
+                        replayed = self._replay(
+                            session, principal=principal, branch_id=branch_id,
+                            payload=digest_payload, key=key,
+                        )
+                        if replayed is not None:
+                            return replayed[0], replayed[1], True
+                    branch, _project = resolve_branch(session, branch_id)
+                    branch_session_id = branch.session_id
+                    plan = plan_write(session, branch, body)
+                    assert plan.live_head is not None and plan.live_revision is not None
 
-            if dry_run:
-                prepared = services.subtitle_review.prepare_passage_review(
-                    branch.session_id, "translation", plan.live_revision, plan.values,
-                    dry_run=True,
-                    source_artifact_id=plan.live_head.id,
-                    expected_source_hash=plan.live_head.content_hash or "",
-                    expected_composition_hash=plan.composition_hash,
-                    attribution=attribution,
-                )
-                assert isinstance(prepared, dict)
-                return (
-                    {
-                        "head": _head_payload(session, plan.live_head),
+                    if plan.noop:
+                        return (
+                            {
+                                "head": _head_payload(session, plan.live_head),
+                                "applied": plan.applied,
+                                "conflicts": plan.conflicts,
+                                "rebased_from": None,
+                            },
+                            200 if dry_run else 201,
+                            False,
+                        )
+
+                    if dry_run:
+                        try:
+                            validated = services.subtitle_review.prepare_passage_review(
+                                branch_session_id, "translation", plan.live_revision,
+                                plan.values,
+                                dry_run=True,
+                                source_artifact_id=plan.live_head.id,
+                                expected_source_hash=plan.live_head.content_hash or "",
+                                expected_composition_hash=plan.composition_hash,
+                                attribution=attribution,
+                            )
+                        except RuntimeError as error:
+                            raise _RetryWrite from error
+                        assert isinstance(validated, dict)
+                        return (
+                            {
+                                "head": _head_payload(session, plan.live_head),
+                                "applied": plan.applied,
+                                "conflicts": plan.conflicts,
+                                "rebased_from": plan.rebased_from,
+                            },
+                            200,
+                            False,
+                        )
+
+                    try:
+                        prepared = services.subtitle_review.prepare_passage_review(
+                            branch_session_id, "translation", plan.live_revision, plan.values,
+                            source_artifact_id=plan.live_head.id,
+                            expected_source_hash=plan.live_head.content_hash or "",
+                            expected_composition_hash=plan.composition_hash,
+                            attribution=attribution,
+                        )
+                    except RuntimeError as error:
+                        raise _RetryWrite from error
+                    assert isinstance(prepared, PreparedSubtitleReview)
+
+                with services.database.immediate_session() as session:
+                    authorize(session, ProjectAction.EDIT)
+                    reservation = services.idempotency.begin(
+                        session, principal=principal, operation_id=WRITE_OPERATION_ID,
+                        idempotency_key=key, payload=digest_payload,
+                    )
+                    if reservation.response is not None:
+                        result, status = reservation.response
+                        return result, status, True
+                    require_current_session_access(
+                        session, branch_session_id, ProjectAction.EDIT
+                    )
+                    result = services.subtitle_review.publish_prepared_review_in_session(
+                        session, prepared, published_paths
+                    )
+                    artifact = session.get(Artifact, str(result["artifact_id"]))
+                    assert artifact is not None
+                    response_payload = {
+                        "head": _head_payload(session, artifact),
                         "applied": plan.applied,
                         "conflicts": plan.conflicts,
                         "rebased_from": plan.rebased_from,
-                    },
-                    201,
-                    False,
-                )
-
-            try:
-                prepared = services.subtitle_review.prepare_passage_review(
-                    branch.session_id, "translation", plan.live_revision, plan.values,
-                    source_artifact_id=plan.live_head.id,
-                    expected_source_hash=plan.live_head.content_hash or "",
-                    expected_composition_hash=plan.composition_hash,
-                    attribution=attribution,
-                )
+                    }
+                    services.idempotency.complete(
+                        session, reservation, response=response_payload, status_code=201,
+                        resource_kind="translation_branch", resource_id=branch_id,
+                    )
+                return response_payload, 201, False
+            except (IdempotencyConflict, IdempotencyInProgress):
+                cleanup_review_publications(published_paths)
+                raise
+            except _RetryWrite as retry:
+                cleanup_review_publications(published_paths)
+                last_cause = retry.__cause__ or retry
+                continue
             except RuntimeError as error:
-                raise self._head_moved_error(branch_id, body, error) from error
-            assert isinstance(prepared, PreparedSubtitleReview)
+                cleanup_review_publications(published_paths)
+                last_cause = error
+                continue
+            except BaseException:
+                cleanup_review_publications(published_paths)
+                raise
+            finally:
+                if prepared is not None:
+                    prepared.cleanup()
 
-        published_paths: list[Path] = []
-        try:
-            with services.database.immediate_session() as session:
-                authorize(session, ProjectAction.EDIT)
-                reservation = services.idempotency.begin(
-                    session, principal=principal, operation_id=WRITE_OPERATION_ID,
-                    idempotency_key=key, payload=digest_payload,
-                )
-                if reservation.response is not None:
-                    result, status = reservation.response
-                    return result, status, True
-                require_current_session_access(
-                    session, branch.session_id, ProjectAction.EDIT
-                )
-                result = services.subtitle_review.publish_prepared_review_in_session(
-                    session, prepared, published_paths
-                )
-                artifact = session.get(Artifact, str(result["artifact_id"]))
-                assert artifact is not None
-                response_payload = {
-                    "head": _head_payload(session, artifact),
-                    "applied": plan.applied,
-                    "conflicts": plan.conflicts,
-                    "rebased_from": plan.rebased_from,
-                }
-                services.idempotency.complete(
-                    session, reservation, response=response_payload, status_code=201,
-                    resource_kind="translation_branch", resource_id=branch_id,
-                )
-            return response_payload, 201, False
-        except (IdempotencyConflict, IdempotencyInProgress):
-            cleanup_review_publications(published_paths)
-            raise
-        except RuntimeError as error:
-            # The head moved between planning and publication; report the
-            # move against the freshest head instead of a bare conflict.
-            cleanup_review_publications(published_paths)
-            raise self._head_moved_error(branch_id, body, error) from error
-        finally:
-            prepared.cleanup()
+        raise self._head_moved_error(
+            branch_id, body, last_cause or RuntimeError("Subtitle revision changed.")
+        )

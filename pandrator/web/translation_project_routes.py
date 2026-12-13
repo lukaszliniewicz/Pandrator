@@ -733,6 +733,8 @@ def register_translation_project_routes(
             return error_response(error.code, str(error), 409, {"retryable": error.retryable})
         except AccessDenied:
             return error_response("forbidden", "The requested action is not permitted.", 403)
+        except RuntimeError as error:
+            return error_response("revision_conflict", str(error), 409)
         except (KeyError, ValueError) as error:
             return failure(error)
         response = jsonify(body)
