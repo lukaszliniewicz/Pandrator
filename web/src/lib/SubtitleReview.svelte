@@ -36,6 +36,7 @@
     WorkflowStage
   } from './api-models';
   import {
+    carryActiveRevisionIds,
     editableSubtitleColumn,
     subtitleWorkflowStageKey
   } from './subtitle-review-selection';
@@ -125,7 +126,9 @@
     error = '';
     const previous = undoHistory.at(-1);
     if (!previous || saving) return;
+    const knownColumns = payload?.columns ?? [];
     payload = cloneReview(previous);
+    carryActiveRevisionIds(payload.columns, knownColumns);
     undoHistory = undoHistory.slice(0, -1);
     splitSegment = null;
     splitInspection = null;
@@ -648,13 +651,14 @@
       if (remembered && sameReviewSource(remembered.payload, nextPayload)) {
         baseline = remembered.baseline;
         payload = cloneReview(remembered.payload);
+        carryActiveRevisionIds(payload.columns, nextPayload.columns);
         editArtifactId = remembered.editableArtifactId;
       } else {
         if (remembered) staleDraft = cloneReview(remembered.payload);
         payload = cloneReview(nextPayload);
       }
       catalog = nextCatalog;
-      workflowStages = nextWorkflow?.stages ?? [];
+      if (nextWorkflow) workflowStages = nextWorkflow.stages;
       if (!savedArtifactId) pageIndex = 0;
       if (
         !nextPayload.columns.some(
@@ -687,7 +691,7 @@
   }
 
   async function removeComparison(artifactId: string) {
-    if (artifactId === reviewPrimaryArtifactId) return;
+    if (usingVersion || artifactId === reviewPrimaryArtifactId) return;
     if (dirty) {
       requestLeave(() => void removeComparison(artifactId));
       return;
@@ -1480,6 +1484,7 @@
             {#if column.artifact_id !== reviewPrimaryArtifactId}
               <button
                 onclick={() => removeComparison(column.artifact_id)}
+                disabled={usingVersion}
                 aria-label={`Remove ${columnLabel(column)} from comparison`}
                 class="rounded-full p-0.5 hover:bg-[var(--paper)]"
               >

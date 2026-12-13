@@ -7,12 +7,12 @@
 export interface SettledRefresh {
   change(ready: boolean): void;
   settle(ms?: number): void;
-  now(): void;
+  now(force?: boolean): void;
   cancel(): void;
 }
 
 export function settledRefresh(
-  run: () => void,
+  run: (force?: boolean) => void,
   options: { settleMs: number; onwait?: () => void }
 ): SettledRefresh {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -21,9 +21,9 @@ export function settledRefresh(
     clearTimeout(timer);
     timer = undefined;
   };
-  const now = () => {
+  const now = (force?: boolean) => {
     cancel();
-    run();
+    run(force);
   };
   const settle = (ms = options.settleMs) => {
     cancel();

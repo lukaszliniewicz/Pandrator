@@ -13,7 +13,8 @@ const bundle = await build({
 const {
   selectedDisplayArtifact,
   editableSubtitleColumn,
-  subtitleWorkflowStageKey
+  subtitleWorkflowStageKey,
+  carryActiveRevisionIds
 } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
@@ -204,6 +205,30 @@ test('a known workflow stage selection takes precedence over the host selected p
     false
   );
   assert.equal(editableSubtitleColumn(older, catalogItems, [], 'v1'), true);
+});
+
+test('restored snapshots keep the newest known active revision for their document', () => {
+  const restored = [
+    { ...column('v2', 'rev2', 2), active_revision_id: 'rev2' },
+    { ...column('v1', 'rev1', 1), active_revision_id: 'rev2' }
+  ];
+  const known = [
+    { ...column('v2', 'rev2', 2), active_revision_id: 'rev3' },
+    { ...column('v1', 'rev1', 1), active_revision_id: 'rev3' }
+  ];
+  carryActiveRevisionIds(restored, known);
+  assert.deepEqual(
+    restored.map((item) => item.active_revision_id),
+    ['rev3', 'rev3']
+  );
+  const untouched = [
+    { ...column('v2', 'rev2', 2), active_revision_id: 'rev2' }
+  ];
+  carryActiveRevisionIds(untouched, [{ ...column('v2', 'rev2', 2) }]);
+  assert.deepEqual(
+    untouched.map((item) => item.active_revision_id),
+    ['rev2']
+  );
 });
 
 test('deleted selected artifacts are excluded and an adopted subtitle source can be used', () => {

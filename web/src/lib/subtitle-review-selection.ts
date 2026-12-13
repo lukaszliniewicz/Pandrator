@@ -57,6 +57,27 @@ export function editableSubtitleColumn(
   );
 }
 
+/**
+ * Copy the newest known active revision identity onto restored columns.
+ * Undo snapshots and remembered drafts carry the head identity from when
+ * they were taken, which a later refresh may have superseded.
+ */
+export function carryActiveRevisionIds(
+  columns: SubtitleReviewColumn[],
+  known: readonly SubtitleReviewColumn[]
+): void {
+  const activeByDocument = new Map<string, string | null>();
+  for (const column of known) {
+    if (column.active_revision_id !== undefined) {
+      activeByDocument.set(column.document_id, column.active_revision_id);
+    }
+  }
+  for (const column of columns) {
+    const active = activeByDocument.get(column.document_id);
+    if (active !== undefined) column.active_revision_id = active;
+  }
+}
+
 /** Choose written captions by their selected artifact, never by cross-document revision numbers. */
 export function selectedDisplayArtifact(
   documents: DocumentRecord[],
