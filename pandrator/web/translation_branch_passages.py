@@ -664,7 +664,8 @@ class BranchPassageWriter:
                 raise
             except _RetryWrite as retry:
                 cleanup_review_publications(published_paths)
-                last_cause = retry.__cause__ or retry
+                cause = retry.__cause__
+                last_cause = cause if isinstance(cause, Exception) else retry
                 continue
             except RuntimeError as error:
                 cleanup_review_publications(published_paths)

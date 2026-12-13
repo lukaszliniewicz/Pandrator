@@ -890,7 +890,6 @@ def test_s3_stale_write_after_cue_delete_reports_gone(case):
     # Dispatch output ids are positional (p000001, p000002, ...), the same
     # numbering a cue save renumbers to, so a stale write can land on the
     # wrong passage unless the window is checked.
-    span = _passages(case)["passages"]
     _dispatch_translation(case, [
         {"cue_id": 1, "text": "Hallo von der Quelle."},
         {"cue_id": 2, "text": "Eine zweite Quellenzeile."},
