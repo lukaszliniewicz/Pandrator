@@ -19,13 +19,13 @@ from sqlalchemy import select
 
 from pandrator.web import models as m
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.artifact_selection import choose_artifact
 from pandrator.web.accounts.resource_grant_models import (
     ApiTokenProjectGrant,
     ApiTokenWorkspaceGrant,
 )
 from pandrator.web.api import create_app
 from pandrator.web.application_services import ApplicationServices
+from pandrator.web.artifact_selection import choose_artifact
 from pandrator.web.auth import BootstrapTokenStore, Principal
 from pandrator.web.jobs import JobQueue
 from pandrator.web.logical_passages import source_passages

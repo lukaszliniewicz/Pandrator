@@ -1629,7 +1629,7 @@ class SubtitleReviewService:
         expected_source_hash: str | None = None,
         db_session=None,
         attribution: dict[str, Any] | None = None,
-        reviewed: bool | None = None,
+        reviewed_override: bool | None = None,
         _prepared_canonical: list[dict[str, Any]] | None = None,
         _prepared_composition_settings: dict[str, Any] | None = None,
         _prepared_composition_hash: str | None = None,
@@ -1638,7 +1638,9 @@ class SubtitleReviewService:
             validate_attribution(attribution) if attribution is not None else None
         )
         revision_reviewed = (
-            reviewed if reviewed is not None else reviewed_for(stored_attribution)
+            reviewed_override
+            if reviewed_override is not None
+            else reviewed_for(stored_attribution)
         )
         if db_session is None:
             with self.database.snapshot_session() as session:
@@ -1646,7 +1648,7 @@ class SubtitleReviewService:
                     session_id, stage, expected_revision, values,
                     dry_run=dry_run, source_artifact_id=source_artifact_id,
                     expected_source_hash=expected_source_hash, db_session=session,
-                    attribution=stored_attribution, reviewed=revision_reviewed,
+                    attribution=stored_attribution, reviewed_override=revision_reviewed,
                     _prepared_canonical=_prepared_canonical,
                     _prepared_composition_settings=_prepared_composition_settings,
                     _prepared_composition_hash=_prepared_composition_hash,
@@ -2290,7 +2292,7 @@ class SubtitleReviewService:
         expected_source_hash: str | None = None, db_session=None,
         published_paths: list[Path] | None = None,
         attribution: dict[str, Any] | None = None,
-        reviewed: bool | None = None,
+        reviewed_override: bool | None = None,
         _prepared_canonical: list[dict[str, Any]] | None = None,
         _prepared_composition_settings: dict[str, Any] | None = None,
         _prepared_composition_hash: str | None = None,
@@ -2303,7 +2305,7 @@ class SubtitleReviewService:
         prepared = self.prepare_review(
             session_id, stage, expected_revision, values, dry_run=dry_run,
             source_artifact_id=source_artifact_id, expected_source_hash=expected_source_hash,
-            db_session=db_session, attribution=attribution, reviewed=reviewed,
+            db_session=db_session, attribution=attribution, reviewed_override=reviewed_override,
             _prepared_canonical=_prepared_canonical,
             _prepared_composition_settings=_prepared_composition_settings,
             _prepared_composition_hash=_prepared_composition_hash,
@@ -2465,7 +2467,7 @@ class SubtitleReviewService:
         expected_source_hash: str,
         expected_composition_hash: str,
         attribution: dict[str, Any] | None = None,
-        reviewed: bool | None = None,
+        reviewed_override: bool | None = None,
     ) -> dict[str, Any]:
         """Prepare canonical edits before acquiring our publication writer."""
         prepared = self.prepare_passage_review(
@@ -2473,7 +2475,7 @@ class SubtitleReviewService:
             source_artifact_id=source_artifact_id,
             expected_source_hash=expected_source_hash,
             expected_composition_hash=expected_composition_hash,
-            attribution=attribution, reviewed=reviewed,
+            attribution=attribution, reviewed_override=reviewed_override,
         )
         if isinstance(prepared, dict):
             return prepared
@@ -2493,7 +2495,7 @@ class SubtitleReviewService:
         expected_source_hash: str, expected_composition_hash: str,
         dry_run: bool = False,
         attribution: dict[str, Any] | None = None,
-        reviewed: bool | None = None,
+        reviewed_override: bool | None = None,
     ) -> PreparedSubtitleReview | dict[str, Any]:
         with self.database.snapshot_session() as session:
             require_current_session_access(session, session_id, ProjectAction.EDIT)
@@ -2507,7 +2509,7 @@ class SubtitleReviewService:
                 session_id, stage, expected_revision, display_values,
                 dry_run=dry_run, source_artifact_id=source_artifact_id,
                 expected_source_hash=expected_source_hash, db_session=session,
-                attribution=attribution, reviewed=reviewed,
+                attribution=attribution, reviewed_override=reviewed_override,
                 _prepared_canonical=rows, _prepared_composition_settings=settings,
                 _prepared_composition_hash=expected_composition_hash,
             )
@@ -2526,7 +2528,7 @@ class SubtitleReviewService:
         expected_composition_hash: str,
         published_paths: list[Path] | None = None,
         attribution: dict[str, Any] | None = None,
-        reviewed: bool | None = None,
+        reviewed_override: bool | None = None,
     ) -> dict[str, Any]:
         """Prepare source-owned canonical edits within the caller's transaction."""
         prepared, display_values, composition_settings = (
@@ -2552,7 +2554,7 @@ class SubtitleReviewService:
             db_session=session,
             published_paths=published_paths,
             attribution=attribution,
-            reviewed=reviewed,
+            reviewed_override=reviewed_override,
             _prepared_canonical=prepared,
             _prepared_composition_settings=composition_settings,
             _prepared_composition_hash=expected_composition_hash,
@@ -2820,7 +2822,7 @@ class SubtitleReviewService:
         expected_source_hash: str | None = None,
         published_paths: list[Path] | None = None,
         attribution: dict[str, Any] | None = None,
-        reviewed: bool | None = None,
+        reviewed_override: bool | None = None,
     ) -> dict[str, Any]:
         """Persist a review without committing the caller-owned transaction."""
         return self.save_review(
@@ -2834,7 +2836,7 @@ class SubtitleReviewService:
             db_session=session,
             published_paths=published_paths,
             attribution=attribution,
-            reviewed=reviewed,
+            reviewed_override=reviewed_override,
         )
 
 
