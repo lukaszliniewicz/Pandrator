@@ -1392,6 +1392,82 @@ class PassageReviewRouteTests(unittest.TestCase):
         self.assertFalse(committed.replayed)
         self.assertEqual(self.source_revision + 1, committed.payload["revision"])
 
+    def test_same_key_retry_after_prepare_conflict_replays_committed_result(self):
+        request = SubtitlePassageReviewRequest.model_validate(
+            {
+                "source_artifact_id": self.source_id,
+                "expected_source_hash": self.source_hash,
+                "expected_revision": self.source_revision,
+                "expected_composition_hash": self.column["composition_hash"],
+                "passages": [
+                    {
+                        "id": "route-passage",
+                        "text": "Committed before the race.",
+                        "speaker": "NARRATOR",
+                        "start_ms": 0,
+                        "end_ms": 2000,
+                    }
+                ],
+            }
+        )
+        committed = self.services.subtitle_mutations.save_passage_review(
+            self.session.id,
+            "correction",
+            request,
+            principal=_test_principal(),
+            idempotency_key="race-replay-key",
+        )
+        self.assertEqual(201, committed.status_code)
+
+        original_lookup = self.services.idempotency.replay_if_present
+        lookups = {"count": 0}
+
+        def racing_lookup(session, **kwargs):
+            lookups["count"] += 1
+            if lookups["count"] == 1:
+                return None
+            return original_lookup(session, **kwargs)
+
+        conflict = RuntimeError("Subtitle revision changed from 1 to 2.")
+        with (
+            patch.object(
+                self.services.idempotency,
+                "replay_if_present",
+                side_effect=racing_lookup,
+            ),
+            patch.object(
+                self.services.subtitle_mutations.review,
+                "prepare_passage_review",
+                side_effect=conflict,
+            ),
+        ):
+            replayed = self.services.subtitle_mutations.save_passage_review(
+                self.session.id,
+                "correction",
+                request,
+                principal=_test_principal(),
+                idempotency_key="race-replay-key",
+            )
+        self.assertTrue(replayed.replayed)
+        self.assertEqual(committed.payload, replayed.payload)
+        self.assertGreaterEqual(lookups["count"], 2)
+
+        with patch.object(
+            self.services.subtitle_mutations.review,
+            "prepare_passage_review",
+            side_effect=conflict,
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError, "Subtitle revision changed from 1 to 2."
+            ):
+                self.services.subtitle_mutations.save_passage_review(
+                    self.session.id,
+                    "correction",
+                    request,
+                    principal=_test_principal(),
+                    idempotency_key="race-replay-other-key",
+                )
+
     def test_canonical_route_replays_idempotent_response(self):
         response_body = {
             "source_artifact_id": self.source_id,
