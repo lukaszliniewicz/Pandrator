@@ -109,7 +109,7 @@ _FIELDS = {
     "artifact_edges": "parent_artifact_id child_artifact_id relation",
     "outcome_plans": "session_id value_json revision",
     "documents": "id session_id stage language active_revision_id",
-    "document_revisions": "id document_id parent_revision_id revision_number content_hash reviewed settings_hash",
+    "document_revisions": "id document_id parent_revision_id revision_number content_hash reviewed settings_hash attribution_json",
     "segments": "id revision_id ordinal node_kind start_ms end_ms text speaker metadata_json",
     "timed_words": "id revision_id segment_id ordinal text start_ms end_ms speaker confidence metadata_json",
     "segment_lineage": "parent_segment_id child_segment_id relation sequence",

@@ -4,8 +4,8 @@ Every review-path subtitle revision records who made it (the actor from the
 request principal, what a token asserted on whose behalf, and a note) in
 ``attribution_json``. Older revisions keep null and read back as unattributed.
 The upgrade is restart-safe: an interrupted upgrade that already added the
-column is accepted as done. Downgrade refuses a database that holds recorded
-attribution, as that is the only record of who wrote those revisions.
+column is accepted as done. Downgrade drops the column (and with it the
+recorded attribution), like any other optional metadata column.
 
 Revision ID: 0095_revision_attribution
 Revises: 0094_generation_run_takes
@@ -32,11 +32,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     bind = op.get_bind()
-    recorded = bind.execute(
-        sa.text("SELECT 1 FROM document_revisions WHERE attribution_json IS NOT NULL LIMIT 1")
-    ).first()
-    if recorded is not None:
-        raise RuntimeError("Cannot discard recorded revision attribution.")
     inspector = sa.inspect(bind)
     columns = {column["name"] for column in inspector.get_columns("document_revisions")}
     if "attribution_json" in columns:
