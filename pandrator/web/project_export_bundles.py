@@ -26,6 +26,7 @@ from .access.project_visibility import project_ids_for_user
 from .accounts.credential_resources import credential_project_clause
 from .accounts.execution_actor import UserActor, current_execution_actor, execution_actor_scope
 from .accounts.job_authorization import require_execution_actor_in_session
+from .artifact_lineage import translation_lineage
 from .artifacts import PreparedArtifactRegistration
 from .auth import Principal
 from .job_execution import current_job_lease
@@ -518,6 +519,7 @@ class ProjectExportBundleService:
                                 m.Artifact.id, m.Artifact.session_id, m.Artifact.state,
                                 m.Artifact.role, m.Artifact.content_hash, m.Artifact.size_bytes,
                                 m.Artifact.relative_path, m.Artifact.kind,
+                                m.Artifact.metadata_json,
                             ).where(
                                 m.Artifact.id == artifact_id,
                                 m.Artifact.session_id == branch.session_id,
@@ -576,12 +578,27 @@ class ProjectExportBundleService:
                         output_kind = str(artifact.kind or "artifact")
                         if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", output_kind):
                             output_kind = "artifact"
+                        recorded = artifact.metadata_json or {}
+                        lineage_id = recorded.get("source_translation_artifact_id")
+                        lineage_revision = recorded.get("source_translation_revision")
+                        if not (isinstance(lineage_id, str) and lineage_id):
+                            walked = translation_lineage(db, artifact.id)
+                            lineage_id, lineage_revision = (
+                                walked if walked is not None else (None, None)
+                            )
                         record = {
                             "artifact_id": artifact.id,
                             "sha256": digest,
                             "size_bytes": size,
                             "output_kind": output_kind,
                             "filename": filename,
+                            "source_translation_artifact_id": lineage_id,
+                            "source_translation_revision": (
+                                lineage_revision
+                                if isinstance(lineage_revision, int)
+                                and not isinstance(lineage_revision, bool)
+                                else None
+                            ),
                         }
                         artifact_records.append(record)
                         child_files.append(

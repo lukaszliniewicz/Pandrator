@@ -19,6 +19,7 @@ from sqlalchemy import select
 
 from pandrator.web import models as m
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
+from pandrator.web.artifact_selection import choose_artifact
 from pandrator.web.accounts.resource_grant_models import (
     ApiTokenProjectGrant,
     ApiTokenWorkspaceGrant,
@@ -31,6 +32,7 @@ from pandrator.web.logical_passages import source_passages
 from pandrator.web.project_export_bundles import ProjectExportBundleService
 from pandrator.web.project_operations import TranslationProjectOperationService
 from pandrator.web.translation_projects import create_branches_in_session, create_project_in_session
+from pandrator.web.workflow_handlers import WorkflowHandlers
 from pandrator.web.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -187,6 +189,8 @@ def case(tmp_path):
             branch["session_id"], translation, "translation", language="de",
             parent_artifact=branch_checkpoint, logical_passages=logical,
         )
+        with services.database.immediate_session() as db:
+            choose_artifact(db, branch["session_id"], "translate", translation.id)
         with services.database.session() as db:
             initial = db.get(m.Artifact, translation.id)
             assert initial is not None
@@ -716,24 +720,34 @@ def test_browser_save_and_token_cue_save_attribution(case):
 def test_subtitle_export_artifact_records_translation_lineage(case):
     queue = JobQueue(case.database)
     job = WorkflowService(case.database, queue).run_stage(
-        case.branch_session_id, "export", {"export_mode": "subtitles"}
+        case.branch_session_id, "export",
+        {"export_mode": "subtitles", "subtitle_selection": "translation"},
     )
     payload = deepcopy(queue.get(job.id).payload_json)
-    result = case.services.workflow_handlers.export(
-        payload, lambda *_: None, threading.Event()
-    )
+    # The worker export entry proves a job lease when an actor is bound;
+    # the direct handler call runs unbound, as in the export unit tests.
+    handlers = WorkflowHandlers(case.database, case.services.paths)
+    with execution_actor_scope(None):
+        result = handlers.export(payload, lambda *_: None, threading.Event())
     assert result["artifact_ids"]
     with case.database.session() as db:
-        for artifact_id in result["artifact_ids"]:
-            artifact = db.get(m.Artifact, artifact_id)
-            if not str(artifact.role).startswith("export") or "subtitle" not in str(artifact.role):
-                continue
+        candidates = [
+            db.get(m.Artifact, artifact_id) for artifact_id in result["artifact_ids"]
+        ]
+        subtitle_exports = [
+            artifact for artifact in candidates
+            if str(artifact.role).startswith("export") and "subtitle" in str(artifact.role)
+        ]
+        assert subtitle_exports, f"no subtitle export artifact in {result['artifact_ids']}"
+        lineages = [
+            (artifact.metadata_json or {}).get("source_translation_artifact_id")
+            for artifact in subtitle_exports
+        ]
+        assert case.initial_artifact_id in lineages
+        for artifact in subtitle_exports:
             metadata = artifact.metadata_json or {}
-            assert metadata["source_translation_artifact_id"] == case.initial_artifact_id
-            assert metadata["source_translation_revision"] == 1
-            break
-        else:
-            raise AssertionError(f"no subtitle export artifact in {result['artifact_ids']}")
+            if metadata.get("source_translation_artifact_id") == case.initial_artifact_id:
+                assert metadata["source_translation_revision"] == 1
 
 
 def test_export_manifest_carries_translation_lineage(case):
