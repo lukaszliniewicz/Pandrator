@@ -145,16 +145,24 @@ def _create_0056_fixture(path: Path) -> Engine:
 
 
 def _fixture_rows(engine: Engine) -> dict[str, tuple[tuple[object, ...], ...]]:
-    table_names = ("documents", "document_revisions", "segments", "segment_lineage")
+    # document_revisions names its columns: migration 0095 appended
+    # attribution_json at head, which this round trip does not assert on.
+    queries = {
+        "documents": "SELECT * FROM documents ORDER BY rowid",
+        "document_revisions": (
+            "SELECT id, document_id, parent_revision_id, revision_number, "
+            "content_hash, reviewed, settings_hash, created_at "
+            "FROM document_revisions ORDER BY rowid"
+        ),
+        "segments": "SELECT * FROM segments ORDER BY rowid",
+        "segment_lineage": "SELECT * FROM segment_lineage ORDER BY rowid",
+    }
     with engine.connect() as connection:
         return {
             table_name: tuple(
-                tuple(row)
-                for row in connection.exec_driver_sql(
-                    f"SELECT * FROM {table_name} ORDER BY rowid"
-                ).all()
+                tuple(row) for row in connection.exec_driver_sql(query).all()
             )
-            for table_name in table_names
+            for table_name, query in queries.items()
         }
 
 
