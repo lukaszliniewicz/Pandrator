@@ -303,4 +303,8 @@ test('a failed comparison can be retried from the panel', async ({ page }) => {
   await expect(card.getByText('Recording comparison unavailable:')).toHaveCount(
     0
   );
+  await expect(
+    card.getByRole('button', { name: /Regenerate this voice/ })
+  ).toBeVisible();
+  await expect(card.getByText(COMPARING)).toHaveCount(0);
 });

@@ -643,6 +643,13 @@ test('using an earlier version blocks switching while pending and a failed refre
   await review
     .getByRole('button', { name: 'Use this version', exact: true })
     .click();
+  await expect
+    .poll(() =>
+      review
+        .locator('[data-review-rows]')
+        .evaluate((node) => !(node as HTMLElement).inert)
+    )
+    .toBe(true);
   await expect(notice).toBeHidden();
   await expect(
     review.getByRole('button', { name: 'Save revision' })
@@ -844,6 +851,13 @@ test('a failed workflow refresh after selecting a version keeps the selection', 
   await review
     .getByRole('button', { name: 'Use this version', exact: true })
     .click();
+  await expect
+    .poll(() =>
+      review
+        .locator('[data-review-rows]')
+        .evaluate((node) => !(node as HTMLElement).inert)
+    )
+    .toBe(true);
   await expect(notice).toBeHidden();
   await expect(
     review.getByRole('button', { name: 'Save revision' })
