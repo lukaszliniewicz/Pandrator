@@ -5,19 +5,37 @@ from __future__ import annotations
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 from flask import jsonify, request
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy.exc import IntegrityError
 
-from .access.contracts import AccessContext, ProjectAction, ProjectNotFound
+from .access.contracts import AccessContext, AccessDenied, ProjectAction, ProjectNotFound
 from .access.session_policy import require_session_access
 from .access.translation_project_policy import require_translation_project_access
 from .http_serialization import job_payload
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
+from .models import TranslationProjectBranch
 from .project_readiness import enrich_project_payload
 from .session_routes import session_project_memberships
 from .settings_policy import RevisionConflict
+from .translation_branch_passages import (
+    BranchPassageWriter,
+    HeadMoved,
+    PassageInvalid,
+    list_revisions,
+    read_passages,
+    resolve_branch,
+)
 from .translation_project_jobs import TRANSLATION_PROJECT_CREATE_JOB_KIND
 from .translation_project_summary import get_compact_project, get_compact_session_project
 from .translation_projects import (
@@ -81,6 +99,57 @@ class TranslationProjectRenameRequest(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+class BranchPassageWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=120)
+    expected_text_sha256: str = Field(
+        min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$"
+    )
+    # Length is judged on the trimmed text by the write itself, so an
+    # over-long text answers passage_invalid rather than a schema error.
+    text: str = Field(max_length=1_000_000)
+    review_state: Literal["clear", "uncertain"] | None = None
+    review_note: str | None = Field(default=None, max_length=4_000)
+
+
+class BranchOnBehalfAcceptedBy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject: str = Field(min_length=1, max_length=191, pattern=r"^[A-Za-z0-9._:/-]+$")
+    name: str = Field(min_length=1, max_length=120)
+
+
+class BranchOnBehalfOf(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    system: str = Field(min_length=1, max_length=80)
+    subject: str = Field(min_length=1, max_length=191, pattern=r"^[A-Za-z0-9._:/-]+$")
+    name: str = Field(min_length=1, max_length=120)
+    written_as: Literal["person", "model"]
+    accepted_by: BranchOnBehalfAcceptedBy | None = None
+    worker: str | None = Field(default=None, min_length=1, max_length=255)
+
+
+class BranchPassagesWriteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_head_artifact_id: str = Field(min_length=1, max_length=80)
+    expected_head_revision: int = Field(ge=1, strict=True)
+    passages: list[BranchPassageWrite] = Field(min_length=1, max_length=5_000)
+    rebase: Literal["none", "passages"]
+    on_behalf_of: BranchOnBehalfOf | None = None
+    note: str = Field(default="", max_length=2_000)
+    dry_run: StrictBool = False
+
+    @model_validator(mode="after")
+    def _unique_passages(self) -> "BranchPassagesWriteRequest":
+        ids = [passage.id for passage in self.passages]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Passage ids must be unique in one write.")
+        return self
+
+
 PROJECT_SCHEMAS = {
     model.__name__: model
     for model in (
@@ -89,6 +158,10 @@ PROJECT_SCHEMAS = {
         TranslationBranchesCreateRequest,
         TranslationProjectSourceUpdateRequest,
         TranslationProjectRenameRequest,
+        BranchPassageWrite,
+        BranchOnBehalfAcceptedBy,
+        BranchOnBehalfOf,
+        BranchPassagesWriteRequest,
     )
 }
 
@@ -126,6 +199,24 @@ def translation_project_paths() -> dict:
             "post",
             "createTranslationProjectBranches",
             TranslationBranchesCreateRequest,
+        ),
+        (
+            "/api/v1/translation-branches/{branchId}/passages",
+            "get",
+            "getTranslationBranchPassages",
+            None,
+        ),
+        (
+            "/api/v1/translation-branches/{branchId}/passages",
+            "post",
+            "saveTranslationBranchPassages",
+            BranchPassagesWriteRequest,
+        ),
+        (
+            "/api/v1/translation-branches/{branchId}/revisions",
+            "get",
+            "listTranslationBranchRevisions",
+            None,
         ),
     )
     for path, method, operation_id, model in specifications:
@@ -231,6 +322,25 @@ def register_translation_project_routes(
         if view not in {"full", "compact"}:
             raise ValueError("view must be full or compact.")
         return view == "compact"
+
+    def authorize_branch(db, branch_id, action):
+        branch = db.get(TranslationProjectBranch, branch_id)
+        if branch is None:
+            raise ProjectNotFound()
+        require_translation_project_access(
+            db, access_context(), branch.project_id, action
+        )
+        return branch
+
+    def branch_page_params(default_limit: int) -> tuple[int, int]:
+        try:
+            offset = int(request.args.get("offset", "0"))
+            limit = int(request.args.get("limit", str(default_limit)))
+        except ValueError:
+            raise ValueError("offset and limit must be integers.") from None
+        if offset < 0 or not 1 <= limit <= 5_000:
+            raise ValueError("offset must be at least 0 and limit between 1 and 5000.")
+        return offset, limit
 
     def authorize(db, resource_id, *, session_resource, action):
         if session_resource:
@@ -543,6 +653,91 @@ def register_translation_project_routes(
                 session_forks=services.session_forks, paths=services.paths,
             ),
         )
+
+    @app.get("/api/v1/translation-branches/<branch_id>/passages")
+    @require_auth
+    def translation_branch_passages_get(branch_id):
+        try:
+            offset, limit = branch_page_params(200)
+            with services.database.snapshot_session() as db:
+                authorize_branch(db, branch_id, ProjectAction.READ)
+                branch, project = resolve_branch(db, branch_id)
+                return jsonify(
+                    read_passages(
+                        db, branch, project,
+                        artifact_id=request.args.get("artifact_id") or None,
+                        offset=offset, limit=limit,
+                    )
+                )
+        except AccessDenied:
+            return error_response("forbidden", "The requested action is not permitted.", 403)
+        except (KeyError, ValueError) as error:
+            return failure(error)
+
+    @app.get("/api/v1/translation-branches/<branch_id>/revisions")
+    @require_auth
+    def translation_branch_revisions_get(branch_id):
+        try:
+            offset, limit = branch_page_params(50)
+            with services.database.snapshot_session() as db:
+                authorize_branch(db, branch_id, ProjectAction.READ)
+                branch, _project = resolve_branch(db, branch_id)
+                return jsonify(list_revisions(db, branch, offset=offset, limit=limit))
+        except AccessDenied:
+            return error_response("forbidden", "The requested action is not permitted.", 403)
+        except (KeyError, ValueError) as error:
+            return failure(error)
+
+    @app.post("/api/v1/translation-branches/<branch_id>/passages")
+    @require_auth
+    def translation_branch_passages_post(branch_id):
+        payload = parsed(BranchPassagesWriteRequest)
+        if not isinstance(payload, dict):
+            return payload
+        try:
+            services.idempotency.validate_key(request.headers.get("Idempotency-Key"))
+        except ValueError as error:
+            return error_response("idempotency_key_required", str(error), 400)
+        acting = principal()
+        if acting is None:
+            return error_response("forbidden", "The requested action is not permitted.", 403)
+
+        def authorize_write(db, action):
+            authorize_branch(db, branch_id, action)
+
+        writer = BranchPassageWriter(services)
+        try:
+            body, status, replayed = writer.write(
+                principal=acting,
+                branch_id=branch_id,
+                body=payload,
+                idempotency_key=request.headers.get("Idempotency-Key"),
+                authorize=authorize_write,
+            )
+        except PassageInvalid as error:
+            return error_response(
+                "passage_invalid", str(error), 422, {"passages": error.passages}
+            )
+        except HeadMoved as error:
+            return error_response(
+                "head_moved", str(error), 409,
+                {"head": error.head, "conflicts": error.conflicts},
+            )
+        except IdempotencyConflict as error:
+            return error_response(
+                "idempotency_key_conflict", str(error), 409, {"retryable": error.retryable}
+            )
+        except IdempotencyInProgress as error:
+            return error_response(error.code, str(error), 409, {"retryable": error.retryable})
+        except AccessDenied:
+            return error_response("forbidden", "The requested action is not permitted.", 403)
+        except (KeyError, ValueError) as error:
+            return failure(error)
+        response = jsonify(body)
+        response.status_code = status
+        if replayed:
+            response.headers["Idempotency-Replayed"] = "true"
+        return response
 
     @app.post("/api/v1/translation-projects/<project_id>/source")
     @require_auth

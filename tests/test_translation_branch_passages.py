@@ -688,7 +688,15 @@ def test_browser_save_and_token_cue_save_attribution(case):
     # A token cue save (the MCP cue patch path) is a token write: not reviewed.
     documents = case.services.subtitle_review.documents(case.branch_session_id)
     stage = documents["stages"]["translation"]
-    segments = deepcopy(stage["segments"])
+    allowed = (
+        "id", "turn_id", "source_passage_ids", "starts_new_turn", "origin_segment_id",
+        "split_boundary_id", "start_ms", "end_ms", "text", "speaker", "review_state",
+        "review_note", "evidence_ids", "uncertain_source_cue_ids",
+    )
+    segments = [
+        {key: segment[key] for key in allowed if key in segment}
+        for segment in deepcopy(stage["segments"])
+    ]
     segments[0]["text"] = "Hallo, per Token korrigiert."
     token_saved = case.api.post(
         f"/api/v1/sessions/{case.branch_session_id}/subtitles/translation/review",
