@@ -252,3 +252,59 @@ test('a comparison due while the recast dialog is open waits for it to close', a
   await page.clock.runFor(SETTLE_MS * 3);
   expect(sent).toEqual({ panel: 2, dialog: 1 });
 });
+
+test('a failed comparison can be retried from the panel', async ({ page }) => {
+  const id = await createAudiobookSession(page);
+  let panel = 0;
+  let failed = false;
+  await page.route('**/generation-recast/preview', async (route) => {
+    const body = (route.request().postDataJSON() ?? {}) as object;
+    if (Object.keys(body).length) {
+      await route.fulfill({ json: recastPreview([]) });
+      return;
+    }
+    panel += 1;
+    if (!failed) {
+      failed = true;
+      await route.fulfill({
+        status: 500,
+        json: {
+          error: {
+            code: 'request_failed',
+            message: 'Preview unavailable for test.',
+            details: null,
+            request_id: 'test'
+          }
+        }
+      });
+      return;
+    }
+    await route.fulfill({
+      json: recastPreview([
+        {
+          key: 'narrator',
+          label: 'Narrator',
+          affected_count: 2,
+          changed_count: 2,
+          missing_count: 0,
+          unverified_count: 0,
+          overridden_count: 0
+        }
+      ])
+    });
+  });
+  const card = await openMultiVoiceCast(page, id);
+  await expect(
+    card.getByText('Recording comparison unavailable:')
+  ).toBeVisible();
+  await expect.poll(() => panel).toBe(1);
+  await card.getByRole('button', { name: 'Retry comparison' }).click();
+  await expect.poll(() => panel).toBe(2);
+  await expect(card.getByText('Recording comparison unavailable:')).toHaveCount(
+    0
+  );
+  await expect(
+    card.getByRole('button', { name: /Regenerate this voice/ })
+  ).toBeVisible();
+  await expect(card.getByText(COMPARING)).toHaveCount(0);
+});
