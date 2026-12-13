@@ -879,6 +879,7 @@ export type SubtitleReviewColumn = {
   stage: string;
   document_id: string;
   revision_id: string;
+  active_revision_id?: string | null;
   revision: number;
   reviewed: boolean;
   language?: string | null;

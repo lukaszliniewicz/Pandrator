@@ -1478,6 +1478,7 @@ class SubtitleReviewService:
                         "stage": document.stage,
                         "document_id": document.id,
                         "revision_id": revision.id,
+                        "active_revision_id": document.active_revision_id,
                         "revision": revision.revision_number,
                         "reviewed": revision.reviewed,
                         "language": document.language,
@@ -2320,6 +2321,9 @@ class SubtitleReviewService:
             previous = session.get(DocumentRevision, prepared.previous["id"], populate_existing=True)
             if previous is None or _record_values(previous, _REVISION_FIELDS) != prepared.previous:
                 raise RuntimeError("Subtitle source revision changed.")
+            _require_head_or_selected_revision(
+                session, document, previous, prepared.previous["revision_number"]
+            )
             maximum = int(session.scalar(select(func.max(DocumentRevision.revision_number)).where(
                 DocumentRevision.document_id == document.id
             )) or 0)

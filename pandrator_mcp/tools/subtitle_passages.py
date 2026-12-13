@@ -16,14 +16,6 @@ _EDIT_FIELDS = (
     "id", "text", "speaker", "start_ms", "end_ms", "review_state", "review_note",
 )
 
-_STAGE_KEYS = {
-    "transcription": "transcribe",
-    "correction": "correct",
-    "translation": "translate",
-    "tts_optimization": "optimize_tts",
-}
-
-
 def _column(application: Any, session_id: str, artifact_id: str) -> dict[str, Any]:
     data = application.review_subtitles(session_id, artifact_ids=[artifact_id])
     column = next(
@@ -81,27 +73,6 @@ def patch_subtitle_passages(
     ):
         if column.get(key) != expected:
             raise PandratorMcpError("revision_conflict", f"Subtitle {key} changed; refresh the preview.")
-    documents = application.get_subtitles(arguments.session_id)
-    head = (documents.get("stages") or {}).get(str(column["stage"])) or {}
-    if head.get("revision_id") and head["revision_id"] != column.get("revision_id"):
-        # A deliberately selected older revision stays editable; the service
-        # applies the same head-or-selected rule.
-        stage_key = _STAGE_KEYS.get(str(column["stage"]))
-        workflow = application.get_workflow(arguments.session_id)
-        selected_id = next(
-            (
-                stage.get("selected_artifact_id")
-                for stage in workflow.get("stages") or []
-                if isinstance(stage, dict) and stage.get("key") == stage_key
-            ),
-            None,
-        )
-        if selected_id != arguments.source_artifact_id:
-            raise PandratorMcpError(
-                "revision_conflict",
-                f"Subtitle revision changed from {arguments.expected_revision} "
-                f"to {head.get('revision')}.",
-            )
     source = column.get("logical_passages") or []
     patches = {row.id: row for row in arguments.passages}
     unknown = set(patches) - {str(row["id"]) for row in source}
@@ -120,15 +91,22 @@ def patch_subtitle_passages(
             changes.append({"id": row["id"], "before": dict(value), "patch": delta})
             value.update(delta)
         values.append(value)
-    result = application.save_subtitle_passage_review(
-        arguments.session_id, str(column["stage"]),
-        source_artifact_id=arguments.source_artifact_id,
-        expected_source_hash=arguments.expected_source_hash,
-        expected_revision=arguments.expected_revision,
-        expected_composition_hash=arguments.expected_composition_hash,
-        passages=values, dry_run=arguments.dry_run,
-        idempotency_key=arguments.idempotency_key,
-    )
+    # The service checks head-or-selected after any idempotency replay, so a
+    # same-key retry can recover its committed result instead of failing here.
+    try:
+        result = application.save_subtitle_passage_review(
+            arguments.session_id, str(column["stage"]),
+            source_artifact_id=arguments.source_artifact_id,
+            expected_source_hash=arguments.expected_source_hash,
+            expected_revision=arguments.expected_revision,
+            expected_composition_hash=arguments.expected_composition_hash,
+            passages=values, dry_run=arguments.dry_run,
+            idempotency_key=arguments.idempotency_key,
+        )
+    except PandratorMcpError:
+        raise
+    except RuntimeError as error:
+        raise PandratorMcpError("revision_conflict", str(error)) from error
     return ToolOutcome(
         result={**result, "schema_version": "1", "dry_run": arguments.dry_run,
                 "patched_count": len(changes), "changes": changes},

@@ -167,6 +167,45 @@ test('a selection for another stage does not make this stage column editable', (
   assert.equal(subtitleWorkflowStageKey('transcription'), 'transcribe');
 });
 
+test('the document active revision, when named, decides the head over the catalogue maximum', () => {
+  const columnAtHead = {
+    ...column('v2', 'rev2', 2),
+    active_revision_id: 'rev2'
+  };
+  const columnBelowDeletedHead = {
+    ...column('v2', 'rev2', 2),
+    active_revision_id: 'rev3'
+  };
+  assert.equal(
+    editableSubtitleColumn(columnAtHead, catalogItems, [], ''),
+    true
+  );
+  assert.equal(
+    editableSubtitleColumn(columnBelowDeletedHead, catalogItems, [], ''),
+    false
+  );
+  const stagesSelected = [{ key: 'translate', selected_artifact_id: 'v2' }];
+  assert.equal(
+    editableSubtitleColumn(
+      columnBelowDeletedHead,
+      catalogItems,
+      stagesSelected,
+      ''
+    ),
+    true
+  );
+});
+
+test('a known workflow stage selection takes precedence over the host selected prop', () => {
+  const older = column('v1', 'rev1', 1);
+  const stages = [{ key: 'translate', selected_artifact_id: 'v2' }];
+  assert.equal(
+    editableSubtitleColumn(older, catalogItems, stages, 'v1'),
+    false
+  );
+  assert.equal(editableSubtitleColumn(older, catalogItems, [], 'v1'), true);
+});
+
 test('deleted selected artifacts are excluded and an adopted subtitle source can be used', () => {
   const deleted = document('translation', 'deleted', '2026-10-13T12:00:00Z');
   deleted.revisions[0].artifact.state = 'deleted';

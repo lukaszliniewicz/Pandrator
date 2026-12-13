@@ -607,6 +607,26 @@ def test_old_selected_revision_can_publish_again_when_captured_head_is_unchanged
         assert session.get(DocumentRevision, result["revision_id"]).parent_revision_id == column["revision_id"]
 
 
+def test_publish_refuses_when_selection_moved_after_preparation(review_case):
+    column, source_id, source_hash = _inputs(review_case)
+    common = dict(source_artifact_id=source_id, expected_source_hash=source_hash)
+    first = review_case.service.save_review(
+        review_case.session.id, "correction", 1, column["segments"], **common,
+    )
+    with review_case.database.session() as session:
+        choose_artifact(session, review_case.session.id, "correct", source_id)
+    prepared = review_case.service.prepare_review(
+        review_case.session.id, "correction", 1, column["segments"], **common,
+    )
+    with review_case.database.session() as session:
+        choose_artifact(session, review_case.session.id, "correct", first["artifact_id"])
+    with pytest.raises(RuntimeError, match="Subtitle revision changed from 1 to 2."):
+        _publish(review_case, prepared)
+    head = review_case.service.documents(review_case.session.id)["stages"]["correction"]
+    assert head["revision"] == 2
+    assert head["revision_id"] == first["revision_id"]
+
+
 def test_source_change_between_streaming_hash_and_post_stat_is_rejected(review_case):
     column, source_id, source_hash = _inputs(review_case)
     from pandrator.web.artifacts import sha256_file

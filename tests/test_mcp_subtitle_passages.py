@@ -154,6 +154,49 @@ def test_patch_based_on_superseded_revision_is_refused(case):
     assert head["revision"] == saved["revision"]
 
 
+class _ReplayApplication(ReviewApplication):
+    """Mirror the server: a repeated idempotency key replays the committed result."""
+
+    def __init__(self, case):
+        super().__init__(case)
+        self.saved_by_key = {}
+
+    def save_subtitle_passage_review(self, session_id, stage, *, passages, idempotency_key, **kwargs):
+        if idempotency_key in self.saved_by_key:
+            return deepcopy(self.saved_by_key[idempotency_key])
+        result = super().save_subtitle_passage_review(
+            session_id, stage, passages=passages, idempotency_key=idempotency_key, **kwargs
+        )
+        self.saved_by_key[idempotency_key] = deepcopy(result)
+        return result
+
+
+def test_patch_same_key_retry_recovers_committed_result(case):
+    source_id, _, _ = _source(case,
+        "1\n00:00:00,000 --> 00:00:04,000\nFirst passage. Yes.\n",
+        [{"id": "p-one", "text": "First passage.", "start_ms": 0, "end_ms": 3000,
+          "speaker": "", "turn_id": "same"},
+         {"id": "p-two", "text": "Yes.", "start_ms": 3000, "end_ms": 4000,
+           "speaker": "", "turn_id": "same"}])
+    application = _ReplayApplication(case)
+    runtime = SimpleNamespace(require_application=lambda: application)
+    preview = preview_subtitle_passages(runtime, PreviewSubtitlePassagesInput(
+        session_id=case.session.id, artifact_id=source_id, limit=10))
+    args = PatchSubtitlePassagesInput(
+        session_id=case.session.id, source_artifact_id=source_id,
+        expected_source_hash=preview["source_content_hash"],
+        expected_revision=preview["revision"],
+        expected_composition_hash=preview["composition_hash"],
+        passages=[{"id": "p-two", "text": "Yes, I did."}],
+        idempotency_key="retry-recovery-key")
+    first = patch_subtitle_passages(runtime, args).result
+    retried = patch_subtitle_passages(runtime, args).result
+    assert retried["revision"] == first["revision"]
+    assert retried["artifact_id"] == first["artifact_id"]
+    head = case.service.documents(case.session.id)["stages"]["correction"]
+    assert head["revision"] == first["revision"]
+
+
 def test_patch_on_deliberately_selected_older_revision_publishes_once(case):
     source_id, _, _ = _source(case,
         "1\n00:00:00,000 --> 00:00:04,000\nFirst passage. Yes.\n",

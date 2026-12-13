@@ -80,6 +80,7 @@
   let catalog = $state<Catalog | null>(null);
   let workflowStages = $state<WorkflowStage[]>([]);
   let usingVersion = $state(false);
+  let selectionReloadPending = $state(false);
   let error = $state('');
   let loading = $state(true);
   let changedOnly = $state(false);
@@ -314,6 +315,7 @@
         selectedArtifactId
       )
   );
+  const readOnlyVersion = $derived(earlierVersion || selectionReloadPending);
   const sourceMediaArtifactId = $derived(
     editColumn?.source_media_artifact_id ?? ''
   );
@@ -705,7 +707,7 @@
   async function useThisVersion() {
     const column = editColumn;
     const stage = editWorkflowStage;
-    if (!column || !stage || usingVersion) return;
+    if (!column || usingVersion) return;
     if (dirty) {
       requestLeave(() => void useThisVersion());
       return;
@@ -713,13 +715,23 @@
     usingVersion = true;
     error = '';
     try {
-      await sessionApi.selectStageArtifact(
+      if (selectionReloadPending) {
+        if (await load(selectedArtifactIds, true)) {
+          selectionReloadPending = false;
+          onsaved();
+        }
+        return;
+      }
+      if (!stage) return;
+      const snapshot = await sessionApi.selectStageArtifact(
         sessionId,
         stage.key,
         stage.selection_revision ?? 0,
         column.artifact_id
       );
+      if (snapshot?.stages) workflowStages = snapshot.stages;
       if (await load(selectedArtifactIds, true)) onsaved();
+      else selectionReloadPending = true;
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -1064,7 +1076,7 @@
 
   async function save() {
     const column = editColumn;
-    if (!column || earlierVersion) return false;
+    if (!column || readOnlyVersion) return false;
     const records =
       editMode === 'passages'
         ? (column.logical_passages ?? []).filter((item) => !item.deleted)
@@ -1352,7 +1364,7 @@
         class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm disabled:opacity-40"
         ><Undo2 size={16} /> Undo</button
       >
-      {#if !earlierVersion}<button
+      {#if !readOnlyVersion}<button
           onclick={save}
           disabled={saving || !editColumn}
           class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
@@ -1368,6 +1380,7 @@
           Editable revision
           <select
             value={editArtifactId}
+            disabled={usingVersion}
             onchange={(event) =>
               changeEditableArtifact(event.currentTarget.value)}
             class="mt-1 w-full min-w-0 rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal"
@@ -1424,7 +1437,9 @@
           Add a comparison
           <select
             bind:value={comparisonChoice}
-            disabled={selectedArtifactIds.length >= 4 || comparisonLoading}
+            disabled={usingVersion ||
+              selectedArtifactIds.length >= 4 ||
+              comparisonLoading}
             class="mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-sm font-normal disabled:opacity-50"
           >
             <option value="">Choose any subtitle revision…</option>
@@ -1446,7 +1461,8 @@
         </label>
         <button
           onclick={addComparison}
-          disabled={!comparisonChoice ||
+          disabled={usingVersion ||
+            !comparisonChoice ||
             selectedArtifactIds.length >= 4 ||
             comparisonLoading}
           class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-40"
@@ -1477,7 +1493,7 @@
       </div>
       {#if editColumn && editMode === 'display'}<SearchReplaceBar
           texts={editableTexts}
-          disabled={saving || earlierVersion}
+          disabled={saving || readOnlyVersion}
           onreplace={applySearchReplacements}
           onnavigate={navigateSearchMatch}
           label={`${editStage.replaceAll('_', ' ')} segments`}
@@ -1620,7 +1636,7 @@
             {cuePlaybackError}
           </p>{/if}
       </div>{/if}
-    {#if editColumn && !earlierVersion && evidencePanelSegmentId}{@const item =
+    {#if editColumn && !readOnlyVersion && evidencePanelSegmentId}{@const item =
         editColumn.segments.find(
           (segment) => segment.id === evidencePanelSegmentId
         )}{#if item}{#key `${editArtifactId}:${item.id}`}<SubtitleEvidencePanel
@@ -1651,7 +1667,7 @@
           >Review overlaps</button
         >
       </div>{/if}
-    {#if !loading && earlierVersion && editColumn}<div
+    {#if !loading && readOnlyVersion && editColumn}<div
         role="note"
         class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs sm:px-7"
       >
@@ -1661,7 +1677,8 @@
         <button
           class="font-semibold underline"
           onclick={() => void useThisVersion()}
-          disabled={usingVersion || !editWorkflowStage}
+          disabled={usingVersion ||
+            (!editWorkflowStage && !selectionReloadPending)}
           >{usingVersion ? 'Using…' : 'Use this version'}</button
         >
       </div>{/if}
@@ -1745,7 +1762,7 @@
         </div>
       </nav>{/if}
   {/snippet}
-  {#if splitSegment && !earlierVersion}<div
+  {#if splitSegment && !readOnlyVersion}<div
       class="mx-5 mt-4 rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4 sm:mx-7"
     >
       <div class="flex items-center justify-between">
@@ -1855,7 +1872,11 @@
   <div
     bind:this={rowsViewport}
     data-review-rows
-    inert={saving || loading || earlierVersion || Boolean(pendingLeave)}
+    inert={saving ||
+      loading ||
+      usingVersion ||
+      readOnlyVersion ||
+      Boolean(pendingLeave)}
     class="min-h-0 flex-1 overflow-auto"
   >
     {#if loading && !payload}<div class="grid h-full place-items-center">

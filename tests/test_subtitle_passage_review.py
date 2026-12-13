@@ -309,6 +309,33 @@ def test_whole_document_save_based_on_superseded_revision_is_refused(review_case
     assert head["revision_id"] == first["revision_id"]
 
 
+def test_review_column_names_the_document_head_revision(review_case):
+    source_id, source_hash, _revision_id = _source(
+        review_case,
+        "1\n00:00:00,000 --> 00:00:04,000\nFirst. Second.\n",
+        [
+            {"id": "p-one", "text": "First.", "start_ms": 0, "end_ms": 2000,
+             "speaker": "", "turn_id": "same"},
+            {"id": "p-two", "text": "Second.", "start_ms": 2000, "end_ms": 4000,
+             "speaker": "", "turn_id": "same"},
+        ],
+    )
+    column = review_case.service.review(review_case.session.id, [source_id])["columns"][0]
+    assert column["active_revision_id"] == column["revision_id"]
+
+    rows = column["logical_passages"]
+    values = _edits(rows, **{"p-one": {"text": "First saved."}})
+    saved = _save(review_case, source_id, source_hash, 1, values)
+
+    older = review_case.service.review(review_case.session.id, [source_id])["columns"][0]
+    assert older["active_revision_id"] == saved["revision_id"]
+    assert older["active_revision_id"] != older["revision_id"]
+    head = review_case.service.review(
+        review_case.session.id, [saved["artifact_id"]]
+    )["columns"][0]
+    assert head["active_revision_id"] == head["revision_id"]
+
+
 def test_save_on_deliberately_selected_older_revision_publishes_once(review_case):
     source_id, source_hash, _revision_id = _source(
         review_case,

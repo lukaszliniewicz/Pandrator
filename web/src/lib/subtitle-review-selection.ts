@@ -20,10 +20,11 @@ export function subtitleWorkflowStageKey(stage: string): string | undefined {
 
 /**
  * A column stays editable when it is the head revision of its document or
- * the selected output for its stage. The catalogue carries every revision
- * number for a document, so the head is its highest revision; selection
- * comes from the workflow stages, with the single selected artifact the
- * host page already knows as a fallback.
+ * the selected output for its stage. The column names its document's active
+ * revision when the payload carries it; otherwise the head is the highest
+ * catalogue revision for the document. A known workflow stage selection
+ * outranks the host page's single selected artifact, used only when the
+ * workflow names no stage for this column.
  */
 export function editableSubtitleColumn(
   column: SubtitleReviewColumn | null | undefined,
@@ -32,25 +33,27 @@ export function editableSubtitleColumn(
   selectedArtifactId: string
 ): boolean {
   if (!column) return false;
-  let headRevision = -1;
-  let headRevisionId = '';
-  for (const item of catalogItems) {
-    if (
-      item.document_id === column.document_id &&
-      item.revision > headRevision
-    ) {
-      headRevision = item.revision;
-      headRevisionId = item.revision_id;
+  if (column.active_revision_id !== undefined) {
+    if (column.active_revision_id === column.revision_id) return true;
+  } else {
+    let headRevision = -1;
+    let headRevisionId = '';
+    for (const item of catalogItems) {
+      if (
+        item.document_id === column.document_id &&
+        item.revision > headRevision
+      ) {
+        headRevision = item.revision;
+        headRevisionId = item.revision_id;
+      }
     }
+    if (headRevisionId && headRevisionId === column.revision_id) return true;
   }
-  if (headRevisionId && headRevisionId === column.revision_id) return true;
-  if (selectedArtifactId && selectedArtifactId === column.artifact_id)
-    return true;
   const stageKey = STAGE_KEYS[column.stage];
-  return workflowStages.some(
-    (stage) =>
-      stage.key === stageKey &&
-      stage.selected_artifact_id === column.artifact_id
+  const stage = workflowStages.find((item) => item.key === stageKey);
+  if (stage) return stage.selected_artifact_id === column.artifact_id;
+  return Boolean(
+    selectedArtifactId && selectedArtifactId === column.artifact_id
   );
 }
 

@@ -436,6 +436,217 @@ test('earlier subtitle columns are read-only until used as the output, and stale
   await expect(editor).toHaveValue('Edited on the selected version.');
 });
 
+test('using an earlier version blocks switching while pending and a failed refresh retries without reselecting', async ({
+  page
+}) => {
+  await signIn(page);
+  const status = await (await page.request.get('/api/v1/auth/status')).json();
+  const created = await page.request.post('/api/v1/sessions', {
+    headers: { 'X-CSRF-Token': status.csrf_token },
+    data: {
+      name: `Earlier subtitle refresh ${crypto.randomUUID()}`,
+      workflow_kind: 'voiceover',
+      interface_mode: 'advanced'
+    }
+  });
+  expect(created.ok()).toBeTruthy();
+  const session = await created.json();
+  const endpoint = `/api/v1/sessions/${session.id}`;
+  let selected = 'translation-v2';
+  let selectionRevision = 5;
+  let failNextReview = false;
+  const selectionCalls: { artifactId: unknown; ifMatch: string | null }[] = [];
+  const records = [1, 2].map((version) => ({
+    artifact_id: `translation-v${version}`,
+    role: 'translation',
+    stage: 'translation',
+    version,
+    revision: version,
+    revision_id: `revision-${version}`,
+    document_id: 'document-1',
+    language: 'en',
+    reviewed: true,
+    segment_count: 1,
+    state: version === 2 ? 'current' : 'stale',
+    created_at: `2026-10-${11 + version}T10:00:00Z`
+  }));
+  const artifact = (id: string) => ({
+    id,
+    session_id: session.id,
+    kind: 'srt',
+    role: 'translation',
+    state: id === 'translation-v2' ? 'current' : 'stale',
+    relative_path: `${id}.srt`
+  });
+  const workflowPayload = () => ({
+    session_id: session.id,
+    workflow_kind: 'voiceover',
+    workflow_preset: 'voiceover',
+    revision: 1,
+    sources: [],
+    stages: [
+      {
+        number: 1,
+        key: 'translate',
+        title: 'Translate',
+        explanation: 'Written captions',
+        status: 'completed',
+        executable: true,
+        included: true,
+        selected_artifact_id: selected,
+        selection_revision: selectionRevision,
+        artifact: {
+          ...artifact(selected),
+          version: selected === 'translation-v2' ? 2 : 1,
+          is_selected: true,
+          parent_ids: []
+        }
+      }
+    ]
+  });
+  await page.route(`**${endpoint}/documents`, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: 'document-1',
+            stage: 'translation',
+            language: 'en',
+            active_revision_id: 'revision-2',
+            created_at: '2026-10-12T10:00:00Z',
+            revisions: records.map((item) => ({
+              id: item.revision_id,
+              revision_number: item.revision,
+              reviewed: true,
+              created_at: item.created_at,
+              segment_count: 1,
+              duration_ms: 1000,
+              content_hash: item.artifact_id,
+              artifact: artifact(item.artifact_id)
+            }))
+          }
+        ]
+      }
+    })
+  );
+  await page.route(`**${endpoint}/workflow`, (route) =>
+    route.fulfill({ json: workflowPayload() })
+  );
+  await page.route(
+    `**${endpoint}/stages/translate/selection`,
+    async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      const body = route.request().postDataJSON() as { artifact_id?: unknown };
+      selectionCalls.push({
+        artifactId: body.artifact_id,
+        ifMatch: route.request().headers()['if-match'] ?? null
+      });
+      selected = String(body.artifact_id);
+      selectionRevision += 1;
+      failNextReview = true;
+      await route.fulfill({ json: workflowPayload() });
+    }
+  );
+  await page.route(`**${endpoint}/subtitles/catalog`, (route) =>
+    route.fulfill({ json: { session_id: session.id, items: records } })
+  );
+  await page.route(`**${endpoint}/subtitle-evidence?*`, (route) =>
+    route.fulfill({ json: { session_id: session.id, items: [] } })
+  );
+  await page.route(`**${endpoint}/subtitles/review?*`, async (route) => {
+    if (failNextReview) {
+      failNextReview = false;
+      await route.fulfill({
+        status: 500,
+        json: {
+          error: {
+            code: 'request_failed',
+            message: 'Refresh failed for test.',
+            details: null,
+            request_id: 'test'
+          }
+        }
+      });
+      return;
+    }
+    const ids = new URL(route.request().url()).searchParams.getAll(
+      'artifact_id'
+    );
+    const segment = (id: string) => ({
+      id: `${id}-segment`,
+      ordinal: 1,
+      revision: id === 'translation-v2' ? 2 : 1,
+      start_ms: 1000,
+      end_ms: 2000,
+      text: id === 'translation-v2' ? 'Newest wording.' : 'Earlier wording.',
+      speaker: '',
+      review_state: 'clear',
+      edit_capabilities: {
+        ownership: 'exact',
+        text: true,
+        display_timing: true,
+        speaker: true,
+        split: true,
+        merge: false,
+        delete: true
+      }
+    });
+    await route.fulfill({
+      json: {
+        session_id: session.id,
+        primary_artifact_id: ids[0],
+        columns: ids.map((id) => ({
+          ...records.find((item) => item.artifact_id === id),
+          source_media_artifact_id: null,
+          source_media_error: null,
+          segments: [segment(id)]
+        })),
+        rows: [
+          {
+            start_ms: 1000,
+            end_ms: 2000,
+            changed: ids.length > 1,
+            cells: Object.fromEntries(ids.map((id) => [id, [segment(id)]]))
+          }
+        ]
+      }
+    });
+  });
+  await page.goto(`/sessions/${session.id}/text`);
+  await page
+    .getByRole('button', { name: 'Compare subtitles', exact: true })
+    .click();
+  const review = page.getByRole('dialog', { name: 'Compare and refine' });
+  await review.getByRole('button', { name: /^Tools/ }).click();
+  await review.getByLabel('Add a comparison').selectOption('translation-v1');
+  await review.getByRole('button', { name: 'Add', exact: true }).click();
+  await review
+    .getByLabel('Subtitle artifact to edit')
+    .selectOption('translation-v1');
+  const notice = review.getByText(
+    'An earlier version. To work from it, use it as the output first.'
+  );
+  await expect(notice).toBeVisible();
+  await review
+    .getByRole('button', { name: 'Use this version', exact: true })
+    .click();
+  await expect(review.getByLabel('Subtitle artifact to edit')).toBeDisabled();
+  await expect(review.getByText('Refresh failed for test.')).toBeVisible({
+    timeout: 15000
+  });
+  await expect(notice).toBeVisible();
+  await review
+    .getByRole('button', { name: 'Use this version', exact: true })
+    .click();
+  await expect(notice).toBeHidden();
+  await expect(
+    review.getByRole('button', { name: 'Save revision' })
+  ).toBeVisible();
+  expect(selectionCalls).toEqual([
+    { artifactId: 'translation-v1', ifMatch: '"5"' }
+  ]);
+});
+
 test('background work distinguishes queue occupancy from healthy, stopped and unknown workers', async ({
   page
 }, testInfo) => {

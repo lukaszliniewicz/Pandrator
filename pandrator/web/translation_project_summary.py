@@ -292,10 +292,18 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
                 select(
                     m.SessionStageSelection.session_id,
                     m.SessionStageSelection.artifact_id,
-                ).where(
+                )
+                .join(
+                    m.Artifact,
+                    m.Artifact.id == m.SessionStageSelection.artifact_id,
+                )
+                .where(
                     m.SessionStageSelection.session_id.in_(ids),
                     m.SessionStageSelection.stage_key == "translate",
                     m.SessionStageSelection.artifact_id.is_not(None),
+                    m.Artifact.session_id == m.SessionStageSelection.session_id,
+                    m.Artifact.role == "translation",
+                    m.Artifact.state != "deleted",
                 )
             ).all()
         }
