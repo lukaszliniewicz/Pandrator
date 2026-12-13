@@ -22,6 +22,7 @@ from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.execution_actor import UserActor, current_execution_actor
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
+from pandrator.web.artifact_selection import choose_artifact
 from pandrator.web.auth import Principal
 from pandrator.web.credentials import SecretRedactor
 from pandrator.web.idempotency import IdempotencyService
@@ -593,6 +594,8 @@ def test_old_selected_revision_can_publish_again_when_captured_head_is_unchanged
     first = review_case.service.save_review(
         review_case.session.id, "correction", 1, column["segments"], **common,
     )
+    with review_case.database.session() as session:
+        choose_artifact(session, review_case.session.id, "correct", source_id)
     prepared = review_case.service.prepare_review(
         review_case.session.id, "correction", 1, column["segments"], **common,
     )

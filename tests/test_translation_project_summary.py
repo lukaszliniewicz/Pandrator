@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
@@ -399,6 +400,62 @@ def test_compact_enforces_branch_count_cap(summary_case):
     _, client, _, project_id, _ = summary_case
     add_branches(summary_case, 101)
     assert client.get(f"/api/v1/translation-projects/{project_id}?view=compact").status_code == 409
+
+
+def test_branch_payload_reports_selected_translation(summary_case):
+    services, _, _, project_id, _ = summary_case
+    branches = add_branches(summary_case, 2)
+    selected_branch, plain_branch = branches
+    selected_id = plain_current_id = None
+    with services.database.session() as db:
+        for branch, prefix in ((selected_branch, "selected"), (plain_branch, "plain")):
+            branch_project = _session_project(db, branch["session_id"])
+            older = m.Artifact(
+                workspace_id=branch_project.workspace_id,
+                project_id=branch_project.id,
+                session_id=branch["session_id"],
+                role="translation",
+                kind="srt",
+                relative_path=f"{prefix}-older.srt",
+                state="stale",
+                created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            )
+            newer = m.Artifact(
+                workspace_id=branch_project.workspace_id,
+                project_id=branch_project.id,
+                session_id=branch["session_id"],
+                role="translation",
+                kind="srt",
+                relative_path=f"{prefix}-newer.srt",
+                state="current",
+                created_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+            )
+            db.add_all([older, newer])
+            db.flush()
+            if prefix == "selected":
+                selected_id = older.id
+                db.add(
+                    m.SessionStageSelection(
+                        session_id=branch["session_id"],
+                        stage_key="translate",
+                        artifact_id=older.id,
+                    )
+                )
+            else:
+                plain_current_id = newer.id
+    with services.database.session() as db:
+        full = {
+            row["session_id"]: row
+            for row in get_project(db, project_id)["project"]["branches"]
+        }
+        compact = {
+            row["session_id"]: row
+            for row in get_compact_project(db, project_id)["project"]["branches"]
+        }
+    assert full[selected_branch["session_id"]]["translation_artifact_id"] == selected_id
+    assert compact[selected_branch["session_id"]]["translation_artifact_id"] == selected_id
+    assert full[plain_branch["session_id"]]["translation_artifact_id"] == plain_current_id
+    assert compact[plain_branch["session_id"]]["translation_artifact_id"] == plain_current_id
 
 
 def test_openapi_documents_compact_get_views_only():

@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from sqlalchemy import event, select
 
 from pandrator.web.api import create_app
+from pandrator.web.artifact_selection import choose_artifact
 from pandrator.web.auth import BootstrapTokenStore, Principal
 from pandrator.web.logical_passages import (
     attach_passages,
@@ -220,6 +221,127 @@ def test_combined_display_can_edit_each_canonical_passage_independently(review_c
         "exact",
         "exact",
     ]
+
+
+def test_passage_save_based_on_superseded_revision_is_refused(review_case):
+    source_id, source_hash, _revision_id = _source(
+        review_case,
+        "1\n00:00:00,000 --> 00:00:04,000\nFirst. Second.\n",
+        [
+            {"id": "p-one", "text": "First.", "start_ms": 0, "end_ms": 2000,
+             "speaker": "", "turn_id": "same"},
+            {"id": "p-two", "text": "Second.", "start_ms": 2000, "end_ms": 4000,
+             "speaker": "", "turn_id": "same"},
+        ],
+    )
+    rows = review_case.service.review(review_case.session.id, [source_id])["columns"][0][
+        "logical_passages"
+    ]
+    first_values = _edits(rows, **{"p-one": {"text": "First saved."}})
+    first = _save(review_case, source_id, source_hash, 1, first_values)
+    assert first["revision"] == 2
+
+    stale_values = _edits(rows, **{"p-two": {"text": "Second from an old base."}})
+    with pytest.raises(RuntimeError, match="Subtitle revision changed from 1 to 2."):
+        _save(review_case, source_id, source_hash, 1, stale_values)
+    with pytest.raises(RuntimeError, match="Subtitle revision changed from 1 to 2."):
+        _save(review_case, source_id, source_hash, 1, stale_values, dry_run=True)
+
+    head = review_case.service.documents(review_case.session.id)["stages"]["correction"]
+    assert head["revision"] == 2
+    assert head["revision_id"] == first["revision_id"]
+
+    head_column = review_case.service.review(
+        review_case.session.id, [first["artifact_id"]]
+    )["columns"][0]
+    head_values = _edits(
+        head_column["logical_passages"],
+        **{"p-two": {"text": "Second saved on the head."}},
+    )
+    saved_on_head = _save(
+        review_case,
+        first["artifact_id"],
+        head_column["source_content_hash"],
+        2,
+        head_values,
+    )
+    assert saved_on_head["revision"] == 3
+
+
+def test_whole_document_save_based_on_superseded_revision_is_refused(review_case):
+    source_id, source_hash, _revision_id = _source(
+        review_case,
+        "1\n00:00:00,000 --> 00:00:02,000\nFirst.\n"
+        "\n"
+        "2\n00:00:02,000 --> 00:00:04,000\nSecond.\n",
+        [
+            {"id": "p-one", "text": "First.", "start_ms": 0, "end_ms": 2000,
+             "speaker": "", "turn_id": "same", "cue_indices": [0]},
+            {"id": "p-two", "text": "Second.", "start_ms": 2000, "end_ms": 4000,
+             "speaker": "", "turn_id": "same", "cue_indices": [1]},
+        ],
+    )
+    column = review_case.service.review(review_case.session.id, [source_id])["columns"][0]
+    segments = deepcopy(column["segments"])
+    segments[0]["text"] = "Whole document first save."
+    first = review_case.service.save_review(
+        review_case.session.id,
+        "correction",
+        1,
+        segments,
+        source_artifact_id=source_id,
+        expected_source_hash=source_hash,
+    )
+    assert first["revision"] == 2
+
+    with pytest.raises(RuntimeError, match="Subtitle revision changed from 1 to 2."):
+        review_case.service.save_review(
+            review_case.session.id,
+            "correction",
+            1,
+            deepcopy(segments),
+            source_artifact_id=source_id,
+            expected_source_hash=source_hash,
+        )
+
+    head = review_case.service.documents(review_case.session.id)["stages"]["correction"]
+    assert head["revision"] == 2
+    assert head["revision_id"] == first["revision_id"]
+
+
+def test_save_on_deliberately_selected_older_revision_publishes_once(review_case):
+    source_id, source_hash, _revision_id = _source(
+        review_case,
+        "1\n00:00:00,000 --> 00:00:04,000\nFirst. Second.\n",
+        [
+            {"id": "p-one", "text": "First.", "start_ms": 0, "end_ms": 2000,
+             "speaker": "", "turn_id": "same"},
+            {"id": "p-two", "text": "Second.", "start_ms": 2000, "end_ms": 4000,
+             "speaker": "", "turn_id": "same"},
+        ],
+    )
+    rows = review_case.service.review(review_case.session.id, [source_id])["columns"][0][
+        "logical_passages"
+    ]
+    first_values = _edits(rows, **{"p-one": {"text": "First saved."}})
+    first = _save(review_case, source_id, source_hash, 1, first_values)
+    assert first["revision"] == 2
+
+    with review_case.database.session() as session:
+        choose_artifact(session, review_case.session.id, "correct", source_id)
+    selected_values = _edits(
+        rows, **{"p-one": {"text": "Saved on the selected older revision."}}
+    )
+    selected_save = _save(review_case, source_id, source_hash, 1, selected_values)
+    assert selected_save["revision"] == 3
+
+    stale_values = _edits(rows, **{"p-two": {"text": "Second from an old base."}})
+    with pytest.raises(RuntimeError, match="Subtitle revision changed from 1 to 3."):
+        _save(review_case, source_id, source_hash, 1, stale_values)
+
+    head = review_case.service.documents(review_case.session.id)["stages"]["correction"]
+    assert head["revision"] == 3
+    assert head["revision_id"] == selected_save["revision_id"]
 
 
 def test_text_fix_in_combined_cue_keeps_its_timing(review_case):
@@ -1290,6 +1412,67 @@ class PassageReviewRouteTests(unittest.TestCase):
                 )
             )
             self.assertEqual([1, 2], [row.revision_number for row in revisions])
+
+    def test_passage_save_based_on_superseded_revision_is_refused_over_http(self):
+        path = (
+            f"/api/v1/sessions/{self.session.id}/subtitles/"
+            "correction/passage-review"
+        )
+        body = {
+            "source_artifact_id": self.source_id,
+            "expected_source_hash": self.source_hash,
+            "expected_revision": self.source_revision,
+            "expected_composition_hash": self.column["composition_hash"],
+            "passages": [
+                {
+                    "id": "route-passage",
+                    "text": "Saved first over HTTP.",
+                    "speaker": "NARRATOR",
+                    "start_ms": 0,
+                    "end_ms": 2000,
+                }
+            ],
+        }
+        first = self.client.post(
+            path,
+            json=body,
+            headers={**self.headers, "Idempotency-Key": "canonical-head-save-1"},
+        )
+        self.assertEqual(201, first.status_code, first.get_json())
+
+        stale_body = deepcopy(body)
+        stale_body["passages"][0]["text"] = "Built on the old revision."
+        second = self.client.post(
+            path,
+            json=stale_body,
+            headers={**self.headers, "Idempotency-Key": "canonical-head-save-2"},
+        )
+        self.assertEqual(409, second.status_code, second.get_json())
+        error = second.get_json()["error"]
+        self.assertEqual("revision_conflict", error["code"])
+        self.assertEqual(
+            f"Subtitle revision changed from {self.source_revision} "
+            f"to {self.source_revision + 1}.",
+            error["message"],
+        )
+        with self.services.database.session() as session:
+            document = session.scalar(
+                select(Document).where(
+                    Document.session_id == self.session.id,
+                    Document.stage == "correction",
+                )
+            )
+            revisions = list(
+                session.scalars(
+                    select(DocumentRevision).where(
+                        DocumentRevision.document_id == document.id
+                    )
+                )
+            )
+            self.assertEqual(
+                [self.source_revision, self.source_revision + 1],
+                sorted(row.revision_number for row in revisions),
+            )
 
 
 def test_shared_passage_resaves_when_one_cue_also_owns_another(review_case):

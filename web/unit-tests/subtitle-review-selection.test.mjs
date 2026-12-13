@@ -10,7 +10,11 @@ const bundle = await build({
   format: 'esm',
   platform: 'node'
 });
-const { selectedDisplayArtifact } = await import(
+const {
+  selectedDisplayArtifact,
+  editableSubtitleColumn,
+  subtitleWorkflowStageKey
+} = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 
@@ -53,6 +57,114 @@ test('fallback uses an active written revision and excludes speech optimization 
     selectedDisplayArtifact([...documents, inactive], { stages: [] }),
     'newer'
   );
+});
+
+const catalogItems = [
+  {
+    artifact_id: 'v2',
+    document_id: 'doc',
+    revision_id: 'rev2',
+    revision: 2,
+    stage: 'translation'
+  },
+  {
+    artifact_id: 'v1',
+    document_id: 'doc',
+    revision_id: 'rev1',
+    revision: 1,
+    stage: 'translation'
+  },
+  {
+    artifact_id: 'other-v1',
+    document_id: 'doc-other',
+    revision_id: 'rev-other1',
+    revision: 1,
+    stage: 'translation'
+  },
+  {
+    artifact_id: 'c2',
+    document_id: 'doc-c',
+    revision_id: 'crev2',
+    revision: 2,
+    stage: 'correction'
+  },
+  {
+    artifact_id: 'c1',
+    document_id: 'doc-c',
+    revision_id: 'crev1',
+    revision: 1,
+    stage: 'correction'
+  }
+];
+const column = (
+  artifact_id,
+  revision_id,
+  revision,
+  document_id = 'doc',
+  stage = 'translation'
+) => ({
+  artifact_id,
+  revision_id,
+  revision,
+  document_id,
+  stage
+});
+
+test('the head revision of a document stays editable, including a separate document revision 1', () => {
+  assert.equal(
+    editableSubtitleColumn(column('v2', 'rev2', 2), catalogItems, [], ''),
+    true
+  );
+  assert.equal(
+    editableSubtitleColumn(
+      column('other-v1', 'rev-other1', 1, 'doc-other'),
+      catalogItems,
+      [],
+      ''
+    ),
+    true
+  );
+});
+
+test('a deliberately selected older revision stays editable and an unselected earlier one does not', () => {
+  const selectedOlder = column('v1', 'rev1', 1);
+  const stagesSelectedOlder = [
+    { key: 'translate', selected_artifact_id: 'v1' }
+  ];
+  const stagesSelectedHead = [{ key: 'translate', selected_artifact_id: 'v2' }];
+  assert.equal(
+    editableSubtitleColumn(
+      selectedOlder,
+      catalogItems,
+      stagesSelectedOlder,
+      ''
+    ),
+    true
+  );
+  assert.equal(
+    editableSubtitleColumn(selectedOlder, catalogItems, stagesSelectedHead, ''),
+    false
+  );
+  assert.equal(
+    editableSubtitleColumn(selectedOlder, catalogItems, [], 'v1'),
+    true
+  );
+});
+
+test('a selection for another stage does not make this stage column editable', () => {
+  const correctionOlder = column('c1', 'crev1', 1, 'doc-c', 'correction');
+  const stages = [
+    { key: 'translate', selected_artifact_id: 'c1' },
+    { key: 'correct', selected_artifact_id: 'c2' }
+  ];
+  assert.equal(
+    editableSubtitleColumn(correctionOlder, catalogItems, stages, ''),
+    false
+  );
+  assert.equal(subtitleWorkflowStageKey('correction'), 'correct');
+  assert.equal(subtitleWorkflowStageKey('translation'), 'translate');
+  assert.equal(subtitleWorkflowStageKey('tts_optimization'), 'optimize_tts');
+  assert.equal(subtitleWorkflowStageKey('transcription'), 'transcribe');
 });
 
 test('deleted selected artifacts are excluded and an adopted subtitle source can be used', () => {

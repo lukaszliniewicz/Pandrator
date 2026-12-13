@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 from pydantic import ValidationError
 
+from pandrator.web.artifact_selection import choose_artifact, selected_artifacts
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.schemas.sessions import PatchSubtitleCuesInput, ReplaceSubtitleTextInput
@@ -48,6 +49,16 @@ class ReviewApplication:
 
     def review_subtitles(self, session_id, *, artifact_ids):
         return self.case.service.review(session_id, artifact_ids)
+
+    def get_workflow(self, session_id, *, summary=False):
+        with self.case.database.session() as session:
+            selected = selected_artifacts(session, session_id)
+        return {
+            "stages": [
+                {"key": key, "selected_artifact_id": artifact.id}
+                for key, artifact in selected.items()
+            ]
+        }
 
     def save_subtitle_review(self, session_id, stage, *, segments, idempotency_key, **kwargs):
         self.calls.append(deepcopy(segments))
@@ -109,6 +120,70 @@ def test_sparse_passage_text_and_turn_edit_preserves_other_passages(case):
     for changed in ({"expected_source_hash": "stale"}, {"expected_composition_hash": "stale"}):
         with pytest.raises(PandratorMcpError, match="changed"):
             patch_subtitle_passages(runtime, args.model_copy(update=changed))
+
+
+def test_patch_based_on_superseded_revision_is_refused(case):
+    source_id, _, _ = _source(case,
+        "1\n00:00:00,000 --> 00:00:04,000\nFirst passage. Yes.\n",
+        [{"id": "p-one", "text": "First passage.", "start_ms": 0, "end_ms": 3000,
+          "speaker": "", "turn_id": "same"},
+         {"id": "p-two", "text": "Yes.", "start_ms": 3000, "end_ms": 4000,
+           "speaker": "", "turn_id": "same"}])
+    application = ReviewApplication(case)
+    runtime = SimpleNamespace(require_application=lambda: application)
+    preview = preview_subtitle_passages(runtime, PreviewSubtitlePassagesInput(
+        session_id=case.session.id, artifact_id=source_id, limit=10))
+    saved = patch_subtitle_passages(runtime, PatchSubtitlePassagesInput(
+        session_id=case.session.id, source_artifact_id=source_id,
+        expected_source_hash=preview["source_content_hash"],
+        expected_revision=preview["revision"],
+        expected_composition_hash=preview["composition_hash"],
+        passages=[{"id": "p-two", "text": "Yes, I did."}],
+        idempotency_key="head-guard-first")).result
+    assert saved["revision"] == preview["revision"] + 1
+    with pytest.raises(PandratorMcpError) as caught:
+        patch_subtitle_passages(runtime, PatchSubtitlePassagesInput(
+            session_id=case.session.id, source_artifact_id=source_id,
+            expected_source_hash=preview["source_content_hash"],
+            expected_revision=preview["revision"],
+            expected_composition_hash=preview["composition_hash"],
+            passages=[{"id": "p-two", "text": "Changed from an old base."}],
+            idempotency_key="head-guard-second"))
+    assert caught.value.code == "revision_conflict"
+    head = case.service.documents(case.session.id)["stages"]["correction"]
+    assert head["revision"] == saved["revision"]
+
+
+def test_patch_on_deliberately_selected_older_revision_publishes_once(case):
+    source_id, _, _ = _source(case,
+        "1\n00:00:00,000 --> 00:00:04,000\nFirst passage. Yes.\n",
+        [{"id": "p-one", "text": "First passage.", "start_ms": 0, "end_ms": 3000,
+          "speaker": "", "turn_id": "same"},
+         {"id": "p-two", "text": "Yes.", "start_ms": 3000, "end_ms": 4000,
+           "speaker": "", "turn_id": "same"}])
+    application = ReviewApplication(case)
+    runtime = SimpleNamespace(require_application=lambda: application)
+    preview = preview_subtitle_passages(runtime, PreviewSubtitlePassagesInput(
+        session_id=case.session.id, artifact_id=source_id, limit=10))
+
+    def patch(text, key):
+        return patch_subtitle_passages(runtime, PatchSubtitlePassagesInput(
+            session_id=case.session.id, source_artifact_id=source_id,
+            expected_source_hash=preview["source_content_hash"],
+            expected_revision=preview["revision"],
+            expected_composition_hash=preview["composition_hash"],
+            passages=[{"id": "p-two", "text": text}],
+            idempotency_key=key)).result
+
+    assert patch("Yes, I did.", "selected-first")["revision"] == 2
+    with case.database.session() as session:
+        choose_artifact(session, case.session.id, "correct", source_id)
+    assert patch("Yes, selected.", "selected-second")["revision"] == 3
+    with pytest.raises(PandratorMcpError) as caught:
+        patch("Yes, stale.", "selected-third")
+    assert caught.value.code == "revision_conflict"
+    head = case.service.documents(case.session.id)["stages"]["correction"]
+    assert head["revision"] == 3
 
 
 def test_passage_client_preserves_guards_and_dry_run_transport():

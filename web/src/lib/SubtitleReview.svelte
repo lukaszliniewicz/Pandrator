@@ -20,6 +20,7 @@
     Undo2,
     X
   } from '@lucide/svelte';
+  import { ApiError } from './api';
   import { artifactApi, jobApi, sessionApi } from './domain-api';
   import type {
     SubtitleComparisonRow as Row,
@@ -31,8 +32,13 @@
     SubtitleEvidenceRecord,
     SubtitleSegment as Segment,
     SubtitleSplitInspection,
-    SpokenPassage
+    SpokenPassage,
+    WorkflowStage
   } from './api-models';
+  import {
+    editableSubtitleColumn,
+    subtitleWorkflowStageKey
+  } from './subtitle-review-selection';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { beforeNavigate, goto } from '$app/navigation';
   import {
@@ -72,6 +78,8 @@
   } = $props();
   let payload = $state<Payload | null>(null);
   let catalog = $state<Catalog | null>(null);
+  let workflowStages = $state<WorkflowStage[]>([]);
+  let usingVersion = $state(false);
   let error = $state('');
   let loading = $state(true);
   let changedOnly = $state(false);
@@ -292,6 +300,20 @@
       )
   );
   const editStage = $derived(editColumn?.stage ?? '');
+  const editWorkflowStage = $derived(
+    workflowStages.find(
+      (stage) => stage.key === subtitleWorkflowStageKey(editStage)
+    )
+  );
+  const earlierVersion = $derived(
+    Boolean(editColumn) &&
+      !editableSubtitleColumn(
+        editColumn,
+        catalog?.items ?? [],
+        workflowStages,
+        selectedArtifactId
+      )
+  );
   const sourceMediaArtifactId = $derived(
     editColumn?.source_media_artifact_id ?? ''
   );
@@ -607,11 +629,12 @@
     splitInspection = null;
     error = '';
     try {
-      const [nextPayload, nextCatalog] = await Promise.all([
+      const [nextPayload, nextCatalog, nextWorkflow] = await Promise.all([
         sessionApi.subtitleReview(sessionId, artifactIds),
         refreshCatalog || !catalog
           ? sessionApi.subtitleCatalog(sessionId)
-          : Promise.resolve(catalog)
+          : Promise.resolve(catalog),
+        sessionApi.workflow(sessionId).catch(() => null)
       ]);
       if (mode) nextPayload.edit_mode = mode;
       if (savedArtifactId) {
@@ -629,6 +652,7 @@
         payload = cloneReview(nextPayload);
       }
       catalog = nextCatalog;
+      workflowStages = nextWorkflow?.stages ?? [];
       if (!savedArtifactId) pageIndex = 0;
       if (
         !nextPayload.columns.some(
@@ -676,6 +700,31 @@
     requestLeave(() => {
       editArtifactId = artifactId;
     });
+  }
+
+  async function useThisVersion() {
+    const column = editColumn;
+    const stage = editWorkflowStage;
+    if (!column || !stage || usingVersion) return;
+    if (dirty) {
+      requestLeave(() => void useThisVersion());
+      return;
+    }
+    usingVersion = true;
+    error = '';
+    try {
+      await sessionApi.selectStageArtifact(
+        sessionId,
+        stage.key,
+        stage.selection_revision ?? 0,
+        column.artifact_id
+      );
+      if (await load(selectedArtifactIds, true)) onsaved();
+    } catch (caught) {
+      error = errorMessage(caught);
+    } finally {
+      usingVersion = false;
+    }
   }
 
   async function inspectSplit(segment: Segment, offset = 0) {
@@ -1015,7 +1064,7 @@
 
   async function save() {
     const column = editColumn;
-    if (!column) return false;
+    if (!column || earlierVersion) return false;
     const records =
       editMode === 'passages'
         ? (column.logical_passages ?? []).filter((item) => !item.deleted)
@@ -1156,7 +1205,10 @@
       onsaved();
       return true;
     } catch (caught) {
-      error = errorMessage(caught);
+      error =
+        caught instanceof ApiError && caught.code === 'revision_conflict'
+          ? 'This version changed while you were editing. Reload to see the latest; your edits are kept until you leave the page.'
+          : errorMessage(caught);
       return false;
     } finally {
       saving = false;
@@ -1300,13 +1352,13 @@
         class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm disabled:opacity-40"
         ><Undo2 size={16} /> Undo</button
       >
-      <button
-        onclick={save}
-        disabled={saving || !editColumn}
-        class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
-        ><Save size={16} />
-        {saving ? 'Saving…' : 'Save revision'}</button
-      >
+      {#if !earlierVersion}<button
+          onclick={save}
+          disabled={saving || !editColumn}
+          class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+          ><Save size={16} />
+          {saving ? 'Saving…' : 'Save revision'}</button
+        >{/if}
     </div>
   {/snippet}
   {#snippet tools()}
@@ -1425,7 +1477,7 @@
       </div>
       {#if editColumn && editMode === 'display'}<SearchReplaceBar
           texts={editableTexts}
-          disabled={saving}
+          disabled={saving || earlierVersion}
           onreplace={applySearchReplacements}
           onnavigate={navigateSearchMatch}
           label={`${editStage.replaceAll('_', ' ')} segments`}
@@ -1568,7 +1620,7 @@
             {cuePlaybackError}
           </p>{/if}
       </div>{/if}
-    {#if editColumn && evidencePanelSegmentId}{@const item =
+    {#if editColumn && !earlierVersion && evidencePanelSegmentId}{@const item =
         editColumn.segments.find(
           (segment) => segment.id === evidencePanelSegmentId
         )}{#if item}{#key `${editArtifactId}:${item.id}`}<SubtitleEvidencePanel
@@ -1597,6 +1649,20 @@
         >
         <button class="font-semibold underline" onclick={showTimingOverlaps}
           >Review overlaps</button
+        >
+      </div>{/if}
+    {#if !loading && earlierVersion && editColumn}<div
+        role="note"
+        class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-5 py-2 text-xs sm:px-7"
+      >
+        <span
+          >An earlier version. To work from it, use it as the output first.</span
+        >
+        <button
+          class="font-semibold underline"
+          onclick={() => void useThisVersion()}
+          disabled={usingVersion || !editWorkflowStage}
+          >{usingVersion ? 'Using…' : 'Use this version'}</button
         >
       </div>{/if}
     {#if staleDraft}<details
@@ -1679,7 +1745,7 @@
         </div>
       </nav>{/if}
   {/snippet}
-  {#if splitSegment}<div
+  {#if splitSegment && !earlierVersion}<div
       class="mx-5 mt-4 rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4 sm:mx-7"
     >
       <div class="flex items-center justify-between">
@@ -1789,7 +1855,7 @@
   <div
     bind:this={rowsViewport}
     data-review-rows
-    inert={saving || loading || Boolean(pendingLeave)}
+    inert={saving || loading || earlierVersion || Boolean(pendingLeave)}
     class="min-h-0 flex-1 overflow-auto"
   >
     {#if loading && !payload}<div class="grid h-full place-items-center">

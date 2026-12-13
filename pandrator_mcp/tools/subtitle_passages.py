@@ -16,6 +16,13 @@ _EDIT_FIELDS = (
     "id", "text", "speaker", "start_ms", "end_ms", "review_state", "review_note",
 )
 
+_STAGE_KEYS = {
+    "transcription": "transcribe",
+    "correction": "correct",
+    "translation": "translate",
+    "tts_optimization": "optimize_tts",
+}
+
 
 def _column(application: Any, session_id: str, artifact_id: str) -> dict[str, Any]:
     data = application.review_subtitles(session_id, artifact_ids=[artifact_id])
@@ -74,6 +81,27 @@ def patch_subtitle_passages(
     ):
         if column.get(key) != expected:
             raise PandratorMcpError("revision_conflict", f"Subtitle {key} changed; refresh the preview.")
+    documents = application.get_subtitles(arguments.session_id)
+    head = (documents.get("stages") or {}).get(str(column["stage"])) or {}
+    if head.get("revision_id") and head["revision_id"] != column.get("revision_id"):
+        # A deliberately selected older revision stays editable; the service
+        # applies the same head-or-selected rule.
+        stage_key = _STAGE_KEYS.get(str(column["stage"]))
+        workflow = application.get_workflow(arguments.session_id)
+        selected_id = next(
+            (
+                stage.get("selected_artifact_id")
+                for stage in workflow.get("stages") or []
+                if isinstance(stage, dict) and stage.get("key") == stage_key
+            ),
+            None,
+        )
+        if selected_id != arguments.source_artifact_id:
+            raise PandratorMcpError(
+                "revision_conflict",
+                f"Subtitle revision changed from {arguments.expected_revision} "
+                f"to {head.get('revision')}.",
+            )
     source = column.get("logical_passages") or []
     patches = {row.id: row for row in arguments.passages}
     unknown = set(patches) - {str(row["id"]) for row in source}
