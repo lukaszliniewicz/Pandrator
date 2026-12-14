@@ -316,7 +316,7 @@ def test_s1_selected_translation_and_s2_shape_english_hashes_paging(case):
     assert selected["revision_id"] == case.initial_revision_id
     assert selected["revision"] == 1
     assert selected["content_hash"] == case.initial_hash
-    assert isinstance(selected["composition_hash"], str) and selected["composition_hash"]
+    assert selected["composition_hash"] is None
 
     document = _passages(case)
     assert document["branch_id"] == case.branch_id
@@ -334,7 +334,7 @@ def test_s1_selected_translation_and_s2_shape_english_hashes_paging(case):
     assert head["revision_id"] == case.initial_revision_id
     assert head["revision"] == 1
     assert head["content_hash"] == case.initial_hash
-    assert isinstance(head["composition_hash"], str) and head["composition_hash"]
+    assert head["composition_hash"] is None
     assert head["created_at"].endswith("+00:00")
     assert head["attribution"] is None
     assert (document["total"], document["offset"], document["limit"]) == (3, 0, 200)
@@ -1311,6 +1311,25 @@ def test_s3_selection_change_before_publish_replans(case, monkeypatch):
     assert len(_get(
         case, f"/api/v1/translation-branches/{case.branch_id}/revisions"
     ).get_json()["items"]) == 2
+
+
+def test_s1_composition_hash_is_null_without_a_saved_hash(case):
+    with case.database.immediate_session() as db:
+        artifact = db.get(m.Artifact, case.initial_artifact_id)
+        revision_id = (artifact.metadata_json or {}).get("revision_id")
+        revision = db.get(m.DocumentRevision, revision_id)
+        assert revision is not None
+        revision.settings_hash = None
+        metadata = dict(artifact.metadata_json or {})
+        metadata.pop("composition_hash", None)
+        artifact.metadata_json = metadata
+        db.flush()
+
+    project = _get(case, f"/api/v1/translation-projects/{case.project['id']}").get_json()
+    selected = project["project"]["branches"][0]["selected_translation"]
+    assert selected["artifact_id"] == case.initial_artifact_id
+    assert selected["composition_hash"] is None
+    assert _passages(case)["head"]["composition_hash"] is None
 
 
 def test_s3_dry_run_runtime_error_is_not_a_500(case, monkeypatch):
