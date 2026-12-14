@@ -45,12 +45,14 @@
   import {
     cloneReview,
     forgetReviewDraft,
+    holdReviewDraft,
     readReviewDraft,
-    rememberReviewDraft,
     reviewContent,
     reviewDraftKey,
-    sameReviewSource
+    sameReviewSource,
+    settleReviewDraft
   } from './subtitle-review-drafts';
+  import { SubtitleReviewEdits } from './subtitle-review-edits.svelte';
   import GuidedTour from './GuidedTour.svelte';
   import AudioPlayer from './AudioPlayer.svelte';
   import SubtitleEvidencePanel from './SubtitleEvidencePanel.svelte';
@@ -77,7 +79,8 @@
     onclose: () => void;
     onsaved: () => void;
   } = $props();
-  let payload = $state<Payload | null>(null);
+  const edits = new SubtitleReviewEdits();
+  const payload = $derived(edits.payload);
   let catalog = $state<Catalog | null>(null);
   let workflowStages = $state<WorkflowStage[]>([]);
   let usingVersion = $state(false);
@@ -93,17 +96,14 @@
   let comparisonChoice = $state('');
   let comparisonLoading = $state(false);
   let saving = $state(false);
-  let baseline = $state('');
   let pristinePayload = $state<Payload | null>(null);
-  let undoHistory = $state<Payload[]>([]);
   let pendingLeave = $state<(() => void) | null>(null);
   let staleDraft = $state<Payload | null>(null);
   let permitNavigation = false;
   let pendingSave: { signature: string; key: string } | undefined;
   let lastEditorField: HTMLInputElement | HTMLTextAreaElement | null = null;
-  const dirty = $derived(
-    Boolean(payload && baseline && reviewContent(payload) !== baseline)
-  );
+  let heldDraftKey = '';
+  const dirty = $derived(edits.dirty);
   const draftKey = $derived(
     reviewDraftKey(sessionId, reviewPrimaryArtifactId || primaryArtifactId)
   );
@@ -115,21 +115,13 @@
       field instanceof HTMLTextAreaElement
     )
       lastEditorField = field;
-    if (!payload || loading || saving) return;
-    const snapshot = cloneReview(payload);
-    if (reviewContent(undoHistory.at(-1) ?? null) === reviewContent(snapshot))
-      return;
-    undoHistory = [...undoHistory.slice(-19), snapshot];
+    if (loading || saving) return;
+    edits.checkpoint();
   }
 
   function undo() {
     error = '';
-    const previous = undoHistory.at(-1);
-    if (!previous || saving) return;
-    const knownColumns = payload?.columns ?? [];
-    payload = cloneReview(previous);
-    carryActiveRevisionIds(payload.columns, knownColumns);
-    undoHistory = undoHistory.slice(0, -1);
+    if (saving || !edits.undo()) return;
     splitSegment = null;
     splitInspection = null;
   }
@@ -153,9 +145,9 @@
   function discardAndLeave() {
     const action = pendingLeave;
     forgetReviewDraft(draftKey);
-    if (pristinePayload) payload = cloneReview(pristinePayload);
-    baseline = reviewContent(payload);
-    undoHistory = [];
+    if (pristinePayload) edits.payload = cloneReview(pristinePayload);
+    edits.baseline = reviewContent(edits.payload);
+    edits.forgetUndo();
     pendingLeave = null;
     action?.();
   }
@@ -183,9 +175,18 @@
 
   $effect(() => {
     if (!payload || loading || staleDraft) return;
-    if (dirty) rememberReviewDraft(draftKey, payload, baseline, editArtifactId);
-    else forgetReviewDraft(draftKey);
+    // A held draft follows the open review, so it must not outlive its key.
+    if (heldDraftKey !== draftKey) forgetReviewDraft(heldDraftKey);
+    if (dirty) {
+      heldDraftKey = draftKey;
+      holdReviewDraft(draftKey, () => ({
+        payload: edits.payload!,
+        baseline: edits.baseline!,
+        editableArtifactId: editArtifactId
+      }));
+    } else forgetReviewDraft(draftKey);
   });
+  onDestroy(() => settleReviewDraft(heldDraftKey));
   let audioPreview = $state<HTMLAudioElement>();
   let videoPreview = $state<HTMLVideoElement>();
   let captionsUrl = $state('');
@@ -647,15 +648,15 @@
         reviewPrimaryArtifactId = nextPayload.primary_artifact_id;
       }
       pristinePayload = cloneReview(nextPayload);
-      baseline = reviewContent(nextPayload);
+      edits.baseline = reviewContent(nextPayload);
       if (remembered && sameReviewSource(remembered.payload, nextPayload)) {
-        baseline = remembered.baseline;
-        payload = cloneReview(remembered.payload);
-        carryActiveRevisionIds(payload.columns, nextPayload.columns);
+        edits.baseline = remembered.baseline;
+        carryActiveRevisionIds(remembered.payload.columns, nextPayload.columns);
+        edits.payload = remembered.payload;
         editArtifactId = remembered.editableArtifactId;
       } else {
-        if (remembered) staleDraft = cloneReview(remembered.payload);
-        payload = cloneReview(nextPayload);
+        if (remembered) staleDraft = remembered.payload;
+        edits.payload = cloneReview(nextPayload);
       }
       catalog = nextCatalog;
       if (nextWorkflow) workflowStages = nextWorkflow.stages;
@@ -1197,7 +1198,7 @@
         error = `The revision was saved, but refreshing failed. Retry Save to reload the same result. ${error}`;
         return false;
       }
-      undoHistory = [];
+      edits.forgetUndo();
       staleDraft = null;
       pendingSave = undefined;
       saving = false;
@@ -1364,7 +1365,7 @@
       >
       <button
         onclick={undo}
-        disabled={!undoHistory.length || saving}
+        disabled={!edits.canUndo || saving}
         class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm disabled:opacity-40"
         ><Undo2 size={16} /> Undo</button
       >
