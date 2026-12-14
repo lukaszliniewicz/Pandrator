@@ -147,7 +147,9 @@ def attribution_from_principal(
 def attribution_from_actor(actor: object) -> dict[str, Any] | None:
     """Actor-only attribution from a bound execution actor, when there is one.
 
-    Host (CLI) actors have no account, so they record nothing.
+    Host (CLI) actors have no account, so they record nothing. The actor's
+    principal kind travels through, so a project link's write reads
+    ``via: "link"`` rather than the browser it arrived over.
     """
     token_id = getattr(actor, "token_id", None)
     browser_session_id = getattr(actor, "browser_session_id", None)
@@ -157,7 +159,9 @@ def attribution_from_actor(actor: object) -> dict[str, Any] | None:
     return {
         "actor": {
             "user_id": user_id,
-            "via": _via(token_id, browser_session_id, None),
+            "via": _via(
+                token_id, browser_session_id, getattr(actor, "principal_kind", None)
+            ),
             "token_id": token_id,
         },
         "on_behalf_of": None,
