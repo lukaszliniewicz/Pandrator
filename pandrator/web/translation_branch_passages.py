@@ -596,7 +596,20 @@ class BranchPassageWriter:
                             require_current_session_access(
                                 session, branch_session_id, ProjectAction.EDIT
                             )
-                            live_head = session.get(Artifact, plan.live_head.id)
+                            # A real write is guarded by the publication's
+                            # expected hashes; a no-op writes nothing, so it
+                            # checks the head itself. If another write landed
+                            # between planning and this writer, roll the
+                            # reservation back and re-plan once.
+                            branch, _project = resolve_branch(session, branch_id)
+                            live_head = head_artifact(session, branch)
+                            if (
+                                live_head is None
+                                or live_head.id != plan.live_head.id
+                                or _live_revision_number(session, live_head)
+                                != plan.live_revision
+                            ):
+                                raise _RetryWrite
                             response_payload = {
                                 "head": _head_payload(session, live_head),
                                 "applied": plan.applied,

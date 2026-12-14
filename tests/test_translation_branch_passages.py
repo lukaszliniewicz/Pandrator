@@ -1101,6 +1101,48 @@ def test_s3_noop_replay_after_head_moved_and_key_conflict(case):
     assert _head(case)["artifact_id"] == head_b["artifact_id"]
 
 
+def test_s3_noop_race_does_not_store_a_stale_head(case, monkeypatch):
+    # A no-op plans in the snapshot; if another write lands before its writer
+    # opens, the answer must not be stored against the head it replaced.
+    head_a = _head(case)
+    pid = case.english_ids[0]
+    body = _body(case, head_a, [(pid, TRANSLATION_CUES[0], TRANSLATION_CUES[0], {})])
+    database = case.services.database
+    original = database.immediate_session
+    fired = {"done": False}
+    head_b: dict = {}
+
+    def racing_immediate_session(*args, **kwargs):
+        context = original(*args, **kwargs)
+        if not fired["done"]:
+            fired["done"] = True
+            other = _post(case, _body(case, head_a, [
+                (pid, TRANSLATION_CUES[0], "Andere Fassung.", {}),
+            ]), key=str(uuid.uuid4()))
+            assert other.status_code == 201, other.get_json()
+            head_b.update(other.get_json()["head"])
+        return context
+
+    monkeypatch.setattr(database, "immediate_session", racing_immediate_session)
+    key = str(uuid.uuid4())
+    response = _post(case, body, key=key)
+    assert fired["done"] is True
+    assert head_b["artifact_id"] != head_a["artifact_id"]
+    assert response.status_code == 409, response.get_json()
+    error = response.get_json()["error"]
+    assert error["code"] == "head_moved"
+    assert error["details"]["head"]["artifact_id"] == head_b["artifact_id"]
+    assert response.headers.get("Idempotency-Replayed") != "true"
+
+    # The failed request kept no answer: a retry must not replay head A.
+    monkeypatch.setattr(database, "immediate_session", original)
+    retry = _post(case, body, key=key)
+    assert retry.status_code == 409, retry.get_json()
+    assert retry.get_json()["error"]["details"]["head"]["artifact_id"] == head_b["artifact_id"]
+    assert retry.headers.get("Idempotency-Replayed") != "true"
+    assert _head(case)["artifact_id"] == head_b["artifact_id"]
+
+
 def test_s3_dry_run_runtime_error_is_not_a_500(case, monkeypatch):
     def boom(*args, **kwargs):
         raise RuntimeError("Subtitle document head changed; refresh the review.")
