@@ -5,19 +5,38 @@ from __future__ import annotations
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 from flask import jsonify, request
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy.exc import IntegrityError
 
-from .access.contracts import AccessContext, ProjectAction, ProjectNotFound
+from .access.contracts import AccessContext, AccessDenied, ProjectAction, ProjectNotFound
 from .access.session_policy import require_session_access
 from .access.translation_project_policy import require_translation_project_access
 from .http_serialization import job_payload
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
+from .models import TranslationProjectBranch
 from .project_readiness import enrich_project_payload
 from .session_routes import session_project_memberships
 from .settings_policy import RevisionConflict
+from .translation_branch_passages import (
+    BranchPassageWriter,
+    HeadMoved,
+    NoSelectedTranslation,
+    PassageInvalid,
+    list_revisions,
+    read_passages,
+    resolve_branch,
+)
 from .translation_project_jobs import TRANSLATION_PROJECT_CREATE_JOB_KIND
 from .translation_project_summary import get_compact_project, get_compact_session_project
 from .translation_projects import (
@@ -81,6 +100,249 @@ class TranslationProjectRenameRequest(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+class BranchPassageWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=120)
+    expected_text_sha256: str = Field(
+        min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$"
+    )
+    # Length is judged on the trimmed text by the write itself, so an
+    # over-long text answers passage_invalid rather than a schema error.
+    text: str = Field(max_length=1_000_000)
+    review_state: Literal["clear", "uncertain"] | None = None
+    review_note: str | None = Field(default=None, max_length=4_000)
+
+
+class BranchOnBehalfAcceptedBy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject: str = Field(min_length=1, max_length=191, pattern=r"^[A-Za-z0-9._:/-]+$")
+    name: str = Field(min_length=1, max_length=120)
+
+
+class BranchOnBehalfOf(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    system: str = Field(min_length=1, max_length=80)
+    subject: str = Field(min_length=1, max_length=191, pattern=r"^[A-Za-z0-9._:/-]+$")
+    name: str = Field(min_length=1, max_length=120)
+    written_as: Literal["person", "model"]
+    accepted_by: BranchOnBehalfAcceptedBy | None = None
+    worker: str | None = Field(default=None, min_length=1, max_length=255)
+
+
+class BranchPassagesWriteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_head_artifact_id: str = Field(min_length=1, max_length=80)
+    expected_head_revision: int = Field(ge=1, strict=True)
+    passages: list[BranchPassageWrite] = Field(min_length=1, max_length=5_000)
+    rebase: Literal["none", "passages"]
+    # Required, as section 7 shows it: an S3 write always asserts on whose
+    # behalf it was written, person or model.
+    on_behalf_of: BranchOnBehalfOf
+    note: str = Field(default="", max_length=2_000)
+    dry_run: StrictBool = False
+
+    @model_validator(mode="after")
+    def _unique_passages(self) -> "BranchPassagesWriteRequest":
+        ids = [passage.id for passage in self.passages]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Passage ids must be unique in one write.")
+        return self
+
+
+class RevisionAttributionActor(BaseModel):
+    """The ``actor`` half of Attribution A, from the request's principal."""
+
+    user_id: str
+    via: Literal["browser", "token", "link"]
+    token_id: str | None
+
+
+class RevisionAttribution(BaseModel):
+    """Attribution A as a revision stores it."""
+
+    actor: RevisionAttributionActor
+    on_behalf_of: BranchOnBehalfOf | None
+    note: str
+
+
+class BranchPassageHead(BaseModel):
+    """The translation revision S2 serves and S3 writes onto."""
+
+    artifact_id: str
+    revision_id: str | None
+    revision: int | None
+    content_hash: str | None
+    composition_hash: str | None
+    created_at: str
+    attribution: RevisionAttribution | None
+
+
+class BranchPassageSource(BaseModel):
+    artifact_id: str
+    content_hash: str | None
+
+
+class BranchPassageMedia(BaseModel):
+    artifact_id: str
+    kind: Literal["video", "audio"]
+    mime_type: str
+    media_edit_revision_id: str | None
+
+
+class BranchPassage(BaseModel):
+    """One passage of a translation revision, with its English beside it."""
+
+    id: str
+    ordinal: int
+    start_ms: int
+    end_ms: int
+    text: str
+    text_sha256: str
+    source_text: str | None
+    source_sha256: str | None
+    speaker: str | None
+    review_state: str
+    review_note: str
+
+
+class BranchPassagesResponse(BaseModel):
+    """S2's answer."""
+
+    branch_id: str
+    session_id: str
+    project_id: str
+    source_language: str | None
+    target_language: str | None
+    head: BranchPassageHead
+    source: BranchPassageSource
+    media: BranchPassageMedia | None
+    total: int
+    offset: int
+    limit: int
+    passages: list[BranchPassage]
+
+
+class BranchPassageConflict(BaseModel):
+    id: str
+    reason: Literal["changed", "gone"]
+    current_text: str | None
+    current_sha256: str | None
+
+
+class BranchPassagesWriteResponse(BaseModel):
+    """S3's answer, for a dry run and for a written revision alike."""
+
+    head: BranchPassageHead
+    applied: list[str]
+    conflicts: list[BranchPassageConflict]
+    rebased_from: str | None
+
+
+class BranchPassageInvalidItem(BaseModel):
+    id: str
+    reason: Literal["unknown_passage", "empty", "too_long"]
+
+
+class BranchPassageInvalidDetails(BaseModel):
+    passages: list[BranchPassageInvalidItem]
+
+
+class BranchPassageInvalidErrorBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: Literal["passage_invalid"]
+    message: str
+    details: BranchPassageInvalidDetails
+    request_id: str
+
+
+class BranchPassageInvalidError(BaseModel):
+    error: BranchPassageInvalidErrorBody
+
+
+class BranchPassageValidationErrorBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: Literal["validation_error"]
+    message: str
+    details: None = None
+    request_id: str
+
+
+class BranchPassageValidationError(BaseModel):
+    """The request-validation failure answered before the writer runs."""
+
+    error: BranchPassageValidationErrorBody
+
+
+class BranchHeadMovedDetails(BaseModel):
+    head: BranchPassageHead | None
+    conflicts: list[BranchPassageConflict]
+
+
+class BranchHeadMovedErrorBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: Literal["head_moved"]
+    message: str
+    details: BranchHeadMovedDetails
+    request_id: str
+
+
+class BranchHeadMovedError(BaseModel):
+    error: BranchHeadMovedErrorBody
+
+
+class BranchIdempotencyConflictDetails(BaseModel):
+    retryable: bool
+
+
+class BranchIdempotencyConflictErrorBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: Literal["idempotency_key_conflict"]
+    message: str
+    details: BranchIdempotencyConflictDetails
+    request_id: str
+
+
+class BranchIdempotencyConflictError(BaseModel):
+    error: BranchIdempotencyConflictErrorBody
+
+
+class BranchRevisionConflictErrorBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: Literal["revision_conflict"]
+    message: str
+    details: None = None
+    request_id: str
+
+
+class BranchRevisionConflictError(BaseModel):
+    """A write that failed against a head that did not move."""
+
+    error: BranchRevisionConflictErrorBody
+
+
+class BranchRevisionItem(BaseModel):
+    artifact_id: str
+    revision: int | None
+    created_at: str
+    selected: bool
+    attribution: RevisionAttribution | None
+
+
+class BranchRevisionsResponse(BaseModel):
+    """S4's answer, newest first."""
+
+    items: list[BranchRevisionItem]
+
+
 PROJECT_SCHEMAS = {
     model.__name__: model
     for model in (
@@ -89,6 +351,35 @@ PROJECT_SCHEMAS = {
         TranslationBranchesCreateRequest,
         TranslationProjectSourceUpdateRequest,
         TranslationProjectRenameRequest,
+        BranchPassageWrite,
+        BranchOnBehalfAcceptedBy,
+        BranchOnBehalfOf,
+        BranchPassagesWriteRequest,
+        RevisionAttributionActor,
+        RevisionAttribution,
+        BranchPassageHead,
+        BranchPassageSource,
+        BranchPassageMedia,
+        BranchPassage,
+        BranchPassagesResponse,
+        BranchPassageConflict,
+        BranchPassagesWriteResponse,
+        BranchPassageInvalidItem,
+        BranchPassageInvalidDetails,
+        BranchPassageInvalidErrorBody,
+        BranchPassageInvalidError,
+        BranchPassageValidationErrorBody,
+        BranchPassageValidationError,
+        BranchHeadMovedDetails,
+        BranchHeadMovedErrorBody,
+        BranchHeadMovedError,
+        BranchIdempotencyConflictDetails,
+        BranchIdempotencyConflictErrorBody,
+        BranchIdempotencyConflictError,
+        BranchRevisionConflictErrorBody,
+        BranchRevisionConflictError,
+        BranchRevisionItem,
+        BranchRevisionsResponse,
     )
 }
 
@@ -126,6 +417,24 @@ def translation_project_paths() -> dict:
             "post",
             "createTranslationProjectBranches",
             TranslationBranchesCreateRequest,
+        ),
+        (
+            "/api/v1/translation-branches/{branchId}/passages",
+            "get",
+            "getTranslationBranchPassages",
+            None,
+        ),
+        (
+            "/api/v1/translation-branches/{branchId}/passages",
+            "post",
+            "saveTranslationBranchPassages",
+            BranchPassagesWriteRequest,
+        ),
+        (
+            "/api/v1/translation-branches/{branchId}/revisions",
+            "get",
+            "listTranslationBranchRevisions",
+            None,
         ),
     )
     for path, method, operation_id, model in specifications:
@@ -185,6 +494,107 @@ def translation_project_paths() -> dict:
     create["responses"]["200"]["description"] = (
         "Translation project state; returned when run_as_job is false"
     )
+
+    def body(description: str, *names: str) -> dict:
+        reference = (
+            {"$ref": f"#/components/schemas/{names[0]}"}
+            if len(names) == 1
+            else {
+                "anyOf": [
+                    {"$ref": f"#/components/schemas/{name}"} for name in names
+                ]
+            }
+        )
+        return {
+            "description": description,
+            "content": {"application/json": {"schema": reference}},
+        }
+
+    def paging(default_limit: int) -> list[dict]:
+        return [
+            {
+                "name": "offset",
+                "in": "query",
+                "required": False,
+                "schema": {"type": "integer", "minimum": 0, "default": 0},
+            },
+            {
+                "name": "limit",
+                "in": "query",
+                "required": False,
+                "schema": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5_000,
+                    "default": default_limit,
+                },
+            },
+        ]
+
+    passages = paths["/api/v1/translation-branches/{branchId}/passages"]
+    passages["get"]["parameters"] = [
+        *paging(200),
+        {
+            "name": "artifact_id",
+            "in": "query",
+            "required": False,
+            "schema": {"type": "string", "minLength": 1, "maxLength": 80},
+            "description": (
+                "Read this revision instead of the live head. The response head then "
+                "describes the requested revision, not the live write target."
+            ),
+        },
+    ]
+    passages["get"]["responses"] = {
+        "200": body(
+            "The head's passages with their English, paged; with artifact_id the "
+            "requested revision's",
+            "BranchPassagesResponse",
+        ),
+        "403": {"description": "Current action authority required"},
+        "404": {"description": "Branch, artifact, or selected translation not found"},
+        "422": {"description": "Invalid paging"},
+    }
+    passages["post"]["security"] = [
+        {"cookieAuth": []},
+        {"bearerToken": []},
+        {"nativeOAuth": ["app.read", "app.write"]},
+    ]
+    passages["post"]["responses"] = {
+        "200": body(
+            "Dry run: the sparse write as it would land", "BranchPassagesWriteResponse"
+        ),
+        "201": body(
+            "The written revision, or the live head for a write that changed nothing",
+            "BranchPassagesWriteResponse",
+        ),
+        "400": {"description": "An idempotency key is required or invalid"},
+        "403": {"description": "Current action authority required"},
+        "404": {"description": "Branch not found"},
+        "409": body(
+            "The head moved, this key was used with another body, or the write "
+            "failed against an unmoved head",
+            "BranchHeadMovedError",
+            "BranchIdempotencyConflictError",
+            "BranchRevisionConflictError",
+        ),
+        "422": body(
+            "Passages that cannot be written as sent, or an invalid request body",
+            "BranchPassageInvalidError",
+            "BranchPassageValidationError",
+        ),
+    }
+    revisions = paths["/api/v1/translation-branches/{branchId}/revisions"]
+    revisions["get"]["parameters"] = paging(50)
+    revisions["get"]["responses"] = {
+        "200": body(
+            "The branch's translation revisions, newest first",
+            "BranchRevisionsResponse",
+        ),
+        "403": {"description": "Current action authority required"},
+        "404": {"description": "Branch not found"},
+        "422": {"description": "Invalid paging"},
+    }
     return paths
 
 
@@ -231,6 +641,25 @@ def register_translation_project_routes(
         if view not in {"full", "compact"}:
             raise ValueError("view must be full or compact.")
         return view == "compact"
+
+    def authorize_branch(db, branch_id, action):
+        branch = db.get(TranslationProjectBranch, branch_id)
+        if branch is None:
+            raise ProjectNotFound()
+        require_translation_project_access(
+            db, access_context(), branch.project_id, action
+        )
+        return branch
+
+    def branch_page_params(default_limit: int) -> tuple[int, int]:
+        try:
+            offset = int(request.args.get("offset", "0"))
+            limit = int(request.args.get("limit", str(default_limit)))
+        except ValueError:
+            raise ValueError("offset and limit must be integers.") from None
+        if offset < 0 or not 1 <= limit <= 5_000:
+            raise ValueError("offset must be at least 0 and limit between 1 and 5000.")
+        return offset, limit
 
     def authorize(db, resource_id, *, session_resource, action):
         if session_resource:
@@ -543,6 +972,97 @@ def register_translation_project_routes(
                 session_forks=services.session_forks, paths=services.paths,
             ),
         )
+
+    @app.get("/api/v1/translation-branches/<branch_id>/passages")
+    @require_auth
+    def translation_branch_passages_get(branch_id):
+        try:
+            offset, limit = branch_page_params(200)
+            with services.database.snapshot_session() as db:
+                authorize_branch(db, branch_id, ProjectAction.READ)
+                branch, project = resolve_branch(db, branch_id)
+                return jsonify(
+                    read_passages(
+                        db, branch, project,
+                        artifact_id=request.args.get("artifact_id") or None,
+                        offset=offset, limit=limit,
+                    )
+                )
+        except AccessDenied:
+            return error_response("forbidden", "The requested action is not permitted.", 403)
+        except NoSelectedTranslation:
+            return error_response(
+                "not_found", "The branch has no selected translation.", 404
+            )
+        except (KeyError, ValueError) as error:
+            return failure(error)
+
+    @app.get("/api/v1/translation-branches/<branch_id>/revisions")
+    @require_auth
+    def translation_branch_revisions_get(branch_id):
+        try:
+            offset, limit = branch_page_params(50)
+            with services.database.snapshot_session() as db:
+                authorize_branch(db, branch_id, ProjectAction.READ)
+                branch, _project = resolve_branch(db, branch_id)
+                return jsonify(list_revisions(db, branch, offset=offset, limit=limit))
+        except AccessDenied:
+            return error_response("forbidden", "The requested action is not permitted.", 403)
+        except (KeyError, ValueError) as error:
+            return failure(error)
+
+    @app.post("/api/v1/translation-branches/<branch_id>/passages")
+    @require_auth
+    def translation_branch_passages_post(branch_id):
+        payload = parsed(BranchPassagesWriteRequest)
+        if not isinstance(payload, dict):
+            return payload
+        try:
+            services.idempotency.validate_key(request.headers.get("Idempotency-Key"))
+        except ValueError as error:
+            return error_response("idempotency_key_required", str(error), 400)
+        acting = principal()
+        if acting is None:
+            return error_response("forbidden", "The requested action is not permitted.", 403)
+
+        def authorize_write(db, action):
+            authorize_branch(db, branch_id, action)
+
+        writer = BranchPassageWriter(services)
+        try:
+            body, status, replayed = writer.write(
+                principal=acting,
+                branch_id=branch_id,
+                body=payload,
+                idempotency_key=request.headers.get("Idempotency-Key"),
+                authorize=authorize_write,
+            )
+        except PassageInvalid as error:
+            return error_response(
+                "passage_invalid", str(error), 422, {"passages": error.passages}
+            )
+        except HeadMoved as error:
+            return error_response(
+                "head_moved", str(error), 409,
+                {"head": error.head, "conflicts": error.conflicts},
+            )
+        except IdempotencyConflict as error:
+            return error_response(
+                "idempotency_key_conflict", str(error), 409, {"retryable": error.retryable}
+            )
+        except IdempotencyInProgress as error:
+            return error_response(error.code, str(error), 409, {"retryable": error.retryable})
+        except AccessDenied:
+            return error_response("forbidden", "The requested action is not permitted.", 403)
+        except RuntimeError as error:
+            return error_response("revision_conflict", str(error), 409)
+        except (KeyError, ValueError) as error:
+            return failure(error)
+        response = jsonify(body)
+        response.status_code = status
+        if replayed:
+            response.headers["Idempotency-Replayed"] = "true"
+        return response
 
     @app.post("/api/v1/translation-projects/<project_id>/source")
     @require_auth

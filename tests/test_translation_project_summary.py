@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -12,6 +14,7 @@ from sqlalchemy.orm import Session
 from pandrator.web import models as m
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
+from pandrator.web.openapi import build_openapi_document
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.translation_project_routes import translation_project_paths
 from pandrator.web.translation_project_summary import get_compact_project
@@ -515,3 +518,113 @@ def test_openapi_documents_compact_get_views_only():
         paths["/api/v1/sessions/{sessionId}/translation-project"]["post"]["parameters"][0]["name"]
         == "Idempotency-Key"
     )
+
+
+def _reference(schema: str) -> dict:
+    return {"$ref": f"#/components/schemas/{schema}"}
+
+
+def _response_schema(operation: dict, status: str) -> dict:
+    return operation["responses"][status]["content"]["application/json"]["schema"]
+
+
+def test_openapi_declares_branch_passage_response_shapes():
+    document = build_openapi_document()
+    paths = document["paths"]
+    passages = paths["/api/v1/translation-branches/{branchId}/passages"]
+    revisions = paths["/api/v1/translation-branches/{branchId}/revisions"]
+    assert _response_schema(passages["get"], "200") == _reference(
+        "BranchPassagesResponse"
+    )
+    write = passages["post"]
+    for status in ("200", "201"):
+        assert _response_schema(write, status) == _reference(
+            "BranchPassagesWriteResponse"
+        )
+    assert _response_schema(write, "422") == {
+        "anyOf": [
+            _reference("BranchPassageInvalidError"),
+            _reference("BranchPassageValidationError"),
+        ]
+    }
+    assert _response_schema(write, "409") == {
+        "anyOf": [
+            _reference("BranchHeadMovedError"),
+            _reference("BranchIdempotencyConflictError"),
+            _reference("BranchRevisionConflictError"),
+        ]
+    }
+    assert _response_schema(revisions["get"], "200") == _reference(
+        "BranchRevisionsResponse"
+    )
+
+    passage_parameters = {
+        item["name"]: item for item in passages["get"]["parameters"]
+    }
+    assert "view" not in passage_parameters
+    assert {"offset", "limit", "artifact_id"} <= set(passage_parameters)
+    assert passage_parameters["artifact_id"]["in"] == "query"
+    assert passage_parameters["artifact_id"]["required"] is False
+    assert "head" in passage_parameters["artifact_id"]["description"]
+    revision_parameters = {
+        item["name"] for item in revisions["get"]["parameters"]
+    }
+    assert revision_parameters == {"offset", "limit", "branchId"}
+    scopes = {
+        tuple(entry["nativeOAuth"])
+        for entry in write["security"]
+        if "nativeOAuth" in entry
+    }
+    assert scopes == {("app.read", "app.write")}
+
+    schemas = document["components"]["schemas"]
+    assert schemas["BranchPassagesResponse"]["required"] == [
+        "branch_id",
+        "session_id",
+        "project_id",
+        "source_language",
+        "target_language",
+        "head",
+        "source",
+        "media",
+        "total",
+        "offset",
+        "limit",
+        "passages",
+    ]
+    assert schemas["BranchPassage"]["required"] == [
+        "id",
+        "ordinal",
+        "start_ms",
+        "end_ms",
+        "text",
+        "text_sha256",
+        "source_text",
+        "source_sha256",
+        "speaker",
+        "review_state",
+        "review_note",
+    ]
+    assert schemas["BranchPassagesWriteResponse"]["required"] == [
+        "head",
+        "applied",
+        "conflicts",
+        "rebased_from",
+    ]
+    assert schemas["BranchRevisionItem"]["required"] == [
+        "artifact_id",
+        "revision",
+        "created_at",
+        "selected",
+        "attribution",
+    ]
+    checked_in = json.loads(
+        (Path(__file__).resolve().parents[1] / "openapi.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    for path in (
+        "/api/v1/translation-branches/{branchId}/passages",
+        "/api/v1/translation-branches/{branchId}/revisions",
+    ):
+        assert checked_in["paths"][path] == paths[path]

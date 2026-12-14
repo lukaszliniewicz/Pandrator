@@ -91,7 +91,7 @@ def test_explicit_null_narrator_selection_is_a_copyable_current_state(design):
     snapshot = capture_source(f, source)
     assert snapshot.ready, snapshot.blockers
     state = json.loads(snapshot.state_json)
-    assert state["schema_version"] == COPY_STATE_VERSION == 15
+    assert state["schema_version"] == COPY_STATE_VERSION == 16
     references = state["rows"]["project_speech_references"]
     assert len(references) == 1 and references[0]["slot_key"] == "tts"
     assert references[0]["binding_json"]["voice"] == "saved-null-narrator"
@@ -268,7 +268,7 @@ def test_already_admitted_legacy_copy_runs_from_its_frozen_state(design, monkeyp
             ),
             202,
         )
-    assert capture.COPY_STATE_VERSION == 15
+    assert capture.COPY_STATE_VERSION == 16
     worker = Worker(
         f.services.jobs, f"queued-format{version}-copy-worker", f.services.workflow_handlers.handlers()
     )

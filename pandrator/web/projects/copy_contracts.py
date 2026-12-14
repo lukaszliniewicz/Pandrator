@@ -11,8 +11,14 @@ from sqlalchemy.orm import Session
 from .copy_outputs import SAVED_SPEECH_ROLE
 
 PROJECT_COPY_JOB_KIND = "project.copy.current"
-COPY_STATE_VERSION = 15
-SUPPORTED_COPY_STATE_VERSIONS = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, COPY_STATE_VERSION})
+COPY_STATE_VERSION = 16
+SUPPORTED_COPY_STATE_VERSIONS = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, COPY_STATE_VERSION})
+# Destination connection bindings joined the frozen state at version 6 and
+# every later version keeps them. One set, so a new version cannot be added
+# to the current contract and silently left out of the decoder or publisher.
+CONNECTION_BOUND_VERSIONS = frozenset(
+    version for version in SUPPORTED_COPY_STATE_VERSIONS if version >= 6
+)
 
 _MESSAGES = {
     "copy_connection_unavailable": "A selected destination model is unavailable. Choose an enabled model in that workspace.",

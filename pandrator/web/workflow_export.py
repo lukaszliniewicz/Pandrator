@@ -12,6 +12,7 @@ from typing import Any, Callable
 
 from pandrator.logic.media_input_policy import media_work_timeout_seconds
 
+from .artifact_lineage import translation_lineage
 from .export_inputs import (
     resolve_export_inputs,
     select_generated_audio,
@@ -254,6 +255,17 @@ def export(
                 item, record=record, settings=settings, track_count=len(selected_subtitles)
             )
 
+        def lineage_metadata(item: Artifact) -> dict[str, Any]:
+            """The translation this track was made from, for import checks."""
+            with context.database.session() as session:
+                lineage = translation_lineage(session, item.id)
+            if lineage is None:
+                return {}
+            return {
+                "source_translation_artifact_id": lineage[0],
+                "source_translation_revision": lineage[1],
+            }
+
         if export_mode in {"subtitles", "text"}:
             if not selected_subtitles:
                 raise ValueError(
@@ -325,6 +337,7 @@ def export(
                                     "title": title,
                                     "source_role": source_role,
                                     "subtitle_diagnostics": diagnostics,
+                                    **lineage_metadata(item),
                                 },
                             )
                         produced.append(exported)
@@ -362,6 +375,7 @@ def export(
                                 "title": title,
                                 "source_role": source_role,
                                 "subtitle_diagnostics": diagnostics,
+                                **lineage_metadata(item),
                             },
                         )
                     produced.append(exported)
@@ -445,6 +459,7 @@ def export(
                             )
                             or item.role,
                             "subtitle_diagnostics": diagnostics,
+                            **lineage_metadata(item),
                         },
                     )
                 produced.append(exported)

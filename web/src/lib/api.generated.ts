@@ -4849,6 +4849,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/translation-branches/{branchId}/passages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getTranslationBranchPassages"];
+        put?: never;
+        post: operations["saveTranslationBranchPassages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/translation-branches/{branchId}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTranslationBranchRevisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/translation-project-operations/{operationId}": {
         parameters: {
             query?: never;
@@ -5809,7 +5841,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.16.2
+             * @default 0.17.0
              */
             application_version?: string;
             /** Canonical Origin */
@@ -5942,6 +5974,345 @@ export interface components {
         BootstrapRequest: {
             /** Token */
             token: string;
+        };
+        /** BranchHeadMovedDetails */
+        BranchHeadMovedDetails: {
+            /** Conflicts */
+            conflicts: components["schemas"]["BranchPassageConflict"][];
+            head: components["schemas"]["BranchPassageHead"] | null;
+        };
+        /** BranchHeadMovedError */
+        BranchHeadMovedError: {
+            error: components["schemas"]["BranchHeadMovedErrorBody"];
+        };
+        /** BranchHeadMovedErrorBody */
+        BranchHeadMovedErrorBody: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "head_moved";
+            details: components["schemas"]["BranchHeadMovedDetails"];
+            /** Message */
+            message: string;
+            /** Request Id */
+            request_id: string;
+        };
+        /** BranchIdempotencyConflictDetails */
+        BranchIdempotencyConflictDetails: {
+            /** Retryable */
+            retryable: boolean;
+        };
+        /** BranchIdempotencyConflictError */
+        BranchIdempotencyConflictError: {
+            error: components["schemas"]["BranchIdempotencyConflictErrorBody"];
+        };
+        /** BranchIdempotencyConflictErrorBody */
+        BranchIdempotencyConflictErrorBody: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "idempotency_key_conflict";
+            details: components["schemas"]["BranchIdempotencyConflictDetails"];
+            /** Message */
+            message: string;
+            /** Request Id */
+            request_id: string;
+        };
+        /** BranchOnBehalfAcceptedBy */
+        BranchOnBehalfAcceptedBy: {
+            /** Name */
+            name: string;
+            /** Subject */
+            subject: string;
+        };
+        /** BranchOnBehalfOf */
+        BranchOnBehalfOf: {
+            /** @default null */
+            accepted_by?: components["schemas"]["BranchOnBehalfAcceptedBy"] | null;
+            /** Name */
+            name: string;
+            /** Subject */
+            subject: string;
+            /** System */
+            system: string;
+            /**
+             * Worker
+             * @default null
+             */
+            worker?: string | null;
+            /**
+             * Written As
+             * @enum {string}
+             */
+            written_as: "person" | "model";
+        };
+        /**
+         * BranchPassage
+         * @description One passage of a translation revision, with its English beside it.
+         */
+        BranchPassage: {
+            /** End Ms */
+            end_ms: number;
+            /** Id */
+            id: string;
+            /** Ordinal */
+            ordinal: number;
+            /** Review Note */
+            review_note: string;
+            /** Review State */
+            review_state: string;
+            /** Source Sha256 */
+            source_sha256: string | null;
+            /** Source Text */
+            source_text: string | null;
+            /** Speaker */
+            speaker: string | null;
+            /** Start Ms */
+            start_ms: number;
+            /** Text */
+            text: string;
+            /** Text Sha256 */
+            text_sha256: string;
+        };
+        /** BranchPassageConflict */
+        BranchPassageConflict: {
+            /** Current Sha256 */
+            current_sha256: string | null;
+            /** Current Text */
+            current_text: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "changed" | "gone";
+        };
+        /**
+         * BranchPassageHead
+         * @description The translation revision S2 serves and S3 writes onto.
+         */
+        BranchPassageHead: {
+            /** Artifact Id */
+            artifact_id: string;
+            attribution: components["schemas"]["RevisionAttribution"] | null;
+            /** Composition Hash */
+            composition_hash: string | null;
+            /** Content Hash */
+            content_hash: string | null;
+            /** Created At */
+            created_at: string;
+            /** Revision */
+            revision: number | null;
+            /** Revision Id */
+            revision_id: string | null;
+        };
+        /** BranchPassageInvalidDetails */
+        BranchPassageInvalidDetails: {
+            /** Passages */
+            passages: components["schemas"]["BranchPassageInvalidItem"][];
+        };
+        /** BranchPassageInvalidError */
+        BranchPassageInvalidError: {
+            error: components["schemas"]["BranchPassageInvalidErrorBody"];
+        };
+        /** BranchPassageInvalidErrorBody */
+        BranchPassageInvalidErrorBody: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "passage_invalid";
+            details: components["schemas"]["BranchPassageInvalidDetails"];
+            /** Message */
+            message: string;
+            /** Request Id */
+            request_id: string;
+        };
+        /** BranchPassageInvalidItem */
+        BranchPassageInvalidItem: {
+            /** Id */
+            id: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "unknown_passage" | "empty" | "too_long";
+        };
+        /** BranchPassageMedia */
+        BranchPassageMedia: {
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "video" | "audio";
+            /** Media Edit Revision Id */
+            media_edit_revision_id: string | null;
+            /** Mime Type */
+            mime_type: string;
+        };
+        /** BranchPassageSource */
+        BranchPassageSource: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Content Hash */
+            content_hash: string | null;
+        };
+        /**
+         * BranchPassageValidationError
+         * @description The request-validation failure answered before the writer runs.
+         */
+        BranchPassageValidationError: {
+            error: components["schemas"]["BranchPassageValidationErrorBody"];
+        };
+        /** BranchPassageValidationErrorBody */
+        BranchPassageValidationErrorBody: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "validation_error";
+            /**
+             * Details
+             * @default null
+             */
+            details?: null;
+            /** Message */
+            message: string;
+            /** Request Id */
+            request_id: string;
+        };
+        /** BranchPassageWrite */
+        BranchPassageWrite: {
+            /** Expected Text Sha256 */
+            expected_text_sha256: string;
+            /** Id */
+            id: string;
+            /**
+             * Review Note
+             * @default null
+             */
+            review_note?: string | null;
+            /**
+             * Review State
+             * @default null
+             */
+            review_state?: ("clear" | "uncertain") | null;
+            /** Text */
+            text: string;
+        };
+        /**
+         * BranchPassagesResponse
+         * @description S2's answer.
+         */
+        BranchPassagesResponse: {
+            /** Branch Id */
+            branch_id: string;
+            head: components["schemas"]["BranchPassageHead"];
+            /** Limit */
+            limit: number;
+            media: components["schemas"]["BranchPassageMedia"] | null;
+            /** Offset */
+            offset: number;
+            /** Passages */
+            passages: components["schemas"]["BranchPassage"][];
+            /** Project Id */
+            project_id: string;
+            /** Session Id */
+            session_id: string;
+            source: components["schemas"]["BranchPassageSource"];
+            /** Source Language */
+            source_language: string | null;
+            /** Target Language */
+            target_language: string | null;
+            /** Total */
+            total: number;
+        };
+        /** BranchPassagesWriteRequest */
+        BranchPassagesWriteRequest: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run?: boolean;
+            /** Expected Head Artifact Id */
+            expected_head_artifact_id: string;
+            /** Expected Head Revision */
+            expected_head_revision: number;
+            /**
+             * Note
+             * @default
+             */
+            note?: string;
+            on_behalf_of: components["schemas"]["BranchOnBehalfOf"];
+            /** Passages */
+            passages: components["schemas"]["BranchPassageWrite"][];
+            /**
+             * Rebase
+             * @enum {string}
+             */
+            rebase: "none" | "passages";
+        };
+        /**
+         * BranchPassagesWriteResponse
+         * @description S3's answer, for a dry run and for a written revision alike.
+         */
+        BranchPassagesWriteResponse: {
+            /** Applied */
+            applied: string[];
+            /** Conflicts */
+            conflicts: components["schemas"]["BranchPassageConflict"][];
+            head: components["schemas"]["BranchPassageHead"];
+            /** Rebased From */
+            rebased_from: string | null;
+        };
+        /**
+         * BranchRevisionConflictError
+         * @description A write that failed against a head that did not move.
+         */
+        BranchRevisionConflictError: {
+            error: components["schemas"]["BranchRevisionConflictErrorBody"];
+        };
+        /** BranchRevisionConflictErrorBody */
+        BranchRevisionConflictErrorBody: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "revision_conflict";
+            /**
+             * Details
+             * @default null
+             */
+            details?: null;
+            /** Message */
+            message: string;
+            /** Request Id */
+            request_id: string;
+        };
+        /** BranchRevisionItem */
+        BranchRevisionItem: {
+            /** Artifact Id */
+            artifact_id: string;
+            attribution: components["schemas"]["RevisionAttribution"] | null;
+            /** Created At */
+            created_at: string;
+            /** Revision */
+            revision: number | null;
+            /** Selected */
+            selected: boolean;
+        };
+        /**
+         * BranchRevisionsResponse
+         * @description S4's answer, newest first.
+         */
+        BranchRevisionsResponse: {
+            /** Items */
+            items: components["schemas"]["BranchRevisionItem"][];
         };
         /** BundleExportRequest */
         BundleExportRequest: {
@@ -9383,6 +9754,31 @@ export interface components {
             segment_id: string;
             /** Source Artifact Id */
             source_artifact_id: string;
+        };
+        /**
+         * RevisionAttribution
+         * @description Attribution A as a revision stores it.
+         */
+        RevisionAttribution: {
+            actor: components["schemas"]["RevisionAttributionActor"];
+            /** Note */
+            note: string;
+            on_behalf_of: components["schemas"]["BranchOnBehalfOf"] | null;
+        };
+        /**
+         * RevisionAttributionActor
+         * @description The ``actor`` half of Attribution A, from the request's principal.
+         */
+        RevisionAttributionActor: {
+            /** Token Id */
+            token_id: string | null;
+            /** User Id */
+            user_id: string;
+            /**
+             * Via
+             * @enum {string}
+             */
+            via: "browser" | "token" | "link";
         };
         /** RuntimeTranscriptionSelection */
         RuntimeTranscriptionSelection: {
@@ -26405,6 +26801,176 @@ export interface operations {
             };
             /** @description Temporary data expired or was deleted */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTranslationBranchPassages: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+                /** @description Read this revision instead of the live head. The response head then describes the requested revision, not the live write target. */
+                artifact_id?: string;
+            };
+            header?: never;
+            path: {
+                branchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The head's passages with their English, paged; with artifact_id the requested revision's */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchPassagesResponse"];
+                };
+            };
+            /** @description Current action authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Branch, artifact, or selected translation not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid paging */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    saveTranslationBranchPassages: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                branchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BranchPassagesWriteRequest"];
+            };
+        };
+        responses: {
+            /** @description Dry run: the sparse write as it would land */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchPassagesWriteResponse"];
+                };
+            };
+            /** @description The written revision, or the live head for a write that changed nothing */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchPassagesWriteResponse"];
+                };
+            };
+            /** @description An idempotency key is required or invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Current action authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Branch not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The head moved, this key was used with another body, or the write failed against an unmoved head */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchHeadMovedError"] | components["schemas"]["BranchIdempotencyConflictError"] | components["schemas"]["BranchRevisionConflictError"];
+                };
+            };
+            /** @description Passages that cannot be written as sent, or an invalid request body */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchPassageInvalidError"] | components["schemas"]["BranchPassageValidationError"];
+                };
+            };
+        };
+    };
+    listTranslationBranchRevisions: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                branchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The branch's translation revisions, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchRevisionsResponse"];
+                };
+            };
+            /** @description Current action authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Branch not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid paging */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

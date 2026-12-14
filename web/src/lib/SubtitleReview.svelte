@@ -21,6 +21,7 @@
     X
   } from '@lucide/svelte';
   import { ApiError } from './api';
+  import { appState } from './app-state.svelte';
   import { artifactApi, jobApi, sessionApi } from './domain-api';
   import type {
     SubtitleComparisonRow as Row,
@@ -28,6 +29,7 @@
     SubtitleReviewCatalogItem as CatalogItem,
     SubtitleReviewColumn as ReviewColumn,
     SubtitleReviewPayload as Payload,
+    SubtitleAttribution,
     SubtitleEvidenceCandidate,
     SubtitleEvidenceRecord,
     SubtitleSegment as Segment,
@@ -502,6 +504,34 @@
     checkpoint();
     segment.review_state = 'clear';
     segment.review_note = '';
+  }
+
+  function attributionLine(attribution?: SubtitleAttribution | null) {
+    if (!attribution) return '';
+    const behalf = attribution.on_behalf_of;
+    if (behalf?.written_as === 'model') {
+      return behalf.system === 'iarf-network'
+        ? 'A model, through the IARF Network'
+        : 'A model';
+    }
+    if (behalf?.name) {
+      return behalf.system === 'iarf-network'
+        ? `${behalf.name}, through the IARF Network`
+        : behalf.name;
+    }
+    if (attribution.actor.user_id === appState.principal?.user_id) {
+      return (
+        appState.principal?.display_name ||
+        appState.principal?.login_name ||
+        'This account'
+      );
+    }
+    if (attribution.actor.via === 'browser') {
+      return 'Saved in Pandrator';
+    }
+    return attribution.actor.via === 'token'
+      ? 'Saved through a token'
+      : 'Saved through a link';
   }
 
   function columnLabel(value: ReviewColumn | CatalogItem) {
@@ -1455,7 +1485,8 @@
                 <optgroup label={comparisonGroupLabel(stage)}>
                   {#each stageOptions as item (item.artifact_id)}
                     <option value={item.artifact_id}
-                      >{columnLabel(item)} · {item.segment_count} cues</option
+                      >{columnLabel(item)} · {item.segment_count} cues{#if attributionLine(item.attribution)}
+                        · {attributionLine(item.attribution)}{/if}</option
                     >
                   {/each}
                 </optgroup>
@@ -1481,6 +1512,11 @@
             class="inline-flex max-w-full items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs"
           >
             <span class="truncate">{columnLabel(column)}</span>
+            {#if attributionLine(column.attribution)}<span
+                class="truncate"
+                data-testid="revision-attribution"
+                >{attributionLine(column.attribution)}</span
+              >{/if}
             {#if column.artifact_id !== reviewPrimaryArtifactId}
               <button
                 onclick={() => removeComparison(column.artifact_id)}
