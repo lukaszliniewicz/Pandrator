@@ -887,6 +887,7 @@ class AudioIdentityContext:
                     resolved = resolve_project_cast_binding(
                         self.session, session_id, binding, settings, slot_key,
                         self._service_config_cache,
+                        _proofs=self._retained_proofs, _registry=self._registry,
                         _saved_references=saved_references,
                     )
                     if resolved is None:

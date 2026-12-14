@@ -314,7 +314,7 @@ def _source(
             "display_name": voice.name,
             "reference_text": reference_text,
             "reference_language": str(sample.transcript_language or voice.language or "")
-            if sample.transcript_reviewed
+            if reference_text
             else "",
         }
         return canonical_json(state), canonical_json(envelope), artifact.relative_path
@@ -431,6 +431,54 @@ def _borrowed(
     )
 
 
+def _sealed_envelope(value: dict[str, Any], audio_hash: str) -> bytes:
+    """Serialize one envelope with its audio hash and fingerprint, as it is stored."""
+    sealed = {**value, "audio_sha256": audio_hash}
+    sealed["source_fingerprint"] = _digest(canonical_json(sealed))
+    return canonical_json(sealed).encode("utf-8")
+
+
+def speech_input_lacks_transcript(
+    session: Session, pin: object, binding: dict[str, str], *, owner: SpeechInputOwner
+) -> bool:
+    """Whether a retained input was captured without a reviewed transcript.
+
+    Reads the project's own rows only. A pin's hash covers its whole envelope,
+    and every field but the transcript and its language is known here, so the
+    envelope with both empty has the pin's hash exactly when both are empty.
+    """
+    validated = validate_speech_input_pin(pin)
+    if validated is None:
+        return False
+    with session.no_autoflush:
+        _header, audio = _graph(session, validated["artifact_id"], owner)
+    envelope = {
+        "version": 1,
+        **{key: binding[key] for key in ("adapter", "model", "voice", "display_name")},
+        "reference_text": "",
+        "reference_language": "",
+    }
+    return _digest(_sealed_envelope(envelope, str(audio.content_hash))) == validated["content_hash"]
+
+
+def verify_speech_input_source(
+    paths: DataPaths, capture: SpeechInputCapture
+) -> tuple[bytes, str, FileIdentity]:
+    """Read a captured recording and prove it is the one its library row records."""
+    if capture.source_relative_path is None or capture.source_state_json is None:
+        raise SpeechInputError("Speech input has no source recording.")
+    state = json.loads(capture.source_state_json)
+    data, digest, identity = read_verified_file(
+        paths,
+        capture.source_relative_path,
+        limit=AUDIO_LIMIT,
+        expected_hash=state["artifact"]["content_hash"] or None,
+        expected_identity=capture.source_identity,
+    )
+    validate_wav(data)
+    return data, digest, identity
+
+
 def prepare_speech_input(
     database: Database,
     paths: DataPaths,
@@ -452,19 +500,8 @@ def prepare_speech_input(
     directory_identity = None
     try:
         before_io()
-        state = json.loads(capture.source_state_json)
-        audio_bytes, audio_hash, source_identity = read_verified_file(
-            paths,
-            capture.source_relative_path,
-            limit=AUDIO_LIMIT,
-            expected_hash=state["artifact"]["content_hash"] or None,
-            expected_identity=capture.source_identity,
-        )
-        validate_wav(audio_bytes)
-        value = json.loads(capture.envelope_json)
-        value["audio_sha256"] = audio_hash
-        value["source_fingerprint"] = _digest(canonical_json(value))
-        envelope_bytes = canonical_json(value).encode("utf-8")
+        audio_bytes, audio_hash, source_identity = verify_speech_input_source(paths, capture)
+        envelope_bytes = _sealed_envelope(json.loads(capture.envelope_json), audio_hash)
         _envelope(envelope_bytes)
         envelope_hash = _digest(envelope_bytes)
         audio_file = None
