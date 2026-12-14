@@ -38,7 +38,7 @@ from pandrator.web.comparison_exports import (
     prepare_comparison_export,
     revalidate_comparison_export_in_session,
 )
-from pandrator.web.database import SCHEMA_HEAD, Database, sqlite_url, upgrade_database
+from pandrator.web.database import Database, sqlite_url, upgrade_database
 from pandrator.web.generation_audio_version_assembly import audio_version_assembly_selection
 from pandrator.web.generation_audio_versions import (
     audio_version_applied_take_ids,
