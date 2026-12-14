@@ -92,6 +92,11 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _normalized_note(value: object) -> str:
+    """The review note as a save stores it: whitespace collapsed, bounded."""
+    return " ".join(str(value or "").split())[:4_000].strip()
+
+
 def _iso(value: datetime) -> str:
     """ISO 8601 with an offset; stored naive timestamps are UTC."""
     if value.tzinfo is None:
@@ -374,6 +379,25 @@ def plan_write(
     expected_by_id = {str(row["id"]): row for row in expected_rows}
 
     sent: list[Mapping[str, Any]] = list(body["passages"])
+    if live is None:
+        # A branch without a live head refuses every passage as gone, and that
+        # must win over passage validation: an expected revision that cannot
+        # be read has no passage map to validate against, and a readable one
+        # still names which of the sent passages are beyond recovery.
+        raise HeadMoved(
+            None,
+            [
+                {
+                    "id": str(passage["id"]),
+                    "reason": "gone",
+                    "current_text": None,
+                    "current_sha256": None,
+                }
+                for passage in sent
+                if str(passage["id"]) in expected_by_id
+            ],
+        )
+
     invalid: list[dict[str, Any]] = []
     for passage in sent:
         passage_id = str(passage["id"])
@@ -417,30 +441,34 @@ def plan_write(
                 "id": passage_id, "reason": "gone",
                 "current_text": None, "current_sha256": None,
             })
-        elif str(live_row["text"]) == trimmed or (
-            _sha(str(live_row["text"])) == str(passage["expected_text_sha256"])
-        ):
-            applied.append(passage_id)
-            applied_by_id[passage_id] = passage
-            sent_note = passage.get("review_note")
-            if trimmed != str(live_row["text"]):
-                changed = True
-            elif passage.get("review_state") is not None and str(
-                passage["review_state"]
-            ) != str(live_row.get("review_state") or "clear"):
-                changed = True
-            elif sent_note is not None and " ".join(
-                str(sent_note).split()
-            )[:4_000].strip() != " ".join(
-                str(live_row.get("review_note") or "").split()
-            )[:4_000].strip():
-                changed = True
         else:
-            current_text = str(live_row["text"])
-            conflicts.append({
-                "id": passage_id, "reason": "changed",
-                "current_text": current_text, "current_sha256": _sha(current_text),
-            })
+            live_text = str(live_row["text"])
+            review_changed = (
+                passage.get("review_state") is not None
+                and str(passage["review_state"])
+                != str(live_row.get("review_state") or "clear")
+            ) or (
+                passage.get("review_note") is not None
+                and _normalized_note(passage["review_note"])
+                != _normalized_note(live_row.get("review_note"))
+            )
+            hash_matches = _sha(live_text) == str(passage["expected_text_sha256"])
+            # Equal text excuses a stale hash only for a true no-op. A write
+            # that changes a review field must prove it read the live text, or
+            # it would publish fields based on text it never saw.
+            if hash_matches:
+                applied.append(passage_id)
+                applied_by_id[passage_id] = passage
+                if live_text != trimmed or review_changed:
+                    changed = True
+            elif live_text == trimmed and not review_changed:
+                applied.append(passage_id)
+                applied_by_id[passage_id] = passage
+            else:
+                conflicts.append({
+                    "id": passage_id, "reason": "changed",
+                    "current_text": live_text, "current_sha256": _sha(live_text),
+                })
     if head_moved and (str(body["rebase"]) == "none" or not applied):
         raise HeadMoved(_head_payload(session, live), conflicts)
     if not applied:
@@ -500,14 +528,29 @@ class BranchPassageWriter:
         self.services = services
 
     def _head_moved_error(
-        self, branch_id: str, body: Mapping[str, Any], cause: Exception
+        self, authorize, branch_id: str, body: Mapping[str, Any], cause: Exception
     ) -> HeadMoved:
         with self.services.database.snapshot_session() as session:
+            # The caller's live passage text may only be quoted to someone
+            # who still has EDIT authority over it.
+            authorize(session, ProjectAction.EDIT)
             branch, _project = resolve_branch(session, branch_id)
             try:
                 fresh = plan_write(session, branch, body)
             except HeadMoved as moved:
                 return moved
+            unmoved = (
+                fresh.live_head is not None
+                and fresh.live_head.id == str(body["expected_head_artifact_id"])
+                and fresh.live_revision == int(body["expected_head_revision"])
+            )
+            if unmoved:
+                # The head the caller wrote against is still the head, so the
+                # failure was not a conflict: surface what actually broke
+                # rather than asking them to refresh a head that never moved.
+                if isinstance(cause, _RetryWrite):
+                    raise RuntimeError("Subtitle revision changed.") from cause
+                raise cause
             return HeadMoved(_head_payload(session, fresh.live_head), fresh.conflicts)
 
     def _replay(
@@ -573,7 +616,7 @@ class BranchPassageWriter:
                                 "head": _head_payload(session, plan.live_head),
                                 "applied": plan.applied,
                                 "conflicts": plan.conflicts,
-                                "rebased_from": None,
+                                "rebased_from": plan.rebased_from,
                             },
                             200,
                             False,
@@ -614,7 +657,7 @@ class BranchPassageWriter:
                                 "head": _head_payload(session, live_head),
                                 "applied": plan.applied,
                                 "conflicts": plan.conflicts,
-                                "rebased_from": None,
+                                "rebased_from": plan.rebased_from,
                             }
                             services.idempotency.complete(
                                 session, reservation, response=response_payload,
@@ -673,6 +716,19 @@ class BranchPassageWriter:
                     require_current_session_access(
                         session, branch_session_id, ProjectAction.EDIT
                     )
+                    # The publication guards the head's content, but not which
+                    # revision is selected: a selection change after planning
+                    # would publish from the wrong revision. Recheck it here
+                    # and re-plan once, as the no-op write does.
+                    branch, _project = resolve_branch(session, branch_id)
+                    live_head = head_artifact(session, branch)
+                    if (
+                        live_head is None
+                        or live_head.id != plan.live_head.id
+                        or _live_revision_number(session, live_head)
+                        != plan.live_revision
+                    ):
+                        raise _RetryWrite
                     result = services.subtitle_review.publish_prepared_review_in_session(
                         session, prepared, published_paths
                     )
@@ -709,5 +765,6 @@ class BranchPassageWriter:
                     prepared.cleanup()
 
         raise self._head_moved_error(
-            branch_id, body, last_cause or RuntimeError("Subtitle revision changed.")
+            authorize, branch_id, body,
+            last_cause or RuntimeError("Subtitle revision changed."),
         )

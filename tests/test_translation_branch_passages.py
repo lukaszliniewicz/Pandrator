@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.web import models as m
+from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
 from pandrator.web.accounts.resource_grant_models import (
     ApiTokenProjectGrant,
@@ -32,7 +33,6 @@ from pandrator.web.logical_passages import source_passages
 from pandrator.web.project_export_bundles import ProjectExportBundleService
 from pandrator.web.project_operations import TranslationProjectOperationService
 from pandrator.web.translation_projects import create_branches_in_session, create_project_in_session
-from pandrator.web.workflow_handlers import WorkflowHandlers
 from pandrator.web.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -82,7 +82,7 @@ def _sha(text: str) -> str:
 
 
 @pytest.fixture
-def case(tmp_path):
+def case(tmp_path, request):
     prepare_web_test_data_root(tmp_path)
     bootstrap = BootstrapTokenStore()
     token = bootstrap.issue()
@@ -91,6 +91,9 @@ def case(tmp_path):
         public_origin="https://pandrator.example",
     )
     services = cast(ApplicationServices, app.extensions["pandrator"]["services"])
+    # Registered before any assertion below, so a broken setup still closes
+    # the application services rather than leaking their threads and registry.
+    request.addfinalizer(services.close)
     client = app.test_client()
     csrf_response = client.post("/api/v1/auth/bootstrap", json={"token": token})
     assert csrf_response.status_code == 200, csrf_response.get_json()
@@ -245,7 +248,6 @@ def case(tmp_path):
             operations=TranslationProjectOperationService(services),
             bundles=ProjectExportBundleService(services),
         )
-    services.database.dispose()
 
 
 def _revision_of(case, artifact_id):
@@ -735,7 +737,7 @@ def test_subtitle_export_artifact_records_translation_lineage(case):
     payload = deepcopy(queue.get(job.id).payload_json)
     # The worker export entry proves a job lease when an actor is bound;
     # the direct handler call runs unbound, as in the export unit tests.
-    handlers = WorkflowHandlers(case.database, case.services.paths)
+    handlers = case.services.workflow_handlers
     with execution_actor_scope(None):
         result = handlers.export(payload, lambda *_: None, threading.Event())
     assert result["artifact_ids"]
@@ -1143,6 +1145,174 @@ def test_s3_noop_race_does_not_store_a_stale_head(case, monkeypatch):
     assert _head(case)["artifact_id"] == head_b["artifact_id"]
 
 
+def test_s3_no_head_answers_head_moved_before_passage_validation(case):
+    # A fresh branch has no live head and its expected artifact is gone, so
+    # nothing can be validated against it: the caller gets the conflict.
+    with case.database.immediate_session() as db:
+        selection = db.get(
+            m.SessionStageSelection, (case.branch_session_id, "translate")
+        )
+        assert selection is not None
+        db.delete(selection)
+        artifact = db.get(m.Artifact, case.initial_artifact_id)
+        assert artifact is not None
+        artifact.state = "deleted"
+        db.flush()
+
+    body = _body(
+        case,
+        {"artifact_id": case.initial_artifact_id, "revision": 1},
+        [("no-such-passage", "anything", "Text.", {})],
+        rebase="passages",
+    )
+    response = _post(case, body, key=str(uuid.uuid4()))
+    assert response.status_code == 409, response.get_json()
+    error = response.get_json()["error"]
+    assert error["code"] == "head_moved"
+    assert error["details"]["head"] is None
+    assert error["details"]["conflicts"] == []
+
+
+def test_s3_review_field_change_needs_a_matching_hash(case):
+    head = _head(case)
+    pid = case.english_ids[0]
+    noop = _post(case, _body(case, head, [
+        (pid, TRANSLATION_CUES[0], TRANSLATION_CUES[0], {}),
+    ]), key=str(uuid.uuid4()))
+    assert noop.status_code == 201, noop.get_json()
+
+    # Equal text, but a review field changed on a hash the caller never read.
+    stale = _body(case, head, [(
+        pid, "Ein anderer früherer Text.", TRANSLATION_CUES[0],
+        {"review_note": "Neue Notiz"},
+    )])
+    stale["passages"][0]["expected_text_sha256"] = _sha("Ein anderer früherer Text.")
+    refused = _post(case, stale, key=str(uuid.uuid4()))
+    assert refused.status_code == 409, refused.get_json()
+    assert refused.get_json()["error"]["code"] == "head_moved"
+    assert refused.get_json()["error"]["details"]["conflicts"] == [{
+        "id": pid, "reason": "changed", "current_text": TRANSLATION_CUES[0],
+        "current_sha256": _sha(TRANSLATION_CUES[0]),
+    }]
+    rows = {r["id"]: r for r in _passages(case)["passages"]}
+    assert rows[pid]["review_note"] == ""
+
+    # The same review change with the live hash still applies.
+    fresh = _post(case, _body(case, head, [(
+        pid, TRANSLATION_CUES[0], TRANSLATION_CUES[0],
+        {"review_note": "Neue Notiz"},
+    )]), key=str(uuid.uuid4()))
+    assert fresh.status_code == 201, fresh.get_json()
+    rows = {r["id"]: r for r in _passages(case)["passages"]}
+    assert rows[pid]["review_note"] == "Neue Notiz"
+
+
+def test_s3_noop_reports_rebased_from(case):
+    rows = _passages(case)["passages"]
+    ids = [row["id"] for row in rows]
+    head1 = _head(case)
+    written = _post(case, _body(case, head1, [
+        (ids[1], rows[1]["text"], "Zweite, neue Fassung.", {}),
+    ]), key=str(uuid.uuid4()))
+    assert written.status_code == 201, written.get_json()
+    head2 = written.get_json()["head"]
+
+    # Already equal on the new head, based on the old one: a rebased no-op.
+    stale = _body(case, head1, [
+        (ids[1], rows[1]["text"], "Zweite, neue Fassung.", {}),
+    ], rebase="passages")
+    noop = _post(case, stale, key=str(uuid.uuid4()))
+    assert noop.status_code == 201, noop.get_json()
+    assert noop.get_json()["head"]["artifact_id"] == head2["artifact_id"]
+    assert noop.get_json()["rebased_from"] == head1["artifact_id"]
+
+    planned = deepcopy(stale)
+    planned["dry_run"] = True
+    dry = _post(case, planned, key=str(uuid.uuid4()))
+    assert dry.status_code == 200, dry.get_json()
+    assert dry.get_json()["rebased_from"] == head1["artifact_id"]
+
+
+def test_s3_final_conflict_read_is_authorised(case, monkeypatch):
+    head = _head(case)
+    body = _body(case, head, [(case.english_ids[0], TRANSLATION_CUES[0], "Neu.", {})])
+    import pandrator.web.translation_project_routes as project_routes
+
+    calls = {"n": 0}
+    original = project_routes.require_translation_project_access
+
+    def counting(db, context, project_id, action):
+        calls["n"] += 1
+        # Both attempts authorise once (in their read snapshot) and the final
+        # conflict read is the third: revoke access exactly there.
+        if calls["n"] >= 3:
+            raise AccessDenied()
+        return original(db, context, project_id, action)
+
+    monkeypatch.setattr(project_routes, "require_translation_project_access", counting)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("Subtitle source file is missing.")
+
+    monkeypatch.setattr(case.services.subtitle_review, "prepare_passage_review", boom)
+    response = _post(case, body, key=str(uuid.uuid4()))
+    assert calls["n"] >= 3
+    assert response.status_code == 403, response.get_json()
+    assert response.get_json()["error"]["code"] == "forbidden"
+
+
+def test_s3_missing_source_file_is_not_reported_as_head_moved(case, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("Subtitle source file is missing.")
+
+    monkeypatch.setattr(case.services.subtitle_review, "prepare_passage_review", boom)
+    head = _head(case)
+    body = _body(case, head, [(case.english_ids[0], TRANSLATION_CUES[0], "Neu.", {})])
+    response = _post(case, body, key=str(uuid.uuid4()))
+    assert response.status_code == 409, response.get_json()
+    error = response.get_json()["error"]
+    assert error["code"] == "revision_conflict"
+    assert "missing" in error["message"]
+
+
+def test_s3_selection_change_before_publish_replans(case, monkeypatch):
+    rows = _passages(case)["passages"]
+    ids = [row["id"] for row in rows]
+    head1 = _head(case)
+    made = _post(case, _body(case, head1, [
+        (ids[1], rows[1]["text"], "Zweite, neue Fassung.", {}),
+    ]), key=str(uuid.uuid4()))
+    assert made.status_code == 201, made.get_json()
+    head2 = made.get_json()["head"]
+
+    review = case.services.subtitle_review
+    original = review.prepare_passage_review
+    fired = {"done": False}
+
+    def selecting(*args, **kwargs):
+        prepared = original(*args, **kwargs)
+        if not fired["done"] and not kwargs.get("dry_run"):
+            fired["done"] = True
+            with execution_actor_scope(actor_from_principal(case.principal)):
+                with case.database.immediate_session() as db:
+                    choose_artifact(
+                        db, case.branch_session_id, "translate", head1["artifact_id"]
+                    )
+        return prepared
+
+    monkeypatch.setattr(review, "prepare_passage_review", selecting)
+    response = _post(case, _body(case, head2, [
+        (ids[0], rows[0]["text"], "Auf der neueren Fassung.", {}),
+    ]), key=str(uuid.uuid4()))
+    assert response.status_code == 409, response.get_json()
+    error = response.get_json()["error"]
+    assert error["code"] == "head_moved"
+    assert error["details"]["head"]["artifact_id"] == head1["artifact_id"]
+    assert len(_get(
+        case, f"/api/v1/translation-branches/{case.branch_id}/revisions"
+    ).get_json()["items"]) == 2
+
+
 def test_s3_dry_run_runtime_error_is_not_a_500(case, monkeypatch):
     def boom(*args, **kwargs):
         raise RuntimeError("Subtitle document head changed; refresh the review.")
@@ -1154,7 +1324,9 @@ def test_s3_dry_run_runtime_error_is_not_a_500(case, monkeypatch):
     body["dry_run"] = True
     response = _post(case, body, key=str(uuid.uuid4()))
     assert response.status_code == 409, response.get_json()
-    assert response.get_json()["error"]["code"] == "head_moved"
+    # The head never moved, so the original failure is surfaced rather than
+    # being reported as a stale head.
+    assert response.get_json()["error"]["code"] == "revision_conflict"
 
 
 def test_dispatch_translation_ids_and_english_rules(case):
