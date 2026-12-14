@@ -191,10 +191,11 @@ class GenerationSpeechPreparation:
         if (self._operation == "rvc" or selector.get("voice_description")
                 or "audio_cpp_voice_ref" in settings or _retained_selection(settings) is None):
             return None
-        self._guard(session, source=True)
+        # A choice already prepared here was authorized then, and is again on publication.
         key = canonical_json({"selector": selector, "settings": settings})
         if key in self._selections:
             return self._selections[key].value
+        self._guard(session, source=True)
         if self._before_io is not None:
             self._before_io()
         core, binding = capture_speech_selection(session, self._paths, self._owner, selector, settings)

@@ -478,6 +478,7 @@ def _prepare_write(
         and capabilities.get("voice_mode") not in {"prebuilt", "design"}
     )
     decisions, managed_ids = [], set()
+    proofs: set[tuple[Any, ...]] = set()
 
     def guard(unit: Session) -> None:
         require_generation_content_write(unit, "session", session_id)
@@ -535,6 +536,7 @@ def _prepare_write(
                 settings=selected,
                 authorization_guard=guard,
                 source_authorization_guard=source_guard,
+                _proofs=proofs,
             )
             action = "capture"
         elif exact:

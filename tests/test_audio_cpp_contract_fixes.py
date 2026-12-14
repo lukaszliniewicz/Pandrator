@@ -216,6 +216,7 @@ _LINKED_REFERENCE_MODELS = (
     ("glm_tts", "glm_tts_q8_0", "GLM-TTS"),
     ("zipvoice", "zipvoice_distill_q8_0", "ZipVoice"),
     ("outetts", "outetts_1_0_1b_q8_0", "OuteTTS"),
+    ("fish_audio_s2", "fish_audio_s2_pro_q8_0", "Fish Audio S2 Pro"),
     ("kitten_tts2", "kitten_tts2_q8_0", "KittenTTS2"),
 )
 

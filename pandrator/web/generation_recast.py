@@ -19,7 +19,12 @@ from . import models as m
 from . import plan_blocks
 from .abandoned_requests import raise_if_abandoned
 from .access.contracts import AccessDenied, WorkspaceNotFound
-from .generation_audio_identity import IDENTITY_KEY, AudioIdentityContext, plan_audio_identities
+from .generation_audio_identity import (
+    IDENTITY_KEY,
+    AudioIdentityContext,
+    plan_audio_identities,
+    source_cast_reference_hashes,
+)
 from .generation_cast_runtime import (
     _VOICE_IDENTITY_KEYS,
     _binding_key,
@@ -47,6 +52,7 @@ from .speech_input_contracts import (
     PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_INPUT_KEY,
     PROJECT_SPEECH_SELECTOR_KEY,
+    PROJECT_SPEECH_SOURCE_KEY,
 )
 from .speech_plan_workspace import freeze_speech_snapshot
 
@@ -363,7 +369,11 @@ def _scopes(segment, entry, controls, validated=None):
     return result
 
 
-def _effective(session, context, binding, base, *, frozen=None, slot_key=None, session_id=None):
+def _effective(
+    session, context, binding, base, *, frozen=None, slot_key=None, session_id=None, as_live=False,
+):
+    """Fingerprint one effective voice; ``as_live`` words a run's own copy as the
+    library voice it was captured from, or gives "" when it has no such record."""
     resolved = None
     if binding:
         version = cast_snapshot_version(frozen) if frozen is not None else 2
@@ -397,7 +407,12 @@ def _effective(session, context, binding, base, *, frozen=None, slot_key=None, s
         settings = base
     voice = str(settings.get("voice") or settings.get("speaker") or "")
     retained = retained_generation_input(settings)
-    if retained is not None:
+    if as_live:
+        captured_from = source_cast_reference_hashes(settings)
+        if captured_from is None:
+            return ""
+        references = captured_from
+    elif retained is not None:
         references = [retained.pin["content_hash"]] if retained.pin else []
     elif resolved is not None and "_recast_reference_fingerprint" in resolved:
         references = resolved["_recast_reference_fingerprint"]
@@ -668,21 +683,29 @@ def prepare_recast(
                         if old_binding
                         else None
                     )
-                    old_fp = recorded_fingerprints(
-                        (
-                            executor,
-                            stable_hash(old_binding),
-                            old_slot_key,
-                            stable_hash(recorded_resolution),
-                            stable_hash(old_base_voice),
-                        ),
-                        partial(
-                            _effective, session, context, old_binding, old_base,
-                            frozen=old_segment_frozen, slot_key=old_slot_key,
-                            session_id=session_id,
-                        ),
+                    recorded_voice = (
+                        executor,
+                        stable_hash(old_binding),
+                        old_slot_key,
+                        stable_hash(recorded_resolution),
+                        stable_hash(old_base_voice),
                     )
-                    if old_fp != new_fp:
+                    recorded_effective = partial(
+                        _effective, session, context, old_binding, old_base,
+                        frozen=old_segment_frozen, slot_key=old_slot_key,
+                        session_id=session_id,
+                    )
+                    old_fp = recorded_fingerprints(recorded_voice, recorded_effective)
+                    # A run's own copy and the unsaved library voice it was made
+                    # from are one voice, though their fingerprints differ.
+                    same_voice = old_fp == new_fp or (
+                        PROJECT_SPEECH_SOURCE_KEY in (recorded_resolution or old_base)
+                        and new_fp == recorded_fingerprints(
+                            (*recorded_voice, "as-live"),
+                            partial(recorded_effective, as_live=True),
+                        )
+                    )
+                    if not same_voice:
                         changed.update(keys)
                     elif not reference_verified and (
                         (old_binding or {}).get("voice_id")

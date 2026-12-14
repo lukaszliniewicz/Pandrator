@@ -80,8 +80,33 @@ _LINKED_REFERENCE_TRANSCRIPT_FAMILIES = {
     "voxmel_tts": "VoxMel",
     "m5_tts": "M5-TTS VoiceClone",
     # The server refuses inline reference audio without it (500).
+    # The catalogue and a running server name this family differently.
     "fish_audio": "Fish Audio S2 Pro",
+    "fish_audio_s2": "Fish Audio S2 Pro",
+    "breeze_tts": "Breeze",
 }
+
+
+def family_requires_reference_transcript(family: object) -> bool:
+    """Whether a request with a linked recording is refused without its transcript."""
+    normalized = str(family or "").strip().lower()
+    return normalized in _LINKED_REFERENCE_TRANSCRIPT_FAMILIES or normalized == "omnivoice"
+
+
+def typed_reference_text(tts_settings: Mapping[str, Any], model: str) -> str:
+    """The transcript typed into the legacy options, which counts as the recording's own.
+
+    Options saved for the selected model replace the legacy ones altogether.
+    """
+    model_settings = tts_settings.get("audio_cpp_model_settings")
+    if isinstance(model_settings, dict) and model in model_settings:
+        return ""
+    options = tts_settings.get("audio_cpp_options")
+    if options is None:
+        options = tts_settings.get("options")
+    return str(options.get("reference_text") or "").strip() if isinstance(options, dict) else ""
+
+
 _AUK_GENERATOR_MODEL_IDS = frozenset(
     {
         "auk_base_f16",
@@ -92,6 +117,23 @@ _AUK_GENERATOR_MODEL_IDS = frozenset(
         "auk_flash_q8_0",
     }
 )
+
+
+def _missing_transcript_remedy(tts_settings: Mapping[str, Any]) -> str:
+    """Name the voice as the library shows it when the project's saved copy knows."""
+    binding = tts_settings.get("_project_speech_binding")
+    name = str(
+        (binding.get("display_name") if isinstance(binding, Mapping) else None)
+        or tts_settings.get("speaker")
+        or tts_settings.get("voice")
+        or ""
+    ).strip()
+    if not name:
+        return ""
+    return (
+        f" '{name}' was used without one. Review its transcript in the voice library or "
+        "choose another voice, then start a new generation run or preview."
+    )
 
 
 def _reject_known_unsupported_options(
@@ -452,17 +494,7 @@ def _build_audio_cpp_audio_payload(
     ):
         name = "Ming3 TTS" if family == "ming3_tts" else "Ming3 Audio"
         raise ValueError(f"{name} requires a linked WAV reference audio file.")
-    model_settings = tts_settings.get("audio_cpp_model_settings")
-    has_selected_options = isinstance(model_settings, dict) and model in model_settings
-    raw_options_value = tts_settings.get("audio_cpp_options")
-    if raw_options_value is None:
-        raw_options_value = tts_settings.get("options")
-    legacy_options = raw_options_value if isinstance(raw_options_value, dict) else {}
-    legacy_reference_text = (
-        str(legacy_options.get("reference_text") or "").strip()
-        if not has_selected_options
-        else ""
-    )
+    legacy_reference_text = typed_reference_text(tts_settings, model)
     if family in {"ming3_tts", "ming3_audio"} and not linked_reference and (
         reference_text or legacy_reference_text
     ):
@@ -479,10 +511,12 @@ def _build_audio_cpp_audio_payload(
         if family == "kitten_tts2":
             raise ValueError(
                 "KittenTTS2 voice cloning requires a matching reference transcript."
+                + _missing_transcript_remedy(tts_settings)
             )
         family_name = _LINKED_REFERENCE_TRANSCRIPT_FAMILIES[family]
         raise ValueError(
             f"{family_name} linked voice references require a matching reference transcript."
+            + _missing_transcript_remedy(tts_settings)
         )
     if family == "moss_tts_nano" and not linked_reference and (
         reference_text or legacy_reference_text
@@ -743,7 +777,10 @@ def _build_audio_cpp_audio_payload(
         and not effective_reference_text
         and not is_design
     ):
-        raise ValueError("OmniVoice linked voice references require a reviewed transcript.")
+        raise ValueError(
+            "OmniVoice linked voice references require a reviewed transcript."
+            + _missing_transcript_remedy(tts_settings)
+        )
     if family == "voxcpm2" and "ultimate_clone" in options:
         # A model-wide setting: it means nothing for a voice without a
         # recording, but a recording without its transcript is refused upstream.

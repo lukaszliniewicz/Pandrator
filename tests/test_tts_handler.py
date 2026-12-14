@@ -2368,6 +2368,8 @@ class TTSHandlerTests(unittest.TestCase):
             "unsupported FireRedTTS3 Base language tag: de",
             "VoxCPM2 C++ session requires speaker reference audio, not a cached voice id",
             "unknown FireRedTTS3 Base request option: max_tokens",
+            "BreezeTTS clone requires reference_text",
+            "Fish Audio S2 reference audio requires reference_text option",
         ):
             with self.subTest(explanation=explanation):
                 response = tts_handler.requests.Response()

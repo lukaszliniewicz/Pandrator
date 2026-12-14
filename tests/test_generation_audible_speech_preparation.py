@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from copy import deepcopy
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import func, select
@@ -14,7 +15,7 @@ from pandrator.web import models as m
 from pandrator.web import plan_blocks
 from pandrator.web.generation_audio_identity import identity_for_storage, plan_audio_identities
 from pandrator.web.generation_cast_runtime import segment_render_parts
-from pandrator.web.generation_controls import save_generation_controls
+from pandrator.web.generation_controls import get_generation_controls, save_generation_controls
 from pandrator.web.generation_performance_snapshot import performance_runtime_settings
 from pandrator.web.jobs import Worker
 from pandrator.web.speech_input_contracts import (
@@ -34,7 +35,7 @@ from tests.test_project_tts_retention import no_network as no_network  # noqa: F
 from tests.test_project_tts_retention import project as project  # noqa: F401
 from tests.test_project_tts_retention import retained as retained  # noqa: F401
 from tests.test_provider_workspace_access import scoped_token
-from tests.test_retained_preview_workspace import transport
+from tests.test_retained_preview_workspace import MODEL, transport
 
 
 def defaults(p, **overrides):
@@ -74,10 +75,10 @@ def publish(g, prepared):
         g.service.cleanup_prepared_start(prepared)
 
 
-def parts(prepared, identifier):
+def parts(prepared, identifier, text="A run-owned narration sentence."):
     snapshot = prepared["frozen_snapshot"]
     return segment_render_parts(performance_runtime_settings(snapshot), snapshot, identifier,
-        "A run-owned narration sentence.")
+        text)
 
 
 @pytest.mark.parametrize("managed", [False, True])
@@ -984,6 +985,161 @@ def _run(g, monkeypatch, prepared, name):
         run = session.get_one(m.GenerationRun, result["id"])
         assert run.status == "completed", run.error_message
         return run.settings_snapshot_json["generation_control_snapshot"], result["id"]
+
+
+_BREEZE = "breeze_tts_2_q8_0"
+
+
+@pytest.mark.parametrize(("model", "library", "narrator", "replaced"), [
+    pytest.param(_BREEZE, "reviewed", "alias", True, id="breeze"),
+    pytest.param(_BREEZE, "reviewed", "managed", True, id="breeze-managed-narrator"),
+    pytest.param(_BREEZE, "deleted", "alias", False, id="breeze-voice-deleted"),
+    pytest.param(_BREEZE, "unreadable", "alias", False, id="breeze-no-library-access"),
+    pytest.param(_BREEZE, "broken", "alias", False, id="breeze-recording-changed-on-disk"),
+    pytest.param(MODEL, "reviewed", "alias", False, id="model-that-clones-without-a-transcript"),
+    pytest.param("fish_audio_s2_pro_q8_0", "reviewed", "alias", False, id="transcript-typed-in-options"),
+])
+def test_voices_saved_before_their_transcript_was_reviewed_get_it_when_the_model_needs_it(
+    run_project, monkeypatch, model, library, narrator, replaced,
+):
+    from pandrator.web import generation_cast_runtime, project_speech_reference_capture
+    from pandrator.web.access.contracts import AccessDenied
+    from tests.test_project_cast_retention import references
+    from tests.test_project_cast_retention import save as save_cast
+    from tests.test_project_tts_retention import save as save_narrator
+    from tests.test_settings_workspace_access import put
+
+    g, p = run_project, run_project.p
+    users = p.r.f.users
+    services = body(users.owner.get("/api/v1/settings/services.tts", headers=users.oh,
+        query_string={"workspace_id": users.workspace_id}))
+    services["value"]["provider_configs"][0]["models"] = [MODEL, model]
+    body(put(users.owner, users.oh, "services.tts", services["value"],
+        revision=services["revision"], workspace=users.workspace_id))
+    with p.r.f.case.database.immediate_session() as session:
+        sample = session.get_one(m.VoiceSample, p.r.sid)
+        transcript = sample.transcript
+        if narrator == "managed":
+            sample.transcript, sample.transcript_language = " ", "en"  # Reviewed while blank is no transcript either.
+        else:
+            sample.transcript_reviewed = False
+    renders = model != _BREEZE
+    typed = {"audio_cpp_options": {"reference_text": "Typed words."}} if "fish" in model else {}
+    narration = {"service": "audio_cpp", "model": model, "voice": "workshop-reference",
+        "language": "en", "casting_enabled": True, "performance_enabled": False, **typed,
+        **({"voice_id": p.r.voice["id"]} if narrator == "managed" else {})}
+    body(save_narrator(p, narration))
+    narrator_path = p.path
+    p.path = f"/api/v1/sessions/{p.source['id']}/generation-controls"
+    cast = {"characters": [{"id": "a", "display_name": "A"}],
+        "cast": {"characters": {"a": {"voice_id": p.r.voice["id"]}}}}
+    body(save_cast(p, cast))
+    # A cast character and the narrator, with a voice written in the markup between
+    # them. That one has no saved copy: every new start captures it afresh.
+    text = f"Alpha speaks. {'An aside. ' if replaced else ''}Narrator closes."
+    identifier = segment_ids(g)[0]
+    with p.r.f.case.database.immediate_session() as session:
+        segment = plan_blocks.block_by_id(session, identifier)
+        segment.text = text
+        segment.speech_plan_json = {"speech_xml": f'<segment id="{identifier}"><dialogue>'
+            '<speaker ref="a">Alpha speaks.</speaker></dialogue> '
+            + ('<span voice="workshop-reference">An aside.</span> ' if replaced else "")
+            + "Narrator closes.</segment>"}
+    saved = references(p)
+    old = {slot: row.pin["content_hash"] for slot, row in saved.items()}
+    assert set(old) == {"tts", "cast:" + json.dumps(["characters", "a"], separators=(",", ":"))}
+
+    def pins(snapshot):
+        return {part["settings"][PROJECT_SPEECH_INPUT_KEY]["content_hash"] for part in segment_render_parts(
+            performance_runtime_settings(snapshot), snapshot, identifier, text)}
+
+    # Not reviewed yet: the saved voices are all there is, and Breeze refuses them unsent.
+    calls = transport(monkeypatch, transcript="Typed words." if typed else "")
+    first = publish(g, freeze(g))
+    handlers = p.r.f.case.app.extensions["pandrator"]["workflow_handlers"]
+    worker = Worker(p.r.f.services.jobs, "unreviewed-voices", handlers.handlers())
+    assert worker.run_once()
+    with p.r.f.case.database.snapshot_session() as session:
+        run = session.get_one(m.GenerationRun, first["id"])
+        assert pins(run.settings_snapshot_json) == set(old.values())
+        error = session.scalar(select(m.Job.error_message).where(m.Job.kind == "generation.run"))
+    if renders:
+        assert run.status == "completed" and len(calls) == 2
+        _set_missing(g, [identifier])
+    else:
+        assert run.status == "failed" and not calls
+        assert "'Retained workshop voice'" in error and "after 1 attempt" in error
+
+    with p.r.f.case.database.immediate_session() as session:
+        sample = session.get_one(m.VoiceSample, p.r.sid)
+        sample.transcript, sample.transcript_reviewed = transcript, True
+        if library == "deleted":
+            session.delete(sample)
+            session.delete(session.get_one(m.Voice, p.r.voice["id"]))
+    if library == "broken":
+        p.r.path.write_bytes(p.r.path.read_bytes()[:-2])
+    elif library == "unreadable":
+        def denied(*_args, **_kwargs):
+            raise AccessDenied
+
+        monkeypatch.setattr(generation_cast_runtime, "require_current_voice_library_read", denied)
+
+    # A start from the current voices and one that carries the first run's agree.
+    current = freeze(g)
+    fresh = pins(current["frozen_snapshot"])
+    g.service.cleanup_prepared_start(current)
+    assert fresh.isdisjoint(old.values()) if replaced else fresh == set(old.values())
+    carried = _prepare_from(g, monkeypatch, first["id"])
+    assert pins(carried["frozen_snapshot"]) == fresh
+
+    def save_both(suffix):
+        revision = p.r.f.services.generation.settings.get(p.source["id"], "tts")["revision"]
+        with p.r.f.case.database.snapshot_session() as session:
+            controls = get_generation_controls(session, p.source["id"])["revision"]
+        body(save_cast(p, cast, revision=controls, key=f"cast-{suffix}"))
+        body(save_narrator(SimpleNamespace(r=p.r, path=narrator_path), narration,
+            revision=revision, key=f"narrator-{suffix}"))
+
+    g.service.cleanup_prepared_start(carried)
+    if narrator == "managed":
+        # Audio from the reviewed voice stays current although the project still holds
+        # the old copies: from a start that captures nothing, then from one that does.
+        for name in ("live-voice", "captured-voice"):
+            prepared = (freeze(g, retain_speech_inputs=False) if name == "live-voice"
+                else _prepare_from(g, monkeypatch, first["id"]))
+            assert [PROJECT_SPEECH_INPUT_KEY in part["settings"] for part in parts(
+                prepared, identifier, text)] == [name == "captured-voice"] * 3
+            transport(monkeypatch)
+            _run(g, monkeypatch, prepared, name)
+            preview = body(p.r.f.users.alice.post(
+                f"/api/v1/sessions/{p.source['id']}/generation-recast/preview", json={},
+                headers=p.r.f.users.ah))
+            assert [item["changed_count"] for item in preview["selectors"]
+                if item["affected_count"]] == [0, 0], name
+            _set_missing(g, [identifier])
+        assert references(p) == saved
+    save_both("after-review")
+    after = references(p)
+    assert {row.pin["content_hash"] for row in after.values()} == fresh
+    assert after == saved or replaced
+
+    # A copy with a transcript, or a model that needs none, never reads the library.
+    with monkeypatch.context() as patch:
+        for module in (generation_cast_runtime, project_speech_reference_capture):
+            patch.setattr(module, "capture_speech_input", lambda *_a, **_k: pytest.fail("library read"))
+        if library == "reviewed":
+            save_both("again")
+            assert references(p) == after
+    if replaced:
+        # With the library voice gone, the project's own copy still beats the first run's.
+        with p.r.f.case.database.immediate_session() as session:
+            session.delete(session.get_one(m.VoiceSample, p.r.sid))
+            session.delete(session.get_one(m.Voice, p.r.voice["id"]))
+        carried = _prepare_from(g, monkeypatch, first["id"])
+        spoken = parts(carried, identifier, text)
+        assert {part["settings"][PROJECT_SPEECH_INPUT_KEY]["content_hash"]
+            for part in (spoken[0], spoken[-1])} <= fresh
+        g.service.cleanup_prepared_start(carried)
 
 
 def _narration_book(g, monkeypatch):

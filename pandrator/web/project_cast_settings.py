@@ -308,6 +308,7 @@ def write_project_cast_settings(
                 iter_cast_voice_bindings(CastSettings.model_validate(candidate["cast"]))
             )
             if cast is not None:
+                proofs: set[tuple[Any, ...]] = set()
                 for slot, binding in bindings.items():
                     selected = _selected_settings(resolved["tts"], binding)
                     if selected is not None:
@@ -320,6 +321,7 @@ def write_project_cast_settings(
                             settings=selected,
                             authorization_guard=guard,
                             source_authorization_guard=source_guard,
+                            _proofs=proofs,
                         )
             if not any(
                 c.core_capture is not None and c.core_capture.requires_files

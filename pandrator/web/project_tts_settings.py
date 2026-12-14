@@ -20,6 +20,10 @@ from .access.workspace_policy import require_workspace_access
 from .accounts.execution_actor import UserActor, current_execution_actor
 from .auth import Principal
 from .database import Database
+from .generation_cast_runtime import (
+    carried_reference_gives_way,
+    saved_reference_gained_transcript,
+)
 from .idempotency import IdempotencyService
 from .models import ApiIdempotency
 from .project_speech_reference_capture import (
@@ -115,11 +119,28 @@ def bind_project_tts_reference(
         saved_binding = None
         pin = None
         settings.pop(PROJECT_SPEECH_SOURCE_KEY, None)
+    root = session_project(session, session_id)
+    owner = SpeechInputOwner(root.workspace_id, root.id, session_id)
+    # A copy its model refuses gives way to the reviewed voice: to this run's own
+    # copy where the caller captures one, otherwise to the voice in the library.
+    proofs: set[tuple[Any, ...]] = set()
+    replaced = saved_binding is not None and carried_reference_gives_way(
+        session, session_id, owner, "tts", selector, selected, saved_binding, pin, _proofs=proofs
+    )
+    if replaced:
+        saved_binding = None
+        pin = None
     if saved_binding is None:
         # Source compatibility belongs only to an unchanged carried pin/binding.
         settings.pop(PROJECT_SPEECH_SOURCE_KEY, None)
         stored = get_project_speech_reference(session, session_id, "tts", authorization_guard=guard)
-        if stored is None or stored.selector_hash != selector_hash:
+        if stored is not None and stored.selector_hash != selector_hash:
+            stored = None
+        if stored is not None and saved_reference_gained_transcript(
+            session, owner, selector, selected, stored.binding, stored.pin, _proofs=proofs
+        ):
+            stored, replaced = None, True
+        if stored is None:
             fresh = _missing_selection(session, selector, selected) if _missing_selection else None
             if fresh is not None:
                 if not isinstance(fresh, PreparedSpeechSelection):
@@ -137,10 +158,9 @@ def bind_project_tts_reference(
                     settings[PROJECT_SPEECH_SOURCE_KEY] = fresh.source
                 freshly_prepared = True
             elif selector["voice_id"]:
-                if _resolve_missing_managed:
+                if _resolve_missing_managed or replaced:
                     from .generation_cast_runtime import resolve_binding
 
-                    root = session_project(session, session_id)
                     require_current_voice_library_read(session, root.workspace_id)
                     resolved = resolve_binding(
                         session, selector, selected, workspace_id=root.workspace_id,
@@ -168,11 +188,7 @@ def bind_project_tts_reference(
         ):
             raise SpeechInputError("Saved speech binding disagrees with the project selection.")
     if not freshly_prepared:
-        root = session_project(session, session_id)
-        check_speech_input(
-            session, pin,
-            owner=SpeechInputOwner(root.workspace_id, root.id, session_id),
-        )
+        check_speech_input(session, pin, owner=owner)
     for key in ("audio_cpp_voice_ref", "audio_cpp_voice_ref_hash", "audio_cpp_reference_text"):
         settings.pop(key, None)
     settings.update(

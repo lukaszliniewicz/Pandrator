@@ -96,11 +96,17 @@ def test_models_without_a_transcript_field_get_the_recording_alone(model):
 
 
 @pytest.mark.parametrize(
-    "model", ["voxmel_tts_06b_q8_0", "m5_tts_50m_voiceclone_q8_0", "fish_audio_s2_pro_q8_0"]
+    "model",
+    [
+        "voxmel_tts_06b_q8_0",
+        "m5_tts_50m_voiceclone_q8_0",
+        "fish_audio_s2_pro_q8_0",
+        "breeze_tts_2_q8_0",
+    ],
 )
 def test_models_that_need_the_transcript_refuse_a_recording_without_it(model):
-    with pytest.raises(ValueError, match="matching reference transcript"):
-        _payload(model, audio_cpp_voice_ref=WAV_REFERENCE)
+    with pytest.raises(ValueError, match="matching reference transcript.*'Narrator'.*[Rr]eview"):
+        _payload(model, voice="Narrator", audio_cpp_voice_ref=WAV_REFERENCE)
 
     payload = _payload(
         model, audio_cpp_voice_ref=WAV_REFERENCE, audio_cpp_reference_text=TRANSCRIPT

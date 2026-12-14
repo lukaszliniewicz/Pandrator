@@ -16,7 +16,7 @@ from pandrator.runtime import DataPaths
 from .access.contracts import AccessDenied
 from .accounts.models import Workspace
 from .database import Database
-from .generation_cast_runtime import resolve_binding
+from .generation_cast_runtime import resolve_binding, saved_reference_gained_transcript
 from .models import SessionRecord
 from .project_speech_references import (
     StoredProjectSpeechReference,
@@ -194,8 +194,13 @@ def capture_project_speech_reference(
     authorization_guard: Callable[[Session], None],
     source_authorization_guard: Callable[[Session], None],
     refresh: bool = False,
+    _proofs: set[tuple[Any, ...]] | None = None,
 ) -> ProjectSpeechReferenceCapture:
-    """Freeze a reusable saved pin or current source metadata, without byte reads."""
+    """Freeze a reusable saved pin or current source metadata, without byte reads.
+
+    Only a saved copy its model refuses has the library's recording read, to be
+    sure it can be captured. ``_proofs`` keeps that to once per voice in a batch.
+    """
     if not callable(source_authorization_guard):
         raise TypeError("source_authorization_guard must be callable.")
     _guard(session, authorization_guard)
@@ -219,6 +224,10 @@ def capture_project_speech_reference(
         and not refresh
         and stored.selector_hash == selector_hash
         and (stored.binding["adapter"], stored.binding["model"]) == (adapter, model)
+        and not saved_reference_gained_transcript(
+            session, owner, strict_selector, selected_settings, stored.binding, stored.pin,
+            paths=paths, source_authorization_guard=source_authorization_guard, _proofs=_proofs,
+        )
     )
     if reusable:
         assert stored is not None
