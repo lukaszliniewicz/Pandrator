@@ -14,7 +14,7 @@ Changes since [0.16.2](release-notes-0.16.2.md). Subtitle revisions record who m
 - **What counts as reviewed.** A browser save on the owner's screen, a write a service states as a person's, and a token write naming no one else (the owner's own act) count as reviewed. A write stated as a model's does not. Imports and rebuilt source passages record the actor only.
 - **Copies keep it.** Forks and project copies keep each revision's attribution, taken only from the revision whose text they copy. A project copy queued before the upgrade still completes: its revisions read as unattributed.
 - **The subtitle review screen** shows one plain line per version: your own name, a person's name (with "through the IARF Network" when that service wrote it), "A model", "Saved in Pandrator", "Saved through a token" or "Saved through a link". Revisions made before 0.17.0 show nothing.
-- **Plans no longer depend on the reviewed flag** to reuse a translation, so a plan never generates again a translation someone reviewed or edited.
+- **A saved review is kept without the reviewed flag.** Continuation no longer runs a saved correction or translation again only because it is not marked reviewed: a saved passage or cue edit counts too. A translation in another target language still runs again, and `rerun_stages` still replaces it.
 
 ## Saving subtitles
 
