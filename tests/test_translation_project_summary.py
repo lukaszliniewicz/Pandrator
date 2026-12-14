@@ -551,6 +551,7 @@ def test_openapi_declares_branch_passage_response_shapes():
         "anyOf": [
             _reference("BranchHeadMovedError"),
             _reference("BranchIdempotencyConflictError"),
+            _reference("BranchRevisionConflictError"),
         ]
     }
     assert _response_schema(revisions["get"], "200") == _reference(

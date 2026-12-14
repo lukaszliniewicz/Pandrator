@@ -1529,6 +1529,49 @@
         "title": "BranchPassagesWriteResponse",
         "type": "object"
       },
+      "BranchRevisionConflictError": {
+        "description": "A write that failed against a head that did not move.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/BranchRevisionConflictErrorBody"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "BranchRevisionConflictError",
+        "type": "object"
+      },
+      "BranchRevisionConflictErrorBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "revision_conflict",
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "default": null,
+            "title": "Details",
+            "type": "null"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ],
+        "title": "BranchRevisionConflictErrorBody",
+        "type": "object"
+      },
       "BranchRevisionItem": {
         "properties": {
           "artifact_id": {
@@ -38501,12 +38544,15 @@
                     },
                     {
                       "$ref": "#/components/schemas/BranchIdempotencyConflictError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BranchRevisionConflictError"
                     }
                   ]
                 }
               }
             },
-            "description": "The head moved, or this key was used with another body"
+            "description": "The head moved, this key was used with another body, or the write failed against an unmoved head"
           },
           "422": {
             "content": {

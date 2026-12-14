@@ -6270,6 +6270,30 @@ export interface components {
             /** Rebased From */
             rebased_from: string | null;
         };
+        /**
+         * BranchRevisionConflictError
+         * @description A write that failed against a head that did not move.
+         */
+        BranchRevisionConflictError: {
+            error: components["schemas"]["BranchRevisionConflictErrorBody"];
+        };
+        /** BranchRevisionConflictErrorBody */
+        BranchRevisionConflictErrorBody: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "revision_conflict";
+            /**
+             * Details
+             * @default null
+             */
+            details?: null;
+            /** Message */
+            message: string;
+            /** Request Id */
+            request_id: string;
+        };
         /** BranchRevisionItem */
         BranchRevisionItem: {
             /** Artifact Id */
@@ -26888,13 +26912,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The head moved, or this key was used with another body */
+            /** @description The head moved, this key was used with another body, or the write failed against an unmoved head */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BranchHeadMovedError"] | components["schemas"]["BranchIdempotencyConflictError"];
+                    "application/json": components["schemas"]["BranchHeadMovedError"] | components["schemas"]["BranchIdempotencyConflictError"] | components["schemas"]["BranchRevisionConflictError"];
                 };
             };
             /** @description Passages that cannot be written as sent, or an invalid request body */

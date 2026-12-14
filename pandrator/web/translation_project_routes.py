@@ -314,6 +314,21 @@ class BranchIdempotencyConflictError(BaseModel):
     error: BranchIdempotencyConflictErrorBody
 
 
+class BranchRevisionConflictErrorBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: Literal["revision_conflict"]
+    message: str
+    details: None = None
+    request_id: str
+
+
+class BranchRevisionConflictError(BaseModel):
+    """A write that failed against a head that did not move."""
+
+    error: BranchRevisionConflictErrorBody
+
+
 class BranchRevisionItem(BaseModel):
     artifact_id: str
     revision: int | None
@@ -361,6 +376,8 @@ PROJECT_SCHEMAS = {
         BranchIdempotencyConflictDetails,
         BranchIdempotencyConflictErrorBody,
         BranchIdempotencyConflictError,
+        BranchRevisionConflictErrorBody,
+        BranchRevisionConflictError,
         BranchRevisionItem,
         BranchRevisionsResponse,
     )
@@ -555,9 +572,11 @@ def translation_project_paths() -> dict:
         "403": {"description": "Current action authority required"},
         "404": {"description": "Branch not found"},
         "409": body(
-            "The head moved, or this key was used with another body",
+            "The head moved, this key was used with another body, or the write "
+            "failed against an unmoved head",
             "BranchHeadMovedError",
             "BranchIdempotencyConflictError",
+            "BranchRevisionConflictError",
         ),
         "422": body(
             "Passages that cannot be written as sent, or an invalid request body",

@@ -32,6 +32,7 @@ from pandrator.web.jobs import JobQueue
 from pandrator.web.logical_passages import source_passages
 from pandrator.web.project_export_bundles import ProjectExportBundleService
 from pandrator.web.project_operations import TranslationProjectOperationService
+from pandrator.web.translation_project_routes import BranchRevisionConflictError
 from pandrator.web.translation_projects import create_branches_in_session, create_project_in_session
 from pandrator.web.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
@@ -1273,6 +1274,8 @@ def test_s3_missing_source_file_is_not_reported_as_head_moved(case, monkeypatch)
     error = response.get_json()["error"]
     assert error["code"] == "revision_conflict"
     assert "missing" in error["message"]
+    # The actual answer fits its published alternative in S3's 409 union.
+    BranchRevisionConflictError.model_validate(response.get_json())
 
 
 def test_s3_selection_change_before_publish_replans(case, monkeypatch):
