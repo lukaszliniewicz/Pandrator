@@ -1068,6 +1068,39 @@ def test_no_selected_translation_s1_s2_s3_agree(case):
     assert revisions[0]["selected"] is False
 
 
+def test_s3_noop_replay_after_head_moved_and_key_conflict(case):
+    # A no-op is a real answer, not an absent write: it reserves its key like
+    # any other write, so a retry replays it and another body is refused.
+    head = _head(case)
+    pid = case.english_ids[0]
+    body = _body(case, head, [(pid, TRANSLATION_CUES[0], TRANSLATION_CUES[0], {})])
+    key = str(uuid.uuid4())
+    first = _post(case, body, key=key)
+    assert first.status_code == 201, first.get_json()
+    assert first.get_json()["head"]["artifact_id"] == head["artifact_id"]
+
+    moved = _post(case, _body(case, head, [
+        (pid, TRANSLATION_CUES[0], "Neu geschrieben.", {}),
+    ]), key=str(uuid.uuid4()))
+    assert moved.status_code == 201, moved.get_json()
+    head_b = moved.get_json()["head"]
+    assert head_b["artifact_id"] != head["artifact_id"]
+
+    replay = _post(case, body, key=key)
+    assert replay.status_code == 201, replay.get_json()
+    assert replay.headers.get("Idempotency-Replayed") == "true"
+    assert replay.get_json() == first.get_json()
+    assert _head(case)["artifact_id"] == head_b["artifact_id"]
+
+    changed = deepcopy(body)
+    changed["passages"][0]["text"] = "Ein anderer Text."
+    conflict = _post(case, changed, key=key)
+    assert conflict.status_code == 409, conflict.get_json()
+    error = conflict.get_json()["error"]
+    assert error["code"] == "idempotency_key_conflict"
+    assert _head(case)["artifact_id"] == head_b["artifact_id"]
+
+
 def test_s3_dry_run_runtime_error_is_not_a_500(case, monkeypatch):
     def boom(*args, **kwargs):
         raise RuntimeError("Subtitle document head changed; refresh the review.")

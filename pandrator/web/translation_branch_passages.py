@@ -567,7 +567,7 @@ class BranchPassageWriter:
                     plan = plan_write(session, branch, body)
                     assert plan.live_head is not None and plan.live_revision is not None
 
-                    if plan.noop:
+                    if plan.noop and dry_run:
                         return (
                             {
                                 "head": _head_payload(session, plan.live_head),
@@ -575,9 +575,41 @@ class BranchPassageWriter:
                                 "conflicts": plan.conflicts,
                                 "rebased_from": None,
                             },
-                            200 if dry_run else 201,
+                            200,
                             False,
                         )
+
+                    if plan.noop:
+                        # A no-op is a real answer: reserve its key like any
+                        # other write, so a retry replays it and another body
+                        # for the same key is still refused.
+                        with services.database.immediate_session() as session:
+                            authorize(session, ProjectAction.EDIT)
+                            reservation = services.idempotency.begin(
+                                session, principal=principal,
+                                operation_id=WRITE_OPERATION_ID,
+                                idempotency_key=key, payload=digest_payload,
+                            )
+                            if reservation.response is not None:
+                                result, status = reservation.response
+                                return result, status, True
+                            require_current_session_access(
+                                session, branch_session_id, ProjectAction.EDIT
+                            )
+                            live_head = session.get(Artifact, plan.live_head.id)
+                            response_payload = {
+                                "head": _head_payload(session, live_head),
+                                "applied": plan.applied,
+                                "conflicts": plan.conflicts,
+                                "rebased_from": None,
+                            }
+                            services.idempotency.complete(
+                                session, reservation, response=response_payload,
+                                status_code=201,
+                                resource_kind="translation_branch",
+                                resource_id=branch_id,
+                            )
+                        return response_payload, 201, False
 
                     if dry_run:
                         try:
