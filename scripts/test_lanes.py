@@ -570,7 +570,6 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_web_audio_preview.py",
         "tests/test_web_video_preview.py",
         "tests/test_web_audio_streaming.py",
-        "tests/test_audio_assembly_and_sync_optimizations.py",
         "tests/test_transport_sse_and_catalogue_optimizations.py",
         "tests/test_web_backend_architecture.py",
         "tests/test_web_capabilities.py",

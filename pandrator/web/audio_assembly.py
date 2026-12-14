@@ -267,35 +267,6 @@ def build_audio_assembly_plan(
     )
 
 
-def _concat_audio_segments(segments: Iterable[AudioSegment]) -> AudioSegment:
-    """Concatenate AudioSegments in O(N) time with one PCM join."""
-
-    items = list(segments)
-    if not items:
-        return AudioSegment.empty()
-    target_channels = max(int(seg.channels) for seg in items)
-    target_rate = max(int(seg.frame_rate) for seg in items)
-    target_width = max(int(seg.sample_width) for seg in items)
-    chunks: list[bytes] = []
-    for seg in items:
-        normalized = seg
-        if normalized.sample_width != target_width:
-            normalized = normalized.set_sample_width(target_width)
-        if normalized.frame_rate != target_rate:
-            normalized = normalized.set_frame_rate(target_rate)
-        if normalized.channels != target_channels:
-            normalized = normalized.set_channels(target_channels)
-        raw = cast(bytes, normalized.raw_data)
-        if raw:
-            chunks.append(raw)
-    return AudioSegment(
-        data=b"".join(chunks),
-        sample_width=target_width,
-        frame_rate=target_rate,
-        channels=target_channels,
-    )
-
-
 def compose_audio(
     parts: Iterable[tuple[AudioSegment, int]],
     settings: dict[str, Any] | None = None,
@@ -309,7 +280,7 @@ def compose_audio(
     fade_enabled = bool(options.get("fade_enabled", options.get("enable_fade", False)))
     fade_in = max(0, int(options.get("fade_in_ms", options.get("fade_in_duration", 0)) or 0))
     fade_out = max(0, int(options.get("fade_out_ms", options.get("fade_out_duration", 0)) or 0))
-    pieces: list[AudioSegment] = []
+    combined = AudioSegment.empty()
     for index, (source, silence_after_ms) in enumerate(values):
         audio = source
         if fade_enabled:
@@ -317,15 +288,13 @@ def compose_audio(
                 audio = audio.fade_in(min(fade_in, len(audio)))
             if fade_out:
                 audio = audio.fade_out(min(fade_out, len(audio)))
-        pieces.append(audio)
+        combined += audio
         if index < len(values) - 1 and int(silence_after_ms or 0) > 0:
-            pieces.append(
-                AudioSegment.silent(
-                    duration=max(0, int(silence_after_ms)),
-                    frame_rate=max(8000, int(audio.frame_rate or 24000)),
-                )
+            combined += AudioSegment.silent(
+                duration=max(0, int(silence_after_ms)),
+                frame_rate=max(8000, int(audio.frame_rate or 24000)),
             )
-    return _concat_audio_segments(pieces)
+    return combined
 
 
 def export_audio(
@@ -369,6 +338,49 @@ def _fade_filter(part: AudioAssemblyPart) -> str:
                 f"afade=t=out:st={start_ms / 1000:.6f}:d={duration_ms / 1000:.6f}"
             )
     return ",".join(filters)
+
+
+@dataclass(frozen=True)
+class _LinearFades:
+    """The fades ``_fade_filter`` asks FFmpeg for, in frames of the source.
+
+    Sample for sample what FFmpeg's ``afade`` gives for 16-bit audio: gains run
+    in a straight line and round toward zero. Like the filter, the fade-out is
+    placed by the part's recorded duration, and what follows it is silent.
+    """
+
+    in_frames: int
+    out_start: int
+    out_frames: int
+
+    @classmethod
+    def for_part(cls, part: AudioAssemblyPart, sample_rate_hz: int) -> _LinearFades:
+        def frames(milliseconds: int) -> int:
+            return (sample_rate_hz * milliseconds + 500) // 1000
+
+        fade_out_ms = min(part.fade_out_ms, part.expected_duration_ms)
+        return cls(
+            in_frames=frames(min(part.fade_in_ms, part.expected_duration_ms)),
+            out_start=frames(part.expected_duration_ms - fade_out_ms),
+            out_frames=frames(fade_out_ms),
+        )
+
+    def apply(self, data: bytes, first_frame: int, channels: int) -> bytes:
+        """Fade one run of 16-bit PCM that starts at ``first_frame`` of the source."""
+        end_frame = first_frame + len(data) // (PCM_SAMPLE_WIDTH_BYTES * channels)
+        fades_in = first_frame < self.in_frames
+        fades_out = self.out_frames > 0 and end_frame > self.out_start
+        if not fades_in and not fades_out:
+            return data
+        frame = np.arange(first_frame, end_frame)[:, None]
+        samples = np.frombuffer(data, dtype="<i2", count=len(frame) * channels)
+        samples = samples.reshape(-1, channels).astype(np.float64)
+        if fades_in:
+            samples = np.trunc(samples * np.clip(frame / self.in_frames, 0.0, 1.0))
+        if fades_out:
+            remaining = self.out_start + self.out_frames - frame
+            samples = np.trunc(samples * np.clip(remaining / self.out_frames, 0.0, 1.0))
+        return samples.astype("<i2").tobytes()
 
 
 def _normalize_part(
@@ -434,139 +446,6 @@ def _write_silence(
         remaining -= count
 
 
-def _apply_linear_pcm_fade(
-    frames: bytes,
-    *,
-    chunk_start_frame: int,
-    total_source_frames: int,
-    channels: int,
-    fade_in_frames: int,
-    fade_out_frames: int,
-    fade_out_start: int | None = None,
-) -> bytes:
-    """Apply FFmpeg-consistent linear fades to only the edge slices of one 16-bit PCM chunk."""
-
-    if channels <= 0:
-        raise ValueError("Audio channel count must be positive.")
-    bytes_per_frame = PCM_SAMPLE_WIDTH_BYTES * channels
-    if len(frames) % bytes_per_frame != 0:
-        raise ValueError("PCM frame data is misaligned.")
-    if not frames or (fade_in_frames <= 0 and fade_out_frames <= 0):
-        return frames
-    chunk_frames = len(frames) // bytes_per_frame
-    chunk_end_frame = chunk_start_frame + chunk_frames
-
-    in_start = max(chunk_start_frame, 0)
-    in_end = min(chunk_end_frame, fade_in_frames)
-    has_fade_in = fade_in_frames > 0 and in_end > in_start
-
-    resolved_fade_out_start = (
-        total_source_frames - fade_out_frames
-        if fade_out_start is None
-        else fade_out_start
-    )
-    fade_out_end = min(total_source_frames, resolved_fade_out_start + fade_out_frames)
-    out_start = max(chunk_start_frame, resolved_fade_out_start)
-    out_end = min(chunk_end_frame, fade_out_end)
-    has_fade_out = fade_out_frames > 0 and out_end > out_start
-
-    if not has_fade_in and not has_fade_out:
-        return frames
-
-    def _scale_slice(raw_slice: bytes, count: int, gains: np.ndarray) -> bytes:
-        arr = np.frombuffer(raw_slice, dtype="<i2").reshape(count, channels).astype(np.float64)
-        scaled = np.trunc(arr * gains[:, None])
-        return np.clip(scaled, -32768.0, 32767.0).astype("<i2").tobytes()
-
-    in_lo = in_start - chunk_start_frame
-    in_hi = in_end - chunk_start_frame
-    out_lo = out_start - chunk_start_frame
-    out_hi = out_end - chunk_start_frame
-
-    # Overlap region: fade-in and fade-out must run sequentially on the shared frames.
-    if has_fade_in and has_fade_out and in_hi > out_lo and out_hi > in_lo:
-        span_lo = min(in_lo, out_lo)
-        span_hi = max(in_hi, out_hi)
-        span_samples = (
-            np.frombuffer(
-                frames[span_lo * bytes_per_frame : span_hi * bytes_per_frame],
-                dtype="<i2",
-            )
-            .reshape(span_hi - span_lo, channels)
-            .copy()
-        )
-        in_gains = np.arange(in_start, in_end, dtype=np.float64) / float(fade_in_frames)
-        in_scaled = np.trunc(
-            span_samples[in_lo - span_lo : in_hi - span_lo].astype(np.float64)
-            * in_gains[:, None]
-        )
-        span_samples[in_lo - span_lo : in_hi - span_lo] = np.clip(
-            in_scaled, -32768.0, 32767.0
-        ).astype("<i2")
-        out_gains = (
-            np.arange(
-                fade_out_frames - (out_start - resolved_fade_out_start),
-                fade_out_frames - (out_end - resolved_fade_out_start),
-                -1,
-                dtype=np.float64,
-            )
-            / float(fade_out_frames)
-        )
-        out_scaled = np.trunc(
-            span_samples[out_lo - span_lo : out_hi - span_lo].astype(np.float64)
-            * out_gains[:, None]
-        )
-        span_samples[out_lo - span_lo : out_hi - span_lo] = np.clip(
-            out_scaled, -32768.0, 32767.0
-        ).astype("<i2")
-        pieces: list[bytes] = []
-        if span_lo > 0:
-            pieces.append(frames[: span_lo * bytes_per_frame])
-        pieces.append(span_samples.tobytes())
-        if span_hi < chunk_frames:
-            pieces.append(frames[span_hi * bytes_per_frame :])
-        return b"".join(pieces)
-
-    # Disjoint fade edges: touch only edge slices, passing interior bytes through untouched.
-    pieces = []
-    cursor = 0
-    if has_fade_in:
-        if in_lo > cursor:
-            pieces.append(frames[cursor * bytes_per_frame : in_lo * bytes_per_frame])
-        in_gains = np.arange(in_start, in_end, dtype=np.float64) / float(fade_in_frames)
-        pieces.append(
-            _scale_slice(
-                frames[in_lo * bytes_per_frame : in_hi * bytes_per_frame],
-                in_hi - in_lo,
-                in_gains,
-            )
-        )
-        cursor = in_hi
-    if has_fade_out:
-        if out_lo > cursor:
-            pieces.append(frames[cursor * bytes_per_frame : out_lo * bytes_per_frame])
-        out_gains = (
-            np.arange(
-                fade_out_frames - (out_start - resolved_fade_out_start),
-                fade_out_frames - (out_end - resolved_fade_out_start),
-                -1,
-                dtype=np.float64,
-            )
-            / float(fade_out_frames)
-        )
-        pieces.append(
-            _scale_slice(
-                frames[out_lo * bytes_per_frame : out_hi * bytes_per_frame],
-                out_hi - out_lo,
-                out_gains,
-            )
-        )
-        cursor = out_hi
-    if cursor < chunk_frames:
-        pieces.append(frames[cursor * bytes_per_frame :])
-    return b"".join(pieces)
-
-
 def _copy_direct_pcm_wav(
     source: Path,
     writer: wave.Wave_write,
@@ -574,8 +453,7 @@ def _copy_direct_pcm_wav(
     encoding: AudioEncodingSettings,
     cancel_event: threading.Event | None,
     internal_silences: tuple[AudioSilenceInsertion, ...] = (),
-    fade_in_ms: int = 0,
-    fade_out_ms: int = 0,
+    fades: _LinearFades | None = None,
     before_io: Callable[[], None] | None = None,
 ) -> int | None:
     copied = 0
@@ -593,70 +471,23 @@ def _copy_direct_pcm_wav(
             or reader.getnchannels() != encoding.channels
         ):
             return None
-        total_source_frames = reader.getnframes()
-        bytes_per_frame = encoding.sample_width_bytes * encoding.channels
-        fade_in_clamped_ms = max(0, int(fade_in_ms)) if fade_in_ms else 0
-        fade_out_clamped_ms = max(0, int(fade_out_ms)) if fade_out_ms else 0
-        fade_in_frames = (
-            min(
-                total_source_frames,
-                (encoding.sample_rate_hz * fade_in_clamped_ms + 500) // 1000,
-            )
-            if fade_in_clamped_ms
-            else 0
-        )
-        fade_out_frames = (
-            min(
-                total_source_frames,
-                (encoding.sample_rate_hz * fade_out_clamped_ms + 500) // 1000,
-            )
-            if fade_out_clamped_ms
-            else 0
-        )
-        fade_out_start = (
-            0
-            if fade_out_frames >= total_source_frames
-            else max(
-                0,
-                total_source_frames
-                - (encoding.sample_rate_hz * fade_out_clamped_ms + 499) // 1000,
-            )
-        )
-        insertions = silence_frame_offsets(
-            internal_silences, encoding.sample_rate_hz, total_source_frames
-        )
+        insertions = silence_frame_offsets(internal_silences, encoding.sample_rate_hz, reader.getnframes())
         source_position = 0
-        for offset, silence_frames in (*insertions, (total_source_frames, 0)):
+        for offset, silence_frames in (*insertions, (reader.getnframes(), 0)):
             while source_position < offset:
                 if cancel_event is not None and cancel_event.is_set():
                     raise MediaProcessCancelled("Audio assembly was canceled.")
                 frames = reader.readframes(min(PCM_COPY_FRAMES, offset - source_position))
                 if not frames:
                     raise MediaProcessError("Source PCM ended before its declared frame bounds.")
-                if len(frames) % bytes_per_frame != 0:
-                    raise MediaProcessError(
-                        f"Source PCM frame alignment is corrupt in {source.name}."
-                    )
-                count = len(frames) // bytes_per_frame
-                if fade_in_frames or fade_out_frames:
-                    frames = _apply_linear_pcm_fade(
-                        frames,
-                        chunk_start_frame=source_position,
-                        total_source_frames=total_source_frames,
-                        channels=encoding.channels,
-                        fade_in_frames=fade_in_frames,
-                        fade_out_frames=fade_out_frames,
-                        fade_out_start=fade_out_start,
-                    )
+                count = len(frames) // (encoding.sample_width_bytes * encoding.channels)
+                if fades is not None:
+                    frames = fades.apply(frames, source_position, encoding.channels)
                 writer.writeframesraw(frames)
                 source_position += count
                 copied += count
-            _write_silence(
-                writer,
-                silence_frames,
-                bytes_per_frame,
-                cancel_event=cancel_event,
-            )
+            _write_silence(writer, silence_frames, encoding.sample_width_bytes * encoding.channels,
+                           cancel_event=cancel_event)
             copied += silence_frames
     return copied
 
@@ -781,8 +612,7 @@ def _assemble_streaming(
                     encoding=encoding,
                     cancel_event=cancel_event,
                     internal_silences=part.internal_silences,
-                    fade_in_ms=part.fade_in_ms,
-                    fade_out_ms=part.fade_out_ms,
+                    fades=_LinearFades.for_part(part, encoding.sample_rate_hz),
                     before_io=before_io,
                 )
                 if copied_frames is None:
@@ -869,9 +699,10 @@ def _assemble_pydub(
     """Compatibility path matching the pre-Phase-3 in-memory behavior."""
 
     encoding = plan.encoding
-    frame_width = encoding.sample_width_bytes * encoding.channels
-    pcm_chunks: list[bytes] = []
-    total_frames = 0
+    combined = AudioSegment.silent(duration=0, frame_rate=encoding.sample_rate_hz)
+    combined = combined.set_channels(encoding.channels).set_sample_width(
+        encoding.sample_width_bytes
+    )
     chapters_by_part: dict[int, list[int]] = {}
     for chapter_index, chapter in enumerate(plan.chapters):
         chapters_by_part.setdefault(chapter.part_index, []).append(chapter_index)
@@ -883,13 +714,13 @@ def _assemble_pydub(
         if cancel_event is not None and cancel_event.is_set():
             raise MediaProcessCancelled("Audio assembly was canceled.")
         if part.silence_before_ms:
-            before_frames = int(encoding.sample_rate_hz * (part.silence_before_ms / 1000.0))
-            if before_frames > 0:
-                pcm_chunks.append(b"\0" * (before_frames * frame_width))
-                total_frames += before_frames
-        part_start_frames.append(total_frames)
+            combined += AudioSegment.silent(
+                duration=part.silence_before_ms,
+                frame_rate=encoding.sample_rate_hz,
+            ).set_channels(encoding.channels)
+        part_start_frames.append(int(combined.frame_count()))
         for chapter_index in chapters_by_part.get(index, ()):
-            chapter_starts[chapter_index] = round(1000 * (total_frames / encoding.sample_rate_hz))
+            chapter_starts[chapter_index] = len(combined)
         if before_io is not None:
             before_io()
         audio = (
@@ -902,39 +733,23 @@ def _assemble_pydub(
             audio = audio.fade_in(min(part.fade_in_ms, len(audio)))
         if part.fade_out_ms:
             audio = audio.fade_out(min(part.fade_out_ms, len(audio)))
-        source_frames = int(audio.frame_count())
-        offsets = silence_frame_offsets(
-            part.internal_silences, encoding.sample_rate_hz, source_frames
-        )
+        offsets = silence_frame_offsets(part.internal_silences, encoding.sample_rate_hz, int(audio.frame_count()))
         if offsets:
-            raw_audio = cast(bytes, audio.raw_data)
-            part_chunks: list[bytes] = []
-            part_frame_total = 0
+            chunks = []
             previous = 0
-            for offset, silence_frames in (*offsets, (source_frames, 0)):
-                slice_bytes = raw_audio[previous * frame_width : offset * frame_width]
-                if slice_bytes:
-                    part_chunks.append(slice_bytes)
-                    part_frame_total += offset - previous
-                if silence_frames > 0:
-                    part_chunks.append(b"\0" * (silence_frames * frame_width))
-                    part_frame_total += silence_frames
+            for offset, silence_frames in (*offsets, (int(audio.frame_count()), 0)):
+                chunks.append(cast(bytes, audio.raw_data)[previous * audio.frame_width:offset * audio.frame_width])
+                chunks.append(b"\0" * (silence_frames * audio.frame_width))
                 previous = offset
-            pcm_chunks.extend(part_chunks)
-            part_durations.append(round(1000 * (part_frame_total / encoding.sample_rate_hz)))
-            total_frames += part_frame_total
-        else:
-            part_durations.append(len(audio))
-            raw_audio = cast(bytes, audio.raw_data)
-            if raw_audio:
-                pcm_chunks.append(raw_audio)
-            total_frames += source_frames
-        part_end_frames.append(total_frames)
+            audio = audio._spawn(b"".join(chunks))
+        part_durations.append(len(audio))
+        combined += audio
+        part_end_frames.append(int(combined.frame_count()))
         if part.silence_after_ms:
-            after_frames = int(encoding.sample_rate_hz * (part.silence_after_ms / 1000.0))
-            if after_frames > 0:
-                pcm_chunks.append(b"\0" * (after_frames * frame_width))
-                total_frames += after_frames
+            combined += AudioSegment.silent(
+                duration=part.silence_after_ms,
+                frame_rate=encoding.sample_rate_hz,
+            ).set_channels(encoding.channels)
         if progress is not None:
             progress(
                 0.75 * ((index + 1) / len(plan.parts)),
@@ -942,12 +757,6 @@ def _assemble_pydub(
             )
     if cancel_event is not None and cancel_event.is_set():
         raise MediaProcessCancelled("Audio assembly was canceled.")
-    combined = AudioSegment(
-        data=b"".join(pcm_chunks),
-        sample_width=encoding.sample_width_bytes,
-        frame_rate=encoding.sample_rate_hz,
-        channels=encoding.channels,
-    )
     with tempfile.TemporaryDirectory(prefix=".assembly-pydub-", dir=destination.parent) as temporary:
         encoded = Path(temporary) / f"encoded.{encoding.output_format}"
         if before_io is not None:

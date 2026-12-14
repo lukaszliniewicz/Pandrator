@@ -69,49 +69,28 @@ _ALLOWED_EXTENSIONS = frozenset(
         "zip",
     }
 )
-_CHUNK_SIZE = 1024 * 1024
-_PRECOMPRESSED_ZIP_EXTENSIONS = frozenset(
+# Already compressed: deflating these again costs time and saves almost nothing.
+_STORED_EXTENSIONS = frozenset(
     {
-        ".m4b",
-        ".m4a",
-        ".mp3",
-        ".opus",
-        ".ogg",
-        ".oga",
-        ".aac",
-        ".flac",
-        ".mp4",
-        ".mkv",
-        ".webm",
-        ".mov",
-        ".m4v",
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".webp",
-        ".avif",
-        ".gif",
-        ".docx",
-        ".epub",
-        ".zip",
-        ".gz",
-        ".zst",
-        ".7z",
+        "docx",
+        "epub",
+        "flac",
+        "jpeg",
+        "jpg",
+        "m4a",
+        "mkv",
+        "mov",
+        "mp3",
+        "mp4",
+        "ogg",
+        "opus",
+        "png",
+        "webm",
+        "webp",
+        "zip",
     }
 )
-_BUNDLE_DEFLATE_LEVEL = 6
-
-
-def _zip_compress_type(filename: str) -> int:
-    if PurePosixPath(filename).suffix.lower() in _PRECOMPRESSED_ZIP_EXTENSIONS:
-        return zipfile.ZIP_STORED
-    return zipfile.ZIP_DEFLATED
-
-
-def _allowed_zip_compress_types(filename: str) -> frozenset[int]:
-    if _zip_compress_type(filename) == zipfile.ZIP_STORED:
-        return frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
-    return frozenset({zipfile.ZIP_DEFLATED})
+_CHUNK_SIZE = 1024 * 1024
 
 
 _FileVersion = tuple[int, int, int, int, int]
@@ -1321,9 +1300,9 @@ class ProjectExportBundleService:
         info = zipfile.ZipInfo(filename, date_time=(1980, 1, 1, 0, 0, 0))
         info.create_system = 3
         info.external_attr = 0o100644 << 16
-        info.compress_type = _zip_compress_type(filename)
-        info._compresslevel = (  # type: ignore[attr-defined]
-            _BUNDLE_DEFLATE_LEVEL if info.compress_type == zipfile.ZIP_DEFLATED else None
+        extension = PurePosixPath(filename).suffix.removeprefix(".").lower()
+        info.compress_type = (
+            zipfile.ZIP_STORED if extension in _STORED_EXTENSIONS else zipfile.ZIP_DEFLATED
         )
         info.flag_bits = 0
         return info
@@ -1409,7 +1388,9 @@ class ProjectExportBundleService:
                         info.is_dir()
                         or (info.external_attr >> 16) != 0o100644
                         or info.date_time != (1980, 1, 1, 0, 0, 0)
-                        or info.compress_type not in _allowed_zip_compress_types(info.filename)
+                        # Bundles published earlier have every member deflated.
+                        or info.compress_type
+                        not in {zipfile.ZIP_DEFLATED, self._zip_info(info.filename).compress_type}
                     ):
                         raise ProjectExportBundleError(
                             "bundle_publication_invalid",
@@ -1810,7 +1791,7 @@ class ProjectExportBundleService:
                 zip_staged,
                 "w",
                 compression=zipfile.ZIP_DEFLATED,
-                compresslevel=_BUNDLE_DEFLATE_LEVEL,
+                compresslevel=9,
                 allowZip64=True,
             ) as archive:
                 manifest_info = self._zip_info("manifest.json")
