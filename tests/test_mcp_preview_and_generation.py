@@ -48,6 +48,7 @@ from pandrator_mcp.tools.sessions import (
     preview_subtitles,
     replace_subtitle_text,
 )
+from tests.platform_support import symlink_or_skip
 
 
 class _FakeApplication:
@@ -1553,7 +1554,6 @@ class PreviewAndGenerationTests(unittest.TestCase):
             outside.write_text(srt, encoding="utf-8")
             inside = root / "inside.srt"
             inside.write_text(srt, encoding="utf-8")
-            (root / "link.srt").symlink_to(outside)
             runtime = SimpleNamespace(
                 require_application=lambda: self.application,
                 profile=SimpleNamespace(
@@ -1584,19 +1584,22 @@ class PreviewAndGenerationTests(unittest.TestCase):
                 if call[0] == "save_subtitle_review"
             ]
             self.assertEqual(2, len(saves))
-            for filename, key in (
-                (str(root / ".." / "outside.srt"), "import:dotdot:1"),
-                (str(root / "link.srt"), "import:link:1"),
-                (str(root / "missing.srt"), "import:missing:1"),
-            ):
+
+            def assert_refused(filename, key):
                 with self.assertRaises(PandratorMcpError) as caught:
                     import_named(filename, key)
                 self.assertEqual("not_found", caught.exception.code)
-            saves = [
-                call for call in self.application.calls
-                if call[0] == "save_subtitle_review"
-            ]
-            self.assertEqual(2, len(saves))
+                saves = [
+                    call for call in self.application.calls
+                    if call[0] == "save_subtitle_review"
+                ]
+                self.assertEqual(2, len(saves))
+
+            assert_refused(str(root / ".." / "outside.srt"), "import:dotdot:1")
+            assert_refused(str(root / "missing.srt"), "import:missing:1")
+            # Last, because Windows may refuse the link and skip the rest of the test.
+            symlink_or_skip(root / "link.srt", outside)
+            assert_refused(str(root / "link.srt"), "import:link:1")
 
 
 if __name__ == "__main__":
