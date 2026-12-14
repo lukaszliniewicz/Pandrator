@@ -751,7 +751,9 @@ class PublicTranslationReviewService:
                 return self._replay_idempotency(
                     session, context, _ACCEPT_OPERATION, idempotency_key, payload
                 )
-            except PublicLinkError:
+            except PublicLinkError as error:
+                if error.code == "idempotency_key_conflict":
+                    raise
                 return None
 
     @staticmethod

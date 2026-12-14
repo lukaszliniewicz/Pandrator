@@ -58,6 +58,8 @@ async function openReview(
     preview?: Record<string, unknown>;
     submissions?: SubmissionSummary[];
     details?: Record<string, SubmissionDetail>;
+    logoutStatus?: number;
+    storageThrows?: boolean;
   } = {}
 ) {
   const preview = {
@@ -103,6 +105,16 @@ async function openReview(
     },
     { linkId: LINK_ID, projectId: PROJECT_ID }
   );
+  if (options.storageThrows) {
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'localStorage', {
+        configurable: true,
+        get() {
+          throw new DOMException('Storage access is denied.', 'SecurityError');
+        }
+      });
+    });
+  }
   const submissionsRoute = new RegExp(
     `/api/v1/public-links/${LINK_ID}/submissions(?:/[^/?]+)?(?:\\?.*)?$`
   );
@@ -170,7 +182,22 @@ async function openReview(
   );
   await page.route(
     new RegExp(`/api/v1/public-links/${LINK_ID}/logout$`),
-    (route) => route.fulfill({ status: 204 })
+    (route) => {
+      if ((options.logoutStatus ?? 204) === 204) {
+        return route.fulfill({ status: 204 });
+      }
+      return route.fulfill({
+        status: options.logoutStatus,
+        json: {
+          error: {
+            code: 'logout_failed',
+            message: 'Logout failed.',
+            details: null,
+            request_id: 'logout-test'
+          }
+        }
+      });
+    }
   );
   await page.route('**/api/v1/auth/status', (route) =>
     route.fulfill({
@@ -517,6 +544,89 @@ test('discarding changes clears the stored draft before leaving', async ({
   await expect
     .poll(() => page.evaluate((key) => localStorage.getItem(key), storageKey))
     .toBeNull();
+});
+
+test('discarding changes invalidates a pending file import', async ({
+  page
+}) => {
+  await openReview(page, { logoutStatus: 500 });
+  const passage = page.getByLabel('Translation passage 1');
+  await passage.fill('Discard me.');
+  await page.evaluate(() => {
+    const original = File.prototype.text;
+    (
+      window as unknown as { __releaseImport?: () => Promise<void> }
+    ).__releaseImport = undefined;
+    File.prototype.text = function () {
+      return new Promise<string>((resolve, reject) => {
+        (
+          window as unknown as { __releaseImport: () => Promise<void> }
+        ).__releaseImport = () => original.call(this).then(resolve, reject);
+      });
+    };
+  });
+  const fileKey = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const fileChanges = [{ segment_id: 'segment-1', text: 'Late import.' }];
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'late.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        link_id: LINK_ID,
+        target_artifact_id: ARTIFACT_ID,
+        expected_source_hash: TARGET_HASH,
+        reviewer_label: 'Reviewer',
+        submission_key: fileKey,
+        submission_signature: payloadSignature(fileChanges, 'Reviewer'),
+        changes: fileChanges
+      })
+    )
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          typeof (
+            window as unknown as { __releaseImport?: () => Promise<void> }
+          ).__releaseImport === 'function'
+      )
+    )
+    .toBe(true);
+  await page.getByRole('button', { name: 'Leave review' }).click();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page.getByRole('alertdialog')).toBeHidden();
+  const storageKey = `pandrator-review-draft:${LINK_ID}:${ARTIFACT_ID}`;
+  await expect
+    .poll(() => page.evaluate((key) => localStorage.getItem(key), storageKey))
+    .toBeNull();
+  await page.evaluate(async () => {
+    await (
+      window as unknown as { __releaseImport: () => Promise<void> }
+    ).__releaseImport();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  await expect(passage).toHaveValue('Original passage.');
+  expect(
+    await page.evaluate((key) => localStorage.getItem(key), storageKey)
+  ).toBeNull();
+});
+
+test('storage access denial does not interrupt loading or discarding', async ({
+  page
+}) => {
+  await openReview(page, { storageThrows: true, logoutStatus: 500 });
+  const passage = page.getByLabel('Translation passage 1');
+  await expect(passage).toHaveValue('Original passage.');
+  await passage.fill('Still editable.');
+  await expect(
+    page.getByRole('button', { name: /Submit corrections \(1\)/ })
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Leave review' }).click();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page.getByRole('alertdialog')).toBeHidden();
+  await expect(passage).toHaveValue('Original passage.');
 });
 
 test('keeps the rejection note while paging one submission and clears it for another', async ({

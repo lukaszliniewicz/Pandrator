@@ -47,6 +47,7 @@
   let submissionKey = $state(newSubmissionKey());
   let submissionSignature = $state('');
   let importing = $state(false);
+  let importVersion = 0;
   let draftInitialized = false;
   let attempt = new ApiMutationAttempt();
   const changes = $derived(
@@ -143,8 +144,8 @@
     linkId: string,
     targetArtifactId: string
   ): StoredDraft | null {
-    if (typeof localStorage === 'undefined') return null;
     try {
+      if (typeof localStorage === 'undefined') return null;
       const raw = localStorage.getItem(
         draftStorageKey(linkId, targetArtifactId)
       );
@@ -162,8 +163,8 @@
     }
   }
   function removeStoredDraft(linkId: string, targetArtifactId: string) {
-    if (typeof localStorage === 'undefined') return;
     try {
+      if (typeof localStorage === 'undefined') return;
       localStorage.removeItem(draftStorageKey(linkId, targetArtifactId));
     } catch {
       /* Storage is unavailable. */
@@ -262,6 +263,7 @@
     const file = input.files?.[0];
     input.value = '';
     if (!file || !preview) return;
+    const version = ++importVersion;
     importing = true;
     error = '';
     try {
@@ -271,6 +273,7 @@
       } catch {
         throw new Error('This file is not a valid translation review draft.');
       }
+      if (version !== importVersion) return;
       const draft = parseDraft(raw);
       if (draft.link_id !== page.params.id)
         throw new Error(
@@ -283,15 +286,17 @@
         throw new Error(
           'This corrections file was made for another translation target.'
         );
+      if (version !== importVersion) return;
       applyDraft(draft);
       notice = 'Corrections loaded from the file.';
     } catch (caught) {
+      if (version !== importVersion) return;
       error =
         caught instanceof Error
           ? caught.message
           : 'The corrections file could not be loaded.';
     } finally {
-      importing = false;
+      if (version === importVersion) importing = false;
     }
   }
   guardEditorNavigation({
@@ -387,6 +392,8 @@
     }
   }
   function discardDraft() {
+    importVersion += 1;
+    importing = false;
     if (preview) removeStoredDraft(page.params.id!, preview.target_artifact_id);
     drafts = { ...originals };
     submissionKey = newSubmissionKey();
@@ -411,7 +418,7 @@
     }
   }
   $effect(() => {
-    if (!preview || typeof localStorage === 'undefined') return;
+    if (!preview) return;
     const key = draftStorageKey(page.params.id!, preview.target_artifact_id);
     const pending = changes;
     const signature = signatureFor(pending, reviewer, preview.target_hash);
@@ -424,6 +431,7 @@
       submissionSignature = signature;
     }
     try {
+      if (typeof localStorage === 'undefined') return;
       if (submitted || pending.length === 0) {
         localStorage.removeItem(key);
         return;

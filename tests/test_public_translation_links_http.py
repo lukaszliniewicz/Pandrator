@@ -586,6 +586,59 @@ def test_accept_preparation_failure_recovers_completed_idempotent_replay(
         assert row is not None and row.status == "accepted" and row.revision == 2
 
 
+def test_accept_recovery_preserves_idempotency_key_conflict(review_link, monkeypatch):
+    link = review_link
+    first = _submit(link, str(uuid4()))
+    second = _submit(link, str(uuid4()), text="Druga poprawka.")
+    assert first.status_code == 200 and second.status_code == 200
+    first_id = first.get_json()["submission_id"]
+    second_id = second.get_json()["submission_id"]
+    preview = _preview(link).get_json()
+    body = {
+        "expected_revision": 1,
+        "expected_source_hash": preview["target_hash"],
+        "expected_document_revision": preview["document_revision"],
+        "expected_selected_artifact_id": preview["target_artifact_id"],
+    }
+    key = str(uuid4())
+    original = link.services.subtitle_review.prepare_passage_review
+    fired = {"value": False}
+
+    def conflicting_prepare(*args, **kwargs):
+        if not fired["value"]:
+            fired["value"] = True
+            accepted = link.reviews.accept(
+                link.owner_context,
+                first_id,
+                expected_revision=1,
+                expected_source_hash=preview["target_hash"],
+                expected_document_revision=preview["document_revision"],
+                expected_selected_artifact_id=preview["target_artifact_id"],
+                idempotency_key=key,
+            )
+            assert accepted["status"] == "accepted"
+            raise RuntimeError("Subtitle revision changed from 1 to 2.")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(
+        link.services.subtitle_review, "prepare_passage_review", conflicting_prepare
+    )
+    conflict = _post(
+        link,
+        f"/api/v1/link-submissions/{second_id}/accept",
+        json=body,
+        headers={"Idempotency-Key": key},
+    )
+    assert fired["value"] is True
+    assert conflict.status_code == 409, conflict.get_json()
+    assert conflict.get_json()["error"]["code"] == "idempotency_key_conflict"
+    with link.database.snapshot_session() as session:
+        first_row = session.get(ProjectLinkSubmission, first_id)
+        second_row = session.get(ProjectLinkSubmission, second_id)
+        assert first_row is not None and first_row.status == "accepted"
+        assert second_row is not None and second_row.status == "pending"
+
+
 def test_defect_11_submission_idempotency_replays_after_renewed_access(review_link):
     link = review_link
     key = str(uuid4())
