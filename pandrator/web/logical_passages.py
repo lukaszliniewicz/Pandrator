@@ -27,6 +27,7 @@ from pandrator.logic.dubbing.source_passage_settings import (
 )
 from pandrator.logic.dubbing.srt_utils import compose_srt
 
+from .accounts.execution_actor import current_execution_actor
 from .document_roles import document_stage_for_artifact_role
 from .models import (
     Artifact,
@@ -39,6 +40,7 @@ from .models import (
     TimedWord,
 )
 from .projects.artifact_identity import resolve_artifact_ownership
+from .subtitle_attribution import attribution_from_actor
 from .temporal_overlap import overlap_indexes
 
 PASSAGE_VERSION = 1
@@ -948,6 +950,9 @@ def rebuild_source_passages_branch(
         ),
         reviewed=False,
         settings_hash=candidate_hash,
+        # The rebuild carries its actor only, as an import does: no one
+        # asserted it on behalf of a person, so it is not a reviewed revision.
+        attribution_json=attribution_from_actor(current_execution_actor.get()),
     )
     session.add(branch_revision)
     session.flush()
