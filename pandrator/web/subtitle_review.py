@@ -30,6 +30,7 @@ from pandrator.logic.dubbing.text_units import join_fragments
 
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
+from .artifact_selection import selected_artifacts
 from .artifacts import ArtifactService, PreparedArtifactRegistration, sha256_file
 from .database import Database
 from .document_roles import ARTIFACT_ROLE_TO_STAGE
@@ -115,6 +116,36 @@ def _stat_witness(path: Path) -> tuple[int, ...]:
     # purging any branch changes the shared inode's ctime.
     stat = path.stat()
     return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+
+
+def _require_head_or_selected_revision(
+    session, document, previous, expected_revision: int
+) -> None:
+    """Refuse a save whose base is neither the head nor the selected revision.
+
+    The selected older revision stays editable because selecting it is the
+    owner's deliberate choice of stage output. A base that is neither head
+    nor selected was superseded without that choice, so building on it would
+    silently drop the intervening revision. A successful save registers a
+    new artifact that becomes both head and selection, so a further save
+    based on the older revision is refused.
+    """
+    if document.active_revision_id == previous.id:
+        return
+    for artifact in selected_artifacts(session, document.session_id).values():
+        if ARTIFACT_ROLE_TO_STAGE.get(artifact.role) != document.stage:
+            continue
+        if (artifact.metadata_json or {}).get("revision_id") == previous.id:
+            return
+    head = (
+        session.get(DocumentRevision, document.active_revision_id)
+        if document.active_revision_id
+        else None
+    )
+    actual = head.revision_number if head is not None else 0
+    raise RuntimeError(
+        f"Subtitle revision changed from {expected_revision} to {actual}."
+    )
 
 
 _SOURCE_FIELDS = (
@@ -1447,6 +1478,7 @@ class SubtitleReviewService:
                         "stage": document.stage,
                         "document_id": document.id,
                         "revision_id": revision.id,
+                        "active_revision_id": document.active_revision_id,
                         "revision": revision.revision_number,
                         "reviewed": revision.reviewed,
                         "language": document.language,
@@ -1824,6 +1856,7 @@ class SubtitleReviewService:
                     raise RuntimeError(
                         f"Subtitle revision changed from {expected_revision} to {actual}."
                     )
+                _require_head_or_selected_revision(session, document, previous, expected_revision)
                 previous_segments = list(
                     session.scalars(
                         select(Segment)
@@ -2288,6 +2321,9 @@ class SubtitleReviewService:
             previous = session.get(DocumentRevision, prepared.previous["id"], populate_existing=True)
             if previous is None or _record_values(previous, _REVISION_FIELDS) != prepared.previous:
                 raise RuntimeError("Subtitle source revision changed.")
+            _require_head_or_selected_revision(
+                session, document, previous, prepared.previous["revision_number"]
+            )
             maximum = int(session.scalar(select(func.max(DocumentRevision.revision_number)).where(
                 DocumentRevision.document_id == document.id
             )) or 0)
@@ -2537,6 +2573,7 @@ class SubtitleReviewService:
                 f"Subtitle revision changed from {expected_revision} to "
                 f"{previous.revision_number}."
             )
+        _require_head_or_selected_revision(session, document, previous, expected_revision)
         source_segments = list(
             session.scalars(
                 select(Segment)

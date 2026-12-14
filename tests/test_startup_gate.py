@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from typing import Any
 from wsgiref.types import StartResponse, WSGIEnvironment
 
+import psutil
 import pytest
 import requests
 from werkzeug.test import Client
@@ -352,10 +353,11 @@ def test_g2_a_server_prepares_behind_a_held_lock_and_then_serves(tmp_path: Path)
 
             record = startup_status.read(paths)
             assert record is not None
-            assert record["pid"] == run.pid
+            # A Windows venv's python.exe may be a launcher that runs the server as its child.
+            assert run.pid in {record["pid"], psutil.Process(record["pid"]).ppid()}
             preparing = startup_status.server_preparing(paths)
             assert preparing is not None
-            assert preparing["pid"] == run.pid
+            assert preparing["pid"] == record["pid"]
         finally:
             lock.execute("ROLLBACK")
             lock.close()

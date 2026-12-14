@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, cast
 
@@ -46,6 +48,7 @@ from pandrator_mcp.tools.sessions import (
     preview_subtitles,
     replace_subtitle_text,
 )
+from tests.platform_support import symlink_or_skip
 
 
 class _FakeApplication:
@@ -1540,6 +1543,63 @@ class PreviewAndGenerationTests(unittest.TestCase):
         self.assertEqual(2, outcome.result["imported_cues"])
         self.assertEqual(2, outcome.result["revision"])
         self.assertEqual("art-reviewed-2", outcome.result["artifact_id"])
+
+    def test_import_subtitles_filename_must_resolve_inside_approved_root(self):
+        srt = "1\n00:00:00,000 --> 00:00:02,000\nImported from a file.\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root = base / "root"
+            root.mkdir()
+            outside = base / "outside.srt"
+            outside.write_text(srt, encoding="utf-8")
+            inside = root / "inside.srt"
+            inside.write_text(srt, encoding="utf-8")
+            runtime = SimpleNamespace(
+                require_application=lambda: self.application,
+                profile=SimpleNamespace(
+                    workspace=str(root),
+                    local_output_root=None,
+                    local_source_roots=[],
+                ),
+            )
+
+            def import_named(filename, key):
+                return import_subtitles(
+                    runtime,
+                    ImportSubtitlesInput(
+                        session_id="session-1",
+                        stage="transcribe",
+                        expected_revision=1,
+                        filename=filename,
+                        idempotency_key=key,
+                    ),
+                )
+
+            accepted = import_named(str(inside), "import:inside:1")
+            self.assertEqual(1, accepted.result["imported_cues"])
+            relative = import_named("inside.srt", "import:relative:1")
+            self.assertEqual(1, relative.result["imported_cues"])
+            saves = [
+                call for call in self.application.calls
+                if call[0] == "save_subtitle_review"
+            ]
+            self.assertEqual(2, len(saves))
+
+            def assert_refused(filename, key):
+                with self.assertRaises(PandratorMcpError) as caught:
+                    import_named(filename, key)
+                self.assertEqual("not_found", caught.exception.code)
+                saves = [
+                    call for call in self.application.calls
+                    if call[0] == "save_subtitle_review"
+                ]
+                self.assertEqual(2, len(saves))
+
+            assert_refused(str(root / ".." / "outside.srt"), "import:dotdot:1")
+            assert_refused(str(root / "missing.srt"), "import:missing:1")
+            # Last, because Windows may refuse the link and skip the rest of the test.
+            symlink_or_skip(root / "link.srt", outside)
+            assert_refused(str(root / "link.srt"), "import:link:1")
 
 
 if __name__ == "__main__":

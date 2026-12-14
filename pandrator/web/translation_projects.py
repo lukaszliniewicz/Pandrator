@@ -224,6 +224,17 @@ def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[
         .order_by(Artifact.created_at.desc(), Artifact.id.desc())
         .limit(1)
     )
+    selection = session.get(SessionStageSelection, (branch.session_id, "translate"))
+    selected = None
+    if selection is not None and selection.artifact_id:
+        candidate = session.get(Artifact, selection.artifact_id)
+        if (
+            candidate is not None
+            and candidate.session_id == branch.session_id
+            and candidate.role == "translation"
+            and candidate.state != "deleted"
+        ):
+            selected = candidate
     historical = session.scalar(
         select(Artifact.id)
         .where(Artifact.session_id == branch.session_id, Artifact.role == "translation")
@@ -269,7 +280,9 @@ def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[
         "source_content_hash": branch.source_content_hash,
         "status": record.status,
         "trashed_at": record.trashed_at.isoformat() if record.trashed_at else None,
-        "translation_artifact_id": current.id if current else None,
+        "translation_artifact_id": (
+            selected.id if selected is not None else current.id if current else None
+        ),
         "translation_status": translation_status,
         "active_translation_run_id": active_run.id if active_run else None,
         "created_at": branch.created_at.isoformat(),

@@ -79,13 +79,16 @@
   let impactLoading = $state(false);
   let recastKeys = $state<string[] | null | undefined>(undefined);
   let impactController: AbortController | undefined;
+  let impactFlowSerial = 0;
+  let lastImpactKey = '';
+  let lastImpactFlowSerial = -1;
   // The recast dialog runs its own preview; a panel refresh due while it is
   // open waits for the dialog to close instead of running beside it.
   let impactHeld = false;
   const impactRefresh = settledRefresh(
-    () => {
+    (force?: boolean) => {
       if (recastKeys !== undefined) impactHeld = true;
-      else void refreshImpact();
+      else void refreshImpact(force);
     },
     {
       settleMs: 750,
@@ -99,18 +102,31 @@
   const impactByKey = $derived(
     new Map((impact?.selectors ?? []).map((item) => [item.key, item]))
   );
-  // A parent that re-assigns its settings object re-runs a prop getter even
-  // when the service, model and project voice are unchanged; only a changed
-  // value compares.
-  const impactInputs = $derived(
-    JSON.stringify([service, model, sessionVoice, revision])
-  );
   $effect(() => {
-    void impactInputs;
+    void service;
+    void model;
+    void revision;
     const ready = loaded && open;
-    untrack(() => impactRefresh.change(ready));
+    untrack(() => {
+      if (!ready) {
+        lastImpactKey = '';
+        lastImpactFlowSerial = -1;
+      }
+      impactRefresh.change(ready);
+    });
   });
-  async function refreshImpact() {
+  async function refreshImpact(force = false) {
+    const key = `${sessionId}|${service}|${model}|${revision}`;
+    if (
+      !force &&
+      key === lastImpactKey &&
+      impactFlowSerial === lastImpactFlowSerial
+    ) {
+      impactLoading = false;
+      return;
+    }
+    lastImpactKey = key;
+    lastImpactFlowSerial = impactFlowSerial;
     impactController?.abort();
     const controller = new AbortController();
     impactController = controller;
@@ -120,9 +136,17 @@
       const result = await previewRecast(sessionId, {}, controller.signal);
       if (!controller.signal.aborted && alive) impact = result;
     } catch (caught) {
+      if (!controller.signal.aborted) {
+        lastImpactKey = '';
+        lastImpactFlowSerial = -1;
+      }
       if (!controller.signal.aborted && alive)
         impactError = errorMessage(caught);
     } finally {
+      if (controller.signal.aborted) {
+        lastImpactKey = '';
+        lastImpactFlowSerial = -1;
+      }
       if (!controller.signal.aborted && alive) impactLoading = false;
     }
   }
@@ -133,7 +157,7 @@
   }
   function closeRecast(started: boolean) {
     recastKeys = undefined;
-    if (started || impactHeld) impactRefresh.now();
+    if (started || impactHeld) impactRefresh.now(true);
     impactHeld = false;
   }
   const selectedService = $derived(
@@ -199,6 +223,7 @@
         )
       )
         return;
+      impactFlowSerial += 1;
       impactRefresh.settle(250);
     });
     return () => {
@@ -829,7 +854,7 @@
         </p>{/if}
       {#if impactError}<p class="muted text-xs">
           Recording comparison unavailable: {impactError}
-          <button class="underline" onclick={() => impactRefresh.now()}
+          <button class="underline" onclick={() => impactRefresh.now(true)}
             >Retry comparison</button
           >
         </p>{/if}
