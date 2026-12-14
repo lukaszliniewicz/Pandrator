@@ -7,8 +7,10 @@
     MultilingualSetup,
     TranslationProjectPayload,
     SubtitleReviewCatalogItem,
-    ProjectReadiness
+    ProjectReadiness,
+    BranchHold
   } from '$lib/api-models';
+  import { appState } from '$lib/app-state.svelte';
   import { sessionApi, translationProjectApi } from '$lib/domain-api';
   import { errorMessage } from '$lib/errors';
   import { invalidationBus } from '$lib/invalidation';
@@ -65,6 +67,11 @@
   let chosenCheckpointId = $state('');
   let request = 0;
   let pending: { signature: string; key: string } | null = null;
+  let holdNotes = $state<Record<string, string>>({});
+  const canReleaseHolds = $derived(
+    !appState.collaborationEnabled ||
+      ['owner', 'manager'].includes(context.session?.workspace_role ?? '')
+  );
   const correction = $derived(
     context.workflow.snapshot?.stages.find((stage) => stage.key === 'correct')
   );
@@ -235,6 +242,31 @@
       pending = null;
     } catch (caught) {
       if (id === sessionId) error = errorMessage(caught);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function releaseHold(
+    event: SubmitEvent,
+    branchId: string,
+    hold: BranchHold
+  ) {
+    event.preventDefault();
+    const note = (holdNotes[hold.id] ?? '').trim();
+    if (!note || busy) return;
+    busy = true;
+    error = '';
+    try {
+      await translationProjectApi.releaseHold(branchId, hold.id, {
+        expected_revision: hold.revision,
+        note
+      });
+      holdNotes[hold.id] = '';
+      await load();
+    } catch (caught) {
+      error = errorMessage(caught);
+      await load().catch(() => undefined);
     } finally {
       busy = false;
     }
@@ -443,6 +475,39 @@
           <p class="mt-3 text-sm" role="status">
             {translationBranchStatus(branch)}
           </p>
+          {#if branch.holds?.length}
+            <div class="mt-3 space-y-2" role="status">
+              {#each branch.holds as hold (hold.id)}
+                <div class="rounded-lg border border-[var(--line)] p-2 text-sm">
+                  <p class="font-semibold">
+                    Held for review: {hold.label}
+                  </p>
+                  {#if canReleaseHolds}
+                    <form
+                      class="mt-2 flex flex-wrap items-center gap-2"
+                      onsubmit={(event) => releaseHold(event, branch.id, hold)}
+                    >
+                      <input
+                        aria-label={`Release note for ${hold.label}`}
+                        placeholder="Release note"
+                        maxlength="2000"
+                        required
+                        disabled={busy}
+                        bind:value={holdNotes[hold.id]}
+                        class="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--paper)] px-2 py-1 text-sm"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy || !(holdNotes[hold.id] ?? '').trim()}
+                        class="rounded-lg border border-[var(--line)] px-3 py-1 text-sm font-semibold text-[var(--accent)] disabled:opacity-50"
+                        >Release</button
+                      >
+                    </form>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          {/if}
           {#if branch.target_language_matches_settings === false}<p
               class="mt-2 text-sm text-red-500"
               role="alert"

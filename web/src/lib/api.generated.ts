@@ -4867,6 +4867,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/translation-branches/{branchId}/holds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTranslationBranchHolds"];
+        put?: never;
+        post: operations["createTranslationBranchHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/translation-branches/{branchId}/holds/{holdId}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["releaseTranslationBranchHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/translation-branches/{branchId}/outputs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTranslationBranchOutputs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/translation-branches/{branchId}/passages": {
         parameters: {
             query?: never;
@@ -6016,6 +6064,67 @@ export interface components {
             /** Request Id */
             request_id: string;
         };
+        /**
+         * BranchHold
+         * @description Shape H of the shared contract.
+         */
+        BranchHold: {
+            attribution: components["schemas"]["RevisionAttribution"];
+            /** Created At */
+            created_at: string;
+            /** Expires At */
+            expires_at: string | null;
+            /** Holder */
+            holder: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Ref */
+            ref: string;
+            /** Released At */
+            released_at: string | null;
+            /** Revision */
+            revision: number;
+        };
+        /** BranchHoldCreateRequest */
+        BranchHoldCreateRequest: {
+            /**
+             * Expires At
+             * @default null
+             */
+            expires_at?: string | null;
+            /** Holder */
+            holder: string;
+            /** Label */
+            label: string;
+            /** Ref */
+            ref: string;
+            /**
+             * Request Key
+             * Format: uuid
+             */
+            request_key: string;
+        };
+        /** BranchHoldReleaseRequest */
+        BranchHoldReleaseRequest: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** Note */
+            note: string;
+        };
+        /**
+         * BranchHoldResponse
+         * @description S5's answer for a created, replayed or released hold.
+         */
+        BranchHoldResponse: {
+            hold: components["schemas"]["BranchHold"];
+        };
+        /** BranchHoldsResponse */
+        BranchHoldsResponse: {
+            /** Holds */
+            holds: components["schemas"]["BranchHold"][];
+        };
         /** BranchIdempotencyConflictDetails */
         BranchIdempotencyConflictDetails: {
             /** Retryable */
@@ -6065,6 +6174,36 @@ export interface components {
              * @enum {string}
              */
             written_as: "person" | "model";
+        };
+        /** BranchOutput */
+        BranchOutput: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Created At */
+            created_at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "dub_audio" | "dub_video" | "subtitles";
+            /** Operation Id */
+            operation_id: string | null;
+            /** Sha256 */
+            sha256: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Source Translation Artifact Id */
+            source_translation_artifact_id: string | null;
+            /** Source Translation Revision */
+            source_translation_revision: number | null;
+        };
+        /**
+         * BranchOutputsResponse
+         * @description S7's answer, newest first.
+         */
+        BranchOutputsResponse: {
+            /** Items */
+            items: components["schemas"]["BranchOutput"][];
         };
         /**
          * BranchPassage
@@ -27019,6 +27158,204 @@ export interface operations {
             };
             /** @description Temporary data expired or was deleted */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listTranslationBranchHolds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                branchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The branch's live review holds */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchHoldsResponse"];
+                };
+            };
+            /** @description Current action authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Branch not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    createTranslationBranchHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                branchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BranchHoldCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The created hold, or the stored hold for a replay */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchHoldResponse"];
+                };
+            };
+            /** @description Current action authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Branch not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This request_key was used with another body */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchIdempotencyConflictError"];
+                };
+            };
+            /** @description Invalid hold request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchPassageValidationError"];
+                };
+            };
+        };
+    };
+    releaseTranslationBranchHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                branchId: string;
+                holdId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BranchHoldReleaseRequest"];
+            };
+        };
+        responses: {
+            /** @description The released hold */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchHoldResponse"];
+                };
+            };
+            /** @description Current action authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Branch or hold not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The hold changed since it was read */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchRevisionConflictError"];
+                };
+            };
+            /** @description Invalid release request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchPassageValidationError"];
+                };
+            };
+        };
+    };
+    listTranslationBranchOutputs: {
+        parameters: {
+            query: {
+                kind: "dub_audio" | "dub_video" | "subtitles";
+            };
+            header?: never;
+            path: {
+                branchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The branch's outputs of one kind with the translation each came from */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchOutputsResponse"];
+                };
+            };
+            /** @description Current action authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Branch not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid output kind */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

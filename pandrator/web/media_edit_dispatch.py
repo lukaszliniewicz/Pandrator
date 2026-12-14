@@ -26,6 +26,7 @@ from .models import (
     SessionRecord,
     utcnow,
 )
+from .review_holds import require_no_live_review_holds
 
 _MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
@@ -245,6 +246,7 @@ class MediaEditDispatchRunService:
         record = session.get(SessionRecord, session_id)
         if record is None or record.trashed_at is not None:
             raise DispatchError("not_found", "Session not found.", 404)
+        require_no_live_review_holds(session, session_id)
         if record.workflow_kind != "media_edit":
             raise DispatchError(
                 "ineligible_session",

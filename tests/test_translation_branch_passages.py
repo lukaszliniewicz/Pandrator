@@ -640,6 +640,8 @@ def test_scopes_and_outsider_token_are_refused(case):
         f"/api/v1/translation-projects/{case.project['id']}",
         f"/api/v1/translation-branches/{case.branch_id}/passages",
         f"/api/v1/translation-branches/{case.branch_id}/revisions",
+        f"/api/v1/translation-branches/{case.branch_id}/holds",
+        f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=dub_audio",
     ):
         response = _get(case, path, headers=case.outsider_headers)
         assert response.status_code == 404, (path, response.get_json())
@@ -648,6 +650,18 @@ def test_scopes_and_outsider_token_are_refused(case):
         key=str(uuid.uuid4()), headers=case.outsider_headers,
     )
     assert refused_write.status_code == 404, refused_write.get_json()
+    refused_hold = _post_hold(case, _hold_body(case))
+    assert refused_hold.status_code == 201
+    read_only_hold = case.api.post(
+        f"/api/v1/translation-branches/{case.branch_id}/holds",
+        json=_hold_body(case),
+        headers=case.read_headers,
+    )
+    assert read_only_hold.status_code == 403, read_only_hold.get_json()
+    assert _get(
+        case, f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=dub_audio",
+        headers=case.read_headers,
+    ).status_code == 200
 
     assert case.api.get(
         f"/api/v1/translation-branches/{case.branch_id}/passages"
@@ -1349,6 +1363,493 @@ def test_s3_dry_run_runtime_error_is_not_a_500(case, monkeypatch):
     # The head never moved, so the original failure is surfaced rather than
     # being reported as a stale head.
     assert response.get_json()["error"]["code"] == "revision_conflict"
+
+
+def _hold_body(case=None, **overrides):
+    body = {
+        "holder": "iarf-network",
+        "ref": "subtitle.track-9:de",
+        "label": "Gudrun's review",
+        "expires_at": None,
+        "request_key": str(uuid.uuid4()),
+    }
+    body.update(overrides)
+    return body
+
+
+def _post_hold(case, body):
+    return case.api.post(
+        f"/api/v1/translation-branches/{case.branch_id}/holds",
+        json=body,
+        headers=case.headers,
+    )
+
+
+def _release_hold(case, hold_id, body):
+    return case.api.post(
+        f"/api/v1/translation-branches/{case.branch_id}/holds/{hold_id}/release",
+        json=body,
+        headers=case.headers,
+    )
+
+
+def test_s5_hold_create_replay_conflict_release_and_s1(case):
+    body = _hold_body(case)
+    created = _post_hold(case, body)
+    assert created.status_code == 201, created.get_json()
+    hold = created.get_json()["hold"]
+    assert set(hold) == {
+        "id",
+        "revision",
+        "holder",
+        "ref",
+        "label",
+        "created_at",
+        "expires_at",
+        "released_at",
+        "attribution",
+    }
+    assert hold["revision"] == 1
+    assert hold["holder"] == "iarf-network"
+    assert hold["ref"] == "subtitle.track-9:de"
+    assert hold["label"] == "Gudrun's review"
+    assert hold["created_at"].endswith("+00:00")
+    assert hold["expires_at"] is None
+    assert hold["released_at"] is None
+    expected_attribution = {
+        "actor": {
+            "user_id": case.principal.user_id,
+            "via": "token",
+            "token_id": case.token_record.id,
+        },
+        "on_behalf_of": None,
+        "note": "",
+    }
+    assert hold["attribution"] == expected_attribution
+
+    replay = _post_hold(case, body)
+    assert replay.status_code == 201, replay.get_json()
+    assert replay.headers.get("Idempotency-Replayed") == "true"
+    assert replay.get_json() == created.get_json()
+
+    changed = deepcopy(body)
+    changed["label"] = "Another label"
+    conflict = _post_hold(case, changed)
+    assert conflict.status_code == 409, conflict.get_json()
+    assert conflict.get_json()["error"]["code"] == "idempotency_key_conflict"
+
+    project = _get(case, f"/api/v1/translation-projects/{case.project['id']}").get_json()
+    branch = next(
+        item for item in project["project"]["branches"] if item["id"] == case.branch_id
+    )
+    assert branch["holds"] == [hold]
+    listed = _get(case, f"/api/v1/translation-branches/{case.branch_id}/holds")
+    assert listed.status_code == 200
+    assert listed.get_json() == {"holds": [hold]}
+
+    stale = _release_hold(
+        case,
+        hold["id"],
+        {"expected_revision": hold["revision"] + 1, "note": "Reviewed."},
+    )
+    assert stale.status_code == 409, stale.get_json()
+    assert stale.get_json()["error"]["code"] == "revision_conflict"
+    released = _release_hold(
+        case,
+        hold["id"],
+        {"expected_revision": hold["revision"], "note": "Reviewed by the owner."},
+    )
+    assert released.status_code == 200, released.get_json()
+    released_hold = released.get_json()["hold"]
+    assert released_hold["revision"] == hold["revision"] + 1
+    assert released_hold["released_at"] is not None
+    assert released_hold["released_at"].endswith("+00:00")
+    assert released_hold["attribution"] == expected_attribution
+    with case.database.session() as db:
+        row = db.get(m.TranslationBranchHold, hold["id"])
+        assert row is not None
+        assert row.release_note == "Reviewed by the owner."
+        assert row.release_attribution_json == {
+            **expected_attribution,
+            "note": "Reviewed by the owner.",
+        }
+    project = _get(case, f"/api/v1/translation-projects/{case.project['id']}").get_json()
+    branch = next(
+        item for item in project["project"]["branches"] if item["id"] == case.branch_id
+    )
+    assert branch["holds"] == []
+    assert _get(
+        case, f"/api/v1/translation-branches/{case.branch_id}/holds"
+    ).get_json() == {"holds": []}
+    second = _release_hold(
+        case,
+        hold["id"],
+        {"expected_revision": released_hold["revision"], "note": "Again."},
+    )
+    assert second.status_code == 409, second.get_json()
+
+
+def test_s5_expired_hold_is_not_live_and_does_not_refuse(case):
+    past = (m.utcnow() - timedelta(minutes=1)).isoformat()
+    created = _post_hold(case, _hold_body(case, expires_at=past))
+    assert created.status_code == 201, created.get_json()
+    hold = created.get_json()["hold"]
+    assert hold["expires_at"] is not None and hold["expires_at"].endswith("+00:00")
+    project = _get(case, f"/api/v1/translation-projects/{case.project['id']}").get_json()
+    branch = next(
+        item for item in project["project"]["branches"] if item["id"] == case.branch_id
+    )
+    assert branch["holds"] == []
+    assert _get(
+        case, f"/api/v1/translation-branches/{case.branch_id}/holds"
+    ).get_json() == {"holds": []}
+    dispatched = case.api.post(
+        f"/api/v1/sessions/{case.branch_session_id}/dispatch-runs",
+        json={
+            "kind": "translation",
+            "source_artifact_id": case.branch["source_checkpoint_artifact_id"],
+        },
+        headers=case.headers,
+    )
+    assert dispatched.status_code == 201, dispatched.get_json()
+
+
+def _seed_generation_plan(case):
+    plan = case.services.generation.create_plan(
+        case.branch_session_id,
+        source_revision_id=case.initial_revision_id,
+        settings={
+            "_source_artifact_id": case.initial_artifact_id,
+            "_source_content_hash": case.initial_hash,
+            "_prepared_for_review": True,
+        },
+        segments=[{"text": TRANSLATION_CUES[0], "language": "de"}],
+    )
+    return plan["active_revision_id"]
+
+
+def test_s5_hold_refuses_generation_dispatch_and_speech_dispatch_and_allows_subtitle_export(case):
+    created = _post_hold(case, _hold_body(case, label="German review 42"))
+    assert created.status_code == 201, created.get_json()
+    hold = created.get_json()["hold"]
+
+    with case.database.session() as db:
+        dispatch_before = db.scalar(select(m.DispatchRun.session_id))
+    refused_dispatch = case.api.post(
+        f"/api/v1/sessions/{case.branch_session_id}/dispatch-runs",
+        json={
+            "kind": "translation",
+            "source_artifact_id": case.branch["source_checkpoint_artifact_id"],
+        },
+        headers=case.headers,
+    )
+    assert refused_dispatch.status_code == 409, refused_dispatch.get_json()
+    error = refused_dispatch.get_json()["error"]
+    assert error["code"] == "review_hold_active"
+    assert error["details"] == {"holds": [hold]}
+    assert "German review 42" in error["message"]
+    with case.database.session() as db:
+        assert db.scalar(select(m.DispatchRun.session_id)) == dispatch_before
+
+    refused_speech = case.api.post(
+        f"/api/v1/sessions/{case.branch_session_id}/speech-optimization-dispatch-runs",
+        json={},
+        headers=case.headers,
+    )
+    assert refused_speech.status_code == 409, refused_speech.get_json()
+    assert refused_speech.get_json()["error"]["code"] == "review_hold_active"
+    assert refused_speech.get_json()["error"]["details"] == {"holds": [hold]}
+
+    _seed_generation_plan(case)
+    refused_generation = case.api.post(
+        f"/api/v1/sessions/{case.branch_session_id}/generation-runs",
+        json={"allow_without_speaker_plan": True},
+        headers=case.headers,
+    )
+    assert refused_generation.status_code == 409, refused_generation.get_json()
+    assert refused_generation.get_json()["error"]["code"] == "review_hold_active"
+    assert refused_generation.get_json()["error"]["details"] == {"holds": [hold]}
+    with case.database.session() as db:
+        assert db.scalar(
+            select(m.GenerationRun.id).where(
+                m.GenerationRun.session_id == case.branch_session_id
+            )
+        ) is None
+
+    preview = case.api.post(
+        f"/api/v1/translation-projects/{case.project['id']}/operations/preview",
+        json={
+            "selected_branch_ids": [case.branch_id],
+            "expected_project_revision": case.project["revision"],
+            "action": "export",
+            "export_kind": "subtitles",
+        },
+        headers={**case.headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert preview.status_code == 201, preview.get_json()
+    operation = preview.get_json()
+    assert operation["eligible_count"] == 1
+    started = case.api.post(
+        f"/api/v1/translation-project-operations/{operation['id']}/execute",
+        json={
+            "preview_digest": operation["preview_digest"],
+            "accepted_confirmations": [],
+        },
+        headers={**case.headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert started.status_code == 202, started.get_json()
+    assert started.get_json()["children"][0]["state"] == "queued"
+    with case.database.session() as db:
+        jobs = list(
+            db.scalars(
+                select(m.Job).where(
+                    m.Job.session_id == case.branch_session_id,
+                    m.Job.kind == "export.create",
+                )
+            )
+        )
+        assert len(jobs) == 1
+        assert jobs[0].payload_json["settings"]["export_mode"] == "subtitles"
+
+
+def test_s2_pairs_passages_with_english_from_a_corrected_input(case):
+    with case.database.session() as db:
+        record = db.get(m.SessionRecord, case.branch_session_id)
+        branch_dir = case.services.paths.sessions / record.storage_key
+    corrected_path = branch_dir / "corrected-english.srt"
+    corrected_cues = (
+        (0, 2000, "Hello from the corrected source."),
+        (3000, 5000, "A second corrected line."),
+        (6000, 8000, "The third corrected line."),
+    )
+    corrected_path.write_text(_srt(corrected_cues), encoding="utf-8")
+    corrected = case.services.artifacts.register(
+        corrected_path,
+        kind="srt",
+        role="correction",
+        session_id=case.branch_session_id,
+        parent_ids=[case.branch["source_checkpoint_artifact_id"]],
+        metadata={"language": "en"},
+    )
+    case.services.workflow_handlers._store_srt_document(
+        case.branch_session_id, corrected, "correction", language="en"
+    )
+    with case.database.session() as db:
+        corrected_rows = source_passages(db, db.get(m.Artifact, corrected.id))
+        assert [row["text"] for row in corrected_rows] == [text for _, _, text in corrected_cues]
+        corrected_ids = [row["id"] for row in corrected_rows]
+
+    translation_path = branch_dir / "corrected-translation.srt"
+    new_texts = ("Hallo aus der korrigierten Quelle.", "Eine neue zweite Zeile.", "Die dritte neue Zeile.")
+    translation_path.write_text(
+        _srt([(s, e, t) for (s, e, _), t in zip(corrected_cues, new_texts, strict=True)]),
+        encoding="utf-8",
+    )
+    translated = case.services.artifacts.register(
+        translation_path,
+        kind="srt",
+        role="translation",
+        session_id=case.branch_session_id,
+        parent_ids=[corrected.id],
+        metadata={
+            "language": "de",
+            "source_artifact_id": corrected.id,
+            "source_revision_id": (corrected.metadata_json or {}).get("revision_id"),
+        },
+    )
+    logical = [
+        {
+            "id": row["id"],
+            "text": text,
+            "start_ms": row["start_ms"],
+            "end_ms": row["end_ms"],
+            "speaker": str(row.get("speaker") or ""),
+            "source_passage_ids": [row["id"]],
+            "source_cue_ids": list(row.get("source_cue_ids") or []),
+        }
+        for row, text in zip(corrected_rows, new_texts, strict=True)
+    ]
+    case.services.workflow_handlers._store_srt_document(
+        case.branch_session_id, translated, "translation", language="de",
+        parent_artifact=corrected, logical_passages=logical,
+    )
+    with execution_actor_scope(actor_from_principal(case.principal)):
+        with case.database.immediate_session() as db:
+            choose_artifact(db, case.branch_session_id, "translate", translated.id)
+
+    document = _passages(case)
+    assert document["head"]["artifact_id"] == translated.id
+    assert document["source"] == {
+        "artifact_id": corrected.id,
+        "content_hash": corrected.content_hash,
+    }
+    assert [row["source_text"] for row in document["passages"]] == [
+        text for _, _, text in corrected_cues
+    ]
+    assert [row["source_sha256"] for row in document["passages"]] == [
+        _sha(text) for _, _, text in corrected_cues
+    ]
+    assert [row["id"] for row in document["passages"]] == corrected_ids
+
+    # A passage that cannot be mapped to the corrected input keeps null English.
+    with case.database.immediate_session() as db:
+        artifact = db.get(m.Artifact, translated.id)
+        metadata = deepcopy(artifact.metadata_json)
+        packet = metadata["logical_passages"]
+        packet["items"][0]["source_passage_ids"] = ["missing-passage"]
+        packet["items"][0]["start_ms"] = 2500
+        packet["items"][0]["end_ms"] = 5500
+        artifact.metadata_json = metadata
+    unmapped = _passages(case)["passages"][0]
+    assert unmapped["source_text"] is None
+    assert unmapped["source_sha256"] is None
+
+
+def test_s7_branch_outputs_keep_dub_lineage_before_and_after_stamping(case):
+    revision_id = _seed_generation_plan(case)
+    # Build one old-style dub audio (no stamped lineage) through its assembly
+    # provenance, and one new-style dub audio stamped at creation.
+    with case.database.session() as db:
+        record = db.get(m.SessionRecord, case.branch_session_id)
+        session_dir = case.services.paths.sessions / record.storage_key
+    old_path = session_dir / "old-assembly.wav"
+    old_path.write_bytes(b"old dub audio")
+    old_audio = case.services.artifacts.register(
+        old_path,
+        kind="audio",
+        role="assembled_audio",
+        session_id=case.branch_session_id,
+        parent_ids=[],
+        metadata={},
+    )
+    with case.database.immediate_session() as db:
+        assembly = m.OutputAssembly(
+            session_id=case.branch_session_id,
+            status="completed",
+            settings_json={"plan_revision_id": revision_id},
+            artifact_id=old_audio.id,
+        )
+        db.add(assembly)
+        db.flush()
+        artifact = db.get(m.Artifact, old_audio.id)
+        artifact.metadata_json = {
+            **(artifact.metadata_json or {}),
+            "output_assembly_id": assembly.id,
+        }
+
+    new_path = session_dir / "new-assembly.wav"
+    new_path.write_bytes(b"new dub audio")
+    new_audio = case.services.artifacts.register(
+        new_path,
+        kind="audio",
+        role="assembled_audio",
+        session_id=case.branch_session_id,
+        parent_ids=[case.initial_artifact_id],
+        metadata={
+            "source_translation_artifact_id": case.initial_artifact_id,
+            "source_translation_revision": 1,
+        },
+    )
+    video_path = session_dir / "dubbed-video.mp4"
+    video_path.write_bytes(b"dub video bytes")
+    old_video = case.services.artifacts.register(
+        video_path,
+        kind="export",
+        role="export",
+        session_id=case.branch_session_id,
+        parent_ids=[old_audio.id],
+        metadata={"audio_mode": "dubbed"},
+    )
+    subtitle_path = session_dir / "exported.srt"
+    subtitle_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHallo.\n", encoding="utf-8")
+    subtitle = case.services.artifacts.register(
+        subtitle_path,
+        kind="srt",
+        role="export_subtitle_translation",
+        session_id=case.branch_session_id,
+        parent_ids=[case.initial_artifact_id],
+        metadata={
+            "source_translation_artifact_id": case.initial_artifact_id,
+            "source_translation_revision": 1,
+        },
+    )
+
+    audio_response = _get(
+        case, f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=dub_audio"
+    )
+    assert audio_response.status_code == 200, audio_response.get_json()
+    audio_items = audio_response.get_json()["items"]
+    by_id = {item["artifact_id"]: item for item in audio_items}
+    assert set(by_id) == {old_audio.id, new_audio.id}
+    for artifact_id in (old_audio.id, new_audio.id):
+        item = by_id[artifact_id]
+        assert set(item) == {
+            "artifact_id",
+            "kind",
+            "sha256",
+            "size_bytes",
+            "created_at",
+            "source_translation_artifact_id",
+            "source_translation_revision",
+            "operation_id",
+        }
+        assert item["kind"] == "dub_audio"
+        assert item["source_translation_artifact_id"] == case.initial_artifact_id
+        assert item["source_translation_revision"] == 1
+        assert item["operation_id"] is None
+        assert item["created_at"].endswith("+00:00")
+    assert by_id[old_audio.id]["sha256"] == old_audio.content_hash.lower()
+    assert by_id[new_audio.id]["size_bytes"] == new_audio.size_bytes
+
+    video_response = _get(
+        case, f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=dub_video"
+    )
+    assert video_response.status_code == 200, video_response.get_json()
+    video_items = video_response.get_json()["items"]
+    assert [item["artifact_id"] for item in video_items] == [old_video.id]
+    assert video_items[0]["source_translation_artifact_id"] == case.initial_artifact_id
+    assert video_items[0]["source_translation_revision"] == 1
+    subtitle_response = _get(
+        case, f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=subtitles"
+    )
+    assert [item["artifact_id"] for item in subtitle_response.get_json()["items"]] == [
+        subtitle.id
+    ]
+    invalid = _get(
+        case, f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=audio"
+    )
+    assert invalid.status_code == 422
+
+
+def test_dub_audio_export_stamps_the_translation_lineage(case):
+    with case.database.session() as db:
+        record = db.get(m.SessionRecord, case.branch_session_id)
+        session_dir = case.services.paths.sessions / record.storage_key
+    master_path = session_dir / "master.wav"
+    master_path.write_bytes(b"master wav bytes")
+    master = case.services.artifacts.register(
+        master_path,
+        kind="audio",
+        role="soundtrack_master",
+        session_id=case.branch_session_id,
+        parent_ids=[case.initial_artifact_id],
+        metadata={"soundtrack": {"audio_mode": "dubbed"}},
+    )
+    from pandrator.web.soundtrack_export import export_soundtrack_file
+
+    handler = case.services.workflow_handlers._output_workflow_context()
+    exported = export_soundtrack_file(
+        handler,
+        session_id=case.branch_session_id,
+        master=master,
+        destination=session_dir / "dubbed-export.wav",
+        settings={"format": "wav", "audio_mode": "dubbed"},
+        cancel_event=threading.Event(),
+    )
+    assert exported.role == "export_dubbed_audio"
+    metadata = exported.metadata_json or {}
+    assert metadata["source_translation_artifact_id"] == case.initial_artifact_id
+    assert metadata["source_translation_revision"] == 1
 
 
 def test_dispatch_translation_ids_and_english_rules(case):

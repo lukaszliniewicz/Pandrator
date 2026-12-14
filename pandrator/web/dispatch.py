@@ -87,6 +87,7 @@ from .models import (
     utcnow,
 )
 from .provider_identity import provider_namespace
+from .review_holds import require_no_live_review_holds
 from .settings_policy import adapt_runtime_settings
 from .subtitle_evidence import evidence_route_catalog, evidence_stt_routes
 from .temporal_overlap import overlap_indexes
@@ -809,6 +810,7 @@ class DispatchRunService:
         record = session.get(SessionRecord, session_id)
         if record is None or record.trashed_at is not None:
             raise DispatchError("not_found", "Session not found.", 404)
+        require_no_live_review_holds(session, session_id)
         source, revision, segments, _path = self._load_source(
             session,
             session_id=session_id,

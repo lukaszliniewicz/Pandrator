@@ -10,13 +10,17 @@ from ..results import ToolOutcome
 from ..schemas.session_branches import (
     CancelTranslationProjectOperationInput,
     CreateTranslationBranchesInput,
+    CreateTranslationBranchHoldInput,
     CreateTranslationProjectInput,
     ExecuteTranslationProjectOperationInput,
     ForkSessionInput,
     GetTranslationProjectExportManifestInput,
     GetTranslationProjectInput,
     GetTranslationProjectOperationInput,
+    ListTranslationBranchHoldsInput,
+    ListTranslationBranchOutputsInput,
     PreviewTranslationProjectOperationInput,
+    ReleaseTranslationBranchHoldInput,
     RequestTranslationProjectExportBundleInput,
     RetryTranslationProjectOperationPreviewInput,
 )
@@ -103,6 +107,7 @@ def _branch_summary(branch: dict[str, Any]) -> dict[str, Any]:
             "target_language_matches_settings",
             "effective_target_language",
             "source_checkpoint_artifact_id",
+            "holds",
         )
         if key in branch
     }
@@ -313,6 +318,54 @@ def request_translation_project_export_bundle(
     return ToolOutcome(result={"schema_version": "1", **result})
 
 
+def create_translation_branch_hold(
+    runtime: McpRuntime,
+    arguments: CreateTranslationBranchHoldInput,
+) -> ToolOutcome:
+    result = runtime.require_application().create_translation_branch_hold(
+        arguments.branch_id,
+        holder=arguments.holder,
+        ref=arguments.ref,
+        label=arguments.label,
+        expires_at=arguments.expires_at,
+        request_key=arguments.request_key,
+    )
+    return ToolOutcome(result={"schema_version": "1", **result})
+
+
+def release_translation_branch_hold(
+    runtime: McpRuntime,
+    arguments: ReleaseTranslationBranchHoldInput,
+) -> ToolOutcome:
+    result = runtime.require_application().release_translation_branch_hold(
+        arguments.branch_id,
+        arguments.hold_id,
+        expected_revision=arguments.expected_revision,
+        note=arguments.note,
+    )
+    return ToolOutcome(result={"schema_version": "1", **result})
+
+
+def list_translation_branch_holds(
+    runtime: McpRuntime,
+    arguments: ListTranslationBranchHoldsInput,
+) -> ToolOutcome:
+    result = runtime.require_application().list_translation_branch_holds(
+        arguments.branch_id
+    )
+    return ToolOutcome(result={"schema_version": "1", **result})
+
+
+def list_translation_branch_outputs(
+    runtime: McpRuntime,
+    arguments: ListTranslationBranchOutputsInput,
+) -> ToolOutcome:
+    result = runtime.require_application().list_translation_branch_outputs(
+        arguments.branch_id, kind=arguments.kind
+    )
+    return ToolOutcome(result={"schema_version": "1", **result})
+
+
 def register_session_branch_tools(
     server,
     runtime,
@@ -320,6 +373,7 @@ def register_session_branch_tools(
     *,
     read_only,
     write_action,
+    revisioned_write_action,
 ) -> None:
     actions = (
         (
@@ -426,6 +480,42 @@ def register_session_branch_tools(
             "Request a translation-project export bundle",
             "Queue or recover the ZIP bundle for the exact current export-manifest digest. This does not start translation or synthesis.",
             write_action,
+        ),
+        (
+            CreateTranslationBranchHoldInput,
+            create_translation_branch_hold,
+            "pandrator_create_translation_branch_hold",
+            "Hold a translation branch for review",
+            "Place a live review hold on a translation branch. While it is live, "
+            "new generation and dispatch starts on the branch are refused unless "
+            "the hold is released or overridden by a refresh operation.",
+            write_action,
+        ),
+        (
+            ReleaseTranslationBranchHoldInput,
+            release_translation_branch_hold,
+            "pandrator_release_translation_branch_hold",
+            "Release a translation branch review hold",
+            "Release a live review hold with a note at its expected revision. "
+            "The release is recorded on the hold with attribution.",
+            revisioned_write_action,
+        ),
+        (
+            ListTranslationBranchHoldsInput,
+            list_translation_branch_holds,
+            "pandrator_list_translation_branch_holds",
+            "List a branch's live review holds",
+            "Read the live review holds on a translation branch.",
+            read_only,
+        ),
+        (
+            ListTranslationBranchOutputsInput,
+            list_translation_branch_outputs,
+            "pandrator_list_translation_branch_outputs",
+            "List a branch's outputs with their translation lineage",
+            "List dubbed audio, dubbed video or subtitle outputs of a translation "
+            "branch with the translation artifact and revision each came from.",
+            read_only,
         ),
     )
     for model, handler, name, title, description, tool_annotations in actions:

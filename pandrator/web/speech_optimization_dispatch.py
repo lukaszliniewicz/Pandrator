@@ -56,6 +56,7 @@ from .models import (
     SpeechOptimizationDispatchRun,
     utcnow,
 )
+from .review_holds import require_no_live_review_holds
 from .speech_structure_policy import assert_structural_annotation
 
 _SOURCE_ROLES_BY_WORKFLOW = {
@@ -561,6 +562,7 @@ class SpeechOptimizationDispatchRunService:
         record = session.get(SessionRecord, session_id)
         if record is None or record.trashed_at is not None:
             raise DispatchError("not_found", "Session not found.", 404)
+        require_no_live_review_holds(session, session_id)
         if record.workflow_kind not in {"audiobook", "voiceover", "media_edit"}:
             raise DispatchError(
                 "ineligible_session",

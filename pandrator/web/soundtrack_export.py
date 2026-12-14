@@ -22,6 +22,7 @@ from .models import Artifact, new_id
 from .workflow_output_context import (
     check_output_io,
     output_io_options,
+    output_lineage_metadata,
     publish_output,
     require_output_access,
 )
@@ -418,6 +419,9 @@ def ensure_soundtrack_master(
                 "duration_ms": samples * 1000 / SAMPLE_RATE,
                 "tail_extension_ms": tail_extension_ms,
                 "language": settings.get("target_language") or settings.get("language"),
+                **output_lineage_metadata(
+                    handler, [item.id for item in (source, speech) if item is not None]
+                ),
             },
         )
     finally:
@@ -524,6 +528,7 @@ def export_soundtrack_file(
                 "soundtrack_master_id": master.id,
                 "audio_language": audio_language or None,
                 "audio_language_origin": audio_language_origin,
+                **output_lineage_metadata(handler, [master.id]),
             },
         )
     finally:

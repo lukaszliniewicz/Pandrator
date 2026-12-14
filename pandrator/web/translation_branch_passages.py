@@ -222,8 +222,29 @@ def _english_text(
 
 
 def _source_rows(
-    session: Session, branch: TranslationProjectBranch
+    session: Session,
+    branch: TranslationProjectBranch,
+    head: Artifact | None = None,
 ) -> tuple[Artifact | None, list[dict[str, Any]]]:
+    """The English source rows for a translation revision.
+
+    Prefer the input recorded on the translation artifact when it is present
+    and readable, so a translation made from a corrected subtitle is paired
+    with the English it was actually translated from; otherwise use the
+    branch's pinned checkpoint as before.
+    """
+    if head is not None:
+        recorded_id = str((head.metadata_json or {}).get("source_artifact_id") or "")
+        if recorded_id:
+            candidate = session.get(Artifact, recorded_id)
+            if (
+                candidate is not None
+                and candidate.state != "deleted"
+                and candidate.session_id == branch.session_id
+            ):
+                rows = source_passages(session, candidate)
+                if rows:
+                    return candidate, rows
     source = session.get(Artifact, branch.source_checkpoint_artifact_id)
     if source is None:
         return None, []
@@ -282,7 +303,7 @@ def read_passages(
         if artifact is None:
             raise NoSelectedTranslation(branch.id)
     rows = source_passages(session, artifact)
-    source_artifact, english_rows = _source_rows(session, branch)
+    source_artifact, english_rows = _source_rows(session, branch, artifact)
     english_by_id = {str(row["id"]): row for row in english_rows}
     passages: list[dict[str, Any]] = []
     for ordinal, row in enumerate(rows):
@@ -313,7 +334,11 @@ def read_passages(
         "target_language": branch.target_language,
         "head": _head_payload(session, artifact),
         "source": {
-            "artifact_id": branch.source_checkpoint_artifact_id,
+            "artifact_id": (
+                source_artifact.id
+                if source_artifact is not None
+                else branch.source_checkpoint_artifact_id
+            ),
             "content_hash": (
                 source_artifact.content_hash
                 if source_artifact is not None

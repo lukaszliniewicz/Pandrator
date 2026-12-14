@@ -59,6 +59,7 @@ from .models import (
 from .output_storage import storage_effect_scope, storage_wait_detail
 from .projects.copy_contracts import PROJECT_COPY_JOB_KIND, public_copy_job_result
 from .resource_keys import canonical_resource_key
+from .review_holds import require_job_allowed_under_review_holds
 from .storage_admission import StoragePressure
 from .training_state import reconcile_training_runs_in_session
 from .update_maintenance import update_maintenance_active
@@ -695,6 +696,9 @@ class JobQueue:
                     raise ValueError(
                         "Restore the session before starting work; permanent deletion cannot be resumed as a session."
                     )
+                require_job_allowed_under_review_holds(
+                    session, session_id, kind, payload or {}
+                )
             # The flush has acquired the app SQLite writer transaction.  The
             # manager guard must run before the queue event and return so a busy
             # check raises into the caller's transaction and removes this job.

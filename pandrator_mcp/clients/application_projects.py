@@ -148,3 +148,53 @@ class ApplicationProjectMethods(ApplicationRequests):
             body={"expected_manifest_digest": expected_manifest_digest},
             idempotency_key=idempotency_key,
         )
+
+    def create_translation_branch_hold(
+        self,
+        branch_id: str,
+        *,
+        holder: str,
+        ref: str,
+        label: str,
+        expires_at: str | None,
+        request_key: str,
+    ) -> dict[str, Any]:
+        return self._request_json(
+            f"/api/v1/translation-branches/{quote(branch_id, safe='')}/holds",
+            method="POST",
+            body={
+                "holder": holder,
+                "ref": ref,
+                "label": label,
+                "expires_at": expires_at,
+                "request_key": request_key,
+            },
+        )
+
+    def release_translation_branch_hold(
+        self,
+        branch_id: str,
+        hold_id: str,
+        *,
+        expected_revision: int,
+        note: str,
+    ) -> dict[str, Any]:
+        return self._request_json(
+            f"/api/v1/translation-branches/{quote(branch_id, safe='')}/holds/"
+            f"{quote(hold_id, safe='')}/release",
+            method="POST",
+            body={"expected_revision": expected_revision, "note": note},
+        )
+
+    def list_translation_branch_holds(self, branch_id: str) -> dict[str, Any]:
+        return self._request_json(
+            f"/api/v1/translation-branches/{quote(branch_id, safe='')}/holds"
+        )
+
+    def list_translation_branch_outputs(
+        self, branch_id: str, *, kind: str
+    ) -> dict[str, Any]:
+        return self._request_json(
+            f"/api/v1/translation-branches/{quote(branch_id, safe='')}/outputs",
+            parameters={"kind": kind},
+        )

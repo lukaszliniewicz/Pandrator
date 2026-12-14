@@ -36,6 +36,7 @@ from .workflow_output_context import (
     OutputWorkflowContext,
     check_output_io,
     output_io_options,
+    output_lineage_metadata,
     publish_output,
 )
 
@@ -689,15 +690,19 @@ def render_video_export(
             if audio_mode in {"dubbed", "mixed"} and selection.dubbing_audio is not None
             else ("", "none")
         )
+        video_parent_ids = (
+            audio_parent_ids
+            + [item.id for item in selected_subtitles]
+            + [item.id for item in video_track_artifacts]
+        )
         return publish_video_export(
             context, render_destination, requested_destination,
             cancel_event=cancel_event, job_id=job_id, lease_generation=lease_generation,
             session_id=session_id,
-            parent_ids=audio_parent_ids
-            + [item.id for item in selected_subtitles]
-            + [item.id for item in video_track_artifacts],
+            parent_ids=video_parent_ids,
             settings=settings,
             metadata={
+                **output_lineage_metadata(context, video_parent_ids),
                 "media_durations_ms": media_durations_ms,
                 "media_stream_types": rendered_media.get("stream_types"),
                 "chapter_count": chapter_count,

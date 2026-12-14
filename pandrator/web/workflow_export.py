@@ -563,6 +563,7 @@ def export(
                         session_id=session_id,
                         parent_ids=parents,
                         settings=settings,
+                        metadata={**lineage_metadata(dubbing_audio)},
                     )
                 )
                 progress(0.92, "Standalone audio export ready")

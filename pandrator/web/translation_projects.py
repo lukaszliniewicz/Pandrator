@@ -32,6 +32,7 @@ from .models import (
 from .multilingual_setup import SECTION, MultilingualSetup, canonical_language, read_setup
 from .outcome_plans import derive_legacy_outcome
 from .projects.identity import session_project, sync_project_name
+from .review_holds import live_holds_for_branch
 from .session_forks import SessionForkService
 from .settings_policy import RevisionConflict, stable_hash
 from .workspace_settings import WorkspaceSettingsService
@@ -322,6 +323,7 @@ def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[
         "selected_translation": selected_translation_payload(
             session, selected if selected is not None else current
         ),
+        "holds": live_holds_for_branch(session, branch.id),
         "translation_status": translation_status,
         "active_translation_run_id": active_run.id if active_run else None,
         "created_at": branch.created_at.isoformat(),

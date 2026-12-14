@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from .access.assembly_execution_policy import require_assembly_execution
 from .access.assembly_input_policy import AssemblyCoverInput, require_assembly_cover
+from .artifact_lineage import translation_lineage_metadata
 from .artifacts import ArtifactService
 from .generation_audio_version_assembly import revalidate_audio_version_assembly
 from .generation_audio_versions import audio_version_take_ids
@@ -1000,7 +1001,11 @@ def assemble_generation_output(
                 artifact = context.artifacts.register_in_session(
                     session, published_path, kind="audio", role="assembled_audio",
                     session_id=session_id, parent_ids=parent_ids,
-                    settings=artifact_settings, metadata=artifact_metadata,
+                    settings=artifact_settings,
+                    metadata={
+                        **artifact_metadata,
+                        **translation_lineage_metadata(session, parent_ids),
+                    },
                     _prepared=prepared_artifact,
                 )
                 invalidated, pin_error = publication_state(session, assembly)
