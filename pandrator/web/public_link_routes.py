@@ -24,6 +24,7 @@ from .public_link_schemas import (
     PublicLinkRedeemRequest,
     PublicReviewQuery,
     PublicSharingSettingsRequest,
+    PublicSubmissionListQuery,
     PublicTranslationSubmissionRequest,
     SubmissionAcceptRequest,
     SubmissionDetailQuery,
@@ -361,6 +362,42 @@ def register_public_link_routes(
             )
         )
 
+    @app.get("/api/v1/public-links/<link_id>/submissions")
+    @private_api
+    @guards.require_scope("app.read")
+    @safe_errors
+    def public_translation_submissions_get(link_id: str):
+        link_id = parse_uuid(link_id)
+        query = PublicSubmissionListQuery.model_validate(request.args.to_dict())
+        access = link_browser_context(link_id)
+        return jsonify(
+            reviews.list_own_submissions(
+                access,
+                link_id,
+                offset=query.offset,
+                limit=query.limit,
+            )
+        )
+
+    @app.get("/api/v1/public-links/<link_id>/submissions/<submission_id>")
+    @private_api
+    @guards.require_scope("app.read")
+    @safe_errors
+    def public_translation_submission_get(link_id: str, submission_id: str):
+        link_id = parse_uuid(link_id)
+        submission_id = parse_uuid(submission_id)
+        query = SubmissionDetailQuery.model_validate(request.args.to_dict())
+        access = link_browser_context(link_id)
+        return jsonify(
+            reviews.get_own_submission(
+                access,
+                link_id,
+                submission_id,
+                offset=query.offset,
+                limit=query.limit,
+            )
+        )
+
     @app.post("/api/v1/public-links/<link_id>/submissions")
     @private_api
     @guards.require_scope("app.read", "app.write")
@@ -448,5 +485,6 @@ def register_public_link_routes(
                 submission_id,
                 expected_revision=payload.expected_revision,
                 idempotency_key=key,
+                note=payload.note,
             )
         )

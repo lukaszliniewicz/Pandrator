@@ -3,7 +3,11 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { ApiError, ApiMutationAttempt, apiJson } from '$lib/api';
-  import { publicLinkApi, type PublicReview } from '$lib/public-link-api';
+  import {
+    publicLinkApi,
+    type PublicReview,
+    type VisitorSubmissionDetail
+  } from '$lib/public-link-api';
   import {
     activeProjectLink,
     clearProjectLink,
@@ -12,6 +16,19 @@
   import { guardEditorNavigation } from '$lib/editor-navigation';
   import UnsavedChangesDialog from '$lib/UnsavedChangesDialog.svelte';
   import { errorMessage } from '$lib/errors';
+
+  type DraftChange = { segment_id: string; text: string };
+  type StoredDraft = {
+    link_id: string;
+    target_artifact_id: string;
+    expected_source_hash: string;
+    reviewer_label: string;
+    changes: DraftChange[];
+    submission_key: string;
+  };
+  const staleWarning =
+    'This subtitle has changed since this link was made. Your corrections may not apply.';
+
   let preview = $state<PublicReview>();
   let drafts = $state<Record<string, string>>({});
   let originals = $state<Record<string, string>>({});
@@ -25,12 +42,114 @@
   let sessionEnded = $state(false);
   let renewalLink = $state('');
   let pendingLeave = $state<(() => void) | null>(null);
+  let latestSubmission = $state<VisitorSubmissionDetail>();
+  let submissionKey = $state(newSubmissionKey());
+  let draftInitialized = false;
   let attempt = new ApiMutationAttempt();
   const changes = $derived(
     Object.entries(drafts)
       .filter(([id, text]) => text !== originals[id])
       .map(([segment_id, text]) => ({ segment_id, text }))
   );
+
+  function newSubmissionKey() {
+    if (typeof globalThis.crypto?.randomUUID === 'function')
+      return globalThis.crypto.randomUUID();
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (value) =>
+      value.toString(16).padStart(2, '0')
+    ).join('');
+  }
+  function draftStorageKey(linkId: string, artifactId: string) {
+    return `pandrator-review-draft:${linkId}:${artifactId}`;
+  }
+  function parseDraft(raw: unknown): StoredDraft {
+    const message = 'This file is not a valid translation review draft.';
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+      throw new Error(message);
+    const value = raw as Record<string, unknown>;
+    if (
+      typeof value.link_id !== 'string' ||
+      !value.link_id ||
+      typeof value.target_artifact_id !== 'string' ||
+      !value.target_artifact_id ||
+      typeof value.expected_source_hash !== 'string' ||
+      !value.expected_source_hash ||
+      (value.reviewer_label !== null &&
+        typeof value.reviewer_label !== 'string') ||
+      (typeof value.reviewer_label === 'string' &&
+        value.reviewer_label.length > 80) ||
+      typeof value.submission_key !== 'string' ||
+      !value.submission_key ||
+      value.submission_key.length > 100 ||
+      !Array.isArray(value.changes)
+    )
+      throw new Error(message);
+    const seen = new Set<string>();
+    const changes: DraftChange[] = [];
+    for (const change of value.changes) {
+      if (!change || typeof change !== 'object' || Array.isArray(change))
+        throw new Error(message);
+      const item = change as Record<string, unknown>;
+      if (
+        typeof item.segment_id !== 'string' ||
+        !item.segment_id ||
+        typeof item.text !== 'string' ||
+        item.text.length > 20000 ||
+        seen.has(item.segment_id)
+      )
+        throw new Error(message);
+      seen.add(item.segment_id);
+      changes.push({ segment_id: item.segment_id, text: item.text });
+    }
+    return {
+      link_id: value.link_id,
+      target_artifact_id: value.target_artifact_id,
+      expected_source_hash: value.expected_source_hash,
+      reviewer_label:
+        typeof value.reviewer_label === 'string' ? value.reviewer_label : '',
+      changes,
+      submission_key: value.submission_key
+    };
+  }
+  function readStoredDraft(
+    linkId: string,
+    targetArtifactId: string
+  ): StoredDraft | null {
+    if (typeof localStorage === 'undefined') return null;
+    try {
+      const raw = localStorage.getItem(
+        draftStorageKey(linkId, targetArtifactId)
+      );
+      if (!raw) return null;
+      const draft = parseDraft(JSON.parse(raw));
+      if (
+        draft.link_id !== linkId ||
+        draft.target_artifact_id !== targetArtifactId ||
+        draft.changes.length === 0
+      )
+        return null;
+      return draft;
+    } catch {
+      return null;
+    }
+  }
+  function removeStoredDraft(linkId: string, targetArtifactId: string) {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.removeItem(draftStorageKey(linkId, targetArtifactId));
+    } catch {
+      /* Storage is unavailable. */
+    }
+  }
+  function applyDraft(draft: StoredDraft) {
+    const next: Record<string, string> = {};
+    for (const [id, text] of Object.entries(originals)) next[id] = text;
+    for (const change of draft.changes) next[change.segment_id] = change.text;
+    drafts = next;
+    reviewer = draft.reviewer_label;
+    submissionKey = draft.submission_key;
+  }
   function requestLeave(action: () => void) {
     if (saving) return;
     if (changes.length) pendingLeave = action;
@@ -78,22 +197,17 @@
     }
   }
   function downloadDraft() {
+    if (!preview) return;
+    const draft: StoredDraft = {
+      link_id: page.params.id!,
+      target_artifact_id: preview.target_artifact_id,
+      expected_source_hash: preview.target_hash,
+      reviewer_label: reviewer,
+      changes,
+      submission_key: submissionKey
+    };
     const url = URL.createObjectURL(
-      new Blob(
-        [
-          JSON.stringify(
-            {
-              target_artifact_id: preview?.target_artifact_id,
-              expected_source_hash: preview?.target_hash,
-              reviewer_label: reviewer,
-              changes
-            },
-            null,
-            2
-          )
-        ],
-        { type: 'application/json' }
-      )
+      new Blob([JSON.stringify(draft, null, 2)], { type: 'application/json' })
     );
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -101,11 +215,64 @@
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  async function loadDraftFile(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || !preview) return;
+    error = '';
+    try {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(await file.text());
+      } catch {
+        throw new Error('This file is not a valid translation review draft.');
+      }
+      const draft = parseDraft(raw);
+      if (draft.link_id !== page.params.id)
+        throw new Error(
+          'This corrections file was made for another review link.'
+        );
+      if (
+        draft.target_artifact_id !== preview.target_artifact_id ||
+        draft.expected_source_hash !== preview.target_hash
+      )
+        throw new Error(
+          'This corrections file was made for another translation target.'
+        );
+      applyDraft(draft);
+      notice = 'Corrections loaded from the file.';
+    } catch (caught) {
+      error =
+        caught instanceof Error
+          ? caught.message
+          : 'The corrections file could not be loaded.';
+    }
+  }
   guardEditorNavigation({
     dirty: () => changes.length > 0,
     pending: () => saving,
     requestLeave
   });
+  async function refreshLatestSubmission() {
+    try {
+      const list = await publicLinkApi.ownSubmissions(page.params.id!, 0, 1);
+      if (!list.items.length) {
+        latestSubmission = undefined;
+        return;
+      }
+      latestSubmission = await publicLinkApi.ownSubmission(
+        page.params.id!,
+        list.items[0].submission_id
+      );
+    } catch (caught) {
+      failed(caught);
+    }
+  }
+  async function initial() {
+    await load();
+    if (preview) await refreshLatestSubmission();
+  }
   async function load(next = offset) {
     loading = true;
     error = '';
@@ -113,6 +280,17 @@
       const data = await publicLinkApi.preview(page.params.id!, next);
       preview = data;
       offset = next;
+      if (!draftInitialized) {
+        draftInitialized = true;
+        const stored = readStoredDraft(
+          page.params.id!,
+          data.target_artifact_id
+        );
+        if (stored) {
+          applyDraft(stored);
+          notice = 'Unsent corrections were restored.';
+        }
+      }
       for (const item of data.items) {
         if (!(item.id in originals)) originals[item.id] = item.text;
         if (!(item.id in drafts)) drafts[item.id] = item.text;
@@ -135,13 +313,18 @@
           changes,
           reviewer_label: reviewer.trim() || null
         },
-        attempt
+        attempt,
+        submissionKey
       );
-      for (const item of changes) originals[item.segment_id] = item.text;
+      const accepted = changes;
+      removeStoredDraft(page.params.id!, preview.target_artifact_id);
+      for (const item of accepted) originals[item.segment_id] = item.text;
       notice =
         'Corrections submitted for review. The selected project subtitles have not changed.';
       submitted = true;
       attempt = new ApiMutationAttempt();
+      submissionKey = newSubmissionKey();
+      await refreshLatestSubmission();
       return true;
     } catch (caught) {
       failed(caught);
@@ -168,11 +351,33 @@
       action?.();
     }
   }
+  $effect(() => {
+    if (!preview || typeof localStorage === 'undefined') return;
+    const key = draftStorageKey(page.params.id!, preview.target_artifact_id);
+    const pending = changes;
+    try {
+      if (submitted || pending.length === 0) {
+        localStorage.removeItem(key);
+        return;
+      }
+      const draft: StoredDraft = {
+        link_id: page.params.id!,
+        target_artifact_id: preview.target_artifact_id,
+        expected_source_hash: preview.target_hash,
+        reviewer_label: reviewer,
+        changes: pending,
+        submission_key: submissionKey
+      };
+      localStorage.setItem(key, JSON.stringify(draft));
+    } catch {
+      /* Storage is unavailable or full; the review still works. */
+    }
+  });
   onMount(() => {
     if (activeProjectLink()?.id !== page.params.id) {
       loading = false;
       error = 'Open the complete review link to start a visitor session.';
-    } else void load();
+    } else void initial();
     const heartbeat = setInterval(() => {
       if (
         changes.length &&
@@ -219,6 +424,12 @@
             : `Submit corrections${changes.length ? ` (${changes.length})` : ''}`}</button
         >{/if}
     </div>
+    {#if preview && !preview.target_is_head}<p
+        role="alert"
+        class="w-full rounded-xl border border-amber-300 p-2 text-sm text-amber-800 dark:text-amber-200"
+      >
+        {staleWarning}
+      </p>{/if}
   </header>
   {#if !submitted}<label class="text-sm"
       >Your name or review label (optional)<input
@@ -266,10 +477,59 @@
         >Renew access and keep draft</button
       >
     </form>{/if}
-  {#if changes.length && !submitted}<button
-      class="btn btn-secondary self-start"
-      onclick={downloadDraft}>Download unsaved draft</button
-    >{/if}
+  {#if preview && !submitted}<div class="flex flex-wrap items-center gap-2">
+      <button
+        class="btn btn-secondary"
+        onclick={downloadDraft}
+        disabled={saving || changes.length === 0}>Download unsaved draft</button
+      ><label class="btn btn-secondary">
+        Load corrections from a file<input
+          class="sr-only"
+          type="file"
+          accept=".json,application/json"
+          aria-label="Load corrections from a file"
+          onchange={loadDraftFile}
+          disabled={saving}
+        />
+      </label>
+    </div>{/if}
+  {#if latestSubmission}<section
+      class="surface rounded-xl p-4"
+      aria-label="Your latest submission"
+    >
+      <h2 class="text-lg font-semibold">Your latest submission</h2>
+      <p class="muted mt-1 text-sm">
+        {latestSubmission.submission.change_count} passages · Status:
+        {latestSubmission.submission.status} · {new Date(
+          latestSubmission.submission.created_at
+        ).toLocaleString()}
+      </p>
+      {#if latestSubmission.submission.status === 'rejected' && latestSubmission.submission.rejection_note}<p
+          class="mt-2 text-sm"
+        >
+          <strong>Rejection note:</strong>
+          {latestSubmission.submission.rejection_note}
+        </p>{/if}
+      <ul class="mt-3 space-y-2">
+        {#each latestSubmission.changes as change (change.segment_id)}<li
+            class="rounded-xl border border-[var(--line)] p-3"
+          >
+            <div class="muted text-xs font-semibold">
+              {change.ordinal === null
+                ? 'Saved passage'
+                : `Passage ${change.ordinal + 1}`}
+            </div>
+            <pre
+              class="mt-1 whitespace-pre-wrap break-words text-sm">{change.after}</pre>
+          </li>{/each}
+      </ul>
+      {#if latestSubmission.total > latestSubmission.changes.length}<p
+          class="muted mt-2 text-xs"
+        >
+          Showing the first {latestSubmission.changes.length} of
+          {latestSubmission.total} corrections.
+        </p>{/if}
+    </section>{/if}
   {#if loading}<p role="status">Loading translation…</p>{/if}
   {#if submitted}<section class="surface rounded-xl p-6">
       <h2 class="text-xl font-semibold">Review submitted</h2>

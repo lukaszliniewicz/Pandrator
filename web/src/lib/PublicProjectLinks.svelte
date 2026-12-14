@@ -32,6 +32,7 @@
   let submissions = $state<ReviewSubmission[]>([]);
   let detail = $state<SubmissionDetail>();
   let detailId = $state('');
+  let rejectNote = $state('');
   let status = $state('pending');
   let offset = $state(0);
   let mode = $state<ProjectLink['mode']>('review_translation');
@@ -123,6 +124,7 @@
     try {
       detail = await publicLinkApi.submission(id, at);
       detailId = id;
+      if (at === 0) rejectNote = '';
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -134,11 +136,17 @@
     busy = true;
     error = '';
     try {
-      await publicLinkApi.decide(detail, action, decision);
+      await publicLinkApi.decide(
+        detail,
+        action,
+        decision,
+        action === 'reject' ? rejectNote : undefined
+      );
       notice =
         action === 'accept'
           ? 'Corrections accepted as a new reviewed translation and selected for output.'
           : 'Submission rejected; the project translation is unchanged.';
+      rejectNote = '';
       await load();
       detail = await publicLinkApi.submission(detailId, detail.offset);
     } catch (caught) {
@@ -323,6 +331,12 @@
         {detail.submission.change_count} changes · {detail.submission.status} · Reviewer
         label: {detail.submission.reviewer_label || 'Not supplied'} (unverified)
       </p>
+      {#if detail.submission.status === 'rejected' && detail.submission.rejection_note}
+        <p class="mt-2 text-sm">
+          <strong>Rejection note:</strong>
+          {detail.submission.rejection_note}
+        </p>
+      {/if}
       {#if detail.source_unavailable}<p role="status" class="mt-3 text-sm">
           The pinned source is unavailable. Saved corrections remain visible;
           acceptance is blocked.
@@ -385,6 +399,16 @@
       {#if detail.submission.status === 'pending'}<div
           class="mt-6 flex flex-wrap gap-3 border-t border-[var(--line)] pt-4"
         >
+          <label class="block w-full text-sm font-semibold"
+            >Rejection note (optional)<textarea
+              class="input mt-2 min-h-20 w-full font-normal"
+              bind:value={rejectNote}
+              maxlength="2000"
+              disabled={busy}></textarea>
+            <span class="muted text-xs"
+              >Shown to the visitor if you reject this submission.</span
+            ></label
+          >
           <button
             class="btn btn-primary"
             disabled={busy ||

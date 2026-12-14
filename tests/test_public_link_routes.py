@@ -168,6 +168,14 @@ class FakeReviewService:
         self.calls.append(("submit", access, link_id, kwargs))
         return {"submission_id": str(uuid4()), "status": "pending"}
 
+    def list_own_submissions(self, access, link_id, **kwargs):
+        self.calls.append(("own_list", access, link_id, kwargs))
+        return {"items": [], **kwargs}
+
+    def get_own_submission(self, access, link_id, submission_id, **kwargs):
+        self.calls.append(("own_get", access, link_id, submission_id, kwargs))
+        return {"submission": {"submission_id": submission_id}}
+
     def list_submissions(self, access, project_id, **kwargs):
         self.calls.append(("list", access, project_id, kwargs))
         return {"items": [], **kwargs}
@@ -442,6 +450,26 @@ def test_guest_review_requires_the_matching_project_link_actor_and_uuid_key(http
     assert reviews.calls[-1][3]["changes"] == body["changes"]
     _assert_private_response(submitted)
 
+    own_list = client.get(
+        f"/api/v1/public-links/{link_id}/submissions?offset=1&limit=10",
+        headers=guest_headers,
+    )
+    assert own_list.status_code == 200
+    assert reviews.calls[-1][0] == "own_list"
+    assert reviews.calls[-1][3] == {"offset": 1, "limit": 10}
+    _assert_private_response(own_list)
+
+    submission_id = str(uuid4())
+    own_detail = client.get(
+        f"/api/v1/public-links/{link_id}/submissions/{submission_id}?offset=2&limit=20",
+        headers=guest_headers,
+    )
+    assert own_detail.status_code == 200
+    assert reviews.calls[-1][0] == "own_get"
+    assert reviews.calls[-1][3] == submission_id
+    assert reviews.calls[-1][4] == {"offset": 2, "limit": 20}
+    _assert_private_response(own_detail)
+
 
 def test_operator_review_routes_require_project_scopes_and_idempotency_keys(http):
     client, _links, reviews = http
@@ -475,6 +503,20 @@ def test_operator_review_routes_require_project_scopes_and_idempotency_keys(http
     )
     assert rejected_without_key.status_code == 422
     assert not [call for call in reviews.calls if call[0] == "reject"]
+
+    reject_key = str(uuid4())
+    rejected = client.post(
+        reject_path,
+        json={"expected_revision": 1, "note": "  trimmed by the service  "},
+        headers={
+            **_headers("app.read", "app.write"),
+            "Idempotency-Key": reject_key,
+        },
+    )
+    assert rejected.status_code == 200
+    assert reviews.calls[-1][0] == "reject"
+    assert reviews.calls[-1][3]["note"] == "  trimmed by the service  "
+    assert reviews.calls[-1][3]["idempotency_key"] == reject_key
 
     key = str(uuid4())
     accepted = client.post(
@@ -514,6 +556,8 @@ def test_openapi_contract_lists_the_fixed_public_link_operations():
         "revokeProjectLink",
         "redeemProjectLink",
         "getPublicTranslationReview",
+        "listPublicTranslationSubmissions",
+        "getPublicTranslationSubmission",
         "submitPublicTranslationReview",
         "listLinkSubmissions",
         "getLinkSubmission",

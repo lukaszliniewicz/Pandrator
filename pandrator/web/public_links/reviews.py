@@ -17,7 +17,15 @@ from ..accounts.actor_authorization import require_actor_in_session
 from ..accounts.execution_actor import current_execution_actor
 from ..artifact_selection import selected_artifacts
 from ..audit import AuditService
+from ..auth import Principal
+from ..credentials import SecretRedactor
 from ..database import Database
+from ..idempotency import (
+    IdempotencyConflict,
+    IdempotencyInProgress,
+    IdempotencyReservation,
+    IdempotencyService,
+)
 from ..model_base import utcnow
 from ..models import Artifact, Document, DocumentRevision, SessionRecord
 from ..projects.models import Project
@@ -26,6 +34,9 @@ from ..workspace_settings import WorkspaceSettingsService
 from .authorization import aware, require_link_in_session, require_project_link_actor_in_session
 from .contracts import PublicLinkError
 from .models import ProjectLink, ProjectLinkSession, ProjectLinkSubmission
+
+_ACCEPT_OPERATION = "acceptLinkSubmission"
+_REJECT_OPERATION = "rejectLinkSubmission"
 
 
 def _page(offset: int, limit: int) -> tuple[int, int]:
@@ -45,16 +56,100 @@ def _conflict() -> PublicLinkError:
 
 class PublicTranslationReviewService:
     def __init__(
-        self, database: Database, subtitle_review: SubtitleReviewService, audit: AuditService
+        self,
+        database: Database,
+        subtitle_review: SubtitleReviewService,
+        audit: AuditService,
+        idempotency: IdempotencyService | None = None,
     ):
         self.database = database
         self.subtitle_review = subtitle_review
         self.audit = audit
+        self.idempotency = idempotency or IdempotencyService(
+            database, SecretRedactor(database)
+        )
 
     @staticmethod
     def _ordinary(context: AccessContext) -> None:
         if type(context) is not AccessContext or context.actor.principal_kind == "project_link":
             raise AccessDenied()
+
+    @staticmethod
+    def _principal(context: AccessContext) -> Principal:
+        actor = context.actor
+        return Principal(
+            subject=actor.subject,
+            kind=actor.principal_kind,
+            scopes=actor.scopes,
+            token_id=actor.token_id,
+            network_zone="loopback",
+            target_instance_id="",
+            client_id=actor.client_id,
+            user_id=actor.user_id,
+            auth_revision=actor.auth_revision,
+            browser_session_id=actor.browser_session_id,
+        )
+
+    def _replay_idempotency(
+        self,
+        session: Session,
+        context: AccessContext,
+        operation_id: str,
+        idempotency_key: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        try:
+            reservation = self.idempotency.replay_if_present(
+                session,
+                principal=self._principal(context),
+                operation_id=operation_id,
+                idempotency_key=idempotency_key,
+                payload=payload,
+            )
+        except IdempotencyConflict as error:
+            raise PublicLinkError("idempotency_key_conflict", 409) from error
+        except IdempotencyInProgress as error:
+            raise PublicLinkError("idempotency_in_progress", 409) from error
+        if reservation is None or reservation.response is None:
+            return None
+        return reservation.response[0]
+
+    def _begin_idempotency(
+        self,
+        session: Session,
+        context: AccessContext,
+        operation_id: str,
+        idempotency_key: str,
+        payload: dict[str, Any],
+    ) -> IdempotencyReservation:
+        try:
+            return self.idempotency.begin(
+                session,
+                principal=self._principal(context),
+                operation_id=operation_id,
+                idempotency_key=idempotency_key,
+                payload=payload,
+            )
+        except IdempotencyConflict as error:
+            raise PublicLinkError("idempotency_key_conflict", 409) from error
+        except IdempotencyInProgress as error:
+            raise PublicLinkError("idempotency_in_progress", 409) from error
+
+    def _complete_idempotency(
+        self,
+        session: Session,
+        reservation: IdempotencyReservation,
+        response: dict[str, Any],
+        row_id: str,
+    ) -> None:
+        self.idempotency.complete(
+            session,
+            reservation,
+            response=response,
+            status_code=200,
+            resource_kind="public_link_submission",
+            resource_id=row_id,
+        )
 
     def _guest(self, session: Session, context: AccessContext, link_id: str) -> ProjectLink:
         if type(context) is not AccessContext or context.actor.principal_kind != "project_link":
@@ -139,12 +234,37 @@ class PublicTranslationReviewService:
             raise _conflict()
         return column
 
+    @staticmethod
+    def _head_state(session: Session, link: ProjectLink) -> tuple[bool, int]:
+        revision = session.get(DocumentRevision, link.target_revision_id)
+        document = session.get(Document, revision.document_id) if revision else None
+        if document is None:
+            return False, 0
+        selected = selected_artifacts(session, str(link.target_session_id)).get("translate")
+        active = (
+            session.get(DocumentRevision, document.active_revision_id)
+            if document.active_revision_id
+            else None
+        )
+        head_revision = active.revision_number if active is not None else 0
+        if head_revision == 0 and selected is not None:
+            head_id = str((selected.metadata_json or {}).get("revision_id") or "")
+            head = session.get(DocumentRevision, head_id) if head_id else None
+            head_revision = head.revision_number if head is not None else 0
+        is_head = (
+            selected is not None
+            and selected.id == link.target_artifact_id
+            and document.active_revision_id == link.target_revision_id
+        )
+        return is_head, head_revision
+
     def preview(
         self, context: AccessContext, link_id: str, *, offset: int = 0, limit: int = 50
     ) -> dict[str, Any]:
         offset, limit = _page(offset, limit)
         with self.database.snapshot_session() as session:
             link = self._guest(session, context, link_id)
+            target_is_head, head_revision = self._head_state(session, link)
         column = self._column(context, link)
         rows = column["logical_passages"]
         with self.database.snapshot_session() as session:
@@ -157,6 +277,8 @@ class PublicTranslationReviewService:
             "target_artifact_id": link.target_artifact_id,
             "target_hash": link.target_hash,
             "document_revision": link.target_revision_number,
+            "target_is_head": target_is_head,
+            "head_revision": head_revision,
             "total": len(rows),
             "offset": offset,
             "limit": limit,
@@ -167,6 +289,109 @@ class PublicTranslationReviewService:
                 }
                 for index, row in enumerate(rows[offset : offset + limit])
             ],
+        }
+
+    def list_own_submissions(
+        self,
+        context: AccessContext,
+        link_id: str,
+        *,
+        offset: int = 0,
+        limit: int = 25,
+    ) -> dict[str, Any]:
+        offset, limit = _page(offset, limit)
+        with self.database.snapshot_session() as session:
+            self._guest(session, context, link_id)
+            rows = list(
+                session.scalars(
+                    select(ProjectLinkSubmission)
+                    .where(
+                        ProjectLinkSubmission.link_id == link_id,
+                        ProjectLinkSubmission.browser_session_id
+                        == context.actor.browser_session_id,
+                    )
+                    .order_by(
+                        ProjectLinkSubmission.created_at.desc(),
+                        ProjectLinkSubmission.id.desc(),
+                    )
+                    .offset(offset)
+                    .limit(limit)
+                ).all()
+            )
+            items = [self._visitor_summary(row) for row in rows]
+        with self.database.snapshot_session() as session:
+            self._guest(session, context, link_id)
+        return {"items": items, "offset": offset, "limit": limit}
+
+    def _own_submission(
+        self,
+        session: Session,
+        context: AccessContext,
+        link_id: str,
+        submission_id: str,
+    ) -> tuple[ProjectLinkSubmission, ProjectLink]:
+        link = self._guest(session, context, link_id)
+        row = session.scalar(
+            select(ProjectLinkSubmission).where(
+                ProjectLinkSubmission.id == submission_id,
+                ProjectLinkSubmission.link_id == link_id,
+                ProjectLinkSubmission.browser_session_id
+                == context.actor.browser_session_id,
+            )
+        )
+        if row is None:
+            raise PublicLinkError("submission_not_found", 404)
+        return row, link
+
+    def get_own_submission(
+        self,
+        context: AccessContext,
+        link_id: str,
+        submission_id: str,
+        *,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        offset, limit = _page(offset, limit)
+        with self.database.snapshot_session() as session:
+            row, link = self._own_submission(session, context, link_id, submission_id)
+            summary = self._visitor_summary(row)
+            changes_json = list(row.changes_json)
+        try:
+            column = self._column(context, link)
+            by_id = {
+                item["id"]: (index, item)
+                for index, item in enumerate(column["logical_passages"])
+            }
+        except (KeyError, ValueError, PublicLinkError):
+            by_id = {}
+        with self.database.snapshot_session() as session:
+            self._own_submission(session, context, link_id, submission_id)
+        source_unavailable = any(
+            change["segment_id"] not in by_id for change in changes_json
+        )
+        changes = []
+        for change in changes_json[offset : offset + limit]:
+            ordinal, original = (
+                by_id[change["segment_id"]] if not source_unavailable else (None, None)
+            )
+            changes.append(
+                {
+                    "segment_id": change["segment_id"],
+                    "ordinal": ordinal,
+                    "start_ms": original["start_ms"] if original is not None else None,
+                    "end_ms": original["end_ms"] if original is not None else None,
+                    "before": original["text"] if original is not None else None,
+                    "after": change["text"],
+                }
+            )
+        return {
+            "submission": summary,
+            "changes": changes,
+            "total": len(changes_json),
+            "offset": offset,
+            "limit": limit,
+            "source_unavailable": source_unavailable,
         }
 
     @staticmethod
@@ -243,6 +468,15 @@ class PublicTranslationReviewService:
             "created_at": aware(row.created_at).isoformat(),
         }
 
+    @classmethod
+    def _visitor_summary(cls, row: ProjectLinkSubmission) -> dict[str, Any]:
+        return {
+            **cls._saved(row),
+            "reviewer_label": row.reviewer_label,
+            "reviewed_at": aware(row.reviewed_at).isoformat() if row.reviewed_at else None,
+            "rejection_note": row.rejection_note,
+        }
+
     def _audit(self, session: Session, context: AccessContext, row: ProjectLinkSubmission) -> None:
         project_id = session.scalar(
             select(ProjectLink.project_id).where(ProjectLink.id == row.link_id)
@@ -294,13 +528,15 @@ class PublicTranslationReviewService:
             existing = session.scalar(
                 select(ProjectLinkSubmission).where(
                     ProjectLinkSubmission.link_id == link_id,
-                    ProjectLinkSubmission.browser_session_id == context.actor.browser_session_id,
                     ProjectLinkSubmission.request_key == request_key,
                 )
             )
             if existing is not None:
                 if existing.payload_hash != payload_hash:
                     raise PublicLinkError("submission_request_conflict", 409)
+                # The exact draft key from a renewed visitor session keeps
+                # ownership of its submission visible to that session.
+                existing.browser_session_id = context.actor.browser_session_id
                 return self._saved(existing)
             pending = (
                 session.scalar(
@@ -383,6 +619,7 @@ class PublicTranslationReviewService:
             "reviewed_at": aware(row.reviewed_at).isoformat() if row.reviewed_at else None,
             "reviewed_by_user_id": row.reviewed_by_user_id,
             "accepted_artifact_id": row.accepted_artifact_id,
+            "rejection_note": row.rejection_note,
         }
 
     def list_submissions(
@@ -497,6 +734,19 @@ class PublicTranslationReviewService:
         ):
             raise _conflict()
 
+    @staticmethod
+    def _note(value: str | None) -> str | None:
+        if value is None:
+            return None
+        if type(value) is not str:
+            raise PublicLinkError("invalid_note")
+        trimmed = value.strip()
+        if not trimmed:
+            return None
+        if len(trimmed) > 2000:
+            raise PublicLinkError("invalid_note")
+        return trimmed
+
     def accept(
         self,
         context: AccessContext,
@@ -509,17 +759,49 @@ class PublicTranslationReviewService:
         idempotency_key: str,
     ) -> dict[str, Any]:
         _key(idempotency_key)
+        payload = {
+            "submission_id": submission_id,
+            "expected_revision": expected_revision,
+            "expected_source_hash": expected_source_hash,
+            "expected_document_revision": expected_document_revision,
+            "expected_selected_artifact_id": expected_selected_artifact_id,
+        }
+        already_accepted = False
         with self.database.snapshot_session() as session:
             row, link = self._submission(session, context, submission_id, ProjectAction.EDIT)
+            replayed = self._replay_idempotency(
+                session, context, _ACCEPT_OPERATION, idempotency_key, payload
+            )
+            if replayed is not None:
+                return replayed
             self._accepted_guards(
                 link,
                 expected_source_hash,
                 expected_document_revision,
                 expected_selected_artifact_id,
             )
-            if self._decision(row, "accepted", expected_revision):
-                return self._summary(row, link)
-            self._source(session, link)
+            already_accepted = self._decision(row, "accepted", expected_revision)
+            if not already_accepted:
+                self._source(session, link)
+        if already_accepted:
+            with self.database.immediate_session() as session:
+                row, link = self._submission(session, context, submission_id, ProjectAction.EDIT)
+                reservation = self._begin_idempotency(
+                    session, context, _ACCEPT_OPERATION, idempotency_key, payload
+                )
+                if reservation.response is not None:
+                    return reservation.response[0]
+                self._accepted_guards(
+                    link,
+                    expected_source_hash,
+                    expected_document_revision,
+                    expected_selected_artifact_id,
+                )
+                if not self._decision(row, "accepted", expected_revision):
+                    raise PublicLinkError("submission_revision_conflict", 409)
+                response = self._summary(row, link)
+                self._complete_idempotency(session, reservation, response, row.id)
+                return response
         column = self._column(context, link)
         values = deepcopy(column["logical_passages"])
         changes = {item["segment_id"]: item["text"] for item in row.changes_json}
@@ -530,23 +812,31 @@ class PublicTranslationReviewService:
                 item["text"] = changes[item["id"]]
         token = current_execution_actor.set(context.actor)
         try:
-            prepared = self.subtitle_review.prepare_passage_review(
-                str(link.target_session_id),
-                "translation",
-                expected_document_revision,
-                values,
-                source_artifact_id=str(link.target_artifact_id),
-                expected_source_hash=str(link.target_hash),
-                expected_composition_hash=str(link.target_composition_hash),
-            )
+            try:
+                prepared = self.subtitle_review.prepare_passage_review(
+                    str(link.target_session_id),
+                    "translation",
+                    expected_document_revision,
+                    values,
+                    source_artifact_id=str(link.target_artifact_id),
+                    expected_source_hash=str(link.target_hash),
+                    expected_composition_hash=str(link.target_composition_hash),
+                )
+            except RuntimeError as error:
+                raise PublicLinkError("submission_state_changed", 409) from error
         finally:
             current_execution_actor.reset(token)
         if isinstance(prepared, dict):
-            raise RuntimeError("Subtitle preparation did not produce a publication.")
+            raise PublicLinkError("submission_state_changed", 409)
         paths: list[Path] = []
         try:
             with self.database.immediate_session() as session:
                 row, link = self._submission(session, context, submission_id, ProjectAction.EDIT)
+                reservation = self._begin_idempotency(
+                    session, context, _ACCEPT_OPERATION, idempotency_key, payload
+                )
+                if reservation.response is not None:
+                    return reservation.response[0]
                 self._accepted_guards(
                     link,
                     expected_source_hash,
@@ -554,13 +844,18 @@ class PublicTranslationReviewService:
                     expected_selected_artifact_id,
                 )
                 if self._decision(row, "accepted", expected_revision):
-                    return self._summary(row, link)
+                    response = self._summary(row, link)
+                    self._complete_idempotency(session, reservation, response, row.id)
+                    return response
                 self._source(session, link)
                 token = current_execution_actor.set(context.actor)
                 try:
-                    result = self.subtitle_review.publish_prepared_review_in_session(
-                        session, prepared, paths
-                    )
+                    try:
+                        result = self.subtitle_review.publish_prepared_review_in_session(
+                            session, prepared, paths
+                        )
+                    except RuntimeError as error:
+                        raise PublicLinkError("submission_state_changed", 409) from error
                 finally:
                     current_execution_actor.reset(token)
                 row.status = "accepted"
@@ -570,6 +865,7 @@ class PublicTranslationReviewService:
                 row.revision += 1
                 self._audit(session, context, row)
                 response = self._summary(row, link)
+                self._complete_idempotency(session, reservation, response, row.id)
             return response
         except BaseException:
             # A context manager may raise after a successful commit. Never unlink
@@ -593,15 +889,32 @@ class PublicTranslationReviewService:
         *,
         expected_revision: int,
         idempotency_key: str,
+        note: str | None = None,
     ) -> dict[str, Any]:
         _key(idempotency_key)
+        rejection_note = self._note(note)
+        payload = {
+            "submission_id": submission_id,
+            "expected_revision": expected_revision,
+            "note": rejection_note,
+        }
         with self.database.immediate_session() as session:
             row, link = self._submission(session, context, submission_id, ProjectAction.EDIT)
+            reservation = self._begin_idempotency(
+                session, context, _REJECT_OPERATION, idempotency_key, payload
+            )
+            if reservation.response is not None:
+                return reservation.response[0]
             if self._decision(row, "rejected", expected_revision):
-                return self._summary(row, link)
+                response = self._summary(row, link)
+                self._complete_idempotency(session, reservation, response, row.id)
+                return response
             row.status = "rejected"
+            row.rejection_note = rejection_note
             row.reviewed_at = utcnow()
             row.reviewed_by_user_id = context.actor.user_id
             row.revision += 1
             self._audit(session, context, row)
-            return self._summary(row, link)
+            response = self._summary(row, link)
+            self._complete_idempotency(session, reservation, response, row.id)
+            return response
