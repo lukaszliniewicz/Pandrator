@@ -26,6 +26,7 @@ from .http_serialization import job_payload
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .models import TranslationProjectBranch
 from .project_readiness import enrich_project_payload
+from .schemas import ErrorBody
 from .session_routes import session_project_memberships
 from .settings_policy import RevisionConflict
 from .translation_branch_passages import (
@@ -153,6 +154,154 @@ class BranchPassagesWriteRequest(BaseModel):
         return self
 
 
+class RevisionAttributionActor(BaseModel):
+    """The ``actor`` half of Attribution A, from the request's principal."""
+
+    user_id: str
+    via: Literal["browser", "token", "link"]
+    token_id: str | None
+
+
+class RevisionAttribution(BaseModel):
+    """Attribution A as a revision stores it."""
+
+    actor: RevisionAttributionActor
+    on_behalf_of: BranchOnBehalfOf | None
+    note: str
+
+
+class BranchPassageHead(BaseModel):
+    """The translation revision S2 serves and S3 writes onto."""
+
+    artifact_id: str
+    revision_id: str | None
+    revision: int | None
+    content_hash: str | None
+    composition_hash: str | None
+    created_at: str
+    attribution: RevisionAttribution | None
+
+
+class BranchPassageSource(BaseModel):
+    artifact_id: str
+    content_hash: str | None
+
+
+class BranchPassageMedia(BaseModel):
+    artifact_id: str
+    kind: Literal["video", "audio"]
+    mime_type: str
+    media_edit_revision_id: str | None
+
+
+class BranchPassage(BaseModel):
+    """One passage of a translation revision, with its English beside it."""
+
+    id: str
+    ordinal: int
+    start_ms: int
+    end_ms: int
+    text: str
+    text_sha256: str
+    source_text: str | None
+    source_sha256: str | None
+    speaker: str | None
+    review_state: str
+    review_note: str
+
+
+class BranchPassagesResponse(BaseModel):
+    """S2's answer."""
+
+    branch_id: str
+    session_id: str
+    project_id: str
+    source_language: str | None
+    target_language: str | None
+    head: BranchPassageHead
+    source: BranchPassageSource
+    media: BranchPassageMedia | None
+    total: int
+    offset: int
+    limit: int
+    passages: list[BranchPassage]
+
+
+class BranchPassageConflict(BaseModel):
+    id: str
+    reason: Literal["changed", "gone"]
+    current_text: str | None
+    current_sha256: str | None
+
+
+class BranchPassagesWriteResponse(BaseModel):
+    """S3's answer, for a dry run and for a written revision alike."""
+
+    head: BranchPassageHead
+    applied: list[str]
+    conflicts: list[BranchPassageConflict]
+    rebased_from: str | None
+
+
+class BranchPassageInvalidItem(BaseModel):
+    id: str
+    reason: Literal["unknown_passage", "empty", "too_long"]
+
+
+class BranchPassageInvalidDetails(BaseModel):
+    passages: list[BranchPassageInvalidItem]
+
+
+class BranchPassageInvalidErrorBody(ErrorBody):
+    code: Literal["passage_invalid"]
+    details: BranchPassageInvalidDetails
+
+
+class BranchPassageInvalidError(BaseModel):
+    error: BranchPassageInvalidErrorBody
+
+
+class BranchHeadMovedDetails(BaseModel):
+    head: BranchPassageHead | None
+    conflicts: list[BranchPassageConflict]
+
+
+class BranchHeadMovedErrorBody(ErrorBody):
+    code: Literal["head_moved"]
+    details: BranchHeadMovedDetails
+
+
+class BranchHeadMovedError(BaseModel):
+    error: BranchHeadMovedErrorBody
+
+
+class BranchIdempotencyConflictDetails(BaseModel):
+    retryable: bool
+
+
+class BranchIdempotencyConflictErrorBody(ErrorBody):
+    code: Literal["idempotency_key_conflict"]
+    details: BranchIdempotencyConflictDetails
+
+
+class BranchIdempotencyConflictError(BaseModel):
+    error: BranchIdempotencyConflictErrorBody
+
+
+class BranchRevisionItem(BaseModel):
+    artifact_id: str
+    revision: int | None
+    created_at: str
+    selected: bool
+    attribution: RevisionAttribution | None
+
+
+class BranchRevisionsResponse(BaseModel):
+    """S4's answer, newest first."""
+
+    items: list[BranchRevisionItem]
+
+
 PROJECT_SCHEMAS = {
     model.__name__: model
     for model in (
@@ -165,6 +314,27 @@ PROJECT_SCHEMAS = {
         BranchOnBehalfAcceptedBy,
         BranchOnBehalfOf,
         BranchPassagesWriteRequest,
+        RevisionAttributionActor,
+        RevisionAttribution,
+        BranchPassageHead,
+        BranchPassageSource,
+        BranchPassageMedia,
+        BranchPassage,
+        BranchPassagesResponse,
+        BranchPassageConflict,
+        BranchPassagesWriteResponse,
+        BranchPassageInvalidItem,
+        BranchPassageInvalidDetails,
+        BranchPassageInvalidErrorBody,
+        BranchPassageInvalidError,
+        BranchHeadMovedDetails,
+        BranchHeadMovedErrorBody,
+        BranchHeadMovedError,
+        BranchIdempotencyConflictDetails,
+        BranchIdempotencyConflictErrorBody,
+        BranchIdempotencyConflictError,
+        BranchRevisionItem,
+        BranchRevisionsResponse,
     )
 }
 
@@ -279,6 +449,61 @@ def translation_project_paths() -> dict:
     create["responses"]["200"]["description"] = (
         "Translation project state; returned when run_as_job is false"
     )
+
+    def body(description: str, *names: str) -> dict:
+        reference = (
+            {"$ref": f"#/components/schemas/{names[0]}"}
+            if len(names) == 1
+            else {
+                "anyOf": [
+                    {"$ref": f"#/components/schemas/{name}"} for name in names
+                ]
+            }
+        )
+        return {
+            "description": description,
+            "content": {"application/json": {"schema": reference}},
+        }
+
+    passages = paths["/api/v1/translation-branches/{branchId}/passages"]
+    passages["get"]["responses"] = {
+        "200": body(
+            "The head's passages with their English, paged", "BranchPassagesResponse"
+        ),
+        "403": {"description": "Current action authority required"},
+        "404": {"description": "Branch, artifact, or selected translation not found"},
+        "422": {"description": "Invalid paging"},
+    }
+    passages["post"]["responses"] = {
+        "200": body(
+            "Dry run: the sparse write as it would land", "BranchPassagesWriteResponse"
+        ),
+        "201": body(
+            "The written revision, or the live head for a write that changed nothing",
+            "BranchPassagesWriteResponse",
+        ),
+        "400": {"description": "An idempotency key is required or invalid"},
+        "403": {"description": "Current action authority required"},
+        "404": {"description": "Branch not found"},
+        "409": body(
+            "The head moved, or this key was used with another body",
+            "BranchHeadMovedError",
+            "BranchIdempotencyConflictError",
+        ),
+        "422": body(
+            "Passages that cannot be written as sent", "BranchPassageInvalidError"
+        ),
+    }
+    revisions = paths["/api/v1/translation-branches/{branchId}/revisions"]
+    revisions["get"]["responses"] = {
+        "200": body(
+            "The branch's translation revisions, newest first",
+            "BranchRevisionsResponse",
+        ),
+        "403": {"description": "Current action authority required"},
+        "404": {"description": "Branch not found"},
+        "422": {"description": "Invalid paging"},
+    }
     return paths
 
 
