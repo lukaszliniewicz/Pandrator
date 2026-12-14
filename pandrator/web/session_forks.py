@@ -526,7 +526,20 @@ class SessionForkService:
                 if old_revision_id:
                     old_to_new_revisions[old_revision_id] = revision.id
                     original_revision = session.get(DocumentRevision, old_revision_id)
-                    if original_revision is not None:
+                    original_document = (
+                        session.get(Document, original_revision.document_id)
+                        if original_revision is not None
+                        else None
+                    )
+                    # Only the revision whose text this fork actually reads
+                    # carries its attribution: the same owner and stage check
+                    # _revision_records applies before using a revision.
+                    if (
+                        original_revision is not None
+                        and original_document is not None
+                        and original_document.session_id == source_session_id
+                        and original_document.stage == artifact.role
+                    ):
                         revision.attribution_json = deepcopy(
                             original_revision.attribution_json
                         )

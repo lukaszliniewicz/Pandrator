@@ -12,6 +12,7 @@ from pandrator.web.models import (
     Artifact,
     ArtifactEdge,
     Document,
+    DocumentRevision,
     Job,
     OutcomePlan,
     SessionRecord,
@@ -428,6 +429,46 @@ class WebSessionForkTests(unittest.TestCase):
         )
         self.assertEqual(422, response.status_code, response.get_json())
         self.assertEqual("validation_error", response.get_json()["error"]["code"])
+
+
+    def test_fork_copies_attribution_only_from_the_revision_it_reads(self):
+        with self.database.session() as session:
+            translation_artifact = session.get(Artifact, self.translation.id)
+            correction_artifact = session.get(Artifact, self.correction.id)
+            foreign_revision_id = correction_artifact.metadata_json["revision_id"]
+            foreign_revision = session.get(DocumentRevision, foreign_revision_id)
+            foreign_revision.attribution_json = {
+                "actor": {
+                    "user_id": "someone-else",
+                    "via": "browser",
+                    "token_id": None,
+                },
+                "on_behalf_of": None,
+                "note": "attributed to a revision this text did not come from",
+            }
+            # The translation artifact now points at a correction revision: the
+            # text lookup rejects it and reads the SRT file instead.
+            metadata = dict(translation_artifact.metadata_json)
+            metadata["revision_id"] = foreign_revision_id
+            translation_artifact.metadata_json = metadata
+
+        response = self.client.post(
+            f"/api/v1/sessions/{self.record['id']}/forks",
+            json={
+                "checkpoint_artifact_id": self.translation.id,
+                "name": "Imported subtitles",
+            },
+            headers={**self.headers, "Idempotency-Key": "fork-attribution-key"},
+        )
+        self.assertEqual(201, response.status_code, response.get_json())
+        with self.database.session() as session:
+            copied = session.get(
+                Artifact, response.get_json()["checkpoint_artifact_id"]
+            )
+            copied_revision = session.get(
+                DocumentRevision, copied.metadata_json["revision_id"]
+            )
+            self.assertIsNone(copied_revision.attribution_json)
 
 
 if __name__ == "__main__":
