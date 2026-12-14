@@ -499,6 +499,28 @@ def test_caller_rollback_removes_published_ledger_and_graph(publication_case):
         assert session.get(m.KnowledgeLedger, source_ledger_id) is not None
 
 
+def test_pre_attribution_snapshot_stays_readable(publication_case):
+    # A copy queued before migration 0095 has no attribution_json key on any
+    # revision row; it must still decode, with the attribution read as null.
+    case = publication_case
+    state = json.loads(case.snapshot.state_json)
+    assert state["schema_version"] == COPY_STATE_VERSION
+    revisions = state["rows"]["document_revisions"]
+    assert revisions
+    for row in revisions:
+        row.pop("attribution_json")
+    legacy = _set_snapshot_state(case.snapshot, state)
+    digest, encoded = copy_jobs._encode_snapshot(legacy)
+    decoded = copy_jobs._decode_snapshot(encoded, digest)
+    working_rows, _by_id, _all_ids = copy_publication._decode(decoded)
+    assert working_rows["document_revisions"]
+    assert all(
+        row["attribution_json"] is None
+        for row in working_rows["document_revisions"]
+    )
+    assert decoded.state_json == legacy.state_json
+
+
 def test_schema1_frozen_copy_keeps_exact_fingerprint_and_ignores_new_source_ledgers(
     publication_case,
 ):

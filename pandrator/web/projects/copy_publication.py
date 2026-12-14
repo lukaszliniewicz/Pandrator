@@ -370,6 +370,13 @@ def _decode(snapshot: ProjectCopySnapshot):
         if "project_speech_references" in rows:
             raise _invalid()
         rows = {**rows, "project_speech_references": []}
+    if state["schema_version"] <= 15:
+        # Migration 0095 added the column. A snapshot frozen before it has no
+        # key on any revision row, and no revision was ever attributed, so the
+        # stored attribution reads as null rather than failing the copy.
+        for row in rows["document_revisions"]:
+            if type(row) is dict:
+                row.setdefault("attribution_json", None)
     if state["schema_version"] == 1:
         legacy_fields = set(_FIELDS) - {
             "knowledge_ledgers",
