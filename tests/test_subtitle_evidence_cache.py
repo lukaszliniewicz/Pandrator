@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from sqlalchemy import select
 
+from pandrator.runtime.windows_paths import DEEPEST_PATH_BELOW_DATA_ROOT
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
@@ -560,6 +561,10 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
         self.assertNotEqual(
             first_result["candidates"][0]["id"], candidate["id"]
         )
+        with self.services.database.session() as session:
+            for written in (first_result["candidates"][0], candidate):
+                path = session.get(Artifact, written["transcript_artifact_id"]).relative_path
+                self.assertLessEqual(len(path), DEEPEST_PATH_BELOW_DATA_ROOT, path)
         self.assertTrue(re.search(r"^[a-f0-9]{64}$", candidate["cache"]["key_sha256"]))
         self.assertTrue(
             re.search(r"^[a-f0-9]{64}$", candidate["cache"]["configuration_sha256"])
