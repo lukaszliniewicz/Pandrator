@@ -141,15 +141,19 @@ class PublicTranslationReviewService:
         reservation: IdempotencyReservation,
         response: dict[str, Any],
         row_id: str,
-    ) -> None:
+    ) -> dict[str, Any]:
+        canonical = self.idempotency.redactor.redact_value(response)
+        if not isinstance(canonical, dict):
+            canonical = {}
         self.idempotency.complete(
             session,
             reservation,
-            response=response,
+            response=canonical,
             status_code=200,
             resource_kind="public_link_submission",
             resource_id=row_id,
         )
+        return canonical
 
     def _guest(self, session: Session, context: AccessContext, link_id: str) -> ProjectLink:
         if type(context) is not AccessContext or context.actor.principal_kind != "project_link":
@@ -734,6 +738,22 @@ class PublicTranslationReviewService:
         ):
             raise _conflict()
 
+    def _recover_accept_replay(
+        self,
+        context: AccessContext,
+        submission_id: str,
+        idempotency_key: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        with self.database.snapshot_session() as session:
+            self._submission(session, context, submission_id, ProjectAction.EDIT)
+            try:
+                return self._replay_idempotency(
+                    session, context, _ACCEPT_OPERATION, idempotency_key, payload
+                )
+            except PublicLinkError:
+                return None
+
     @staticmethod
     def _note(value: str | None) -> str | None:
         if value is None:
@@ -800,8 +820,7 @@ class PublicTranslationReviewService:
                 if not self._decision(row, "accepted", expected_revision):
                     raise PublicLinkError("submission_revision_conflict", 409)
                 response = self._summary(row, link)
-                self._complete_idempotency(session, reservation, response, row.id)
-                return response
+                return self._complete_idempotency(session, reservation, response, row.id)
         column = self._column(context, link)
         values = deepcopy(column["logical_passages"])
         changes = {item["segment_id"]: item["text"] for item in row.changes_json}
@@ -823,10 +842,20 @@ class PublicTranslationReviewService:
                     expected_composition_hash=str(link.target_composition_hash),
                 )
             except RuntimeError as error:
+                recovered = self._recover_accept_replay(
+                    context, submission_id, idempotency_key, payload
+                )
+                if recovered is not None:
+                    return recovered
                 raise PublicLinkError("submission_state_changed", 409) from error
         finally:
             current_execution_actor.reset(token)
         if isinstance(prepared, dict):
+            recovered = self._recover_accept_replay(
+                context, submission_id, idempotency_key, payload
+            )
+            if recovered is not None:
+                return recovered
             raise PublicLinkError("submission_state_changed", 409)
         paths: list[Path] = []
         try:
@@ -845,8 +874,9 @@ class PublicTranslationReviewService:
                 )
                 if self._decision(row, "accepted", expected_revision):
                     response = self._summary(row, link)
-                    self._complete_idempotency(session, reservation, response, row.id)
-                    return response
+                    return self._complete_idempotency(
+                        session, reservation, response, row.id
+                    )
                 self._source(session, link)
                 token = current_execution_actor.set(context.actor)
                 try:
@@ -865,8 +895,10 @@ class PublicTranslationReviewService:
                 row.revision += 1
                 self._audit(session, context, row)
                 response = self._summary(row, link)
-                self._complete_idempotency(session, reservation, response, row.id)
-            return response
+                canonical = self._complete_idempotency(
+                    session, reservation, response, row.id
+                )
+            return canonical
         except BaseException:
             # A context manager may raise after a successful commit. Never unlink
             # a registered immutable artifact when the transaction already won.
@@ -907,8 +939,9 @@ class PublicTranslationReviewService:
                 return reservation.response[0]
             if self._decision(row, "rejected", expected_revision):
                 response = self._summary(row, link)
-                self._complete_idempotency(session, reservation, response, row.id)
-                return response
+                return self._complete_idempotency(
+                    session, reservation, response, row.id
+                )
             row.status = "rejected"
             row.rejection_note = rejection_note
             row.reviewed_at = utcnow()
@@ -916,5 +949,4 @@ class PublicTranslationReviewService:
             row.revision += 1
             self._audit(session, context, row)
             response = self._summary(row, link)
-            self._complete_idempotency(session, reservation, response, row.id)
-            return response
+            return self._complete_idempotency(session, reservation, response, row.id)

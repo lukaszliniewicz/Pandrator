@@ -185,7 +185,7 @@ def public_link_paths() -> dict:
                 visitor=True,
                 parameters=[
                     path_id("linkId"),
-                    query("offset", minimum=0, default=0),
+                    query("offset", minimum=0, maximum=2**63 - 1, default=0),
                     query("limit", minimum=1, maximum=100, default=25),
                 ],
                 description="List this visitor session's own submissions for the matching link, newest first, with status and any rejection note.",
@@ -218,7 +218,7 @@ def public_link_paths() -> dict:
                 parameters=[
                     path_id("linkId"),
                     path_id("submissionId"),
-                    query("offset", minimum=0, default=0),
+                    query("offset", minimum=0, maximum=2**63 - 1, default=0),
                     query("limit", minimum=1, maximum=100, default=50),
                 ],
                 description="Read one of this visitor session's own submissions for the matching link, including its corrected passages and rejection note.",

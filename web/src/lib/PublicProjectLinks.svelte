@@ -122,9 +122,10 @@
     busy = true;
     error = '';
     try {
-      detail = await publicLinkApi.submission(id, at);
+      const next = await publicLinkApi.submission(id, at);
+      detail = next;
+      if (detailId !== id) rejectNote = '';
       detailId = id;
-      if (at === 0) rejectNote = '';
     } catch (caught) {
       error = errorMessage(caught);
     } finally {

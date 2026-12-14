@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select
 
+from pandrator.web.access.contracts import AccessContext
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
 from pandrator.web.models import Artifact, Document, DocumentRevision
 from pandrator.web.public_link_http import cookie_name
@@ -158,6 +159,8 @@ def review_link(case):
         link_id=link_id,
         secret=secret,
         owner_actor=owner_actor,
+        owner_context=AccessContext(owner_actor),
+        reviews=case.app.extensions["pandrator_public_reviews"],
         guest_client=guest_client,
         guest_headers=guest_headers,
     )
@@ -430,6 +433,157 @@ def test_defect_10_accept_and_reject_replay_and_conflict_by_idempotency_key(revi
     )
     assert reject_conflict.status_code == 409, reject_conflict.get_json()
     assert reject_conflict.get_json()["error"]["code"] == "idempotency_key_conflict"
+
+
+def test_offset_is_bounded_for_visitor_submission_list_and_detail(review_link):
+    link = review_link
+    saved = _submit(link, str(uuid4()))
+    assert saved.status_code == 200, saved.get_json()
+    submission_id = saved.get_json()["submission_id"]
+    too_large = str(2**63)
+    for path in (
+        f"/api/v1/public-links/{link.link_id}/submissions?offset={too_large}&limit=25",
+        f"/api/v1/public-links/{link.link_id}/submissions/{submission_id}"
+        f"?offset={too_large}&limit=50",
+    ):
+        response = link.guest_client.get(path, headers=link.guest_headers)
+        assert response.status_code == 422, response.get_json()
+        assert response.get_json()["error"]["code"] == "validation_error"
+    largest = str(2**63 - 1)
+    listed = link.guest_client.get(
+        f"/api/v1/public-links/{link.link_id}/submissions?offset={largest}&limit=25",
+        headers=link.guest_headers,
+    )
+    assert listed.status_code == 200, listed.get_json()
+    assert listed.get_json()["items"] == []
+    detail = link.guest_client.get(
+        f"/api/v1/public-links/{link.link_id}/submissions/{submission_id}"
+        f"?offset={largest}&limit=50",
+        headers=link.guest_headers,
+    )
+    assert detail.status_code == 200, detail.get_json()
+    assert detail.get_json()["changes"] == []
+
+
+def test_first_decision_and_replay_return_the_same_canonical_redacted_payload(review_link):
+    link = review_link
+    preview = _preview(link).get_json()
+    saved = _submit(
+        link,
+        str(uuid4()),
+        reviewer="Reviewer api_key=accept-secret",
+    )
+    assert saved.status_code == 200, saved.get_json()
+    submission_id = saved.get_json()["submission_id"]
+    body = {
+        "expected_revision": 1,
+        "expected_source_hash": preview["target_hash"],
+        "expected_document_revision": preview["document_revision"],
+        "expected_selected_artifact_id": preview["target_artifact_id"],
+    }
+    key = str(uuid4())
+    accepted = _post(
+        link,
+        f"/api/v1/link-submissions/{submission_id}/accept",
+        json=body,
+        headers={"Idempotency-Key": key},
+    )
+    assert accepted.status_code == 200, accepted.get_json()
+    accept_replay = _post(
+        link,
+        f"/api/v1/link-submissions/{submission_id}/accept",
+        json=body,
+        headers={"Idempotency-Key": key},
+    )
+    assert accept_replay.status_code == 200, accept_replay.get_json()
+    assert accepted.get_json() == accept_replay.get_json()
+    assert accepted.get_json()["reviewer_label"] == "Reviewer api_key=[REDACTED]"
+    with link.database.snapshot_session() as session:
+        row = session.get(ProjectLinkSubmission, submission_id)
+        assert row is not None
+        assert row.reviewer_label == "Reviewer api_key=accept-secret"
+
+    second = _submit(link, str(uuid4()), text="Druga poprawka.")
+    second_id = second.get_json()["submission_id"]
+    reject_key = str(uuid4())
+    note = "See api_key=reject-secret before translating."
+    rejected = _post(
+        link,
+        f"/api/v1/link-submissions/{second_id}/reject",
+        json={"expected_revision": 1, "note": note},
+        headers={"Idempotency-Key": reject_key},
+    )
+    assert rejected.status_code == 200, rejected.get_json()
+    reject_replay = _post(
+        link,
+        f"/api/v1/link-submissions/{second_id}/reject",
+        json={"expected_revision": 1, "note": note},
+        headers={"Idempotency-Key": reject_key},
+    )
+    assert reject_replay.status_code == 200, reject_replay.get_json()
+    assert rejected.get_json() == reject_replay.get_json()
+    assert rejected.get_json()["rejection_note"] == (
+        "See api_key=[REDACTED] before translating."
+    )
+    with link.database.snapshot_session() as session:
+        row = session.get(ProjectLinkSubmission, second_id)
+        assert row is not None and row.rejection_note == note
+    detail = link.guest_client.get(
+        f"/api/v1/public-links/{link.link_id}/submissions/{second_id}",
+        headers=link.guest_headers,
+    )
+    assert detail.status_code == 200, detail.get_json()
+    assert detail.get_json()["submission"]["rejection_note"] == note
+
+
+def test_accept_preparation_failure_recovers_completed_idempotent_replay(
+    review_link, monkeypatch
+):
+    link = review_link
+    saved = _submit(link, str(uuid4()))
+    submission_id = saved.get_json()["submission_id"]
+    preview = _preview(link).get_json()
+    body = {
+        "expected_revision": 1,
+        "expected_source_hash": preview["target_hash"],
+        "expected_document_revision": preview["document_revision"],
+        "expected_selected_artifact_id": preview["target_artifact_id"],
+    }
+    key = str(uuid4())
+    original = link.services.subtitle_review.prepare_passage_review
+    fired = {"value": False}
+
+    def completing_prepare(*args, **kwargs):
+        if not fired["value"]:
+            fired["value"] = True
+            first = link.reviews.accept(
+                link.owner_context,
+                submission_id,
+                expected_revision=1,
+                expected_source_hash=preview["target_hash"],
+                expected_document_revision=preview["document_revision"],
+                expected_selected_artifact_id=preview["target_artifact_id"],
+                idempotency_key=key,
+            )
+            assert first["status"] == "accepted"
+            raise RuntimeError("Subtitle revision changed from 1 to 2.")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(
+        link.services.subtitle_review, "prepare_passage_review", completing_prepare
+    )
+    recovered = _post(
+        link,
+        f"/api/v1/link-submissions/{submission_id}/accept",
+        json=body,
+        headers={"Idempotency-Key": key},
+    )
+    assert fired["value"] is True
+    assert recovered.status_code == 200, recovered.get_json()
+    assert recovered.get_json()["status"] == "accepted"
+    with link.database.snapshot_session() as session:
+        row = session.get(ProjectLinkSubmission, submission_id)
+        assert row is not None and row.status == "accepted" and row.revision == 2
 
 
 def test_defect_11_submission_idempotency_replays_after_renewed_access(review_link):

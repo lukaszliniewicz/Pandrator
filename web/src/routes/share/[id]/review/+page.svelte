@@ -25,6 +25,7 @@
     reviewer_label: string;
     changes: DraftChange[];
     submission_key: string;
+    submission_signature: string;
   };
   const staleWarning =
     'This subtitle has changed since this link was made. Your corrections may not apply.';
@@ -44,6 +45,8 @@
   let pendingLeave = $state<(() => void) | null>(null);
   let latestSubmission = $state<VisitorSubmissionDetail>();
   let submissionKey = $state(newSubmissionKey());
+  let submissionSignature = $state('');
+  let importing = $state(false);
   let draftInitialized = false;
   let attempt = new ApiMutationAttempt();
   const changes = $derived(
@@ -59,6 +62,24 @@
     return Array.from(bytes, (value) =>
       value.toString(16).padStart(2, '0')
     ).join('');
+  }
+  function signatureFor(
+    pending: DraftChange[],
+    reviewerLabel: string,
+    expectedSourceHash: string
+  ) {
+    const ordered = [...pending].sort((left, right) =>
+      left.segment_id < right.segment_id
+        ? -1
+        : left.segment_id > right.segment_id
+          ? 1
+          : 0
+    );
+    return JSON.stringify({
+      expected_source_hash: expectedSourceHash,
+      changes: ordered,
+      reviewer_label: reviewerLabel.trim() || null
+    });
   }
   function draftStorageKey(linkId: string, artifactId: string) {
     return `pandrator-review-draft:${linkId}:${artifactId}`;
@@ -82,6 +103,8 @@
       typeof value.submission_key !== 'string' ||
       !value.submission_key ||
       value.submission_key.length > 100 ||
+      (value.submission_signature !== undefined &&
+        typeof value.submission_signature !== 'string') ||
       !Array.isArray(value.changes)
     )
       throw new Error(message);
@@ -109,7 +132,11 @@
       reviewer_label:
         typeof value.reviewer_label === 'string' ? value.reviewer_label : '',
       changes,
-      submission_key: value.submission_key
+      submission_key: value.submission_key,
+      submission_signature:
+        typeof value.submission_signature === 'string'
+          ? value.submission_signature
+          : ''
     };
   }
   function readStoredDraft(
@@ -148,7 +175,21 @@
     for (const change of draft.changes) next[change.segment_id] = change.text;
     drafts = next;
     reviewer = draft.reviewer_label;
-    submissionKey = draft.submission_key;
+    const expected = preview?.target_hash ?? draft.expected_source_hash;
+    const signature = signatureFor(
+      draft.changes,
+      draft.reviewer_label,
+      expected
+    );
+    if (
+      draft.expected_source_hash === expected &&
+      draft.submission_signature === signature
+    ) {
+      submissionKey = draft.submission_key;
+    } else {
+      submissionKey = newSubmissionKey();
+    }
+    submissionSignature = signature;
   }
   function requestLeave(action: () => void) {
     if (saving) return;
@@ -204,7 +245,8 @@
       expected_source_hash: preview.target_hash,
       reviewer_label: reviewer,
       changes,
-      submission_key: submissionKey
+      submission_key: submissionKey,
+      submission_signature: signatureFor(changes, reviewer, preview.target_hash)
     };
     const url = URL.createObjectURL(
       new Blob([JSON.stringify(draft, null, 2)], { type: 'application/json' })
@@ -220,6 +262,7 @@
     const file = input.files?.[0];
     input.value = '';
     if (!file || !preview) return;
+    importing = true;
     error = '';
     try {
       let raw: unknown;
@@ -247,6 +290,8 @@
         caught instanceof Error
           ? caught.message
           : 'The corrections file could not be loaded.';
+    } finally {
+      importing = false;
     }
   }
   guardEditorNavigation({
@@ -302,21 +347,28 @@
     }
   }
   async function save(): Promise<boolean> {
-    if (!preview || !changes.length || saving) return false;
+    if (!preview || !changes.length || saving || importing) return false;
     saving = true;
     error = '';
     try {
+      const accepted = changes;
+      const signature = signatureFor(accepted, reviewer, preview.target_hash);
+      let key = submissionKey;
+      if (signature !== submissionSignature) {
+        key = newSubmissionKey();
+        submissionKey = key;
+        submissionSignature = signature;
+      }
       await publicLinkApi.submit(
         page.params.id!,
         {
           expected_source_hash: preview.target_hash,
-          changes,
+          changes: accepted,
           reviewer_label: reviewer.trim() || null
         },
         attempt,
-        submissionKey
+        key
       );
-      const accepted = changes;
       removeStoredDraft(page.params.id!, preview.target_artifact_id);
       for (const item of accepted) originals[item.segment_id] = item.text;
       notice =
@@ -324,6 +376,7 @@
       submitted = true;
       attempt = new ApiMutationAttempt();
       submissionKey = newSubmissionKey();
+      submissionSignature = '';
       await refreshLatestSubmission();
       return true;
     } catch (caught) {
@@ -332,6 +385,12 @@
     } finally {
       saving = false;
     }
+  }
+  function discardDraft() {
+    if (preview) removeStoredDraft(page.params.id!, preview.target_artifact_id);
+    drafts = { ...originals };
+    submissionKey = newSubmissionKey();
+    submissionSignature = '';
   }
   async function leave() {
     try {
@@ -355,6 +414,15 @@
     if (!preview || typeof localStorage === 'undefined') return;
     const key = draftStorageKey(page.params.id!, preview.target_artifact_id);
     const pending = changes;
+    const signature = signatureFor(pending, reviewer, preview.target_hash);
+    let activeKey = submissionKey;
+    if (submissionSignature === '') {
+      submissionSignature = signature;
+    } else if (submissionSignature !== signature) {
+      activeKey = newSubmissionKey();
+      submissionKey = activeKey;
+      submissionSignature = signature;
+    }
     try {
       if (submitted || pending.length === 0) {
         localStorage.removeItem(key);
@@ -366,7 +434,8 @@
         expected_source_hash: preview.target_hash,
         reviewer_label: reviewer,
         changes: pending,
-        submission_key: submissionKey
+        submission_key: activeKey,
+        submission_signature: signature
       };
       localStorage.setItem(key, JSON.stringify(draft));
     } catch {
@@ -418,10 +487,12 @@
       >{#if !submitted}<button
           class="btn btn-primary"
           onclick={() => void save()}
-          disabled={saving || changes.length === 0}
+          disabled={saving || importing || changes.length === 0}
           >{saving
             ? 'Submitting…'
-            : `Submit corrections${changes.length ? ` (${changes.length})` : ''}`}</button
+            : importing
+              ? 'Loading corrections…'
+              : `Submit corrections${changes.length ? ` (${changes.length})` : ''}`}</button
         >{/if}
     </div>
     {#if preview && !preview.target_is_head}<p
@@ -481,7 +552,8 @@
       <button
         class="btn btn-secondary"
         onclick={downloadDraft}
-        disabled={saving || changes.length === 0}>Download unsaved draft</button
+        disabled={saving || importing || changes.length === 0}
+        >Download unsaved draft</button
       ><label class="btn btn-secondary">
         Load corrections from a file<input
           class="sr-only"
@@ -489,7 +561,7 @@
           accept=".json,application/json"
           aria-label="Load corrections from a file"
           onchange={loadDraftFile}
-          disabled={saving}
+          disabled={saving || importing}
         />
       </label>
     </div>{/if}
@@ -584,6 +656,7 @@
     ondiscard={() => {
       const action = pendingLeave;
       pendingLeave = null;
+      discardDraft();
       action?.();
     }}
     saveLabel="Submit and leave"

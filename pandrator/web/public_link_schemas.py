@@ -28,6 +28,7 @@ UuidString = Annotated[
 ]
 LinkMode = Literal["manage_project", "review_translation"]
 SubmissionStatus = Literal["pending", "accepted", "rejected"]
+_MAX_OFFSET = 2**63 - 1
 
 
 class _StrictRequest(BaseModel):
@@ -114,14 +115,14 @@ class LinkSubmissionsQuery(BaseModel):
 class SubmissionDetailQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    offset: int = Field(default=0, ge=0)
+    offset: int = Field(default=0, ge=0, le=_MAX_OFFSET)
     limit: int = Field(default=50, ge=1, le=100)
 
 
 class PublicSubmissionListQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    offset: int = Field(default=0, ge=0)
+    offset: int = Field(default=0, ge=0, le=_MAX_OFFSET)
     limit: int = Field(default=25, ge=1, le=100)
 
 
