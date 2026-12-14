@@ -1587,7 +1587,9 @@ class SubtitleEvidenceService:
         candidate = deepcopy(cached["candidate"])
         old_transcript_path = Path(cached["transcript_path"])
         route_dir.mkdir(parents=True, exist_ok=True)
-        copy_path = route_dir / f"reused-{uuid4().hex}.json"
+        # route_dir belongs to this attempt, so a short suffix is unique. A longer name
+        # pushes the path past Windows' 260 characters in an ordinary install.
+        copy_path = route_dir / f"reused-{uuid4().hex[:8]}.json"
         shutil.copyfile(old_transcript_path, copy_path)
         transcript_artifact = self._register_execution_artifact(
             copy_path,
