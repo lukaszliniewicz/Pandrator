@@ -1294,14 +1294,18 @@ def import_subtitles(
         resolved_file: Path | None = None
         candidate = Path(arguments.filename)
         if candidate.is_absolute():
-            for allowed_root in allowed_roots:
-                try:
-                    candidate.relative_to(allowed_root)
-                    if candidate.is_file():
-                        resolved_file = candidate
+            try:
+                resolved_candidate = candidate.resolve(strict=True)
+            except (OSError, RuntimeError):
+                resolved_candidate = None
+            if resolved_candidate is not None and resolved_candidate.is_file():
+                for allowed_root in allowed_roots:
+                    try:
+                        resolved_candidate.relative_to(allowed_root)
+                        resolved_file = resolved_candidate
                         break
-                except ValueError:
-                    continue
+                    except ValueError:
+                        continue
         else:
             for allowed_root in allowed_roots:
                 check = (allowed_root / candidate).resolve()
