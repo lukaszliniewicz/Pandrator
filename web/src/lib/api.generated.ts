@@ -8629,15 +8629,37 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "translate" | "generate" | "export";
+            action: "translate" | "generate" | "export" | "refresh_outputs";
             /** Expected Project Revision */
             expected_project_revision: number;
+            /**
+             * Expected Translation Artifact Ids
+             * @default null
+             */
+            expected_translation_artifact_ids?: {
+                [key: string]: string;
+            } | null;
             /**
              * Export Kind
              * @default configured
              * @enum {string}
              */
             export_kind?: "configured" | "subtitles";
+            /**
+             * Outputs
+             * @default null
+             */
+            outputs?: ("dub_audio" | "dub_video" | "subtitles")[] | null;
+            /**
+             * Override Hold Ids
+             * @default null
+             */
+            override_hold_ids?: string[] | null;
+            /**
+             * Override Note
+             * @default null
+             */
+            override_note?: string | null;
             /** Selected Branch Ids */
             selected_branch_ids: string[];
         };

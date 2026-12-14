@@ -264,6 +264,10 @@ export const translationProjectApi = {
       expected_project_revision: number;
       action: ProjectOperation['action'];
       export_kind: ProjectOperation['export_kind'];
+      expected_translation_artifact_ids?: Record<string, string>;
+      outputs?: ('dub_audio' | 'dub_video' | 'subtitles')[];
+      override_hold_ids?: string[];
+      override_note?: string;
     },
     idempotencyKey: string
   ) =>

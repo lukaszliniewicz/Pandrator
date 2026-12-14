@@ -3153,6 +3153,12 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             _render_sound_mix=self.sound_mixes.render_for_artifact,
         )
 
+    def refresh_outputs(self, payload, progress, cancel_event):
+        """Regenerate stale takes and make a branch refresh's requested outputs."""
+        from .translation_refresh import run_refresh_outputs
+
+        return run_refresh_outputs(self, payload, progress, cancel_event)
+
     def assemble_generation_output(self, payload, progress, cancel_event):
         """Assemble the current selected takes in plan order into an immutable artifact."""
         from .sound_workflow_outputs import finish_sound_assembly

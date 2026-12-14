@@ -54,6 +54,8 @@ FailureCode = Literal[
     "idempotency_key_conflict",
     "idempotency_key_required",
     "review_hold_active",
+    "translation_moved",
+    "speech_plan_review_required",
     "plan_stale",
     "plan_consumed",
     "plan_digest_mismatch",

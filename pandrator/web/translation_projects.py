@@ -246,21 +246,10 @@ def selected_translation_payload(
     }
 
 
-def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[str, Any]:
-    record = session.get(SessionRecord, branch.session_id)
-    if record is None:
-        raise TranslationProjectConflict("A language session is missing.")
-    checkpoint = session.get(Artifact, branch.source_checkpoint_artifact_id)
-    current = session.scalar(
-        select(Artifact)
-        .where(
-            Artifact.session_id == branch.session_id,
-            Artifact.role == "translation",
-            Artifact.state == "current",
-        )
-        .order_by(Artifact.created_at.desc(), Artifact.id.desc())
-        .limit(1)
-    )
+def selected_translation_artifact(
+    session: Session, branch: TranslationProjectBranch
+) -> Artifact | None:
+    """The branch's selected translation: an explicit choice, else the current head."""
     selection = session.get(SessionStageSelection, (branch.session_id, "translate"))
     selected = None
     if selection is not None and selection.artifact_id:
@@ -272,6 +261,36 @@ def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[
             and candidate.state != "deleted"
         ):
             selected = candidate
+    if selected is not None:
+        return selected
+    return session.scalar(
+        select(Artifact)
+        .where(
+            Artifact.session_id == branch.session_id,
+            Artifact.role == "translation",
+            Artifact.state == "current",
+        )
+        .order_by(Artifact.created_at.desc(), Artifact.id.desc())
+        .limit(1)
+    )
+
+
+def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[str, Any]:
+    record = session.get(SessionRecord, branch.session_id)
+    if record is None:
+        raise TranslationProjectConflict("A language session is missing.")
+    checkpoint = session.get(Artifact, branch.source_checkpoint_artifact_id)
+    selected = selected_translation_artifact(session, branch)
+    current = session.scalar(
+        select(Artifact)
+        .where(
+            Artifact.session_id == branch.session_id,
+            Artifact.role == "translation",
+            Artifact.state == "current",
+        )
+        .order_by(Artifact.created_at.desc(), Artifact.id.desc())
+        .limit(1)
+    )
     historical = session.scalar(
         select(Artifact.id)
         .where(Artifact.session_id == branch.session_id, Artifact.role == "translation")

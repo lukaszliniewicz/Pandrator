@@ -584,6 +584,89 @@ def test_translation_project_operation_inputs_are_strict_and_bounded():
             )
 
 
+def test_refresh_operation_inputs_and_client_forward_override_fields(tmp_path):
+    from unittest.mock import Mock
+
+    from pandrator_mcp.schemas.session_branches import (
+        PreviewTranslationProjectOperationInput,
+    )
+    from pandrator_mcp.tools.session_branches import preview_translation_project_operation
+
+    valid = {
+        "project_id": "project-1",
+        "selected_branch_ids": ["branch-1"],
+        "expected_project_revision": 3,
+        "action": "refresh_outputs",
+        "expected_translation_artifact_ids": {"branch-1": "artifact-1"},
+        "outputs": ["dub_audio", "subtitles"],
+        "override_hold_ids": ["hold-1"],
+        "override_note": "Reviewed head.",
+        "idempotency_key": "refresh-project-operation-001",
+    }
+    parsed = PreviewTranslationProjectOperationInput.model_validate(valid)
+    assert parsed.action == "refresh_outputs"
+    assert parsed.expected_translation_artifact_ids == {"branch-1": "artifact-1"}
+    assert parsed.outputs == ["dub_audio", "subtitles"]
+    assert parsed.override_hold_ids == ["hold-1"]
+    assert parsed.override_note == "Reviewed head."
+    from pydantic import ValidationError
+
+    for invalid in (
+        {**valid, "outputs": []},
+        {**valid, "outputs": ["dub_audio", "dub_audio"]},
+        {**valid, "outputs": ["audio"]},
+        {**valid, "override_note": "x" * 2001},
+        {**valid, "expected_translation_artifact_ids": {"branch-1": 2}},
+    ):
+        with pytest.raises(ValidationError):
+            PreviewTranslationProjectOperationInput.model_validate(invalid)
+
+    application = Mock()
+    application.preview_translation_project_operation.return_value = {"id": "operation-1"}
+    runtime = Mock()
+    runtime.require_application.return_value = application
+    outcome = preview_translation_project_operation(
+        runtime, parsed
+    )
+    assert outcome.result == {"schema_version": "1", "id": "operation-1"}
+    assert application.preview_translation_project_operation.call_args.kwargs == {
+        "selected_branch_ids": ["branch-1"],
+        "expected_project_revision": 3,
+        "action": "refresh_outputs",
+        "export_kind": "configured",
+        "expected_translation_artifact_ids": {"branch-1": "artifact-1"},
+        "outputs": ["dub_audio", "subtitles"],
+        "override_hold_ids": ["hold-1"],
+        "override_note": "Reviewed head.",
+        "idempotency_key": "refresh-project-operation-001",
+    }
+
+    client = object.__new__(ApplicationClient)
+    client._request_json = Mock(return_value={"id": "operation-1"})
+    client.preview_translation_project_operation(
+        "project/a",
+        selected_branch_ids=["branch-1"],
+        expected_project_revision=3,
+        action="refresh_outputs",
+        export_kind="configured",
+        expected_translation_artifact_ids={"branch-1": "artifact-1"},
+        outputs=["dub_audio", "subtitles"],
+        override_hold_ids=["hold-1"],
+        override_note="Reviewed head.",
+        idempotency_key="refresh-project-operation-001",
+    )
+    assert client._request_json.call_args.kwargs["body"] == {
+        "selected_branch_ids": ["branch-1"],
+        "expected_project_revision": 3,
+        "action": "refresh_outputs",
+        "export_kind": "configured",
+        "expected_translation_artifact_ids": {"branch-1": "artifact-1"},
+        "outputs": ["dub_audio", "subtitles"],
+        "override_hold_ids": ["hold-1"],
+        "override_note": "Reviewed head.",
+    }
+
+
 def test_operation_handlers_forward_explicit_confirmations_and_full_results():
     from unittest.mock import Mock
 

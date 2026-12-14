@@ -169,6 +169,7 @@ class JobQueue:
                 or kind
                 in {
                     "workflow.continue",
+                    "outputs.refresh",
                 }
                 or (kind == "rvc.convert" and bool(job.session_id))
             ):
@@ -194,11 +195,16 @@ class JobQueue:
                 "speech.prepare",
                 "speech.performance",
                 "workflow.continue",
+                "outputs.refresh",
             }
             or (kind == "rvc.convert" and bool(job.session_id))
         ):
             entities.add("generation")
-        if kind.startswith("generation.assemble") or kind.startswith("export."):
+        if (
+            kind.startswith("generation.assemble")
+            or kind.startswith("export.")
+            or kind == "outputs.refresh"
+        ):
             entities.add("output")
         if kind.startswith(("voice.", "tts.preview")):
             entities.add("voices")
@@ -360,6 +366,8 @@ class JobQueue:
         root_id = str(payload.get("generation_run_id") or "")
         if job.kind == "generation.run":
             return bool(job.session_id == run.session_id and root_id == run.id)
+        if job.kind == "outputs.refresh":
+            return bool(job.session_id == run.session_id and run.job_id == job.id)
         if job.kind == "generation.repair-existing":
             snapshot = (
                 run.settings_snapshot_json
@@ -416,6 +424,16 @@ class JobQueue:
             ).all()
             for child in children:
                 self._apply_generation_job_status(child, job)
+            return
+        if job.kind == "outputs.refresh":
+            runs = session.scalars(
+                select(GenerationRun).where(
+                    GenerationRun.job_id == job.id,
+                    GenerationRun.status.in_(self.GENERATION_ACTIVE_STATUSES),
+                )
+            ).all()
+            for run in runs:
+                self._apply_generation_job_status(run, job)
             return
         if job.kind != "generation.run":
             return

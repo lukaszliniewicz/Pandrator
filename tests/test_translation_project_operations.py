@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import uuid
 from copy import deepcopy
 from datetime import timedelta
 from pathlib import Path
@@ -48,6 +49,7 @@ from pandrator.web.translation_projects import (
     create_project_in_session,
     get_project,
 )
+from pandrator.web.tts_providers import TtsCapabilities
 from pandrator.web.workflow_generation_binding import _subtitle_plan_state
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -1141,3 +1143,271 @@ def test_migration_up_down_on_disposable_database_copy(case, tmp_path):
     finally:
         copied.dispose()
     assert "secret-never-returned" not in json.dumps(project_operation_paths())
+
+
+def _refresh_headers(case):
+    record, raw = case.services.auth.create_api_token(
+        "IARF Network refresh test",
+        scopes=frozenset({"app.read", "app.write", "app.run"}),
+        user_id=case.principal.user_id,
+    )
+    return record, {"Authorization": f"Bearer {raw}"}
+
+
+def _refresh_body(case, branch, translated, **overrides):
+    body = {
+        "selected_branch_ids": [branch["id"]],
+        "expected_project_revision": case.project["revision"],
+        "action": "refresh_outputs",
+        "expected_translation_artifact_ids": {branch["id"]: translated.id},
+        "outputs": ["dub_audio", "subtitles"],
+        "override_hold_ids": [],
+        "override_note": "",
+    }
+    body.update(overrides)
+    return body
+
+
+def _refresh_preview(case, headers, body, key=None):
+    return case.client.post(
+        f"/api/v1/translation-projects/{case.project['id']}/operations/preview",
+        json=body,
+        headers={**headers, "Idempotency-Key": key or str(uuid.uuid4())},
+    )
+
+
+def _refresh_execute(case, headers, operation, key=None):
+    return case.client.post(
+        f"/api/v1/translation-project-operations/{operation['id']}/execute",
+        json={
+            "preview_digest": operation["preview_digest"],
+            "accepted_confirmations": [],
+        },
+        headers={**headers, "Idempotency-Key": key or str(uuid.uuid4())},
+    )
+
+
+def _refresh_hold(case, headers, branch, label="Gudrun review"):
+    response = case.client.post(
+        f"/api/v1/translation-branches/{branch['id']}/holds",
+        json={
+            "holder": "iarf-network",
+            "ref": "subtitle.track-9:de",
+            "label": label,
+            "expires_at": None,
+            "request_key": str(uuid.uuid4()),
+        },
+        headers=headers,
+    )
+    assert response.status_code == 201, response.get_json()
+    return response.get_json()["hold"]
+
+
+def _give_translation_revision(case, artifact_record):
+    with case.database.immediate_session() as db:
+        document = m.Document(
+            session_id=artifact_record.session_id,
+            stage="translation",
+            language="de",
+        )
+        db.add(document)
+        db.flush()
+        revision = m.DocumentRevision(
+            document_id=document.id,
+            revision_number=1,
+            content_hash=artifact_record.content_hash,
+        )
+        db.add(revision)
+        db.flush()
+        document.active_revision_id = revision.id
+        stored = db.get(m.Artifact, artifact_record.id)
+        stored.metadata_json = {
+            **dict(stored.metadata_json or {}),
+            "revision_id": revision.id,
+        }
+        return revision.id
+
+
+def test_refresh_outputs_refusals_order_override_records_and_s7_outputs(case):
+    branch = case.branches[0]
+    _voiceover_branch(case, branch)
+    revision_id, translated = reviewed_plan(case, branch, reviewed=False)
+    translation_revision_id = _give_translation_revision(case, translated)
+    token_record, headers = _refresh_headers(case)
+    hold = _refresh_hold(case, headers, branch)
+
+    # 1. A moved or unexpected translation is refused first, even with a hold
+    # and an unreviewed plan.
+    moved = _refresh_preview(
+        case,
+        headers,
+        _refresh_body(
+            case,
+            branch,
+            translated,
+            expected_translation_artifact_ids={branch["id"]: "another-artifact"},
+        ),
+    )
+    assert moved.status_code == 409, moved.get_json()
+    assert moved.get_json()["error"]["code"] == "translation_moved"
+    selected = moved.get_json()["error"]["details"]["selected_translation"]
+    assert selected["artifact_id"] == translated.id
+    assert selected["revision_id"] == translation_revision_id
+    assert selected["revision"] == 1
+    assert selected["content_hash"] == translated.content_hash
+
+    # 2. A live hold not named (or named without a note) refuses before the
+    # speech plan gate.
+    held = _refresh_preview(case, headers, _refresh_body(case, branch, translated))
+    assert held.status_code == 409, held.get_json()
+    assert held.get_json()["error"]["code"] == "review_hold_active"
+    assert held.get_json()["error"]["details"] == {"holds": [hold]}
+    assert hold["label"] in held.get_json()["error"]["message"]
+    unnamed = _refresh_preview(
+        case,
+        headers,
+        _refresh_body(
+            case, branch, translated, override_hold_ids=[hold["id"]], override_note="  "
+        ),
+    )
+    assert unnamed.status_code == 409
+    assert unnamed.get_json()["error"]["code"] == "review_hold_active"
+
+    # 3. With the hold covered but the plan unreviewed, the plan gate refuses.
+    overridden = _refresh_body(
+        case,
+        branch,
+        translated,
+        override_hold_ids=[hold["id"]],
+        override_note="Reviewed head, override for this refresh.",
+    )
+    plan_refused = _refresh_preview(case, headers, overridden)
+    assert plan_refused.status_code == 409, plan_refused.get_json()
+    error = plan_refused.get_json()["error"]
+    assert error["code"] == "speech_plan_review_required"
+    assert error["details"] == {
+        "speech_plan": {
+            "revision_id": revision_id,
+            "reviewed": False,
+            "matches": True,
+        }
+    }
+
+    with case.database.immediate_session() as db:
+        review_speech_plan(
+            db,
+            branch["session_id"],
+            revision_id=revision_id,
+            content_signature=plan_signature(db, revision_id),
+        )
+
+    preview_response = _refresh_preview(case, headers, overridden)
+    assert preview_response.status_code == 201, preview_response.get_json()
+    operation = preview_response.get_json()
+    assert operation["action"] == "refresh_outputs"
+    assert operation["eligible_count"] == 1
+    child = operation["children"][0]
+    assert child["state"] == "pending"
+    assert child["preview"]["blocks_total"] == 1
+    assert child["preview"]["blocks_to_generate"] == 1
+    assert child["preview"]["speech_plan"] == {
+        "revision_id": revision_id,
+        "reviewed": True,
+        "matches": True,
+    }
+    assert isinstance(child["preview"]["estimate"], dict)
+    assert child["preview"]["required_confirmations"] == []
+    assert jobs(case) == []
+
+    started = _refresh_execute(case, headers, operation)
+    assert started.status_code == 202, started.get_json()
+    started_body = started.get_json()
+    assert started_body["children"][0]["state"] == "queued"
+    assert len(jobs(case)) == 1
+    assert jobs(case)[0].kind == "outputs.refresh"
+
+    requested = []
+
+    def synthesize(text, _settings, **_options):
+        requested.append(text)
+        from pydub import AudioSegment
+
+        return AudioSegment.silent(duration=20)
+
+    worker = Worker(
+        case.services.jobs,
+        "refresh-operation-worker",
+        case.services.workflow_handlers.handlers(),
+    )
+    with (
+        patch.object(
+            case.services.workflow_handlers.tts_providers, "synthesize", side_effect=synthesize
+        ),
+        patch.object(
+            case.services.workflow_handlers.tts_providers,
+            "synthesis_capabilities",
+            return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
+        ),
+    ):
+        while worker.run_once():
+            pass
+
+    finished = case.client.get(
+        f"/api/v1/translation-project-operations/{operation['id']}", headers=headers
+    )
+    assert finished.status_code == 200, finished.get_json()
+    finished_body = finished.get_json()
+    assert finished_body["status"] == "completed", finished_body
+    assert finished_body["children"][0]["state"] == "completed", finished_body["children"][0]
+    assert requested == ["Translated."]
+    assert [job.kind for job in jobs(case)] == ["outputs.refresh"]
+
+    # The override is recorded on the hold with Attribution A and rises its revision.
+    with case.database.session() as db:
+        row = db.get(m.TranslationBranchHold, hold["id"])
+        assert row is not None
+        assert row.revision == hold["revision"] + 1
+        assert len(row.overrides_json) == 1
+        entry = row.overrides_json[0]
+        assert entry["operation_id"] == operation["id"]
+        assert entry["note"] == "Reviewed head, override for this refresh."
+        assert entry["attribution"] == {
+            "actor": {
+                "user_id": case.principal.user_id,
+                "via": "token",
+                "token_id": token_record.id,
+            },
+            "on_behalf_of": None,
+            "note": "Reviewed head, override for this refresh.",
+        }
+
+    audio_response = case.client.get(
+        f"/api/v1/translation-branches/{branch['id']}/outputs?kind=dub_audio",
+        headers=headers,
+    )
+    assert audio_response.status_code == 200, audio_response.get_json()
+    audio_items = audio_response.get_json()["items"]
+    assert len(audio_items) == 1
+    audio_item = audio_items[0]
+    assert audio_item["source_translation_artifact_id"] == translated.id
+    assert audio_item["source_translation_revision"] == 1
+    assert audio_item["operation_id"] == operation["id"]
+    assert audio_item["sha256"] and audio_item["size_bytes"] > 0
+
+    subtitle_response = case.client.get(
+        f"/api/v1/translation-branches/{branch['id']}/outputs?kind=subtitles",
+        headers=headers,
+    )
+    assert subtitle_response.status_code == 200, subtitle_response.get_json()
+    subtitle_items = subtitle_response.get_json()["items"]
+    assert len(subtitle_items) == 1
+    subtitle_item = subtitle_items[0]
+    assert subtitle_item["source_translation_artifact_id"] == translated.id
+    assert subtitle_item["source_translation_revision"] == 1
+    assert subtitle_item["operation_id"] == operation["id"]
+    assert subtitle_item["sha256"] and subtitle_item["size_bytes"] > 0
+
+    # A later plain preview without the override is refused by the same live hold.
+    after = _refresh_preview(case, headers, _refresh_body(case, branch, translated))
+    assert after.status_code == 409
+    assert after.get_json()["error"]["code"] == "review_hold_active"

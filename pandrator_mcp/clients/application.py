@@ -106,6 +106,8 @@ _PASSTHROUGH_ERROR_CODES = frozenset(
         "idempotency_key_conflict",
         "idempotency_key_required",
         "review_hold_active",
+        "translation_moved",
+        "speech_plan_review_required",
         "lease_conflict",
         "lease_expired",
         "materialization_failed",

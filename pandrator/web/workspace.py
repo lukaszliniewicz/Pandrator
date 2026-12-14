@@ -2182,9 +2182,13 @@ class GenerationService(GenerationHistoryReader):
 
     def start_in_session(
         self, session: Session, session_id: str, *, prepared: dict[str, Any],
-        include_history: bool = True,
+        include_history: bool = True, existing_job_id: str | None = None,
     ) -> dict[str, Any]:
-        """Create the durable run and its queued job in one caller transaction."""
+        """Create the durable run and its queued job in one caller transaction.
+
+        An inline caller (the refresh operation) already owns a job and passes
+        its id, so no second generation job is enqueued.
+        """
         require_current_session_access(session, session_id, ProjectAction.RUN)
         requested_segment_ids = list(prepared["requested_segment_ids"])
         generation_run_id = prepared["generation_run_id"]
@@ -2309,24 +2313,31 @@ class GenerationService(GenerationHistoryReader):
                 missing_only=bool(prepared.get("missing_only")),
                 judged=prepared.get("reusable_take_identities") or {},
             )
-        job_payload = {
-            "generation_run_id": run.id,
-            "speech_plan_revision_id": plan_revision_id,
-            "segment_ids": requested_segment_ids,
-            "operation": operation,
-        }
-        if auto_resume_source_id:
-            job_payload["auto_resume_source_generation_run_id"] = auto_resume_source_id
-        job = self.jobs.enqueue_in_session(
-            session,
-            "generation.run",
-            job_payload,
-            session_id=session_id,
-            resource_keys=generation_resource_keys(session_id, snapshot),
-        )
-        run.job_id = job.id
-        run.updated_at = utcnow()
-        session.flush()
+        if existing_job_id is not None:
+            if not isinstance(existing_job_id, str) or not existing_job_id.strip():
+                raise ValueError("An inline generation run requires its owning job id.")
+            run.job_id = existing_job_id
+            run.updated_at = utcnow()
+            session.flush()
+        else:
+            job_payload = {
+                "generation_run_id": run.id,
+                "speech_plan_revision_id": plan_revision_id,
+                "segment_ids": requested_segment_ids,
+                "operation": operation,
+            }
+            if auto_resume_source_id:
+                job_payload["auto_resume_source_generation_run_id"] = auto_resume_source_id
+            job = self.jobs.enqueue_in_session(
+                session,
+                "generation.run",
+                job_payload,
+                session_id=session_id,
+                resource_keys=generation_resource_keys(session_id, snapshot),
+            )
+            run.job_id = job.id
+            run.updated_at = utcnow()
+            session.flush()
         if not include_history:
             return {
                 "id": run.id,
@@ -3031,8 +3042,13 @@ class GenerationService(GenerationHistoryReader):
         *,
         generation_run_id: str | None = None,
         prepared: dict[str, Any],
+        existing_job_id: str | None = None,
     ) -> dict[str, Any]:
-        """Create the durable output assembly and queued job atomically."""
+        """Create the durable output assembly and queued job atomically.
+
+        When ``existing_job_id`` is given the assembly belongs to that running
+        job (the refresh operation) instead of enqueueing a new assembly job.
+        """
         require_current_session_access(session, session_id, ProjectAction.RUN)
         snapshot = deepcopy(prepared["snapshot"])
         settings_hash = str(prepared["settings_hash"])
@@ -3097,6 +3113,13 @@ class GenerationService(GenerationHistoryReader):
         )
         session.add(record)
         session.flush()
+        if existing_job_id is not None:
+            if not isinstance(existing_job_id, str) or not existing_job_id.strip():
+                raise ValueError("An inline assembly requires its owning job id.")
+            record.job_id = existing_job_id
+            record.updated_at = utcnow()
+            session.flush()
+            return self._assembly_payload(record, session.get(Job, existing_job_id))
         job = self.jobs.enqueue_in_session(
             session,
             "generation.assemble",

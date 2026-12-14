@@ -245,6 +245,14 @@ def preview_translation_project_operation(
         expected_project_revision=arguments.expected_project_revision,
         action=arguments.action,
         export_kind=arguments.export_kind,
+        expected_translation_artifact_ids=arguments.expected_translation_artifact_ids,
+        outputs=(
+            [str(value) for value in arguments.outputs]
+            if arguments.outputs is not None
+            else None
+        ),
+        override_hold_ids=arguments.override_hold_ids,
+        override_note=arguments.override_note,
         idempotency_key=arguments.idempotency_key,
     )
     return ToolOutcome(result={"schema_version": "1", **result})

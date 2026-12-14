@@ -122,10 +122,35 @@ def require_no_live_review_holds(session: Session, session_id: str) -> None:
         raise ReviewHoldActive(holds)
 
 
+def valid_hold_override_note(value: object) -> str | None:
+    """The trimmed override note when it has 1 to 2,000 characters."""
+    if not isinstance(value, str):
+        return None
+    trimmed = value.strip()
+    return trimmed if 1 <= len(trimmed) <= 2_000 else None
+
+
+def hold_overrides_cover(
+    live_holds: Sequence[dict[str, Any]],
+    override_hold_ids: object,
+    override_note: object,
+) -> bool:
+    """Whether the named override ids and a valid note cover every live hold."""
+    if not live_holds:
+        return True
+    if valid_hold_override_note(override_note) is None:
+        return False
+    if not isinstance(override_hold_ids, (list, tuple, set, frozenset)):
+        return False
+    named = {str(value) for value in override_hold_ids if isinstance(value, str)}
+    return {str(hold.get("id") or "") for hold in live_holds} <= named
+
+
 # Job kinds that only read the branch's selected translation and may start
 # while a review hold is live. The subtitle export operation enqueues one
-# ``export.create`` job with export_mode "subtitles"; every other job on the
-# branch session is refused.
+# ``export.create`` job with export_mode "subtitles". Only an admitted refresh
+# whose preview covered the live holds with a note may proceed under a hold;
+# every other job on the branch session is refused.
 def job_allowed_under_review_hold(kind: str, payload: object) -> bool:
     if kind != "export.create" or not isinstance(payload, Mapping):
         return False
@@ -146,7 +171,20 @@ def require_job_allowed_under_review_holds(
 ) -> None:
     if job_allowed_under_review_hold(kind, payload):
         return
-    require_no_live_review_holds(session, session_id)
+    holds = live_holds_for_session(session, session_id)
+    if not holds:
+        return
+    if (
+        kind == "outputs.refresh"
+        and isinstance(payload, Mapping)
+        and hold_overrides_cover(
+            holds,
+            payload.get("override_hold_ids"),
+            payload.get("override_note"),
+        )
+    ):
+        return
+    raise ReviewHoldActive(holds)
 
 
 def normalize_expiry(value: datetime | None) -> datetime | None:
@@ -201,6 +239,32 @@ def release_hold(
     hold.release_note = note
     hold.release_attribution_json = deepcopy(attribution)
     hold.released_at = utcnow()
+    hold.revision = int(hold.revision) + 1
+    session.flush()
+    return hold
+
+
+def record_hold_override(
+    session: Session,
+    hold: TranslationBranchHold,
+    *,
+    operation_id: str,
+    note: str,
+    attribution: dict[str, Any],
+) -> TranslationBranchHold:
+    """Append one attributed refresh override and rise the hold's revision."""
+    if hold.released_at is not None:
+        raise HoldRevisionConflict("The review hold was already released.")
+    entries = [deepcopy(entry) for entry in (hold.overrides_json or [])]
+    entries.append(
+        {
+            "operation_id": operation_id,
+            "note": note,
+            "attribution": deepcopy(attribution),
+            "created_at": utcnow().isoformat(),
+        }
+    )
+    hold.overrides_json = entries
     hold.revision = int(hold.revision) + 1
     session.flush()
     return hold

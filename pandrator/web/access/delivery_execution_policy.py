@@ -26,16 +26,17 @@ from .contracts import AccessDenied, ProjectAction
 from .current_session_policy import require_current_session_access
 from .session_policy import SessionNotFound
 
-DeliveryEntry = Literal["export", "export_variant", "continue_workflow"]
+DeliveryEntry = Literal["export", "export_variant", "continue_workflow", "refresh_outputs"]
 _PRIMARY: dict[DeliveryEntry, str] = {
     "export": "export.create",
     "export_variant": "export.variant",
     "continue_workflow": "workflow.continue",
+    "refresh_outputs": "outputs.refresh",
 }
 _KINDS = frozenset(_PRIMARY.values())
 _CHILD_KINDS = {
-    "export_variant": frozenset({"workflow.continue"}),
-    "export": frozenset({"export.variant", "workflow.continue"}),
+    "export_variant": frozenset({"workflow.continue", "outputs.refresh"}),
+    "export": frozenset({"export.variant", "workflow.continue", "outputs.refresh"}),
 }
 _INJECTED = frozenset({"_job_id", "_lease_generation"})
 _LEASE_KEYS = frozenset({"job_id", "owner_id", "lease_generation"})

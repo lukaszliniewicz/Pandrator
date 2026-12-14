@@ -7241,7 +7241,8 @@
             "enum": [
               "translate",
               "generate",
-              "export"
+              "export",
+              "refresh_outputs"
             ],
             "title": "Action",
             "type": "string"
@@ -7251,6 +7252,22 @@
             "title": "Expected Project Revision",
             "type": "integer"
           },
+          "expected_translation_artifact_ids": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "maxProperties": 20,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Translation Artifact Ids"
+          },
           "export_kind": {
             "default": "configured",
             "enum": [
@@ -7259,6 +7276,56 @@
             ],
             "title": "Export Kind",
             "type": "string"
+          },
+          "outputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "dub_audio",
+                    "dub_video",
+                    "subtitles"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 3,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Outputs"
+          },
+          "override_hold_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Override Hold Ids"
+          },
+          "override_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Override Note"
           },
           "selected_branch_ids": {
             "items": {

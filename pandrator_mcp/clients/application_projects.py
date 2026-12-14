@@ -67,16 +67,29 @@ class ApplicationProjectMethods(ApplicationRequests):
         action: str,
         export_kind: str,
         idempotency_key: str,
+        expected_translation_artifact_ids: dict[str, str] | None = None,
+        outputs: list[str] | None = None,
+        override_hold_ids: list[str] | None = None,
+        override_note: str | None = None,
     ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "selected_branch_ids": selected_branch_ids,
+            "expected_project_revision": expected_project_revision,
+            "action": action,
+            "export_kind": export_kind,
+        }
+        if expected_translation_artifact_ids is not None:
+            body["expected_translation_artifact_ids"] = expected_translation_artifact_ids
+        if outputs is not None:
+            body["outputs"] = outputs
+        if override_hold_ids is not None:
+            body["override_hold_ids"] = override_hold_ids
+        if override_note is not None:
+            body["override_note"] = override_note
         return self._request_json(
             f"/api/v1/translation-projects/{quote(project_id, safe='')}/operations/preview",
             method="POST",
-            body={
-                "selected_branch_ids": selected_branch_ids,
-                "expected_project_revision": expected_project_revision,
-                "action": action,
-                "export_kind": export_kind,
-            },
+            body=body,
             idempotency_key=idempotency_key,
         )
 

@@ -223,7 +223,7 @@ type ProjectSettings = {
 export type ProjectOperation = {
   id: string;
   project_id: string;
-  action: 'translate' | 'generate' | 'export';
+  action: 'translate' | 'generate' | 'export' | 'refresh_outputs';
   export_kind: 'configured' | 'subtitles';
   status: string;
   preview_digest: string;
