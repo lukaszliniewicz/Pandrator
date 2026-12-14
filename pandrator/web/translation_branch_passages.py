@@ -35,7 +35,6 @@ from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .logical_passages import source_passages
 from .models import (
     Artifact,
-    Document,
     DocumentRevision,
     SessionStageSelection,
     TranslationProject,
@@ -58,6 +57,10 @@ class PassageInvalid(ValueError):
     def __init__(self, passages: list[dict[str, Any]]) -> None:
         super().__init__("Some passages cannot be written as sent.")
         self.passages = passages
+
+
+class NoSelectedTranslation(LookupError):
+    """The branch has no selected-or-current translation to serve as its head."""
 
 
 class HeadMoved(Exception):
@@ -151,34 +154,14 @@ def _selected_artifact(
 def head_artifact(
     session: Session, branch: TranslationProjectBranch
 ) -> Artifact | None:
-    """The branch's head translation artifact.
+    """The branch's head translation artifact, by S1's rule.
 
-    An explicit selection wins, so S1, S2 and S3 always agree and a write
-    never silently replaces the owner's chosen revision. Otherwise the
-    head is the artifact of the newest translation document's active
-    revision, with the current artifact as fallback.
+    Explicit selection, else the current artifact, else none: the same
+    selected-or-current rule S1 reports in ``translation_projects`` and
+    ``translation_project_summary``, so S1, S2 and S3 always agree and a
+    write never lands on a stale artifact S1 does not name.
     """
-    artifacts = _translation_artifacts(session, branch)
-    if not artifacts:
-        return None
-    selected = _explicit_selection(session, branch, artifacts)
-    if selected is not None:
-        return selected
-    document = session.scalar(
-        select(Document)
-        .where(
-            Document.session_id == branch.session_id,
-            Document.stage == "translation",
-            Document.active_revision_id.is_not(None),
-        )
-        .order_by(Document.created_at.desc(), Document.id.desc())
-        .limit(1)
-    )
-    if document is not None:
-        for artifact in artifacts:
-            if (artifact.metadata_json or {}).get("revision_id") == document.active_revision_id:
-                return artifact
-    return _selected_artifact(session, branch, artifacts) or artifacts[0]
+    return _selected_artifact(session, branch, _translation_artifacts(session, branch))
 
 
 def _revision_of(session: Session, artifact: Artifact) -> DocumentRevision | None:
@@ -291,7 +274,9 @@ def read_passages(
             raise KeyError(artifact_id)
     else:
         artifact = head_artifact(session, branch)
-    rows = source_passages(session, artifact) if artifact is not None else []
+        if artifact is None:
+            raise NoSelectedTranslation(branch.id)
+    rows = source_passages(session, artifact)
     source_artifact, english_rows = _source_rows(session, branch)
     english_by_id = {str(row["id"]): row for row in english_rows}
     passages: list[dict[str, Any]] = []

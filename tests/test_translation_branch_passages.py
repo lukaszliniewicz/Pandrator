@@ -1013,6 +1013,61 @@ def test_selected_older_revision_is_served_and_written(case):
     assert texts[ids[1]] == TRANSLATION_CUES[1]
 
 
+def test_no_selected_translation_s1_s2_s3_agree(case):
+    # A source update staled the only translation and no explicit selection
+    # remains: S1 names no translation, so S2 and S3 must not serve or write
+    # onto the stale artifact as if it were the head.
+    head = _head(case)
+    pid = case.english_ids[0]
+    with case.database.immediate_session() as db:
+        selection = db.get(
+            m.SessionStageSelection, (case.branch_session_id, "translate")
+        )
+        assert selection is not None
+        db.delete(selection)
+        artifact = db.get(m.Artifact, case.initial_artifact_id)
+        assert artifact is not None
+        artifact.state = "stale"
+        db.flush()
+
+    project = _get(case, f"/api/v1/translation-projects/{case.project['id']}").get_json()
+    branch_payload = project["project"]["branches"][0]
+    assert branch_payload["translation_artifact_id"] is None
+    assert branch_payload["selected_translation"] is None
+    assert branch_payload["translation_status"] == "stale"
+
+    response = _get(case, f"/api/v1/translation-branches/{case.branch_id}/passages")
+    assert response.status_code == 404, response.get_json()
+    assert response.get_json()["error"]["code"] == "not_found"
+
+    # An explicit older revision is still readable by artifact id.
+    explicit = _passages(case, artifact_id=case.initial_artifact_id)
+    assert explicit["head"]["artifact_id"] == case.initial_artifact_id
+
+    refused = _post(
+        case,
+        _body(
+            case, head,
+            [(pid, TRANSLATION_CUES[0], "Auf der veralteten Fassung.", {})],
+            rebase="passages",
+        ),
+        key=str(uuid.uuid4()),
+    )
+    assert refused.status_code == 409, refused.get_json()
+    error = refused.get_json()["error"]
+    assert error["code"] == "head_moved"
+    assert error["details"]["head"] is None
+    assert error["details"]["conflicts"] == [{
+        "id": pid, "reason": "gone", "current_text": None, "current_sha256": None,
+    }]
+
+    revisions = _get(
+        case, f"/api/v1/translation-branches/{case.branch_id}/revisions"
+    ).get_json()["items"]
+    assert len(revisions) == 1
+    assert revisions[0]["selected"] is False
+
+
 def test_s3_dry_run_runtime_error_is_not_a_500(case, monkeypatch):
     def boom(*args, **kwargs):
         raise RuntimeError("Subtitle document head changed; refresh the review.")

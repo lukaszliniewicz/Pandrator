@@ -31,6 +31,7 @@ from .settings_policy import RevisionConflict
 from .translation_branch_passages import (
     BranchPassageWriter,
     HeadMoved,
+    NoSelectedTranslation,
     PassageInvalid,
     list_revisions,
     read_passages,
@@ -673,6 +674,10 @@ def register_translation_project_routes(
                 )
         except AccessDenied:
             return error_response("forbidden", "The requested action is not permitted.", 403)
+        except NoSelectedTranslation:
+            return error_response(
+                "not_found", "The branch has no selected translation.", 404
+            )
         except (KeyError, ValueError) as error:
             return failure(error)
 
