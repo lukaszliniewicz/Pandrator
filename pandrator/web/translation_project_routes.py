@@ -264,6 +264,21 @@ class BranchPassageInvalidError(BaseModel):
     error: BranchPassageInvalidErrorBody
 
 
+class BranchPassageValidationErrorBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: Literal["validation_error"]
+    message: str
+    details: None = None
+    request_id: str
+
+
+class BranchPassageValidationError(BaseModel):
+    """The request-validation failure answered before the writer runs."""
+
+    error: BranchPassageValidationErrorBody
+
+
 class BranchHeadMovedDetails(BaseModel):
     head: BranchPassageHead | None
     conflicts: list[BranchPassageConflict]
@@ -338,6 +353,8 @@ PROJECT_SCHEMAS = {
         BranchPassageInvalidDetails,
         BranchPassageInvalidErrorBody,
         BranchPassageInvalidError,
+        BranchPassageValidationErrorBody,
+        BranchPassageValidationError,
         BranchHeadMovedDetails,
         BranchHeadMovedErrorBody,
         BranchHeadMovedError,
@@ -476,15 +493,56 @@ def translation_project_paths() -> dict:
             "content": {"application/json": {"schema": reference}},
         }
 
+    def paging(default_limit: int) -> list[dict]:
+        return [
+            {
+                "name": "offset",
+                "in": "query",
+                "required": False,
+                "schema": {"type": "integer", "minimum": 0, "default": 0},
+            },
+            {
+                "name": "limit",
+                "in": "query",
+                "required": False,
+                "schema": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5_000,
+                    "default": default_limit,
+                },
+            },
+        ]
+
     passages = paths["/api/v1/translation-branches/{branchId}/passages"]
+    passages["get"]["parameters"] = [
+        *paging(200),
+        {
+            "name": "artifact_id",
+            "in": "query",
+            "required": False,
+            "schema": {"type": "string", "minLength": 1, "maxLength": 80},
+            "description": (
+                "Read this revision instead of the live head. The response head then "
+                "describes the requested revision, not the live write target."
+            ),
+        },
+    ]
     passages["get"]["responses"] = {
         "200": body(
-            "The head's passages with their English, paged", "BranchPassagesResponse"
+            "The head's passages with their English, paged; with artifact_id the "
+            "requested revision's",
+            "BranchPassagesResponse",
         ),
         "403": {"description": "Current action authority required"},
         "404": {"description": "Branch, artifact, or selected translation not found"},
         "422": {"description": "Invalid paging"},
     }
+    passages["post"]["security"] = [
+        {"cookieAuth": []},
+        {"bearerToken": []},
+        {"nativeOAuth": ["app.read", "app.write"]},
+    ]
     passages["post"]["responses"] = {
         "200": body(
             "Dry run: the sparse write as it would land", "BranchPassagesWriteResponse"
@@ -502,10 +560,13 @@ def translation_project_paths() -> dict:
             "BranchIdempotencyConflictError",
         ),
         "422": body(
-            "Passages that cannot be written as sent", "BranchPassageInvalidError"
+            "Passages that cannot be written as sent, or an invalid request body",
+            "BranchPassageInvalidError",
+            "BranchPassageValidationError",
         ),
     }
     revisions = paths["/api/v1/translation-branches/{branchId}/revisions"]
+    revisions["get"]["parameters"] = paging(50)
     revisions["get"]["responses"] = {
         "200": body(
             "The branch's translation revisions, newest first",

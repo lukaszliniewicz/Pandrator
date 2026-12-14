@@ -6162,6 +6162,30 @@ export interface components {
             /** Content Hash */
             content_hash: string | null;
         };
+        /**
+         * BranchPassageValidationError
+         * @description The request-validation failure answered before the writer runs.
+         */
+        BranchPassageValidationError: {
+            error: components["schemas"]["BranchPassageValidationErrorBody"];
+        };
+        /** BranchPassageValidationErrorBody */
+        BranchPassageValidationErrorBody: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "validation_error";
+            /**
+             * Details
+             * @default null
+             */
+            details?: null;
+            /** Message */
+            message: string;
+            /** Request Id */
+            request_id: string;
+        };
         /** BranchPassageWrite */
         BranchPassageWrite: {
             /** Expected Text Sha256 */
@@ -26763,8 +26787,10 @@ export interface operations {
     getTranslationBranchPassages: {
         parameters: {
             query?: {
-                /** @description Compact returns bounded metadata without branch readiness histories. */
-                view?: "full" | "compact";
+                offset?: number;
+                limit?: number;
+                /** @description Read this revision instead of the live head. The response head then describes the requested revision, not the live write target. */
+                artifact_id?: string;
             };
             header?: never;
             path: {
@@ -26774,7 +26800,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The head's passages with their English, paged */
+            /** @description The head's passages with their English, paged; with artifact_id the requested revision's */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26871,13 +26897,13 @@ export interface operations {
                     "application/json": components["schemas"]["BranchHeadMovedError"] | components["schemas"]["BranchIdempotencyConflictError"];
                 };
             };
-            /** @description Passages that cannot be written as sent */
+            /** @description Passages that cannot be written as sent, or an invalid request body */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BranchPassageInvalidError"];
+                    "application/json": components["schemas"]["BranchPassageInvalidError"] | components["schemas"]["BranchPassageValidationError"];
                 };
             };
         };
@@ -26885,8 +26911,8 @@ export interface operations {
     listTranslationBranchRevisions: {
         parameters: {
             query?: {
-                /** @description Compact returns bounded metadata without branch readiness histories. */
-                view?: "full" | "compact";
+                offset?: number;
+                limit?: number;
             };
             header?: never;
             path: {

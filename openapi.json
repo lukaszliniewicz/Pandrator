@@ -1240,6 +1240,49 @@
         "title": "BranchPassageSource",
         "type": "object"
       },
+      "BranchPassageValidationError": {
+        "description": "The request-validation failure answered before the writer runs.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/BranchPassageValidationErrorBody"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "BranchPassageValidationError",
+        "type": "object"
+      },
+      "BranchPassageValidationErrorBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "validation_error",
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "default": null,
+            "title": "Details",
+            "type": "null"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ],
+        "title": "BranchPassageValidationErrorBody",
+        "type": "object"
+      },
       "BranchPassageWrite": {
         "additionalProperties": false,
         "properties": {
@@ -38311,16 +38354,34 @@
         "operationId": "getTranslationBranchPassages",
         "parameters": [
           {
-            "description": "Compact returns bounded metadata without branch readiness histories.",
             "in": "query",
-            "name": "view",
+            "name": "offset",
             "required": false,
             "schema": {
-              "default": "full",
-              "enum": [
-                "full",
-                "compact"
-              ],
+              "default": 0,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 5000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Read this revision instead of the live head. The response head then describes the requested revision, not the live write target.",
+            "in": "query",
+            "name": "artifact_id",
+            "required": false,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
               "type": "string"
             }
           },
@@ -38342,7 +38403,7 @@
                 }
               }
             },
-            "description": "The head's passages with their English, paged"
+            "description": "The head's passages with their English, paged; with artifact_id the requested revision's"
           },
           "403": {
             "description": "Current action authority required"
@@ -38451,11 +38512,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BranchPassageInvalidError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BranchPassageInvalidError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BranchPassageValidationError"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Passages that cannot be written as sent"
+            "description": "Passages that cannot be written as sent, or an invalid request body"
           }
         },
         "security": [
@@ -38467,6 +38535,7 @@
           },
           {
             "nativeOAuth": [
+              "app.read",
               "app.write"
             ]
           }
@@ -38478,17 +38547,24 @@
         "operationId": "listTranslationBranchRevisions",
         "parameters": [
           {
-            "description": "Compact returns bounded metadata without branch readiness histories.",
             "in": "query",
-            "name": "view",
+            "name": "offset",
             "required": false,
             "schema": {
-              "default": "full",
-              "enum": [
-                "full",
-                "compact"
-              ],
-              "type": "string"
+              "default": 0,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 5000,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {

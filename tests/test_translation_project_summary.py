@@ -541,9 +541,12 @@ def test_openapi_declares_branch_passage_response_shapes():
         assert _response_schema(write, status) == _reference(
             "BranchPassagesWriteResponse"
         )
-    assert _response_schema(write, "422") == _reference(
-        "BranchPassageInvalidError"
-    )
+    assert _response_schema(write, "422") == {
+        "anyOf": [
+            _reference("BranchPassageInvalidError"),
+            _reference("BranchPassageValidationError"),
+        ]
+    }
     assert _response_schema(write, "409") == {
         "anyOf": [
             _reference("BranchHeadMovedError"),
@@ -553,6 +556,25 @@ def test_openapi_declares_branch_passage_response_shapes():
     assert _response_schema(revisions["get"], "200") == _reference(
         "BranchRevisionsResponse"
     )
+
+    passage_parameters = {
+        item["name"]: item for item in passages["get"]["parameters"]
+    }
+    assert "view" not in passage_parameters
+    assert {"offset", "limit", "artifact_id"} <= set(passage_parameters)
+    assert passage_parameters["artifact_id"]["in"] == "query"
+    assert passage_parameters["artifact_id"]["required"] is False
+    assert "head" in passage_parameters["artifact_id"]["description"]
+    revision_parameters = {
+        item["name"] for item in revisions["get"]["parameters"]
+    }
+    assert revision_parameters == {"offset", "limit", "branchId"}
+    scopes = {
+        tuple(entry["nativeOAuth"])
+        for entry in write["security"]
+        if "nativeOAuth" in entry
+    }
+    assert scopes == {("app.read", "app.write")}
 
     schemas = document["components"]["schemas"]
     assert schemas["BranchPassagesResponse"]["required"] == [
