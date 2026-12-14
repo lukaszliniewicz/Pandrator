@@ -209,6 +209,42 @@ def _validate_new_source_checkpoint_choice(
         )
 
 
+def _composition_hash(
+    artifact: Artifact,
+    revision: DocumentRevision | None,
+) -> str | None:
+    """The composition hash a save of this artifact was made under, or None.
+
+    Canonical passage saves store it on the artifact; other saves carry it
+    as the revision's settings hash. A revision with neither has no saved
+    composition hash: reporting live settings here would change the answer
+    when a settings edit did not change the revision at all.
+    """
+    stored = (artifact.metadata_json or {}).get("composition_hash")
+    if isinstance(stored, str) and stored:
+        return stored
+    if revision is not None and revision.settings_hash:
+        return revision.settings_hash
+    return None
+
+
+def selected_translation_payload(
+    session: Session, artifact: Artifact | None
+) -> dict[str, Any] | None:
+    """The selected translation's identity, as S1 reports it per branch."""
+    if artifact is None:
+        return None
+    revision_id = str((artifact.metadata_json or {}).get("revision_id") or "") or None
+    revision = session.get(DocumentRevision, revision_id) if revision_id else None
+    return {
+        "artifact_id": artifact.id,
+        "revision_id": revision_id,
+        "revision": revision.revision_number if revision is not None else None,
+        "content_hash": artifact.content_hash,
+        "composition_hash": _composition_hash(artifact, revision),
+    }
+
+
 def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[str, Any]:
     record = session.get(SessionRecord, branch.session_id)
     if record is None:
@@ -282,6 +318,9 @@ def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[
         "trashed_at": record.trashed_at.isoformat() if record.trashed_at else None,
         "translation_artifact_id": (
             selected.id if selected is not None else current.id if current else None
+        ),
+        "selected_translation": selected_translation_payload(
+            session, selected if selected is not None else current
         ),
         "translation_status": translation_status,
         "active_translation_run_id": active_run.id if active_run else None,

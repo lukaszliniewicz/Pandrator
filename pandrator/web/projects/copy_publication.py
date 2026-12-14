@@ -37,6 +37,7 @@ from .copy_connections import (
     validate_current_connections,
 )
 from .copy_contracts import (
+    CONNECTION_BOUND_VERSIONS,
     SUPPORTED_COPY_STATE_VERSIONS,
     CopyFileSource,
     ProjectCopyError,
@@ -109,7 +110,7 @@ _FIELDS = {
     "artifact_edges": "parent_artifact_id child_artifact_id relation",
     "outcome_plans": "session_id value_json revision",
     "documents": "id session_id stage language active_revision_id",
-    "document_revisions": "id document_id parent_revision_id revision_number content_hash reviewed settings_hash",
+    "document_revisions": "id document_id parent_revision_id revision_number content_hash reviewed settings_hash attribution_json",
     "segments": "id revision_id ordinal node_kind start_ms end_ms text speaker metadata_json",
     "timed_words": "id revision_id segment_id ordinal text start_ms end_ms speaker confidence metadata_json",
     "segment_lineage": "parent_segment_id child_segment_id relation sequence",
@@ -370,6 +371,15 @@ def _decode(snapshot: ProjectCopySnapshot):
         if "project_speech_references" in rows:
             raise _invalid()
         rows = {**rows, "project_speech_references": []}
+    if state["schema_version"] <= 15:
+        # Migration 0095 added the column, but only version 16 freezes it as
+        # required. A snapshot written before that version has no key on any
+        # revision row, and no revision was ever attributed, so the stored
+        # attribution reads as null. Version 16 must carry it: a snapshot
+        # that drops the key fails the exact-field check below.
+        for row in rows["document_revisions"]:
+            if type(row) is dict:
+                row.setdefault("attribution_json", None)
     if state["schema_version"] == 1:
         legacy_fields = set(_FIELDS) - {
             "knowledge_ledgers",
@@ -1068,7 +1078,7 @@ def publish_project_copy_rows(
             for binding in bindings
         ]
         mapped_state = {**state, "rows": prepared}
-        if state["schema_version"] in {6, 7, 8, 9, 10, 11, 12, 13, 14, 15}:
+        if state["schema_version"] in CONNECTION_BOUND_VERSIONS:
             mapped_state["destination_connections"] = mapped_bindings
         validate_connection_state(mapped_state, prepared)
         # Collision checks, JSON-reference validation and every proof check finish

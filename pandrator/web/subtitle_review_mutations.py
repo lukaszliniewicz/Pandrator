@@ -13,6 +13,7 @@ from .auth import Principal
 from .database import Database
 from .idempotency import IdempotencyService
 from .schemas import SubtitlePassageReviewRequest, SubtitleReviewRequest
+from .subtitle_attribution import attribution_from_principal
 from .subtitle_review import (
     PreparedSubtitleReview,
     SubtitleReviewService,
@@ -67,6 +68,7 @@ class SubtitleReviewMutationService:
                 dry_run=payload.dry_run,
                 source_artifact_id=payload.source_artifact_id,
                 expected_source_hash=payload.expected_source_hash,
+                attribution=attribution_from_principal(principal),
             ),
         )
 
@@ -98,6 +100,7 @@ class SubtitleReviewMutationService:
                 source_artifact_id=payload.source_artifact_id,
                 expected_source_hash=payload.expected_source_hash,
                 expected_composition_hash=payload.expected_composition_hash,
+                attribution=attribution_from_principal(principal),
             ),
         )
 

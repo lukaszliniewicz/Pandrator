@@ -254,7 +254,7 @@ def test_frozen_versions_retain_exact_binding_key_set(version):
     with pytest.raises(ProjectCopyError):
         validate_connection_state(value, data)
     # Adding a schema version must review the frozen binding-key contract here.
-    assert COPY_STATE_VERSION == max(SUPPORTED_COPY_STATE_VERSIONS) == 15
+    assert COPY_STATE_VERSION == max(SUPPORTED_COPY_STATE_VERSIONS) == 16
 
 
 def test_ready_state_cannot_drop_active_requirement_or_binding():

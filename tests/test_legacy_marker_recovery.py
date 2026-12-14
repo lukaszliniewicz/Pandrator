@@ -23,15 +23,15 @@ from pandrator.web.projects.identity import create_session_project
 
 
 def previous_schema_revision() -> str:
-    """Return the revision Alembic upgrades from to reach the current head."""
+    """Return a revision Alembic upgrades from to reach the current head."""
     config = Config()
     config.set_main_option(
         "script_location", str(Path(legacy_migration.__file__).parent / "migrations")
     )
     revision = ScriptDirectory.from_config(config).get_revision(SCHEMA_HEAD)
     assert revision is not None
-    assert isinstance(revision.down_revision, str)
-    return revision.down_revision
+    previous = revision.down_revision
+    return previous if isinstance(previous, str) else previous[0]
 
 
 def store_session(paths: DataPaths, name: str) -> None:

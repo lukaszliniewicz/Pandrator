@@ -868,6 +868,23 @@ export type SubtitleEvidenceRecord = {
   updated_at: string;
 };
 
+export type SubtitleAttribution = {
+  actor: {
+    user_id: string;
+    via: 'browser' | 'token' | 'link';
+    token_id: string | null;
+  };
+  on_behalf_of: {
+    system: string;
+    subject: string;
+    name: string;
+    written_as: 'person' | 'model';
+    accepted_by: { subject: string; name: string } | null;
+    worker: string | null;
+  } | null;
+  note: string;
+};
+
 export type SubtitleReviewColumn = {
   artifact_id: string;
   source_content_hash?: string;
@@ -882,6 +899,7 @@ export type SubtitleReviewColumn = {
   active_revision_id?: string | null;
   revision: number;
   reviewed: boolean;
+  attribution?: SubtitleAttribution | null;
   language?: string | null;
   segments: SubtitleSegment[];
   logical_passages?: SpokenPassage[];
@@ -905,6 +923,7 @@ export type SubtitleReviewCatalogItem = {
   revision_id: string;
   revision: number;
   reviewed: boolean;
+  attribution?: SubtitleAttribution | null;
   language?: string | null;
   segment_count: number;
   state: string;

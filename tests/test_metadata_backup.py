@@ -99,7 +99,7 @@ def test_migration_waits_for_a_concurrent_writer(
 ) -> None:
     path = tmp_path / "pandrator.sqlite3"
     upgrade_database(path)
-    command.downgrade(_alembic_config(path), "-1")
+    command.downgrade(_alembic_config(path), "0094_generation_run_takes")
     assert _schema_version(path) != SCHEMA_HEAD
 
     locked = threading.Event()

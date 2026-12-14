@@ -34,7 +34,7 @@ from .maintenance_threads import MaintenanceThread
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_HEAD = "0097_recast_audio_version_segments"
+SCHEMA_HEAD = "0098_join_revision_attribution"
 _WriteResult = TypeVar("_WriteResult")
 BACKGROUND_CHECKPOINT_SECONDS = 1.0
 # With background checkpoints a commit still checkpoints inline once the WAL
@@ -524,7 +524,8 @@ def _pending_upgrade_steps(config: Config, current: str | None) -> list[tuple[st
     try:
         script = ScriptDirectory.from_config(config)
         head = script.get_current_head() or "head"
-        walk = script.iterate_revisions(head, current or "base")
+        # implicit_base also lists the steps of a line the database has not seen yet.
+        walk = script.iterate_revisions(head, current or "base", implicit_base=True)
         return [
             (str(revision.revision), str(revision.module.__name__))
             for revision in reversed(list(walk))

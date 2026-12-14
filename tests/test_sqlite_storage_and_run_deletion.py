@@ -32,6 +32,7 @@ from pandrator.web.database import (
     SQLITE_CACHE_SIZE_KIB,
     WAL_SIZE_LIMIT_BYTES,
     Database,
+    _pending_upgrade_steps,
     create_database_engine,
     sqlite_url,
     upgrade_database,
@@ -340,7 +341,6 @@ def test_sqlite_non_wal_journal_mode_does_not_downgrade_synchronous(
 def test_0095_fresh_and_legacy_upgrade_cover_all_foreign_keys_and_query_plans(
     tmp_path: Path,
 ) -> None:
-    assert SCHEMA_HEAD == "0097_recast_audio_version_segments"
     fresh = tmp_path / "fresh.sqlite3"
     assert ScriptDirectory.from_config(_alembic_config(fresh)).get_current_head() == SCHEMA_HEAD
     upgrade_database(fresh)
@@ -348,6 +348,26 @@ def test_0095_fresh_and_legacy_upgrade_cover_all_foreign_keys_and_query_plans(
     fresh_indexes = _all_explicit_indexes(fresh)
     for index_name, table_name, _cols in EXPECTED_0095_INDEXES:
         assert index_name in fresh_indexes[table_name]
+
+    # The fork and upstream both shipped a 0095. A database from either line, or one
+    # stopped between them, gets the other line's steps and the same schema.
+    fork, upstream = "0097_recast_audio_version_segments", "0095_revision_attribution"
+    for number, shipped in enumerate([(fork,), (upstream,), (fork, upstream)]):
+        path = tmp_path / f"shipped-{number}.sqlite3"
+        config = _alembic_config(path)
+        for revision in shipped:
+            command.upgrade(config, revision)
+        if len(shipped) == 1:
+            missing = {fork, upstream} - set(shipped)
+            assert missing < {name for name, _ in _pending_upgrade_steps(config, shipped[0])}
+        upgrade_database(path)
+        assert _all_explicit_indexes(path) == fresh_indexes
+        with closing(sqlite3.connect(path)) as conn:
+            assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
+                (SCHEMA_HEAD,)
+            ]
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(document_revisions)")}
+            assert "attribution_json" in columns
 
     # Genuine populated pre-0095 fixture upgrade: created before any new ORM index=True
     # declarations existed, so any entry omitted from 0095_foreign_key_indexes.INDEXES

@@ -457,10 +457,11 @@ class WorkflowPrerequisiteService:
             not settings_match
             and settings_reason is None
             and stage_key in {"correct", "translate"}
-            and metadata.get("reviewed") is True
+            and (metadata.get("reviewed") is True or metadata.get("saved_review") is True)
         ):
             # A saved review (a passage or cue edit, or its copy in a language
-            # branch) is deliberate work, like an accepted dispatch result:
+            # branch) is deliberate work, like an accepted dispatch result,
+            # whether or not a person stands behind it as reviewed work:
             # running the stage again would discard it, so only rerun_stages
             # replaces it. A translation must still be in today's language.
             expected_language = (
@@ -471,7 +472,11 @@ class WorkflowPrerequisiteService:
             stored_language = str(metadata.get("language") or "").strip().casefold()
             if not expected_language or stored_language == expected_language:
                 settings_match = True
-                settings_evidence = "reviewed_revision"
+                settings_evidence = (
+                    "reviewed_revision"
+                    if metadata.get("reviewed") is True
+                    else "saved_review"
+                )
             else:
                 settings_reason = "settings_changed"
                 changed_fields = ["target_language"]

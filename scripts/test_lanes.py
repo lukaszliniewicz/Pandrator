@@ -1015,6 +1015,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_web_xtts_lifecycle_values.py",
     ),
     "web-09-serial": (
+        "tests/test_translation_branch_passages.py",
         "tests/test_translation_project_operations.py",
         "tests/test_web_generation_topology.py",
         "tests/test_plan_blocks.py",

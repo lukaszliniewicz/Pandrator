@@ -1401,7 +1401,6 @@ def test_r9_comparison_export_fails_closed_when_has_audio_version_true_and_json_
 def test_migration_0097_upgrade_idempotency_lossless_downgrade_and_reupgrade(
     tmp_path: Path,
 ) -> None:
-    assert SCHEMA_HEAD == "0097_recast_audio_version_segments"
     env = _seed_recast_fixture(tmp_path, segment_count=4, missing_baseline_indices={2})
     db_path = env["paths"].database
     s0, s1, s2, s3 = env["segment_ids"]
@@ -1429,9 +1428,9 @@ def test_migration_0097_upgrade_idempotency_lossless_downgrade_and_reupgrade(
     # 2. Downgrade to 0096, insert a legacy v1 run, then upgrade back to 0097.
     command.downgrade(cfg, "0096_generation_read_summary_columns")
     with closing(sqlite3.connect(db_path)) as conn:
-        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == (
-            "0096_generation_read_summary_columns",
-        )
+        assert ("0096_generation_read_summary_columns",) in conn.execute(
+            "SELECT version_num FROM alembic_version"
+        ).fetchall()
         assert (
             conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='generation_audio_version_segments'"
@@ -1533,9 +1532,9 @@ def test_migration_0097_upgrade_idempotency_lossless_downgrade_and_reupgrade(
     # 5. Downgrade to 0096 -> losslessly re-materializes v2 runs into v1 JSON!
     command.downgrade(cfg, "0096_generation_read_summary_columns")
     with closing(sqlite3.connect(db_path)) as conn:
-        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == (
-            "0096_generation_read_summary_columns",
-        )
+        assert ("0096_generation_read_summary_columns",) in conn.execute(
+            "SELECT version_num FROM alembic_version"
+        ).fetchall()
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert (
             conn.execute(

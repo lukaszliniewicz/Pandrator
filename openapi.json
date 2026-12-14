@@ -289,7 +289,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.16.2",
+            "default": "0.17.0",
             "title": "Application Version",
             "type": "string"
           },
@@ -674,6 +674,965 @@
           "token"
         ],
         "title": "BootstrapRequest",
+        "type": "object"
+      },
+      "BranchHeadMovedDetails": {
+        "properties": {
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/BranchPassageConflict"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "head": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BranchPassageHead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "head",
+          "conflicts"
+        ],
+        "title": "BranchHeadMovedDetails",
+        "type": "object"
+      },
+      "BranchHeadMovedError": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/BranchHeadMovedErrorBody"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "BranchHeadMovedError",
+        "type": "object"
+      },
+      "BranchHeadMovedErrorBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "head_moved",
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "$ref": "#/components/schemas/BranchHeadMovedDetails"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "details",
+          "request_id"
+        ],
+        "title": "BranchHeadMovedErrorBody",
+        "type": "object"
+      },
+      "BranchIdempotencyConflictDetails": {
+        "properties": {
+          "retryable": {
+            "title": "Retryable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "retryable"
+        ],
+        "title": "BranchIdempotencyConflictDetails",
+        "type": "object"
+      },
+      "BranchIdempotencyConflictError": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/BranchIdempotencyConflictErrorBody"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "BranchIdempotencyConflictError",
+        "type": "object"
+      },
+      "BranchIdempotencyConflictErrorBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "idempotency_key_conflict",
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "$ref": "#/components/schemas/BranchIdempotencyConflictDetails"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "details",
+          "request_id"
+        ],
+        "title": "BranchIdempotencyConflictErrorBody",
+        "type": "object"
+      },
+      "BranchOnBehalfAcceptedBy": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 191,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:/-]+$",
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "name"
+        ],
+        "title": "BranchOnBehalfAcceptedBy",
+        "type": "object"
+      },
+      "BranchOnBehalfOf": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BranchOnBehalfAcceptedBy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 191,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:/-]+$",
+            "title": "Subject",
+            "type": "string"
+          },
+          "system": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "System",
+            "type": "string"
+          },
+          "worker": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Worker"
+          },
+          "written_as": {
+            "enum": [
+              "person",
+              "model"
+            ],
+            "title": "Written As",
+            "type": "string"
+          }
+        },
+        "required": [
+          "system",
+          "subject",
+          "name",
+          "written_as"
+        ],
+        "title": "BranchOnBehalfOf",
+        "type": "object"
+      },
+      "BranchPassage": {
+        "description": "One passage of a translation revision, with its English beside it.",
+        "properties": {
+          "end_ms": {
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "review_note": {
+            "title": "Review Note",
+            "type": "string"
+          },
+          "review_state": {
+            "title": "Review State",
+            "type": "string"
+          },
+          "source_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Sha256"
+          },
+          "source_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Text"
+          },
+          "speaker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speaker"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "text_sha256": {
+            "title": "Text Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ordinal",
+          "start_ms",
+          "end_ms",
+          "text",
+          "text_sha256",
+          "source_text",
+          "source_sha256",
+          "speaker",
+          "review_state",
+          "review_note"
+        ],
+        "title": "BranchPassage",
+        "type": "object"
+      },
+      "BranchPassageConflict": {
+        "properties": {
+          "current_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Sha256"
+          },
+          "current_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Text"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "changed",
+              "gone"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reason",
+          "current_text",
+          "current_sha256"
+        ],
+        "title": "BranchPassageConflict",
+        "type": "object"
+      },
+      "BranchPassageHead": {
+        "description": "The translation revision S2 serves and S3 writes onto.",
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "attribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RevisionAttribution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "composition_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Composition Hash"
+          },
+          "content_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hash"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "revision_id",
+          "revision",
+          "content_hash",
+          "composition_hash",
+          "created_at",
+          "attribution"
+        ],
+        "title": "BranchPassageHead",
+        "type": "object"
+      },
+      "BranchPassageInvalidDetails": {
+        "properties": {
+          "passages": {
+            "items": {
+              "$ref": "#/components/schemas/BranchPassageInvalidItem"
+            },
+            "title": "Passages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "passages"
+        ],
+        "title": "BranchPassageInvalidDetails",
+        "type": "object"
+      },
+      "BranchPassageInvalidError": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/BranchPassageInvalidErrorBody"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "BranchPassageInvalidError",
+        "type": "object"
+      },
+      "BranchPassageInvalidErrorBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "passage_invalid",
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "$ref": "#/components/schemas/BranchPassageInvalidDetails"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "details",
+          "request_id"
+        ],
+        "title": "BranchPassageInvalidErrorBody",
+        "type": "object"
+      },
+      "BranchPassageInvalidItem": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "unknown_passage",
+              "empty",
+              "too_long"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reason"
+        ],
+        "title": "BranchPassageInvalidItem",
+        "type": "object"
+      },
+      "BranchPassageMedia": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "video",
+              "audio"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "media_edit_revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Edit Revision Id"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "kind",
+          "mime_type",
+          "media_edit_revision_id"
+        ],
+        "title": "BranchPassageMedia",
+        "type": "object"
+      },
+      "BranchPassageSource": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "content_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hash"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "content_hash"
+        ],
+        "title": "BranchPassageSource",
+        "type": "object"
+      },
+      "BranchPassageValidationError": {
+        "description": "The request-validation failure answered before the writer runs.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/BranchPassageValidationErrorBody"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "BranchPassageValidationError",
+        "type": "object"
+      },
+      "BranchPassageValidationErrorBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "validation_error",
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "default": null,
+            "title": "Details",
+            "type": "null"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ],
+        "title": "BranchPassageValidationErrorBody",
+        "type": "object"
+      },
+      "BranchPassageWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_text_sha256": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Expected Text Sha256",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "review_note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Review Note"
+          },
+          "review_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "clear",
+                  "uncertain"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Review State"
+          },
+          "text": {
+            "maxLength": 1000000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "expected_text_sha256",
+          "text"
+        ],
+        "title": "BranchPassageWrite",
+        "type": "object"
+      },
+      "BranchPassagesResponse": {
+        "description": "S2's answer.",
+        "properties": {
+          "branch_id": {
+            "title": "Branch Id",
+            "type": "string"
+          },
+          "head": {
+            "$ref": "#/components/schemas/BranchPassageHead"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "media": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BranchPassageMedia"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "passages": {
+            "items": {
+              "$ref": "#/components/schemas/BranchPassage"
+            },
+            "title": "Passages",
+            "type": "array"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/BranchPassageSource"
+          },
+          "source_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Language"
+          },
+          "target_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Language"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "branch_id",
+          "session_id",
+          "project_id",
+          "source_language",
+          "target_language",
+          "head",
+          "source",
+          "media",
+          "total",
+          "offset",
+          "limit",
+          "passages"
+        ],
+        "title": "BranchPassagesResponse",
+        "type": "object"
+      },
+      "BranchPassagesWriteRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "expected_head_artifact_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Expected Head Artifact Id",
+            "type": "string"
+          },
+          "expected_head_revision": {
+            "minimum": 1,
+            "title": "Expected Head Revision",
+            "type": "integer"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Note",
+            "type": "string"
+          },
+          "on_behalf_of": {
+            "$ref": "#/components/schemas/BranchOnBehalfOf"
+          },
+          "passages": {
+            "items": {
+              "$ref": "#/components/schemas/BranchPassageWrite"
+            },
+            "maxItems": 5000,
+            "minItems": 1,
+            "title": "Passages",
+            "type": "array"
+          },
+          "rebase": {
+            "enum": [
+              "none",
+              "passages"
+            ],
+            "title": "Rebase",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_head_artifact_id",
+          "expected_head_revision",
+          "passages",
+          "rebase",
+          "on_behalf_of"
+        ],
+        "title": "BranchPassagesWriteRequest",
+        "type": "object"
+      },
+      "BranchPassagesWriteResponse": {
+        "description": "S3's answer, for a dry run and for a written revision alike.",
+        "properties": {
+          "applied": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Applied",
+            "type": "array"
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/BranchPassageConflict"
+            },
+            "title": "Conflicts",
+            "type": "array"
+          },
+          "head": {
+            "$ref": "#/components/schemas/BranchPassageHead"
+          },
+          "rebased_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rebased From"
+          }
+        },
+        "required": [
+          "head",
+          "applied",
+          "conflicts",
+          "rebased_from"
+        ],
+        "title": "BranchPassagesWriteResponse",
+        "type": "object"
+      },
+      "BranchRevisionConflictError": {
+        "description": "A write that failed against a head that did not move.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/BranchRevisionConflictErrorBody"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "BranchRevisionConflictError",
+        "type": "object"
+      },
+      "BranchRevisionConflictErrorBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "revision_conflict",
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "default": null,
+            "title": "Details",
+            "type": "null"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ],
+        "title": "BranchRevisionConflictErrorBody",
+        "type": "object"
+      },
+      "BranchRevisionItem": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "attribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RevisionAttribution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "selected": {
+            "title": "Selected",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "revision",
+          "created_at",
+          "selected",
+          "attribution"
+        ],
+        "title": "BranchRevisionItem",
+        "type": "object"
+      },
+      "BranchRevisionsResponse": {
+        "description": "S4's answer, newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BranchRevisionItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "BranchRevisionsResponse",
         "type": "object"
       },
       "BundleExportRequest": {
@@ -9424,6 +10383,71 @@
           "expected_revision"
         ],
         "title": "ReviewSplitInspection",
+        "type": "object"
+      },
+      "RevisionAttribution": {
+        "description": "Attribution A as a revision stores it.",
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/RevisionAttributionActor"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "on_behalf_of": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BranchOnBehalfOf"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "actor",
+          "on_behalf_of",
+          "note"
+        ],
+        "title": "RevisionAttribution",
+        "type": "object"
+      },
+      "RevisionAttributionActor": {
+        "description": "The ``actor`` half of Attribution A, from the request's principal.",
+        "properties": {
+          "token_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Id"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "via": {
+            "enum": [
+              "browser",
+              "token",
+              "link"
+            ],
+            "title": "Via",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "via",
+          "token_id"
+        ],
+        "title": "RevisionAttributionActor",
         "type": "object"
       },
       "RuntimeTranscriptionSelection": {
@@ -38354,6 +39378,272 @@
           {
             "nativeOAuth": [
               "app.run"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/translation-branches/{branchId}/passages": {
+      "get": {
+        "operationId": "getTranslationBranchPassages",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 5000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Read this revision instead of the live head. The response head then describes the requested revision, not the live write target.",
+            "in": "query",
+            "name": "artifact_id",
+            "required": false,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "branchId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchPassagesResponse"
+                }
+              }
+            },
+            "description": "The head's passages with their English, paged; with artifact_id the requested revision's"
+          },
+          "403": {
+            "description": "Current action authority required"
+          },
+          "404": {
+            "description": "Branch, artifact, or selected translation not found"
+          },
+          "422": {
+            "description": "Invalid paging"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "operationId": "saveTranslationBranchPassages",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "branchId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchPassagesWriteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchPassagesWriteResponse"
+                }
+              }
+            },
+            "description": "Dry run: the sparse write as it would land"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchPassagesWriteResponse"
+                }
+              }
+            },
+            "description": "The written revision, or the live head for a write that changed nothing"
+          },
+          "400": {
+            "description": "An idempotency key is required or invalid"
+          },
+          "403": {
+            "description": "Current action authority required"
+          },
+          "404": {
+            "description": "Branch not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BranchHeadMovedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BranchIdempotencyConflictError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BranchRevisionConflictError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The head moved, this key was used with another body, or the write failed against an unmoved head"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BranchPassageInvalidError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BranchPassageValidationError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Passages that cannot be written as sent, or an invalid request body"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read",
+              "app.write"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/translation-branches/{branchId}/revisions": {
+      "get": {
+        "operationId": "listTranslationBranchRevisions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 5000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "branchId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchRevisionsResponse"
+                }
+              }
+            },
+            "description": "The branch's translation revisions, newest first"
+          },
+          "403": {
+            "description": "Current action authority required"
+          },
+          "404": {
+            "description": "Branch not found"
+          },
+          "422": {
+            "description": "Invalid paging"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
             ]
           }
         ]

@@ -838,6 +838,61 @@ def test_preview_and_rebuild_reject_malformed_bodies(app_case):
     assert response.status_code == 422, response.get_json()
 
 
+def test_rebuild_branch_revision_records_its_actor(app_case):
+    # The rebuilt branch revision is made by the account that asked for it,
+    # as an import does, so a revision read back names its author.
+    case = app_case
+    session_id, source_id = _custom_source(
+        case, ("Alpha beta, gamma delta epsilon zeta.",)
+    )
+    guards = _preview_guards(case, session_id, source_id)
+    response = _rebuild(case, session_id, source_id, guards)
+    assert response.status_code == 201, response.get_json()
+    branch_id = response.get_json()["branch_artifact_id"]
+    with case.extension["database"].session() as session:
+        artifact = session.get(Artifact, branch_id)
+        revision_id = (artifact.metadata_json or {}).get("revision_id")
+        revision = session.get(DocumentRevision, revision_id)
+        attribution = revision.attribution_json
+    assert attribution is not None
+    assert attribution["actor"]["user_id"]
+    assert attribution["actor"]["via"] == "browser"
+    assert attribution["actor"]["token_id"] is None
+    assert attribution["on_behalf_of"] is None
+
+
+def test_attribution_records_a_project_link_as_a_link():
+    from pandrator.web.accounts.execution_actor import UserActor
+    from pandrator.web.subtitle_attribution import attribution_from_actor
+
+    def actor(**overrides):
+        values = {
+            "user_id": "user-1",
+            "auth_revision": 1,
+            "subject": "owner",
+            "principal_kind": "owner_session",
+            "scopes": frozenset({"app.read", "app.write"}),
+            "browser_session_id": "browser-1",
+        }
+        values.update(overrides)
+        return UserActor(**values)
+
+    link = actor(principal_kind="project_link", subject="link:abc")
+    assert attribution_from_actor(link)["actor"]["via"] == "link"
+    browser = actor()
+    assert attribution_from_actor(browser)["actor"]["via"] == "browser"
+    token = UserActor(
+        user_id="user-1",
+        auth_revision=1,
+        subject="owner",
+        principal_kind="api_token",
+        scopes=frozenset({"app.read"}),
+        token_id="token-1",
+    )
+    assert attribution_from_actor(token)["actor"]["via"] == "token"
+    assert attribution_from_actor(token)["actor"]["token_id"] == "token-1"
+
+
 def test_rebuild_idempotency_key_replays_and_conflicts(app_case):
     case = app_case
     session_id, source_id = _custom_source(

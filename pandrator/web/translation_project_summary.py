@@ -12,7 +12,11 @@ from pandrator.runtime import DataPaths
 
 from . import models as m
 from .multilingual_setup import read_setup
-from .translation_projects import TranslationProjectConflict, get_session_project
+from .translation_projects import (
+    TranslationProjectConflict,
+    get_session_project,
+    selected_translation_payload,
+)
 
 
 def _iso(value: Any) -> str | None:
@@ -356,6 +360,12 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
                 "status": row["status"],
                 "trashed_at": _iso(row["trashed_at"]),
                 "translation_artifact_id": selected_translations.get(sid) or current.get(sid),
+                "selected_translation": selected_translation_payload(
+                    session,
+                    session.get(m.Artifact, selected_translations.get(sid) or current.get(sid))
+                    if (selected_translations.get(sid) or current.get(sid))
+                    else None,
+                ),
                 "translation_status": (
                     "running"
                     if sid in dispatches or sid in active_jobs

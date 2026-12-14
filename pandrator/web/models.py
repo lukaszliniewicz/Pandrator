@@ -928,6 +928,9 @@ class DocumentRevision(Base):
     content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     reviewed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     settings_hash: Mapped[str | None] = mapped_column(String(128))
+    # Attribution A for review-path revisions; null for older revisions and
+    # for revisions no save path attributed.
+    attribution_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
