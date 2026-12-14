@@ -37,6 +37,7 @@ from .copy_connections import (
     validate_current_connections,
 )
 from .copy_contracts import (
+    CONNECTION_BOUND_VERSIONS,
     SUPPORTED_COPY_STATE_VERSIONS,
     CopyFileSource,
     ProjectCopyError,
@@ -371,9 +372,11 @@ def _decode(snapshot: ProjectCopySnapshot):
             raise _invalid()
         rows = {**rows, "project_speech_references": []}
     if state["schema_version"] <= 15:
-        # Migration 0095 added the column. A snapshot frozen before it has no
-        # key on any revision row, and no revision was ever attributed, so the
-        # stored attribution reads as null rather than failing the copy.
+        # Migration 0095 added the column, but only version 16 freezes it as
+        # required. A snapshot written before that version has no key on any
+        # revision row, and no revision was ever attributed, so the stored
+        # attribution reads as null. Version 16 must carry it: a snapshot
+        # that drops the key fails the exact-field check below.
         for row in rows["document_revisions"]:
             if type(row) is dict:
                 row.setdefault("attribution_json", None)
@@ -1075,7 +1078,7 @@ def publish_project_copy_rows(
             for binding in bindings
         ]
         mapped_state = {**state, "rows": prepared}
-        if state["schema_version"] in {6, 7, 8, 9, 10, 11, 12, 13, 14, 15}:
+        if state["schema_version"] in CONNECTION_BOUND_VERSIONS:
             mapped_state["destination_connections"] = mapped_bindings
         validate_connection_state(mapped_state, prepared)
         # Collision checks, JSON-reference validation and every proof check finish

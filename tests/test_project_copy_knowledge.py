@@ -172,7 +172,7 @@ def test_capture_saves_current_ledgers_for_every_language_without_creating_rows(
     ledgers = state["rows"]["knowledge_ledgers"]
 
     assert snapshot.ready, snapshot.blockers
-    assert state["schema_version"] == COPY_STATE_VERSION == 15
+    assert state["schema_version"] == COPY_STATE_VERSION == 16
     # v10 had 27 families; v14 added three sound families and v15 performance_plans.
     assert len(state["rows"]) == 31
     assert {row["id"] for row in ledgers} == set(ids)
@@ -500,11 +500,11 @@ def test_caller_rollback_removes_published_ledger_and_graph(publication_case):
 
 
 def test_pre_attribution_snapshot_stays_readable(publication_case):
-    # A copy queued before migration 0095 has no attribution_json key on any
-    # revision row; it must still decode, with the attribution read as null.
+    # Version 15 and older froze no attribution_json key on their revision
+    # rows; they must still decode, with the attribution read as null.
     case = publication_case
     state = json.loads(case.snapshot.state_json)
-    assert state["schema_version"] == COPY_STATE_VERSION
+    state["schema_version"] = 15
     revisions = state["rows"]["document_revisions"]
     assert revisions
     for row in revisions:
@@ -519,6 +519,51 @@ def test_pre_attribution_snapshot_stays_readable(publication_case):
         for row in working_rows["document_revisions"]
     )
     assert decoded.state_json == legacy.state_json
+
+
+def test_current_version_requires_the_attribution_key(publication_case):
+    # Version 16 freezes the key, so a snapshot that drops it is refused
+    # rather than silently read as unattributed.
+    case = publication_case
+    state = json.loads(case.snapshot.state_json)
+    assert state["schema_version"] == COPY_STATE_VERSION == 16
+    for row in state["rows"]["document_revisions"]:
+        row.pop("attribution_json")
+    forged = _set_snapshot_state(case.snapshot, state)
+    digest, encoded = copy_jobs._encode_snapshot(forged)
+    decoded = copy_jobs._decode_snapshot(encoded, digest)
+    with pytest.raises(ProjectCopyError) as failure:
+        copy_publication._decode(decoded)
+    assert failure.value.code == "copy_graph_invalid"
+
+
+def test_current_snapshot_round_trips_attribution(publication_case):
+    case = publication_case
+    attribution = {
+        "actor": {"user_id": "user-1", "via": "browser", "token_id": None},
+        "on_behalf_of": None,
+        "note": "kept by the copy",
+    }
+    revision_id = case.revisions[0][1]
+    with case.database.immediate_session() as session:
+        revision = session.get(m.DocumentRevision, revision_id)
+        assert revision is not None
+        revision.attribution_json = attribution
+    snapshot = _capture_publication(case)
+    state = json.loads(snapshot.state_json)
+    assert state["schema_version"] == COPY_STATE_VERSION == 16
+    stored = next(
+        row for row in state["rows"]["document_revisions"] if row["id"] == revision_id
+    )
+    assert stored["attribution_json"] == attribution
+
+    digest, encoded = copy_jobs._encode_snapshot(snapshot)
+    decoded = copy_jobs._decode_snapshot(encoded, digest)
+    working_rows, _by_id, _all_ids = copy_publication._decode(decoded)
+    round_tripped = next(
+        row for row in working_rows["document_revisions"] if row["id"] == revision_id
+    )
+    assert round_tripped["attribution_json"] == attribution
 
 
 def test_schema1_frozen_copy_keeps_exact_fingerprint_and_ignores_new_source_ledgers(

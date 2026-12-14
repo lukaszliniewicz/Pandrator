@@ -112,7 +112,7 @@ def copy_current(c, *, key="copy-current-saved-segment"):
     snapshot = capture_source(f, c.source)
     assert snapshot.ready, snapshot.blockers
     state = json.loads(snapshot.state_json)
-    assert state["schema_version"] == COPY_STATE_VERSION == 15
+    assert state["schema_version"] == COPY_STATE_VERSION == 16
     segment = state["rows"]["generation_segments"][0]
     assert segment["voice_id"] is None and segment["voice"] is None
     assert len(state["rows"]["speech_plan_reviews"]) == 1
