@@ -178,6 +178,18 @@ def public_link_paths() -> dict:
             )
         },
         "/api/v1/public-links/{linkId}/submissions": {
+            "get": operation(
+                "listPublicTranslationSubmissions",
+                None,
+                "PublicSubmissionsResponse",
+                visitor=True,
+                parameters=[
+                    path_id("linkId"),
+                    query("offset", minimum=0, maximum=2**63 - 1, default=0),
+                    query("limit", minimum=1, maximum=100, default=25),
+                ],
+                description="List this visitor session's own submissions for the matching link, newest first, with status and any rejection note.",
+            ),
             "post": operation(
                 "submitPublicTranslationReview",
                 None,
@@ -195,6 +207,21 @@ def public_link_paths() -> dict:
                 ],
                 description="Save bounded text corrections through the matching link-bound cookie. The reviewer label is supplied attribution, not verified identity.",
                 max_body_bytes=262144,
+            ),
+        },
+        "/api/v1/public-links/{linkId}/submissions/{submissionId}": {
+            "get": operation(
+                "getPublicTranslationSubmission",
+                None,
+                "PublicSubmissionDetailResponse",
+                visitor=True,
+                parameters=[
+                    path_id("linkId"),
+                    path_id("submissionId"),
+                    query("offset", minimum=0, maximum=2**63 - 1, default=0),
+                    query("limit", minimum=1, maximum=100, default=50),
+                ],
+                description="Read one of this visitor session's own submissions for the matching link, including its corrected passages and rejection note.",
             )
         },
         "/api/v1/public-links/{linkId}/logout": {
