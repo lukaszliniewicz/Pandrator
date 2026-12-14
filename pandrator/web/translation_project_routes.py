@@ -26,7 +26,6 @@ from .http_serialization import job_payload
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .models import TranslationProjectBranch
 from .project_readiness import enrich_project_payload
-from .schemas import ErrorBody
 from .session_routes import session_project_memberships
 from .settings_policy import RevisionConflict
 from .translation_branch_passages import (
@@ -252,9 +251,13 @@ class BranchPassageInvalidDetails(BaseModel):
     passages: list[BranchPassageInvalidItem]
 
 
-class BranchPassageInvalidErrorBody(ErrorBody):
+class BranchPassageInvalidErrorBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     code: Literal["passage_invalid"]
+    message: str
     details: BranchPassageInvalidDetails
+    request_id: str
 
 
 class BranchPassageInvalidError(BaseModel):
@@ -266,9 +269,13 @@ class BranchHeadMovedDetails(BaseModel):
     conflicts: list[BranchPassageConflict]
 
 
-class BranchHeadMovedErrorBody(ErrorBody):
+class BranchHeadMovedErrorBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     code: Literal["head_moved"]
+    message: str
     details: BranchHeadMovedDetails
+    request_id: str
 
 
 class BranchHeadMovedError(BaseModel):
@@ -279,9 +286,13 @@ class BranchIdempotencyConflictDetails(BaseModel):
     retryable: bool
 
 
-class BranchIdempotencyConflictErrorBody(ErrorBody):
+class BranchIdempotencyConflictErrorBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     code: Literal["idempotency_key_conflict"]
+    message: str
     details: BranchIdempotencyConflictDetails
+    request_id: str
 
 
 class BranchIdempotencyConflictError(BaseModel):
