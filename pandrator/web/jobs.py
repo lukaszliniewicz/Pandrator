@@ -325,6 +325,7 @@ class JobQueue:
         job.error_code = "review_hold_active"
         job.error_message = message
         job.result_json = {"holds": safe_holds}
+        job.progress_detail = None
         job.lease_owner = None
         job.lease_expires_at = None
         job.finished_at = now

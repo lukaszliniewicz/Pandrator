@@ -37,6 +37,7 @@ from .translation_refresh import (
     public_speech_plan,
     refresh_estimate,
     refresh_selection_view,
+    refresh_settings_fingerprint,
     refresh_video_tail_state,
     speech_plan_state,
     video_tail_decision_message,
@@ -298,17 +299,26 @@ class TranslationProjectOperationService:
                             details={"speech_plan": public_speech_plan(state)},
                         )
 
-    @staticmethod
-    def _require_video_target(db, session_id):
+    def _require_video_target(self, db, session_id):
         from .source_resolution import resolve_media_source
+        from .translation_refresh import video_target_receipt
 
         media_resolution = resolve_media_source(db, session_id)
-        if media_resolution.artifact is None or not media_resolution.has_video:
+        artifact = media_resolution.artifact
+        if artifact is None or not media_resolution.has_video:
             raise ProjectOperationError(
                 "video_target_required",
                 "A dub_video refresh requires a video media target.",
                 409,
             )
+        receipt = video_target_receipt(self.services.paths, artifact)
+        if receipt is None:
+            raise ProjectOperationError(
+                "video_target_required",
+                "A dub_video refresh requires a video media target with a video stream.",
+                409,
+            )
+        return receipt
 
     def _refresh_execute_guard(self, db, branch_id, session_id, refresh_capture):
         branch = db.get(m.TranslationProjectBranch, branch_id)
@@ -348,7 +358,18 @@ class TranslationProjectOperationService:
                 details={"speech_plan": public_speech_plan(state)},
             )
         if "dub_video" in list(refresh_capture.get("outputs") or []):
-            TranslationProjectOperationService._require_video_target(db, session_id)
+            current_target = self._require_video_target(db, session_id)
+            expected_target = refresh_capture.get("video_target")
+            if (
+                isinstance(expected_target, dict)
+                and expected_target
+                and current_target != expected_target
+            ):
+                raise ProjectOperationError(
+                    "video_target_changed",
+                    "The video media target changed after preview.",
+                    409,
+                )
         return artifact, state
 
     def _refresh_capture(
@@ -407,8 +428,9 @@ class TranslationProjectOperationService:
                         409,
                         details={"speech_plan": public_speech_plan(state)},
                     )
+                video_target = None
                 if "dub_video" in refresh_request["outputs"]:
-                    self._require_video_target(db, guard["session_id"])
+                    video_target = self._require_video_target(db, guard["session_id"])
                 selected_id = artifact.id
                 selected_hash = artifact.content_hash
                 from .export_contract import normalize_audio_mode
@@ -417,6 +439,9 @@ class TranslationProjectOperationService:
                     self.services.workspace_settings.resolve_in_session(
                         db, guard["session_id"]
                     )
+                )
+                settings_fingerprint = refresh_settings_fingerprint(
+                    self.services.workspace_settings, db, guard["session_id"]
                 )
                 record = db.get(m.SessionRecord, guard["session_id"])
                 outcome = db.get(m.OutcomePlan, guard["session_id"])
@@ -459,6 +484,7 @@ class TranslationProjectOperationService:
                 state["revision_id"],
                 list(refresh_request["outputs"]),
                 resolved_snapshot=resolved_settings,
+                selection=selection,
             )
             if tail_state is not None:
                 raise ProjectOperationError(
@@ -521,6 +547,8 @@ class TranslationProjectOperationService:
                     "speech_plan_signature": state["content_signature"],
                     "speech_plan": public_speech_plan(state),
                     "selection_hash": selection["selection_hash"],
+                    "settings_fingerprint": settings_fingerprint,
+                    "video_target": video_target,
                     "blocks_total": blocks_total,
                     "blocks_to_generate": blocks_to_generate,
                     "estimate": estimate,
@@ -1200,6 +1228,20 @@ class TranslationProjectOperationService:
                         db, session_id
                     )
                 )
+                current_settings_fingerprint = refresh_settings_fingerprint(
+                    self.services.workspace_settings, db, session_id
+                )
+                approved_settings_fingerprint = str(
+                    refresh_capture.get("settings_fingerprint")
+                    or current_settings_fingerprint
+                )
+                if (
+                    refresh_capture.get("settings_fingerprint")
+                    and current_settings_fingerprint != approved_settings_fingerprint
+                ):
+                    raise RevisionConflict(
+                        "The refresh settings changed after preview."
+                    )
                 job = self.services.jobs.enqueue_in_session(
                     db,
                     "outputs.refresh",
@@ -1217,6 +1259,10 @@ class TranslationProjectOperationService:
                             "speech_plan_signature"
                         ],
                         "selection_hash": refresh_capture["selection_hash"],
+                        "settings_fingerprint": approved_settings_fingerprint,
+                        "video_target": dict(
+                            refresh_capture.get("video_target") or {}
+                        ),
                         "outputs": list(refresh_capture["outputs"]),
                         "audio_mode": refresh_capture["audio_mode"],
                         "override_hold_ids": list(

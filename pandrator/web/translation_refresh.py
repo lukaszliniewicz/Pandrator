@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .models import (
@@ -29,8 +29,8 @@ from .models import (
     TranslationProjectOperation,
     utcnow,
 )
-from .review_holds import hold_overrides_cover, live_holds_for_branch
-from .settings_policy import RevisionConflict
+from .review_holds import ReviewHoldActive, hold_overrides_cover, live_holds_for_branch
+from .settings_policy import RevisionConflict, stable_hash
 from .speech_plan_context import plan_signature, signature_matches
 from .speech_plan_source import TIMING_ONLY_WARNING, revision_source_compatibility
 from .translation_projects import (
@@ -59,6 +59,34 @@ def video_tail_decision_message(state: dict[str, Any]) -> str:
         "Set video_tail_extension_policy to extend to hold the last frame, or leave "
         "dub_video out of this refresh."
     )
+
+
+class RefreshHoldActive(ReviewHoldActive):
+    """A review hold appeared after the refresh job was claimed."""
+
+    def __init__(self, holds: list[dict[str, Any]]) -> None:
+        super().__init__(holds)
+        self.details = {"holds": holds}
+
+
+class RefreshVideoTargetRequired(RevisionConflict):
+    """The media target cannot produce the requested dub video."""
+
+    code = "video_target_required"
+
+
+def video_target_receipt(paths: Any, artifact: Artifact) -> dict[str, str | None] | None:
+    """Probe one media artifact and identify exactly what was verified."""
+    from . import soundtrack_export
+
+    try:
+        media_path = paths.managed_path(artifact.relative_path)
+        probed = soundtrack_export.probe_soundtrack_media(media_path)
+    except Exception:
+        return None
+    if not probed.get("has_video"):
+        return None
+    return {"artifact_id": artifact.id, "content_hash": artifact.content_hash}
 
 
 def translation_revision_number(
@@ -397,18 +425,37 @@ def _projected_assembly_duration_ms(
     )
     if not segments:
         return None
-    rows: list[tuple[GenerationSegment, AudioTake, int, Artifact | None]] = []
-    for segment in segments:
-        take = session.scalar(
-            select(AudioTake)
+    segment_ids = [segment.id for segment in segments]
+    selected_takes: dict[str, AudioTake] = {}
+    for offset in range(0, len(segment_ids), 500):
+        chunk = segment_ids[offset : offset + 500]
+        ranked_takes = (
+            select(
+                AudioTake.id.label("take_id"),
+                AudioTake.generation_segment_id.label("segment_id"),
+                func.row_number()
+                .over(
+                    partition_by=AudioTake.generation_segment_id,
+                    order_by=(AudioTake.created_at.desc(), AudioTake.id.desc()),
+                )
+                .label("take_rank"),
+            )
             .where(
-                AudioTake.generation_segment_id == segment.id,
+                AudioTake.generation_segment_id.in_(chunk),
                 AudioTake.is_active.is_(True),
                 AudioTake.status == "completed",
             )
-            .order_by(AudioTake.created_at.desc(), AudioTake.id.desc())
-            .limit(1)
+            .subquery()
         )
+        for take in session.scalars(
+            select(AudioTake)
+            .join(ranked_takes, ranked_takes.c.take_id == AudioTake.id)
+            .where(ranked_takes.c.take_rank == 1)
+        ):
+            selected_takes[take.generation_segment_id] = take
+    rows: list[tuple[GenerationSegment, AudioTake, int, Artifact | None]] = []
+    for segment in segments:
+        take = selected_takes.get(segment.id)
         if (
             take is None
             or not isinstance(take.duration_ms, int)
@@ -416,12 +463,26 @@ def _projected_assembly_duration_ms(
             or take.duration_ms <= 0
         ):
             return None
-        artifact = (
-            session.get(Artifact, take.artifact_id)
-            if take.artifact_id
-            else None
+        rows.append((segment, take, take.duration_ms, None))
+    artifact_ids = sorted(
+        {take.artifact_id for _segment, take, _duration, _artifact in rows if take.artifact_id}
+    )
+    artifacts: dict[str, Artifact] = {}
+    for offset in range(0, len(artifact_ids), 500):
+        chunk = artifact_ids[offset : offset + 500]
+        for artifact in session.scalars(
+            select(Artifact).where(Artifact.id.in_(chunk))
+        ):
+            artifacts[artifact.id] = artifact
+    rows = [
+        (
+            segment,
+            take,
+            duration_ms,
+            artifacts.get(take.artifact_id) if take.artifact_id else None,
         )
-        rows.append((segment, take, take.duration_ms, artifact))
+        for segment, take, duration_ms, _artifact in rows
+    ]
     resolved_audio = dict(audio_settings or {})
     cached = _cached_assembly_duration_ms(
         assemblies, plan_revision_id, rows, resolved_audio
@@ -567,6 +628,7 @@ def refresh_video_tail_state(
     outputs: list[str],
     *,
     resolved_snapshot: dict[str, Any] | None = None,
+    selection: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Refuse a dub_video refresh preview the export would ask about."""
     if "dub_video" not in outputs:
@@ -593,6 +655,9 @@ def refresh_video_tail_state(
             return None
         policy = str(output_settings.get("video_tail_extension_policy") or "ask")
         if policy != "ask":
+            return None
+        if selection is not None and int(selection.get("generate_count") or 0) > 0:
+            # A replacement's duration is unknown until it is rendered.
             return None
         duration_ms = _projected_assembly_duration_ms(
             session,
@@ -684,9 +749,113 @@ def stamp_refresh_output(
         artifact.metadata_json = metadata
 
 
+def _stamp_refresh_export_outputs(
+    handler: Any,
+    *,
+    job_id: str,
+    kind: str,
+    artifact_ids: list[str],
+    branch_id: str,
+    translation_id: str,
+    translation_revision: int | None,
+    operation_id: str,
+) -> None:
+    """Stamp one completed export and persist its receipt atomically."""
+    with handler.database.immediate_session() as session:
+        stamped: list[str] = []
+        for artifact_id in artifact_ids:
+            artifact = session.get(Artifact, str(artifact_id))
+            if artifact is None:
+                continue
+            metadata = dict(artifact.metadata_json or {})
+            if metadata.get("source_translation_artifact_id") != translation_id:
+                branch = session.get(TranslationProjectBranch, branch_id)
+                selected = (
+                    selected_translation_artifact(session, branch)
+                    if branch is not None
+                    else None
+                )
+                raise TranslationMoved(
+                    selected_translation_payload(session, selected)
+                )
+            metadata["operation_id"] = operation_id
+            if metadata.get("source_translation_revision") is None:
+                metadata["source_translation_revision"] = translation_revision
+            artifact.metadata_json = metadata
+            stamped.append(artifact.id)
+        job = session.get(Job, job_id)
+        if job is None:
+            return
+        result = dict(job.result_json) if isinstance(job.result_json, dict) else {}
+        receipts = result.get("refresh_export_receipts")
+        receipts = dict(receipts) if isinstance(receipts, dict) else {}
+        receipts[kind] = stamped
+        result["refresh_export_receipts"] = receipts
+        job.result_json = result
+        job.updated_at = utcnow()
+
+
+def _load_refresh_export_receipts(
+    handler: Any,
+    *,
+    job_id: str,
+    operation_id: str,
+    session_id: str,
+    translation_id: str,
+    outputs: list[str],
+) -> dict[str, list[str]]:
+    """Return only currently valid published-export receipts."""
+    requested = [kind for kind in ("dub_video", "subtitles") if kind in outputs]
+    if not requested:
+        return {}
+    from .translation_branch_outputs import output_kind_for_role
+
+    with handler.database.snapshot_session() as session:
+        job = session.get(Job, job_id)
+        result = job.result_json if job is not None else None
+        stored = (
+            result.get("refresh_export_receipts")
+            if isinstance(result, dict)
+            else None
+        )
+        stored = stored if isinstance(stored, dict) else {}
+        receipts: dict[str, list[str]] = {}
+        for kind in requested:
+            raw_ids = stored.get(kind)
+            if not isinstance(raw_ids, list) or not raw_ids:
+                continue
+            validated: list[str] = []
+            for raw_id in raw_ids:
+                if not isinstance(raw_id, str) or not raw_id:
+                    validated = []
+                    break
+                artifact = session.get(Artifact, raw_id)
+                metadata = (
+                    artifact.metadata_json
+                    if artifact is not None and isinstance(artifact.metadata_json, dict)
+                    else {}
+                )
+                if (
+                    artifact is None
+                    or artifact.state != "current"
+                    or artifact.session_id != session_id
+                    or metadata.get("operation_id") != operation_id
+                    or metadata.get("source_translation_artifact_id")
+                    != translation_id
+                    or output_kind_for_role(artifact.role, metadata) != kind
+                ):
+                    validated = []
+                    break
+                validated.append(raw_id)
+            if validated:
+                receipts[kind] = validated
+        return receipts
+
+
 def _validate_refresh_job_state(
     session: Session,
     payload: dict[str, Any],
+    paths: Any | None = None,
 ) -> tuple[TranslationProjectBranch, Artifact, dict[str, Any]]:
     session_id = str(payload.get("session_id") or "")
     branch_id = str(payload.get("branch_id") or "")
@@ -710,10 +879,7 @@ def _validate_refresh_job_state(
         payload.get("override_hold_ids"),
         payload.get("override_note"),
     ):
-        labels = "; ".join(str(hold.get("label") or "") for hold in holds)
-        raise RevisionConflict(
-            f"A review hold is active on this branch: {labels}."
-        )
+        raise RefreshHoldActive(holds)
     plan_state = speech_plan_state(session, session_id, translation)
     if (
         plan_state["revision_id"] != expected_revision_id
@@ -731,11 +897,63 @@ def _validate_refresh_job_state(
         from .source_resolution import resolve_media_source
 
         media_resolution = resolve_media_source(session, session_id)
-        if media_resolution.artifact is None or not media_resolution.has_video:
-            raise RevisionConflict(
+        artifact = media_resolution.artifact
+        if artifact is None or not media_resolution.has_video:
+            raise RefreshVideoTargetRequired(
                 "A dub_video refresh requires a video media target."
             )
+        expected = payload.get("video_target")
+        if isinstance(expected, dict) and expected and (
+            expected.get("artifact_id") != artifact.id
+            or expected.get("content_hash") != artifact.content_hash
+        ):
+            raise RefreshVideoTargetRequired(
+                "The video media target changed after the refresh preview."
+            )
+        if paths is None or video_target_receipt(paths, artifact) is None:
+            raise RefreshVideoTargetRequired(
+                "A dub_video refresh requires a video media target with a video stream."
+            )
     return branch, translation, plan_state
+
+
+def refresh_settings_fingerprint(
+    settings_service: Any, session: Session, session_id: str
+) -> str:
+    """Fingerprint the stored audio and output choices an approval fixed.
+
+    Effective output settings also depend on whether generated speech already
+    exists, so the resolved snapshot changes when implementation succeeds. The
+    persisted default and session layers do not: they change only when someone
+    edits a setting that a resumed assembly or export would use.
+    """
+    layers: dict[str, dict[str, Any]] = {}
+    for section in ("audio", "output"):
+        snapshot = settings_service.get_in_session(session, session_id, section)
+        layers[section] = {
+            "global": dict(snapshot.get("global") or {}),
+            "override": dict(snapshot.get("override") or {}),
+        }
+    return stable_hash(layers)
+
+
+def _validate_refresh_settings(
+    handler: Any, session_id: str, payload: dict[str, Any]
+) -> None:
+    """Reject stored settings drift after the preview, including on resume."""
+    expected = str(payload.get("settings_fingerprint") or "")
+    if not expected:
+        return
+    from .workspace_settings import WorkspaceSettingsService
+
+    with handler.database.snapshot_session() as session:
+        current = refresh_settings_fingerprint(
+            WorkspaceSettingsService(handler.database), session, session_id
+        )
+    if current != expected:
+        raise RevisionConflict(
+            "The refresh settings changed after the refresh preview."
+        )
 
 
 def _export_payload_for(
@@ -934,8 +1152,11 @@ def run_refresh_outputs(
 
     progress(0.01, "Checking the reviewed translation")
     with handler.database.session() as session:
-        branch, translation, _plan_state = _validate_refresh_job_state(session, payload)
+        branch, translation, _plan_state = _validate_refresh_job_state(
+            session, payload, handler.paths
+        )
         translation_revision = translation_revision_number(session, translation)
+    _validate_refresh_settings(handler, session_id, payload)
 
     generation = GenerationService(
         handler.database,
@@ -1030,6 +1251,7 @@ def run_refresh_outputs(
 
     if cancel_event.is_set():
         return {}
+    _validate_refresh_settings(handler, session_id, payload)
     queued_assembly_id, assembled = _refresh_assembly_checkpoint(
         handler,
         session_id=session_id,
@@ -1054,6 +1276,9 @@ def run_refresh_outputs(
                 if new_run_id is None:
                     from .output_assembly_lifecycle import mark_output_assemblies_stale
 
+                    generation.require_live_inline_job_lease(
+                        session, session_id, job_id
+                    )
                     mark_output_assemblies_stale(session, session_id)
                 assembly = generation.create_assembly_in_session(
                     session,
@@ -1121,9 +1346,10 @@ def run_refresh_outputs(
         start: float,
         *,
         generation_run_id: str | None = None,
-    ) -> None:
+    ) -> list[str]:
         with handler.database.session() as session:
-            _validate_refresh_job_state(session, payload)
+            _validate_refresh_job_state(session, payload, handler.paths)
+        _validate_refresh_settings(handler, session_id, payload)
         export_payload = _export_payload_for(
             handler,
             session_id=session_id,
@@ -1145,7 +1371,7 @@ def run_refresh_outputs(
                 cancel_event,
             )
         if cancel_event.is_set():
-            return
+            return []
         result = exported if isinstance(exported, dict) else {}
         artifact_ids = result.get("artifact_ids")
         if not isinstance(artifact_ids, list):
@@ -1154,6 +1380,7 @@ def run_refresh_outputs(
             )
         if not artifact_ids:
             raise ValueError(f"The refresh produced no {kind} artifact.")
+        artifact_ids = [str(artifact_id) for artifact_id in artifact_ids]
         if kind == "dub_video":
             from .translation_branch_outputs import output_kind_for_role
 
@@ -1173,39 +1400,68 @@ def run_refresh_outputs(
                 raise ValueError(
                     "The dub_video refresh produced no video artifact."
                 )
-        for artifact_id in artifact_ids:
-            stamp_refresh_output(
-                handler.database,
-                str(artifact_id),
-                branch_id=branch_id,
-                translation_id=translation_id,
-                translation_revision=translation_revision,
-                operation_id=operation_id,
-            )
-            produced.append({"kind": kind, "artifact_id": str(artifact_id)})
+        _stamp_refresh_export_outputs(
+            handler,
+            job_id=job_id,
+            kind=kind,
+            artifact_ids=artifact_ids,
+            branch_id=branch_id,
+            translation_id=translation_id,
+            translation_revision=translation_revision,
+            operation_id=operation_id,
+        )
+        return artifact_ids
 
+    receipts = _load_refresh_export_receipts(
+        handler,
+        job_id=job_id,
+        operation_id=operation_id,
+        session_id=session_id,
+        translation_id=translation_id,
+        outputs=outputs,
+    )
     if "dub_video" in outputs:
-        export(
-            "dub_video",
-            {
-                "export_mode": "media",
-                "audio_mode": audio_mode,
-                "subtitle_text_source": "selected_artifact",
-            },
-            0.78,
-            generation_run_id=new_run_id,
+        receipt_ids = receipts.get("dub_video")
+        if receipt_ids is None:
+            receipt_ids = export(
+                "dub_video",
+                {
+                    "export_mode": "media",
+                    "audio_mode": audio_mode,
+                    "subtitle_text_source": "selected_artifact",
+                },
+                0.78,
+                generation_run_id=new_run_id,
+            )
+        else:
+            with handler.database.session() as session:
+                _validate_refresh_job_state(session, payload, handler.paths)
+            _validate_refresh_settings(handler, session_id, payload)
+        produced.extend(
+            {"kind": "dub_video", "artifact_id": artifact_id}
+            for artifact_id in receipt_ids
         )
     if "subtitles" in outputs:
-        export(
-            "subtitles",
-            {
-                "export_mode": "subtitles",
-                "subtitle_mode": "translation",
-                "subtitle_format": "srt",
-                "subtitle_selection": "translation",
-                "subtitle_text_source": "selected_artifact",
-            },
-            0.86,
+        receipt_ids = receipts.get("subtitles")
+        if receipt_ids is None:
+            receipt_ids = export(
+                "subtitles",
+                {
+                    "export_mode": "subtitles",
+                    "subtitle_mode": "translation",
+                    "subtitle_format": "srt",
+                    "subtitle_selection": "translation",
+                    "subtitle_text_source": "selected_artifact",
+                },
+                0.86,
+            )
+        else:
+            with handler.database.session() as session:
+                _validate_refresh_job_state(session, payload, handler.paths)
+            _validate_refresh_settings(handler, session_id, payload)
+        produced.extend(
+            {"kind": "subtitles", "artifact_id": artifact_id}
+            for artifact_id in receipt_ids
         )
     progress(1.0, "Refresh outputs ready")
     return {

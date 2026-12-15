@@ -2957,3 +2957,75 @@ def test_refresh_rechecks_selected_translation_inside_export_publication(case):
             )
         )
         assert exports == []
+
+
+def test_hold_claim_failure_clears_storage_wait_progress_detail(case):
+    from pandrator.web.generation_summary import get_generation_summary
+    from pandrator.web.review_holds import create_hold
+
+    queue = case.services.jobs
+    refresh_job = queue.enqueue(
+        "outputs.refresh",
+        {
+            "session_id": case.branch_session_id,
+            "override_hold_ids": [],
+            "override_note": "",
+        },
+        session_id=case.branch_session_id,
+    )
+    storage_detail = "Waiting for 128.0 MiB of output storage."
+    with case.database.immediate_session() as db:
+        job = db.get(m.Job, refresh_job.id)
+        job.error_code = "storage_pressure"
+        job.error_message = storage_detail
+        job.progress_detail = storage_detail
+        job.progress = 0.4
+        assembly = m.OutputAssembly(
+            session_id=case.branch_session_id,
+            job_id=refresh_job.id,
+            status="queued",
+        )
+        db.add(assembly)
+        db.flush()
+        assembly_id = assembly.id
+        create_hold(
+            db,
+            case.branch_id,
+            holder="iarf-network",
+            ref="subtitle.track-9:de",
+            label="Storage wait hold",
+            expires_at=None,
+            attribution={
+                "actor": {
+                    "user_id": case.principal.user_id,
+                    "via": "token",
+                    "token_id": None,
+                },
+                "on_behalf_of": None,
+                "note": "",
+            },
+            request_key="storage-wait-hold-key",
+        )
+    assert queue.claim("hold-storage-worker") is None
+    with case.database.session() as db:
+        failed = db.get(m.Job, refresh_job.id)
+        assert failed.status == "failed"
+        assert failed.error_code == "review_hold_active"
+        assert failed.progress_detail is None
+        assert storage_detail not in (failed.error_message or "")
+        assert failed.result_json["holds"][0]["label"] == "Storage wait hold"
+        event_payload = db.scalar(
+            select(m.JobEvent.payload_json)
+            .where(
+                m.JobEvent.job_id == refresh_job.id,
+                m.JobEvent.event_type == "job.failed",
+            )
+            .order_by(m.JobEvent.id.desc())
+        )
+        assert event_payload is not None
+        assert event_payload.get("detail") != storage_detail
+        assembly_row = db.get(m.OutputAssembly, assembly_id)
+        assert assembly_row is not None and assembly_row.status == "failed"
+    summary = get_generation_summary(case.database, case.branch_session_id)
+    assert summary["assembly"] is not None
+    assert summary["assembly"]["progress_detail"] is None

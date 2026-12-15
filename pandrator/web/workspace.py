@@ -34,7 +34,9 @@ from .generation_scheduling import (
 )
 from .generation_segment_reads import GenerationSegmentReader, updated_segment_payload
 from .generation_topology import GenerationTopologyService, TopologyBatch
+from .job_execution import current_job_lease
 from .jobs import JobQueue
+from .model_base import as_utc
 from .models import (
     Artifact,
     AudioTake,
@@ -133,6 +135,34 @@ def output_assembly_settings_snapshot(snapshot: dict[str, Any]) -> dict[str, Any
 
 def output_assembly_settings_hash(snapshot: dict[str, Any]) -> str:
     return stable_hash(output_assembly_settings_snapshot(snapshot))
+
+
+def _require_live_inline_job_lease(
+    session: Session, session_id: str, job_id: str
+) -> None:
+    """Refuse to stage an inline child unless its parent lease is current."""
+    lease = current_job_lease.get()
+    if (
+        not isinstance(lease, dict)
+        or lease.get("job_id") != job_id
+        or not isinstance(lease.get("owner_id"), str)
+        or not lease.get("owner_id")
+        or type(lease.get("lease_generation")) is not int
+        or lease["lease_generation"] <= 0
+    ):
+        raise RevisionConflict("The inline job lease is no longer current.")
+    job = session.get(Job, job_id)
+    expires = job.lease_expires_at if job is not None else None
+    if (
+        job is None
+        or job.session_id != session_id
+        or job.status != "running"
+        or job.lease_owner != lease["owner_id"]
+        or job.lease_generation != lease["lease_generation"]
+        or expires is None
+        or as_utc(expires) <= utcnow()
+    ):
+        raise RevisionConflict("The inline job lease is no longer current.")
 
 
 def _settings_source_mode(
@@ -2183,6 +2213,12 @@ class GenerationService(GenerationHistoryReader):
             )
         return snapshot
 
+    def require_live_inline_job_lease(
+        self, session: Session, session_id: str, job_id: str
+    ) -> None:
+        """Expose the inline-parent fence to a caller's own writer unit."""
+        _require_live_inline_job_lease(session, session_id, job_id)
+
     def start_in_session(
         self, session: Session, session_id: str, *, prepared: dict[str, Any],
         include_history: bool = True, existing_job_id: str | None = None,
@@ -2193,6 +2229,10 @@ class GenerationService(GenerationHistoryReader):
         its id, so no second generation job is enqueued.
         """
         require_current_session_access(session, session_id, ProjectAction.RUN)
+        if existing_job_id is not None:
+            if not isinstance(existing_job_id, str) or not existing_job_id.strip():
+                raise ValueError("An inline generation run requires its owning job id.")
+            _require_live_inline_job_lease(session, session_id, existing_job_id)
         requested_segment_ids = list(prepared["requested_segment_ids"])
         generation_run_id = prepared["generation_run_id"]
         operation = prepared["operation"]
@@ -3063,6 +3103,10 @@ class GenerationService(GenerationHistoryReader):
         job (the refresh operation) instead of enqueueing a new assembly job.
         """
         require_current_session_access(session, session_id, ProjectAction.RUN)
+        if existing_job_id is not None:
+            if not isinstance(existing_job_id, str) or not existing_job_id.strip():
+                raise ValueError("An inline assembly requires its owning job id.")
+            _require_live_inline_job_lease(session, session_id, existing_job_id)
         snapshot = deepcopy(prepared["snapshot"])
         settings_hash = str(prepared["settings_hash"])
         if session.get(SessionRecord, session_id) is None:
