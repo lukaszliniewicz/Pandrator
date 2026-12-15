@@ -222,6 +222,9 @@
   let phraseDirection = $state('');
   let selectionHistory = $state<string[]>([]);
   const textRuns = $derived(annotatedTextRuns(xml));
+  const characterNames = $derived(
+    new Map(characters.map((item) => [item.id, item.display_name]))
+  );
   let navigation = $state<(() => void | Promise<void>) | null>(null),
     acceptMissing = $state(false);
   let routeNavigation = $state(false);
@@ -1386,7 +1389,7 @@
                   {#each textRuns as run}{#if run.dialogue || run.speaker || run.direction}<button
                         class="annotation-phrase"
                         class:dialogue={run.dialogue}
-                        title={`${run.speaker ? (characters.find((item) => item.id === run.speaker)?.display_name ?? (run.speaker === '__narrator' ? 'Narrator' : run.speaker)) : run.dialogue ? 'Dialogue' : 'Phrase'}${run.direction ? ` · ${run.direction}` : ''}`}
+                        title={`${run.speaker ? (characterNames.get(run.speaker) ?? (run.speaker === '__narrator' ? 'Narrator' : run.speaker)) : run.dialogue ? 'Dialogue' : 'Phrase'}${run.direction ? ` · ${run.direction}` : ''}`}
                         onclick={() => selectTextRun(run.start, run.end)}
                         >{run.text}</button
                       >{:else}{run.text}{/if}{/each}

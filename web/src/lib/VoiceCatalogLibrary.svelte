@@ -99,6 +99,14 @@
   let error = $state('');
   let notice = $state('');
   let detail = $state<CatalogVoice | null>(null);
+  const designedRegistrations = $derived(
+    Object.entries(
+      voices.find((item) => item.id === detail?.id)?.metadata_json?.providers ??
+        {}
+    ).filter(
+      ([, registration]) => registration.resource_kind === 'designed_voice'
+    )
+  );
   let editing = $state(false);
   let samplesOpen = $state(false);
   let editName = $state('');
@@ -904,7 +912,7 @@
         />
       </div>{/if}
     {#if !samplesOpen && detail.kind === 'managed'}
-      {#each Object.entries(voices.find((item) => item.id === detail?.id)?.metadata_json?.providers ?? {}).filter(([, registration]) => registration.resource_kind === 'designed_voice') as [serviceId, registration]}
+      {#each designedRegistrations as [serviceId, registration]}
         <section
           class="mt-5 rounded-xl border border-[var(--line)] p-4 text-sm"
         >

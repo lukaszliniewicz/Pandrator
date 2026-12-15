@@ -514,6 +514,31 @@ test('five thousand subtitle cues keep the editor tall and search state across t
       });
     }
   );
+  // Leaving collaboration mode later remounts the page without a leave prompt.
+  let collaboration = true;
+  await page.route('**/api/v1/auth/status', async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.installation = {
+      ...json.installation,
+      collaboration_enabled: collaboration
+    };
+    await route.fulfill({ response, json });
+  });
+  await page.route(/\/api\/v1\/workspaces(\?.*)?$/, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: 'personal',
+            name: 'Personal',
+            kind: 'personal',
+            allowed_actions: ['manage']
+          }
+        ]
+      }
+    })
+  );
   const start = Date.now();
   await page.goto(`/sessions/${session.id}/text?review=${id}`);
   const review = page.getByRole('dialog', { name: 'Compare and refine' });
@@ -612,4 +637,37 @@ test('five thousand subtitle cues keep the editor tall and search state across t
     review.getByRole('button', { name: 'Review overlaps', exact: true })
   ).toBeHidden();
   await expect(review.locator('tbody tr')).toHaveCount(50);
+
+  // Undo steps back one key press at a time, and closing protects the last one.
+  const status = review.getByRole('status').filter({ hasText: /^Unsaved/ });
+  const undo = review.getByRole('button', { name: 'Undo', exact: true });
+  const cue = review.locator('[data-review-focus="cue-0-text"]');
+  const original = await cue.inputValue();
+  await cue.press('End');
+  await cue.pressSequentially('abc');
+  await undo.click();
+  await expect(cue).toHaveValue(`${original}ab`);
+  await cue.press('End');
+  await cue.press('d');
+  await review.getByRole('button', { name: 'Close subtitle review' }).click();
+  const leave = page.getByRole('alertdialog', { name: 'Save your changes?' });
+  await leave.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(cue).toHaveValue(`${original}abd`);
+  await expect(status).toBeVisible();
+
+  // The draft survives a remount with its last edit.
+  await cue.press('End');
+  await cue.press('e');
+  collaboration = false;
+  await expect
+    .poll(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      return loads;
+    })
+    .toBe(2);
+  await expect(cue).toHaveValue(`${original}abde`);
+  await expect(status).toBeVisible();
+  await review.getByRole('button', { name: 'Close subtitle review' }).click();
+  await leave.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(review).toBeHidden();
 });
