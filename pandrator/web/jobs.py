@@ -18,7 +18,7 @@ from typing import Any, ClassVar, TypeGuard
 
 from flask import g, has_request_context
 from sqlalchemy import and_, delete, false, func, or_, select, update
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session, aliased, load_only
 from sqlalchemy.sql.elements import ColumnElement
 
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY
@@ -380,6 +380,16 @@ class JobQueue:
             return
         pairs = session.execute(
             select(SourceCleaningDispatchRun, Job)
+            .options(
+                load_only(
+                    SourceCleaningDispatchRun.id,
+                    SourceCleaningDispatchRun.job_id,
+                    SourceCleaningDispatchRun.status,
+                    SourceCleaningDispatchRun.error_code,
+                    SourceCleaningDispatchRun.error_message,
+                    SourceCleaningDispatchRun.updated_at,
+                )
+            )
             .join(Job, SourceCleaningDispatchRun.job_id == Job.id)
             .where(
                 SourceCleaningDispatchRun.job_id.in_(job_ids),
