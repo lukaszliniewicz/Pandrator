@@ -552,7 +552,7 @@ async def capture_contract(root: Path) -> dict[str, Any]:
     runtime, _, _ = fixture_runtime(root)
     async with Client(build_server(runtime), mode="auto", raise_exceptions=False) as client:
         metadata = (await client.list_tools()).model_dump(mode="json", by_alias=True)
-    assert len(metadata["tools"]) == 162
+    assert len(metadata["tools"]) == 166
     records = [await invoke_case(root, case) for case in CASES]
     invalid = [await invoke_case(root, case, invalid=True) for case in CASES]
     extras = [await invoke_case(root, case) for case in EXTRAS]

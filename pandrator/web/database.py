@@ -34,7 +34,7 @@ from .maintenance_threads import MaintenanceThread
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_HEAD = "0099_join_link_submission_note"
+SCHEMA_HEAD = "0100_join_translation_branch_holds"
 _WriteResult = TypeVar("_WriteResult")
 BACKGROUND_CHECKPOINT_SECONDS = 1.0
 # With background checkpoints a commit still checkpoints inline once the WAL

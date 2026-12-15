@@ -24,6 +24,7 @@ import type {
   ArtifactRecord,
   AudioPreviewPreparation,
   AuthStatus,
+  BranchHold,
   DocumentRecord,
   EventSnapshot,
   ExportAudioDescription,
@@ -263,6 +264,10 @@ export const translationProjectApi = {
       expected_project_revision: number;
       action: ProjectOperation['action'];
       export_kind: ProjectOperation['export_kind'];
+      expected_translation_artifact_ids?: Record<string, string>;
+      outputs?: ('dub_audio' | 'dub_video' | 'subtitles')[];
+      override_hold_ids?: string[];
+      override_note?: string;
     },
     idempotencyKey: string
   ) =>
@@ -327,6 +332,19 @@ export const translationProjectApi = {
   forSession: (sessionId: string, view: 'full' | 'compact' = 'full') =>
     apiJson<TranslationProjectPayload>(
       `/sessions/${sessionId}/translation-project${view === 'compact' ? '?view=compact' : ''}`
+    ),
+  releaseHold: (
+    branchId: string,
+    holdId: string,
+    body: { expected_revision: number; note: string }
+  ) =>
+    apiJson<{ hold: BranchHold }>(
+      `/translation-branches/${encodeURIComponent(branchId)}/holds/${encodeURIComponent(holdId)}/release`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      }
     ),
   create: (
     sessionId: string,

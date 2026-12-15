@@ -218,6 +218,7 @@ def register_delivery_handlers(
             {
                 "export.create": "export",
                 "export.variant": "export_variant",
+                "outputs.refresh": "refresh_outputs",
                 "output.mix_preview": "preview_output_mix",
                 "pdf.apply_edits": "apply_pdf_edits",
                 "session.bundle.export": "export_session_bundle",
@@ -230,6 +231,15 @@ def register_delivery_handlers(
             {
                 "export.create": ("session_id",),
                 "export.variant": ("session_id",),
+                "outputs.refresh": (
+                    "session_id",
+                    "branch_id",
+                    "operation_id",
+                    "translation_artifact_id",
+                    "speech_plan_revision_id",
+                    "selection_hash",
+                    "outputs",
+                ),
                 "output.mix_preview": (
                     "session_id",
                     "source_artifact_id",

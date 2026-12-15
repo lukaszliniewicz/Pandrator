@@ -30,7 +30,7 @@ def _require_video_claim(
     current = session.scalar(select(Job.id).where(
         Job.id == job_id,
         Job.session_id == session_id,
-        Job.kind.in_(("export.create", "export.variant")),
+        Job.kind.in_(("export.create", "export.variant", "outputs.refresh")),
         Job.status == "running",
         Job.lease_owner.is_not(None),
         Job.lease_generation == lease_generation,

@@ -437,6 +437,8 @@ class McpArchitectureTests(unittest.TestCase):
                 "pandrator_create_text_source",
                 "pandrator_generate_sound",
                 "pandrator_create_translation_branches",
+                "pandrator_create_translation_branch_hold",
+                "pandrator_release_translation_branch_hold",
                 "pandrator_create_translation_project",
                 "pandrator_preview_translation_project_operation",
                 "pandrator_retry_translation_project_operation_preview",
@@ -531,6 +533,8 @@ class McpArchitectureTests(unittest.TestCase):
                     "pandrator_transcription_delete",
                     # Revision-guarded voice metadata writes have no idempotency contract.
                     "pandrator_update_voice_metadata",
+                    # Revision-guarded hold release has no idempotency contract.
+                    "pandrator_release_translation_branch_hold",
                     # Session trash/restore and output removal have no backend
                     # idempotency contract; resource IDs and revision guards
                     # bound their retries.

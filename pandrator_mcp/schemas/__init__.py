@@ -158,10 +158,14 @@ from .scene_breaks import (
 from .session_branches import (
     SESSION_BRANCH_INPUT_MODELS,
     CreateTranslationBranchesInput,
+    CreateTranslationBranchHoldInput,
     CreateTranslationProjectInput,
     ForkSessionInput,
     GetTranslationProjectExportManifestInput,
     GetTranslationProjectInput,
+    ListTranslationBranchHoldsInput,
+    ListTranslationBranchOutputsInput,
+    ReleaseTranslationBranchHoldInput,
     RequestTranslationProjectExportBundleInput,
 )
 from .session_purge import (
@@ -476,6 +480,10 @@ __all__ = [
     "GetTranslationProjectExportManifestInput",
     "CreateTranslationProjectInput",
     "CreateTranslationBranchesInput",
+    "CreateTranslationBranchHoldInput",
+    "ReleaseTranslationBranchHoldInput",
+    "ListTranslationBranchHoldsInput",
+    "ListTranslationBranchOutputsInput",
     "RequestTranslationProjectExportBundleInput",
     "SESSION_BRANCH_INPUT_MODELS",
     "GetSubtitleEvidenceRoutesInput",

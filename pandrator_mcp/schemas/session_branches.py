@@ -57,8 +57,16 @@ class PreviewTranslationProjectOperationInput(ToolInput):
         max_length=20,
     )
     expected_project_revision: StrictInt = Field(ge=1)
-    action: Literal["translate", "generate", "export"]
+    action: Literal["translate", "generate", "export", "refresh_outputs"]
     export_kind: Literal["configured", "subtitles"] = "configured"
+    expected_translation_artifact_ids: dict[StrictStr, StrictStr] | None = Field(
+        default=None, max_length=20
+    )
+    outputs: list[Literal["dub_audio", "dub_video", "subtitles"]] | None = Field(
+        default=None, min_length=1, max_length=3
+    )
+    override_hold_ids: list[StrictStr] | None = Field(default=None, max_length=50)
+    override_note: StrictStr | None = Field(default=None, max_length=2_000)
     idempotency_key: StrictStr = Field(min_length=8, max_length=200, pattern=_KEY)
 
     @field_validator("selected_branch_ids")
@@ -66,6 +74,13 @@ class PreviewTranslationProjectOperationInput(ToolInput):
     def selected_branches_are_unique(cls, values: list[str]) -> list[str]:
         if len(set(values)) != len(values):
             raise ValueError("selected_branch_ids must contain unique branch IDs")
+        return values
+
+    @field_validator("outputs")
+    @classmethod
+    def outputs_are_unique(cls, values: list[str] | None) -> list[str] | None:
+        if values is not None and len(set(values)) != len(values):
+            raise ValueError("outputs must contain unique output kinds")
         return values
 
 
@@ -109,6 +124,38 @@ class RequestTranslationProjectExportBundleInput(ToolInput):
     idempotency_key: StrictStr = Field(min_length=8, max_length=200, pattern=_KEY)
 
 
+_UUID = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+
+
+class CreateTranslationBranchHoldInput(ToolInput):
+    branch_id: StrictStr = Field(min_length=1, max_length=80)
+    holder: StrictStr = Field(min_length=1, max_length=80)
+    ref: StrictStr = Field(min_length=1, max_length=255)
+    label: StrictStr = Field(min_length=1, max_length=120)
+    expires_at: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    request_key: StrictStr = Field(pattern=_UUID)
+
+
+class ReleaseTranslationBranchHoldInput(ToolInput):
+    branch_id: StrictStr = Field(min_length=1, max_length=80)
+    hold_id: StrictStr = Field(min_length=1, max_length=80)
+    expected_revision: StrictInt = Field(ge=1)
+    note: StrictStr = Field(min_length=1, max_length=2_000)
+
+
+class ListTranslationBranchHoldsInput(ToolInput):
+    branch_id: StrictStr = Field(min_length=1, max_length=80)
+    include: Literal["live", "all"] | None = Field(
+        default=None,
+        description="Use all to include released and expired holds.",
+    )
+
+
+class ListTranslationBranchOutputsInput(ToolInput):
+    branch_id: StrictStr = Field(min_length=1, max_length=80)
+    kind: Literal["dub_audio", "dub_video", "subtitles"]
+
+
 SESSION_BRANCH_INPUT_MODELS = (
     ForkSessionInput,
     GetTranslationProjectInput,
@@ -121,4 +168,8 @@ SESSION_BRANCH_INPUT_MODELS = (
     RetryTranslationProjectOperationPreviewInput,
     GetTranslationProjectExportManifestInput,
     RequestTranslationProjectExportBundleInput,
+    CreateTranslationBranchHoldInput,
+    ReleaseTranslationBranchHoldInput,
+    ListTranslationBranchHoldsInput,
+    ListTranslationBranchOutputsInput,
 )

@@ -157,6 +157,17 @@ class SessionOutputStorageTests(unittest.TestCase):
                     self.artifacts.remove_output(self.record.id, artifact.id)
                 self.assertTrue(path.exists())
 
+    def test_queued_refresh_blocks_removal(self):
+        JobQueue(self.database).enqueue(
+            "outputs.refresh", {"session_id": self.record.id}, session_id=self.record.id
+        )
+        artifact, path = self.artifact(
+            "queued-refresh-guard/final.srt", role="export", kind="export"
+        )
+        with self.assertRaisesRegex(ValueError, "assembly or export job"):
+            self.artifacts.remove_output(self.record.id, artifact.id)
+        self.assertTrue(path.exists())
+
     def test_source_reference_blocks_removal(self):
         artifact, path = self.artifact()
         SourceLibraryService(self.database, self.artifacts).ensure_for_artifact(artifact.id)

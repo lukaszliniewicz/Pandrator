@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from .access.assembly_execution_policy import require_assembly_execution
 from .access.assembly_input_policy import AssemblyCoverInput, require_assembly_cover
+from .artifact_lineage import translation_lineage_metadata
 from .artifacts import ArtifactService
 from .generation_audio_version_assembly import revalidate_audio_version_assembly
 from .generation_audio_versions import ensure_recast_audio_version
@@ -36,6 +37,7 @@ from .output_storage import estimated_assembly_bytes, reserve_output_space, stor
 from .settings_policy import RevisionConflict
 from .speech_boundaries import assembly_pause
 from .storage_admission import StoragePressure
+from .translation_selection_guard import require_selected_translation
 from .workflow_output_context import OutputWorkflowContext
 
 # Preserve the historical logger name for existing log filters and dashboards.
@@ -47,6 +49,35 @@ logger = logging.getLogger("pandrator.web.workflow_handlers")
 # at the next prove() boundary. Publication always proves again before bytes
 # become visible.
 _ASSEMBLY_PROOF_REUSE_SECONDS = 30.0
+
+
+
+def _require_refresh_translation_pin(
+    session: Session, assembly: OutputAssembly
+) -> None:
+    settings = (
+        assembly.settings_json if isinstance(assembly.settings_json, dict) else {}
+    )
+    pin = settings.get("refresh_translation_pin")
+    if not isinstance(pin, dict):
+        return
+    branch_id = pin.get("branch_id")
+    translation_id = pin.get("translation_artifact_id")
+    if branch_id and translation_id:
+        require_selected_translation(session, str(branch_id), str(translation_id))
+
+
+def _captured_translation_lineage(
+    settings: dict[str, Any],
+) -> tuple[str, int | None] | None:
+    source_lineage = settings.get("source_translation_lineage")
+    if not isinstance(source_lineage, dict) or not source_lineage.get("artifact_id"):
+        return None
+    revision = source_lineage.get("revision")
+    return (
+        str(source_lineage["artifact_id"]),
+        revision if isinstance(revision, int) and not isinstance(revision, bool) else None,
+    )
 
 
 def assemble_generation_output(
@@ -968,6 +999,7 @@ def assemble_generation_output(
             assembly = session.get(OutputAssembly, assembly_id)
             if assembly is None:
                 raise KeyError(assembly_id)
+            _require_refresh_translation_pin(session, assembly)
             invalidated, pin_error = publication_state(session, assembly)
             if not invalidated:
                 # Compare input headers in batches, without re-reading media in
@@ -997,10 +1029,22 @@ def assemble_generation_output(
                     prepared_artifact,
                     relative_path=context.paths.relative_managed_path(published_path),
                 )
+                captured_translation = _captured_translation_lineage(
+                    settings_container
+                )
                 artifact = context.artifacts.register_in_session(
                     session, published_path, kind="audio", role="assembled_audio",
                     session_id=session_id, parent_ids=parent_ids,
-                    settings=artifact_settings, metadata=artifact_metadata,
+                    settings=artifact_settings,
+                    metadata={
+                        **artifact_metadata,
+                        **translation_lineage_metadata(
+                            session,
+                            parent_ids,
+                            plan_revision_id=plan_revision_id,
+                            captured_translation=captured_translation,
+                        ),
+                    },
                     _prepared=prepared_artifact,
                 )
                 invalidated, pin_error = publication_state(session, assembly)

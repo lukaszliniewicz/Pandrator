@@ -35,7 +35,9 @@ from .generation_scheduling import (
 )
 from .generation_segment_reads import GenerationSegmentReader, updated_segment_payload
 from .generation_topology import GenerationTopologyService, TopologyBatch
+from .job_execution import current_job_lease
 from .jobs import JobQueue
+from .model_base import as_utc
 from .models import (
     Artifact,
     AudioTake,
@@ -148,6 +150,34 @@ def output_assembly_settings_snapshot(snapshot: dict[str, Any]) -> dict[str, Any
 
 def output_assembly_settings_hash(snapshot: dict[str, Any]) -> str:
     return stable_hash(output_assembly_settings_snapshot(snapshot))
+
+
+def _require_live_inline_job_lease(
+    session: Session, session_id: str, job_id: str
+) -> None:
+    """Refuse to stage an inline child unless its parent lease is current."""
+    lease = current_job_lease.get()
+    if (
+        not isinstance(lease, dict)
+        or lease.get("job_id") != job_id
+        or not isinstance(lease.get("owner_id"), str)
+        or not lease.get("owner_id")
+        or type(lease.get("lease_generation")) is not int
+        or lease["lease_generation"] <= 0
+    ):
+        raise RevisionConflict("The inline job lease is no longer current.")
+    job = session.get(Job, job_id)
+    expires = job.lease_expires_at if job is not None else None
+    if (
+        job is None
+        or job.session_id != session_id
+        or job.status != "running"
+        or job.lease_owner != lease["owner_id"]
+        or job.lease_generation != lease["lease_generation"]
+        or expires is None
+        or as_utc(expires) <= utcnow()
+    ):
+        raise RevisionConflict("The inline job lease is no longer current.")
 
 
 def _settings_source_mode(
@@ -1591,6 +1621,7 @@ class GenerationService(GenerationHistoryReader):
         allow_without_speaker_plan: bool = False,
         before_io: Callable[[], None] | None = None,
         retain_speech_inputs: bool = True,
+        resolved_snapshot: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Resolve delivery settings and bind one immutable plan before queuing.
 
@@ -1746,8 +1777,19 @@ class GenerationService(GenerationHistoryReader):
                 ):
                     raise RevisionConflict("The selected speech plan changed. Refresh the revision list before generating.")
         if settings_source_mode in {"run", "matching_run", "legacy_run"}:
+            if resolved_snapshot is not None:
+                raise ValueError(
+                    "A resolved settings snapshot cannot be combined with a settings source run."
+                )
             inherited_snapshot = self._start_snapshot(prepared_source, None)
             resolved_for_new = (inherited_snapshot, stable_hash(inherited_snapshot))
+        elif resolved_snapshot is not None:
+            if run_override:
+                raise ValueError(
+                    "A resolved settings snapshot cannot be combined with a run override."
+                )
+            snapshot_copy = deepcopy(resolved_snapshot)
+            resolved_for_new = (snapshot_copy, stable_hash(snapshot_copy))
         else:
             resolved_for_new = self.settings.resolve(session_id, run_override=run_override)
         if operation == "generate" and not requested_segment_ids and not speech_plan_revision_id and not automatic and not expected_selection_hash and not reviewed and self.plan_refresher is not None:
@@ -2063,6 +2105,7 @@ class GenerationService(GenerationHistoryReader):
         speech_plan_revision_id: str | None = None,
         stale_only: bool = False,
         missing_only: bool = False,
+        resolved_snapshot: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Read-only preflight for automatic generation modes.
 
@@ -2148,7 +2191,9 @@ class GenerationService(GenerationHistoryReader):
                 )
                 prepared_source["settings_source_snapshot"] = source_snapshot
                 prepared_source["settings_source_identity"] = source_identity
-            if settings_source_run_id or settings_source_mode == "matching_run":
+            if resolved_snapshot is not None:
+                resolved = resolved_snapshot
+            elif settings_source_run_id or settings_source_mode == "matching_run":
                 resolved = self._start_snapshot(prepared_source, None)
             else:
                 resolved, _ = self.settings.resolve(session_id, run_override=run_override)
@@ -2444,12 +2489,26 @@ class GenerationService(GenerationHistoryReader):
             )
         return snapshot
 
+    def require_live_inline_job_lease(
+        self, session: Session, session_id: str, job_id: str
+    ) -> None:
+        """Expose the inline-parent fence to a caller's own writer unit."""
+        _require_live_inline_job_lease(session, session_id, job_id)
+
     def start_in_session(
         self, session: Session, session_id: str, *, prepared: dict[str, Any],
-        include_history: bool = True,
+        include_history: bool = True, existing_job_id: str | None = None,
     ) -> dict[str, Any]:
-        """Create the durable run and its queued job in one caller transaction."""
+        """Create the durable run and its queued job in one caller transaction.
+
+        An inline caller (the refresh operation) already owns a job and passes
+        its id, so no second generation job is enqueued.
+        """
         require_current_session_access(session, session_id, ProjectAction.RUN)
+        if existing_job_id is not None:
+            if not isinstance(existing_job_id, str) or not existing_job_id.strip():
+                raise ValueError("An inline generation run requires its owning job id.")
+            _require_live_inline_job_lease(session, session_id, existing_job_id)
         requested_segment_ids = list(prepared["requested_segment_ids"])
         generation_run_id = prepared["generation_run_id"]
         operation = prepared["operation"]
@@ -2573,24 +2632,31 @@ class GenerationService(GenerationHistoryReader):
                 missing_only=bool(prepared.get("missing_only")),
                 judged=prepared.get("reusable_take_identities") or {},
             )
-        job_payload = {
-            "generation_run_id": run.id,
-            "speech_plan_revision_id": plan_revision_id,
-            "segment_ids": requested_segment_ids,
-            "operation": operation,
-        }
-        if auto_resume_source_id:
-            job_payload["auto_resume_source_generation_run_id"] = auto_resume_source_id
-        job = self.jobs.enqueue_in_session(
-            session,
-            "generation.run",
-            job_payload,
-            session_id=session_id,
-            resource_keys=generation_resource_keys(session_id, snapshot),
-        )
-        run.job_id = job.id
-        run.updated_at = utcnow()
-        session.flush()
+        if existing_job_id is not None:
+            if not isinstance(existing_job_id, str) or not existing_job_id.strip():
+                raise ValueError("An inline generation run requires its owning job id.")
+            run.job_id = existing_job_id
+            run.updated_at = utcnow()
+            session.flush()
+        else:
+            job_payload = {
+                "generation_run_id": run.id,
+                "speech_plan_revision_id": plan_revision_id,
+                "segment_ids": requested_segment_ids,
+                "operation": operation,
+            }
+            if auto_resume_source_id:
+                job_payload["auto_resume_source_generation_run_id"] = auto_resume_source_id
+            job = self.jobs.enqueue_in_session(
+                session,
+                "generation.run",
+                job_payload,
+                session_id=session_id,
+                resource_keys=generation_resource_keys(session_id, snapshot),
+            )
+            run.job_id = job.id
+            run.updated_at = utcnow()
+            session.flush()
         if not include_history:
             return {
                 "id": run.id,
@@ -3361,6 +3427,9 @@ class GenerationService(GenerationHistoryReader):
         generation_run_id: str | None = None,
         audio_version_side: str = "after",
         run_override: dict[str, Any] | None = None,
+        source_translation_lineage: tuple[str, int | None] | None = None,
+        refresh_translation_pin: dict[str, str] | None = None,
+        resolved_snapshot: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         from .generation_audio_version_assembly import audio_version_assembly_selection
 
@@ -3378,11 +3447,18 @@ class GenerationService(GenerationHistoryReader):
             for segment, _take, artifact in rows:
                 if not paths.managed_path(artifact.relative_path).is_file():
                     raise ValueError(f"Audio take file is missing for segment {segment.ordinal + 1}.")
-        snapshot, _settings_hash = self.settings.resolve(
-            session_id,
-            sections=["audio", "output"],
-            run_override=run_override,
-        )
+        if resolved_snapshot is not None:
+            if run_override:
+                raise ValueError(
+                    "A resolved settings snapshot cannot be combined with a run override."
+                )
+            snapshot = deepcopy(resolved_snapshot)
+        else:
+            snapshot, _settings_hash = self.settings.resolve(
+                session_id,
+                sections=["audio", "output"],
+                run_override=run_override,
+            )
         include_sounds = (snapshot.get("output") or {}).get("include_sounds", True)
         snapshot = output_assembly_settings_snapshot(snapshot)
         settings_hash = stable_hash(snapshot)
@@ -3393,9 +3469,17 @@ class GenerationService(GenerationHistoryReader):
 
         if output_format not in OUTPUT_FORMATS:
             raise ValueError(f"Unsupported audio output format: {output_format}")
-        return {"snapshot": snapshot, "settings_hash": settings_hash,
+        result = {"snapshot": snapshot, "settings_hash": settings_hash,
                 "include_sounds": include_sounds,
                 "audio_version_side": audio_version_side, "audio_version_selection": selection}
+        if source_translation_lineage is not None:
+            result["source_translation_lineage"] = {
+                "artifact_id": str(source_translation_lineage[0]),
+                "revision": source_translation_lineage[1],
+            }
+        if refresh_translation_pin is not None:
+            result["refresh_translation_pin"] = dict(refresh_translation_pin)
+        return result
 
     def create_assembly(
         self,
@@ -3424,9 +3508,18 @@ class GenerationService(GenerationHistoryReader):
         *,
         generation_run_id: str | None = None,
         prepared: dict[str, Any],
+        existing_job_id: str | None = None,
     ) -> dict[str, Any]:
-        """Create the durable output assembly and queued job atomically."""
+        """Create the durable output assembly and queued job atomically.
+
+        When ``existing_job_id`` is given the assembly belongs to that running
+        job (the refresh operation) instead of enqueueing a new assembly job.
+        """
         require_current_session_access(session, session_id, ProjectAction.RUN)
+        if existing_job_id is not None:
+            if not isinstance(existing_job_id, str) or not existing_job_id.strip():
+                raise ValueError("An inline assembly requires its owning job id.")
+            _require_live_inline_job_lease(session, session_id, existing_job_id)
         snapshot = deepcopy(prepared["snapshot"])
         settings_hash = str(prepared["settings_hash"])
         if session.get(SessionRecord, session_id) is None:
@@ -3474,20 +3567,34 @@ class GenerationService(GenerationHistoryReader):
                 self.settings.get_in_session(session, session_id, "tts")["effective"],
             )
         settings_hash = stable_hash(snapshot)
+        assembly_settings = {
+            "resolved": snapshot,
+            "include_sounds": prepared.get("include_sounds", True),
+            "plan_revision_id": plan_revision_id,
+            **(frozen_selection or {}),
+        }
+        source_lineage = prepared.get("source_translation_lineage")
+        if isinstance(source_lineage, dict) and source_lineage.get("artifact_id"):
+            assembly_settings["source_translation_lineage"] = dict(source_lineage)
+        translation_pin = prepared.get("refresh_translation_pin")
+        if isinstance(translation_pin, dict) and translation_pin.get("branch_id"):
+            assembly_settings["refresh_translation_pin"] = dict(translation_pin)
         record = OutputAssembly(
             session_id=session_id,
             generation_run_id=run.id if run else None,
             status="queued",
-            settings_json={
-                "resolved": snapshot,
-                "include_sounds": prepared.get("include_sounds", True),
-                "plan_revision_id": plan_revision_id,
-                **(frozen_selection or {}),
-            },
+            settings_json=assembly_settings,
             settings_hash=settings_hash,
         )
         session.add(record)
         session.flush()
+        if existing_job_id is not None:
+            if not isinstance(existing_job_id, str) or not existing_job_id.strip():
+                raise ValueError("An inline assembly requires its owning job id.")
+            record.job_id = existing_job_id
+            record.updated_at = utcnow()
+            session.flush()
+            return self._assembly_payload(record, session.get(Job, existing_job_id))
         job = self.jobs.enqueue_in_session(
             session,
             "generation.assemble",

@@ -355,6 +355,7 @@ def test_0095_fresh_and_legacy_upgrade_cover_all_foreign_keys_and_query_plans(
     pairs = [
         ("0097_recast_audio_version_segments", "0095_revision_attribution"),
         ("0098_join_revision_attribution", "0096_link_submission_note"),
+        ("0099_join_link_submission_note", "0097_translation_branch_holds"),
     ]
     for pair, (fork, upstream) in enumerate(pairs):
         for number, shipped in enumerate([(fork,), (upstream,), (fork, upstream)]):
@@ -381,6 +382,11 @@ def test_0095_fresh_and_legacy_upgrade_cover_all_foreign_keys_and_query_plans(
                     for row in conn.execute("PRAGMA table_info(project_link_submissions)")
                 }
                 assert "rejection_note" in columns
+                tables = {
+                    row[0]
+                    for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+                }
+                assert "translation_branch_holds" in tables
 
     # Genuine populated pre-0095 fixture upgrade: created before any new ORM index=True
     # declarations existed, so any entry omitted from 0095_foreign_key_indexes.INDEXES
@@ -485,6 +491,9 @@ def test_0095_downgrade_and_idempotent_reupgrade_preserve_rows_and_prior_indexes
     indexes_at_0095 = _all_explicit_indexes(db_path)
     command.downgrade(cfg, "0094_generation_run_takes")
     indexes_at_0094 = _all_explicit_indexes(db_path)
+    # Going below 0094 also undoes upstream's line, which drops the table its 0097 made.
+    assert set(indexes_at_0095) - set(indexes_at_0094) == {"translation_branch_holds"}
+    del indexes_at_0095["translation_branch_holds"]
     for table_name, names_0095 in indexes_at_0095.items():
         removed = expected_new_by_table.get(table_name, set())
         assert indexes_at_0094[table_name] == names_0095 - removed

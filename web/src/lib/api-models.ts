@@ -157,6 +157,18 @@ export type ForkedSessionRecord = SessionRecord & {
   copied_media_artifact_ids: string[];
 };
 
+export type BranchHold = {
+  id: string;
+  revision: number;
+  holder: string;
+  ref: string;
+  label: string;
+  created_at: string;
+  expires_at: string | null;
+  released_at: string | null;
+  attribution: Record<string, unknown>;
+};
+
 export type TranslationProjectBranch = {
   id: string;
   session_id: string;
@@ -169,6 +181,7 @@ export type TranslationProjectBranch = {
   status: string;
   trashed_at: string | null;
   translation_artifact_id: string | null;
+  holds?: BranchHold[];
   translation_status: 'ready' | 'running' | 'completed' | 'stale';
   active_translation_run_id: string | null;
   effective_target_language?: string;
@@ -210,7 +223,7 @@ type ProjectSettings = {
 export type ProjectOperation = {
   id: string;
   project_id: string;
-  action: 'translate' | 'generate' | 'export';
+  action: 'translate' | 'generate' | 'export' | 'refresh_outputs';
   export_kind: 'configured' | 'subtitles';
   status: string;
   preview_digest: string;
