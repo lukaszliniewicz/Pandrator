@@ -10,6 +10,10 @@ export type SubmissionDetail =
   components['schemas']['LinkSubmissionDetailResponse'];
 export type PublicReview =
   components['schemas']['PublicTranslationReviewResponse'];
+export type VisitorSubmissionSummary =
+  components['schemas']['PublicSubmissionSummary'];
+export type VisitorSubmissionDetail =
+  components['schemas']['PublicSubmissionDetailResponse'];
 const json = (body: unknown) => ({
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(body)
@@ -74,7 +78,8 @@ export const publicLinkApi = {
       changes: { segment_id: string; text: string }[];
       reviewer_label: string | null;
     },
-    attempt: ApiMutationAttempt
+    attempt: ApiMutationAttempt,
+    idempotencyKey?: string
   ) =>
     apiJson<{ submission_id: string; status: string; revision: number }>(
       `/public-links/${encodeURIComponent(id)}/submissions`,
@@ -83,9 +88,22 @@ export const publicLinkApi = {
         ...json(body),
         headers: {
           'Content-Type': 'application/json',
-          ...attempt.headersFor(id, body)
+          ...attempt.headersFor(id, body),
+          ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {})
         }
       }
+    ),
+  ownSubmissions: (id: string, offset = 0, limit = 25) =>
+    apiJson<{
+      items: VisitorSubmissionSummary[];
+      offset: number;
+      limit: number;
+    }>(
+      `/public-links/${encodeURIComponent(id)}/submissions?offset=${offset}&limit=${limit}`
+    ),
+  ownSubmission: (id: string, submissionId: string, offset = 0, limit = 50) =>
+    apiJson<VisitorSubmissionDetail>(
+      `/public-links/${encodeURIComponent(id)}/submissions/${encodeURIComponent(submissionId)}?offset=${offset}&limit=${limit}`
     ),
   submissions: (projectId: string, status = 'pending', offset = 0) =>
     apiJson<{ items: ReviewSubmission[] }>(
@@ -98,9 +116,11 @@ export const publicLinkApi = {
   decide: (
     detail: SubmissionDetail,
     action: 'accept' | 'reject',
-    attempt: ApiMutationAttempt
+    attempt: ApiMutationAttempt,
+    note?: string | null
   ) => {
     const id = detail.submission.submission_id;
+    const trimmed = action === 'reject' ? note?.trim() : undefined;
     const body = {
       expected_revision: detail.submission.revision,
       ...(action === 'accept'
@@ -109,7 +129,8 @@ export const publicLinkApi = {
             expected_document_revision: detail.document_revision,
             expected_selected_artifact_id: detail.selected_artifact_id
           }
-        : {})
+        : {}),
+      ...(trimmed ? { note: trimmed } : {})
     };
     return apiJson(`/link-submissions/${id}/${action}`, {
       method: 'POST',

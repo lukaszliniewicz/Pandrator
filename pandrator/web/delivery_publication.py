@@ -101,6 +101,7 @@ def publish_delivery_artifact(
     before_io: Callable[[], None],
     authorization_guard: Callable[[Session], None],
     cancel_event: threading.Event,
+    publication_guard: Callable[[Session], None] | None = None,
 ) -> Artifact:
     """Atomically move and register one rendered delivery artifact.
 
@@ -136,6 +137,8 @@ def publish_delivery_artifact(
         raise TypeError("before_io must be callable.")
     if not callable(authorization_guard):
         raise TypeError("authorization_guard must be callable.")
+    if publication_guard is not None and not callable(publication_guard):
+        raise TypeError("publication_guard must be callable or None.")
     if not isinstance(cancel_event, threading.Event):
         raise TypeError("cancel_event must be a threading.Event.")
 
@@ -168,6 +171,8 @@ def publish_delivery_artifact(
         with database.immediate_session() as session:
             _raise_if_cancelled(cancel_event)
             authorization_guard(session)
+            if publication_guard is not None:
+                publication_guard(session)
             _raise_if_cancelled(cancel_event)
 
             requested_destination.parent.mkdir(parents=True, exist_ok=True)

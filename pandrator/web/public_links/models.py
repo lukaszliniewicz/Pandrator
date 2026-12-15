@@ -80,7 +80,6 @@ class ProjectLinkSubmission(Base):
         CheckConstraint("revision >= 1", name="ck_project_link_submissions_revision"),
         UniqueConstraint(
             "link_id",
-            "browser_session_id",
             "request_key",
             name="uq_project_link_submissions_request",
         ),
@@ -100,3 +99,4 @@ class ProjectLinkSubmission(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reviewed_by_user_id: Mapped[str | None] = mapped_column(String(36))
     accepted_artifact_id: Mapped[str | None] = mapped_column(String(36))
+    rejection_note: Mapped[str | None] = mapped_column(String(2000))

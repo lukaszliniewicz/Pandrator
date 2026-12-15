@@ -45,7 +45,7 @@ from .project_visibility import project_ids_for_user
 
 _INJECTED = frozenset({"_job_id", "_lease_generation"})
 _LEASE_KEYS = frozenset({"job_id", "owner_id", "lease_generation"})
-_BRIDGES = frozenset({"workflow.continue"})
+_BRIDGES = frozenset({"workflow.continue", "outputs.refresh"})
 _BRIDGE_KEYS = frozenset({"generation_run_id", "operation", "segment_ids"}) | _INJECTED
 #: The explicit repair request freezes its four thresholds into the job payload.
 #: Bounds come from the settings policy so admission and storage agree.
@@ -493,6 +493,18 @@ def _check_payload(session: Session, payload: Mapping[str, Any], header: _JobHea
                 job_id=header.id,
                 session_id=repair_session_id,
             )
+        elif header.kind == "outputs.refresh":
+            if (
+                type(stored.get("session_id")) is not str
+                or stored["session_id"] != header.session_id
+                or not payload.keys() <= _BRIDGE_KEYS
+                or payload.get("operation") != "generate"
+                or type(payload.get("operation")) is not str
+                or type(payload.get("segment_ids")) is not list
+                or not payload["segment_ids"]
+                or not all(_identifier(value) for value in payload["segment_ids"])
+            ):
+                _deny()
         elif (
             type(stored.get("session_id")) is not str
             or stored["session_id"] != header.session_id

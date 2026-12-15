@@ -20,7 +20,13 @@ from .sound_mix_admission import assert_current_pins
 from .sound_mix_snapshot import PreparedSoundMix
 
 _ALLOWED_LEASE_KINDS = frozenset(
-    {"sound.mix", "generation.assemble", "export.create", "export.variant"}
+    {
+        "sound.mix",
+        "generation.assemble",
+        "export.create",
+        "export.variant",
+        "outputs.refresh",
+    }
 )
 
 

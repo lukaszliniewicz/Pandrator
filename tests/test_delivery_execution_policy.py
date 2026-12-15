@@ -603,6 +603,19 @@ def test_matching_child_scope_cannot_fall_back_to_primary_after_job_kind_drift(c
     assert not any("payload_json" in statement for statement in statements)
 
 
+def test_outputs_refresh_cannot_open_an_export_variant_child(case: Any):
+    actor = credential(case, "member").actor
+    job, payload = _job(case, actor, kind="outputs.refresh")
+    proof = _capture(case, actor, job, payload, entry="refresh_outputs")
+    with (
+        execution_actor_scope(actor),
+        _lease_scope(_lease(job)),
+        pytest.raises(AccessDenied),
+    ):
+        with delivery_child_scope(proof, "export_variant", deepcopy(payload)):
+            pytest.fail("outputs.refresh must not open an export_variant child scope")
+
+
 @pytest.mark.parametrize(
     "payload,entry",
     [

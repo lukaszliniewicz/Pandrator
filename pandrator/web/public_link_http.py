@@ -636,7 +636,14 @@ def request_allowed(request: Any, link_context: ProjectLinkContext, db: Database
         and own_link
         and (
             (rule == _PREFIX + "/public-links/<link_id>/review" and method == "GET")
-            or (rule == _PREFIX + "/public-links/<link_id>/submissions" and method == "POST")
+            or (
+                rule == _PREFIX + "/public-links/<link_id>/submissions"
+                and method in {"GET", "POST"}
+            )
+            or (
+                rule == _PREFIX + "/public-links/<link_id>/submissions/<submission_id>"
+                and method == "GET"
+            )
         )
     )
     suffix = rule[len(_PREFIX) :]

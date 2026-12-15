@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import shutil
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 from flask import jsonify, request
 from pydantic import (
@@ -17,6 +19,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .access.contracts import AccessContext, AccessDenied, ProjectAction, ProjectNotFound
@@ -24,10 +27,22 @@ from .access.session_policy import require_session_access
 from .access.translation_project_policy import require_translation_project_access
 from .http_serialization import job_payload
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
-from .models import TranslationProjectBranch
+from .models import TranslationBranchHold, TranslationProjectBranch
 from .project_readiness import enrich_project_payload
+from .review_holds import (
+    HoldRevisionConflict,
+    ReviewHoldLimit,
+    create_hold,
+    hold_payload,
+    holds_for_branch,
+    normalize_expiry,
+    open_work_for_session,
+    release_hold,
+)
 from .session_routes import session_project_memberships
 from .settings_policy import RevisionConflict
+from .subtitle_attribution import attribution_from_principal
+from .translation_branch_outputs import OUTPUT_KINDS, list_branch_outputs
 from .translation_branch_passages import (
     BranchPassageWriter,
     HeadMoved,
@@ -343,6 +358,119 @@ class BranchRevisionsResponse(BaseModel):
     items: list[BranchRevisionItem]
 
 
+class BranchHoldOverride(BaseModel):
+    operation_id: str
+    note: str
+    attribution: RevisionAttribution
+    created_at: str
+
+
+class BranchHold(BaseModel):
+    """Shape H of the shared contract."""
+
+    id: str
+    revision: int
+    holder: str
+    ref: str
+    label: str
+    created_at: str
+    expires_at: str | None
+    released_at: str | None
+    attribution: RevisionAttribution
+    release_note: str | None
+    release_attribution: RevisionAttribution | None
+    overrides: list[BranchHoldOverride]
+
+
+class BranchHoldWorkRun(BaseModel):
+    id: str
+    kind: str
+    status: str
+
+
+class BranchHoldWorkJob(BaseModel):
+    id: str
+    kind: str
+    status: str
+
+
+class BranchHoldOpenWork(BaseModel):
+    dispatch_runs: list[BranchHoldWorkRun]
+    jobs: list[BranchHoldWorkJob]
+
+
+class BranchHoldResponse(BaseModel):
+    """S5's answer for a created, replayed or released hold."""
+
+    hold: BranchHold
+    open_work: BranchHoldOpenWork | None = None
+
+
+class BranchHoldCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    holder: str = Field(min_length=1, max_length=80)
+    ref: str = Field(min_length=1, max_length=255)
+    label: str = Field(min_length=1, max_length=120)
+    expires_at: datetime | None = None
+    request_key: UUID
+
+    @field_validator("expires_at")
+    @classmethod
+    def expiry_is_representable(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        try:
+            normalize_expiry(value)
+        except (OverflowError, OSError, ValueError):
+            raise ValueError("expires_at cannot be converted to a valid UTC time.") from None
+        return value
+
+    @field_validator("holder", "ref", "label")
+    @classmethod
+    def trim_hold_text(cls, value: str) -> str:
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError("This field must contain 1 to its limit characters.")
+        return trimmed
+
+
+class BranchHoldReleaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(ge=1, strict=True)
+    note: str = Field(min_length=1, max_length=2_000)
+
+    @field_validator("note")
+    @classmethod
+    def trim_note(cls, value: str) -> str:
+        trimmed = value.strip()
+        if not trimmed:
+            raise ValueError("note must contain between 1 and 2000 characters.")
+        return trimmed
+
+
+class BranchHoldsResponse(BaseModel):
+    holds: list[BranchHold]
+
+
+class BranchOutput(BaseModel):
+    artifact_id: str
+    kind: Literal["dub_audio", "dub_video", "subtitles"]
+    sha256: str
+    size_bytes: int
+    created_at: str
+    source_translation_artifact_id: str | None
+    source_translation_revision: int | None
+    operation_id: str | None
+
+
+class BranchOutputsResponse(BaseModel):
+    """S7's answer, newest first."""
+
+    items: list[BranchOutput]
+
+
 PROJECT_SCHEMAS = {
     model.__name__: model
     for model in (
@@ -380,6 +508,17 @@ PROJECT_SCHEMAS = {
         BranchRevisionConflictError,
         BranchRevisionItem,
         BranchRevisionsResponse,
+        BranchHoldOverride,
+        BranchHold,
+        BranchHoldWorkRun,
+        BranchHoldWorkJob,
+        BranchHoldOpenWork,
+        BranchHoldResponse,
+        BranchHoldCreateRequest,
+        BranchHoldReleaseRequest,
+        BranchHoldsResponse,
+        BranchOutput,
+        BranchOutputsResponse,
     )
 }
 
@@ -595,6 +734,105 @@ def translation_project_paths() -> dict:
         "404": {"description": "Branch not found"},
         "422": {"description": "Invalid paging"},
     }
+    read_security = [
+        {"cookieAuth": []},
+        {"bearerToken": []},
+        {"nativeOAuth": ["app.read"]},
+    ]
+    write_security = [
+        {"cookieAuth": []},
+        {"bearerToken": []},
+        {"nativeOAuth": ["app.read", "app.write"]},
+    ]
+    holds = paths.setdefault("/api/v1/translation-branches/{branchId}/holds", {})
+    holds["get"] = {
+        "operationId": "listTranslationBranchHolds",
+        "security": read_security,
+        "parameters": [
+            {
+                "name": "include",
+                "in": "query",
+                "required": False,
+                "schema": {"type": "string", "enum": ["live", "all"]},
+                "description": "Use all to include released and expired holds.",
+            }
+        ],
+        "responses": {
+            "200": body(
+                "The branch's live review holds, or every hold with include=all",
+                "BranchHoldsResponse",
+            ),
+            "403": {"description": "Current action authority required"},
+            "404": {"description": "Branch not found"},
+            "422": {"description": "Invalid include value"},
+        },
+    }
+    holds["post"] = {
+        "operationId": "createTranslationBranchHold",
+        "security": write_security,
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/BranchHoldCreateRequest"}
+                }
+            },
+        },
+        "responses": {
+            "201": body("The created hold, or the stored hold for a replay", "BranchHoldResponse"),
+            "403": {"description": "Current action authority required"},
+            "404": {"description": "Branch not found"},
+            "409": body(
+                "This request_key was used with another body",
+                "BranchIdempotencyConflictError",
+            ),
+            "422": body("Invalid hold request", "BranchPassageValidationError"),
+        },
+    }
+    release = paths.setdefault(
+        "/api/v1/translation-branches/{branchId}/holds/{holdId}/release", {}
+    )
+    release["post"] = {
+        "operationId": "releaseTranslationBranchHold",
+        "security": write_security,
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/BranchHoldReleaseRequest"}
+                }
+            },
+        },
+        "responses": {
+            "200": body("The released hold", "BranchHoldResponse"),
+            "403": {"description": "Current action authority required"},
+            "404": {"description": "Branch or hold not found"},
+            "409": body("The hold changed since it was read", "BranchRevisionConflictError"),
+            "422": body("Invalid release request", "BranchPassageValidationError"),
+        },
+    }
+    outputs = paths.setdefault("/api/v1/translation-branches/{branchId}/outputs", {})
+    outputs["get"] = {
+        "operationId": "listTranslationBranchOutputs",
+        "security": read_security,
+        "parameters": [
+            {
+                "name": "kind",
+                "in": "query",
+                "required": True,
+                "schema": {"type": "string", "enum": list(OUTPUT_KINDS)},
+            }
+        ],
+        "responses": {
+            "200": body(
+                "The branch's outputs of one kind with the translation each came from",
+                "BranchOutputsResponse",
+            ),
+            "403": {"description": "Current action authority required"},
+            "404": {"description": "Branch not found"},
+            "422": {"description": "Invalid output kind"},
+        },
+    }
     return paths
 
 
@@ -642,13 +880,17 @@ def register_translation_project_routes(
             raise ValueError("view must be full or compact.")
         return view == "compact"
 
-    def authorize_branch(db, branch_id, action):
+    def authorize_branch_with_access(db, branch_id, action):
         branch = db.get(TranslationProjectBranch, branch_id)
         if branch is None:
             raise ProjectNotFound()
-        require_translation_project_access(
+        access = require_translation_project_access(
             db, access_context(), branch.project_id, action
         )
+        return branch, access
+
+    def authorize_branch(db, branch_id, action):
+        branch, _access = authorize_branch_with_access(db, branch_id, action)
         return branch
 
     def branch_page_params(default_limit: int) -> tuple[int, int]:
@@ -1011,6 +1253,193 @@ def register_translation_project_routes(
         except (KeyError, ValueError) as error:
             return failure(error)
 
+    @app.get("/api/v1/translation-branches/<branch_id>/holds")
+    @require_auth
+    def translation_branch_holds_get(branch_id):
+        include = str(request.args.get("include") or "")
+        if include not in {"", "live", "all"}:
+            return error_response(
+                "validation_error", "include must be live or all.", 422
+            )
+        try:
+            with services.database.snapshot_session() as db:
+                authorize_branch(db, branch_id, ProjectAction.READ)
+                resolve_branch(db, branch_id)
+                return jsonify(
+                    {
+                        "holds": holds_for_branch(
+                            db, branch_id, include_all=include == "all"
+                        )
+                    }
+                )
+        except AccessDenied:
+            return error_response("forbidden", "The requested action is not permitted.", 403)
+        except (KeyError, ValueError) as error:
+            return failure(error)
+
+    @app.post("/api/v1/translation-branches/<branch_id>/holds")
+    @require_auth
+    def translation_branch_hold_create(branch_id):
+        payload = parsed(BranchHoldCreateRequest)
+        if not isinstance(payload, dict):
+            return payload
+        acting = principal()
+        if acting is None:
+            return error_response("forbidden", "The requested action is not permitted.", 403)
+        expires_at = payload["expires_at"]
+        normalized_expiry = normalize_expiry(expires_at)
+        digest_payload = {
+            "branch_id": branch_id,
+            "holder": payload["holder"],
+            "ref": payload["ref"],
+            "label": payload["label"],
+            "expires_at": (
+                normalized_expiry.isoformat() if normalized_expiry is not None else None
+            ),
+        }
+        try:
+            request_key = str(payload["request_key"])
+            with services.database.immediate_session() as db:
+                branch, _access = authorize_branch_with_access(
+                    db, branch_id, ProjectAction.EDIT
+                )
+                existing_hold = db.scalar(
+                    select(TranslationBranchHold).where(
+                        TranslationBranchHold.branch_id == branch_id,
+                        TranslationBranchHold.request_key == request_key,
+                    )
+                )
+                if existing_hold is not None:
+                    matches = (
+                        existing_hold.holder == payload["holder"]
+                        and existing_hold.ref == payload["ref"]
+                        and existing_hold.label == payload["label"]
+                        and normalize_expiry(existing_hold.expires_at)
+                        == normalized_expiry
+                    )
+                    if not matches:
+                        raise IdempotencyConflict(
+                            "This request_key was used with a different hold request."
+                        )
+                    body = {"hold": hold_payload(existing_hold)}
+                    status = 201
+                    replayed = True
+                else:
+                    reservation = services.idempotency.begin(
+                        db,
+                        principal=acting,
+                        operation_id="createTranslationBranchHold",
+                        idempotency_key=request_key,
+                        payload=digest_payload,
+                    )
+                    if reservation.response is not None:
+                        body, status = reservation.response
+                        replayed = True
+                    else:
+                        replayed = False
+                        hold = create_hold(
+                            db,
+                            branch_id,
+                            holder=payload["holder"],
+                            ref=payload["ref"],
+                            label=payload["label"],
+                            expires_at=normalized_expiry,
+                            attribution=attribution_from_principal(acting),
+                            request_key=request_key,
+                        )
+                        body = {"hold": hold_payload(hold)}
+                        status = 201
+                        services.idempotency.complete(
+                            db,
+                            reservation,
+                            response=body,
+                            status_code=status,
+                            resource_kind="translation_branch_hold",
+                            resource_id=hold.id,
+                        )
+                body = {
+                    **body,
+                    "open_work": open_work_for_session(db, branch.session_id),
+                }
+            response = jsonify(body)
+            response.status_code = status
+            if replayed:
+                response.headers["Idempotency-Replayed"] = "true"
+            return response
+        except ReviewHoldLimit as error:
+            return error_response("too_many_holds", str(error), 409)
+        except IdempotencyConflict as error:
+            return error_response(
+                "idempotency_key_conflict", str(error), 409, {"retryable": error.retryable}
+            )
+        except IdempotencyInProgress as error:
+            return error_response(error.code, str(error), 409, {"retryable": error.retryable})
+        except AccessDenied:
+            return error_response("forbidden", "The requested action is not permitted.", 403)
+        except (KeyError, ValueError) as error:
+            return failure(error)
+
+    @app.post("/api/v1/translation-branches/<branch_id>/holds/<hold_id>/release")
+    @require_auth
+    def translation_branch_hold_release(branch_id, hold_id):
+        payload = parsed(BranchHoldReleaseRequest)
+        if not isinstance(payload, dict):
+            return payload
+        acting = principal()
+        if acting is None:
+            return error_response("forbidden", "The requested action is not permitted.", 403)
+        try:
+            with services.database.immediate_session() as db:
+                _branch, access = authorize_branch_with_access(
+                    db, branch_id, ProjectAction.EDIT
+                )
+                hold = db.get(TranslationBranchHold, hold_id)
+                if hold is None or hold.branch_id != branch_id:
+                    raise KeyError(hold_id)
+                creator = (hold.attribution_json or {}).get("actor") or {}
+                holder_user = creator.get("user_id") if isinstance(creator, dict) else None
+                is_holder = bool(holder_user) and holder_user == (
+                    acting.user_id or acting.subject
+                )
+                is_owner = access.workspace_role in {"owner", "admin"}
+                if not (is_holder or is_owner):
+                    raise AccessDenied()
+                hold = release_hold(
+                    db,
+                    hold,
+                    expected_revision=payload["expected_revision"],
+                    note=payload["note"],
+                    attribution=attribution_from_principal(acting, note=payload["note"]),
+                )
+                body = {"hold": hold_payload(hold)}
+            return jsonify(body)
+        except HoldRevisionConflict as error:
+            return error_response("revision_conflict", str(error), 409)
+        except AccessDenied:
+            return error_response("forbidden", "The requested action is not permitted.", 403)
+        except (KeyError, ValueError) as error:
+            return failure(error)
+
+    @app.get("/api/v1/translation-branches/<branch_id>/outputs")
+    @require_auth
+    def translation_branch_outputs_get(branch_id):
+        kind = str(request.args.get("kind") or "")
+        if kind not in OUTPUT_KINDS:
+            return error_response(
+                "validation_error",
+                "kind must be one of dub_audio, dub_video or subtitles.",
+                422,
+            )
+        try:
+            with services.database.snapshot_session() as db:
+                authorize_branch(db, branch_id, ProjectAction.READ)
+                branch, _project = resolve_branch(db, branch_id)
+                return jsonify(list_branch_outputs(db, branch, kind=kind))
+        except AccessDenied:
+            return error_response("forbidden", "The requested action is not permitted.", 403)
+        except (KeyError, ValueError) as error:
+            return failure(error)
+
     @app.post("/api/v1/translation-branches/<branch_id>/passages")
     @require_auth
     def translation_branch_passages_post(branch_id):
@@ -1046,6 +1475,8 @@ def register_translation_project_routes(
                 "head_moved", str(error), 409,
                 {"head": error.head, "conflicts": error.conflicts},
             )
+        except ReviewHoldLimit as error:
+            return error_response("too_many_holds", str(error), 409)
         except IdempotencyConflict as error:
             return error_response(
                 "idempotency_key_conflict", str(error), 409, {"retryable": error.retryable}

@@ -12,6 +12,7 @@ from pandrator.runtime import DataPaths
 
 from . import models as m
 from .multilingual_setup import read_setup
+from .review_holds import hold_summary, live_holds_by_branch
 from .translation_projects import (
     TranslationProjectConflict,
     get_session_project,
@@ -280,6 +281,7 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
     if any(row["record_id"] is None for row in branch_rows):
         raise TranslationProjectConflict("A language session is missing.")
     ids = [row["session_id"] for row in branch_rows]
+    holds_by_branch = live_holds_by_branch(session, [row["id"] for row in branch_rows])
     translations = select(m.Artifact.session_id, m.Artifact.id).where(
         m.Artifact.session_id.in_(ids),
         m.Artifact.role == "translation",
@@ -366,6 +368,10 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
                     if (selected_translations.get(sid) or current.get(sid))
                     else None,
                 ),
+                "holds": [
+                    hold_summary(hold)
+                    for hold in holds_by_branch.get(row["id"], [])
+                ],
                 "translation_status": (
                     "running"
                     if sid in dispatches or sid in active_jobs

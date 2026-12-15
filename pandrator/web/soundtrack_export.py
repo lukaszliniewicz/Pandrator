@@ -22,6 +22,7 @@ from .models import Artifact, new_id
 from .workflow_output_context import (
     check_output_io,
     output_io_options,
+    output_lineage_metadata,
     publish_output,
     require_output_access,
 )
@@ -73,7 +74,18 @@ def probe_soundtrack_media(
     )
     data = json.loads(result.stdout)
     streams = data.get("streams") or []
-    video = next((item for item in streams if item.get("codec_type") == "video"), None)
+    # An attached cover image is a video-codec stream in ffprobe's output,
+    # but it is not a playable video track: soundtrack and dub-video work
+    # must not treat cover art as video.
+    video = next(
+        (
+            item
+            for item in streams
+            if item.get("codec_type") == "video"
+            and not (item.get("disposition") or {}).get("attached_pic")
+        ),
+        None,
+    )
     audio = next((item for item in streams if item.get("codec_type") == "audio"), None)
     preferred = video or audio or {}
     try:
@@ -418,6 +430,14 @@ def ensure_soundtrack_master(
                 "duration_ms": samples * 1000 / SAMPLE_RATE,
                 "tail_extension_ms": tail_extension_ms,
                 "language": settings.get("target_language") or settings.get("language"),
+                # The speech carries the translation; the recording gives only
+                # the timeline or the original bed, so a soundtrack with speech
+                # takes the speech's lineage or none, never the recording's.
+                **output_lineage_metadata(
+                    handler,
+                    [speech.id] if speech is not None
+                    else [source.id] if source is not None else [],
+                ),
             },
         )
     finally:
@@ -524,6 +544,7 @@ def export_soundtrack_file(
                 "soundtrack_master_id": master.id,
                 "audio_language": audio_language or None,
                 "audio_language_origin": audio_language_origin,
+                **output_lineage_metadata(handler, [master.id]),
             },
         )
     finally:

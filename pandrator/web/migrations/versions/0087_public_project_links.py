@@ -160,6 +160,7 @@ def upgrade() -> None:
         sa.Column("reviewed_at", sa.DateTime(timezone=True)),
         sa.Column("reviewed_by_user_id", sa.String(36)),
         sa.Column("accepted_artifact_id", sa.String(36)),
+        sa.Column("rejection_note", sa.String(2000)),
         sa.ForeignKeyConstraint(["link_id"], ["project_links.id"], ondelete="CASCADE"),
         sa.CheckConstraint(
             "status IN ('pending', 'accepted', 'rejected')",
@@ -168,7 +169,6 @@ def upgrade() -> None:
         sa.CheckConstraint("revision >= 1", name="ck_project_link_submissions_revision"),
         sa.UniqueConstraint(
             "link_id",
-            "browser_session_id",
             "request_key",
             name="uq_project_link_submissions_request",
         ),

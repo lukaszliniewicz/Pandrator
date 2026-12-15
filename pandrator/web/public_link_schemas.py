@@ -28,6 +28,7 @@ UuidString = Annotated[
 ]
 LinkMode = Literal["manage_project", "review_translation"]
 SubmissionStatus = Literal["pending", "accepted", "rejected"]
+_MAX_OFFSET = 2**63 - 1
 
 
 class _StrictRequest(BaseModel):
@@ -114,8 +115,15 @@ class LinkSubmissionsQuery(BaseModel):
 class SubmissionDetailQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    offset: int = Field(default=0, ge=0)
+    offset: int = Field(default=0, ge=0, le=_MAX_OFFSET)
     limit: int = Field(default=50, ge=1, le=100)
+
+
+class PublicSubmissionListQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    offset: int = Field(default=0, ge=0, le=_MAX_OFFSET)
+    limit: int = Field(default=25, ge=1, le=100)
 
 
 class SubmissionAcceptRequest(_StrictRequest):
@@ -127,6 +135,7 @@ class SubmissionAcceptRequest(_StrictRequest):
 
 class SubmissionRejectRequest(_StrictRequest):
     expected_revision: int = Field(ge=1)
+    note: str | None = Field(default=None, max_length=2000)
 
 
 class ProjectLink(BaseModel):
@@ -181,6 +190,8 @@ class PublicTranslationReviewResponse(BaseModel):
     target_artifact_id: UuidString
     target_hash: str
     document_revision: int = Field(ge=1)
+    target_is_head: bool
+    head_revision: int = Field(ge=0)
     total: int = Field(ge=0)
     offset: int = Field(ge=0)
     limit: int = Field(ge=1, le=100)
@@ -203,6 +214,19 @@ class LinkSubmissionSummary(PublicTranslationSubmissionResponse):
     reviewed_at: str | None
     reviewed_by_user_id: UuidString | None
     accepted_artifact_id: UuidString | None
+    rejection_note: str | None
+
+
+class PublicSubmissionSummary(PublicTranslationSubmissionResponse):
+    reviewer_label: str | None
+    reviewed_at: str | None
+    rejection_note: str | None
+
+
+class PublicSubmissionsResponse(BaseModel):
+    items: list[PublicSubmissionSummary]
+    offset: int = Field(ge=0)
+    limit: int = Field(ge=1, le=100)
 
 
 class LinkSubmissionsResponse(BaseModel):
@@ -228,6 +252,15 @@ class LinkSubmissionDetailResponse(BaseModel):
     document_revision: int = Field(ge=1)
     target_composition_hash: str
     selected_artifact_id: UuidString | None
+    changes: list[SubmissionChangeDetail]
+    total: int = Field(ge=0)
+    offset: int = Field(ge=0)
+    limit: int = Field(ge=1, le=100)
+    source_unavailable: bool = False
+
+
+class PublicSubmissionDetailResponse(BaseModel):
+    submission: PublicSubmissionSummary
     changes: list[SubmissionChangeDetail]
     total: int = Field(ge=0)
     offset: int = Field(ge=0)
@@ -295,9 +328,12 @@ PUBLIC_LINK_SCHEMAS = {
         PublicTranslationReviewResponse,
         PublicTranslationSubmissionResponse,
         LinkSubmissionSummary,
+        PublicSubmissionSummary,
+        PublicSubmissionsResponse,
         LinkSubmissionsResponse,
         SubmissionChangeDetail,
         LinkSubmissionDetailResponse,
+        PublicSubmissionDetailResponse,
         ProjectLinkServiceModel,
         ProjectLinkService,
         ProjectLinkServiceWarning,

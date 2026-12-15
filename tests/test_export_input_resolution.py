@@ -378,6 +378,12 @@ class ExportInputResolutionTests(unittest.TestCase):
             payload,
             "Multiple assembled audio versions are available",
         )
+        # An ordinary export plan keeps the exact current-assembly check even
+        # when it names one of two active-plan siblings.
+        self.assert_rejected_before_output(
+            {**payload, "expected_assembly_artifact_id": current.id},
+            "planned with is no longer current",
+        )
         with self.database.session() as session:
             older_assembly = session.scalar(
                 select(OutputAssembly).where(OutputAssembly.artifact_id == older.id)

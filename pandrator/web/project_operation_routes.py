@@ -18,8 +18,16 @@ class OperationPreviewRequest(BaseModel):
 
     selected_branch_ids: list[StrictStr] = Field(min_length=1, max_length=20)
     expected_project_revision: StrictInt = Field(ge=1)
-    action: Literal["translate", "generate", "export"]
+    action: Literal["translate", "generate", "export", "refresh_outputs"]
     export_kind: Literal["configured", "subtitles"] = "configured"
+    expected_translation_artifact_ids: dict[str, StrictStr] | None = Field(
+        default=None, max_length=20
+    )
+    outputs: list[Literal["dub_audio", "dub_video", "subtitles"]] | None = Field(
+        default=None, min_length=1, max_length=3
+    )
+    override_hold_ids: list[StrictStr] | None = Field(default=None, max_length=50)
+    override_note: StrictStr | None = None
 
 
 class OperationExecuteRequest(BaseModel):
@@ -169,8 +177,12 @@ def register_project_operation_routes(app, context) -> None:
         except (IdempotencyConflict, IdempotencyInProgress) as error:
             return context.guards.error_response(error.code, services.redactor.redact(error), 409)
         except (ProjectOperationError, WorkflowPlanError) as error:
+            details = getattr(error, "details", None)
             return context.guards.error_response(
-                error.code, services.redactor.redact(error), error.status_code
+                error.code,
+                services.redactor.redact(error),
+                error.status_code,
+                details=details or None,
             )
         except RevisionConflict as error:
             return context.guards.error_response(
@@ -202,6 +214,10 @@ def register_project_operation_routes(app, context) -> None:
                 expected_project_revision=body.expected_project_revision,
                 action=body.action,
                 export_kind=body.export_kind,
+                expected_translation_artifact_ids=body.expected_translation_artifact_ids,
+                outputs=body.outputs,
+                override_hold_ids=body.override_hold_ids or [],
+                override_note=body.override_note or "",
                 principal=principal,
                 target_identity=target,
                 idempotency_key=request.headers.get("Idempotency-Key"),

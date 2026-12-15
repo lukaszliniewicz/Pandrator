@@ -147,6 +147,10 @@ ACTION_CATALOG = ActionCatalog(
         ActionSpec("pandrator_get_translation_project", "Inspect a multilingual project", "GetTranslationProjectInput", RiskClass.READ, "app.read", "getSessionTranslationProject", "GET", "/api/v1/sessions/{sessionId}/translation-project", True),
         ActionSpec("pandrator_create_translation_project", "Create a multilingual project", "CreateTranslationProjectInput", RiskClass.WRITE, "app.write", "createSessionTranslationProject", "POST", "/api/v1/sessions/{sessionId}/translation-project", True, requires_idempotency=True),
         ActionSpec("pandrator_create_translation_branches", "Create independent language branches", "CreateTranslationBranchesInput", RiskClass.WRITE, "app.write", "createTranslationProjectBranches", "POST", "/api/v1/translation-projects/{projectId}/branches", True, requires_idempotency=True),
+        ActionSpec("pandrator_create_translation_branch_hold", "Hold a translation branch for review", "CreateTranslationBranchHoldInput", RiskClass.WRITE, "app.write", "createTranslationBranchHold", "POST", "/api/v1/translation-branches/{branchId}/holds", True, requires_idempotency=True),
+        ActionSpec("pandrator_release_translation_branch_hold", "Release a translation branch review hold", "ReleaseTranslationBranchHoldInput", RiskClass.WRITE, "app.write", "releaseTranslationBranchHold", "POST", "/api/v1/translation-branches/{branchId}/holds/{holdId}/release", True),
+        ActionSpec("pandrator_list_translation_branch_holds", "List a branch's review holds", "ListTranslationBranchHoldsInput", RiskClass.READ, "app.read", "listTranslationBranchHolds", "GET", "/api/v1/translation-branches/{branchId}/holds", True),
+        ActionSpec("pandrator_list_translation_branch_outputs", "List a branch's outputs with their translation lineage", "ListTranslationBranchOutputsInput", RiskClass.READ, "app.read", "listTranslationBranchOutputs", "GET", "/api/v1/translation-branches/{branchId}/outputs", True),
         ActionSpec(
             "pandrator_preview_translation_project_operation",
             "Preview a translation-project operation",
