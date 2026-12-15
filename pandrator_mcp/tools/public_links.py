@@ -11,6 +11,13 @@ from ..public_link_actions import PUBLIC_LINK_OPERATIONS, PublicLinkOperation
 from ..results import ToolOutcome
 
 
+def _sparse_arguments(model: type[Any], values: dict[str, Any]) -> dict[str, Any]:
+    for name, field in model.model_fields.items():
+        if not field.is_required() and values.get(name) is None:
+            values.pop(name, None)
+    return values
+
+
 def _register(
     server: Any,
     runtime: McpRuntime,
@@ -20,8 +27,11 @@ def _register(
     annotations: Any,
 ) -> None:
     def handler(current: McpRuntime, arguments: Any) -> ToolOutcome:
+        values = _sparse_arguments(
+            operation.model, arguments.model_dump(mode="json", exclude_unset=True)
+        )
         result = current.require_application().public_link_request(
-            operation.action, arguments.model_dump(mode="json")
+            operation.action, values
         )
         return ToolOutcome(result=result)
 
@@ -29,7 +39,15 @@ def _register(
         mode = values.pop("response_mode", "standard")
         if mode not in {"standard", "structured"}:
             raise ValueError("response_mode must be standard or structured.")
-        return response(validated_call(handler, runtime, operation.model, values), mode)
+        return response(
+            validated_call(
+                handler,
+                runtime,
+                operation.model,
+                _sparse_arguments(operation.model, values),
+            ),
+            mode,
+        )
 
     parameters: list[inspect.Parameter] = []
     annotations_map: dict[str, Any] = {"return": dict[str, Any]}

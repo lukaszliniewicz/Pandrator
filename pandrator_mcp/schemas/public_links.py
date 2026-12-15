@@ -71,6 +71,7 @@ class ReviewLinkSubmissionInput(PublicLinkToolInput):
     expected_document_revision: int | None = Field(default=None, ge=1)
     expected_selected_artifact_id: _Identifier | None = None
     idempotency_key: str = Field(pattern=_UUID)
+    note: str | None = Field(default=None, max_length=2000)
 
     @model_validator(mode="after")
     def validate_review_guards(self) -> ReviewLinkSubmissionInput:
@@ -83,6 +84,8 @@ class ReviewLinkSubmissionInput(PublicLinkToolInput):
             missing = [name for name in guarded_fields if getattr(self, name) is None]
             if missing:
                 raise ValueError("Accepting a submission requires all expected source guards.")
+            if "note" in self.model_fields_set:
+                raise ValueError("Accepting a submission does not take a rejection note.")
         elif any(name in self.model_fields_set for name in guarded_fields):
             raise ValueError("Rejecting a submission does not accept source guards.")
         return self

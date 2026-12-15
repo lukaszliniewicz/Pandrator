@@ -194,6 +194,34 @@ def test_defaults_and_reject_review_keep_requests_minimal() -> None:
     assert call["body"] == {"expected_revision": 1}
     assert call["headers"] == {"Idempotency-Key": _IDEMPOTENCY_UUID}
 
+    client.public_link_request(
+        "review_link_submission",
+        {
+            "submission_id": "submission-one",
+            "action": "reject",
+            "expected_revision": 1,
+            "idempotency_key": _IDEMPOTENCY_UUID,
+            "note": "Please use the glossary.",
+        },
+    )
+    assert client.calls[-1]["body"] == {
+        "expected_revision": 1,
+        "note": "Please use the glossary.",
+    }
+    with pytest.raises(ValidationError):
+        ReviewLinkSubmissionInput.model_validate(
+            {
+                "submission_id": "submission-one",
+                "action": "accept",
+                "expected_revision": 1,
+                "expected_source_hash": "a" * 64,
+                "expected_document_revision": 7,
+                "expected_selected_artifact_id": "artifact-one",
+                "idempotency_key": _IDEMPOTENCY_UUID,
+                "note": "not for acceptance",
+            }
+        )
+
 
 def test_create_returns_the_server_url_once_without_rewriting_it() -> None:
     response = {"id": "link-one", "url": "https://example.invalid/one-time-link/REDACTED"}

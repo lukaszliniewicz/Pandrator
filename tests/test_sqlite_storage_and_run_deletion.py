@@ -349,25 +349,38 @@ def test_0095_fresh_and_legacy_upgrade_cover_all_foreign_keys_and_query_plans(
     for index_name, table_name, _cols in EXPECTED_0095_INDEXES:
         assert index_name in fresh_indexes[table_name]
 
-    # The fork and upstream both shipped a 0095. A database from either line, or one
-    # stopped between them, gets the other line's steps and the same schema.
-    fork, upstream = "0097_recast_audio_version_segments", "0095_revision_attribution"
-    for number, shipped in enumerate([(fork,), (upstream,), (fork, upstream)]):
-        path = tmp_path / f"shipped-{number}.sqlite3"
-        config = _alembic_config(path)
-        for revision in shipped:
-            command.upgrade(config, revision)
-        if len(shipped) == 1:
-            missing = {fork, upstream} - set(shipped)
-            assert missing < {name for name, _ in _pending_upgrade_steps(config, shipped[0])}
-        upgrade_database(path)
-        assert _all_explicit_indexes(path) == fresh_indexes
-        with closing(sqlite3.connect(path)) as conn:
-            assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
-                (SCHEMA_HEAD,)
-            ]
-            columns = {row[1] for row in conn.execute("PRAGMA table_info(document_revisions)")}
-            assert "attribution_json" in columns
+    # The fork and upstream both shipped a 0095, then a migration after each line's
+    # head. A database from either line, or one stopped between them, gets the other
+    # line's steps and the same schema.
+    pairs = [
+        ("0097_recast_audio_version_segments", "0095_revision_attribution"),
+        ("0098_join_revision_attribution", "0096_link_submission_note"),
+    ]
+    for pair, (fork, upstream) in enumerate(pairs):
+        for number, shipped in enumerate([(fork,), (upstream,), (fork, upstream)]):
+            path = tmp_path / f"shipped-{pair}-{number}.sqlite3"
+            config = _alembic_config(path)
+            for revision in shipped:
+                command.upgrade(config, revision)
+            if len(shipped) == 1:
+                missing = {fork, upstream} - set(shipped)
+                pending = {name for name, _ in _pending_upgrade_steps(config, shipped[0])}
+                assert missing < pending
+            upgrade_database(path)
+            assert _all_explicit_indexes(path) == fresh_indexes
+            with closing(sqlite3.connect(path)) as conn:
+                assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
+                    (SCHEMA_HEAD,)
+                ]
+                columns = {
+                    row[1] for row in conn.execute("PRAGMA table_info(document_revisions)")
+                }
+                assert "attribution_json" in columns
+                columns = {
+                    row[1]
+                    for row in conn.execute("PRAGMA table_info(project_link_submissions)")
+                }
+                assert "rejection_note" in columns
 
     # Genuine populated pre-0095 fixture upgrade: created before any new ORM index=True
     # declarations existed, so any entry omitted from 0095_foreign_key_indexes.INDEXES

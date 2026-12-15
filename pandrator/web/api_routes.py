@@ -883,7 +883,12 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     from .public_links.service import PublicLinkService
 
     public_links = PublicLinkService(services.database, services.auth, services.audit)
-    public_reviews = PublicTranslationReviewService(services.database, services.subtitle_review, services.audit)
+    public_reviews = PublicTranslationReviewService(
+        services.database,
+        services.subtitle_review,
+        services.audit,
+        services.idempotency,
+    )
     context.guards.app.extensions["pandrator_public_links"] = public_links
     context.guards.app.extensions["pandrator_public_reviews"] = public_reviews
     register_public_link_routes(app, context, public_links, public_reviews)

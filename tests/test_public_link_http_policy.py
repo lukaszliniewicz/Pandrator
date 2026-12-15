@@ -303,6 +303,23 @@ def test_reviewer_closed_operation_set(case: Case) -> None:
             method,
             arguments={"link_id": new_id()},
         )
+    for rule, arguments in [
+        (
+            "/api/v1/public-links/<link_id>/submissions",
+            {"link_id": created["link"]["id"]},
+        ),
+        (
+            "/api/v1/public-links/<link_id>/submissions/<submission_id>",
+            {"link_id": created["link"]["id"], "submission_id": new_id()},
+        ),
+    ]:
+        assert allowed(case, context, rule, arguments=arguments)
+        denied(
+            case,
+            context,
+            rule,
+            arguments={**arguments, "link_id": new_id()},
+        )
     assert allowed(case, context, "/api/v1/auth/status")
     for rule, arguments in [
         ("/api/v1/sessions/<session_id>", {"session_id": case.source_id}),

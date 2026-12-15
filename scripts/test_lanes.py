@@ -582,6 +582,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_web_update_maintenance.py",
         "tests/test_generation_plan_review.py",
         "tests/test_generation_display_subtitles.py",
+        "tests/test_recast_audio_version_scaling.py",
     ),
     "web-08-serial": (
         "tests/test_comparison_exports.py",
@@ -958,7 +959,6 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_export_subtitle_selection.py",
         "tests/test_export_subtitle_issues.py",
         "tests/test_generation_reads_and_snapshots.py",
-        "tests/test_recast_audio_version_scaling.py",
         "tests/test_installed_wheel_upgrade.py",
         "tests/test_job_resource_scheduling.py",
         "tests/test_job_storage_wait.py",
@@ -977,6 +977,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_public_link_resources.py",
         "tests/test_public_link_routes.py",
         "tests/test_public_login_protection.py",
+        "tests/test_public_translation_links_http.py",
         "tests/test_public_translation_submissions.py",
         "tests/test_release_upgrade_preservation.py",
         "tests/test_security_event_log.py",

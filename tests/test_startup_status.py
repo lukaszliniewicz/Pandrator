@@ -27,7 +27,7 @@ from pandrator.web.database import SCHEMA_HEAD, upgrade_database
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/schema-0089-cast-book.sql.gz"
-STEPS_BETWEEN_0089_AND_HEAD = 10
+STEPS_BETWEEN_0089_AND_HEAD = 12
 KILLED_STEPS = ("0090_revision_block_lists", "0092_block_content_hash", "0093_performance_plan_entries")
 COUNTED_TABLES = (
     "generation_segments",
@@ -381,12 +381,14 @@ def test_an_upgrade_reports_its_steps_and_its_log(tmp_path: Path, monkeypatch, c
         "0093_performance_plan_entries",
         "0094_generation_run_takes",
         "0095_revision_attribution",
+        "0096_link_submission_note",
         "0095_foreign_key_indexes",
         "0096_generation_read_summary_columns",
         "0097_recast_audio_version_segments",
         "0098_join_revision_attribution",
+        "0099_join_link_submission_note",
     ]
-    assert indexes == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    assert indexes == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     assert steps
     assert any(
         write["detail"] == "Moved the entries of 5 performance plans." for write in writes
@@ -394,7 +396,7 @@ def test_an_upgrade_reports_its_steps_and_its_log(tmp_path: Path, monkeypatch, c
     # The reference check after the last step reads the whole database and
     # says so, instead of leaving the last step standing for minutes.
     assert any(
-        write["step"] == "0098_join_revision_attribution"
+        write["step"] == "0099_join_link_submission_note"
         and write["detail"] == "Checking every reference in the upgraded database."
         for write in writes
     )
@@ -405,6 +407,7 @@ def test_an_upgrade_reports_its_steps_and_its_log(tmp_path: Path, monkeypatch, c
     assert "Running upgrade 0095_foreign_key_indexes -> 0096_generation_read_summary_columns" in errors
     assert "Running upgrade 0096_generation_read_summary_columns -> 0097_recast_audio_version_segments" in errors
     assert "Running upgrade 0094_generation_run_takes -> 0095_revision_attribution" in errors
+    assert "Running upgrade 0095_revision_attribution -> 0096_link_submission_note" in errors
     assert "Migrating 98 plan blocks." in errors
     assert "Filling the revision block lists." in errors
     assert "Rebuilding the block indexes." in errors

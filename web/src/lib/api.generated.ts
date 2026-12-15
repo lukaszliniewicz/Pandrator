@@ -1992,10 +1992,28 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** @description List this visitor session's own submissions for the matching link, newest first, with status and any rejection note. */
+        get: operations["listPublicTranslationSubmissions"];
         put?: never;
         /** @description Save bounded text corrections through the matching link-bound cookie. The reviewer label is supplied attribution, not verified identity. */
         post: operations["submitPublicTranslationReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public-links/{linkId}/submissions/{submissionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read one of this visitor session's own submissions for the matching link, including its corrected passages and rejection note. */
+        get: operations["getPublicTranslationSubmission"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7952,6 +7970,8 @@ export interface components {
             link_id: string;
             /** Link Label */
             link_label: string;
+            /** Rejection Note */
+            rejection_note: string | null;
             /** Reviewed At */
             reviewed_at: string | null;
             /** Reviewed By User Id */
@@ -9664,10 +9684,60 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /** PublicSubmissionDetailResponse */
+        PublicSubmissionDetailResponse: {
+            /** Changes */
+            changes: components["schemas"]["SubmissionChangeDetail"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /**
+             * Source Unavailable
+             * @default false
+             */
+            source_unavailable?: boolean;
+            submission: components["schemas"]["PublicSubmissionSummary"];
+            /** Total */
+            total: number;
+        };
+        /** PublicSubmissionSummary */
+        PublicSubmissionSummary: {
+            /** Change Count */
+            change_count: number;
+            /** Created At */
+            created_at: string;
+            /** Rejection Note */
+            rejection_note: string | null;
+            /** Reviewed At */
+            reviewed_at: string | null;
+            /** Reviewer Label */
+            reviewer_label: string | null;
+            /** Revision */
+            revision: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "accepted" | "rejected";
+            /** Submission Id */
+            submission_id: string;
+        };
+        /** PublicSubmissionsResponse */
+        PublicSubmissionsResponse: {
+            /** Items */
+            items: components["schemas"]["PublicSubmissionSummary"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+        };
         /** PublicTranslationReviewResponse */
         PublicTranslationReviewResponse: {
             /** Document Revision */
             document_revision: number;
+            /** Head Revision */
+            head_revision: number;
             /** Items */
             items: components["schemas"]["PublicReviewItem"][];
             /** Label */
@@ -9689,6 +9759,8 @@ export interface components {
             target_artifact_id: string;
             /** Target Hash */
             target_hash: string;
+            /** Target Is Head */
+            target_is_head: boolean;
             /** Total */
             total: number;
         };
@@ -11802,6 +11874,11 @@ export interface components {
         SubmissionRejectRequest: {
             /** Expected Revision */
             expected_revision: number;
+            /**
+             * Note
+             * @default null
+             */
+            note?: string | null;
         };
         /** SubtitleAlignRequest */
         SubtitleAlignRequest: {
@@ -18642,6 +18719,76 @@ export interface operations {
             };
         };
     };
+    listPublicTranslationSubmissions: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header: {
+                /** @description Select the matching HttpOnly visitor cookie; this ID alone grants no access. */
+                "X-Pandrator-Project-Link": string;
+            };
+            path: {
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current bounded result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSubmissionsResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Current resource authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unavailable or not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Current revision or source conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds its bounded limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid bounded request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     submitPublicTranslationReview: {
         parameters: {
             query?: never;
@@ -18670,6 +18817,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicTranslationSubmissionResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Current resource authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unavailable or not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Current revision or source conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds its bounded limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid bounded request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getPublicTranslationSubmission: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header: {
+                /** @description Select the matching HttpOnly visitor cookie; this ID alone grants no access. */
+                "X-Pandrator-Project-Link": string;
+            };
+            path: {
+                linkId: string;
+                submissionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current bounded result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSubmissionDetailResponse"];
                 };
             };
             /** @description Authentication required */

@@ -5488,6 +5488,17 @@
             "title": "Link Label",
             "type": "string"
           },
+          "rejection_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejection Note"
+          },
           "reviewed_at": {
             "anyOf": [
               {
@@ -5562,7 +5573,8 @@
           "reviewer_label_verified",
           "reviewed_at",
           "reviewed_by_user_id",
-          "accepted_artifact_id"
+          "accepted_artifact_id",
+          "rejection_note"
         ],
         "title": "LinkSubmissionSummary",
         "type": "object"
@@ -9907,11 +9919,168 @@
         "title": "PublicSharingSettingsResponse",
         "type": "object"
       },
+      "PublicSubmissionDetailResponse": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/SubmissionChangeDetail"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "source_unavailable": {
+            "default": false,
+            "title": "Source Unavailable",
+            "type": "boolean"
+          },
+          "submission": {
+            "$ref": "#/components/schemas/PublicSubmissionSummary"
+          },
+          "total": {
+            "minimum": 0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "submission",
+          "changes",
+          "total",
+          "offset",
+          "limit"
+        ],
+        "title": "PublicSubmissionDetailResponse",
+        "type": "object"
+      },
+      "PublicSubmissionSummary": {
+        "properties": {
+          "change_count": {
+            "minimum": 0,
+            "title": "Change Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "rejection_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejection Note"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "reviewer_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Label"
+          },
+          "revision": {
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "accepted",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submission_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "title": "Submission Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submission_id",
+          "status",
+          "revision",
+          "change_count",
+          "created_at",
+          "reviewer_label",
+          "reviewed_at",
+          "rejection_note"
+        ],
+        "title": "PublicSubmissionSummary",
+        "type": "object"
+      },
+      "PublicSubmissionsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicSubmissionSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "offset",
+          "limit"
+        ],
+        "title": "PublicSubmissionsResponse",
+        "type": "object"
+      },
       "PublicTranslationReviewResponse": {
         "properties": {
           "document_revision": {
             "minimum": 1,
             "title": "Document Revision",
+            "type": "integer"
+          },
+          "head_revision": {
+            "minimum": 0,
+            "title": "Head Revision",
             "type": "integer"
           },
           "items": {
@@ -9966,6 +10135,10 @@
             "title": "Target Hash",
             "type": "string"
           },
+          "target_is_head": {
+            "title": "Target Is Head",
+            "type": "boolean"
+          },
           "total": {
             "minimum": 0,
             "title": "Total",
@@ -9980,6 +10153,8 @@
           "target_artifact_id",
           "target_hash",
           "document_revision",
+          "target_is_head",
+          "head_revision",
           "total",
           "offset",
           "limit",
@@ -15273,6 +15448,19 @@
             "minimum": 1,
             "title": "Expected Revision",
             "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Note"
           }
         },
         "required": [
@@ -26061,6 +26249,88 @@
       }
     },
     "/api/v1/public-links/{linkId}/submissions": {
+      "get": {
+        "description": "List this visitor session's own submissions for the matching link, newest first, with status and any rejection note.",
+        "operationId": "listPublicTranslationSubmissions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "linkId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Select the matching HttpOnly visitor cookie; this ID alone grants no access.",
+            "in": "header",
+            "name": "X-Pandrator-Project-Link",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicSubmissionsResponse"
+                }
+              }
+            },
+            "description": "Current bounded result"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Current resource authority required"
+          },
+          "404": {
+            "description": "Unavailable or not found"
+          },
+          "409": {
+            "description": "Current revision or source conflict"
+          },
+          "413": {
+            "description": "Request body exceeds its bounded limit"
+          },
+          "422": {
+            "description": "Invalid bounded request"
+          }
+        },
+        "security": [
+          {
+            "projectLinkSession": []
+          }
+        ],
+        "x-project-link-cookie": "pandrator_link_<linkId without hyphens>",
+        "x-required-scopes": []
+      },
       "post": {
         "description": "Save bounded text corrections through the matching link-bound cookie. The reviewer label is supplied attribution, not verified identity.",
         "operationId": "submitPublicTranslationReview",
@@ -26149,6 +26419,99 @@
           }
         ],
         "x-max-content-length": 262144,
+        "x-project-link-cookie": "pandrator_link_<linkId without hyphens>",
+        "x-required-scopes": []
+      }
+    },
+    "/api/v1/public-links/{linkId}/submissions/{submissionId}": {
+      "get": {
+        "description": "Read one of this visitor session's own submissions for the matching link, including its corrected passages and rejection note.",
+        "operationId": "getPublicTranslationSubmission",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "linkId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "submissionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Select the matching HttpOnly visitor cookie; this ID alone grants no access.",
+            "in": "header",
+            "name": "X-Pandrator-Project-Link",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicSubmissionDetailResponse"
+                }
+              }
+            },
+            "description": "Current bounded result"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Current resource authority required"
+          },
+          "404": {
+            "description": "Unavailable or not found"
+          },
+          "409": {
+            "description": "Current revision or source conflict"
+          },
+          "413": {
+            "description": "Request body exceeds its bounded limit"
+          },
+          "422": {
+            "description": "Invalid bounded request"
+          }
+        },
+        "security": [
+          {
+            "projectLinkSession": []
+          }
+        ],
         "x-project-link-cookie": "pandrator_link_<linkId without hyphens>",
         "x-required-scopes": []
       }

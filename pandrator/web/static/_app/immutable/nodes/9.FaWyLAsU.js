@@ -1,0 +1,1 @@
+import"../chunks/DsnmJJEf.js";import"../chunks/Drz97NcO.js";import{a as m,c as t,g as s,r as i}from"../chunks/57wym1z-.js";import{A as c}from"../chunks/CMD-iCUz.js";var d=t('<div class="mx-auto max-w-7xl"><!></div>');function l(a){var o=d(),r=s(o);c(r,{mode:"rvc",onback:()=>history.back()}),i(o),m(a,o)}export{l as component};
