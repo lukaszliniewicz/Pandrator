@@ -82,12 +82,17 @@ def resolve_workflow_stage_in_session(
     settings: dict[str, Any] | None,
     *,
     continuation: bool,
+    resolved_snapshot: dict[str, Any] | None = None,
 ) -> ResolvedWorkflowStage:
 
     # Resolve persisted defaults before the run is enqueued.  The resulting
     # snapshot is immutable job input: later settings edits affect only
     # future runs, and Run Now values still take highest precedence.
-    from .settings_policy import adapt_runtime_settings, normalize_subtitle_limit_override
+    from .settings_policy import (
+        adapt_runtime_settings,
+        normalize_subtitle_limit_override,
+        stable_hash,
+    )
     from .source_narration_settings import validate_source_narration_settings
     from .workspace_settings import WorkspaceSettingsService
 
@@ -144,12 +149,30 @@ def resolve_workflow_stage_in_session(
         for section in requested_sections
         if isinstance(run_values.get(section), dict)
     }
-    resolved, settings_hash = WorkspaceSettingsService(context.database()).resolve_in_session(
-        session,
-        session_id,
-        requested_sections,
-        structured_override,
-    )
+    if resolved_snapshot is not None:
+        if not isinstance(resolved_snapshot, dict):
+            raise ValueError("A resolved settings snapshot is required.")
+        resolved = {}
+        for section in requested_sections:
+            supplied = resolved_snapshot.get(section)
+            if not isinstance(supplied, dict):
+                raise ValueError(
+                    f"The resolved settings snapshot has no {section} section."
+                )
+            section_override = structured_override.get(section) or {}
+            if section == "subtitles":
+                section_override = normalize_subtitle_limit_override(section_override)
+            resolved[section] = {**deepcopy(supplied), **section_override}
+        settings_hash = stable_hash(resolved)
+    else:
+        resolved, settings_hash = WorkspaceSettingsService(
+            context.database()
+        ).resolve_in_session(
+            session,
+            session_id,
+            requested_sections,
+            structured_override,
+        )
     flattened: dict[str, Any] = {}
     for section in requested_sections:
         if stage_key == "prepare_text" and section == "tts":

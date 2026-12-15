@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import threading
 from collections.abc import Callable
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -586,6 +587,8 @@ def refresh_video_tail_state_for_duration(
     paths: Any,
     session_id: str,
     duration_ms: int | None,
+    *,
+    resolved_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Overrun state for one concrete assembled duration under policy ask."""
     if not isinstance(duration_ms, int) or isinstance(duration_ms, bool) or duration_ms <= 0:
@@ -594,9 +597,12 @@ def refresh_video_tail_state_for_duration(
     from .source_resolution import resolve_media_source
 
     with database.snapshot_session() as session:
-        output_settings = workspace_settings.get_in_session(
-            session, session_id, "output"
-        )["effective"]
+        if resolved_snapshot is not None:
+            output_settings = dict(resolved_snapshot.get("output") or {})
+        else:
+            output_settings = workspace_settings.get_in_session(
+                session, session_id, "output"
+            )["effective"]
         if output_settings.get("audio_match_source_duration", True) is False:
             return None
         policy = str(output_settings.get("video_tail_extension_policy") or "ask")
@@ -759,14 +765,25 @@ def _stamp_refresh_export_outputs(
     translation_id: str,
     translation_revision: int | None,
     operation_id: str,
-) -> None:
-    """Stamp one completed export and persist its receipt atomically."""
+    session_id: str,
+) -> list[str]:
+    """Stamp one completed export and persist its receipt atomically.
+
+    The receipt transaction re-proves the worker's live lease before it
+    changes anything, and stamps only artifacts that are still current.
+    Returns exactly the IDs it validated and stamped.
+    """
+    from .workspace import _require_live_inline_job_lease
+
     with handler.database.immediate_session() as session:
+        _require_live_inline_job_lease(session, session_id, job_id)
         stamped: list[str] = []
         for artifact_id in artifact_ids:
             artifact = session.get(Artifact, str(artifact_id))
-            if artifact is None:
-                continue
+            if artifact is None or artifact.state != "current":
+                raise RevisionConflict(
+                    "A refresh output is no longer current."
+                )
             metadata = dict(artifact.metadata_json or {})
             if metadata.get("source_translation_artifact_id") != translation_id:
                 branch = session.get(TranslationProjectBranch, branch_id)
@@ -785,7 +802,7 @@ def _stamp_refresh_export_outputs(
             stamped.append(artifact.id)
         job = session.get(Job, job_id)
         if job is None:
-            return
+            raise RevisionConflict("The refresh job is no longer available.")
         result = dict(job.result_json) if isinstance(job.result_json, dict) else {}
         receipts = result.get("refresh_export_receipts")
         receipts = dict(receipts) if isinstance(receipts, dict) else {}
@@ -793,6 +810,7 @@ def _stamp_refresh_export_outputs(
         result["refresh_export_receipts"] = receipts
         job.result_json = result
         job.updated_at = utcnow()
+        return stamped
 
 
 def _load_refresh_export_receipts(
@@ -937,23 +955,47 @@ def refresh_settings_fingerprint(
     return stable_hash(layers)
 
 
-def _validate_refresh_settings(
+def capture_refresh_settings(
+    settings_service: Any, session: Session, session_id: str
+) -> tuple[dict[str, Any], str]:
+    """Resolve settings and fingerprint their stored layers in one session.
+
+    Callers pass a snapshot (or writer) session, so the resolved snapshot
+    and the fingerprint always describe the same committed settings version.
+    """
+    resolved, _settings_hash = settings_service.resolve_in_session(
+        session, session_id
+    )
+    fingerprint = refresh_settings_fingerprint(
+        settings_service, session, session_id
+    )
+    return resolved, fingerprint
+
+
+def _validated_refresh_settings_snapshot(
     handler: Any, session_id: str, payload: dict[str, Any]
-) -> None:
-    """Reject stored settings drift after the preview, including on resume."""
+) -> dict[str, Any]:
+    """Resolve and validate one stage's settings in a single snapshot.
+
+    The resolved snapshot is returned for the stage to use verbatim, so a
+    settings edit committing after this snapshot cannot change what the
+    stage publishes. The stored-layer fingerprint is compared in the same
+    snapshot, keeping synthesis from invalidating the approval by changing
+    derived effective defaults.
+    """
     expected = str(payload.get("settings_fingerprint") or "")
-    if not expected:
-        return
     from .workspace_settings import WorkspaceSettingsService
 
+    settings_service = WorkspaceSettingsService(handler.database)
     with handler.database.snapshot_session() as session:
-        current = refresh_settings_fingerprint(
-            WorkspaceSettingsService(handler.database), session, session_id
+        resolved, current = capture_refresh_settings(
+            settings_service, session, session_id
         )
-    if current != expected:
-        raise RevisionConflict(
-            "The refresh settings changed after the refresh preview."
-        )
+        if expected and current != expected:
+            raise RevisionConflict(
+                "The refresh settings changed after the refresh preview."
+            )
+    return deepcopy(resolved)
 
 
 def _export_payload_for(
@@ -968,6 +1010,7 @@ def _export_payload_for(
     translation_revision: int | None,
     branch_id: str,
     generation_run_id: str | None = None,
+    resolved_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from .export_contract import export_uses_generated_audio
     from .workflows import WorkflowService
@@ -977,7 +1020,11 @@ def _export_payload_for(
     if generation_run_id:
         stage_settings["generation_run_id"] = generation_run_id
     resolved = workflow.resolve_stage(
-        session_id, "export", stage_settings, continuation=False
+        session_id,
+        "export",
+        stage_settings,
+        continuation=False,
+        resolved_snapshot=resolved_snapshot,
     )
     export_payload = dict(resolved.payload)
     export_payload["_job_id"] = job_id
@@ -1156,7 +1203,9 @@ def run_refresh_outputs(
             session, payload, handler.paths
         )
         translation_revision = translation_revision_number(session, translation)
-    _validate_refresh_settings(handler, session_id, payload)
+    validated_settings = _validated_refresh_settings_snapshot(
+        handler, session_id, payload
+    )
 
     generation = GenerationService(
         handler.database,
@@ -1180,6 +1229,7 @@ def run_refresh_outputs(
             session_id,
             speech_plan_revision_id=speech_plan_revision_id,
             stale_only=True,
+            resolved_snapshot=validated_settings,
         )
         if selection.get("selection_hash") != selection_hash:
             raise RevisionConflict(
@@ -1194,6 +1244,7 @@ def run_refresh_outputs(
             stale_only=True,
             expected_selection_hash=selection_hash,
             retain_speech_inputs=False,
+            resolved_snapshot=validated_settings,
         )
         run = None
         try:
@@ -1251,7 +1302,9 @@ def run_refresh_outputs(
 
     if cancel_event.is_set():
         return {}
-    _validate_refresh_settings(handler, session_id, payload)
+    assembly_settings_snapshot = _validated_refresh_settings_snapshot(
+        handler, session_id, payload
+    )
     queued_assembly_id, assembled = _refresh_assembly_checkpoint(
         handler,
         session_id=session_id,
@@ -1271,6 +1324,7 @@ def run_refresh_outputs(
                     "branch_id": branch_id,
                     "translation_artifact_id": translation_id,
                 },
+                resolved_snapshot=assembly_settings_snapshot,
             )
             with handler.database.immediate_session() as session:
                 if new_run_id is None:
@@ -1321,12 +1375,16 @@ def run_refresh_outputs(
                 artifact = session.get(Artifact, assembly_artifact_id)
                 metadata = artifact.metadata_json if artifact is not None else {}
                 actual_duration = (metadata or {}).get("duration_ms")
+        tail_settings_snapshot = _validated_refresh_settings_snapshot(
+            handler, session_id, payload
+        )
         tail_state = refresh_video_tail_state_for_duration(
             handler.database,
             WorkspaceSettingsService(handler.database),
             handler.paths,
             session_id,
             actual_duration,
+            resolved_snapshot=tail_settings_snapshot,
         )
         if tail_state is not None:
             raise VideoTailDecisionRequired(tail_state)
@@ -1349,7 +1407,9 @@ def run_refresh_outputs(
     ) -> list[str]:
         with handler.database.session() as session:
             _validate_refresh_job_state(session, payload, handler.paths)
-        _validate_refresh_settings(handler, session_id, payload)
+        export_settings_snapshot = _validated_refresh_settings_snapshot(
+            handler, session_id, payload
+        )
         export_payload = _export_payload_for(
             handler,
             session_id=session_id,
@@ -1361,6 +1421,7 @@ def run_refresh_outputs(
             translation_revision=translation_revision,
             branch_id=branch_id,
             generation_run_id=generation_run_id,
+            resolved_snapshot=export_settings_snapshot,
         )
         with delivery_child_scope(delivery, "export", export_payload):
             exported = handler.export(
@@ -1400,7 +1461,7 @@ def run_refresh_outputs(
                 raise ValueError(
                     "The dub_video refresh produced no video artifact."
                 )
-        _stamp_refresh_export_outputs(
+        stamped_ids = _stamp_refresh_export_outputs(
             handler,
             job_id=job_id,
             kind=kind,
@@ -1409,8 +1470,9 @@ def run_refresh_outputs(
             translation_id=translation_id,
             translation_revision=translation_revision,
             operation_id=operation_id,
+            session_id=session_id,
         )
-        return artifact_ids
+        return stamped_ids
 
     receipts = _load_refresh_export_receipts(
         handler,
@@ -1436,7 +1498,7 @@ def run_refresh_outputs(
         else:
             with handler.database.session() as session:
                 _validate_refresh_job_state(session, payload, handler.paths)
-            _validate_refresh_settings(handler, session_id, payload)
+            _validated_refresh_settings_snapshot(handler, session_id, payload)
         produced.extend(
             {"kind": "dub_video", "artifact_id": artifact_id}
             for artifact_id in receipt_ids
@@ -1458,7 +1520,7 @@ def run_refresh_outputs(
         else:
             with handler.database.session() as session:
                 _validate_refresh_job_state(session, payload, handler.paths)
-            _validate_refresh_settings(handler, session_id, payload)
+            _validated_refresh_settings_snapshot(handler, session_id, payload)
         produced.extend(
             {"kind": "subtitles", "artifact_id": artifact_id}
             for artifact_id in receipt_ids

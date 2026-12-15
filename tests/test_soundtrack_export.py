@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 import wave
+from pathlib import Path
 from unittest.mock import patch
 
 from sqlalchemy import func, select
@@ -128,6 +129,40 @@ class SoundtrackExportTests(unittest.TestCase):
             settings=settings or self.settings,
             cancel_event=event or threading.Event(),
         )
+
+    def test_attached_cover_art_is_not_a_video_track(self):
+        directory = Path(self.temp.name)
+        for name, extra in (
+            ("cover.mp4", ["-c:v", "mjpeg", "-disposition:v:0", "attached_pic"]),
+            (
+                "cover.mp3",
+                [
+                    "-c:a", "libmp3lame", "-c:v", "mjpeg",
+                    "-metadata:s:v", "title=Album cover",
+                    "-metadata:s:v", "comment=Cover (front)",
+                ],
+            ),
+        ):
+            with self.subTest(name=name):
+                path = directory / name
+                subprocess.run(
+                    [
+                        "ffmpeg", "-v", "error", "-y",
+                        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                        "-f", "lavfi", "-i", "color=black:s=64x64:r=1:d=1",
+                        "-map", "0:a", "-map", "1:v", "-t", "1",
+                        *extra,
+                        str(path),
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+                info = probe_soundtrack_media(path)
+                self.assertFalse(info["has_video"])
+                self.assertTrue(info["has_audio"])
+        real_video = probe_soundtrack_media(self.original)
+        self.assertTrue(real_video["has_video"])
+        self.assertTrue(real_video["has_audio"])
 
     def test_audio_only_settings_survive_saving_with_a_video_source(self):
         endpoint = f"/api/v1/sessions/{self.sid}/settings/output"

@@ -1357,6 +1357,7 @@ class GenerationService(GenerationHistoryReader):
         allow_without_speaker_plan: bool = False,
         before_io: Callable[[], None] | None = None,
         retain_speech_inputs: bool = True,
+        resolved_snapshot: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Resolve delivery settings and bind one immutable plan before queuing.
 
@@ -1512,8 +1513,15 @@ class GenerationService(GenerationHistoryReader):
                 ):
                     raise RevisionConflict("The selected speech plan changed. Refresh the revision list before generating.")
         if settings_source_mode in {"run", "matching_run", "legacy_run"}:
+            if resolved_snapshot is not None:
+                raise ValueError(
+                    "A resolved settings snapshot cannot be combined with a settings source run."
+                )
             inherited_snapshot = self._start_snapshot(prepared_source, None)
             resolved_for_new = (inherited_snapshot, stable_hash(inherited_snapshot))
+        elif resolved_snapshot is not None:
+            snapshot_copy = deepcopy(resolved_snapshot)
+            resolved_for_new = (snapshot_copy, stable_hash(snapshot_copy))
         else:
             resolved_for_new = self.settings.resolve(session_id, run_override=run_override)
         if operation == "generate" and not requested_segment_ids and not speech_plan_revision_id and not automatic and not expected_selection_hash and not reviewed and self.plan_refresher is not None:
@@ -3024,6 +3032,7 @@ class GenerationService(GenerationHistoryReader):
         run_override: dict[str, Any] | None = None,
         source_translation_lineage: tuple[str, int | None] | None = None,
         refresh_translation_pin: dict[str, str] | None = None,
+        resolved_snapshot: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         from .generation_audio_version_assembly import audio_version_assembly_selection
 
@@ -3041,11 +3050,18 @@ class GenerationService(GenerationHistoryReader):
             for segment, _take, artifact in rows:
                 if not paths.managed_path(artifact.relative_path).is_file():
                     raise ValueError(f"Audio take file is missing for segment {segment.ordinal + 1}.")
-        snapshot, _settings_hash = self.settings.resolve(
-            session_id,
-            sections=["audio", "output"],
-            run_override=run_override,
-        )
+        if resolved_snapshot is not None:
+            if run_override:
+                raise ValueError(
+                    "A resolved settings snapshot cannot be combined with a run override."
+                )
+            snapshot = deepcopy(resolved_snapshot)
+        else:
+            snapshot, _settings_hash = self.settings.resolve(
+                session_id,
+                sections=["audio", "output"],
+                run_override=run_override,
+            )
         include_sounds = (snapshot.get("output") or {}).get("include_sounds", True)
         snapshot = output_assembly_settings_snapshot(snapshot)
         settings_hash = stable_hash(snapshot)

@@ -695,6 +695,7 @@ class WorkflowService:
         *,
         continuation: bool = False,
         access_context: AccessContext | None = None,
+        resolved_snapshot: dict[str, Any] | None = None,
     ) -> ResolvedWorkflowStage:
         """Capture coherent queue input; later edits affect only future runs."""
         with self.database.snapshot_session() as session:
@@ -703,9 +704,11 @@ class WorkflowService:
                 with execution_actor_scope(access_context.actor):
                     return self._resolve_stage_in_session(
                         session, session_id, stage_key, settings, continuation=continuation,
+                        resolved_snapshot=resolved_snapshot,
                     )
             return self._resolve_stage_in_session(
                 session, session_id, stage_key, settings, continuation=continuation,
+                resolved_snapshot=resolved_snapshot,
             )
 
     def _resolve_stage_in_session(
@@ -716,6 +719,7 @@ class WorkflowService:
         settings: dict[str, Any] | None,
         *,
         continuation: bool,
+        resolved_snapshot: dict[str, Any] | None = None,
     ) -> ResolvedWorkflowStage:
         context = WorkflowResolutionContext(
             database=lambda: self.database,
@@ -770,7 +774,8 @@ class WorkflowService:
             resolved_stage_type=lambda: ResolvedWorkflowStage,
         )
         return resolve_workflow_stage_in_session(
-            context, session, session_id, stage_key, settings, continuation=continuation
+            context, session, session_id, stage_key, settings, continuation=continuation,
+            resolved_snapshot=resolved_snapshot,
         )
 
     @staticmethod

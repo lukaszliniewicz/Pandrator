@@ -74,7 +74,18 @@ def probe_soundtrack_media(
     )
     data = json.loads(result.stdout)
     streams = data.get("streams") or []
-    video = next((item for item in streams if item.get("codec_type") == "video"), None)
+    # An attached cover image is a video-codec stream in ffprobe's output,
+    # but it is not a playable video track: soundtrack and dub-video work
+    # must not treat cover art as video.
+    video = next(
+        (
+            item
+            for item in streams
+            if item.get("codec_type") == "video"
+            and not (item.get("disposition") or {}).get("attached_pic")
+        ),
+        None,
+    )
     audio = next((item for item in streams if item.get("codec_type") == "audio"), None)
     preferred = video or audio or {}
     try:
