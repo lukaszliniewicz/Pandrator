@@ -35,7 +35,7 @@ _PRIMARY: dict[DeliveryEntry, str] = {
 }
 _KINDS = frozenset(_PRIMARY.values())
 _CHILD_KINDS = {
-    "export_variant": frozenset({"workflow.continue", "outputs.refresh"}),
+    "export_variant": frozenset({"workflow.continue"}),
     "export": frozenset({"export.variant", "workflow.continue", "outputs.refresh"}),
 }
 _INJECTED = frozenset({"_job_id", "_lease_generation"})

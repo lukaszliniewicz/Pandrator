@@ -1004,7 +1004,9 @@ def assemble_generation_output(
                     settings=artifact_settings,
                     metadata={
                         **artifact_metadata,
-                        **translation_lineage_metadata(session, parent_ids),
+                        **translation_lineage_metadata(
+                            session, parent_ids, plan_revision_id=plan_revision_id
+                        ),
                     },
                     _prepared=prepared_artifact,
                 )

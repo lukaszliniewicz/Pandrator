@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .artifact_lineage import translation_lineage
+from .export_contract import normalize_audio_mode
 from .model_base import as_utc
 from .models import Artifact, TranslationProjectBranch
 
@@ -26,13 +27,25 @@ _DUB_AUDIO_EXPORT_ROLES = frozenset(
 )
 
 
-def output_kind_for_role(role: str | None) -> str | None:
+def _dubbed_video(metadata: object) -> bool:
+    if not isinstance(metadata, dict):
+        return False
+    try:
+        mode = normalize_audio_mode(metadata.get("audio_mode"))
+    except ValueError:
+        return False
+    return mode in {"dubbing_only", "mixed"}
+
+
+def output_kind_for_role(
+    role: str | None, metadata: dict[str, Any] | None = None
+) -> str | None:
     """Map an artifact role to the S7 output kind it represents."""
     value = str(role or "")
     if value.startswith("export_subtitle_"):
         return "subtitles"
     if value == "export":
-        return "dub_video"
+        return "dub_video" if _dubbed_video(metadata) else None
     if value in _DUB_AUDIO_ROLES or value in _DUB_AUDIO_EXPORT_ROLES:
         return "dub_audio"
     return None
@@ -94,7 +107,7 @@ def list_branch_outputs(
     )
     items: list[dict[str, Any]] = []
     for artifact in artifacts:
-        if output_kind_for_role(artifact.role) != kind:
+        if output_kind_for_role(artifact.role, artifact.metadata_json) != kind:
             continue
         lineage_id, lineage_revision = _lineage(db, artifact)
         items.append(

@@ -1850,6 +1850,7 @@ class SourceCleaningDispatchRunService:
             raise DispatchError(
                 "not_found", "Source-cleaning dispatch run not found.", 404
             )
+        require_no_live_review_holds(session, run.session_id)
         raw_hash = _canonical_hash(result)
         if batch.status == "completed":
             if batch.submission_key == submission_key and batch.output_hash == raw_hash:
@@ -2036,6 +2037,7 @@ class SourceCleaningDispatchRunService:
             raise DispatchError(
                 "not_found", "Source-cleaning dispatch run not found.", 404
             )
+        require_no_live_review_holds(session, run.session_id)
         if run.status == "finalizing":
             self._retry_finalize(session, run)
         batch = session.scalar(
@@ -2052,6 +2054,7 @@ class SourceCleaningDispatchRunService:
         )
 
     def _materialize(self, session: Session, run: SourceCleaningDispatchRun) -> None:
+        require_no_live_review_holds(session, run.session_id)
         current_snapshot = self._selection_snapshot(
             session,
             run.session_id,

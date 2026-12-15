@@ -238,6 +238,7 @@ def test_review_holds_belong_to_the_instance_and_are_not_copied(copy_case):
                 holder="iarf-network",
                 ref="subtitle.track-9:de",
                 label="Live review label",
+                request_key="copy-test-hold-request-key",
                 attribution_json={
                     "actor": {"user_id": "user-1", "via": "token", "token_id": None},
                     "on_behalf_of": None,

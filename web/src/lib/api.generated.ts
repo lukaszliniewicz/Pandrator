@@ -6080,8 +6080,13 @@ export interface components {
             id: string;
             /** Label */
             label: string;
+            /** Overrides */
+            overrides: components["schemas"]["BranchHoldOverride"][];
             /** Ref */
             ref: string;
+            release_attribution: components["schemas"]["RevisionAttribution"] | null;
+            /** Release Note */
+            release_note: string | null;
             /** Released At */
             released_at: string | null;
             /** Revision */
@@ -6106,6 +6111,23 @@ export interface components {
              */
             request_key: string;
         };
+        /** BranchHoldOpenWork */
+        BranchHoldOpenWork: {
+            /** Dispatch Runs */
+            dispatch_runs: components["schemas"]["BranchHoldWorkRun"][];
+            /** Jobs */
+            jobs: components["schemas"]["BranchHoldWorkJob"][];
+        };
+        /** BranchHoldOverride */
+        BranchHoldOverride: {
+            attribution: components["schemas"]["RevisionAttribution"];
+            /** Created At */
+            created_at: string;
+            /** Note */
+            note: string;
+            /** Operation Id */
+            operation_id: string;
+        };
         /** BranchHoldReleaseRequest */
         BranchHoldReleaseRequest: {
             /** Expected Revision */
@@ -6119,6 +6141,26 @@ export interface components {
          */
         BranchHoldResponse: {
             hold: components["schemas"]["BranchHold"];
+            /** @default null */
+            open_work?: components["schemas"]["BranchHoldOpenWork"] | null;
+        };
+        /** BranchHoldWorkJob */
+        BranchHoldWorkJob: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
+        };
+        /** BranchHoldWorkRun */
+        BranchHoldWorkRun: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
         };
         /** BranchHoldsResponse */
         BranchHoldsResponse: {
@@ -27189,7 +27231,10 @@ export interface operations {
     };
     listTranslationBranchHolds: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Use all to include released and expired holds. */
+                include?: "live" | "all";
+            };
             header?: never;
             path: {
                 branchId: string;
@@ -27198,7 +27243,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The branch's live review holds */
+            /** @description The branch's live review holds, or every hold with include=all */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27216,6 +27261,13 @@ export interface operations {
             };
             /** @description Branch not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid include value */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

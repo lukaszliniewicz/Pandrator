@@ -1325,6 +1325,9 @@ def test_refresh_outputs_refusals_order_override_records_and_s7_outputs(case):
     assert started_body["children"][0]["state"] == "queued"
     assert len(jobs(case)) == 1
     assert jobs(case)[0].kind == "outputs.refresh"
+    refresh_keys = set(jobs(case)[0].resource_keys_json)
+    assert f"session:{branch['session_id']}" in refresh_keys
+    assert any(key.startswith("service:tts:") for key in refresh_keys)
 
     requested = []
 
@@ -1411,3 +1414,152 @@ def test_refresh_outputs_refusals_order_override_records_and_s7_outputs(case):
     after = _refresh_preview(case, headers, _refresh_body(case, branch, translated))
     assert after.status_code == 409
     assert after.get_json()["error"]["code"] == "review_hold_active"
+
+
+def test_refresh_video_tail_policy_ask_refuses_dub_video_preview(case, monkeypatch):
+    branch = case.branches[0]
+    revision_id, translated = reviewed_plan(case, branch, reviewed=True)
+    with case.database.immediate_session() as db:
+        db.add(
+            m.OutputAssembly(
+                session_id=branch["session_id"],
+                status="completed",
+                settings_json={
+                    "plan_revision_id": revision_id,
+                    "duration_ms": 5_000,
+                },
+            )
+        )
+    _token_record, headers = _refresh_headers(case)
+    with case.database.session() as db:
+        record = db.get(m.SessionRecord, branch["session_id"])
+        session_dir = case.services.paths.sessions / record.storage_key
+    session_dir.mkdir(parents=True, exist_ok=True)
+    video_path = session_dir / "video.mp4"
+    video_path.write_bytes(b"fake source video")
+    video_artifact = case.services.artifacts.register(
+        video_path,
+        kind="mp4",
+        role="upload",
+        session_id=branch["session_id"],
+        metadata={"original_filename": "video.mp4"},
+    )
+    asset = case.services.source_library.ensure_for_artifact(
+        video_artifact.id, display_name="video.mp4", kind="mp4"
+    )
+    case.services.source_library.attach(
+        branch["session_id"], asset.id, role="media"
+    )
+    monkeypatch.setattr(
+        "pandrator.web.soundtrack_export.probe_soundtrack_media",
+        lambda *args, **kwargs: {
+            "has_video": True,
+            "video_duration": 1.0,
+            "duration": 1.0,
+            "fps": 25.0,
+        },
+    )
+    body = _refresh_body(case, branch, translated, outputs=["dub_video"])
+    refused = _refresh_preview(case, headers, body)
+    assert refused.status_code == 409, refused.get_json()
+    error = refused.get_json()["error"]
+    assert error["code"] == "video_tail_decision_required"
+    assert "video_tail_extension_policy" in error["message"]
+    assert error["details"]["policy"] == "ask"
+    assert error["details"]["overrun_ms"] == 4_000
+
+    updated_settings = set_settings(
+        case,
+        branch["session_id"],
+        "output",
+        {"video_tail_extension_policy": "extend"},
+    )
+    assert updated_settings["effective"]["video_tail_extension_policy"] == "extend"
+    allowed = _refresh_preview(case, headers, body)
+    assert allowed.status_code == 201, allowed.get_json()
+
+
+def test_hold_between_preview_and_execute_blocks_only_that_child(case):
+    selected = case.branches[:2]
+    operation = preview(case, branches=selected)
+    from pandrator.web.review_holds import create_hold
+
+    with case.database.immediate_session() as db:
+        create_hold(
+            db,
+            selected[0]["id"],
+            holder="iarf-network",
+            ref="subtitle.track-9:ja",
+            label="Late hold",
+            expires_at=None,
+            attribution={
+                "actor": {
+                    "user_id": case.principal.user_id,
+                    "via": "token",
+                    "token_id": None,
+                },
+                "on_behalf_of": None,
+                "note": "",
+            },
+            request_key="late-hold-preview-key",
+        )
+    result = execute(case, operation)
+    assert result["children"][0]["state"] == "blocked"
+    assert result["children"][0]["reason"]
+    assert [hold["label"] for hold in result["children"][0]["holds"]] == ["Late hold"]
+    assert result["children"][1]["state"] == "queued"
+    assert len(jobs(case)) == 1
+    with case.database.immediate_session() as db:
+        job = db.get(m.Job, result["children"][1]["job_id"])
+        job.status = "failed"
+        job.error_code = "test_failed"
+        job.error_message = "test failure"
+    final = case.operations.get(
+        operation["id"], principal=case.principal, target_identity=case.target
+    )
+    assert final["status"] in {"partial", "failed"}
+    assert final["children"][0]["state"] == "blocked"
+    assert final["children"][1]["state"] == "failed"
+
+
+def test_refresh_audio_mode_is_explicit_in_preview_and_job(case, monkeypatch):
+    branch = case.branches[0]
+    _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
+    _token_record, headers = _refresh_headers(case)
+    original_get = case.services.workspace_settings.get_in_session
+    selected_mode = {"audio_mode": "mixed"}
+
+    def output_with_mode(db, session_id, section):
+        snapshot = original_get(db, session_id, section)
+        if section != "output":
+            return snapshot
+        effective = dict(snapshot["effective"])
+        effective["audio_mode"] = selected_mode["audio_mode"]
+        return {**snapshot, "effective": effective}
+
+    monkeypatch.setattr(
+        case.services.workspace_settings, "get_in_session", output_with_mode
+    )
+    mixed_operation = None
+    for configured, expected in (
+        ("preserve", "dubbing_only"),
+        ("dubbing_only", "dubbing_only"),
+        ("mixed", "mixed"),
+    ):
+        selected_mode["audio_mode"] = configured
+        response = _refresh_preview(
+            case,
+            headers,
+            _refresh_body(case, branch, translated, outputs=["dub_audio"]),
+        )
+        assert response.status_code == 201, response.get_json()
+        operation = response.get_json()
+        assert operation["children"][0]["preview"]["audio_mode"] == expected
+        if configured == "mixed":
+            mixed_operation = operation
+    assert mixed_operation is not None
+    started = _refresh_execute(case, headers, mixed_operation)
+    assert started.status_code == 202, started.get_json()
+    queued = [job for job in jobs(case) if job.kind == "outputs.refresh"]
+    assert len(queued) == 1
+    assert queued[0].payload_json["audio_mode"] == "mixed"

@@ -19,6 +19,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .access.contracts import AccessContext, AccessDenied, ProjectAction, ProjectNotFound
@@ -32,8 +33,9 @@ from .review_holds import (
     HoldRevisionConflict,
     create_hold,
     hold_payload,
-    live_holds_for_branch,
+    holds_for_branch,
     normalize_expiry,
+    open_work_for_session,
     release_hold,
 )
 from .session_routes import session_project_memberships
@@ -355,6 +357,13 @@ class BranchRevisionsResponse(BaseModel):
     items: list[BranchRevisionItem]
 
 
+class BranchHoldOverride(BaseModel):
+    operation_id: str
+    note: str
+    attribution: RevisionAttribution
+    created_at: str
+
+
 class BranchHold(BaseModel):
     """Shape H of the shared contract."""
 
@@ -367,12 +376,33 @@ class BranchHold(BaseModel):
     expires_at: str | None
     released_at: str | None
     attribution: RevisionAttribution
+    release_note: str | None
+    release_attribution: RevisionAttribution | None
+    overrides: list[BranchHoldOverride]
+
+
+class BranchHoldWorkRun(BaseModel):
+    id: str
+    kind: str
+    status: str
+
+
+class BranchHoldWorkJob(BaseModel):
+    id: str
+    kind: str
+    status: str
+
+
+class BranchHoldOpenWork(BaseModel):
+    dispatch_runs: list[BranchHoldWorkRun]
+    jobs: list[BranchHoldWorkJob]
 
 
 class BranchHoldResponse(BaseModel):
     """S5's answer for a created, replayed or released hold."""
 
     hold: BranchHold
+    open_work: BranchHoldOpenWork | None = None
 
 
 class BranchHoldCreateRequest(BaseModel):
@@ -466,7 +496,11 @@ PROJECT_SCHEMAS = {
         BranchRevisionConflictError,
         BranchRevisionItem,
         BranchRevisionsResponse,
+        BranchHoldOverride,
         BranchHold,
+        BranchHoldWorkRun,
+        BranchHoldWorkJob,
+        BranchHoldOpenWork,
         BranchHoldResponse,
         BranchHoldCreateRequest,
         BranchHoldReleaseRequest,
@@ -702,10 +736,23 @@ def translation_project_paths() -> dict:
     holds["get"] = {
         "operationId": "listTranslationBranchHolds",
         "security": read_security,
+        "parameters": [
+            {
+                "name": "include",
+                "in": "query",
+                "required": False,
+                "schema": {"type": "string", "enum": ["live", "all"]},
+                "description": "Use all to include released and expired holds.",
+            }
+        ],
         "responses": {
-            "200": body("The branch's live review holds", "BranchHoldsResponse"),
+            "200": body(
+                "The branch's live review holds, or every hold with include=all",
+                "BranchHoldsResponse",
+            ),
             "403": {"description": "Current action authority required"},
             "404": {"description": "Branch not found"},
+            "422": {"description": "Invalid include value"},
         },
     }
     holds["post"] = {
@@ -1197,11 +1244,22 @@ def register_translation_project_routes(
     @app.get("/api/v1/translation-branches/<branch_id>/holds")
     @require_auth
     def translation_branch_holds_get(branch_id):
+        include = str(request.args.get("include") or "")
+        if include not in {"", "live", "all"}:
+            return error_response(
+                "validation_error", "include must be live or all.", 422
+            )
         try:
             with services.database.snapshot_session() as db:
                 authorize_branch(db, branch_id, ProjectAction.READ)
                 resolve_branch(db, branch_id)
-                return jsonify({"holds": live_holds_for_branch(db, branch_id)})
+                return jsonify(
+                    {
+                        "holds": holds_for_branch(
+                            db, branch_id, include_all=include == "all"
+                        )
+                    }
+                )
         except AccessDenied:
             return error_response("forbidden", "The requested action is not permitted.", 403)
         except (KeyError, ValueError) as error:
@@ -1228,39 +1286,69 @@ def register_translation_project_routes(
             ),
         }
         try:
+            request_key = str(payload["request_key"])
             with services.database.immediate_session() as db:
-                authorize_branch_with_access(db, branch_id, ProjectAction.EDIT)
-                reservation = services.idempotency.begin(
-                    db,
-                    principal=acting,
-                    operation_id="createTranslationBranchHold",
-                    idempotency_key=str(payload["request_key"]),
-                    payload=digest_payload,
+                branch, _access = authorize_branch_with_access(
+                    db, branch_id, ProjectAction.EDIT
                 )
-                if reservation.response is not None:
-                    body, status = reservation.response
+                existing_hold = db.scalar(
+                    select(TranslationBranchHold).where(
+                        TranslationBranchHold.branch_id == branch_id,
+                        TranslationBranchHold.request_key == request_key,
+                    )
+                )
+                if existing_hold is not None:
+                    matches = (
+                        existing_hold.holder == payload["holder"]
+                        and existing_hold.ref == payload["ref"]
+                        and existing_hold.label == payload["label"]
+                        and normalize_expiry(existing_hold.expires_at)
+                        == normalized_expiry
+                    )
+                    if not matches:
+                        raise IdempotencyConflict(
+                            "This request_key was used with a different hold request."
+                        )
+                    body = {"hold": hold_payload(existing_hold)}
+                    status = 201
                     replayed = True
                 else:
-                    replayed = False
-                    hold = create_hold(
+                    reservation = services.idempotency.begin(
                         db,
-                        branch_id,
-                        holder=payload["holder"],
-                        ref=payload["ref"],
-                        label=payload["label"],
-                        expires_at=normalized_expiry,
-                        attribution=attribution_from_principal(acting),
+                        principal=acting,
+                        operation_id="createTranslationBranchHold",
+                        idempotency_key=request_key,
+                        payload=digest_payload,
                     )
-                    body = {"hold": hold_payload(hold)}
-                    status = 201
-                    services.idempotency.complete(
-                        db,
-                        reservation,
-                        response=body,
-                        status_code=status,
-                        resource_kind="translation_branch_hold",
-                        resource_id=hold.id,
-                    )
+                    if reservation.response is not None:
+                        body, status = reservation.response
+                        replayed = True
+                    else:
+                        replayed = False
+                        hold = create_hold(
+                            db,
+                            branch_id,
+                            holder=payload["holder"],
+                            ref=payload["ref"],
+                            label=payload["label"],
+                            expires_at=normalized_expiry,
+                            attribution=attribution_from_principal(acting),
+                            request_key=request_key,
+                        )
+                        body = {"hold": hold_payload(hold)}
+                        status = 201
+                        services.idempotency.complete(
+                            db,
+                            reservation,
+                            response=body,
+                            status_code=status,
+                            resource_kind="translation_branch_hold",
+                            resource_id=hold.id,
+                        )
+                body = {
+                    **body,
+                    "open_work": open_work_for_session(db, branch.session_id),
+                }
             response = jsonify(body)
             response.status_code = status
             if replayed:

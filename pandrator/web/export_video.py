@@ -702,7 +702,7 @@ def render_video_export(
             parent_ids=video_parent_ids,
             settings=settings,
             metadata={
-                **output_lineage_metadata(context, video_parent_ids),
+                **output_lineage_metadata(context, audio_parent_ids),
                 "media_durations_ms": media_durations_ms,
                 "media_stream_types": rendered_media.get("stream_types"),
                 "chapter_count": chapter_count,

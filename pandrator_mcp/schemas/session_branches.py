@@ -145,6 +145,10 @@ class ReleaseTranslationBranchHoldInput(ToolInput):
 
 class ListTranslationBranchHoldsInput(ToolInput):
     branch_id: StrictStr = Field(min_length=1, max_length=80)
+    include: Literal["live", "all"] | None = Field(
+        default=None,
+        description="Use all to include released and expired holds.",
+    )
 
 
 class ListTranslationBranchOutputsInput(ToolInput):

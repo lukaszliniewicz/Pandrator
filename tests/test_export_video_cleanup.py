@@ -260,6 +260,23 @@ class VideoExportCleanupTests(unittest.TestCase):
             )))
         self.assertEqual({self.source.id, self.speech.id, subtitle.id, sidecar_id}, parents)
 
+    def test_dub_video_lineage_is_null_without_an_audio_translation_lineage(self):
+        path = self.session_dir / "translated.srt"
+        path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
+        translation = self.artifacts.register(
+            path,
+            kind="srt",
+            role="translation",
+            session_id=self.session.id,
+            metadata={"language": "de"},
+        )
+        self.settings["subtitle_mode"] = "soft"
+        self.settings["subtitle_selection"] = "translation"
+        result = self.export()
+        exported, _path = self.artifacts.resolve(result["artifact_ids"][0])
+        assert translation.role == "translation"
+        assert exported.metadata_json.get("source_translation_artifact_id") is None
+
 
 @pytest.fixture
 def video_publication_case():

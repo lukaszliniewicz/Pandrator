@@ -17,7 +17,15 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from .model_base import as_utc, utcnow
-from .models import TranslationBranchHold, TranslationProjectBranch
+from .models import (
+    DispatchRun,
+    Job,
+    MediaEditDispatchRun,
+    SourceCleaningDispatchRun,
+    SpeechOptimizationDispatchRun,
+    TranslationBranchHold,
+    TranslationProjectBranch,
+)
 
 REVIEW_HOLD_ACTIVE = "review_hold_active"
 
@@ -50,6 +58,9 @@ def hold_payload(hold: TranslationBranchHold) -> dict[str, Any]:
         "expires_at": _iso(hold.expires_at),
         "released_at": _iso(hold.released_at),
         "attribution": deepcopy(hold.attribution_json),
+        "release_note": hold.release_note,
+        "release_attribution": deepcopy(hold.release_attribution_json),
+        "overrides": deepcopy(hold.overrides_json or []),
     }
 
 
@@ -73,6 +84,22 @@ def live_holds_for_branch(
             _live_clause(utcnow()),
         )
         .order_by(TranslationBranchHold.created_at, TranslationBranchHold.id)
+    ).all()
+    return [hold_payload(row) for row in rows]
+
+
+def holds_for_branch(
+    session: Session, branch_id: str, *, include_all: bool = False
+) -> list[dict[str, Any]]:
+    statement = select(TranslationBranchHold).where(
+        TranslationBranchHold.branch_id == branch_id
+    )
+    if not include_all:
+        statement = statement.where(_live_clause(utcnow()))
+    rows = session.scalars(
+        statement.order_by(
+            TranslationBranchHold.created_at, TranslationBranchHold.id
+        )
     ).all()
     return [hold_payload(row) for row in rows]
 
@@ -187,6 +214,64 @@ def require_job_allowed_under_review_holds(
     raise ReviewHoldActive(holds)
 
 
+_TERMINAL_DISPATCH_STATUSES = frozenset(
+    {"completed", "failed", "canceled", "cancelled"}
+)
+
+
+def open_work_for_session(
+    session: Session, session_id: str
+) -> dict[str, list[dict[str, Any]]]:
+    """Open dispatch runs and queued or running jobs on one session."""
+    runs: list[tuple[datetime, str, dict[str, Any]]] = []
+
+    def add_runs(model, kind) -> None:
+        rows = session.scalars(
+            select(model)
+            .where(
+                model.session_id == session_id,
+                model.status.not_in(_TERMINAL_DISPATCH_STATUSES),
+            )
+            .order_by(model.created_at, model.id)
+        ).all()
+        for row in rows:
+            run_kind = kind(row) if callable(kind) else kind
+            runs.append(
+                (
+                    row.created_at,
+                    row.id,
+                    {"id": row.id, "kind": run_kind, "status": row.status},
+                )
+            )
+
+    add_runs(DispatchRun, lambda row: str(row.kind or "translation"))
+    add_runs(SpeechOptimizationDispatchRun, "speech_optimization")
+    add_runs(MediaEditDispatchRun, "media_edit")
+    add_runs(SourceCleaningDispatchRun, "source_cleaning")
+    runs.sort(key=lambda item: (item[0], item[1]))
+    jobs = list(
+        session.scalars(
+            select(Job)
+            .where(
+                Job.session_id == session_id,
+                Job.status.in_(("queued", "running")),
+            )
+            .order_by(Job.created_at, Job.id)
+        ).all()
+    )
+    return {
+        "dispatch_runs": [item[2] for item in runs],
+        "jobs": [
+            {
+                "id": job.id,
+                "kind": job.kind,
+                "status": job.status,
+            }
+            for job in jobs
+        ],
+    }
+
+
 def normalize_expiry(value: datetime | None) -> datetime | None:
     if value is None:
         return None
@@ -204,6 +289,7 @@ def create_hold(
     label: str,
     expires_at: datetime | None,
     attribution: dict[str, Any],
+    request_key: str,
 ) -> TranslationBranchHold:
     hold = TranslationBranchHold(
         branch_id=branch_id,
@@ -211,6 +297,7 @@ def create_hold(
         holder=holder,
         ref=ref,
         label=label,
+        request_key=request_key,
         expires_at=normalize_expiry(expires_at),
         attribution_json=deepcopy(attribution),
         overrides_json=[],

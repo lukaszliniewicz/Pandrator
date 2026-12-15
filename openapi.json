@@ -777,9 +777,37 @@
             "title": "Label",
             "type": "string"
           },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/BranchHoldOverride"
+            },
+            "title": "Overrides",
+            "type": "array"
+          },
           "ref": {
             "title": "Ref",
             "type": "string"
+          },
+          "release_attribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RevisionAttribution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "release_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Note"
           },
           "released_at": {
             "anyOf": [
@@ -806,7 +834,10 @@
           "created_at",
           "expires_at",
           "released_at",
-          "attribution"
+          "attribution",
+          "release_note",
+          "release_attribution",
+          "overrides"
         ],
         "title": "BranchHold",
         "type": "object"
@@ -860,6 +891,57 @@
         "title": "BranchHoldCreateRequest",
         "type": "object"
       },
+      "BranchHoldOpenWork": {
+        "properties": {
+          "dispatch_runs": {
+            "items": {
+              "$ref": "#/components/schemas/BranchHoldWorkRun"
+            },
+            "title": "Dispatch Runs",
+            "type": "array"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/BranchHoldWorkJob"
+            },
+            "title": "Jobs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dispatch_runs",
+          "jobs"
+        ],
+        "title": "BranchHoldOpenWork",
+        "type": "object"
+      },
+      "BranchHoldOverride": {
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/RevisionAttribution"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "operation_id": {
+            "title": "Operation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_id",
+          "note",
+          "attribution",
+          "created_at"
+        ],
+        "title": "BranchHoldOverride",
+        "type": "object"
+      },
       "BranchHoldReleaseRequest": {
         "additionalProperties": false,
         "properties": {
@@ -887,12 +969,69 @@
         "properties": {
           "hold": {
             "$ref": "#/components/schemas/BranchHold"
+          },
+          "open_work": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BranchHoldOpenWork"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
           "hold"
         ],
         "title": "BranchHoldResponse",
+        "type": "object"
+      },
+      "BranchHoldWorkJob": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status"
+        ],
+        "title": "BranchHoldWorkJob",
+        "type": "object"
+      },
+      "BranchHoldWorkRun": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status"
+        ],
+        "title": "BranchHoldWorkRun",
         "type": "object"
       },
       "BranchHoldsResponse": {
@@ -39085,6 +39224,19 @@
         "operationId": "listTranslationBranchHolds",
         "parameters": [
           {
+            "description": "Use all to include released and expired holds.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "enum": [
+                "live",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "in": "path",
             "name": "branchId",
             "required": true,
@@ -39102,13 +39254,16 @@
                 }
               }
             },
-            "description": "The branch's live review holds"
+            "description": "The branch's live review holds, or every hold with include=all"
           },
           "403": {
             "description": "Current action authority required"
           },
           "404": {
             "description": "Branch not found"
+          },
+          "422": {
+            "description": "Invalid include value"
           }
         },
         "security": [

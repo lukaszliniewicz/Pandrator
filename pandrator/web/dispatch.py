@@ -2071,6 +2071,7 @@ class DispatchRunService:
         run = session.get(DispatchRun, batch.dispatch_run_id)
         if run is None:
             raise DispatchError("not_found", "Dispatch run not found.", 404)
+        require_no_live_review_holds(session, run.session_id)
         submission: Any = result if result is not None else str(response_text or "")
         try:
             normalized_context_delta = normalize_context_delta(context_delta)
@@ -2257,6 +2258,7 @@ class DispatchRunService:
         run = session.get(DispatchRun, run_id)
         if run is None:
             raise DispatchError("not_found", "Dispatch run not found.", 404)
+        require_no_live_review_holds(session, run.session_id)
         if run.status == "finalizing" and not defer_finalization:
             self._retry_finalize(session, run)
         batch = session.scalar(
@@ -2615,6 +2617,7 @@ class DispatchRunService:
         self, session: Session, run: DispatchRun, prepared: _PreparedMaterialization
     ) -> None:
         self._require_run_access(session, run)
+        require_no_live_review_holds(session, run.session_id)
         if run.status == "completed":
             return
         source, revision, batches = self._check_materialization(session, run)
@@ -2771,6 +2774,7 @@ class DispatchRunService:
 
     def _materialize(self, session: Session, run: DispatchRun) -> None:
         # Compatibility for internal callers that own their transaction.
+        require_no_live_review_holds(session, run.session_id)
         prepared = self._prepare_materialization(self._capture_materialization(session, run))
         try:
             self._publish_materialization(session, run, prepared)
@@ -2808,6 +2812,7 @@ class DispatchRunService:
                 run = session.get(DispatchRun, run_id)
                 if run is None:
                     raise DispatchError("not_found", "Dispatch run not found.", 404)
+                require_no_live_review_holds(session, run.session_id)
                 receipt = self._pending_receipt(session, run)
                 snapshot = (
                     self._capture_materialization(session, run)
@@ -2836,6 +2841,7 @@ class DispatchRunService:
                 run = session.get(DispatchRun, run_id)
                 if run is None:
                     raise DispatchError("not_found", "Dispatch run not found.", 404)
+                require_no_live_review_holds(session, run.session_id)
                 self._publish_materialization(session, run, prepared)
                 result, status = self._pending_receipt(session, run)
                 if complete is not None:

@@ -11,10 +11,13 @@ from sqlalchemy.orm import Session
 
 from .models import (
     Artifact,
+    AudioTake,
     DocumentRevision,
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
+    GenerationSegment,
+    OutputAssembly,
     SpeechPlanReview,
     TranslationProjectBranch,
     TranslationProjectOperation,
@@ -23,9 +26,24 @@ from .review_holds import hold_overrides_cover, live_holds_for_branch
 from .settings_policy import RevisionConflict
 from .speech_plan_context import plan_signature, signature_matches
 from .speech_plan_source import TIMING_ONLY_WARNING, revision_source_compatibility
-from .translation_projects import selected_translation_artifact
+from .translation_projects import (
+    selected_translation_artifact,
+    selected_translation_payload,
+)
 
 REFRESH_OUTPUTS = ("dub_audio", "dub_video", "subtitles")
+
+
+class TranslationMoved(Exception):
+    """The branch's selected translation moved after the refresh preview."""
+
+    code = "translation_moved"
+
+    def __init__(self, selected_translation: dict[str, Any] | None) -> None:
+        self.details = {"selected_translation": selected_translation}
+        super().__init__(
+            "The branch's selected translation moved after the refresh preview."
+        )
 
 
 def translation_revision_number(
@@ -112,6 +130,121 @@ def refresh_selection_view(
     )
 
 
+def _projected_assembly_duration_ms(
+    session: Session,
+    session_id: str,
+    plan_revision_id: str,
+) -> int | None:
+    assemblies = session.scalars(
+        select(OutputAssembly)
+        .where(
+            OutputAssembly.session_id == session_id,
+            OutputAssembly.status == "completed",
+        )
+        .order_by(OutputAssembly.created_at.desc(), OutputAssembly.id.desc())
+    ).all()
+    for assembly in assemblies:
+        settings = (
+            assembly.settings_json if isinstance(assembly.settings_json, dict) else {}
+        )
+        if str(settings.get("plan_revision_id") or "") != plan_revision_id:
+            continue
+        duration = settings.get("duration_ms")
+        if isinstance(duration, int) and not isinstance(duration, bool) and duration > 0:
+            return duration
+    segments = list(
+        session.scalars(
+            select(GenerationSegment)
+            .where(
+                GenerationSegment.plan_revision_id == plan_revision_id,
+                GenerationSegment.removed.is_(False),
+            )
+            .order_by(GenerationSegment.ordinal, GenerationSegment.id)
+        ).all()
+    )
+    if not segments:
+        return None
+    total = 0
+    for segment in segments:
+        take = session.scalar(
+            select(AudioTake)
+            .where(
+                AudioTake.generation_segment_id == segment.id,
+                AudioTake.is_active.is_(True),
+                AudioTake.status == "completed",
+            )
+            .order_by(AudioTake.created_at.desc(), AudioTake.id.desc())
+            .limit(1)
+        )
+        if (
+            take is None
+            or not isinstance(take.duration_ms, int)
+            or isinstance(take.duration_ms, bool)
+            or take.duration_ms <= 0
+        ):
+            return None
+        total += take.duration_ms
+    return total or None
+
+
+def refresh_video_tail_state(
+    services: Any,
+    session_id: str,
+    plan_revision_id: str,
+    outputs: list[str],
+) -> dict[str, Any] | None:
+    """Refuse a dub_video refresh preview the export would ask about."""
+    if "dub_video" not in outputs:
+        return None
+    from . import soundtrack_export
+    from .source_resolution import resolve_media_source
+
+    with services.database.snapshot_session() as session:
+        output_settings = services.workspace_settings.get_in_session(
+            session, session_id, "output"
+        )["effective"]
+        if output_settings.get("audio_match_source_duration", True) is False:
+            return None
+        policy = str(output_settings.get("video_tail_extension_policy") or "ask")
+        if policy != "ask":
+            return None
+        duration_ms = _projected_assembly_duration_ms(
+            session, session_id, plan_revision_id
+        )
+        if duration_ms is None:
+            return None
+        media = resolve_media_source(session, session_id).artifact
+        if media is None:
+            return None
+        try:
+            media_path = services.paths.managed_path(media.relative_path)
+        except (AttributeError, OSError, ValueError):
+            return None
+    try:
+        probed = soundtrack_export.probe_soundtrack_media(media_path)
+    except Exception:
+        return None
+    if probed.get("has_video") is False:
+        return None
+    try:
+        reference_duration = float(
+            probed.get("video_duration") or probed.get("duration") or 0
+        )
+    except (TypeError, ValueError):
+        return None
+    if reference_duration <= 0:
+        return None
+    overrun = duration_ms / 1000 - reference_duration
+    if overrun <= soundtrack_export.OVERRUN_TOLERANCE_SECONDS:
+        return None
+    return {
+        "policy": policy,
+        "generated_duration_ms": duration_ms,
+        "source_duration_ms": round(reference_duration * 1000),
+        "overrun_ms": round(overrun * 1000),
+    }
+
+
 def refresh_estimate(
     services: Any, session_id: str, blocks_to_generate: int
 ) -> dict[str, Any] | None:
@@ -138,21 +271,31 @@ def stamp_refresh_output(
     database: Any,
     artifact_id: str,
     *,
+    branch_id: str,
     translation_id: str,
     translation_revision: int | None,
     operation_id: str,
 ) -> None:
-    """Record the selected translation and refresh operation on one output."""
+    """Check an output's own lineage and record its refresh operation."""
     with database.immediate_session() as session:
         artifact = session.get(Artifact, artifact_id)
         if artifact is None:
             return
-        artifact.metadata_json = {
-            **dict(artifact.metadata_json or {}),
-            "source_translation_artifact_id": translation_id,
-            "source_translation_revision": translation_revision,
-            "operation_id": operation_id,
-        }
+        metadata = dict(artifact.metadata_json or {})
+        if metadata.get("source_translation_artifact_id") != translation_id:
+            branch = session.get(TranslationProjectBranch, branch_id)
+            selected = (
+                selected_translation_artifact(session, branch)
+                if branch is not None
+                else None
+            )
+            raise TranslationMoved(
+                selected_translation_payload(session, selected)
+            )
+        metadata["operation_id"] = operation_id
+        if metadata.get("source_translation_revision") is None:
+            metadata["source_translation_revision"] = translation_revision
+        artifact.metadata_json = metadata
 
 
 def _validate_refresh_job_state(
@@ -172,8 +315,8 @@ def _validate_refresh_job_state(
         raise RevisionConflict("The refresh operation is no longer available.")
     translation = selected_translation_artifact(session, branch)
     if translation is None or translation.id != translation_id:
-        raise RevisionConflict(
-            "The branch's selected translation moved after the refresh preview."
+        raise TranslationMoved(
+            selected_translation_payload(session, translation)
         )
     holds = live_holds_for_branch(session, branch_id)
     if not hold_overrides_cover(
@@ -209,6 +352,7 @@ def _export_payload_for(
     lease_generation: int,
     overrides: dict[str, Any],
     assembly_artifact_id: str,
+    translation_id: str,
     generation_run_id: str | None = None,
 ) -> dict[str, Any]:
     from .export_contract import export_uses_generated_audio
@@ -224,6 +368,33 @@ def _export_payload_for(
     export_payload = dict(resolved.payload)
     export_payload["_job_id"] = job_id
     export_payload["_lease_generation"] = lease_generation
+    with handler.database.session() as session:
+        translation = session.get(Artifact, translation_id)
+        if translation is None:
+            raise RevisionConflict(
+                "The branch's selected translation moved after the refresh preview."
+            )
+        revision_id = str((translation.metadata_json or {}).get("revision_id") or "")
+        translation_track = {
+            "role": "translation",
+            "artifact_id": translation.id,
+            "content_hash": translation.content_hash,
+            "revision_id": revision_id or None,
+        }
+    snapshot = export_payload.get("subtitle_track_snapshot")
+    if isinstance(snapshot, dict) and isinstance(snapshot.get("tracks"), list):
+        export_payload["subtitle_track_snapshot"] = {
+            "version": 1,
+            "tracks": [
+                track
+                for track in snapshot["tracks"]
+                if not (
+                    isinstance(track, dict)
+                    and track.get("role") == "translation"
+                )
+            ]
+            + [translation_track],
+        }
     settings = export_payload.get("settings")
     settings = settings if isinstance(settings, dict) else {}
     if export_uses_generated_audio(
@@ -249,11 +420,15 @@ def run_refresh_outputs(
     from .workspace_settings import WorkspaceSettingsService
 
     session_id = str(payload.get("session_id") or "")
+    branch_id = str(payload.get("branch_id") or "")
     operation_id = str(payload.get("operation_id") or "")
     translation_id = str(payload.get("translation_artifact_id") or "")
     speech_plan_revision_id = str(payload.get("speech_plan_revision_id") or "")
     selection_hash = str(payload.get("selection_hash") or "")
     outputs = list(payload.get("outputs") or [])
+    audio_mode = str(payload.get("audio_mode") or "")
+    if audio_mode not in {"dubbing_only", "mixed"}:
+        audio_mode = "dubbing_only"
     lease = current_job_lease.get() or {}
     job_id = str(payload.get("_job_id") or lease.get("job_id") or "")
     raw_generation = payload.get("_lease_generation", lease.get("lease_generation"))
@@ -389,6 +564,7 @@ def run_refresh_outputs(
     stamp_refresh_output(
         handler.database,
         assembly_artifact_id,
+        branch_id=branch_id,
         translation_id=translation_id,
         translation_revision=translation_revision,
         operation_id=operation_id,
@@ -410,6 +586,8 @@ def run_refresh_outputs(
         *,
         generation_run_id: str | None = None,
     ) -> None:
+        with handler.database.session() as session:
+            _validate_refresh_job_state(session, payload)
         export_payload = _export_payload_for(
             handler,
             session_id=session_id,
@@ -417,6 +595,7 @@ def run_refresh_outputs(
             lease_generation=lease_generation,
             overrides=overrides,
             assembly_artifact_id=assembly_artifact_id,
+            translation_id=translation_id,
             generation_run_id=generation_run_id,
         )
         with delivery_child_scope(delivery, "export", export_payload):
@@ -441,6 +620,7 @@ def run_refresh_outputs(
             stamp_refresh_output(
                 handler.database,
                 str(artifact_id),
+                branch_id=branch_id,
                 translation_id=translation_id,
                 translation_revision=translation_revision,
                 operation_id=operation_id,
@@ -450,7 +630,11 @@ def run_refresh_outputs(
     if "dub_video" in outputs:
         export(
             "dub_video",
-            {"export_mode": "media", "subtitle_text_source": "selected_artifact"},
+            {
+                "export_mode": "media",
+                "audio_mode": audio_mode,
+                "subtitle_text_source": "selected_artifact",
+            },
             0.78,
             generation_run_id=new_run_id,
         )

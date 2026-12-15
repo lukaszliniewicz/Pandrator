@@ -199,10 +199,13 @@ class ApplicationProjectMethods(ApplicationRequests):
             body={"expected_revision": expected_revision, "note": note},
         )
 
-    def list_translation_branch_holds(self, branch_id: str) -> dict[str, Any]:
-        return self._request_json(
-            f"/api/v1/translation-branches/{quote(branch_id, safe='')}/holds"
-        )
+    def list_translation_branch_holds(
+        self, branch_id: str, *, include: str | None = None
+    ) -> dict[str, Any]:
+        path = f"/api/v1/translation-branches/{quote(branch_id, safe='')}/holds"
+        if include is None:
+            return self._request_json(path)
+        return self._request_json(path, parameters={"include": include})
 
     def list_translation_branch_outputs(
         self, branch_id: str, *, kind: str

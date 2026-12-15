@@ -557,6 +557,7 @@ class MediaEditDispatchRunService:
         run: MediaEditDispatchRun,
         batch: MediaEditDispatchBatch,
     ) -> None:
+        require_no_live_review_holds(session, run.session_id)
         plan = session.scalar(
             select(MediaEditPlan).where(MediaEditPlan.session_id == run.session_id)
         )
@@ -668,6 +669,7 @@ class MediaEditDispatchRunService:
         run = session.get(MediaEditDispatchRun, batch.dispatch_run_id)
         if run is None:
             raise DispatchError("not_found", "Media-edit dispatch run not found.", 404)
+        require_no_live_review_holds(session, run.session_id)
         raw = json.dumps(
             result, ensure_ascii=False, separators=(",", ":"), default=str
         ).encode("utf-8")

@@ -1462,6 +1462,7 @@ class SpeechOptimizationDispatchRunService:
         run = session.get(SpeechOptimizationDispatchRun, batch.dispatch_run_id)
         if run is None:
             raise DispatchError("not_found", "Dispatch run not found.", 404)
+        require_no_live_review_holds(session, run.session_id)
         try:
             normalized_delta = normalize_context_delta(context_delta)
         except (TypeError, ValueError) as error:
@@ -1800,6 +1801,7 @@ class SpeechOptimizationDispatchRunService:
         session: Session,
         run: SpeechOptimizationDispatchRun,
     ) -> None:
+        require_no_live_review_holds(session, run.session_id)
         source, source_path = self._verify_finalization_source(session, run)
         batches = list(
             session.scalars(

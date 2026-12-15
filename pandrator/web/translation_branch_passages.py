@@ -35,6 +35,7 @@ from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .logical_passages import source_passages
 from .models import (
     Artifact,
+    ArtifactEdge,
     DocumentRevision,
     SessionStageSelection,
     TranslationProject,
@@ -221,6 +222,9 @@ def _english_text(
     return None
 
 
+_DERIVED_SOURCE_ROLES = frozenset({"translation", "tts_optimized"})
+
+
 def _source_rows(
     session: Session,
     branch: TranslationProjectBranch,
@@ -228,20 +232,55 @@ def _source_rows(
 ) -> tuple[Artifact | None, list[dict[str, Any]]]:
     """The English source rows for a translation revision.
 
-    Prefer the input recorded on the translation artifact when it is present
-    and readable, so a translation made from a corrected subtitle is paired
-    with the English it was actually translated from; otherwise use the
-    branch's pinned checkpoint as before.
+    Walk recorded source inputs and same-session derived parents from the
+    translation head to the nearest readable source-role artifact, so a
+    translation made from a corrected subtitle is paired with the English it
+    was actually translated from even after a correction run or an S3 write
+    publishes a new head. A publication's parent is the previous head; a
+    translation or tts_optimized artifact is never English itself. Otherwise
+    use the branch's pinned checkpoint as before.
     """
     if head is not None:
-        recorded_id = str((head.metadata_json or {}).get("source_artifact_id") or "")
-        if recorded_id:
-            candidate = session.get(Artifact, recorded_id)
+        pending = [head.id]
+        seen: set[str] = set()
+        while pending:
+            current_id = pending.pop(0)
+            if current_id in seen:
+                continue
+            seen.add(current_id)
+            current = session.get(Artifact, current_id)
             if (
-                candidate is not None
-                and candidate.state != "deleted"
-                and candidate.session_id == branch.session_id
+                current is None
+                or current.state == "deleted"
+                or current.session_id != branch.session_id
             ):
+                continue
+            metadata = current.metadata_json or {}
+            references: list[str] = []
+            recorded_id = str(metadata.get("source_artifact_id") or "")
+            if recorded_id:
+                references.append(recorded_id)
+            references.extend(
+                str(value)
+                for value in session.scalars(
+                    select(ArtifactEdge.parent_artifact_id)
+                    .where(ArtifactEdge.child_artifact_id == current.id)
+                    .order_by(ArtifactEdge.parent_artifact_id)
+                )
+            )
+            for reference in references:
+                if reference in seen:
+                    continue
+                candidate = session.get(Artifact, reference)
+                if (
+                    candidate is None
+                    or candidate.state == "deleted"
+                    or candidate.session_id != branch.session_id
+                ):
+                    continue
+                if candidate.role in _DERIVED_SOURCE_ROLES:
+                    pending.append(candidate.id)
+                    continue
                 rows = source_passages(session, candidate)
                 if rows:
                     return candidate, rows

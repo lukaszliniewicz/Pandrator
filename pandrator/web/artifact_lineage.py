@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Iterable
 from typing import Any
 
@@ -99,11 +100,22 @@ def _generation_source_artifact_ids(session: Session, artifact: Artifact) -> lis
     return sources
 
 
+def _plan_lineage(session: Session, plan_revision_id: str | None) -> tuple[str, int | None] | None:
+    """The recorded source artifact of one plan revision, if it still exists."""
+    source_id = _plan_source_artifact_id(session, plan_revision_id)
+    if source_id is None:
+        return None
+    source = session.get(Artifact, source_id)
+    if source is None or source.state == "deleted" or source.role != "translation":
+        return None
+    return source.id, _artifact_revision_number(session, source)
+
+
 def _walk(session: Session, starts: Iterable[str]) -> tuple[str, int | None] | None:
-    pending = [str(value) for value in starts if value]
+    pending = deque(str(value) for value in starts if value)
     seen: set[str] = set()
-    while pending and len(seen) < 64:
-        current_id = pending.pop(0)
+    while pending:
+        current_id = pending.popleft()
         if current_id in seen:
             continue
         seen.add(current_id)
@@ -124,40 +136,70 @@ def _walk(session: Session, starts: Iterable[str]) -> tuple[str, int | None] | N
                     else None
                 )
             return stamped_id, stamped_revision
-        parents = list(
+        assembly_id = metadata.get("output_assembly_id")
+        if isinstance(assembly_id, str) and assembly_id:
+            assembly = session.get(OutputAssembly, assembly_id)
+            if assembly is not None and isinstance(assembly.settings_json, dict):
+                plan_id = assembly.settings_json.get("plan_revision_id")
+                if isinstance(plan_id, str) and plan_id:
+                    lineage = _plan_lineage(session, plan_id)
+                    if lineage is not None:
+                        return lineage
+        generation_sources = _generation_source_artifact_ids(session, current)
+        for source_id in generation_sources:
+            lineage = _plan_lineage_for_source(session, source_id)
+            if lineage is not None:
+                return lineage
+        parents = list(generation_sources)
+        for key in _METADATA_PARENTS:
+            value = metadata.get(key)
+            if isinstance(value, str) and value:
+                parents.append(value)
+        parents.extend(
             session.scalars(
                 select(ArtifactEdge.parent_artifact_id).where(
                     ArtifactEdge.child_artifact_id == current.id
                 )
             ).all()
         )
-        for key in _METADATA_PARENTS:
-            value = metadata.get(key)
-            if isinstance(value, str) and value:
-                parents.append(value)
-        parents.extend(_generation_source_artifact_ids(session, current))
         pending.extend(parent for parent in parents if parent not in seen)
+    return None
+
+
+def _plan_lineage_for_source(
+    session: Session, source_id: str
+) -> tuple[str, int | None] | None:
+    source = session.get(Artifact, source_id)
+    if source is None or source.state == "deleted":
+        return None
+    if source.role == "translation":
+        return source.id, _artifact_revision_number(session, source)
     return None
 
 
 def translation_lineage(session: Session, artifact_id: str) -> tuple[str, int | None] | None:
     """Return ``(artifact_id, revision_number)`` of the source translation.
 
-    Walks artifact parents (edges, then the metadata pointers derived
-    subtitle artifacts carry) until a translation artifact is found. A stamped
-    output returns its recorded translation directly. Generation takes and
-    assemblies without an edge to their input fall back to the generation plan
-    revision's recorded source artifact. The revision number is that
-    artifact's document revision number, when it has a materialized revision.
+    An assembly is resolved from its output assembly's plan revision source
+    artifact first. Otherwise walks generation provenance before artifact
+    parents (edges and the metadata pointers derived subtitle artifacts
+    carry) until a translation artifact is found. A stamped output returns its
+    recorded translation directly. The revision number is that artifact's
+    document revision number, when it has a materialized revision.
     """
     return _walk(session, [str(artifact_id)])
 
 
 def translation_lineage_metadata(
-    session: Session, artifact_ids: Iterable[str]
+    session: Session,
+    artifact_ids: Iterable[str],
+    *,
+    plan_revision_id: str | None = None,
 ) -> dict[str, Any]:
     """The two lineage fields for outputs made from these parents or inputs."""
-    lineage = _walk(session, artifact_ids)
+    lineage = _plan_lineage(session, plan_revision_id)
+    if lineage is None:
+        lineage = _walk(session, artifact_ids)
     if lineage is None:
         return {}
     return {

@@ -15,9 +15,11 @@ from .access.translation_project_policy import require_translation_project_acces
 from .accounts.execution_actor import UserActor, actor_from_principal, execution_actor_scope
 from .artifacts import sha256_file
 from .auth import Principal
+from .generation_scheduling import generation_resource_keys
 from .idempotency import IdempotencyConflict
 from .multilingual_setup import canonical_language
 from .review_holds import (
+    ReviewHoldActive,
     hold_overrides_cover,
     live_holds_for_branch,
     record_hold_override,
@@ -35,6 +37,7 @@ from .translation_refresh import (
     public_speech_plan,
     refresh_estimate,
     refresh_selection_view,
+    refresh_video_tail_state,
     speech_plan_state,
 )
 from .workflow_plans import WorkflowPlanError
@@ -397,6 +400,22 @@ class TranslationProjectOperationService:
                     )
                 selected_id = artifact.id
                 selected_hash = artifact.content_hash
+                from .export_contract import normalize_audio_mode
+
+                output_settings = self.services.workspace_settings.get_in_session(
+                    db, guard["session_id"], "output"
+                )["effective"]
+                try:
+                    configured_audio_mode = normalize_audio_mode(
+                        output_settings.get("audio_mode")
+                    )
+                except ValueError:
+                    configured_audio_mode = "dubbing_only"
+                audio_mode = (
+                    configured_audio_mode
+                    if configured_audio_mode in {"dubbing_only", "mixed"}
+                    else "dubbing_only"
+                )
             selection = refresh_selection_view(
                 self.services, guard["session_id"], state["revision_id"]
             )
@@ -405,6 +424,22 @@ class TranslationProjectOperationService:
             estimate = refresh_estimate(
                 self.services, guard["session_id"], blocks_to_generate
             )
+            tail_state = refresh_video_tail_state(
+                self.services,
+                guard["session_id"],
+                state["revision_id"],
+                list(refresh_request["outputs"]),
+            )
+            if tail_state is not None:
+                raise ProjectOperationError(
+                    "video_tail_decision_required",
+                    "The dub runs "
+                    f"{tail_state['overrun_ms'] / 1000:.2f} seconds past the end of "
+                    "the video. Set video_tail_extension_policy to extend to hold "
+                    "the last frame, or leave dub_video out of this refresh.",
+                    409,
+                    details=tail_state,
+                )
             public = {
                 "blocks_total": blocks_total,
                 "blocks_to_generate": blocks_to_generate,
@@ -412,6 +447,7 @@ class TranslationProjectOperationService:
                 "speech_plan": public_speech_plan(state),
                 "warnings": list(state.get("warnings") or []),
                 "outputs": list(refresh_request["outputs"]),
+                "audio_mode": audio_mode,
                 "input": {
                     "artifact_id": selected_id,
                     "content_hash": selected_hash,
@@ -431,6 +467,7 @@ class TranslationProjectOperationService:
                     "estimate": estimate,
                     "warnings": list(state.get("warnings") or []),
                     "outputs": list(refresh_request["outputs"]),
+                    "audio_mode": audio_mode,
                     "override_hold_ids": list(refresh_request["override_hold_ids"]),
                     "override_note": refresh_request["override_note"],
                 },
@@ -454,6 +491,20 @@ class TranslationProjectOperationService:
             with self.database.session() as db:
                 self._authorize(db, project_id, principal, ProjectAction.RUN)
                 guard = self._branch_guard(db, project_id, branch_id)
+                if action in {"generate", "translate"} or (
+                    action == "export" and export_kind != "subtitles"
+                ):
+                    holds = live_holds_for_branch(db, branch_id)
+                    if holds:
+                        labels = "; ".join(
+                            str(hold.get("label") or "") for hold in holds
+                        )
+                        raise ProjectOperationError(
+                            "review_hold_active",
+                            f"A review hold is active on this branch: {labels}.",
+                            409,
+                            details={"holds": holds},
+                        )
                 dispatch = (
                     self._partial_dispatch(db, guard["session_id"]) if action == "translate" else None
                 )
@@ -1077,6 +1128,11 @@ class TranslationProjectOperationService:
                             note=note,
                             attribution=attribution,
                         )
+                snapshot, _settings_hash = (
+                    self.services.workspace_settings.resolve_in_session(
+                        db, session_id
+                    )
+                )
                 job = self.services.jobs.enqueue_in_session(
                     db,
                     "outputs.refresh",
@@ -1095,13 +1151,14 @@ class TranslationProjectOperationService:
                         ],
                         "selection_hash": refresh_capture["selection_hash"],
                         "outputs": list(refresh_capture["outputs"]),
+                        "audio_mode": refresh_capture["audio_mode"],
                         "override_hold_ids": list(
                             refresh_capture["override_hold_ids"]
                         ),
                         "override_note": refresh_capture["override_note"],
                     },
                     session_id=session_id,
-                    resource_keys=[f"session:{session_id}"],
+                    resource_keys=generation_resource_keys(session_id, snapshot),
                 )
                 response = {"job_id": job.id}
                 self.services.idempotency.complete(
@@ -1205,6 +1262,12 @@ class TranslationProjectOperationService:
                 outcome = {"state": "canceled", "reason": str(error)}
             except (PermissionError, ProjectNotFound):
                 raise
+            except ReviewHoldActive as error:
+                outcome = {
+                    "state": "blocked",
+                    "reason": str(error),
+                    "holds": error.holds,
+                }
             except (RevisionConflict, WorkflowPlanError, ValueError, KeyError) as error:
                 outcome = {"state": "blocked", "reason": str(error)}
             self._link_child(operation_id, child["branch_id"], outcome, principal, target_identity)
@@ -1240,12 +1303,24 @@ class TranslationProjectOperationService:
                 child.update(state="failed", reason="The child job is unavailable.")
             return child
         child["progress"] = job.progress
-        child["error"] = (
+        result = job.result_json or {}
+        error_view = (
             {"code": job.error_code, "message": job.error_message}
             if job.error_code or job.error_message
             else None
         )
-        result = job.result_json or {}
+        if error_view is not None and isinstance(result, dict):
+            if (
+                job.error_code == "translation_moved"
+                and "selected_translation" in result
+            ):
+                error_view["details"] = result
+            elif job.error_code == "review_hold_active" and isinstance(
+                result.get("holds"), list
+            ):
+                error_view["details"] = {"holds": result["holds"]}
+                child["holds"] = result["holds"]
+        child["error"] = error_view
         run = (
             db.scalar(
                 select(m.GenerationRun).where(

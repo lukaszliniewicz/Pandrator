@@ -59,7 +59,10 @@ from .models import (
 from .output_storage import storage_effect_scope, storage_wait_detail
 from .projects.copy_contracts import PROJECT_COPY_JOB_KIND, public_copy_job_result
 from .resource_keys import canonical_resource_key
-from .review_holds import require_job_allowed_under_review_holds
+from .review_holds import (
+    ReviewHoldActive,
+    require_job_allowed_under_review_holds,
+)
 from .storage_admission import StoragePressure
 from .training_state import reconcile_training_runs_in_session
 from .update_maintenance import update_maintenance_active
@@ -310,6 +313,28 @@ class JobQueue:
             and job.lease_expires_at is not None
             and as_utc(job.lease_expires_at) > utcnow()
         )
+
+    def _fail_held_job_locked(
+        self, session, job: Job, holds: list[dict], now
+    ) -> None:
+        message = str(ReviewHoldActive(holds))
+        job.status = "failed"
+        job.error_code = "review_hold_active"
+        job.error_message = message
+        job.result_json = {"holds": holds}
+        job.lease_owner = None
+        job.lease_expires_at = None
+        job.finished_at = now
+        job.updated_at = now
+        self._event(
+            session,
+            job.id,
+            "job.failed",
+            {"code": "review_hold_active", "message": message, "holds": holds},
+        )
+        self._reconcile_generation_run_for_job_locked(session, job)
+        self._reconcile_agent_runs_for_jobs_locked(session, [job.id])
+        reconcile_training_runs_in_session(session, [job.id])
 
     def _reconcile_stale_locked(
         self, session, kinds: frozenset[str] | None = None,
@@ -1185,10 +1210,32 @@ class JobQueue:
             now = utcnow()
             self._reconcile_stale_locked(session, kind_filter)
             session.flush()
-            candidate_id = self._next_claimable_job_id(session, now, kind_filter)
-            job = session.get(Job, candidate_id) if candidate_id is not None else None
-            if job is None:
-                return None
+            while True:
+                candidate_id = self._next_claimable_job_id(
+                    session, now, kind_filter
+                )
+                job = (
+                    session.get(Job, candidate_id)
+                    if candidate_id is not None
+                    else None
+                )
+                if job is None:
+                    return None
+                if job.status == "queued" and job.session_id:
+                    try:
+                        require_job_allowed_under_review_holds(
+                            session,
+                            job.session_id,
+                            job.kind,
+                            job.payload_json or {},
+                        )
+                    except ReviewHoldActive as error:
+                        self._fail_held_job_locked(
+                            session, job, error.holds, now
+                        )
+                        session.flush()
+                        continue
+                break
             reclaimed = job.status == "running"
             if job.error_code == "storage_pressure":
                 job.error_code = None
@@ -1476,6 +1523,7 @@ class JobQueue:
         *,
         lease_generation: int,
         trace: str | None = None,
+        details: dict[str, Any] | None = None,
     ) -> bool:
         with self.database.immediate_session() as session:
             job = session.get(Job, job_id)
@@ -1503,6 +1551,13 @@ class JobQueue:
             safe_trace = self.secret_redactor.redact(trace) if trace else ""
             job.error_code = safe_code
             job.error_message = safe_message
+            safe_details = (
+                self.redact_diagnostic(details)
+                if isinstance(details, dict) and details
+                else None
+            )
+            if safe_details is not None:
+                job.result_json = safe_details
             job.lease_owner = None
             job.lease_expires_at = None
             job.finished_at = None if retry else utcnow()
@@ -1511,7 +1566,12 @@ class JobQueue:
                 session,
                 job.id,
                 "job.retry_scheduled" if retry else "job.failed",
-                {"code": safe_code, "message": safe_message, "trace": safe_trace},
+                {
+                    "code": safe_code,
+                    "message": safe_message,
+                    "trace": safe_trace,
+                    **({"details": safe_details} if safe_details is not None else {}),
+                },
             )
             if not retry:
                 self._reconcile_generation_run_for_job_locked(session, job)
@@ -2187,10 +2247,14 @@ class Worker:
                         )
                     except Exception:
                         long_path_message = None
+                failure_code = getattr(error, "code", None)
+                if not isinstance(failure_code, str) or not failure_code:
+                    failure_code = type(error).__name__
+                failure_details = getattr(error, "details", None)
                 self.queue.fail(
                     job.id,
                     self.worker_id,
-                    type(error).__name__,
+                    failure_code,
                     (
                         self.queue.secret_redactor.redact(long_path_message)
                         if long_path_message
@@ -2198,6 +2262,11 @@ class Worker:
                     ),
                     lease_generation=lease_generation,
                     trace=safe_trace,
+                    details=(
+                        failure_details
+                        if isinstance(failure_details, dict) and failure_details
+                        else None
+                    ),
                 )
         finally:
             monitor_stop.set()

@@ -359,7 +359,7 @@ def list_translation_branch_holds(
     arguments: ListTranslationBranchHoldsInput,
 ) -> ToolOutcome:
     result = runtime.require_application().list_translation_branch_holds(
-        arguments.branch_id
+        arguments.branch_id, include=arguments.include
     )
     return ToolOutcome(result={"schema_version": "1", **result})
 
@@ -512,8 +512,8 @@ def register_session_branch_tools(
             ListTranslationBranchHoldsInput,
             list_translation_branch_holds,
             "pandrator_list_translation_branch_holds",
-            "List a branch's live review holds",
-            "Read the live review holds on a translation branch.",
+            "List a branch's review holds",
+            "Read a translation branch's live review holds, or every hold with include=all.",
             read_only,
         ),
         (

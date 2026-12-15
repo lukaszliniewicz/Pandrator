@@ -426,6 +426,7 @@ class TranslationBranchHold(Base):
     holder: Mapped[str] = mapped_column(String(80), nullable=False)
     ref: Mapped[str] = mapped_column(String(255), nullable=False)
     label: Mapped[str] = mapped_column(String(120), nullable=False)
+    request_key: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -439,6 +440,14 @@ class TranslationBranchHold(Base):
     )
     release_note: Mapped[str | None] = mapped_column(Text)
     release_attribution_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "branch_id",
+            "request_key",
+            name="uq_translation_branch_holds_branch_request_key",
+        ),
+    )
 
 
 class TranslationProjectOperation(Base):

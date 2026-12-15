@@ -29,6 +29,7 @@ def upgrade() -> None:
             sa.Column("holder", sa.String(length=80), nullable=False),
             sa.Column("ref", sa.String(length=255), nullable=False),
             sa.Column("label", sa.String(length=120), nullable=False),
+            sa.Column("request_key", sa.String(length=64), nullable=False),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
             sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("released_at", sa.DateTime(timezone=True), nullable=True),
@@ -41,6 +42,11 @@ def upgrade() -> None:
                 ["translation_project_branches.id"],
                 ondelete="CASCADE",
                 name="fk_translation_branch_holds_branch_id_translation_project_branches",
+            ),
+            sa.UniqueConstraint(
+                "branch_id",
+                "request_key",
+                name="uq_translation_branch_holds_branch_request_key",
             ),
         )
     indexes = sa.inspect(op.get_bind()).get_indexes("translation_branch_holds")

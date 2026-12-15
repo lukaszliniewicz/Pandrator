@@ -417,6 +417,14 @@ def test_client_preserves_fork_revision_and_batch_idempotency():
     assert client._request_json.call_args.args == (
         "/api/v1/translation-branches/branch%2Fa/holds",
     )
+    client.list_translation_branch_holds("branch/a", include="all")
+    assert client._request_json.call_args.args == (
+        "/api/v1/translation-branches/branch%2Fa/holds",
+    )
+    assert client._request_json.call_args.kwargs == {"parameters": {"include": "all"}}
+    assert client._request_json.call_args.args == (
+        "/api/v1/translation-branches/branch%2Fa/holds",
+    )
     client.list_translation_branch_outputs("branch/a", kind="dub_video")
     assert client._request_json.call_args.args == (
         "/api/v1/translation-branches/branch%2Fa/outputs",
