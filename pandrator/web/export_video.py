@@ -36,6 +36,7 @@ from .workflow_output_context import (
     OutputWorkflowContext,
     check_output_io,
     output_io_options,
+    output_lineage_metadata,
     publish_output,
 )
 
@@ -351,6 +352,7 @@ def render_video_export(
     job_id: str | None = None,
     lease_generation: int | None = None,
     subtitle_settings_provenance: dict | None = None,
+    source_translation_lineage: dict | None = None,
 ) -> Artifact:
     """Render one video and clean all transient files even if preparation fails."""
     from pandrator.logic.dubbing.bilingual_ass import write_bilingual_ass
@@ -689,15 +691,43 @@ def render_video_export(
             if audio_mode in {"dubbed", "mixed"} and selection.dubbing_audio is not None
             else ("", "none")
         )
+        video_parent_ids = (
+            audio_parent_ids
+            + [item.id for item in selected_subtitles]
+            + [item.id for item in video_track_artifacts]
+        )
+        explicit_lineage = (
+            {
+                "source_translation_artifact_id": str(
+                    source_translation_lineage["artifact_id"]
+                ),
+                "source_translation_revision": (
+                    source_translation_lineage.get("revision")
+                    if isinstance(source_translation_lineage.get("revision"), int)
+                    and not isinstance(source_translation_lineage.get("revision"), bool)
+                    else None
+                ),
+            }
+            if isinstance(source_translation_lineage, dict)
+            and source_translation_lineage.get("artifact_id")
+            # A dub's lineage is its speech's, or none, as in the soundtrack:
+            # the recording is only the timeline or the bed, and the audio
+            # parents reach it through the soundtrack master's edges.
+            else output_lineage_metadata(
+                context,
+                [selection.dubbing_audio.id]
+                if audio_mode in {"dubbed", "mixed"} and selection.dubbing_audio is not None
+                else audio_parent_ids,
+            )
+        )
         return publish_video_export(
             context, render_destination, requested_destination,
             cancel_event=cancel_event, job_id=job_id, lease_generation=lease_generation,
             session_id=session_id,
-            parent_ids=audio_parent_ids
-            + [item.id for item in selected_subtitles]
-            + [item.id for item in video_track_artifacts],
+            parent_ids=video_parent_ids,
             settings=settings,
             metadata={
+                **explicit_lineage,
                 "media_durations_ms": media_durations_ms,
                 "media_stream_types": rendered_media.get("stream_types"),
                 "chapter_count": chapter_count,

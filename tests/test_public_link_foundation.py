@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import event, select, text
+from sqlalchemy import create_engine, event, inspect, select, text
 
 from pandrator.web.access.contracts import AccessContext, ProjectAction
 from pandrator.web.access.project_policy import require_project_access
@@ -538,6 +538,83 @@ def test_migration_refuses_retained_submissions_for_inactive_links(
         ):
             module.downgrade()
     assert migration_state(case.database) == before
+
+
+def test_0096_migration_rewrites_duplicate_keys_and_is_restartable() -> None:
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "pandrator/web/migrations/versions/0096_link_submission_note.py"
+    )
+    spec = importlib.util.spec_from_file_location("migration0096", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE project_links (id VARCHAR(36) PRIMARY KEY)")
+        connection.exec_driver_sql(
+            "CREATE TABLE project_link_submissions ("
+            "id VARCHAR(36) PRIMARY KEY, link_id VARCHAR(36) NOT NULL, "
+            "browser_session_id VARCHAR(36), reviewer_label VARCHAR(80), "
+            "changes_json JSON NOT NULL, request_key VARCHAR(100) NOT NULL, "
+            "payload_hash VARCHAR(64) NOT NULL, revision INTEGER NOT NULL, "
+            "status VARCHAR(16) NOT NULL, created_at DATETIME NOT NULL, "
+            "reviewed_at DATETIME, reviewed_by_user_id VARCHAR(36), "
+            "accepted_artifact_id VARCHAR(36), "
+            "CONSTRAINT uq_project_link_submissions_request UNIQUE "
+            "(link_id, browser_session_id, request_key))"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO project_links (id) VALUES ('link-one')"
+        )
+        for row_id, browser, created in (
+            ("row-a", "session-one", "2026-01-01 00:00:00"),
+            ("row-b", "session-two", "2026-01-02 00:00:00"),
+        ):
+            connection.exec_driver_sql(
+                "INSERT INTO project_link_submissions "
+                "(id, link_id, browser_session_id, reviewer_label, changes_json, "
+                "request_key, payload_hash, revision, status, created_at) "
+                "VALUES (:id, 'link-one', :browser, NULL, '[]', 'same-key', "
+                "'hash', 1, 'pending', :created)",
+                {"id": row_id, "browser": browser, "created": created},
+            )
+        with Operations.context(MigrationContext.configure(connection)):
+            module.upgrade()
+            module.upgrade()
+        columns = {column["name"] for column in inspect(connection).get_columns(
+            "project_link_submissions"
+        )}
+        assert "rejection_note" in columns
+        unique = [
+            tuple(item["column_names"])
+            for item in inspect(connection).get_unique_constraints(
+                "project_link_submissions"
+            )
+        ]
+        assert unique == [("link_id", "request_key")]
+        rows = connection.execute(
+            text(
+                "SELECT id, request_key FROM project_link_submissions ORDER BY id"
+            )
+        ).all()
+        assert rows == [("row-a", "same-key"), ("row-b", "same-key:row-b")]
+        with Operations.context(MigrationContext.configure(connection)):
+            module.downgrade()
+        columns = {column["name"] for column in inspect(connection).get_columns(
+            "project_link_submissions"
+        )}
+        assert "rejection_note" not in columns
+        unique = [
+            tuple(item["column_names"])
+            for item in inspect(connection).get_unique_constraints(
+                "project_link_submissions"
+            )
+        ]
+        assert unique == [("link_id", "browser_session_id", "request_key")]
+        assert connection.execute(
+            text("SELECT COUNT(*) FROM project_link_submissions")
+        ).scalar_one() == 2
 
 
 def test_unbound_credential_and_tampered_grants_fail_closed(case: Case) -> None:

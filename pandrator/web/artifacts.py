@@ -69,7 +69,7 @@ REMOVABLE_GENERATED_AUDIO_ROLES = frozenset(
     }
 )
 
-OUTPUT_JOB_KIND_PREFIXES = ("generation.assemble", "export.")
+OUTPUT_JOB_KIND_PREFIXES = ("generation.assemble", "export.", "outputs.refresh")
 OUTPUT_JOB_ACTIVE_STATUSES = frozenset({"queued", "running", "cancel_requested"})
 OUTPUT_ASSEMBLY_ACTIVE_STATUSES = frozenset(
     {"queued", "running", "cancel_requested"}

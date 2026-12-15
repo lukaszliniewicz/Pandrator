@@ -196,6 +196,16 @@ class GenerationAdmissionTests(unittest.TestCase):
             self.assertEqual(runs[0].job_id, marker["job_id"])
             self.assertEqual(session.get(Job, admission_id).result_json, marker)
 
+    def test_resolved_snapshot_refuses_a_run_override(self):
+        generation = self.services["generation"]
+        with self.assertRaisesRegex(ValueError, "run override"):
+            generation.prepare_start(
+                self.session_id,
+                speech_plan_revision_id=self.revision_id,
+                run_override={"tts": {"speed": 1.2}},
+                resolved_snapshot={"tts": {}},
+            )
+
     def test_legacy_start_keeps_full_history_projection(self):
         generation = self.services["generation"]
         prepared = generation.prepare_start(

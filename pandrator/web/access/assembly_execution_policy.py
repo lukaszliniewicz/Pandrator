@@ -38,7 +38,7 @@ from .session_policy import SessionNotFound
 
 _INJECTED = frozenset({"_job_id", "_lease_generation"})
 _LEASE_KEYS = frozenset({"job_id", "owner_id", "lease_generation"})
-_BRIDGES = frozenset({"export.variant", "workflow.continue"})
+_BRIDGES = frozenset({"export.variant", "workflow.continue", "outputs.refresh"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,7 +331,10 @@ def require_assembly_execution(
                     )
                 )
                 or (header.kind == "generation.assemble" and not _INJECTED <= payload.keys())
-                or (header.kind in _BRIDGES and assembly.generation_run_id is None)
+                or (
+                    header.kind in _BRIDGES - {"outputs.refresh"}
+                    and assembly.generation_run_id is None
+                )
             ):
                 _deny()
         proof = AssemblyExecutionProof(

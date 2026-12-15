@@ -1992,10 +1992,28 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** @description List this visitor session's own submissions for the matching link, newest first, with status and any rejection note. */
+        get: operations["listPublicTranslationSubmissions"];
         put?: never;
         /** @description Save bounded text corrections through the matching link-bound cookie. The reviewer label is supplied attribution, not verified identity. */
         post: operations["submitPublicTranslationReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public-links/{linkId}/submissions/{submissionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read one of this visitor session's own submissions for the matching link, including its corrected passages and rejection note. */
+        get: operations["getPublicTranslationSubmission"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4849,6 +4867,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/translation-branches/{branchId}/holds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTranslationBranchHolds"];
+        put?: never;
+        post: operations["createTranslationBranchHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/translation-branches/{branchId}/holds/{holdId}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["releaseTranslationBranchHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/translation-branches/{branchId}/outputs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTranslationBranchOutputs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/translation-branches/{branchId}/passages": {
         parameters: {
             query?: never;
@@ -5841,7 +5907,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.17.0
+             * @default 0.18.1
              */
             application_version?: string;
             /** Canonical Origin */
@@ -5998,6 +6064,109 @@ export interface components {
             /** Request Id */
             request_id: string;
         };
+        /**
+         * BranchHold
+         * @description Shape H of the shared contract.
+         */
+        BranchHold: {
+            attribution: components["schemas"]["RevisionAttribution"];
+            /** Created At */
+            created_at: string;
+            /** Expires At */
+            expires_at: string | null;
+            /** Holder */
+            holder: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Overrides */
+            overrides: components["schemas"]["BranchHoldOverride"][];
+            /** Ref */
+            ref: string;
+            release_attribution: components["schemas"]["RevisionAttribution"] | null;
+            /** Release Note */
+            release_note: string | null;
+            /** Released At */
+            released_at: string | null;
+            /** Revision */
+            revision: number;
+        };
+        /** BranchHoldCreateRequest */
+        BranchHoldCreateRequest: {
+            /**
+             * Expires At
+             * @default null
+             */
+            expires_at?: string | null;
+            /** Holder */
+            holder: string;
+            /** Label */
+            label: string;
+            /** Ref */
+            ref: string;
+            /**
+             * Request Key
+             * Format: uuid
+             */
+            request_key: string;
+        };
+        /** BranchHoldOpenWork */
+        BranchHoldOpenWork: {
+            /** Dispatch Runs */
+            dispatch_runs: components["schemas"]["BranchHoldWorkRun"][];
+            /** Jobs */
+            jobs: components["schemas"]["BranchHoldWorkJob"][];
+        };
+        /** BranchHoldOverride */
+        BranchHoldOverride: {
+            attribution: components["schemas"]["RevisionAttribution"];
+            /** Created At */
+            created_at: string;
+            /** Note */
+            note: string;
+            /** Operation Id */
+            operation_id: string;
+        };
+        /** BranchHoldReleaseRequest */
+        BranchHoldReleaseRequest: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** Note */
+            note: string;
+        };
+        /**
+         * BranchHoldResponse
+         * @description S5's answer for a created, replayed or released hold.
+         */
+        BranchHoldResponse: {
+            hold: components["schemas"]["BranchHold"];
+            /** @default null */
+            open_work?: components["schemas"]["BranchHoldOpenWork"] | null;
+        };
+        /** BranchHoldWorkJob */
+        BranchHoldWorkJob: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
+        };
+        /** BranchHoldWorkRun */
+        BranchHoldWorkRun: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
+        };
+        /** BranchHoldsResponse */
+        BranchHoldsResponse: {
+            /** Holds */
+            holds: components["schemas"]["BranchHold"][];
+        };
         /** BranchIdempotencyConflictDetails */
         BranchIdempotencyConflictDetails: {
             /** Retryable */
@@ -6047,6 +6216,36 @@ export interface components {
              * @enum {string}
              */
             written_as: "person" | "model";
+        };
+        /** BranchOutput */
+        BranchOutput: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Created At */
+            created_at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "dub_audio" | "dub_video" | "subtitles";
+            /** Operation Id */
+            operation_id: string | null;
+            /** Sha256 */
+            sha256: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Source Translation Artifact Id */
+            source_translation_artifact_id: string | null;
+            /** Source Translation Revision */
+            source_translation_revision: number | null;
+        };
+        /**
+         * BranchOutputsResponse
+         * @description S7's answer, newest first.
+         */
+        BranchOutputsResponse: {
+            /** Items */
+            items: components["schemas"]["BranchOutput"][];
         };
         /**
          * BranchPassage
@@ -7883,6 +8082,8 @@ export interface components {
             link_id: string;
             /** Link Label */
             link_label: string;
+            /** Rejection Note */
+            rejection_note: string | null;
             /** Reviewed At */
             reviewed_at: string | null;
             /** Reviewed By User Id */
@@ -8470,15 +8671,37 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "translate" | "generate" | "export";
+            action: "translate" | "generate" | "export" | "refresh_outputs";
             /** Expected Project Revision */
             expected_project_revision: number;
+            /**
+             * Expected Translation Artifact Ids
+             * @default null
+             */
+            expected_translation_artifact_ids?: {
+                [key: string]: string;
+            } | null;
             /**
              * Export Kind
              * @default configured
              * @enum {string}
              */
             export_kind?: "configured" | "subtitles";
+            /**
+             * Outputs
+             * @default null
+             */
+            outputs?: ("dub_audio" | "dub_video" | "subtitles")[] | null;
+            /**
+             * Override Hold Ids
+             * @default null
+             */
+            override_hold_ids?: string[] | null;
+            /**
+             * Override Note
+             * @default null
+             */
+            override_note?: string | null;
             /** Selected Branch Ids */
             selected_branch_ids: string[];
         };
@@ -9595,10 +9818,60 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /** PublicSubmissionDetailResponse */
+        PublicSubmissionDetailResponse: {
+            /** Changes */
+            changes: components["schemas"]["SubmissionChangeDetail"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /**
+             * Source Unavailable
+             * @default false
+             */
+            source_unavailable?: boolean;
+            submission: components["schemas"]["PublicSubmissionSummary"];
+            /** Total */
+            total: number;
+        };
+        /** PublicSubmissionSummary */
+        PublicSubmissionSummary: {
+            /** Change Count */
+            change_count: number;
+            /** Created At */
+            created_at: string;
+            /** Rejection Note */
+            rejection_note: string | null;
+            /** Reviewed At */
+            reviewed_at: string | null;
+            /** Reviewer Label */
+            reviewer_label: string | null;
+            /** Revision */
+            revision: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "accepted" | "rejected";
+            /** Submission Id */
+            submission_id: string;
+        };
+        /** PublicSubmissionsResponse */
+        PublicSubmissionsResponse: {
+            /** Items */
+            items: components["schemas"]["PublicSubmissionSummary"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+        };
         /** PublicTranslationReviewResponse */
         PublicTranslationReviewResponse: {
             /** Document Revision */
             document_revision: number;
+            /** Head Revision */
+            head_revision: number;
             /** Items */
             items: components["schemas"]["PublicReviewItem"][];
             /** Label */
@@ -9620,6 +9893,8 @@ export interface components {
             target_artifact_id: string;
             /** Target Hash */
             target_hash: string;
+            /** Target Is Head */
+            target_is_head: boolean;
             /** Total */
             total: number;
         };
@@ -11328,6 +11603,11 @@ export interface components {
         SubmissionRejectRequest: {
             /** Expected Revision */
             expected_revision: number;
+            /**
+             * Note
+             * @default null
+             */
+            note?: string | null;
         };
         /** SubtitleAlignRequest */
         SubtitleAlignRequest: {
@@ -18168,6 +18448,76 @@ export interface operations {
             };
         };
     };
+    listPublicTranslationSubmissions: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header: {
+                /** @description Select the matching HttpOnly visitor cookie; this ID alone grants no access. */
+                "X-Pandrator-Project-Link": string;
+            };
+            path: {
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current bounded result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSubmissionsResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Current resource authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unavailable or not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Current revision or source conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds its bounded limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid bounded request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     submitPublicTranslationReview: {
         parameters: {
             query?: never;
@@ -18196,6 +18546,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicTranslationSubmissionResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Current resource authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unavailable or not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Current revision or source conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request body exceeds its bounded limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid bounded request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getPublicTranslationSubmission: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header: {
+                /** @description Select the matching HttpOnly visitor cookie; this ID alone grants no access. */
+                "X-Pandrator-Project-Link": string;
+            };
+            path: {
+                linkId: string;
+                submissionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current bounded result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSubmissionDetailResponse"];
                 };
             };
             /** @description Authentication required */
@@ -26801,6 +27222,214 @@ export interface operations {
             };
             /** @description Temporary data expired or was deleted */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listTranslationBranchHolds: {
+        parameters: {
+            query?: {
+                /** @description Use all to include released and expired holds. */
+                include?: "live" | "all";
+            };
+            header?: never;
+            path: {
+                branchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The branch's live review holds, or every hold with include=all */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchHoldsResponse"];
+                };
+            };
+            /** @description Current action authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Branch not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid include value */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    createTranslationBranchHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                branchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BranchHoldCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The created hold, or the stored hold for a replay */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchHoldResponse"];
+                };
+            };
+            /** @description Current action authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Branch not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description This request_key was used with another body */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchIdempotencyConflictError"];
+                };
+            };
+            /** @description Invalid hold request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchPassageValidationError"];
+                };
+            };
+        };
+    };
+    releaseTranslationBranchHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                branchId: string;
+                holdId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BranchHoldReleaseRequest"];
+            };
+        };
+        responses: {
+            /** @description The released hold */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchHoldResponse"];
+                };
+            };
+            /** @description Current action authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Branch or hold not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The hold changed since it was read */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchRevisionConflictError"];
+                };
+            };
+            /** @description Invalid release request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchPassageValidationError"];
+                };
+            };
+        };
+    };
+    listTranslationBranchOutputs: {
+        parameters: {
+            query: {
+                kind: "dub_audio" | "dub_video" | "subtitles";
+            };
+            header?: never;
+            path: {
+                branchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The branch's outputs of one kind with the translation each came from */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchOutputsResponse"];
+                };
+            };
+            /** @description Current action authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Branch not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid output kind */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

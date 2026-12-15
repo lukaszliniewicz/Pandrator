@@ -118,9 +118,9 @@ class BackendArchitectureTests(unittest.TestCase):
 
     def test_route_contract_is_partitioned_without_losing_rules(self):
         rules = list(self.app.url_map.iter_rules())
-        self.assertEqual(418, len(rules))
+        self.assertEqual(424, len(rules))
         self.assertEqual(
-            411,
+            417,
             sum(rule.rule.startswith("/api/") for rule in rules),
         )
         self.assertTrue({
@@ -415,8 +415,9 @@ class BackendArchitectureTests(unittest.TestCase):
     def test_workflow_job_registry_has_domain_ownership_and_late_binding(self):
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]
         registry = handlers.handler_registry
-        self.assertEqual(49, len(registry))
+        self.assertEqual(50, len(registry))
         self.assertIn("generation.admit", registry)
+        self.assertIn("outputs.refresh", registry)
         self.assertIn("voice.google_design", registry)
         self.assertIn("translation_project.create", registry)
         self.assertEqual(

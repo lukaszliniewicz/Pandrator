@@ -15,11 +15,34 @@ from .access.translation_project_policy import require_translation_project_acces
 from .accounts.execution_actor import UserActor, actor_from_principal, execution_actor_scope
 from .artifacts import sha256_file
 from .auth import Principal
+from .generation_scheduling import generation_resource_keys
 from .idempotency import IdempotencyConflict
 from .multilingual_setup import canonical_language
+from .review_holds import (
+    ReviewHoldActive,
+    hold_overrides_cover,
+    live_holds_for_branch,
+    record_hold_override,
+)
 from .settings_policy import RevisionConflict, stable_hash
 from .speech_plan_context import signature_matches
 from .speech_plan_workspace import plan_signature, selected_text, speech_plan_status
+from .subtitle_attribution import attribution_from_principal
+from .translation_projects import (
+    selected_translation_artifact,
+    selected_translation_payload,
+)
+from .translation_refresh import (
+    REFRESH_OUTPUTS,
+    capture_refresh_settings,
+    public_speech_plan,
+    refresh_estimate,
+    refresh_selection_view,
+    refresh_settings_fingerprint,
+    refresh_video_tail_state,
+    speech_plan_state,
+    video_tail_decision_message,
+)
 from .workflow_plans import WorkflowPlanError
 
 
@@ -211,11 +234,385 @@ class TranslationProjectOperationService:
             "warnings": [TIMING_ONLY_WARNING] if compatibility == "timing_only" else [],
         }
 
-    def _capture(self, project_id, branch_id, action, export_kind, principal, target_identity):
+    def _refresh_preflight(
+        self,
+        project_id,
+        selected_branch_ids,
+        expected_translation_artifact_ids,
+        override_hold_ids,
+        override_note,
+        principal,
+    ):
+        """Refuse a refresh preview in the contract's order, before any capture."""
+        with execution_actor_scope(self._context(principal).actor):
+            with self.database.session() as db:
+                self._authorize(db, project_id, principal, ProjectAction.RUN)
+                branches = {}
+                for branch_id in selected_branch_ids:
+                    branch = db.get(m.TranslationProjectBranch, branch_id)
+                    if branch is None or branch.project_id != project_id:
+                        raise ProjectOperationError(
+                            "branch_not_owned",
+                            "A selected branch does not belong to this project.",
+                            422,
+                        )
+                    branches[branch_id] = branch
+                selected = {}
+                for branch_id in selected_branch_ids:
+                    artifact = selected_translation_artifact(db, branches[branch_id])
+                    expected = expected_translation_artifact_ids[branch_id]
+                    if artifact is None or artifact.id != expected:
+                        raise ProjectOperationError(
+                            "translation_moved",
+                            "The branch's selected translation is not the expected artifact.",
+                            409,
+                            details={
+                                "selected_translation": selected_translation_payload(
+                                    db, artifact
+                                )
+                            },
+                        )
+                    selected[branch_id] = artifact
+                for branch_id in selected_branch_ids:
+                    holds = live_holds_for_branch(db, branch_id)
+                    if not hold_overrides_cover(
+                        holds, override_hold_ids, override_note
+                    ):
+                        labels = "; ".join(
+                            str(hold.get("label") or "") for hold in holds
+                        )
+                        raise ProjectOperationError(
+                            "review_hold_active",
+                            f"A review hold is active on this branch: {labels}.",
+                            409,
+                            details={"holds": holds},
+                        )
+                for branch_id in selected_branch_ids:
+                    branch = branches[branch_id]
+                    state = speech_plan_state(
+                        db, branch.session_id, selected[branch_id]
+                    )
+                    if not state["reviewed"] or not state["matches"]:
+                        raise ProjectOperationError(
+                            "speech_plan_review_required",
+                            "Review the current matching speech plan before refreshing outputs.",
+                            409,
+                            details={"speech_plan": public_speech_plan(state)},
+                        )
+
+    def _resolved_video_artifact(self, db, session_id):
+        from .source_resolution import resolve_media_source
+
+        media_resolution = resolve_media_source(db, session_id)
+        artifact = media_resolution.artifact
+        if artifact is None or not media_resolution.has_video:
+            raise ProjectOperationError(
+                "video_target_required",
+                "A dub_video refresh requires a video media target.",
+                409,
+            )
+        return artifact
+
+    def _video_target_identity(self, db, session_id):
+        """Identify the current media target without probing it."""
+        artifact = self._resolved_video_artifact(db, session_id)
+        return {"artifact_id": artifact.id, "content_hash": artifact.content_hash}
+
+    def _require_video_target(self, db, session_id):
+        from .translation_refresh import video_target_receipt
+
+        artifact = self._resolved_video_artifact(db, session_id)
+        receipt = video_target_receipt(self.services.paths, artifact)
+        if receipt is None:
+            raise ProjectOperationError(
+                "video_target_required",
+                "A dub_video refresh requires a video media target with a video stream.",
+                409,
+            )
+        return receipt
+
+    def _refresh_execute_guard(
+        self, db, branch_id, session_id, refresh_capture, *, probed_video_target=None
+    ):
+        branch = db.get(m.TranslationProjectBranch, branch_id)
+        if branch is None or branch.session_id != session_id:
+            raise RevisionConflict("The branch for this refresh is no longer available.")
+        artifact = selected_translation_artifact(db, branch)
+        if (
+            artifact is None
+            or artifact.id != refresh_capture["translation_artifact_id"]
+        ):
+            raise ProjectOperationError(
+                "translation_moved",
+                "The branch's selected translation is not the expected artifact.",
+                409,
+                details={
+                    "selected_translation": selected_translation_payload(db, artifact)
+                },
+            )
+        holds = live_holds_for_branch(db, branch_id)
+        if not hold_overrides_cover(
+            holds,
+            refresh_capture.get("override_hold_ids"),
+            refresh_capture.get("override_note"),
+        ):
+            raise ReviewHoldActive(holds)
+        state = speech_plan_state(db, session_id, artifact)
+        if (
+            state["revision_id"] != refresh_capture["speech_plan_revision_id"]
+            or state["content_signature"] != refresh_capture["speech_plan_signature"]
+            or not state["reviewed"]
+            or not state["matches"]
+        ):
+            raise ProjectOperationError(
+                "speech_plan_review_required",
+                "Review the current matching speech plan before refreshing outputs.",
+                409,
+                details={"speech_plan": public_speech_plan(state)},
+            )
+        if "dub_video" in list(refresh_capture.get("outputs") or []):
+            # The ffprobe ran before this writer transaction opened; under
+            # the lock only the target identity is resolved and compared.
+            current_target = self._video_target_identity(db, session_id)
+            expected_target = refresh_capture.get("video_target")
+            if (
+                isinstance(expected_target, dict)
+                and expected_target
+                and current_target != expected_target
+            ):
+                raise ProjectOperationError(
+                    "video_target_changed",
+                    "The video media target changed after preview.",
+                    409,
+                )
+            if probed_video_target is not None and current_target != probed_video_target:
+                raise ProjectOperationError(
+                    "video_target_changed",
+                    "The video media target changed after preview.",
+                    409,
+                )
+        return artifact, state
+
+    def _refresh_capture(
+        self,
+        project_id,
+        branch_id,
+        refresh_request,
+        principal,
+        target_identity,
+    ):
+        with execution_actor_scope(self._context(principal).actor):
+            with self.database.session() as db:
+                self._authorize(db, project_id, principal, ProjectAction.RUN)
+                branch = db.get(m.TranslationProjectBranch, branch_id)
+                if branch is None or branch.project_id != project_id:
+                    raise ProjectOperationError(
+                        "branch_not_owned",
+                        "A selected branch does not belong to this project.",
+                        422,
+                    )
+                guard = self._branch_guard(db, project_id, branch_id)
+                artifact = selected_translation_artifact(db, branch)
+                if (
+                    artifact is None
+                    or artifact.id
+                    != refresh_request["expected_translation_artifact_ids"][branch_id]
+                ):
+                    raise ProjectOperationError(
+                        "translation_moved",
+                        "The branch's selected translation is not the expected artifact.",
+                        409,
+                        details={
+                            "selected_translation": selected_translation_payload(
+                                db, artifact
+                            )
+                        },
+                    )
+                holds = live_holds_for_branch(db, branch_id)
+                if not hold_overrides_cover(
+                    holds,
+                    refresh_request["override_hold_ids"],
+                    refresh_request["override_note"],
+                ):
+                    labels = "; ".join(str(hold.get("label") or "") for hold in holds)
+                    raise ProjectOperationError(
+                        "review_hold_active",
+                        f"A review hold is active on this branch: {labels}.",
+                        409,
+                        details={"holds": holds},
+                    )
+                state = speech_plan_state(db, guard["session_id"], artifact)
+                if not state["reviewed"] or not state["matches"]:
+                    raise ProjectOperationError(
+                        "speech_plan_review_required",
+                        "Review the current matching speech plan before refreshing outputs.",
+                        409,
+                        details={"speech_plan": public_speech_plan(state)},
+                    )
+                video_target = None
+                if "dub_video" in refresh_request["outputs"]:
+                    video_target = self._require_video_target(db, guard["session_id"])
+                selected_id = artifact.id
+                selected_hash = artifact.content_hash
+                from .export_contract import normalize_audio_mode
+
+                with self.database.snapshot_session() as settings_db:
+                    resolved_settings, settings_fingerprint = (
+                        capture_refresh_settings(
+                            self.services.workspace_settings,
+                            settings_db,
+                            guard["session_id"],
+                        )
+                    )
+                    output_settings = self.services.workspace_settings.get_in_session(
+                        settings_db, guard["session_id"], "output"
+                    )["effective"]
+                record = db.get(m.SessionRecord, guard["session_id"])
+                outcome = db.get(m.OutcomePlan, guard["session_id"])
+                stage_context = {
+                    "session_revision": record.revision if record else 0,
+                    "workflow_kind": record.workflow_kind if record else "",
+                    "outcome_revision": outcome.revision if outcome else 0,
+                }
+                try:
+                    configured_audio_mode = normalize_audio_mode(
+                        output_settings.get("audio_mode")
+                    )
+                except ValueError:
+                    configured_audio_mode = "dubbing_only"
+                audio_mode = (
+                    configured_audio_mode
+                    if configured_audio_mode in {"dubbing_only", "mixed"}
+                    else "dubbing_only"
+                )
+            selection = refresh_selection_view(
+                self.services,
+                guard["session_id"],
+                state["revision_id"],
+                resolved_snapshot=resolved_settings,
+            )
+            blocks_total = int(selection.get("total_count") or 0)
+            blocks_to_generate = int(selection.get("generate_count") or 0)
+            estimate = refresh_estimate(
+                self.services,
+                guard["session_id"],
+                blocks_to_generate,
+                resolved_snapshot=resolved_settings,
+            )
+            tail_state = refresh_video_tail_state(
+                self.services,
+                guard["session_id"],
+                state["revision_id"],
+                list(refresh_request["outputs"]),
+                resolved_snapshot=resolved_settings,
+                selection=selection,
+            )
+            if tail_state is not None:
+                raise ProjectOperationError(
+                    "video_tail_decision_required",
+                    video_tail_decision_message(tail_state),
+                    409,
+                    details=tail_state,
+                )
+            from .workflow_plans import WorkflowExecutionPlanService
+            from .workflows import ResolvedWorkflowStage
+            from .workspace import generation_resource_keys
+
+            resource_locks = generation_resource_keys(
+                guard["session_id"], resolved_settings
+            )
+            selected_providers = (
+                WorkflowExecutionPlanService._provider_disclosures(
+                    ResolvedWorkflowStage(
+                        job_kind="generation.run",
+                        payload={"resolved_settings_snapshot": resolved_settings},
+                        resource_keys=tuple(resource_locks),
+                        source_artifact_id=selected_id,
+                        source_content_hash=selected_hash,
+                        **stage_context,
+                    )
+                )
+            )
+            external_services = [
+                item
+                for item in selected_providers
+                if WorkflowExecutionPlanService._is_external(item)
+            ]
+            required_confirmations = (
+                ["external_provider", "estimated_cost_unknown"]
+                if blocks_to_generate > 0 and external_services
+                else []
+            )
+            public = {
+                "blocks_total": blocks_total,
+                "blocks_to_generate": blocks_to_generate,
+                "estimate": estimate,
+                "speech_plan": public_speech_plan(state),
+                "warnings": list(state.get("warnings") or []),
+                "outputs": list(refresh_request["outputs"]),
+                "audio_mode": audio_mode,
+                "selected_providers": selected_providers,
+                "external_services": external_services,
+                "resource_locks": resource_locks,
+                "input": {
+                    "artifact_id": selected_id,
+                    "content_hash": selected_hash,
+                },
+                "required_confirmations": required_confirmations,
+            }
+            capture = {
+                "guard": guard,
+                "refresh": {
+                    "translation_artifact_id": selected_id,
+                    "speech_plan_revision_id": state["revision_id"],
+                    "speech_plan_signature": state["content_signature"],
+                    "speech_plan": public_speech_plan(state),
+                    "selection_hash": selection["selection_hash"],
+                    "settings_fingerprint": settings_fingerprint,
+                    "video_target": video_target,
+                    "blocks_total": blocks_total,
+                    "blocks_to_generate": blocks_to_generate,
+                    "estimate": estimate,
+                    "warnings": list(state.get("warnings") or []),
+                    "outputs": list(refresh_request["outputs"]),
+                    "audio_mode": audio_mode,
+                    "override_hold_ids": list(refresh_request["override_hold_ids"]),
+                    "override_note": refresh_request["override_note"],
+                },
+                "public": public,
+            }
+            return capture
+
+    def _capture(
+        self, project_id, branch_id, action, export_kind, principal, target_identity,
+        refresh_request=None,
+    ):
+        if action == "refresh_outputs" and refresh_request is not None:
+            return self._refresh_capture(
+                project_id,
+                branch_id,
+                refresh_request,
+                principal,
+                target_identity,
+            )
         with execution_actor_scope(self._context(principal).actor):
             with self.database.session() as db:
                 self._authorize(db, project_id, principal, ProjectAction.RUN)
                 guard = self._branch_guard(db, project_id, branch_id)
+                if action in {"generate", "translate"} or (
+                    action == "export" and export_kind != "subtitles"
+                ):
+                    holds = live_holds_for_branch(db, branch_id)
+                    if holds:
+                        labels = "; ".join(
+                            str(hold.get("label") or "") for hold in holds
+                        )
+                        raise ProjectOperationError(
+                            "review_hold_active",
+                            f"A review hold is active on this branch: {labels}.",
+                            409,
+                            details={"holds": holds},
+                        )
                 dispatch = (
                     self._partial_dispatch(db, guard["session_id"]) if action == "translate" else None
                 )
@@ -309,17 +706,64 @@ class TranslationProjectOperationService:
         target_identity: dict,
         idempotency_key: object,
         export_kind: str = "configured",
+        expected_translation_artifact_ids: dict[str, str] | None = None,
+        outputs: list[str] | None = None,
+        override_hold_ids: list[str] | None = None,
+        override_note: str = "",
         _retry_from: dict | None = None,
     ) -> dict:
-        if action not in {"translate", "generate", "export"} or export_kind not in {
+        if action not in {"translate", "generate", "export", "refresh_outputs"} or export_kind not in {
             "configured",
             "subtitles",
         }:
-            raise ValueError("Choose translate, generate, or export and a supported export kind.")
+            raise ValueError(
+                "Choose translate, generate, export or refresh_outputs and a supported export kind."
+            )
         if not 1 <= len(selected_branch_ids) <= 20 or len(set(selected_branch_ids)) != len(
             selected_branch_ids
         ):
             raise ValueError("Select between 1 and 20 unique language branches.")
+        override_ids = list(dict.fromkeys(override_hold_ids or []))
+        note = str(override_note or "")
+        refresh_request = None
+        if action == "refresh_outputs":
+            if (
+                not isinstance(expected_translation_artifact_ids, dict)
+                or set(expected_translation_artifact_ids) != set(selected_branch_ids)
+                or any(
+                    not isinstance(value, str) or not value.strip()
+                    for value in expected_translation_artifact_ids.values()
+                )
+            ):
+                raise ValueError(
+                    "Name one expected translation artifact for every selected branch."
+                )
+            if (
+                not isinstance(outputs, list)
+                or not 1 <= len(outputs) <= len(REFRESH_OUTPUTS)
+                or len(set(outputs)) != len(outputs)
+                or any(value not in REFRESH_OUTPUTS for value in outputs)
+            ):
+                raise ValueError(
+                    "Choose one or more unique refresh outputs from dub_audio, dub_video and subtitles."
+                )
+            refresh_request = {
+                "expected_translation_artifact_ids": dict(
+                    expected_translation_artifact_ids
+                ),
+                "outputs": list(outputs),
+                "override_hold_ids": override_ids,
+                "override_note": note,
+            }
+        elif (
+            expected_translation_artifact_ids is not None
+            or outputs is not None
+            or override_ids
+            or note
+        ):
+            raise ValueError(
+                "Only refresh_outputs accepts expected translations, outputs and hold overrides."
+            )
         key = self.services.idempotency.validate_key(idempotency_key)
         request_payload = {
             "project_id": project_id,
@@ -330,6 +774,8 @@ class TranslationProjectOperationService:
             "retry_from": (_retry_from or {}).get("id"),
             "target": target_identity,
         }
+        if refresh_request is not None:
+            request_payload["refresh"] = refresh_request
         with self.database.session() as db:
             self._authorize(db, project_id, principal, ProjectAction.RUN)
             request_digest = self.services.idempotency.request_digest(
@@ -374,10 +820,27 @@ class TranslationProjectOperationService:
                 }
                 for branch_id in selected_branch_ids
             }
-        captures, children = {}, []
         prior_children = {
             child["branch_id"]: child for child in (_retry_from or {}).get("children", [])
         }
+        if refresh_request is not None:
+            preflight_ids = [
+                branch_id
+                for branch_id in selected_branch_ids
+                if not prior_children.get(branch_id)
+                or prior_children[branch_id]["state"]
+                in {"failed", "blocked", "canceled", "skipped"}
+            ]
+            if preflight_ids:
+                self._refresh_preflight(
+                    project_id,
+                    preflight_ids,
+                    refresh_request["expected_translation_artifact_ids"],
+                    refresh_request["override_hold_ids"],
+                    refresh_request["override_note"],
+                    principal,
+                )
+        captures, children = {}, []
         for branch_id in selected_branch_ids:
             prior = prior_children.get(branch_id)
             child = {
@@ -412,12 +875,22 @@ class TranslationProjectOperationService:
             else:
                 try:
                     captures[branch_id] = self._capture(
-                        project_id, branch_id, action, export_kind, principal, target_identity
+                        project_id,
+                        branch_id,
+                        action,
+                        export_kind,
+                        principal,
+                        target_identity,
+                        refresh_request=refresh_request,
                     )
                     child["preview"] = captures[branch_id]["public"]
                 except (PermissionError, ProjectNotFound):
                     raise
                 except (RevisionConflict, WorkflowPlanError, ValueError, KeyError) as error:
+                    if action == "refresh_outputs" and isinstance(
+                        error, ProjectOperationError
+                    ):
+                        raise
                     child.update(state="skipped", eligible=False, reason=str(error))
                     if isinstance(error, ProjectOperationError):
                         child.update(error.details)
@@ -432,6 +905,8 @@ class TranslationProjectOperationService:
             "expires_at": (now + timedelta(minutes=30)).isoformat(),
             "children": deepcopy(children),
         }
+        if refresh_request is not None:
+            private["refresh_request"] = deepcopy(refresh_request)
         operation_id = str(uuid.uuid4())
         with self.database.immediate_session() as db:
             self._authorize(db, project_id, principal, ProjectAction.RUN)
@@ -515,6 +990,17 @@ class TranslationProjectOperationService:
         if child.get("session_deleted"):
             return {}
         capture = (operation.preview_json.get("captures") or {}).get(child["branch_id"]) or {}
+        if capture.get("refresh"):
+            receipt = db.scalar(
+                select(m.ApiIdempotency).where(
+                    m.ApiIdempotency.principal_subject == operation.principal_subject,
+                    m.ApiIdempotency.operation_id == "executeProjectRefreshChild",
+                    m.ApiIdempotency.idempotency_key
+                    == _key(operation.id, child["branch_id"], child["attempt"]),
+                )
+            )
+            result = (receipt.response_json or {}) if receipt and receipt.state == "completed" else {}
+            return {"job_id": result["job_id"]} if result.get("job_id") else {}
         if capture.get("plan"):
             job_id = db.scalar(
                 select(m.WorkflowExecutionPlan.resulting_job_id)
@@ -560,6 +1046,10 @@ class TranslationProjectOperationService:
                 "Accept every confirmation disclosed by this child preview.",
             )
         child_key = _key(operation_id, child["branch_id"], child["attempt"])
+        if capture.get("refresh"):
+            return self._start_refresh_child(
+                operation_id, child, capture, principal, target_identity
+            )
         if capture.get("plan"):
             plan = capture["plan"]
             with execution_actor_scope(self._context(principal).actor):
@@ -699,6 +1189,144 @@ class TranslationProjectOperationService:
             if fresh_prepared is not None:
                 self.services.generation.cleanup_prepared_start(fresh_prepared)
 
+    def _start_refresh_child(
+        self, operation_id, child, capture, principal, target_identity
+    ):
+        branch_id = child["branch_id"]
+        child_key = _key(operation_id, branch_id, child["attempt"])
+        with execution_actor_scope(self._context(principal).actor):
+            refresh_capture = capture["refresh"]
+            with self.database.snapshot_session() as settings_db:
+                resolved_settings, current_fingerprint = capture_refresh_settings(
+                    self.services.workspace_settings,
+                    settings_db,
+                    capture["guard"]["session_id"],
+                )
+                approved_fingerprint = refresh_capture.get("settings_fingerprint")
+                if approved_fingerprint and current_fingerprint != approved_fingerprint:
+                    raise RevisionConflict(
+                        "The refresh settings changed after preview."
+                    )
+            selection = refresh_selection_view(
+                self.services,
+                capture["guard"]["session_id"],
+                refresh_capture["speech_plan_revision_id"],
+                resolved_snapshot=resolved_settings,
+            )
+            if selection.get("selection_hash") != refresh_capture["selection_hash"]:
+                raise RevisionConflict(
+                    "The speech plan, audio selection, or settings changed after preview."
+                )
+            probed_video_target = None
+            if "dub_video" in list(refresh_capture.get("outputs") or []):
+                with self.database.snapshot_session() as video_db:
+                    probed_video_target = self._require_video_target(
+                        video_db, capture["guard"]["session_id"]
+                    )
+            with self.database.immediate_session() as db:
+                self._owned(
+                    db, operation_id, principal, target_identity, ProjectAction.RUN
+                )
+                reservation = self.services.idempotency.begin(
+                    db,
+                    principal=principal,
+                    operation_id="executeProjectRefreshChild",
+                    idempotency_key=child_key,
+                    payload={
+                        "operation_id": operation_id,
+                        "branch_id": branch_id,
+                    },
+                )
+                if reservation.replayed:
+                    return reservation.response[0]
+                operation, current_capture = self._enqueue_guard(
+                    db, operation_id, branch_id, principal, target_identity
+                )
+                refresh_capture = current_capture["refresh"]
+                session_id = current_capture["guard"]["session_id"]
+                self._refresh_execute_guard(
+                    db,
+                    branch_id,
+                    session_id,
+                    refresh_capture,
+                    probed_video_target=probed_video_target,
+                )
+                note = str(refresh_capture.get("override_note") or "").strip()
+                holds = live_holds_for_branch(db, branch_id)
+                if holds:
+                    attribution = attribution_from_principal(principal, note=note)
+                    for hold_data in holds:
+                        hold = db.get(m.TranslationBranchHold, hold_data["id"])
+                        if hold is None:
+                            continue
+                        record_hold_override(
+                            db,
+                            hold,
+                            operation_id=operation_id,
+                            note=note,
+                            attribution=attribution,
+                        )
+                snapshot, _settings_hash = (
+                    self.services.workspace_settings.resolve_in_session(
+                        db, session_id
+                    )
+                )
+                current_settings_fingerprint = refresh_settings_fingerprint(
+                    self.services.workspace_settings, db, session_id
+                )
+                approved_settings_fingerprint = str(
+                    refresh_capture.get("settings_fingerprint")
+                    or current_settings_fingerprint
+                )
+                if (
+                    refresh_capture.get("settings_fingerprint")
+                    and current_settings_fingerprint != approved_settings_fingerprint
+                ):
+                    raise RevisionConflict(
+                        "The refresh settings changed after preview."
+                    )
+                job = self.services.jobs.enqueue_in_session(
+                    db,
+                    "outputs.refresh",
+                    {
+                        "session_id": session_id,
+                        "branch_id": branch_id,
+                        "operation_id": operation_id,
+                        "translation_artifact_id": refresh_capture[
+                            "translation_artifact_id"
+                        ],
+                        "speech_plan_revision_id": refresh_capture[
+                            "speech_plan_revision_id"
+                        ],
+                        "speech_plan_signature": refresh_capture[
+                            "speech_plan_signature"
+                        ],
+                        "selection_hash": refresh_capture["selection_hash"],
+                        "settings_fingerprint": approved_settings_fingerprint,
+                        "video_target": dict(
+                            refresh_capture.get("video_target") or {}
+                        ),
+                        "outputs": list(refresh_capture["outputs"]),
+                        "audio_mode": refresh_capture["audio_mode"],
+                        "override_hold_ids": list(
+                            refresh_capture["override_hold_ids"]
+                        ),
+                        "override_note": refresh_capture["override_note"],
+                    },
+                    session_id=session_id,
+                    resource_keys=generation_resource_keys(session_id, snapshot),
+                )
+                response = {"job_id": job.id}
+                self.services.idempotency.complete(
+                    db,
+                    reservation,
+                    response=response,
+                    status_code=202,
+                    resource_kind="job",
+                    resource_id=job.id,
+                )
+                return response
+
     def _link_child(self, operation_id, branch_id, outcome, principal, target_identity):
         with self.database.immediate_session() as db:
             operation = self._owned(db, operation_id, principal, target_identity, ProjectAction.RUN)
@@ -790,6 +1418,12 @@ class TranslationProjectOperationService:
                 outcome = {"state": "canceled", "reason": str(error)}
             except (PermissionError, ProjectNotFound):
                 raise
+            except ReviewHoldActive as error:
+                outcome = {
+                    "state": "blocked",
+                    "reason": str(error),
+                    "holds": error.holds,
+                }
             except (RevisionConflict, WorkflowPlanError, ValueError, KeyError) as error:
                 outcome = {"state": "blocked", "reason": str(error)}
             self._link_child(operation_id, child["branch_id"], outcome, principal, target_identity)
@@ -825,12 +1459,24 @@ class TranslationProjectOperationService:
                 child.update(state="failed", reason="The child job is unavailable.")
             return child
         child["progress"] = job.progress
-        child["error"] = (
+        result = job.result_json or {}
+        error_view = (
             {"code": job.error_code, "message": job.error_message}
             if job.error_code or job.error_message
             else None
         )
-        result = job.result_json or {}
+        if error_view is not None and isinstance(result, dict):
+            if (
+                job.error_code == "translation_moved"
+                and "selected_translation" in result
+            ):
+                error_view["details"] = result
+            elif job.error_code == "review_hold_active" and isinstance(
+                result.get("holds"), list
+            ):
+                error_view["details"] = {"holds": result["holds"]}
+                child["holds"] = result["holds"]
+        child["error"] = error_view
         run = (
             db.scalar(
                 select(m.GenerationRun).where(
@@ -881,6 +1527,15 @@ class TranslationProjectOperationService:
             "succeeded": "completed",
             "paused": "running",
         }.get(state, "running")
+        if operation.action == "refresh_outputs":
+            if child["state"] == "completed":
+                child["result"] = {
+                    "outputs": list(result.get("outputs") or []),
+                    "operation_id": result.get("operation_id"),
+                    "translation_artifact_id": result.get("translation_artifact_id"),
+                    "translation_revision": result.get("translation_revision"),
+                }
+            return child
         if child["state"] == "completed" and operation.action != "generate":
             if operation.action == "export":
                 child.update(self._export_result(db, operation, child, job, result))
@@ -1184,15 +1839,34 @@ class TranslationProjectOperationService:
         idempotency_key: object,
     ) -> dict:
         with self.database.session() as db:
-            self._owned(db, operation_id, principal, target_identity, ProjectAction.RUN)
+            stored = self._owned(
+                db, operation_id, principal, target_identity, ProjectAction.RUN
+            )
+            refresh_request = (stored.preview_json or {}).get("refresh_request")
         previous = self.get(operation_id, principal=principal, target_identity=target_identity)
+        surviving_branch_ids = [
+            child["branch_id"]
+            for child in previous["children"]
+            if not child.get("session_deleted")
+        ]
+        extra = {}
+        if previous["action"] == "refresh_outputs" and isinstance(
+            refresh_request, dict
+        ):
+            expected_translations = refresh_request["expected_translation_artifact_ids"]
+            extra = {
+                "expected_translation_artifact_ids": {
+                    branch_id: expected_translations[branch_id]
+                    for branch_id in surviving_branch_ids
+                    if branch_id in expected_translations
+                },
+                "outputs": refresh_request["outputs"],
+                "override_hold_ids": refresh_request["override_hold_ids"],
+                "override_note": refresh_request["override_note"],
+            }
         return self.preview(
             previous["project_id"],
-            [
-                child["branch_id"]
-                for child in previous["children"]
-                if not child.get("session_deleted")
-            ],
+            surviving_branch_ids,
             expected_project_revision=expected_project_revision,
             action=previous["action"],
             export_kind=previous["export_kind"],
@@ -1200,4 +1874,5 @@ class TranslationProjectOperationService:
             target_identity=target_identity,
             idempotency_key=idempotency_key,
             _retry_from=previous,
+            **extra,
         )
