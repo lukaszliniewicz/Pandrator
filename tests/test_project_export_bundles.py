@@ -441,48 +441,6 @@ def test_manifest_and_bundle_keep_language_exports_separate_and_use_no_generatio
             )
 
 
-def test_bundle_stores_compressed_media_and_still_accepts_deflated_bundles(bundle_case):
-    case = bundle_case
-    operation = _complete_exports(case, audio=os.urandom(4096))
-    response = case.bundles.manifest(operation["id"], case.principal, case.target)
-    body, _status = case.bundles.request_bundle(
-        operation["id"], response["manifest_digest"], principal=case.principal,
-        target_identity=case.target, idempotency_key="bundle-media",
-    )
-    _job_id, payload = _claim_bundle_job(case, _bundle_job(case, body).id)
-    result = _generate(case, payload, lambda _progress, _detail: None, threading.Event())
-    with case.database.session() as db:
-        bundle = case.services.paths.managed_path(
-            db.get(m.Artifact, result["artifact_id"]).relative_path
-        )
-    with zipfile.ZipFile(bundle) as archive:
-        members = {info.filename: archive.read(info) for info in archive.infolist()}
-        kinds = [(Path(i.filename).suffix, i.compress_type) for i in archive.infolist()]
-    assert sorted(kinds) == [
-        (".json", zipfile.ZIP_DEFLATED),
-        (".mp3", zipfile.ZIP_STORED), (".mp3", zipfile.ZIP_STORED),
-        (".srt", zipfile.ZIP_DEFLATED), (".srt", zipfile.ZIP_DEFLATED),
-    ]
-
-    def verify(**compress_types):
-        """Verify the same bundle with some file types written another way."""
-        with zipfile.ZipFile(bundle, "w") as archive:
-            for filename, data in members.items():
-                info = case.bundles._zip_info(filename)
-                info.compress_type = compress_types.get(Path(filename).suffix[1:], info.compress_type)
-                archive.writestr(info, data)
-        files = [item for child in payload["languages"] for item in child["files"]]
-        files.sort(key=lambda item: (item["language"], item["filename"], item["artifact_id"]))
-        case.bundles._verify_published_directory(
-            bundle.parent, members["manifest.json"], files, cancel_event=None
-        )
-
-    verify()
-    verify(mp3=zipfile.ZIP_DEFLATED)  # As every bundle was written before.
-    with pytest.raises(ProjectExportBundleError, match="member metadata"):
-        verify(srt=zipfile.ZIP_STORED)
-
-
 def test_pending_and_failed_exports_keep_block_reasons_and_refuse_bundle(bundle_case):
     case = bundle_case
     pending, _translations = _start_export(
@@ -829,12 +787,15 @@ def test_generation_rechecks_export_state_after_job_request(bundle_case):
     assert not output_root.exists() or not [path for path in output_root.iterdir() if path.is_dir()]
 
 
-def test_process_death_after_atomic_publish_recovers_one_pair_and_job_receipt(bundle_case):
+@pytest.mark.parametrize("audio", [None, b"x" * 4096], ids=["subtitles", "with-mp3"])
+def test_process_death_after_atomic_publish_recovers_one_pair_and_job_receipt(bundle_case, audio):
     class SimulatedProcessDeath(BaseException):
         pass
 
     case = bundle_case
-    operation = _complete_exports(case, [case.branches[0]], operation_key="crash-recovery-export")
+    operation = _complete_exports(
+        case, [case.branches[0]], operation_key="crash-recovery-export", audio=audio
+    )
     source_id = operation["children"][0]["result"]["artifacts"][0]["artifact_id"]
     manifest = case.bundles.manifest(operation["id"], case.principal, case.target)
     request, status = case.bundles.request_bundle(
@@ -867,6 +828,14 @@ def test_process_death_after_atomic_publish_recovers_one_pair_and_job_receipt(bu
     output_root = case.services.paths.artifacts / "project-exports" / case.project["id"]
     publication = output_root / job.payload_json["input_digest"]
     assert sorted(path.name for path in publication.iterdir()) == ["bundle.zip", "manifest.json"]
+    if audio is not None:
+        with zipfile.ZipFile(publication / "bundle.zip") as archive:
+            # A worker rolled back before retry requires DEFLATE for every member.
+            assert all(i.compress_type == zipfile.ZIP_DEFLATED for i in archive.infolist())
+            (mp3,) = [i for i in archive.infolist() if i.filename.endswith(".mp3")]
+            assert archive.read(mp3) == audio
+            # Repetitive input would shrink with ordinary compression.
+            assert mp3.compress_size >= len(audio)
     with case.database.session() as db:
         assert not list(
             db.scalars(
