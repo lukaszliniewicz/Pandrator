@@ -40,7 +40,7 @@ Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.18.0 / Manager 0.9.34
 
 ## New in 0.18.0
 
-- **Review holds**: a translation branch can be held while someone outside Pandrator reviews it; a live hold stops new work on it, except subtitle exports, until it is released with a note.
+- **Review holds**: a translation branch can be held while someone outside Pandrator reviews it; a live hold stops new work on it, except subtitle exports and a refresh that overrides it with a note, until it is released with a note.
 - **Refresh from the reviewed translation**: a branch's dub audio, video and subtitles can be rebuilt from its reviewed translation without any model call, and its outputs list the translation each came from.
 - **Review links keep a reviewer's work**: unsent corrections survive a reload, and reviewers see their submission and any rejection note.
 - **Two small database upgrades** on the first start, after a backup; Pandrator 0.17 cannot open the library afterwards. **Coming from 0.15?** See the [0.16.0 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.16.0) first.

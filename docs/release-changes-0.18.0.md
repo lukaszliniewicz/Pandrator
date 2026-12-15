@@ -11,7 +11,7 @@ Changes since [0.17.0](release-notes-0.17.0.md). A translation branch can be hel
 ## Review holds
 
 - **`POST translation-branches/{id}/holds`** holds a branch while a review is under way. A hold names its holder, a reference and a label, and may expire. Creating one is idempotent on its request key for as long as the hold lives, and the answer reports any work still open on the branch.
-- **What a live hold stops.** Every new job on the branch's session, except subtitle exports. It also refuses dispatch-run creation, submit and finalise. A queued job the hold does not admit fails when it is claimed.
+- **What a live hold stops.** Every new job on the branch's session, except subtitle exports and a `refresh_outputs` job whose overrides name every live hold and carry a note. It also refuses dispatch-run creation, submit and finalise. A queued job the hold does not admit fails when it is claimed.
 - **`POST translation-branches/{id}/holds/{hold_id}/release`** releases a hold with a note, checked against the hold's revision.
 - **`GET translation-branches/{id}/holds`** lists live holds; `include=all` adds released and expired ones, with their notes, attributions and overrides.
 - **The languages page** shows a branch's live holds. Whoever made a hold, the workspace owner or a manager can release it with a note.

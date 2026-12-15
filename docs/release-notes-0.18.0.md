@@ -4,7 +4,7 @@
 
 **A translation branch can be held while someone outside Pandrator reviews it, its outputs list the translation each came from, and they can be rebuilt from the reviewed translation without calling a model. Review links no longer lose a reviewer's corrections, and they show reviewers what became of their submission.**
 
-- **Review holds.** A reviewer or a connected service can hold a translation branch while a review is under way. A live hold stops new work on the branch, except subtitle exports, until it is released with a note. The languages page shows live holds and lets you release one.
+- **Review holds.** A reviewer or a connected service can hold a translation branch while a review is under way. A live hold stops new work on the branch, except subtitle exports and a refresh that overrides it with a note, until it is released with a note. The languages page shows live holds and lets you release one.
 - **Outputs and their translation.** A new route lists a branch's dub audio, dub video and subtitles with the translation each was made from.
 - **Refresh from the reviewed translation.** A project operation rebuilds a branch's dub audio, video and subtitles from its reviewed translation, without any model call. It checks first and refuses what it cannot do safely, and records any hold it was allowed to pass.
 - **Review links.** A link reviewer's unsent corrections survive a reload and can be downloaded and loaded back. A reviewer can see their own latest submission and, when it is rejected, the note that came with it. The page warns when the subtitle has changed since the link was made. Repeated or racing submissions and decisions no longer make duplicates or a server error.
