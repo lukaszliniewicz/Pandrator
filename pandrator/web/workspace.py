@@ -2979,6 +2979,8 @@ class GenerationService(GenerationHistoryReader):
         generation_run_id: str | None = None,
         audio_version_side: str = "after",
         run_override: dict[str, Any] | None = None,
+        source_translation_lineage: tuple[str, int | None] | None = None,
+        refresh_translation_pin: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         from .generation_audio_version_assembly import audio_version_assembly_selection
 
@@ -3011,9 +3013,17 @@ class GenerationService(GenerationHistoryReader):
 
         if output_format not in OUTPUT_FORMATS:
             raise ValueError(f"Unsupported audio output format: {output_format}")
-        return {"snapshot": snapshot, "settings_hash": settings_hash,
+        result = {"snapshot": snapshot, "settings_hash": settings_hash,
                 "include_sounds": include_sounds,
                 "audio_version_side": audio_version_side, "audio_version_selection": selection}
+        if source_translation_lineage is not None:
+            result["source_translation_lineage"] = {
+                "artifact_id": str(source_translation_lineage[0]),
+                "revision": source_translation_lineage[1],
+            }
+        if refresh_translation_pin is not None:
+            result["refresh_translation_pin"] = dict(refresh_translation_pin)
+        return result
 
     def create_assembly(
         self,
@@ -3099,16 +3109,23 @@ class GenerationService(GenerationHistoryReader):
                 freeze_boundaries(session, plan_revision_id, boundary_snapshot)
             snapshot["speech_boundaries"] = boundary_snapshot.get("speech_boundaries", {})
         settings_hash = stable_hash(snapshot)
+        assembly_settings = {
+            "resolved": snapshot,
+            "include_sounds": prepared.get("include_sounds", True),
+            "plan_revision_id": plan_revision_id,
+            **(frozen_selection or {}),
+        }
+        source_lineage = prepared.get("source_translation_lineage")
+        if isinstance(source_lineage, dict) and source_lineage.get("artifact_id"):
+            assembly_settings["source_translation_lineage"] = dict(source_lineage)
+        translation_pin = prepared.get("refresh_translation_pin")
+        if isinstance(translation_pin, dict) and translation_pin.get("branch_id"):
+            assembly_settings["refresh_translation_pin"] = dict(translation_pin)
         record = OutputAssembly(
             session_id=session_id,
             generation_run_id=run.id if run else None,
             status="queued",
-            settings_json={
-                "resolved": snapshot,
-                "include_sounds": prepared.get("include_sounds", True),
-                "plan_revision_id": plan_revision_id,
-                **(frozen_selection or {}),
-            },
+            settings_json=assembly_settings,
             settings_hash=settings_hash,
         )
         session.add(record)

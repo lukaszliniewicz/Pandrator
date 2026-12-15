@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .artifact_lineage import translation_lineage
 from .export_contract import normalize_audio_mode
 from .model_base import as_utc
-from .models import Artifact, TranslationProjectBranch
+from .models import Artifact, ArtifactEdge, TranslationProjectBranch
 
 OUTPUT_KINDS = ("dub_audio", "dub_video", "subtitles")
 
@@ -61,6 +61,32 @@ def _recorded_int(value: object) -> int | None:
     return value
 
 
+def _audio_parent_lineage(
+    db: Session, artifact: Artifact
+) -> tuple[str | None, int | None]:
+    """Lineage from an unstamped dub video's audio parents only."""
+    parent_ids = list(
+        db.scalars(
+            select(ArtifactEdge.parent_artifact_id).where(
+                ArtifactEdge.child_artifact_id == artifact.id
+            )
+        )
+    )
+    if not parent_ids:
+        return None, None
+    audio_roles = _DUB_AUDIO_ROLES | _DUB_AUDIO_EXPORT_ROLES | {"soundtrack_master"}
+    parents = list(
+        db.scalars(select(Artifact).where(Artifact.id.in_(parent_ids))).all()
+    )
+    for parent in parents:
+        if parent.kind != "audio" and parent.role not in audio_roles:
+            continue
+        walked = translation_lineage(db, parent.id)
+        if walked is not None:
+            return walked[0], walked[1]
+    return None, None
+
+
 def _lineage(db: Session, artifact: Artifact) -> tuple[str | None, int | None]:
     metadata = artifact.metadata_json or {}
     recorded_id = metadata.get("source_translation_artifact_id")
@@ -71,6 +97,8 @@ def _lineage(db: Session, artifact: Artifact) -> tuple[str | None, int | None]:
             if walked is not None and walked[0] == recorded_id:
                 recorded_revision = walked[1]
         return recorded_id, recorded_revision
+    if artifact.role == "export" and _dubbed_video(metadata):
+        return _audio_parent_lineage(db, artifact)
     walked = translation_lineage(db, artifact.id)
     if walked is None:
         return None, None

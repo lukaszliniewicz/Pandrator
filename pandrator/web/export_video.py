@@ -352,6 +352,7 @@ def render_video_export(
     job_id: str | None = None,
     lease_generation: int | None = None,
     subtitle_settings_provenance: dict | None = None,
+    source_translation_lineage: dict | None = None,
 ) -> Artifact:
     """Render one video and clean all transient files even if preparation fails."""
     from pandrator.logic.dubbing.bilingual_ass import write_bilingual_ass
@@ -695,6 +696,22 @@ def render_video_export(
             + [item.id for item in selected_subtitles]
             + [item.id for item in video_track_artifacts]
         )
+        explicit_lineage = (
+            {
+                "source_translation_artifact_id": str(
+                    source_translation_lineage["artifact_id"]
+                ),
+                "source_translation_revision": (
+                    source_translation_lineage.get("revision")
+                    if isinstance(source_translation_lineage.get("revision"), int)
+                    and not isinstance(source_translation_lineage.get("revision"), bool)
+                    else None
+                ),
+            }
+            if isinstance(source_translation_lineage, dict)
+            and source_translation_lineage.get("artifact_id")
+            else output_lineage_metadata(context, audio_parent_ids)
+        )
         return publish_video_export(
             context, render_destination, requested_destination,
             cancel_event=cancel_event, job_id=job_id, lease_generation=lease_generation,
@@ -702,7 +719,7 @@ def render_video_export(
             parent_ids=video_parent_ids,
             settings=settings,
             metadata={
-                **output_lineage_metadata(context, audio_parent_ids),
+                **explicit_lineage,
                 "media_durations_ms": media_durations_ms,
                 "media_stream_types": rendered_media.get("stream_types"),
                 "chapter_count": chapter_count,

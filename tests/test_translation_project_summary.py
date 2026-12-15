@@ -628,3 +628,59 @@ def test_openapi_declares_branch_passage_response_shapes():
         "/api/v1/translation-branches/{branchId}/revisions",
     ):
         assert checked_in["paths"][path] == paths[path]
+
+
+def test_compact_hold_summary_is_bounded_and_full_history_stays_on_holds(summary_case):
+    from pandrator.web.review_holds import create_hold, record_hold_override
+
+    services, _, _, project_id, _ = summary_case
+    branch = add_branches(summary_case, 1)[0]
+    attribution = {
+        "actor": {"user_id": "user-1", "via": "token", "token_id": "token-1"},
+        "on_behalf_of": None,
+        "note": "",
+    }
+    with services.database.immediate_session() as db:
+        hold = create_hold(
+            db,
+            branch["id"],
+            holder="iarf-network",
+            ref="subtitle.track-9:de",
+            label="Gudrun's review",
+            expires_at=None,
+            attribution=attribution,
+            request_key="summary-hold-key",
+        )
+        record_hold_override(
+            db,
+            hold,
+            operation_id="operation-1",
+            note="Override note",
+            attribution={**attribution, "note": "Override note"},
+        )
+        hold_id = hold.id
+    with services.database.session() as db:
+        compact_branch = next(
+            row
+            for row in get_compact_project(db, project_id)["project"]["branches"]
+            if row["id"] == branch["id"]
+        )
+        full_branch = next(
+            row
+            for row in get_project(db, project_id)["project"]["branches"]
+            if row["id"] == branch["id"]
+        )
+    assert len(compact_branch["holds"]) == 1
+    compact_hold = compact_branch["holds"][0]
+    assert compact_hold == {
+        "id": hold_id,
+        "revision": 2,
+        "holder": "iarf-network",
+        "ref": "subtitle.track-9:de",
+        "label": "Gudrun's review",
+        "created_at": compact_hold["created_at"],
+        "expires_at": None,
+        "override_count": 1,
+    }
+    assert compact_hold["created_at"].endswith("+00:00")
+    assert full_branch["holds"][0]["overrides"][0]["operation_id"] == "operation-1"

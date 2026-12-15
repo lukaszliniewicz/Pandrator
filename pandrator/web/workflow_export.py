@@ -257,6 +257,18 @@ def export(
 
         def lineage_metadata(item: Artifact) -> dict[str, Any]:
             """The translation this track was made from, for import checks."""
+            explicit = payload.get("source_translation_lineage")
+            if isinstance(explicit, dict) and explicit.get("artifact_id"):
+                revision = explicit.get("revision")
+                return {
+                    "source_translation_artifact_id": str(explicit["artifact_id"]),
+                    "source_translation_revision": (
+                        revision
+                        if isinstance(revision, int)
+                        and not isinstance(revision, bool)
+                        else None
+                    ),
+                }
             with context.database.session() as session:
                 lineage = translation_lineage(session, item.id)
             if lineage is None:
@@ -416,6 +428,7 @@ def export(
                 export_name=export_name, progress=progress, cancel_event=cancel_event,
                 job_id=payload.get("_job_id"), lease_generation=payload.get("_lease_generation"),
                 subtitle_settings_provenance=subtitle_provenance,
+                source_translation_lineage=payload.get("source_translation_lineage"),
             ))
         else:
             # Preserve the historical behavior for SRT/audio-only sessions:

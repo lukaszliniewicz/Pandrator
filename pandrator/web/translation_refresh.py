@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
@@ -18,6 +20,9 @@ from .models import (
     GenerationRun,
     GenerationSegment,
     OutputAssembly,
+    PerformancePlan,
+    Segment,
+    SessionRecord,
     SpeechPlanReview,
     TranslationProjectBranch,
     TranslationProjectOperation,
@@ -30,20 +35,28 @@ from .translation_projects import (
     selected_translation_artifact,
     selected_translation_payload,
 )
+from .translation_selection_guard import TranslationMoved
 
 REFRESH_OUTPUTS = ("dub_audio", "dub_video", "subtitles")
 
 
-class TranslationMoved(Exception):
-    """The branch's selected translation moved after the refresh preview."""
+class VideoTailDecisionRequired(Exception):
+    """A dub video overruns the video and its tail policy is ask."""
 
-    code = "translation_moved"
+    code = "video_tail_decision_required"
 
-    def __init__(self, selected_translation: dict[str, Any] | None) -> None:
-        self.details = {"selected_translation": selected_translation}
-        super().__init__(
-            "The branch's selected translation moved after the refresh preview."
-        )
+    def __init__(self, state: dict[str, Any]) -> None:
+        self.details = state
+        super().__init__(video_tail_decision_message(state))
+
+
+def video_tail_decision_message(state: dict[str, Any]) -> str:
+    return (
+        "The dub runs "
+        f"{float(state['overrun_ms']) / 1000:.2f} seconds past the end of the video. "
+        "Set video_tail_extension_policy to extend to hold the last frame, or leave "
+        "dub_video out of this refresh."
+    )
 
 
 def translation_revision_number(
@@ -130,10 +143,162 @@ def refresh_selection_view(
     )
 
 
+def _boundary_snapshot_for_projection(
+    session: Session,
+    plan_revision_id: str,
+    audio_settings: dict[str, Any],
+    tts_settings: dict[str, Any] | None,
+) -> dict[str, Any]:
+    snapshot: dict[str, Any] = {"audio": dict(audio_settings or {})}
+    try:
+        if tts_settings and (
+            tts_settings.get("casting_enabled")
+            or tts_settings.get("performance_enabled")
+        ):
+            adopted = session.scalar(
+                select(PerformancePlan.id).where(
+                    PerformancePlan.plan_revision_id == plan_revision_id,
+                    PerformancePlan.status == "adopted",
+                )
+            )
+            if adopted is not None:
+                from .performance_plans import freeze_performance_snapshot
+
+                freeze_performance_snapshot(session, plan_revision_id, snapshot)
+        if "speech_boundaries" not in snapshot:
+            from .speech_boundaries import freeze_boundaries
+
+            freeze_boundaries(session, plan_revision_id, snapshot, strict_ids=())
+    except (KeyError, TypeError, ValueError):
+        snapshot.pop("speech_boundaries", None)
+    return snapshot
+
+
+def _timed_assembly_projection_ms(
+    rows: list[tuple[GenerationSegment, int, Artifact | None]],
+    source_timing_by_ref: dict[str, tuple[int, int, int]],
+    audio_settings: dict[str, Any],
+) -> int | None:
+    from pandrator.logic.dubbing.audio_sync import (
+        alignment_adjustment,
+        min_block_gap_ms_from_settings,
+        sentence_gap_ms_from_settings,
+        slowdown_enabled_from_settings,
+    )
+
+    blocks: list[dict[str, Any]] = []
+    previous_group: str | None = None
+    for segment, duration_ms, _artifact in rows:
+        timings = sorted(
+            {
+                source_timing_by_ref[str(reference)]
+                for reference in (segment.source_segment_ids_json or [])
+                if str(reference) in source_timing_by_ref
+            },
+            key=lambda value: (value[0], value[1], value[2]),
+        )
+        if not timings:
+            return None
+        group = str(segment.alignment_group or "").strip() or None
+        subtitles = [value[2] for value in timings]
+        block = {
+            "start_ms": int(timings[0][0]),
+            "end_ms": int(timings[-1][1]),
+            "number": str(len(blocks) + 1).zfill(4),
+            "subtitles": subtitles,
+            "durations": [int(duration_ms)],
+            "group": group,
+        }
+        if blocks:
+            previous = blocks[-1]
+            same_group = bool(
+                group and previous_group and group == previous_group
+            )
+            shared_boundary = bool(
+                not group
+                and not previous_group
+                and previous["subtitles"][-1:] == subtitles[:1]
+            )
+            if same_group or shared_boundary:
+                previous["end_ms"] = max(previous["end_ms"], block["end_ms"])
+                previous["number"] = f"{previous['number']}-{block['number']}"
+                previous["subtitles"] = sorted({*previous["subtitles"], *subtitles})
+                previous["durations"].extend(block["durations"])
+                previous_group = group if group else previous_group
+                continue
+        blocks.append(block)
+        previous_group = group
+    ordered = sorted(
+        blocks, key=lambda item: (item["start_ms"], item["end_ms"], item["number"])
+    )
+    if not ordered:
+        return None
+    sentence_gap = max(0, min(5000, int(sentence_gap_ms_from_settings(audio_settings))))
+    block_gap = max(0, min(5000, int(min_block_gap_ms_from_settings(audio_settings))))
+    raw_speed = float(audio_settings.get("synchronization_speed") or 1.0)
+    speed_up_percent = round(raw_speed * 100 if raw_speed <= 10 else raw_speed)
+    maximum_speed = min(4.0, max(1.0, float(speed_up_percent) / 100.0))
+    delay_start_ms = max(0, int(audio_settings.get("synchronization_delay_ms") or 0))
+    allow_slowdown = slowdown_enabled_from_settings(audio_settings)
+    current_time = 0
+    for index, block in enumerate(ordered):
+        start_ms = max(0, int(block["start_ms"]))
+        if index < len(ordered) - 1:
+            slot_end_ms = max(start_ms + 1, int(ordered[index + 1]["start_ms"]))
+        else:
+            slot_end_ms = max(start_ms + 1, int(block["end_ms"]))
+        window_duration = slot_end_ms - start_ms
+        speech_window = max(1, int(block["end_ms"]) - start_ms)
+        effective_gap = block_gap if index < len(ordered) - 1 else 0
+        original_duration = sum(block["durations"]) + sentence_gap * max(
+            0, len(block["durations"]) - 1
+        )
+        if current_time < start_ms:
+            current_time = start_ms
+        drift_at_start = max(0, current_time - start_ms)
+        adjustment = alignment_adjustment(
+            original_duration,
+            window_duration,
+            drift_at_start,
+            delay_start_ms=delay_start_ms,
+            max_speed_factor=maximum_speed,
+            allow_slowdown=allow_slowdown,
+            speech_window_duration_ms=speech_window,
+            min_block_gap_ms=effective_gap,
+        )
+        processed_duration = original_duration
+        if (
+            original_duration > adjustment.available_ms
+            and adjustment.speed_factor > 1.0001
+        ):
+            processed_duration = int(
+                math.ceil(original_duration / adjustment.speed_factor)
+            )
+        if allow_slowdown and adjustment.speed_factor < 0.9999:
+            candidate = int(
+                math.ceil(original_duration / max(adjustment.speed_factor, 0.0001))
+            )
+            speech_limit = min(
+                adjustment.available_ms,
+                max(0, speech_window - adjustment.drift_ms),
+            )
+            if candidate + adjustment.start_delay_ms <= speech_limit:
+                processed_duration = candidate
+            else:
+                processed_duration = original_duration
+        current_time += adjustment.start_delay_ms + processed_duration
+        silence_after_ms = max(effective_gap, slot_end_ms - current_time)
+        current_time += silence_after_ms
+    return max(0, current_time) or None
+
+
 def _projected_assembly_duration_ms(
     session: Session,
     session_id: str,
     plan_revision_id: str,
+    *,
+    audio_settings: dict[str, Any] | None = None,
+    tts_settings: dict[str, Any] | None = None,
 ) -> int | None:
     assemblies = session.scalars(
         select(OutputAssembly)
@@ -164,7 +329,7 @@ def _projected_assembly_duration_ms(
     )
     if not segments:
         return None
-    total = 0
+    rows: list[tuple[GenerationSegment, int, Artifact | None]] = []
     for segment in segments:
         take = session.scalar(
             select(AudioTake)
@@ -183,8 +348,143 @@ def _projected_assembly_duration_ms(
             or take.duration_ms <= 0
         ):
             return None
-        total += take.duration_ms
-    return total or None
+        artifact = (
+            session.get(Artifact, take.artifact_id)
+            if take.artifact_id
+            else None
+        )
+        rows.append((segment, take.duration_ms, artifact))
+    revision = session.get(GenerationPlanRevision, plan_revision_id)
+    source_timings: list[tuple[str, int, int | None, int | None]] = []
+    if revision is not None and revision.source_revision_id:
+        source_timings = [
+            (item.id, item.ordinal, item.start_ms, item.end_ms)
+            for item in session.scalars(
+                select(Segment)
+                .where(Segment.revision_id == revision.source_revision_id)
+                .order_by(Segment.ordinal)
+            ).all()
+        ]
+    source_timing_by_ref: dict[str, tuple[int, int, int]] = {}
+    for source_id, ordinal, start_ms, end_ms in source_timings:
+        if start_ms is None or end_ms is None:
+            continue
+        timing = (int(start_ms), int(end_ms), int(ordinal) + 1)
+        source_timing_by_ref[str(source_id)] = timing
+        source_timing_by_ref[str(int(ordinal) + 1)] = timing
+    subtitle_timed = bool(source_timing_by_ref) and any(
+        segment.node_kind == "subtitle_cue" for segment, *_rest in rows
+    )
+    resolved_audio = dict(audio_settings or {})
+    if subtitle_timed:
+        return _timed_assembly_projection_ms(
+            rows, source_timing_by_ref, resolved_audio
+        )
+    from .assembly_silences import render_part_silences
+    from .audio_assembly import AudioAssemblyPart, build_audio_assembly_plan
+    from .speech_boundaries import assembly_pause
+
+    record = session.get(SessionRecord, session_id)
+    boundary_snapshot = _boundary_snapshot_for_projection(
+        session, plan_revision_id, resolved_audio, tts_settings
+    )
+    parts = []
+    for index, (segment, duration_ms, artifact) in enumerate(rows):
+        pause = (
+            assembly_pause(segment, boundary_snapshot)
+            if index < len(rows) - 1
+            else 0
+        )
+        internal_silences = (
+            render_part_silences(
+                artifact.metadata_json if artifact is not None else {},
+                resolved_audio,
+            )
+            if record is not None and record.workflow_kind == "audiobook"
+            else ()
+        )
+        parts.append(
+            AudioAssemblyPart(
+                path=Path("projected-take.wav"),
+                expected_duration_ms=duration_ms,
+                silence_after_ms=pause,
+                internal_silences=internal_silences,
+            )
+        )
+    try:
+        plan = build_audio_assembly_plan(parts, output_format="wav")
+    except ValueError:
+        return None
+    return plan.expected_duration_ms or None
+
+
+def _tail_overrun_state(
+    duration_ms: int,
+    probed: dict[str, Any],
+    policy: str,
+    *,
+    tolerance_seconds: float,
+) -> dict[str, Any] | None:
+    if probed.get("has_video") is False:
+        return None
+    try:
+        reference_duration = float(
+            probed.get("video_duration") or probed.get("duration") or 0
+        )
+    except (TypeError, ValueError):
+        return None
+    if reference_duration <= 0:
+        return None
+    overrun = duration_ms / 1000 - reference_duration
+    if overrun <= tolerance_seconds:
+        return None
+    return {
+        "policy": policy,
+        "generated_duration_ms": duration_ms,
+        "source_duration_ms": round(reference_duration * 1000),
+        "overrun_ms": round(overrun * 1000),
+    }
+
+
+def refresh_video_tail_state_for_duration(
+    database: Any,
+    workspace_settings: Any,
+    paths: Any,
+    session_id: str,
+    duration_ms: int | None,
+) -> dict[str, Any] | None:
+    """Overrun state for one concrete assembled duration under policy ask."""
+    if not isinstance(duration_ms, int) or isinstance(duration_ms, bool) or duration_ms <= 0:
+        return None
+    from . import soundtrack_export
+    from .source_resolution import resolve_media_source
+
+    with database.snapshot_session() as session:
+        output_settings = workspace_settings.get_in_session(
+            session, session_id, "output"
+        )["effective"]
+        if output_settings.get("audio_match_source_duration", True) is False:
+            return None
+        policy = str(output_settings.get("video_tail_extension_policy") or "ask")
+        if policy != "ask":
+            return None
+        media = resolve_media_source(session, session_id).artifact
+        if media is None:
+            return None
+        try:
+            media_path = paths.managed_path(media.relative_path)
+        except (AttributeError, OSError, ValueError):
+            return None
+    try:
+        probed = soundtrack_export.probe_soundtrack_media(media_path)
+    except Exception:
+        return None
+    return _tail_overrun_state(
+        duration_ms,
+        probed,
+        policy,
+        tolerance_seconds=soundtrack_export.OVERRUN_TOLERANCE_SECONDS,
+    )
 
 
 def refresh_video_tail_state(
@@ -208,8 +508,18 @@ def refresh_video_tail_state(
         policy = str(output_settings.get("video_tail_extension_policy") or "ask")
         if policy != "ask":
             return None
+        audio_settings = services.workspace_settings.get_in_session(
+            session, session_id, "audio"
+        )["effective"]
+        tts_settings = services.workspace_settings.get_in_session(
+            session, session_id, "tts"
+        )["effective"]
         duration_ms = _projected_assembly_duration_ms(
-            session, session_id, plan_revision_id
+            session,
+            session_id,
+            plan_revision_id,
+            audio_settings=audio_settings,
+            tts_settings=tts_settings,
         )
         if duration_ms is None:
             return None
@@ -224,25 +534,12 @@ def refresh_video_tail_state(
         probed = soundtrack_export.probe_soundtrack_media(media_path)
     except Exception:
         return None
-    if probed.get("has_video") is False:
-        return None
-    try:
-        reference_duration = float(
-            probed.get("video_duration") or probed.get("duration") or 0
-        )
-    except (TypeError, ValueError):
-        return None
-    if reference_duration <= 0:
-        return None
-    overrun = duration_ms / 1000 - reference_duration
-    if overrun <= soundtrack_export.OVERRUN_TOLERANCE_SECONDS:
-        return None
-    return {
-        "policy": policy,
-        "generated_duration_ms": duration_ms,
-        "source_duration_ms": round(reference_duration * 1000),
-        "overrun_ms": round(overrun * 1000),
-    }
+    return _tail_overrun_state(
+        duration_ms,
+        probed,
+        policy,
+        tolerance_seconds=soundtrack_export.OVERRUN_TOLERANCE_SECONDS,
+    )
 
 
 def refresh_estimate(
@@ -353,6 +650,8 @@ def _export_payload_for(
     overrides: dict[str, Any],
     assembly_artifact_id: str,
     translation_id: str,
+    translation_revision: int | None,
+    branch_id: str,
     generation_run_id: str | None = None,
 ) -> dict[str, Any]:
     from .export_contract import export_uses_generated_audio
@@ -368,6 +667,14 @@ def _export_payload_for(
     export_payload = dict(resolved.payload)
     export_payload["_job_id"] = job_id
     export_payload["_lease_generation"] = lease_generation
+    export_payload["source_translation_lineage"] = {
+        "artifact_id": translation_id,
+        "revision": translation_revision,
+    }
+    export_payload["refresh_translation_pin"] = {
+        "branch_id": branch_id,
+        "translation_artifact_id": translation_id,
+    }
     with handler.database.session() as session:
         translation = session.get(Artifact, translation_id)
         if translation is None:
@@ -531,6 +838,11 @@ def run_refresh_outputs(
         session_id,
         generation_run_id=new_run_id,
         audio_version_side="after",
+        source_translation_lineage=(translation_id, translation_revision),
+        refresh_translation_pin={
+            "branch_id": branch_id,
+            "translation_artifact_id": translation_id,
+        },
     )
     with handler.database.immediate_session() as session:
         if new_run_id is None:
@@ -569,6 +881,24 @@ def run_refresh_outputs(
         translation_revision=translation_revision,
         operation_id=operation_id,
     )
+    if "dub_video" in outputs:
+        actual_duration = (
+            assembled.get("duration_ms") if isinstance(assembled, dict) else None
+        )
+        if not isinstance(actual_duration, int) or isinstance(actual_duration, bool):
+            with handler.database.snapshot_session() as session:
+                artifact = session.get(Artifact, assembly_artifact_id)
+                metadata = artifact.metadata_json if artifact is not None else {}
+                actual_duration = (metadata or {}).get("duration_ms")
+        tail_state = refresh_video_tail_state_for_duration(
+            handler.database,
+            WorkspaceSettingsService(handler.database),
+            handler.paths,
+            session_id,
+            actual_duration,
+        )
+        if tail_state is not None:
+            raise VideoTailDecisionRequired(tail_state)
 
     with handler.database.snapshot_session() as session:
         delivery = capture_delivery_execution(
@@ -596,6 +926,8 @@ def run_refresh_outputs(
             overrides=overrides,
             assembly_artifact_id=assembly_artifact_id,
             translation_id=translation_id,
+            translation_revision=translation_revision,
+            branch_id=branch_id,
             generation_run_id=generation_run_id,
         )
         with delivery_child_scope(delivery, "export", export_payload):

@@ -2461,11 +2461,20 @@ def test_refresh_fails_child_when_s3_write_moves_head_during_tts(case):
     )
     assert preview.status_code == 201, preview.get_json()
     operation = preview.get_json()
+    accepted_confirmations = sorted(
+        {
+            value
+            for child in operation["children"]
+            for value in child.get("preview", {}).get(
+                "required_confirmations", []
+            )
+        }
+    )
     started = case.api.post(
         f"/api/v1/translation-project-operations/{operation['id']}/execute",
         json={
             "preview_digest": operation["preview_digest"],
-            "accepted_confirmations": [],
+            "accepted_confirmations": accepted_confirmations,
         },
         headers={**case.headers, "Idempotency-Key": str(uuid.uuid4())},
     )
@@ -2605,3 +2614,346 @@ def test_dispatch_translation_ids_and_english_rules(case):
     assert after[0]["source_text"] is None
     assert after[0]["source_sha256"] is None
     assert after[1]["source_text"] == SOURCE_CUES[2][2]
+
+
+def test_s5_holds_cap_live_holds_per_branch_at_fifty(case):
+    from pandrator.web.review_holds import create_hold
+
+    attribution = {
+        "actor": {
+            "user_id": case.principal.user_id,
+            "via": "token",
+            "token_id": case.token_record.id,
+        },
+        "on_behalf_of": None,
+        "note": "",
+    }
+    with case.database.immediate_session() as db:
+        for index in range(49):
+            create_hold(
+                db,
+                case.branch_id,
+                holder="iarf-network",
+                ref="subtitle.track-9:de",
+                label=f"Hold {index}",
+                expires_at=None,
+                attribution=attribution,
+                request_key=str(uuid.uuid4()),
+            )
+        create_hold(
+            db,
+            case.branch_id,
+            holder="iarf-network",
+            ref="subtitle.track-9:de",
+            label="Expired hold",
+            expires_at=m.utcnow() - timedelta(minutes=1),
+            attribution=attribution,
+            request_key=str(uuid.uuid4()),
+        )
+    fiftieth = _post_hold(case, _hold_body(case, label="Hold 49"))
+    assert fiftieth.status_code == 201, fiftieth.get_json()
+    refused = _post_hold(case, _hold_body(case, label="Hold 51"))
+    assert refused.status_code == 409, refused.get_json()
+    assert refused.get_json()["error"]["code"] == "too_many_holds"
+    with case.database.session() as db:
+        assert len(
+            list(
+                db.scalars(
+                    select(m.TranslationBranchHold).where(
+                        m.TranslationBranchHold.branch_id == case.branch_id
+                    )
+                )
+            )
+        ) == 51
+
+
+def test_s5_hold_create_rejects_unrepresentable_expiry(case):
+    response = _post_hold(
+        case,
+        _hold_body(case, expires_at="9999-12-31T23:59:59-01:00"),
+    )
+    assert response.status_code == 422, response.get_json()
+    assert response.get_json()["error"]["code"] == "validation_error"
+    past = (m.utcnow() - timedelta(hours=1)).isoformat()
+    accepted = _post_hold(case, _hold_body(case, expires_at=past))
+    assert accepted.status_code == 201, accepted.get_json()
+
+
+def test_hold_admission_uses_normalised_export_mode(case):
+    from pandrator.web.review_holds import job_allowed_under_review_hold
+
+    assert job_allowed_under_review_hold(
+        "export.create", {"settings": {"export_mode": " subtitles "}}
+    )
+    assert job_allowed_under_review_hold(
+        "export.create", {"export_contract": {"export_mode": "  Subtitles "}}
+    )
+    assert not job_allowed_under_review_hold(
+        "export.create", {"settings": {"export_mode": "media"}}
+    )
+    assert not job_allowed_under_review_hold("export.create", {"settings": {}})
+
+
+def test_s5_open_work_reports_cancel_requested_jobs(case):
+    queue = case.services.jobs
+    cancelling = queue.enqueue("noop", {}, session_id=case.branch_session_id)
+    terminal = queue.enqueue("noop", {}, session_id=case.branch_session_id)
+    with case.database.immediate_session() as db:
+        job = db.get(m.Job, cancelling.id)
+        job.status = "running"
+        job.lease_owner = "worker"
+        job.lease_generation = 1
+        job.lease_expires_at = m.utcnow() + timedelta(minutes=5)
+        queue.request_cancel_in_session(db, job.id)
+        assert db.get(m.Job, cancelling.id).status == "cancel_requested"
+        queue.request_cancel_in_session(db, terminal.id)
+        assert db.get(m.Job, terminal.id).status == "canceled"
+    created = _post_hold(case, _hold_body(case, label="Open work hold"))
+    assert created.status_code == 201, created.get_json()
+    open_jobs = created.get_json()["open_work"]["jobs"]
+    assert {"id": cancelling.id, "kind": "noop", "status": "cancel_requested"} in open_jobs
+    assert all(item["id"] != terminal.id for item in open_jobs)
+
+
+def test_hold_claim_failure_redacts_job_error_and_holds(case):
+    import json
+
+    from pandrator.web.review_holds import create_hold
+
+    secret = "hold-secret-1234"
+    queue = case.services.jobs
+    job = queue.enqueue("noop", {}, session_id=case.branch_session_id)
+    with case.database.immediate_session() as db:
+        create_hold(
+            db,
+            case.branch_id,
+            holder="iarf-network",
+            ref="subtitle.track-9:de",
+            label=f"Review {secret}",
+            expires_at=None,
+            attribution={
+                "actor": {"user_id": case.principal.user_id, "via": "token", "token_id": None},
+                "on_behalf_of": None,
+                "note": "",
+            },
+            request_key="secret-hold-key",
+        )
+    with queue.secret_redactor.scoped_values([secret]):
+        assert queue.claim("hold-redaction-worker") is None
+    with case.database.session() as db:
+        failed = db.get(m.Job, job.id)
+        assert failed.status == "failed"
+        assert failed.error_code == "review_hold_active"
+        assert secret not in (failed.error_message or "")
+        assert secret not in json.dumps(failed.result_json)
+        assert failed.result_json["holds"][0]["id"]
+        assert failed.result_json["holds"][0]["revision"] == 1
+
+
+def test_hold_claim_failure_reconciles_linked_output_assembly(case):
+    from pandrator.web.review_holds import create_hold
+
+    queue = case.services.jobs
+    refresh_job = queue.enqueue(
+        "outputs.refresh",
+        {
+            "session_id": case.branch_session_id,
+            "override_hold_ids": [],
+            "override_note": "",
+        },
+        session_id=case.branch_session_id,
+    )
+    other_job = queue.enqueue("noop", {}, session_id=case.branch_session_id)
+    with case.database.immediate_session() as db:
+        other = db.get(m.Job, other_job.id)
+        other.available_at = m.utcnow() + timedelta(hours=1)
+        queued = m.OutputAssembly(
+            session_id=case.branch_session_id,
+            job_id=refresh_job.id,
+            status="queued",
+        )
+        completed = m.OutputAssembly(
+            session_id=case.branch_session_id,
+            job_id=refresh_job.id,
+            status="completed",
+        )
+        other_assembly = m.OutputAssembly(
+            session_id=case.branch_session_id,
+            job_id=other_job.id,
+            status="queued",
+        )
+        db.add_all([queued, completed, other_assembly])
+        db.flush()
+        queued_id, completed_id, other_id = queued.id, completed.id, other_assembly.id
+        create_hold(
+            db,
+            case.branch_id,
+            holder="iarf-network",
+            ref="subtitle.track-9:de",
+            label="Refresh hold",
+            expires_at=None,
+            attribution={
+                "actor": {"user_id": case.principal.user_id, "via": "token", "token_id": None},
+                "on_behalf_of": None,
+                "note": "",
+            },
+            request_key="assembly-hold-key",
+        )
+    assert queue.claim("hold-assembly-worker") is None
+    with case.database.session() as db:
+        assert db.get(m.Job, refresh_job.id).error_code == "review_hold_active"
+        assert db.get(m.OutputAssembly, queued_id).status == "failed"
+        assert db.get(m.OutputAssembly, completed_id).status == "completed"
+        assert db.get(m.OutputAssembly, other_id).status == "queued"
+
+
+def test_hold_claim_failure_reconciles_linked_source_cleaning_preparation(case):
+    from pandrator.web.review_holds import create_hold
+
+    queue = case.services.jobs
+    job = queue.enqueue(
+        "source.cleaning_dispatch.prepare",
+        {"session_id": case.branch_session_id},
+        session_id=case.branch_session_id,
+        max_attempts=1,
+    )
+    with case.database.immediate_session() as db:
+        run = m.SourceCleaningDispatchRun(
+            session_id=case.branch_session_id,
+            job_id=job.id,
+            source_artifact_id=case.initial_artifact_id,
+            source_content_hash=case.initial_hash,
+            source_format="epub",
+            input_hash="a" * 64,
+            status="preparing",
+        )
+        db.add(run)
+        db.flush()
+        run_id = run.id
+        create_hold(
+            db,
+            case.branch_id,
+            holder="iarf-network",
+            ref="subtitle.track-9:de",
+            label="Preparation hold",
+            expires_at=None,
+            attribution={
+                "actor": {"user_id": case.principal.user_id, "via": "token", "token_id": None},
+                "on_behalf_of": None,
+                "note": "",
+            },
+            request_key="preparation-hold-key",
+        )
+    assert queue.claim("hold-preparation-worker") is None
+    with case.database.session() as db:
+        assert db.get(m.Job, job.id).error_code == "review_hold_active"
+        stored = db.get(m.SourceCleaningDispatchRun, run_id)
+        assert stored.status == "failed"
+        assert stored.error_code == "review_hold_active"
+        assert "Preparation hold" in (stored.error_message or "")
+
+
+def test_refresh_rechecks_selected_translation_inside_export_publication(case):
+    _prepare_refresh_voiceover(case)
+    other_id = str(uuid.uuid4())
+    with case.database.immediate_session() as db:
+        other = _lineage_translation(case, db, other_id, 2)
+    switched: list[bool] = []
+
+    def synthesize(_text, _settings, **_options):
+        from pydub import AudioSegment
+
+        return AudioSegment.silent(duration=20)
+
+    preview = case.api.post(
+        f"/api/v1/translation-projects/{case.project['id']}/operations/preview",
+        json={
+            "selected_branch_ids": [case.branch_id],
+            "expected_project_revision": case.project["revision"],
+            "action": "refresh_outputs",
+            "expected_translation_artifact_ids": {
+                case.branch_id: case.initial_artifact_id
+            },
+            "outputs": ["subtitles"],
+            "override_hold_ids": [],
+            "override_note": "",
+        },
+        headers={**case.headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert preview.status_code == 201, preview.get_json()
+    operation = preview.get_json()
+    accepted = sorted(
+        {
+            value
+            for child in operation["children"]
+            for value in child.get("preview", {}).get("required_confirmations", [])
+        }
+    )
+    started = case.api.post(
+        f"/api/v1/translation-project-operations/{operation['id']}/execute",
+        json={
+            "preview_digest": operation["preview_digest"],
+            "accepted_confirmations": accepted,
+        },
+        headers={**case.headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert started.status_code == 202, started.get_json()
+
+    from pandrator.web import delivery_publication
+
+    original_publish = delivery_publication.publish_delivery_artifact
+
+    def publish_after_move(*args, **kwargs):
+        if not switched:
+            with case.database.immediate_session() as db:
+                choose_artifact(db, case.branch_session_id, "translate", other.id)
+            switched.append(True)
+        return original_publish(*args, **kwargs)
+
+    worker = Worker(
+        case.services.jobs,
+        "refresh-publication-worker",
+        case.services.workflow_handlers.handlers(),
+    )
+    with (
+        patch.object(
+            case.services.workflow_handlers.tts_providers,
+            "synthesize",
+            side_effect=synthesize,
+        ),
+        patch.object(
+            case.services.workflow_handlers.tts_providers,
+            "synthesis_capabilities",
+            return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
+        ),
+        patch.object(
+            delivery_publication,
+            "publish_delivery_artifact",
+            side_effect=publish_after_move,
+        ),
+    ):
+        while worker.run_once():
+            pass
+    assert switched == [True]
+    finished = case.api.get(
+        f"/api/v1/translation-project-operations/{operation['id']}",
+        headers=case.headers,
+    )
+    assert finished.status_code == 200, finished.get_json()
+    child = finished.get_json()["children"][0]
+    assert child["state"] == "failed", child
+    assert child["error"]["code"] == "translation_moved"
+    assert (
+        child["error"]["details"]["selected_translation"]["artifact_id"]
+        == other.id
+    )
+    with case.database.session() as db:
+        exports = list(
+            db.scalars(
+                select(m.Artifact).where(
+                    m.Artifact.session_id == case.branch_session_id,
+                    m.Artifact.role.like("export_subtitle_%"),
+                )
+            )
+        )
+        assert exports == []

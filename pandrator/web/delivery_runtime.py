@@ -49,10 +49,12 @@ class DeliveryRuntime:
         cancel_event: threading.Event,
         *,
         assembly_payload: Mapping[str, Any] | None = None,
+        publication_guard: Any = None,
     ):
         self.base = context
         self.proof = proof
         self.cancel_event = cancel_event
+        self.publication_guard = publication_guard
         self._assembly_payload = (
             {
                 key: assembly_payload[key]
@@ -233,6 +235,7 @@ class DeliveryRuntime:
             before_io=self.before_io,
             authorization_guard=lambda session: self.prove(session, publication=True),
             cancel_event=self.cancel_event,
+            publication_guard=self.publication_guard,
         )
 
     def session_dir(self, session_id: str) -> Path:

@@ -50,10 +50,12 @@ from .models import (
     Job,
     JobActorRecord,
     JobEvent,
+    OutputAssembly,
     QuickTranscription,
     ResourceClaim,
     SessionPurge,
     SessionRecord,
+    SourceCleaningDispatchRun,
     utcnow,
 )
 from .output_storage import storage_effect_scope, storage_wait_detail
@@ -317,11 +319,12 @@ class JobQueue:
     def _fail_held_job_locked(
         self, session, job: Job, holds: list[dict], now
     ) -> None:
-        message = str(ReviewHoldActive(holds))
+        message = self.secret_redactor.redact(str(ReviewHoldActive(holds)))
+        safe_holds = self.redact_diagnostic(holds)
         job.status = "failed"
         job.error_code = "review_hold_active"
         job.error_message = message
-        job.result_json = {"holds": holds}
+        job.result_json = {"holds": safe_holds}
         job.lease_owner = None
         job.lease_expires_at = None
         job.finished_at = now
@@ -330,11 +333,73 @@ class JobQueue:
             session,
             job.id,
             "job.failed",
-            {"code": "review_hold_active", "message": message, "holds": holds},
+            {"code": "review_hold_active", "message": message, "holds": safe_holds},
         )
+        self._reconcile_job_terminal_records_locked(session, job)
+
+    def _reconcile_job_terminal_records_locked(
+        self, session: Session, job: Job
+    ) -> None:
+        """Reconcile every linked domain record owned by one terminal job."""
         self._reconcile_generation_run_for_job_locked(session, job)
+        self._reconcile_output_assemblies_for_jobs_locked(session, [job.id])
+        self._reconcile_source_cleaning_runs_for_jobs_locked(session, [job.id])
         self._reconcile_agent_runs_for_jobs_locked(session, [job.id])
         reconcile_training_runs_in_session(session, [job.id])
+
+    def _reconcile_output_assemblies_for_jobs_locked(
+        self, session: Session, job_ids: list[str]
+    ) -> None:
+        if not job_ids:
+            return
+        pairs = session.execute(
+            select(OutputAssembly, Job)
+            .join(Job, OutputAssembly.job_id == Job.id)
+            .where(
+                OutputAssembly.job_id.in_(job_ids),
+                OutputAssembly.status.in_(
+                    ("queued", "running", "cancel_requested")
+                ),
+            )
+        ).all()
+        for assembly, job in pairs:
+            if job.status == "failed":
+                assembly.status = "failed"
+                assembly.error_message = job.error_message
+            elif job.status in {"canceled", "interrupted"}:
+                assembly.status = "canceled"
+                assembly.error_message = None
+            else:
+                continue
+            assembly.updated_at = utcnow()
+
+    def _reconcile_source_cleaning_runs_for_jobs_locked(
+        self, session: Session, job_ids: list[str]
+    ) -> None:
+        if not job_ids:
+            return
+        pairs = session.execute(
+            select(SourceCleaningDispatchRun, Job)
+            .join(Job, SourceCleaningDispatchRun.job_id == Job.id)
+            .where(
+                SourceCleaningDispatchRun.job_id.in_(job_ids),
+                SourceCleaningDispatchRun.status.in_(("preparing", "retrying")),
+            )
+        ).all()
+        for run, job in pairs:
+            if job.status == "failed":
+                run.status = "failed"
+                run.error_code = job.error_code or "preparation_failed"
+                run.error_message = (job.error_message or "Source-cleaning preparation failed.")[:2000]
+            elif job.status in {"canceled", "interrupted"}:
+                run.status = "cancelled"
+                run.error_code = job.error_code or "preparation_cancelled"
+                run.error_message = (
+                    job.error_message or "Source-cleaning preparation was cancelled."
+                )[:2000]
+            else:
+                continue
+            run.updated_at = utcnow()
 
     def _reconcile_stale_locked(
         self, session, kinds: frozenset[str] | None = None,
@@ -381,6 +446,12 @@ class JobQueue:
             self._reconcile_generation_runs_for_jobs_locked(
                 session,
                 terminal_job_ids,
+            )
+            self._reconcile_output_assemblies_for_jobs_locked(
+                session, terminal_job_ids
+            )
+            self._reconcile_source_cleaning_runs_for_jobs_locked(
+                session, terminal_job_ids
             )
             self._reconcile_agent_runs_for_jobs_locked(session, terminal_job_ids)
             reconcile_training_runs_in_session(session, terminal_job_ids)
@@ -1410,9 +1481,7 @@ class JobQueue:
             event_type = "job.cancel_ignored"
         job.updated_at = utcnow()
         self._event(session, job.id, event_type)
-        self._reconcile_generation_run_for_job_locked(session, job)
-        self._reconcile_agent_runs_for_jobs_locked(session, [job.id])
-        reconcile_training_runs_in_session(session, [job_id])
+        self._reconcile_job_terminal_records_locked(session, job)
         if job.kind == "generation.admit" and isinstance(job.result_json, dict):
             marker = job.result_json
             run_id = str(marker.get("generation_run_id") or "")
@@ -1497,9 +1566,7 @@ class JobQueue:
             session, job.id, "job.succeeded",
             public_copy_job_result(job.id) if job.kind == PROJECT_COPY_JOB_KIND else job.result_json,
         )
-        self._reconcile_generation_run_for_job_locked(session, job)
-        self._reconcile_agent_runs_for_jobs_locked(session, [job.id])
-        reconcile_training_runs_in_session(session, [job_id])
+        self._reconcile_job_terminal_records_locked(session, job)
 
     def _finish_owned_cancellation_locked(self, session: Session, job: Job) -> None:
         """Seal an owned cancellation in the same writer transaction as its check."""
@@ -1510,9 +1577,7 @@ class JobQueue:
         job.finished_at = now
         job.updated_at = now
         self._event(session, job.id, "job.canceled")
-        self._reconcile_generation_run_for_job_locked(session, job)
-        self._reconcile_agent_runs_for_jobs_locked(session, [job.id])
-        reconcile_training_runs_in_session(session, [job.id])
+        self._reconcile_job_terminal_records_locked(session, job)
 
     def fail(
         self,
@@ -1574,9 +1639,7 @@ class JobQueue:
                 },
             )
             if not retry:
-                self._reconcile_generation_run_for_job_locked(session, job)
-                self._reconcile_agent_runs_for_jobs_locked(session, [job.id])
-                reconcile_training_runs_in_session(session, [job_id])
+                self._reconcile_job_terminal_records_locked(session, job)
             else:
                 # Handlers persist their own failure before the queue schedules
                 # another attempt. Keep the run non-resumable while that retry

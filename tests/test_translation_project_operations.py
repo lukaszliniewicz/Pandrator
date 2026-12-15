@@ -1176,12 +1176,22 @@ def _refresh_preview(case, headers, body, key=None):
     )
 
 
-def _refresh_execute(case, headers, operation, key=None):
+def _refresh_execute(case, headers, operation, key=None, accepted=None):
+    if accepted is None:
+        accepted = sorted(
+            {
+                value
+                for child in operation["children"]
+                for value in child.get("preview", {}).get(
+                    "required_confirmations", []
+                )
+            }
+        )
     return case.client.post(
         f"/api/v1/translation-project-operations/{operation['id']}/execute",
         json={
             "preview_digest": operation["preview_digest"],
-            "accepted_confirmations": [],
+            "accepted_confirmations": list(accepted),
         },
         headers={**headers, "Idempotency-Key": key or str(uuid.uuid4())},
     )
@@ -1316,7 +1326,11 @@ def test_refresh_outputs_refusals_order_override_records_and_s7_outputs(case):
         "matches": True,
     }
     assert isinstance(child["preview"]["estimate"], dict)
-    assert child["preview"]["required_confirmations"] == []
+    assert child["preview"]["required_confirmations"] == [
+        "external_provider",
+        "estimated_cost_unknown",
+    ]
+    assert child["preview"]["external_services"]
     assert jobs(case) == []
 
     started = _refresh_execute(case, headers, operation)
@@ -1414,6 +1428,24 @@ def test_refresh_outputs_refusals_order_override_records_and_s7_outputs(case):
     after = _refresh_preview(case, headers, _refresh_body(case, branch, translated))
     assert after.status_code == 409
     assert after.get_json()["error"]["code"] == "review_hold_active"
+
+    # With all audio reusable, no external-provider confirmation is required.
+    reusable = _refresh_preview(
+        case,
+        headers,
+        _refresh_body(
+            case,
+            branch,
+            translated,
+            outputs=["subtitles"],
+            override_hold_ids=[hold["id"]],
+            override_note="Reviewed head, override for this refresh.",
+        ),
+    )
+    assert reusable.status_code == 201, reusable.get_json()
+    reusable_child = reusable.get_json()["children"][0]
+    assert reusable_child["preview"]["blocks_to_generate"] == 0
+    assert reusable_child["preview"]["required_confirmations"] == []
 
 
 def test_refresh_video_tail_policy_ask_refuses_dub_video_preview(case, monkeypatch):
@@ -1563,3 +1595,680 @@ def test_refresh_audio_mode_is_explicit_in_preview_and_job(case, monkeypatch):
     queued = [job for job in jobs(case) if job.kind == "outputs.refresh"]
     assert len(queued) == 1
     assert queued[0].payload_json["audio_mode"] == "mixed"
+
+
+def test_refresh_hold_between_preview_and_execute_blocks_child_with_holds(case):
+    selected = case.branches[:2]
+    translations = {}
+    for branch in selected:
+        _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
+        translations[branch["id"]] = translated
+    _token_record, headers = _refresh_headers(case)
+    body = _refresh_body(
+        case,
+        selected[0],
+        translations[selected[0]["id"]],
+        selected_branch_ids=[branch["id"] for branch in selected],
+        expected_translation_artifact_ids={
+            branch["id"]: translations[branch["id"]].id for branch in selected
+        },
+        outputs=["subtitles"],
+    )
+    preview_response = _refresh_preview(case, headers, body)
+    assert preview_response.status_code == 201, preview_response.get_json()
+    operation = preview_response.get_json()
+    from pandrator.web.review_holds import create_hold
+
+    with case.database.immediate_session() as db:
+        create_hold(
+            db,
+            selected[0]["id"],
+            holder="iarf-network",
+            ref="subtitle.track-9:de",
+            label="Late refresh hold",
+            expires_at=None,
+            attribution={
+                "actor": {
+                    "user_id": case.principal.user_id,
+                    "via": "token",
+                    "token_id": None,
+                },
+                "on_behalf_of": None,
+                "note": "",
+            },
+            request_key="late-refresh-hold-key",
+        )
+    accepted = sorted(
+        {
+            value
+            for child in operation["children"]
+            for value in child.get("preview", {}).get("required_confirmations", [])
+        }
+    )
+    started = case.client.post(
+        f"/api/v1/translation-project-operations/{operation['id']}/execute",
+        json={
+            "preview_digest": operation["preview_digest"],
+            "accepted_confirmations": accepted,
+        },
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert started.status_code == 202, started.get_json()
+    result = started.get_json()
+    assert result["children"][0]["state"] == "blocked", result["children"][0]
+    assert [hold["label"] for hold in result["children"][0]["holds"]] == [
+        "Late refresh hold"
+    ]
+    assert result["children"][0]["reason"]
+    assert result["children"][1]["state"] == "queued"
+    assert len([job for job in jobs(case) if job.kind == "outputs.refresh"]) == 1
+
+
+def test_refresh_retry_preflight_skips_retained_completed_children(case):
+    selected = case.branches[:2]
+    translations = {}
+    for branch in selected:
+        _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
+        translations[branch["id"]] = translated
+    _token_record, headers = _refresh_headers(case)
+    body = _refresh_body(
+        case,
+        selected[0],
+        translations[selected[0]["id"]],
+        selected_branch_ids=[branch["id"] for branch in selected],
+        expected_translation_artifact_ids={
+            branch["id"]: translations[branch["id"]].id for branch in selected
+        },
+        outputs=["subtitles"],
+    )
+    preview_response = _refresh_preview(case, headers, body)
+    assert preview_response.status_code == 201, preview_response.get_json()
+    operation = preview_response.get_json()
+    accepted = sorted(
+        {
+            value
+            for child in operation["children"]
+            for value in child.get("preview", {}).get("required_confirmations", [])
+        }
+    )
+    started = case.client.post(
+        f"/api/v1/translation-project-operations/{operation['id']}/execute",
+        json={
+            "preview_digest": operation["preview_digest"],
+            "accepted_confirmations": accepted,
+        },
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert started.status_code == 202, started.get_json()
+    refresh_jobs = [job for job in jobs(case) if job.kind == "outputs.refresh"]
+    assert len(refresh_jobs) == 2
+    completed_branch = selected[0]["id"]
+    completed_job = next(
+        job for job in refresh_jobs if job.payload_json["branch_id"] == completed_branch
+    )
+    failed_job = next(job for job in refresh_jobs if job is not completed_job)
+    finish_job(
+        case,
+        completed_job.id,
+        {
+            "outputs": [],
+            "operation_id": operation["id"],
+            "translation_artifact_id": translations[completed_branch].id,
+            "translation_revision": 1,
+        },
+    )
+    with case.database.immediate_session() as db:
+        failed = db.get(m.Job, failed_job.id)
+        failed.status = "failed"
+        failed.error_code = "test_failed"
+        failed.error_message = "test failure"
+    from pandrator.web.review_holds import create_hold
+
+    with case.database.immediate_session() as db:
+        create_hold(
+            db,
+            completed_branch,
+            holder="iarf-network",
+            ref="subtitle.track-9:de",
+            label="Completed branch hold",
+            expires_at=None,
+            attribution={
+                "actor": {
+                    "user_id": case.principal.user_id,
+                    "via": "token",
+                    "token_id": None,
+                },
+                "on_behalf_of": None,
+                "note": "",
+            },
+            request_key="completed-branch-hold-key",
+        )
+    current = case.client.get(
+        f"/api/v1/translation-project-operations/{operation['id']}",
+        headers=headers,
+    )
+    assert current.status_code == 200, current.get_json()
+    assert current.get_json()["children"][0]["state"] == "completed"
+    retried = case.client.post(
+        f"/api/v1/translation-project-operations/{operation['id']}/retry-preview",
+        json={"expected_project_revision": case.project["revision"]},
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert retried.status_code == 201, retried.get_json()
+    retried_body = retried.get_json()
+    assert retried_body["existing_count"] == 1, retried_body
+    assert retried_body["children"][0]["state"] == "existing"
+    assert retried_body["children"][1]["state"] == "pending"
+
+
+def test_refresh_retry_preview_filters_expected_translations_to_surviving_branches(case):
+    selected = case.branches[:2]
+    translations = {}
+    for branch in selected:
+        _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
+        translations[branch["id"]] = translated
+    _token_record, headers = _refresh_headers(case)
+    body = _refresh_body(
+        case,
+        selected[0],
+        translations[selected[0]["id"]],
+        selected_branch_ids=[branch["id"] for branch in selected],
+        expected_translation_artifact_ids={
+            branch["id"]: translations[branch["id"]].id for branch in selected
+        },
+        outputs=["subtitles"],
+    )
+    preview_response = _refresh_preview(case, headers, body)
+    assert preview_response.status_code == 201, preview_response.get_json()
+    operation = preview_response.get_json()
+    removed = selected[0]["id"]
+    with case.database.immediate_session() as db:
+        stored = db.get(m.TranslationProjectOperation, operation["id"])
+        children = deepcopy(stored.children_json)
+        children[0]["session_deleted"] = True
+        stored.children_json = children
+        branch = db.get(m.TranslationProjectBranch, removed)
+        db.delete(branch)
+    retried = case.client.post(
+        f"/api/v1/translation-project-operations/{operation['id']}/retry-preview",
+        json={"expected_project_revision": case.project["revision"]},
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert retried.status_code == 201, retried.get_json()
+    retried_body = retried.get_json()
+    assert [child["branch_id"] for child in retried_body["children"]] == [
+        selected[1]["id"]
+    ]
+
+
+def test_refresh_execute_requires_disclosed_external_provider_confirmations(case):
+    branch = case.branches[0]
+    _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
+    _token_record, headers = _refresh_headers(case)
+    body = _refresh_body(
+        case, branch, translated, outputs=["subtitles"]
+    )
+    preview_response = _refresh_preview(case, headers, body)
+    assert preview_response.status_code == 201, preview_response.get_json()
+    operation = preview_response.get_json()
+    child = operation["children"][0]
+    assert child["preview"]["required_confirmations"] == [
+        "external_provider",
+        "estimated_cost_unknown",
+    ]
+    assert any(
+        item["section"] == "tts" for item in child["preview"]["selected_providers"]
+    )
+    refused = _refresh_execute(case, headers, operation, accepted=[])
+    assert refused.status_code == 409, refused.get_json()
+    assert refused.get_json()["error"]["code"] == "confirmation_required"
+    assert jobs(case) == []
+
+
+def test_refresh_timing_only_translation_stamps_captured_translation_lineage(case):
+    from pandrator.web import models as m
+    from pandrator.web.artifact_selection import choose_artifact
+
+    branch = case.branches[0]
+    _voiceover_branch(case, branch)
+    original, original_revision_id, original_signatures = _timed_translation(
+        case, branch, name="original.srt", cues=[(1000, 3000, "Translated.")]
+    )
+    retimed, retimed_revision_id, retimed_signatures = _timed_translation(
+        case, branch, name="retimed.srt", cues=[(1000, 2920, "Translated.")]
+    )
+    assert original_signatures["timing"] != retimed_signatures["timing"]
+    with case.database.immediate_session() as db:
+        db.get(m.DocumentRevision, retimed_revision_id).revision_number = 2
+        choose_artifact(db, branch["session_id"], "translate", retimed.id)
+    plan = case.services.generation.create_plan(
+        branch["session_id"],
+        source_revision_id=original_revision_id,
+        settings={
+            "_source_artifact_id": original.id,
+            "_source_content_hash": original.content_hash,
+            "_source_text_signature": original_signatures["text"],
+            "_source_timing_signature": original_signatures["timing"],
+            "_prepared_for_review": True,
+        },
+        segments=[{"text": "Translated.", "language": branch["target_language"]}],
+    )
+    revision_id = plan["active_revision_id"]
+    with case.database.immediate_session() as db:
+        review_speech_plan(
+            db,
+            branch["session_id"],
+            revision_id=revision_id,
+            content_signature=plan_signature(db, revision_id),
+        )
+    _token_record, headers = _refresh_headers(case)
+    body = _refresh_body(
+        case,
+        branch,
+        retimed,
+        outputs=["dub_audio", "subtitles"],
+    )
+    preview_response = _refresh_preview(case, headers, body)
+    assert preview_response.status_code == 201, preview_response.get_json()
+    operation = preview_response.get_json()
+    child = operation["children"][0]
+    assert child["preview"]["warnings"] == [TIMING_ONLY_WARNING]
+    started = _refresh_execute(case, headers, operation)
+    assert started.status_code == 202, started.get_json()
+
+    def synthesize(_text, _settings, **_options):
+        from pydub import AudioSegment
+
+        return AudioSegment.silent(duration=20)
+
+    worker = Worker(
+        case.services.jobs,
+        "refresh-timing-worker",
+        case.services.workflow_handlers.handlers(),
+    )
+    with (
+        patch.object(
+            case.services.workflow_handlers.tts_providers,
+            "synthesize",
+            side_effect=synthesize,
+        ),
+        patch.object(
+            case.services.workflow_handlers.tts_providers,
+            "synthesis_capabilities",
+            return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
+        ),
+    ):
+        while worker.run_once():
+            pass
+    finished = case.client.get(
+        f"/api/v1/translation-project-operations/{operation['id']}",
+        headers=headers,
+    )
+    assert finished.status_code == 200, finished.get_json()
+    finished_child = finished.get_json()["children"][0]
+    assert finished_child["state"] == "completed", finished_child
+    with case.database.session() as db:
+        assemblies = list(
+            db.scalars(
+                select(m.OutputAssembly).where(
+                    m.OutputAssembly.session_id == branch["session_id"],
+                    m.OutputAssembly.status == "completed",
+                )
+            )
+        )
+        assert assemblies
+        assembly_artifact = db.get(m.Artifact, assemblies[-1].artifact_id)
+        assert assembly_artifact.metadata_json["source_translation_artifact_id"] == retimed.id
+        assert assembly_artifact.metadata_json["source_translation_revision"] == 2
+        subtitle_exports = list(
+            db.scalars(
+                select(m.Artifact).where(
+                    m.Artifact.session_id == branch["session_id"],
+                    m.Artifact.role.like("export_subtitle_%"),
+                )
+            )
+        )
+        assert subtitle_exports
+        for exported in subtitle_exports:
+            assert exported.metadata_json["source_translation_artifact_id"] == retimed.id
+            assert exported.metadata_json["source_translation_revision"] == 2
+
+
+def test_zero_generation_refresh_exports_its_new_assembly_and_stales_superseded(
+    case, monkeypatch
+):
+    from pandrator.web.workflow_output_context import publish_output
+
+    branch = case.branches[0]
+    _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
+    with case.database.session() as db:
+        record = db.get(m.SessionRecord, branch["session_id"])
+        session_dir = case.services.paths.sessions / record.storage_key
+    session_dir.mkdir(parents=True, exist_ok=True)
+    video_path = session_dir / "video.mp4"
+    video_path.write_bytes(b"fake source video")
+    video_artifact = case.services.artifacts.register(
+        video_path,
+        kind="mp4",
+        role="upload",
+        session_id=branch["session_id"],
+        metadata={"original_filename": "video.mp4"},
+    )
+    asset = case.services.source_library.ensure_for_artifact(
+        video_artifact.id, display_name="video.mp4", kind="mp4"
+    )
+    case.services.source_library.attach(
+        branch["session_id"], asset.id, role="media"
+    )
+    monkeypatch.setattr(
+        "pandrator.web.soundtrack_export.probe_soundtrack_media",
+        lambda *args, **kwargs: {
+            "has_video": True,
+            "video_duration": 100.0,
+            "duration": 100.0,
+            "fps": 25.0,
+        },
+    )
+    monkeypatch.setattr(
+        "pandrator.logic.dubbing.audio_sync.media_has_audio_stream",
+        lambda *args, **kwargs: True,
+    )
+    _token_record, headers = _refresh_headers(case)
+    first_preview = _refresh_preview(
+        case, headers, _refresh_body(case, branch, translated, outputs=["subtitles"])
+    )
+    assert first_preview.status_code == 201, first_preview.get_json()
+    first = first_preview.get_json()
+    assert _refresh_execute(case, headers, first).status_code == 202
+
+    def synthesize(_text, _settings, **_options):
+        from pydub import AudioSegment
+
+        return AudioSegment.silent(duration=20)
+
+    worker = Worker(
+        case.services.jobs,
+        "zero-generation-refresh-worker",
+        case.services.workflow_handlers.handlers(),
+    )
+    with (
+        patch.object(
+            case.services.workflow_handlers.tts_providers,
+            "synthesize",
+            side_effect=synthesize,
+        ),
+        patch.object(
+            case.services.workflow_handlers.tts_providers,
+            "synthesis_capabilities",
+            return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
+        ),
+    ):
+        while worker.run_once():
+            pass
+    with case.database.session() as db:
+        run_assemblies = list(
+            db.scalars(
+                select(m.OutputAssembly).where(
+                    m.OutputAssembly.session_id == branch["session_id"],
+                    m.OutputAssembly.generation_run_id.is_not(None),
+                    m.OutputAssembly.status == "completed",
+                )
+            )
+        )
+        assert run_assemblies
+        run_assembly = run_assemblies[-1]
+        run_assembly_id = run_assembly.id
+        plan_revision_id = run_assembly.settings_json["plan_revision_id"]
+        superseded = m.OutputAssembly(
+            session_id=branch["session_id"],
+            generation_run_id=None,
+            status="completed",
+            settings_json={"plan_revision_id": plan_revision_id},
+        )
+        db.add(superseded)
+        db.flush()
+        superseded_id = superseded.id
+
+    second_preview = _refresh_preview(
+        case, headers, _refresh_body(case, branch, translated, outputs=["dub_video"])
+    )
+    assert second_preview.status_code == 201, second_preview.get_json()
+    second = second_preview.get_json()
+    assert second["children"][0]["preview"]["blocks_to_generate"] == 0
+    assert second["children"][0]["preview"]["required_confirmations"] == []
+    assert _refresh_execute(case, headers, second, accepted=[]).status_code == 202
+
+    captured: dict = {}
+
+    def fake_video_export(
+        context,
+        inputs,
+        selection,
+        *,
+        output_dir,
+        export_name,
+        progress,
+        cancel_event,
+        **kwargs,
+    ):
+        captured["audio"] = selection.dubbing_audio.id if selection.dubbing_audio else None
+        lineage = kwargs.get("source_translation_lineage") or {}
+        output_dir.mkdir(parents=True, exist_ok=True)
+        destination = output_dir / f"{export_name}.mp4"
+        destination.write_bytes(b"fake video export")
+        progress(0.9, "Fake video ready")
+        return publish_output(
+            context,
+            destination,
+            kind="export",
+            role="export",
+            session_id=inputs.session_id,
+            parent_ids=[selection.dubbing_audio.id] if selection.dubbing_audio else [],
+            settings=inputs.settings,
+            metadata={
+                "audio_mode": selection.audio_mode,
+                "source_translation_artifact_id": lineage.get("artifact_id"),
+                "source_translation_revision": lineage.get("revision"),
+            },
+        )
+
+    with patch(
+        "pandrator.web.workflow_export.render_video_export",
+        side_effect=fake_video_export,
+    ):
+        while worker.run_once():
+            pass
+    finished = case.client.get(
+        f"/api/v1/translation-project-operations/{second['id']}",
+        headers=headers,
+    )
+    assert finished.status_code == 200, finished.get_json()
+    assert finished.get_json()["children"][0]["state"] == "completed", finished.get_json()
+    with case.database.session() as db:
+        assert db.get(m.OutputAssembly, superseded_id).status == "stale"
+        assert db.get(m.OutputAssembly, run_assembly_id).status == "completed"
+        new_assemblies = list(
+            db.scalars(
+                select(m.OutputAssembly).where(
+                    m.OutputAssembly.session_id == branch["session_id"],
+                    m.OutputAssembly.generation_run_id.is_(None),
+                    m.OutputAssembly.status == "completed",
+                )
+            )
+        )
+        assert new_assemblies
+        assert captured["audio"] == new_assemblies[-1].artifact_id
+        assert new_assemblies[-1].artifact_id != run_assembly.artifact_id
+
+
+def _attach_video_media(case, branch, monkeypatch, *, duration=100.0):
+    with case.database.session() as db:
+        record = db.get(m.SessionRecord, branch["session_id"])
+        session_dir = case.services.paths.sessions / record.storage_key
+    session_dir.mkdir(parents=True, exist_ok=True)
+    video_path = session_dir / "video.mp4"
+    video_path.write_bytes(b"fake source video")
+    video_artifact = case.services.artifacts.register(
+        video_path,
+        kind="mp4",
+        role="upload",
+        session_id=branch["session_id"],
+        metadata={"original_filename": "video.mp4"},
+    )
+    asset = case.services.source_library.ensure_for_artifact(
+        video_artifact.id, display_name="video.mp4", kind="mp4"
+    )
+    case.services.source_library.attach(
+        branch["session_id"], asset.id, role="media"
+    )
+    monkeypatch.setattr(
+        "pandrator.web.soundtrack_export.probe_soundtrack_media",
+        lambda *args, **kwargs: {
+            "has_video": True,
+            "video_duration": duration,
+            "duration": duration,
+            "fps": 25.0,
+        },
+    )
+
+
+def test_refresh_video_tail_projection_includes_assembly_pauses(case, monkeypatch):
+    branch = case.branches[0]
+    _voiceover_branch(case, branch)
+    translated = artifact(case, branch)
+    plan = case.services.generation.create_plan(
+        branch["session_id"],
+        source_revision_id=None,
+        settings={
+            "_source_artifact_id": translated.id,
+            "_source_content_hash": translated.content_hash,
+            "_prepared_for_review": True,
+        },
+        segments=[
+            {"text": "One.", "language": "de", "silence_after_ms": 1000},
+            {"text": "Two.", "language": "de", "silence_after_ms": 0},
+        ],
+    )
+    revision_id = plan["active_revision_id"]
+    with case.database.session() as db:
+        segment_ids = [
+            segment.id
+            for segment in db.scalars(
+                select(m.GenerationSegment)
+                .where(m.GenerationSegment.plan_revision_id == revision_id)
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        ]
+    with case.database.session() as db:
+        record = db.get(m.SessionRecord, branch["session_id"])
+        session_dir = case.services.paths.sessions / record.storage_key
+    session_dir.mkdir(parents=True, exist_ok=True)
+    take_artifacts = []
+    for index in range(2):
+        path = session_dir / f"take-{index}.wav"
+        path.write_bytes(b"RIFF fake wav")
+        take_artifacts.append(
+            case.services.artifacts.register(
+                path,
+                kind="audio",
+                role="generation_take",
+                session_id=branch["session_id"],
+                metadata={"duration_ms": 500},
+            )
+        )
+    with case.database.immediate_session() as db:
+        for segment_id, take_artifact in zip(segment_ids, take_artifacts, strict=True):
+            db.add(
+                m.AudioTake(
+                    generation_segment_id=segment_id,
+                    artifact_id=take_artifact.id,
+                    kind="tts",
+                    status="completed",
+                    duration_ms=500,
+                    is_active=True,
+                    revision=1,
+                )
+            )
+        review_speech_plan(
+            db,
+            branch["session_id"],
+            revision_id=revision_id,
+            content_signature=plan_signature(db, revision_id),
+        )
+    _attach_video_media(case, branch, monkeypatch, duration=1.5)
+    _token_record, headers = _refresh_headers(case)
+    refused = _refresh_preview(
+        case,
+        headers,
+        _refresh_body(case, branch, translated, outputs=["dub_video"]),
+    )
+    assert refused.status_code == 409, refused.get_json()
+    error = refused.get_json()["error"]
+    assert error["code"] == "video_tail_decision_required"
+    assert error["details"]["overrun_ms"] == 500
+
+
+def test_refresh_video_export_rechecks_actual_assembled_duration(case, monkeypatch):
+    branch = case.branches[0]
+    _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
+    _attach_video_media(case, branch, monkeypatch, duration=1.0)
+    monkeypatch.setattr(
+        "pandrator.logic.dubbing.audio_sync.media_has_audio_stream",
+        lambda *args, **kwargs: True,
+    )
+    _token_record, headers = _refresh_headers(case)
+    preview_response = _refresh_preview(
+        case,
+        headers,
+        _refresh_body(case, branch, translated, outputs=["dub_video"]),
+    )
+    assert preview_response.status_code == 201, preview_response.get_json()
+    operation = preview_response.get_json()
+    assert _refresh_execute(case, headers, operation).status_code == 202
+
+    def synthesize(_text, _settings, **_options):
+        from pydub import AudioSegment
+
+        return AudioSegment.silent(duration=2000)
+
+    rendered = []
+
+    def unexpected_render(*args, **kwargs):
+        from pandrator.web.soundtrack_export import VideoTailExtensionRequired
+
+        rendered.append(True)
+        raise VideoTailExtensionRequired("unhandled tail decision")
+
+    worker = Worker(
+        case.services.jobs,
+        "refresh-actual-tail-worker",
+        case.services.workflow_handlers.handlers(),
+    )
+    with (
+        patch.object(
+            case.services.workflow_handlers.tts_providers,
+            "synthesize",
+            side_effect=synthesize,
+        ),
+        patch.object(
+            case.services.workflow_handlers.tts_providers,
+            "synthesis_capabilities",
+            return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
+        ),
+        patch(
+            "pandrator.web.workflow_export.render_video_export",
+            side_effect=unexpected_render,
+        ),
+    ):
+        while worker.run_once():
+            pass
+    assert rendered == []
+    finished = case.client.get(
+        f"/api/v1/translation-project-operations/{operation['id']}",
+        headers=headers,
+    )
+    assert finished.status_code == 200, finished.get_json()
+    child = finished.get_json()["children"][0]
+    assert child["state"] == "failed", child
+    assert child["error"]["code"] == "video_tail_decision_required"
+    assert "video_tail_extension_policy" in child["error"]["message"]

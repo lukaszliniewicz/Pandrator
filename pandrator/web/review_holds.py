@@ -13,7 +13,7 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from .model_base import as_utc, utcnow
@@ -28,6 +28,13 @@ from .models import (
 )
 
 REVIEW_HOLD_ACTIVE = "review_hold_active"
+MAX_LIVE_HOLDS_PER_BRANCH = 50
+
+
+class ReviewHoldLimit(Exception):
+    """A branch already holds the maximum number of live review holds."""
+
+    code = "too_many_holds"
 
 
 class ReviewHoldActive(Exception):
@@ -38,6 +45,20 @@ class ReviewHoldActive(Exception):
         labels = "; ".join(str(hold.get("label") or "") for hold in holds)
         super().__init__(f"A review hold is active on this branch: {labels}.")
         self.code = REVIEW_HOLD_ACTIVE
+
+
+def hold_summary(hold: Mapping[str, Any]) -> dict[str, Any]:
+    """The bounded live-hold projection used by compact project views."""
+    return {
+        "id": hold.get("id"),
+        "revision": hold.get("revision"),
+        "holder": hold.get("holder"),
+        "ref": hold.get("ref"),
+        "label": hold.get("label"),
+        "created_at": hold.get("created_at"),
+        "expires_at": hold.get("expires_at"),
+        "override_count": len(hold.get("overrides") or []),
+    }
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -187,7 +208,15 @@ def job_allowed_under_review_hold(kind: str, payload: object) -> bool:
         contract = payload.get("export_contract")
         if isinstance(contract, Mapping):
             mode = contract.get("export_mode")
-    return str(mode or "").lower() == "subtitles"
+    if not mode:
+        return False
+    from .export_contract import normalize_export_mode
+
+    try:
+        normalized = normalize_export_mode(mode, workflow_kind="subtitles")
+    except ValueError:
+        return False
+    return normalized == "subtitles"
 
 
 def require_job_allowed_under_review_holds(
@@ -254,7 +283,7 @@ def open_work_for_session(
             select(Job)
             .where(
                 Job.session_id == session_id,
-                Job.status.in_(("queued", "running")),
+                Job.status.in_(("queued", "running", "cancel_requested")),
             )
             .order_by(Job.created_at, Job.id)
         ).all()
@@ -291,6 +320,18 @@ def create_hold(
     attribution: dict[str, Any],
     request_key: str,
 ) -> TranslationBranchHold:
+    live_count = session.scalar(
+        select(func.count())
+        .select_from(TranslationBranchHold)
+        .where(
+            TranslationBranchHold.branch_id == branch_id,
+            _live_clause(utcnow()),
+        )
+    )
+    if int(live_count or 0) >= MAX_LIVE_HOLDS_PER_BRANCH:
+        raise ReviewHoldLimit(
+            f"This branch already has {MAX_LIVE_HOLDS_PER_BRANCH} live review holds."
+        )
     hold = TranslationBranchHold(
         branch_id=branch_id,
         revision=1,

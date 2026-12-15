@@ -31,6 +31,7 @@ from .models import TranslationBranchHold, TranslationProjectBranch
 from .project_readiness import enrich_project_payload
 from .review_holds import (
     HoldRevisionConflict,
+    ReviewHoldLimit,
     create_hold,
     hold_payload,
     holds_for_branch,
@@ -413,6 +414,17 @@ class BranchHoldCreateRequest(BaseModel):
     label: str = Field(min_length=1, max_length=120)
     expires_at: datetime | None = None
     request_key: UUID
+
+    @field_validator("expires_at")
+    @classmethod
+    def expiry_is_representable(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        try:
+            normalize_expiry(value)
+        except (OverflowError, OSError, ValueError):
+            raise ValueError("expires_at cannot be converted to a valid UTC time.") from None
+        return value
 
     @field_validator("holder", "ref", "label")
     @classmethod
@@ -1354,6 +1366,8 @@ def register_translation_project_routes(
             if replayed:
                 response.headers["Idempotency-Replayed"] = "true"
             return response
+        except ReviewHoldLimit as error:
+            return error_response("too_many_holds", str(error), 409)
         except IdempotencyConflict as error:
             return error_response(
                 "idempotency_key_conflict", str(error), 409, {"retryable": error.retryable}
@@ -1461,6 +1475,8 @@ def register_translation_project_routes(
                 "head_moved", str(error), 409,
                 {"head": error.head, "conflicts": error.conflicts},
             )
+        except ReviewHoldLimit as error:
+            return error_response("too_many_holds", str(error), 409)
         except IdempotencyConflict as error:
             return error_response(
                 "idempotency_key_conflict", str(error), 409, {"retryable": error.retryable}

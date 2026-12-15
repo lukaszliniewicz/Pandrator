@@ -68,10 +68,24 @@
   let request = 0;
   let pending: { signature: string; key: string } | null = null;
   let holdNotes = $state<Record<string, string>>({});
-  const canReleaseHolds = $derived(
-    !appState.collaborationEnabled ||
+  function canReleaseHold(hold: BranchHold) {
+    if (
+      !appState.collaborationEnabled ||
       ['owner', 'manager'].includes(context.session?.workspace_role ?? '')
-  );
+    ) {
+      return true;
+    }
+    const attribution = hold.attribution;
+    const actor =
+      attribution && typeof attribution === 'object'
+        ? (attribution as Record<string, unknown>).actor
+        : null;
+    const creator =
+      actor && typeof actor === 'object'
+        ? (actor as Record<string, unknown>).user_id
+        : null;
+    return Boolean(creator) && creator === appState.principal?.user_id;
+  }
   const correction = $derived(
     context.workflow.snapshot?.stages.find((stage) => stage.key === 'correct')
   );
@@ -265,8 +279,9 @@
       holdNotes[hold.id] = '';
       await load();
     } catch (caught) {
-      error = errorMessage(caught);
+      const message = errorMessage(caught);
       await load().catch(() => undefined);
+      error = message;
     } finally {
       busy = false;
     }
@@ -482,7 +497,7 @@
                   <p class="font-semibold">
                     Held for review: {hold.label}
                   </p>
-                  {#if canReleaseHolds}
+                  {#if canReleaseHold(hold)}
                     <form
                       class="mt-2 flex flex-wrap items-center gap-2"
                       onsubmit={(event) => releaseHold(event, branch.id, hold)}

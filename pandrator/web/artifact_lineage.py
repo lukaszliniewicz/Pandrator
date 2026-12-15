@@ -195,13 +195,21 @@ def translation_lineage_metadata(
     artifact_ids: Iterable[str],
     *,
     plan_revision_id: str | None = None,
+    captured_translation: tuple[str, int | None] | None = None,
 ) -> dict[str, Any]:
     """The two lineage fields for outputs made from these parents or inputs.
 
     An output made under a plan revision (an assembly) takes its lineage from
     the plan's source artifact alone, or none. Its takes are not walked, so an
     inherited take cannot decide it and the cost does not grow with segments.
+    A refresh whose reviewed plan is compatible with a different captured
+    translation passes that translation explicitly instead.
     """
+    if captured_translation is not None:
+        return {
+            "source_translation_artifact_id": captured_translation[0],
+            "source_translation_revision": captured_translation[1],
+        }
     if plan_revision_id:
         source_id = _plan_source_artifact_id(session, plan_revision_id)
         source = session.get(Artifact, source_id) if source_id else None
