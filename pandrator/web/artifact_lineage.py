@@ -196,9 +196,21 @@ def translation_lineage_metadata(
     *,
     plan_revision_id: str | None = None,
 ) -> dict[str, Any]:
-    """The two lineage fields for outputs made from these parents or inputs."""
-    lineage = _plan_lineage(session, plan_revision_id)
-    if lineage is None:
+    """The two lineage fields for outputs made from these parents or inputs.
+
+    An output made under a plan revision (an assembly) takes its lineage from
+    the plan's source artifact alone, or none. Its takes are not walked, so an
+    inherited take cannot decide it and the cost does not grow with segments.
+    """
+    if plan_revision_id:
+        source_id = _plan_source_artifact_id(session, plan_revision_id)
+        source = session.get(Artifact, source_id) if source_id else None
+        lineage = (
+            _walk(session, [source.id])
+            if source is not None and source.state != "deleted"
+            else None
+        )
+    else:
         lineage = _walk(session, artifact_ids)
     if lineage is None:
         return {}
