@@ -589,6 +589,8 @@ def command_serve(args) -> int:
             port=args.port,
             threads=max(6, args.threads),
             url_scheme="http",
+            # Only a configured reverse proxy may say who the client is.
+            trust_loopback_proxy=bool(args.proxy_hops),
             on_listening=on_listening,
             stop_event=stop,
         )

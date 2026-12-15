@@ -12,13 +12,17 @@ from wsgiref.types import WSGIApplication
 
 from waitress import wasyncore
 from waitress.channel import HTTPChannel
+from waitress.proxy_headers import PROXY_HEADERS, clear_untrusted_headers
 from waitress.server import BaseWSGIServer, create_server
 
 from .abandoned_requests import watches_disconnect
+from .manager_credential import is_loopback_address
 
 # Waitress stops reading a socket while its request is queued or running unless
 # this is at least 1, so a client that gave up would never be noticed.
 REQUEST_LOOKAHEAD = 1
+# The forwarded headers waitress itself clears from a peer it does not trust.
+FORWARDED_HEADERS = tuple(sorted(PROXY_HEADERS))
 
 
 class ReadDisconnectChannel(HTTPChannel):
@@ -51,9 +55,40 @@ class ReadDisconnectChannel(HTTPChannel):
         return super().readable()
 
 
-def create_api_server(application: WSGIApplication, socket_map: dict[int, Any], **adjustments: Any):
+def keep_loopback_proxy_headers(application: WSGIApplication) -> WSGIApplication:
+    """Pass forwarded headers on only from a reverse proxy on this machine.
+
+    ``serve --proxy-hops`` has the app read ``X-Forwarded-*`` through ``ProxyFix``,
+    but waitress clears them from every peer it was not told to trust, so behind a
+    local tunnel or reverse proxy each request looked like plain HTTP from
+    127.0.0.1. Waitress trusts one exact address; this trusts any loopback peer
+    (IPv4, IPv6 or mapped) and clears the headers from every other, as waitress does.
+    """
+
+    def application_behind_loopback_proxy(
+        environ: dict[str, Any], start_response: Callable[..., Any]
+    ) -> Any:
+        if not is_loopback_address(environ.get("REMOTE_ADDR")):
+            clear_untrusted_headers(environ, FORWARDED_HEADERS)
+        return application(environ, start_response)
+
+    return cast(WSGIApplication, application_behind_loopback_proxy)
+
+
+def create_api_server(
+    application: WSGIApplication,
+    socket_map: dict[int, Any],
+    *,
+    trust_loopback_proxy: bool = False,
+    **adjustments: Any,
+):
     """Create the waitress server the API and its timing harness share."""
 
+    if trust_loopback_proxy:
+        # This wrapper decides which peers' forwarded headers survive; waitress's
+        # own clearing would remove them from the loopback proxy too.
+        application = keep_loopback_proxy_headers(application)
+        adjustments["clear_untrusted_proxy_headers"] = False
     server = create_server(
         application,
         map=socket_map,
@@ -89,6 +124,7 @@ def serve_api(
     port: int,
     threads: int,
     url_scheme: str,
+    trust_loopback_proxy: bool = False,
     on_listening: Callable[[], None] | None = None,
     stop_event: threading.Event | None = None,
 ) -> None:
@@ -104,6 +140,7 @@ def serve_api(
         port=port,
         threads=threads,
         url_scheme=url_scheme,
+        trust_loopback_proxy=trust_loopback_proxy,
     )
     if on_listening is not None:
         # The port is held from here on, so the caller can say so and start the
