@@ -147,6 +147,19 @@ test('a burst of typing copies the edited cue only, and undo, unsaved state and 
     )
   );
 
+  // An editor that closes after a newer one took its key leaves that draft live.
+  const older = () => draft;
+  review.holdReviewDraft('draft', older);
+  const live = review.readReviewDraft('draft');
+  review.holdReviewDraft('draft', () => live);
+  review.settleReviewDraft('draft', older);
+  review.forgetReviewDraft('draft', older);
+  live.payload.columns[0].segments[7].text = 'Still open';
+  assert.equal(
+    review.readReviewDraft('draft').payload.columns[0].segments[7].text,
+    'Still open'
+  );
+
   // Another account never gets a draft, even from an editor still open.
   review.holdReviewDraft('draft', () => draft);
   review.setBrowserIdentity('instance', 'another-user', 1);

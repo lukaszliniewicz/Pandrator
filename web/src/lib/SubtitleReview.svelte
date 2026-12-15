@@ -52,7 +52,8 @@
     reviewContent,
     reviewDraftKey,
     sameReviewSource,
-    settleReviewDraft
+    settleReviewDraft,
+    type ReviewDraft
   } from './subtitle-review-drafts';
   import { SubtitleReviewEdits } from './subtitle-review-edits.svelte';
   import GuidedTour from './GuidedTour.svelte';
@@ -105,6 +106,7 @@
   let pendingSave: { signature: string; key: string } | undefined;
   let lastEditorField: HTMLInputElement | HTMLTextAreaElement | null = null;
   let heldDraftKey = '';
+  let heldDraft: (() => ReviewDraft) | undefined;
   const dirty = $derived(edits.dirty);
   const draftKey = $derived(
     reviewDraftKey(sessionId, reviewPrimaryArtifactId || primaryArtifactId)
@@ -178,17 +180,19 @@
   $effect(() => {
     if (!payload || loading || staleDraft) return;
     // A held draft follows the open review, so it must not outlive its key.
-    if (heldDraftKey !== draftKey) forgetReviewDraft(heldDraftKey);
+    if (heldDraftKey !== draftKey) forgetReviewDraft(heldDraftKey, heldDraft);
     if (dirty) {
       heldDraftKey = draftKey;
-      holdReviewDraft(draftKey, () => ({
+      heldDraft = () => ({
         payload: edits.payload!,
         baseline: edits.baseline!,
         editableArtifactId: editArtifactId
-      }));
+      });
+      holdReviewDraft(draftKey, heldDraft);
     } else forgetReviewDraft(draftKey);
   });
-  onDestroy(() => settleReviewDraft(heldDraftKey));
+  // Another editor may hold this key by now; settle only this one's draft.
+  onDestroy(() => settleReviewDraft(heldDraftKey, heldDraft));
   let audioPreview = $state<HTMLAudioElement>();
   let videoPreview = $state<HTMLVideoElement>();
   let captionsUrl = $state('');

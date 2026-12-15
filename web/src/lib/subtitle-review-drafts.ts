@@ -11,13 +11,13 @@ export type ReviewContent = {
   segments: string[];
   passages?: string[];
 }[];
-type Draft = {
+export type ReviewDraft = {
   payload: SubtitleReviewPayload;
   baseline: ReviewContent;
   editableArtifactId: string;
 };
 /** A draft of an open editor is read from it when needed, not on each edit. */
-const drafts = new Map<string, Draft | (() => Draft)>();
+const drafts = new Map<string, ReviewDraft | (() => ReviewDraft)>();
 const MAX_DRAFTS = 10;
 onBrowserIdentityReset(() => drafts.clear());
 
@@ -91,28 +91,30 @@ export function cloneReview(
   return copy;
 }
 
-function copyDraft(draft: Draft): Draft {
+function copyDraft(draft: ReviewDraft): ReviewDraft {
   return { ...draft, payload: cloneReview(draft.payload) };
 }
 
-function storeDraft(key: string, draft: Draft | (() => Draft)) {
+function storeDraft(key: string, draft: ReviewDraft | (() => ReviewDraft)) {
   drafts.delete(key);
   drafts.set(key, draft);
   while (drafts.size > MAX_DRAFTS) drafts.delete(drafts.keys().next().value!);
 }
 
 /** Keep the unsaved review of an open editor recoverable as it stands. */
-export function holdReviewDraft(key: string, read: () => Draft) {
+export function holdReviewDraft(key: string, read: () => ReviewDraft) {
   storeDraft(key, read);
 }
 
 /**
  * Replace a held draft with a copy when its editor closes, so later changes
  * cannot reach it and the editor can be freed. A forgotten draft stays so.
+ * Given the editor's reader, a draft another editor holds now is left live.
  */
-export function settleReviewDraft(key: string) {
+export function settleReviewDraft(key: string, read?: () => ReviewDraft) {
   const held = drafts.get(key);
-  if (typeof held === 'function') storeDraft(key, copyDraft(held()));
+  if (typeof held === 'function' && (!read || held === read))
+    storeDraft(key, copyDraft(held()));
 }
 
 export function readReviewDraft(key: string) {
@@ -121,8 +123,9 @@ export function readReviewDraft(key: string) {
   return copyDraft(typeof draft === 'function' ? draft() : draft);
 }
 
-export function forgetReviewDraft(key: string) {
-  drafts.delete(key);
+/** Drop a draft; given an editor's reader, only while that editor holds it. */
+export function forgetReviewDraft(key: string, read?: () => ReviewDraft) {
+  if (!read || drafts.get(key) === read) drafts.delete(key);
 }
 
 export function sameReviewSource(
