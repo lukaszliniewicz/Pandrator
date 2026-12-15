@@ -40,6 +40,7 @@ from .auth import NetworkZone, Principal
 from .credentials import contains_inline_secret
 from .database import current_write_scope
 from .public_links.contracts import ProjectLinkContext, PublicLinkError
+from .review_holds import ReviewHoldActive
 from .update_maintenance import update_maintenance_active
 
 ViewFunction = TypeVar("ViewFunction", bound=Callable[..., Any])
@@ -865,6 +866,15 @@ class ApiGuards:
         @app.errorhandler(AccessDenied)
         def _access_denied(error):
             return self.error_response("scope_denied", str(error), 403)
+
+        @app.errorhandler(ReviewHoldActive)
+        def _review_hold_active(error):
+            return self.error_response(
+                "review_hold_active",
+                str(error),
+                409,
+                {"holds": error.holds},
+            )
 
         @app.errorhandler(WorkspaceNotFound)
         @app.errorhandler(ProjectNotFound)

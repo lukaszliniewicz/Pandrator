@@ -45,6 +45,7 @@ from .models import (
     SourceCleaningDispatchRun,
     utcnow,
 )
+from .review_holds import require_no_live_review_holds
 from .source_narration_settings import validate_source_narration_settings
 from .workspace import resolve_primary_source
 from .workspace_settings import WorkspaceSettingsService
@@ -802,6 +803,7 @@ class SourceCleaningDispatchRunService:
         epub_image_mode: str | None = None,
     ) -> dict[str, Any]:
         require_source_dispatch_access(session, "session", session_id, ProjectAction.RUN)
+        require_no_live_review_holds(session, session_id)
         if self.jobs is None:
             raise RuntimeError(
                 "Source-cleaning dispatch creation requires a job queue."
@@ -1848,6 +1850,7 @@ class SourceCleaningDispatchRunService:
             raise DispatchError(
                 "not_found", "Source-cleaning dispatch run not found.", 404
             )
+        require_no_live_review_holds(session, run.session_id)
         raw_hash = _canonical_hash(result)
         if batch.status == "completed":
             if batch.submission_key == submission_key and batch.output_hash == raw_hash:
@@ -2034,6 +2037,7 @@ class SourceCleaningDispatchRunService:
             raise DispatchError(
                 "not_found", "Source-cleaning dispatch run not found.", 404
             )
+        require_no_live_review_holds(session, run.session_id)
         if run.status == "finalizing":
             self._retry_finalize(session, run)
         batch = session.scalar(
@@ -2050,6 +2054,7 @@ class SourceCleaningDispatchRunService:
         )
 
     def _materialize(self, session: Session, run: SourceCleaningDispatchRun) -> None:
+        require_no_live_review_holds(session, run.session_id)
         current_snapshot = self._selection_snapshot(
             session,
             run.session_id,

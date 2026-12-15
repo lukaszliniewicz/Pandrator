@@ -29,7 +29,7 @@ from pandrator.web.accounts.resource_grant_models import (
 )
 from pandrator.web.model_base import new_id
 from pandrator.web.projects import copy_snapshot as capture_module
-from pandrator.web.projects.copy_contracts import ProjectCopyError
+from pandrator.web.projects.copy_contracts import COPY_STATE_VERSION, ProjectCopyError
 from pandrator.web.projects.copy_snapshot import capture_current_project
 from pandrator.web.sound_project_models import ProjectSoundPlan
 from tests.project_copy_test_support import capture_with_connections, seed_copy_model
@@ -225,6 +225,33 @@ def copy_case(bundle_case):
     case = _prepare_copy_case(bundle_case)
     seed_copy_model(case, case.source_workspace)
     return case
+
+
+def test_review_holds_belong_to_the_instance_and_are_not_copied(copy_case):
+    case = copy_case
+    branch = case.branches[0]
+    with case.database.immediate_session() as session:
+        session.add(
+            m.TranslationBranchHold(
+                branch_id=branch["id"],
+                revision=1,
+                holder="iarf-network",
+                ref="subtitle.track-9:de",
+                label="Live review label",
+                request_key="copy-test-hold-request-key",
+                attribution_json={
+                    "actor": {"user_id": "user-1", "via": "token", "token_id": None},
+                    "on_behalf_of": None,
+                    "note": "",
+                },
+            )
+        )
+    snapshot = _capture(case)
+    assert snapshot.ready, snapshot.blockers
+    state = json.loads(snapshot.state_json)
+    assert state["schema_version"] == COPY_STATE_VERSION == 16
+    assert "translation_branch_holds" not in state["rows"]
+    assert "Live review label" not in snapshot.state_json
 
 
 def test_two_language_current_graph_is_complete_bounded_and_immutable(copy_case):

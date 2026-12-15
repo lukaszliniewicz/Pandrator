@@ -94,3 +94,16 @@ def publish_output(context: OutputWorkflowContext, path: Path, **kwargs: Any) ->
     if callback is not None:
         return callback(path, **kwargs)
     return context.artifacts.register(path, **kwargs)
+
+
+def output_lineage_metadata(
+    context: OutputWorkflowContext, artifact_ids: list[str]
+) -> dict[str, Any]:
+    """Lineage fields for an output made from these existing parent artifacts."""
+    database = getattr(context, "database", None)
+    if database is None or not artifact_ids:
+        return {}
+    from .artifact_lineage import translation_lineage_metadata
+
+    with database.session() as session:
+        return translation_lineage_metadata(session, artifact_ids)

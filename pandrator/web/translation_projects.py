@@ -32,6 +32,7 @@ from .models import (
 from .multilingual_setup import SECTION, MultilingualSetup, canonical_language, read_setup
 from .outcome_plans import derive_legacy_outcome
 from .projects.identity import session_project, sync_project_name
+from .review_holds import live_holds_for_branch
 from .session_forks import SessionForkService
 from .settings_policy import RevisionConflict, stable_hash
 from .workspace_settings import WorkspaceSettingsService
@@ -245,21 +246,10 @@ def selected_translation_payload(
     }
 
 
-def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[str, Any]:
-    record = session.get(SessionRecord, branch.session_id)
-    if record is None:
-        raise TranslationProjectConflict("A language session is missing.")
-    checkpoint = session.get(Artifact, branch.source_checkpoint_artifact_id)
-    current = session.scalar(
-        select(Artifact)
-        .where(
-            Artifact.session_id == branch.session_id,
-            Artifact.role == "translation",
-            Artifact.state == "current",
-        )
-        .order_by(Artifact.created_at.desc(), Artifact.id.desc())
-        .limit(1)
-    )
+def selected_translation_artifact(
+    session: Session, branch: TranslationProjectBranch
+) -> Artifact | None:
+    """The branch's selected translation: an explicit choice, else the current head."""
     selection = session.get(SessionStageSelection, (branch.session_id, "translate"))
     selected = None
     if selection is not None and selection.artifact_id:
@@ -271,6 +261,36 @@ def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[
             and candidate.state != "deleted"
         ):
             selected = candidate
+    if selected is not None:
+        return selected
+    return session.scalar(
+        select(Artifact)
+        .where(
+            Artifact.session_id == branch.session_id,
+            Artifact.role == "translation",
+            Artifact.state == "current",
+        )
+        .order_by(Artifact.created_at.desc(), Artifact.id.desc())
+        .limit(1)
+    )
+
+
+def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[str, Any]:
+    record = session.get(SessionRecord, branch.session_id)
+    if record is None:
+        raise TranslationProjectConflict("A language session is missing.")
+    checkpoint = session.get(Artifact, branch.source_checkpoint_artifact_id)
+    selected = selected_translation_artifact(session, branch)
+    current = session.scalar(
+        select(Artifact)
+        .where(
+            Artifact.session_id == branch.session_id,
+            Artifact.role == "translation",
+            Artifact.state == "current",
+        )
+        .order_by(Artifact.created_at.desc(), Artifact.id.desc())
+        .limit(1)
+    )
     historical = session.scalar(
         select(Artifact.id)
         .where(Artifact.session_id == branch.session_id, Artifact.role == "translation")
@@ -322,6 +342,7 @@ def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[
         "selected_translation": selected_translation_payload(
             session, selected if selected is not None else current
         ),
+        "holds": live_holds_for_branch(session, branch.id),
         "translation_status": translation_status,
         "active_translation_run_id": active_run.id if active_run else None,
         "created_at": branch.created_at.isoformat(),

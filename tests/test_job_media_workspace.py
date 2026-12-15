@@ -37,7 +37,7 @@ from pandrator.web.models import (
 from pandrator.web.projects.identity import delete_empty_project
 from pandrator.web.sessions import SessionService
 from pandrator.web.video_previews import VideoInfo
-from tests.legacy_schema_support import prepare_read_only_pinned_schema
+from tests.legacy_schema_support import insert_job, prepare_read_only_pinned_schema
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -313,9 +313,21 @@ def test_retained_job_checks_reject_inconsistent_roots_without_repair(
         config.set_main_option("sqlalchemy.url", sqlite_url(harness.database.path))
         command.downgrade(config, "0074_actor_attribution")
         prepare_read_only_pinned_schema(harness.database.path, [Job])
-    job = harness.queue.enqueue("test.retained", session_id=harness.sessions["alpha"].id)
+    # Seed the retained row with raw SQL: the pinned schema predates tables the
+    # current enqueue path reads, such as the review holds.
+    alpha = harness.sessions["alpha"]
     with harness.database.immediate_session() as session:
-        record = session.get(Job, job.id)
+        owner = session.get(Project, alpha.project_id)
+        assert owner is not None
+        job_id = insert_job(
+            session,
+            kind="test.retained",
+            workspace_id=owner.workspace_id,
+            project_id=owner.id,
+            session_id=alpha.id,
+        )
+    with harness.database.immediate_session() as session:
+        record = session.get(Job, job_id)
         assert record is not None
         if corruption == "no_workspace":
             record.workspace_id = None
@@ -330,7 +342,7 @@ def test_retained_job_checks_reject_inconsistent_roots_without_repair(
             project.source_session_id = None
         expected = (record.workspace_id, record.project_id, record.session_id)
     with harness.database.session() as session:
-        record = session.get(Job, job.id)
+        record = session.get(Job, job_id)
         assert record is not None
         with pytest.raises(ValueError):
             job_ownership(session, record, allow_archived=True)

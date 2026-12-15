@@ -289,7 +289,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.17.0",
+            "default": "0.18.0",
             "title": "Application Version",
             "type": "string"
           },
@@ -744,6 +744,312 @@
         "title": "BranchHeadMovedErrorBody",
         "type": "object"
       },
+      "BranchHold": {
+        "description": "Shape H of the shared contract.",
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/RevisionAttribution"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "holder": {
+            "title": "Holder",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/BranchHoldOverride"
+            },
+            "title": "Overrides",
+            "type": "array"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "release_attribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RevisionAttribution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "release_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Note"
+          },
+          "released_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released At"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "holder",
+          "ref",
+          "label",
+          "created_at",
+          "expires_at",
+          "released_at",
+          "attribution",
+          "release_note",
+          "release_attribution",
+          "overrides"
+        ],
+        "title": "BranchHold",
+        "type": "object"
+      },
+      "BranchHoldCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expires At"
+          },
+          "holder": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Holder",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "ref": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Ref",
+            "type": "string"
+          },
+          "request_key": {
+            "format": "uuid",
+            "title": "Request Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "holder",
+          "ref",
+          "label",
+          "request_key"
+        ],
+        "title": "BranchHoldCreateRequest",
+        "type": "object"
+      },
+      "BranchHoldOpenWork": {
+        "properties": {
+          "dispatch_runs": {
+            "items": {
+              "$ref": "#/components/schemas/BranchHoldWorkRun"
+            },
+            "title": "Dispatch Runs",
+            "type": "array"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/BranchHoldWorkJob"
+            },
+            "title": "Jobs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dispatch_runs",
+          "jobs"
+        ],
+        "title": "BranchHoldOpenWork",
+        "type": "object"
+      },
+      "BranchHoldOverride": {
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/RevisionAttribution"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "operation_id": {
+            "title": "Operation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_id",
+          "note",
+          "attribution",
+          "created_at"
+        ],
+        "title": "BranchHoldOverride",
+        "type": "object"
+      },
+      "BranchHoldReleaseRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "minimum": 1,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "note": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "note"
+        ],
+        "title": "BranchHoldReleaseRequest",
+        "type": "object"
+      },
+      "BranchHoldResponse": {
+        "description": "S5's answer for a created, replayed or released hold.",
+        "properties": {
+          "hold": {
+            "$ref": "#/components/schemas/BranchHold"
+          },
+          "open_work": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BranchHoldOpenWork"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "hold"
+        ],
+        "title": "BranchHoldResponse",
+        "type": "object"
+      },
+      "BranchHoldWorkJob": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status"
+        ],
+        "title": "BranchHoldWorkJob",
+        "type": "object"
+      },
+      "BranchHoldWorkRun": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status"
+        ],
+        "title": "BranchHoldWorkRun",
+        "type": "object"
+      },
+      "BranchHoldsResponse": {
+        "properties": {
+          "holds": {
+            "items": {
+              "$ref": "#/components/schemas/BranchHold"
+            },
+            "title": "Holds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "holds"
+        ],
+        "title": "BranchHoldsResponse",
+        "type": "object"
+      },
       "BranchIdempotencyConflictDetails": {
         "properties": {
           "retryable": {
@@ -885,6 +1191,97 @@
           "written_as"
         ],
         "title": "BranchOnBehalfOf",
+        "type": "object"
+      },
+      "BranchOutput": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "dub_audio",
+              "dub_video",
+              "subtitles"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source_translation_artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Translation Artifact Id"
+          },
+          "source_translation_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Translation Revision"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "kind",
+          "sha256",
+          "size_bytes",
+          "created_at",
+          "source_translation_artifact_id",
+          "source_translation_revision",
+          "operation_id"
+        ],
+        "title": "BranchOutput",
+        "type": "object"
+      },
+      "BranchOutputsResponse": {
+        "description": "S7's answer, newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BranchOutput"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "BranchOutputsResponse",
         "type": "object"
       },
       "BranchPassage": {
@@ -6983,7 +7380,8 @@
             "enum": [
               "translate",
               "generate",
-              "export"
+              "export",
+              "refresh_outputs"
             ],
             "title": "Action",
             "type": "string"
@@ -6993,6 +7391,22 @@
             "title": "Expected Project Revision",
             "type": "integer"
           },
+          "expected_translation_artifact_ids": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "maxProperties": 20,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Translation Artifact Ids"
+          },
           "export_kind": {
             "default": "configured",
             "enum": [
@@ -7001,6 +7415,56 @@
             ],
             "title": "Export Kind",
             "type": "string"
+          },
+          "outputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "dub_audio",
+                    "dub_video",
+                    "subtitles"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 3,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Outputs"
+          },
+          "override_hold_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Override Hold Ids"
+          },
+          "override_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Override Note"
           },
           "selected_branch_ids": {
             "items": {
@@ -38750,6 +39214,290 @@
           {
             "nativeOAuth": [
               "app.run"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/translation-branches/{branchId}/holds": {
+      "get": {
+        "operationId": "listTranslationBranchHolds",
+        "parameters": [
+          {
+            "description": "Use all to include released and expired holds.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "enum": [
+                "live",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "branchId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchHoldsResponse"
+                }
+              }
+            },
+            "description": "The branch's live review holds, or every hold with include=all"
+          },
+          "403": {
+            "description": "Current action authority required"
+          },
+          "404": {
+            "description": "Branch not found"
+          },
+          "422": {
+            "description": "Invalid include value"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createTranslationBranchHold",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "branchId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchHoldCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchHoldResponse"
+                }
+              }
+            },
+            "description": "The created hold, or the stored hold for a replay"
+          },
+          "403": {
+            "description": "Current action authority required"
+          },
+          "404": {
+            "description": "Branch not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchIdempotencyConflictError"
+                }
+              }
+            },
+            "description": "This request_key was used with another body"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchPassageValidationError"
+                }
+              }
+            },
+            "description": "Invalid hold request"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read",
+              "app.write"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/translation-branches/{branchId}/holds/{holdId}/release": {
+      "post": {
+        "operationId": "releaseTranslationBranchHold",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "branchId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "holdId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchHoldReleaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchHoldResponse"
+                }
+              }
+            },
+            "description": "The released hold"
+          },
+          "403": {
+            "description": "Current action authority required"
+          },
+          "404": {
+            "description": "Branch or hold not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchRevisionConflictError"
+                }
+              }
+            },
+            "description": "The hold changed since it was read"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchPassageValidationError"
+                }
+              }
+            },
+            "description": "Invalid release request"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read",
+              "app.write"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/v1/translation-branches/{branchId}/outputs": {
+      "get": {
+        "operationId": "listTranslationBranchOutputs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "dub_audio",
+                "dub_video",
+                "subtitles"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "branchId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchOutputsResponse"
+                }
+              }
+            },
+            "description": "The branch's outputs of one kind with the translation each came from"
+          },
+          "403": {
+            "description": "Current action authority required"
+          },
+          "404": {
+            "description": "Branch not found"
+          },
+          "422": {
+            "description": "Invalid output kind"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
             ]
           }
         ]
