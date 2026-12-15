@@ -16,7 +16,6 @@ _EDIT_FIELDS = (
     "id", "text", "speaker", "start_ms", "end_ms", "review_state", "review_note",
 )
 
-
 def _column(application: Any, session_id: str, artifact_id: str) -> dict[str, Any]:
     data = application.review_subtitles(session_id, artifact_ids=[artifact_id])
     column = next(
@@ -49,6 +48,7 @@ def preview_subtitle_passages(
         "revision": column.get("revision"),
         "revision_id": column.get("revision_id"),
         "composition_hash": column.get("composition_hash"),
+        "attribution": column.get("attribution"),
         "language": column.get("language"),
         "total_passages": len(source),
         "matched_passages": len(matched),
@@ -92,15 +92,22 @@ def patch_subtitle_passages(
             changes.append({"id": row["id"], "before": dict(value), "patch": delta})
             value.update(delta)
         values.append(value)
-    result = application.save_subtitle_passage_review(
-        arguments.session_id, str(column["stage"]),
-        source_artifact_id=arguments.source_artifact_id,
-        expected_source_hash=arguments.expected_source_hash,
-        expected_revision=arguments.expected_revision,
-        expected_composition_hash=arguments.expected_composition_hash,
-        passages=values, dry_run=arguments.dry_run,
-        idempotency_key=arguments.idempotency_key,
-    )
+    # The service checks head-or-selected after any idempotency replay, so a
+    # same-key retry can recover its committed result instead of failing here.
+    try:
+        result = application.save_subtitle_passage_review(
+            arguments.session_id, str(column["stage"]),
+            source_artifact_id=arguments.source_artifact_id,
+            expected_source_hash=arguments.expected_source_hash,
+            expected_revision=arguments.expected_revision,
+            expected_composition_hash=arguments.expected_composition_hash,
+            passages=values, dry_run=arguments.dry_run,
+            idempotency_key=arguments.idempotency_key,
+        )
+    except PandratorMcpError:
+        raise
+    except RuntimeError as error:
+        raise PandratorMcpError("revision_conflict", str(error)) from error
     return ToolOutcome(
         result={**result, "schema_version": "1", "dry_run": arguments.dry_run,
                 "patched_count": len(changes), "changes": changes},

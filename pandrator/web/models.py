@@ -407,6 +407,49 @@ class ProjectFolderMembership(Base):
     position: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class TranslationBranchHold(Base):
+    """A live review hold on a translation branch, with its attributed changes."""
+
+    __tablename__ = "translation_branch_holds"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    branch_id: Mapped[str] = mapped_column(
+        ForeignKey(
+            "translation_project_branches.id",
+            ondelete="CASCADE",
+            name="fk_translation_branch_holds_branch_id_translation_project_branches",
+        ),
+        nullable=False,
+        index=True,
+    )
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    holder: Mapped[str] = mapped_column(String(80), nullable=False)
+    ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    request_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attribution_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+    overrides_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    release_note: Mapped[str | None] = mapped_column(Text)
+    release_attribution_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "branch_id",
+            "request_key",
+            name="uq_translation_branch_holds_branch_request_key",
+        ),
+    )
+
+
 class TranslationProjectOperation(Base):
     """Principal-bound captures and child receipts, not workflow/artifact state."""
 
@@ -925,6 +968,9 @@ class DocumentRevision(Base):
     content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     reviewed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     settings_hash: Mapped[str | None] = mapped_column(String(128))
+    # Attribution A for review-path revisions; null for older revisions and
+    # for revisions no save path attributed.
+    attribution_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )

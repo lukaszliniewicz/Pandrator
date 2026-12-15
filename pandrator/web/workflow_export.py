@@ -12,6 +12,7 @@ from typing import Any, Callable
 
 from pandrator.logic.media_input_policy import media_work_timeout_seconds
 
+from .artifact_lineage import translation_lineage
 from .export_inputs import (
     resolve_export_inputs,
     select_generated_audio,
@@ -254,6 +255,29 @@ def export(
                 item, record=record, settings=settings, track_count=len(selected_subtitles)
             )
 
+        def lineage_metadata(item: Artifact) -> dict[str, Any]:
+            """The translation this track was made from, for import checks."""
+            explicit = payload.get("source_translation_lineage")
+            if isinstance(explicit, dict) and explicit.get("artifact_id"):
+                revision = explicit.get("revision")
+                return {
+                    "source_translation_artifact_id": str(explicit["artifact_id"]),
+                    "source_translation_revision": (
+                        revision
+                        if isinstance(revision, int)
+                        and not isinstance(revision, bool)
+                        else None
+                    ),
+                }
+            with context.database.session() as session:
+                lineage = translation_lineage(session, item.id)
+            if lineage is None:
+                return {}
+            return {
+                "source_translation_artifact_id": lineage[0],
+                "source_translation_revision": lineage[1],
+            }
+
         if export_mode in {"subtitles", "text"}:
             if not selected_subtitles:
                 raise ValueError(
@@ -325,6 +349,7 @@ def export(
                                     "title": title,
                                     "source_role": source_role,
                                     "subtitle_diagnostics": diagnostics,
+                                    **lineage_metadata(item),
                                 },
                             )
                         produced.append(exported)
@@ -362,6 +387,7 @@ def export(
                                 "title": title,
                                 "source_role": source_role,
                                 "subtitle_diagnostics": diagnostics,
+                                **lineage_metadata(item),
                             },
                         )
                     produced.append(exported)
@@ -402,6 +428,7 @@ def export(
                 export_name=export_name, progress=progress, cancel_event=cancel_event,
                 job_id=payload.get("_job_id"), lease_generation=payload.get("_lease_generation"),
                 subtitle_settings_provenance=subtitle_provenance,
+                source_translation_lineage=payload.get("source_translation_lineage"),
             ))
         else:
             # Preserve the historical behavior for SRT/audio-only sessions:
@@ -445,6 +472,7 @@ def export(
                             )
                             or item.role,
                             "subtitle_diagnostics": diagnostics,
+                            **lineage_metadata(item),
                         },
                     )
                 produced.append(exported)
@@ -548,6 +576,7 @@ def export(
                         session_id=session_id,
                         parent_ids=parents,
                         settings=settings,
+                        metadata={**lineage_metadata(dubbing_audio)},
                     )
                 )
                 progress(0.92, "Standalone audio export ready")

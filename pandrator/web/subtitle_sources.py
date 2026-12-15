@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt
 
+from .accounts.execution_actor import current_execution_actor
 from .artifacts import ArtifactService, sha256_file
 from .models import (
     Artifact,
@@ -24,6 +25,7 @@ from .models import (
     SessionRecord,
 )
 from .source_resolution import PrimarySourceResolution
+from .subtitle_attribution import attribution_from_actor
 
 _SUBTITLE_KINDS = {"srt", "vtt"}
 _VTT_TIMESTAMP = re.compile(r"^(?:(\d{2,}):)?(\d{2}):(\d{2})[.,](\d{3})$")
@@ -174,6 +176,9 @@ def adopt_subtitle_source_in_session(
         revision_number=1,
         content_hash=hashlib.sha256(content.encode("utf-8")).hexdigest(),
         reviewed=False,
+        # An import carries its actor only: no one asserted it on behalf
+        # of a person, so it is not a reviewed revision.
+        attribution_json=attribution_from_actor(current_execution_actor.get()),
     )
     session.add(revision)
     session.flush()

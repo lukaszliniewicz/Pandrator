@@ -442,6 +442,7 @@ def build_server(runtime: McpRuntime):
     register_session_branch_tools(
         server, runtime, _call_with_validated_input,
         read_only=read_only, write_action=revisioned_write_action,
+        revisioned_write_action=revisioned_write_action,
     )
     register_session_purge_tools(
         server,

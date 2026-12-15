@@ -85,6 +85,8 @@ class ApplicationPublicLinkMethods(ApplicationRequests):
             ):
                 if values[name] is not None:
                     body[name] = values[name]
+            if values["note"] is not None:
+                body["note"] = values["note"]
 
         if body is not None:
             body = _request_body(body)

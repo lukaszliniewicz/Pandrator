@@ -12,7 +12,12 @@ from pandrator.runtime import DataPaths
 
 from . import models as m
 from .multilingual_setup import read_setup
-from .translation_projects import TranslationProjectConflict, get_session_project
+from .review_holds import hold_summary, live_holds_by_branch
+from .translation_projects import (
+    TranslationProjectConflict,
+    get_session_project,
+    selected_translation_payload,
+)
 
 
 def _iso(value: Any) -> str | None:
@@ -276,12 +281,38 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
     if any(row["record_id"] is None for row in branch_rows):
         raise TranslationProjectConflict("A language session is missing.")
     ids = [row["session_id"] for row in branch_rows]
+    holds_by_branch = live_holds_by_branch(session, [row["id"] for row in branch_rows])
     translations = select(m.Artifact.session_id, m.Artifact.id).where(
         m.Artifact.session_id.in_(ids),
         m.Artifact.role == "translation",
     )
     current = (
         _latest_by_session(session, translations.where(m.Artifact.state == "current"), m.Artifact)
+        if ids
+        else {}
+    )
+    selected_translations = (
+        {
+            row[0]: row[1]
+            for row in session.execute(
+                select(
+                    m.SessionStageSelection.session_id,
+                    m.SessionStageSelection.artifact_id,
+                )
+                .join(
+                    m.Artifact,
+                    m.Artifact.id == m.SessionStageSelection.artifact_id,
+                )
+                .where(
+                    m.SessionStageSelection.session_id.in_(ids),
+                    m.SessionStageSelection.stage_key == "translate",
+                    m.SessionStageSelection.artifact_id.is_not(None),
+                    m.Artifact.session_id == m.SessionStageSelection.session_id,
+                    m.Artifact.role == "translation",
+                    m.Artifact.state != "deleted",
+                )
+            ).all()
+        }
         if ids
         else {}
     )
@@ -330,7 +361,17 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
                 "source_content_hash": row["source_content_hash"],
                 "status": row["status"],
                 "trashed_at": _iso(row["trashed_at"]),
-                "translation_artifact_id": current.get(sid),
+                "translation_artifact_id": selected_translations.get(sid) or current.get(sid),
+                "selected_translation": selected_translation_payload(
+                    session,
+                    session.get(m.Artifact, selected_translations.get(sid) or current.get(sid))
+                    if (selected_translations.get(sid) or current.get(sid))
+                    else None,
+                ),
+                "holds": [
+                    hold_summary(hold)
+                    for hold in holds_by_branch.get(row["id"], [])
+                ],
                 "translation_status": (
                     "running"
                     if sid in dispatches or sid in active_jobs

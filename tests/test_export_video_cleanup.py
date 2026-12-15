@@ -260,6 +260,161 @@ class VideoExportCleanupTests(unittest.TestCase):
             )))
         self.assertEqual({self.source.id, self.speech.id, subtitle.id, sidecar_id}, parents)
 
+    def test_dub_video_takes_the_speech_translation_not_the_recording(self):
+        # The recording is an earlier export made from translation A, and the
+        # speech comes from translation B: the dubbed video carries B, the only
+        # translation anyone hears.
+        def register_translation(name):
+            path = self.session_dir / name
+            path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
+            return self.artifacts.register(
+                path,
+                kind="srt",
+                role="translation",
+                session_id=self.session.id,
+                metadata={"language": "de"},
+            )
+
+        earlier = register_translation("earlier.srt")
+        current = register_translation("current.srt")
+        with self.database.session() as session:
+            for artifact_id, translation_id in (
+                (self.source.id, earlier.id),
+                (self.speech.id, current.id),
+            ):
+                row = session.get(Artifact, artifact_id)
+                row.metadata_json = {
+                    **(row.metadata_json or {}),
+                    "source_translation_artifact_id": translation_id,
+                }
+            session.commit()
+        result = self.export()
+        exported, _path = self.artifacts.resolve(result["artifact_ids"][0])
+        self.assertEqual(
+            current.id, exported.metadata_json.get("source_translation_artifact_id")
+        )
+
+    def test_dub_video_does_not_fall_back_to_the_recording_translation(self):
+        # The recording is an earlier export made from translation A and the
+        # speech has no translation lineage: the dub has none either.
+        path = self.session_dir / "earlier.srt"
+        path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
+        earlier = self.artifacts.register(
+            path,
+            kind="srt",
+            role="translation",
+            session_id=self.session.id,
+            metadata={"language": "de"},
+        )
+        with self.database.session() as session:
+            row = session.get(Artifact, self.source.id)
+            row.metadata_json = {
+                **(row.metadata_json or {}),
+                "source_translation_artifact_id": earlier.id,
+            }
+            session.commit()
+        result = self.export()
+        exported, _path = self.artifacts.resolve(result["artifact_ids"][0])
+        self.assertIsNone(exported.metadata_json.get("source_translation_artifact_id"))
+
+    def test_dub_video_lineage_is_null_without_an_audio_translation_lineage(self):
+        from pandrator.web import models as m
+        from pandrator.web.translation_branch_outputs import list_branch_outputs
+
+        path = self.session_dir / "translated.srt"
+        path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
+        translation = self.artifacts.register(
+            path,
+            kind="srt",
+            role="translation",
+            session_id=self.session.id,
+            metadata={"language": "de"},
+        )
+        self.settings["subtitle_mode"] = "soft"
+        self.settings["subtitle_selection"] = "translation"
+        result = self.export()
+        exported, _path = self.artifacts.resolve(result["artifact_ids"][0])
+        assert translation.role == "translation"
+        assert exported.metadata_json.get("source_translation_artifact_id") is None
+
+        source = SessionService(self.database).create(
+            "Video lineage source", workflow_kind="subtitles", source_language="en"
+        )
+        branch_session = SessionService(self.database).create(
+            "Video lineage branch",
+            workflow_kind="voiceover",
+            source_language="en",
+            project_id=source.project_id,
+        )
+        branch_record = self.handlers.artifacts.paths.sessions / branch_session.storage_key
+        branch_record.mkdir(parents=True, exist_ok=True)
+        subtitle_path = branch_record / "translated.srt"
+        subtitle_path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
+        branch_translation = self.artifacts.register(
+            subtitle_path,
+            kind="srt",
+            role="translation",
+            session_id=branch_session.id,
+            metadata={"language": "de"},
+        )
+        speech_path = branch_record / "speech.wav"
+        speech_path.write_bytes(b"speech")
+        speech = self.artifacts.register(
+            speech_path,
+            kind="audio",
+            role="assembled_audio",
+            session_id=branch_session.id,
+            metadata={},
+        )
+        video_path = branch_record / "dubbed.mp4"
+        video_path.write_bytes(b"video")
+        video = self.artifacts.register(
+            video_path,
+            kind="export",
+            role="export",
+            session_id=branch_session.id,
+            parent_ids=[speech.id, branch_translation.id],
+            metadata={"audio_mode": "dubbed"},
+        )
+        source_dir = self.paths.sessions / source.storage_key
+        source_dir.mkdir(parents=True, exist_ok=True)
+        checkpoint_path = source_dir / "source.srt"
+        checkpoint_path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHello.\n", encoding="utf-8")
+        checkpoint = self.artifacts.register(
+            checkpoint_path,
+            kind="srt",
+            role="correction",
+            session_id=source.id,
+            metadata={"language": "en"},
+        )
+        with self.database.immediate_session() as db:
+            project = m.TranslationProject(
+                project_root_id=source.project_id,
+                name="Video lineage",
+                source_session_id=source.id,
+                checkpoint_artifact_id=checkpoint.id,
+                source_content_hash=checkpoint.content_hash,
+                source_language="en",
+            )
+            db.add(project)
+            db.flush()
+            branch = m.TranslationProjectBranch(
+                project_id=project.id,
+                session_id=branch_session.id,
+                target_language="de",
+                source_checkpoint_artifact_id=checkpoint.id,
+                source_content_hash=checkpoint.content_hash,
+            )
+            db.add(branch)
+            db.flush()
+            branch_id = branch.id
+        with self.database.session() as db:
+            branch = db.get(m.TranslationProjectBranch, branch_id)
+            listed = list_branch_outputs(db, branch, kind="dub_video")
+        item = next(row for row in listed["items"] if row["artifact_id"] == video.id)
+        assert item["source_translation_artifact_id"] is None
+        assert item["source_translation_revision"] is None
+
 
 @pytest.fixture
 def video_publication_case():

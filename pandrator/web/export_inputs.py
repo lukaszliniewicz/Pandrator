@@ -326,18 +326,36 @@ def resolve_export_inputs(
             expected_assembly = str(
                 payload.get("expected_assembly_artifact_id") or ""
             ).strip()
-            if (
-                expected_assembly
-                and uses_generated_audio
-                and [item.id for item in assembled_audio_candidates]
-                != [expected_assembly]
-            ):
-                # The plan measured one assembly; a timing edit and a new
-                # assembly after queueing must not swap in unreviewed audio.
-                raise ValueError(
-                    "The assembled audio this export was planned with is no "
-                    "longer current. Plan the export again."
+            if expected_assembly and uses_generated_audio:
+                refresh_pin = payload.get("refresh_translation_pin")
+                refresh_child = (
+                    isinstance(refresh_pin, dict)
+                    and bool(refresh_pin.get("branch_id"))
+                    and bool(refresh_pin.get("translation_artifact_id"))
                 )
+                if refresh_child:
+                    matching = [
+                        item
+                        for item in assembled_audio_candidates
+                        if item.id == expected_assembly
+                    ]
+                    if len(matching) != 1:
+                        raise ValueError(
+                            "The assembled audio this export was planned with is no "
+                            "longer current. Plan the export again."
+                        )
+                    selected_audio = matching[0]
+                    authorize_output_input(context, session, selected_audio.id)
+                    assembled_audio_candidates = (selected_audio,)
+                elif [item.id for item in assembled_audio_candidates] != [
+                    expected_assembly
+                ]:
+                    # The plan measured one assembly; a timing edit and a new
+                    # assembly after queueing must not swap in unreviewed audio.
+                    raise ValueError(
+                        "The assembled audio this export was planned with is no "
+                        "longer current. Plan the export again."
+                    )
     by_role = collect_export_roles(current, selected_text)
     if pinned_subtitles is not None:
         for role in SUBTITLE_TRACK_ROLES:

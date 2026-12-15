@@ -19,7 +19,7 @@ from pandrator.logic.llm_handler import BUILTIN_PROVIDER_CONFIGS, _normalize_pro
 from ..models import Provider, ProviderModel, SessionRecord
 from ..outcome_plans import derive_legacy_outcome, resolve_pipeline
 from ..provider_identity import NONINITIAL_LLM_PROVIDER_KEYS, provider_namespace
-from .copy_contracts import project_copy_error
+from .copy_contracts import CONNECTION_BOUND_VERSIONS, project_copy_error
 
 MAX_CHOICES = 512
 MAX_OPTIONS = 1000
@@ -483,13 +483,13 @@ def validate_connection_state(
 ) -> list[dict[str, Any]]:
     version = state.get("schema_version")
     expected = {"schema_version", "rows", "binding_fields", "unsupported_counts"}
-    if version in {6, 7, 8, 9, 10, 11, 12, 13, 14, 15}:
+    if version in CONNECTION_BOUND_VERSIONS:
         expected.add("destination_connections")
     if set(state) != expected:
         raise project_copy_error("copy_graph_invalid")
     bindings = state.get("destination_connections", [])
     validate_connection_graph(rows, bindings, ready=ready)
-    if version in {6, 7, 8, 9, 10, 11, 12, 13, 14, 15}:
+    if version in CONNECTION_BOUND_VERSIONS:
         subset = {
             key: deepcopy(rows.get(key, []))
             for key in ("sessions", "session_settings", "outcome_plans")

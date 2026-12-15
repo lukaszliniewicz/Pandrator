@@ -35,6 +35,82 @@ class FakeApplication:
         return {"ok": True}
 
 
+class RegisteredRecorder(ApplicationPublicLinkMethods, FakeApplication):
+    def _request_json(self, path: str, **kwargs: Any) -> dict[str, Any]:
+        if kwargs.get("idempotency_key") is not None:
+            kwargs["headers"] = {
+                "Idempotency-Key": kwargs["idempotency_key"]
+            }
+        self.calls.append((path, kwargs))
+        return {"ok": True}
+
+    def _request_binary_json(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("Public-link commands use fixed JSON routes.")
+
+
+def test_review_tool_accept_without_note_passes_the_client_boundary() -> None:
+    try:
+        from mcp import Client
+    except ImportError:
+        pytest.skip("MCP SDK is not installed")
+
+    application = RegisteredRecorder()
+    runtime = cast(
+        McpRuntime,
+        SimpleNamespace(require_application=lambda: application),
+    )
+    server = build_server(runtime)
+
+    async def exercise() -> None:
+        async with Client(server, mode="auto", raise_exceptions=True) as client:
+            accepted = await client.call_tool(
+                "pandrator_review_link_submission",
+                {
+                    "submission_id": "submission-one",
+                    "action": "accept",
+                    "expected_revision": 1,
+                    "expected_source_hash": "a" * 64,
+                    "expected_document_revision": 1,
+                    "expected_selected_artifact_id": "artifact-one",
+                    "idempotency_key": _REQUEST_UUID,
+                },
+            )
+            assert not accepted.is_error
+            assert accepted.structured_content["result"] == {"ok": True}
+            rejected = await client.call_tool(
+                "pandrator_review_link_submission",
+                {
+                    "submission_id": "submission-two",
+                    "action": "reject",
+                    "expected_revision": 1,
+                    "idempotency_key": _REQUEST_UUID,
+                    "note": "Please use the glossary.",
+                },
+            )
+            assert not rejected.is_error
+            assert rejected.structured_content["result"] == {"ok": True}
+
+        paths = [call[0] for call in application.calls]
+        assert paths == [
+            "/api/v1/link-submissions/submission-one/accept",
+            "/api/v1/link-submissions/submission-two/reject",
+        ]
+        accept_body = application.calls[0][1]["body"]
+        assert accept_body == {
+            "expected_revision": 1,
+            "expected_source_hash": "a" * 64,
+            "expected_document_revision": 1,
+            "expected_selected_artifact_id": "artifact-one",
+        }
+        reject_body = application.calls[1][1]["body"]
+        assert reject_body == {
+            "expected_revision": 1,
+            "note": "Please use the glossary.",
+        }
+
+    asyncio.run(exercise())
+
+
 def test_application_client_composes_public_link_methods() -> None:
     assert ApplicationPublicLinkMethods in ApplicationClient.__mro__
 

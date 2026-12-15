@@ -30,6 +30,7 @@ from pandrator.logic.dubbing.text_units import join_fragments
 
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
+from .artifact_selection import selected_artifacts
 from .artifacts import ArtifactService, PreparedArtifactRegistration, sha256_file
 from .database import Database
 from .document_roles import ARTIFACT_ROLE_TO_STAGE
@@ -54,6 +55,7 @@ from .models import (
 )
 from .settings_policy import adapt_runtime_settings
 from .source_resolution import PrimarySourceResolution
+from .subtitle_attribution import reviewed_for, validate_attribution
 from .subtitle_media import resolve_subtitle_media
 from .temporal_overlap import overlap_indexes
 from .workspace_settings import WorkspaceSettingsService
@@ -101,6 +103,10 @@ class PreparedSubtitleReview:
     staged_path: Path
     destination: Path
     registration: PreparedArtifactRegistration
+    # Attribution A and the reviewed flag it implies; defaults keep the
+    # historical meaning for internal callers that attribute nothing.
+    attribution: dict[str, Any] | None = None
+    reviewed: bool = True
 
     def cleanup(self) -> None:
         cleanup_review_publications([self.staged_path])
@@ -117,13 +123,43 @@ def _stat_witness(path: Path) -> tuple[int, ...]:
     return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
 
 
+def _require_head_or_selected_revision(
+    session, document, previous, expected_revision: int
+) -> None:
+    """Refuse a save whose base is neither the head nor the selected revision.
+
+    The selected older revision stays editable because selecting it is the
+    owner's deliberate choice of stage output. A base that is neither head
+    nor selected was superseded without that choice, so building on it would
+    silently drop the intervening revision. A successful save registers a
+    new artifact that becomes both head and selection, so a further save
+    based on the older revision is refused.
+    """
+    if document.active_revision_id == previous.id:
+        return
+    for artifact in selected_artifacts(session, document.session_id).values():
+        if ARTIFACT_ROLE_TO_STAGE.get(artifact.role) != document.stage:
+            continue
+        if (artifact.metadata_json or {}).get("revision_id") == previous.id:
+            return
+    head = (
+        session.get(DocumentRevision, document.active_revision_id)
+        if document.active_revision_id
+        else None
+    )
+    actual = head.revision_number if head is not None else 0
+    raise RuntimeError(
+        f"Subtitle revision changed from {expected_revision} to {actual}."
+    )
+
+
 _SOURCE_FIELDS = (
     "id", "session_id", "project_id", "workspace_id", "kind", "role", "state",
     "relative_path", "content_hash", "size_bytes", "settings_hash", "metadata_json",
 )
 _REVISION_FIELDS = (
     "id", "document_id", "parent_revision_id", "revision_number", "content_hash",
-    "reviewed", "settings_hash",
+    "reviewed", "settings_hash", "attribution_json",
 )
 _EVIDENCE_FIELDS = ("id", "session_id", "status", "start_ms", "end_ms")
 
@@ -1238,6 +1274,7 @@ class SubtitleReviewService:
                     "revision_id": revision.id,
                     "revision": revision.revision_number,
                     "reviewed": revision.reviewed,
+                    "attribution": deepcopy(revision.attribution_json),
                     "language": document.language,
                     "segments": [self._payload(item) for item in records],
                 }
@@ -1318,6 +1355,7 @@ class SubtitleReviewService:
                         "revision_id": revision.id,
                         "revision": revision.revision_number,
                         "reviewed": revision.reviewed,
+                        "attribution": deepcopy(revision.attribution_json),
                         "language": document.language,
                         "segment_count": segment_count,
                         "state": artifact.state,
@@ -1447,8 +1485,10 @@ class SubtitleReviewService:
                         "stage": document.stage,
                         "document_id": document.id,
                         "revision_id": revision.id,
+                        "active_revision_id": document.active_revision_id,
                         "revision": revision.revision_number,
                         "reviewed": revision.reviewed,
+                        "attribution": deepcopy(revision.attribution_json),
                         "language": document.language,
                         "composition_hash": composition_hash,
                         "composition_settings": deepcopy(composition_settings),
@@ -1588,16 +1628,27 @@ class SubtitleReviewService:
         source_artifact_id: str | None = None,
         expected_source_hash: str | None = None,
         db_session=None,
+        attribution: dict[str, Any] | None = None,
+        reviewed_override: bool | None = None,
         _prepared_canonical: list[dict[str, Any]] | None = None,
         _prepared_composition_settings: dict[str, Any] | None = None,
         _prepared_composition_hash: str | None = None,
     ) -> PreparedSubtitleReview | dict[str, Any]:
+        stored_attribution = (
+            validate_attribution(attribution) if attribution is not None else None
+        )
+        revision_reviewed = (
+            reviewed_override
+            if reviewed_override is not None
+            else reviewed_for(stored_attribution)
+        )
         if db_session is None:
             with self.database.snapshot_session() as session:
                 return self.prepare_review(
                     session_id, stage, expected_revision, values,
                     dry_run=dry_run, source_artifact_id=source_artifact_id,
                     expected_source_hash=expected_source_hash, db_session=session,
+                    attribution=stored_attribution, reviewed_override=revision_reviewed,
                     _prepared_canonical=_prepared_canonical,
                     _prepared_composition_settings=_prepared_composition_settings,
                     _prepared_composition_hash=_prepared_composition_hash,
@@ -1824,6 +1875,7 @@ class SubtitleReviewService:
                     raise RuntimeError(
                         f"Subtitle revision changed from {expected_revision} to {actual}."
                     )
+                _require_head_or_selected_revision(session, document, previous, expected_revision)
                 previous_segments = list(
                     session.scalars(
                         select(Segment)
@@ -2161,7 +2213,7 @@ class SubtitleReviewService:
             for item in normalized if str(item.get("speaker") or "").strip()
         }
         settings = {
-            "reviewed": True, "revision": next_revision_number,
+            "reviewed": revision_reviewed, "revision": next_revision_number,
             **({"composition_hash": composition_hash,
                 "composition_settings": composition_settings}
                if _prepared_canonical is not None else {}),
@@ -2174,7 +2226,10 @@ class SubtitleReviewService:
                 adapt_runtime_settings("subtitles", diagnostic_settings), None,
                 language=document.language or "", language_origin="reviewed_document",
             ),
-            "reviewed": True, "has_speaker_metadata": bool(speakers),
+            # Deliberate work for continuation reuse, independent of whether
+            # a person stands behind it as reviewed (see reviewed_for).
+            "reviewed": revision_reviewed, "saved_review": True,
+            "has_speaker_metadata": bool(speakers),
             "speaker_count": len(speakers),
             "uncertain_segment_count": sum(
                 item["review_state"] == "uncertain" for item in normalized
@@ -2227,6 +2282,7 @@ class SubtitleReviewService:
                 children=children, metadata=deepcopy(detached.metadata_json),
                 settings=settings, staged_path=staged, destination=destination,
                 registration=registration,
+                attribution=deepcopy(stored_attribution), reviewed=revision_reviewed,
             )
         except BaseException:
             cleanup_review_publications([staged])
@@ -2238,6 +2294,8 @@ class SubtitleReviewService:
         source_artifact_id: str | None = None,
         expected_source_hash: str | None = None, db_session=None,
         published_paths: list[Path] | None = None,
+        attribution: dict[str, Any] | None = None,
+        reviewed_override: bool | None = None,
         _prepared_canonical: list[dict[str, Any]] | None = None,
         _prepared_composition_settings: dict[str, Any] | None = None,
         _prepared_composition_hash: str | None = None,
@@ -2250,7 +2308,8 @@ class SubtitleReviewService:
         prepared = self.prepare_review(
             session_id, stage, expected_revision, values, dry_run=dry_run,
             source_artifact_id=source_artifact_id, expected_source_hash=expected_source_hash,
-            db_session=db_session, _prepared_canonical=_prepared_canonical,
+            db_session=db_session, attribution=attribution, reviewed_override=reviewed_override,
+            _prepared_canonical=_prepared_canonical,
             _prepared_composition_settings=_prepared_composition_settings,
             _prepared_composition_hash=_prepared_composition_hash,
         )
@@ -2288,6 +2347,9 @@ class SubtitleReviewService:
             previous = session.get(DocumentRevision, prepared.previous["id"], populate_existing=True)
             if previous is None or _record_values(previous, _REVISION_FIELDS) != prepared.previous:
                 raise RuntimeError("Subtitle source revision changed.")
+            _require_head_or_selected_revision(
+                session, document, previous, prepared.previous["revision_number"]
+            )
             maximum = int(session.scalar(select(func.max(DocumentRevision.revision_number)).where(
                 DocumentRevision.document_id == document.id
             )) or 0)
@@ -2345,7 +2407,8 @@ class SubtitleReviewService:
             id=prepared.revision_id, document_id=document.id,
             parent_revision_id=prepared.previous["id"] if prepared.previous else None,
             revision_number=prepared.next_revision_number, content_hash=prepared.content_hash,
-            reviewed=True, settings_hash=prepared.composition_hash,
+            reviewed=prepared.reviewed, settings_hash=prepared.composition_hash,
+            attribution_json=deepcopy(prepared.attribution),
         )
         session.add(revision)
         session.flush()
@@ -2391,7 +2454,9 @@ class SubtitleReviewService:
             metadata["logical_passages"]["source_artifact_id"] = artifact.id
             artifact.metadata_json = metadata
         return {"artifact_id": artifact.id, "document_id": document.id,
-                "revision_id": revision.id, "revision": revision.revision_number}
+                "revision_id": revision.id, "revision": revision.revision_number,
+                "reviewed": revision.reviewed,
+                "attribution": deepcopy(revision.attribution_json)}
 
     def save_passage_review(
         self,
@@ -2404,6 +2469,8 @@ class SubtitleReviewService:
         source_artifact_id: str,
         expected_source_hash: str,
         expected_composition_hash: str,
+        attribution: dict[str, Any] | None = None,
+        reviewed_override: bool | None = None,
     ) -> dict[str, Any]:
         """Prepare canonical edits before acquiring our publication writer."""
         prepared = self.prepare_passage_review(
@@ -2411,6 +2478,7 @@ class SubtitleReviewService:
             source_artifact_id=source_artifact_id,
             expected_source_hash=expected_source_hash,
             expected_composition_hash=expected_composition_hash,
+            attribution=attribution, reviewed_override=reviewed_override,
         )
         if isinstance(prepared, dict):
             return prepared
@@ -2429,6 +2497,8 @@ class SubtitleReviewService:
         values: list[dict[str, Any]], *, source_artifact_id: str,
         expected_source_hash: str, expected_composition_hash: str,
         dry_run: bool = False,
+        attribution: dict[str, Any] | None = None,
+        reviewed_override: bool | None = None,
     ) -> PreparedSubtitleReview | dict[str, Any]:
         with self.database.snapshot_session() as session:
             require_current_session_access(session, session_id, ProjectAction.EDIT)
@@ -2442,6 +2512,7 @@ class SubtitleReviewService:
                 session_id, stage, expected_revision, display_values,
                 dry_run=dry_run, source_artifact_id=source_artifact_id,
                 expected_source_hash=expected_source_hash, db_session=session,
+                attribution=attribution, reviewed_override=reviewed_override,
                 _prepared_canonical=rows, _prepared_composition_settings=settings,
                 _prepared_composition_hash=expected_composition_hash,
             )
@@ -2459,6 +2530,8 @@ class SubtitleReviewService:
         expected_source_hash: str,
         expected_composition_hash: str,
         published_paths: list[Path] | None = None,
+        attribution: dict[str, Any] | None = None,
+        reviewed_override: bool | None = None,
     ) -> dict[str, Any]:
         """Prepare source-owned canonical edits within the caller's transaction."""
         prepared, display_values, composition_settings = (
@@ -2483,6 +2556,8 @@ class SubtitleReviewService:
             expected_source_hash=expected_source_hash,
             db_session=session,
             published_paths=published_paths,
+            attribution=attribution,
+            reviewed_override=reviewed_override,
             _prepared_canonical=prepared,
             _prepared_composition_settings=composition_settings,
             _prepared_composition_hash=expected_composition_hash,
@@ -2537,6 +2612,7 @@ class SubtitleReviewService:
                 f"Subtitle revision changed from {expected_revision} to "
                 f"{previous.revision_number}."
             )
+        _require_head_or_selected_revision(session, document, previous, expected_revision)
         source_segments = list(
             session.scalars(
                 select(Segment)
@@ -2748,6 +2824,8 @@ class SubtitleReviewService:
         source_artifact_id: str | None = None,
         expected_source_hash: str | None = None,
         published_paths: list[Path] | None = None,
+        attribution: dict[str, Any] | None = None,
+        reviewed_override: bool | None = None,
     ) -> dict[str, Any]:
         """Persist a review without committing the caller-owned transaction."""
         return self.save_review(
@@ -2760,6 +2838,8 @@ class SubtitleReviewService:
             expected_source_hash=expected_source_hash,
             db_session=session,
             published_paths=published_paths,
+            attribution=attribution,
+            reviewed_override=reviewed_override,
         )
 
 

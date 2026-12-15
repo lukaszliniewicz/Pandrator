@@ -697,6 +697,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_cast_retention_integration.py",
         "tests/test_audio_identity_cost.py",
         "tests/test_abandoned_reads.py",
+        "tests/test_loopback_proxy_trust.py",
         "tests/test_generation_recast_cost.py",
         "tests/test_segment_speech_reference_primitives.py",
         "tests/test_segment_reference_topology.py",
@@ -965,6 +966,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_public_link_resources.py",
         "tests/test_public_link_routes.py",
         "tests/test_public_login_protection.py",
+        "tests/test_public_translation_links_http.py",
         "tests/test_public_translation_submissions.py",
         "tests/test_release_upgrade_preservation.py",
         "tests/test_security_event_log.py",
@@ -1002,6 +1004,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_web_xtts_lifecycle_values.py",
     ),
     "web-09-serial": (
+        "tests/test_translation_branch_passages.py",
         "tests/test_translation_project_operations.py",
         "tests/test_web_generation_topology.py",
         "tests/test_plan_blocks.py",

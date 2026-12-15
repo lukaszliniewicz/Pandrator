@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -11,6 +14,7 @@ from sqlalchemy.orm import Session
 from pandrator.web import models as m
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
+from pandrator.web.openapi import build_openapi_document
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.translation_project_routes import translation_project_paths
 from pandrator.web.translation_project_summary import get_compact_project
@@ -401,6 +405,104 @@ def test_compact_enforces_branch_count_cap(summary_case):
     assert client.get(f"/api/v1/translation-projects/{project_id}?view=compact").status_code == 409
 
 
+def test_branch_payload_reports_selected_translation(summary_case):
+    services, _, _, project_id, _ = summary_case
+    branches = add_branches(summary_case, 2)
+    selected_branch, plain_branch = branches
+    selected_id = plain_current_id = None
+    with services.database.session() as db:
+        for branch, prefix in ((selected_branch, "selected"), (plain_branch, "plain")):
+            branch_project = _session_project(db, branch["session_id"])
+            older = m.Artifact(
+                workspace_id=branch_project.workspace_id,
+                project_id=branch_project.id,
+                session_id=branch["session_id"],
+                role="translation",
+                kind="srt",
+                relative_path=f"{prefix}-older.srt",
+                state="stale",
+                created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            )
+            newer = m.Artifact(
+                workspace_id=branch_project.workspace_id,
+                project_id=branch_project.id,
+                session_id=branch["session_id"],
+                role="translation",
+                kind="srt",
+                relative_path=f"{prefix}-newer.srt",
+                state="current",
+                created_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+            )
+            db.add_all([older, newer])
+            db.flush()
+            if prefix == "selected":
+                selected_id = older.id
+                db.add(
+                    m.SessionStageSelection(
+                        session_id=branch["session_id"],
+                        stage_key="translate",
+                        artifact_id=older.id,
+                    )
+                )
+            else:
+                plain_current_id = newer.id
+    with services.database.session() as db:
+        full = {
+            row["session_id"]: row
+            for row in get_project(db, project_id)["project"]["branches"]
+        }
+        compact = {
+            row["session_id"]: row
+            for row in get_compact_project(db, project_id)["project"]["branches"]
+        }
+    assert full[selected_branch["session_id"]]["translation_artifact_id"] == selected_id
+    assert compact[selected_branch["session_id"]]["translation_artifact_id"] == selected_id
+    assert full[plain_branch["session_id"]]["translation_artifact_id"] == plain_current_id
+    assert compact[plain_branch["session_id"]]["translation_artifact_id"] == plain_current_id
+
+
+def test_branch_payload_falls_back_when_selected_translation_is_deleted(summary_case):
+    services, _, _, project_id, _ = summary_case
+    branch = add_branches(summary_case, 1)[0]
+    with services.database.session() as db:
+        branch_project = _session_project(db, branch["session_id"])
+        deleted = m.Artifact(
+            workspace_id=branch_project.workspace_id,
+            project_id=branch_project.id,
+            session_id=branch["session_id"],
+            role="translation",
+            kind="srt",
+            relative_path="deleted-selected.srt",
+            state="deleted",
+            created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        )
+        current = m.Artifact(
+            workspace_id=branch_project.workspace_id,
+            project_id=branch_project.id,
+            session_id=branch["session_id"],
+            role="translation",
+            kind="srt",
+            relative_path="current-after-delete.srt",
+            state="current",
+            created_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+        )
+        db.add_all([deleted, current])
+        db.flush()
+        db.add(
+            m.SessionStageSelection(
+                session_id=branch["session_id"],
+                stage_key="translate",
+                artifact_id=deleted.id,
+            )
+        )
+        current_id = current.id
+    with services.database.session() as db:
+        full = get_project(db, project_id)["project"]["branches"][0]
+        compact = get_compact_project(db, project_id)["project"]["branches"][0]
+    assert full["translation_artifact_id"] == current_id
+    assert compact["translation_artifact_id"] == current_id
+
+
 def test_openapi_documents_compact_get_views_only():
     paths = translation_project_paths()
     for path in (
@@ -416,3 +518,169 @@ def test_openapi_documents_compact_get_views_only():
         paths["/api/v1/sessions/{sessionId}/translation-project"]["post"]["parameters"][0]["name"]
         == "Idempotency-Key"
     )
+
+
+def _reference(schema: str) -> dict:
+    return {"$ref": f"#/components/schemas/{schema}"}
+
+
+def _response_schema(operation: dict, status: str) -> dict:
+    return operation["responses"][status]["content"]["application/json"]["schema"]
+
+
+def test_openapi_declares_branch_passage_response_shapes():
+    document = build_openapi_document()
+    paths = document["paths"]
+    passages = paths["/api/v1/translation-branches/{branchId}/passages"]
+    revisions = paths["/api/v1/translation-branches/{branchId}/revisions"]
+    assert _response_schema(passages["get"], "200") == _reference(
+        "BranchPassagesResponse"
+    )
+    write = passages["post"]
+    for status in ("200", "201"):
+        assert _response_schema(write, status) == _reference(
+            "BranchPassagesWriteResponse"
+        )
+    assert _response_schema(write, "422") == {
+        "anyOf": [
+            _reference("BranchPassageInvalidError"),
+            _reference("BranchPassageValidationError"),
+        ]
+    }
+    assert _response_schema(write, "409") == {
+        "anyOf": [
+            _reference("BranchHeadMovedError"),
+            _reference("BranchIdempotencyConflictError"),
+            _reference("BranchRevisionConflictError"),
+        ]
+    }
+    assert _response_schema(revisions["get"], "200") == _reference(
+        "BranchRevisionsResponse"
+    )
+
+    passage_parameters = {
+        item["name"]: item for item in passages["get"]["parameters"]
+    }
+    assert "view" not in passage_parameters
+    assert {"offset", "limit", "artifact_id"} <= set(passage_parameters)
+    assert passage_parameters["artifact_id"]["in"] == "query"
+    assert passage_parameters["artifact_id"]["required"] is False
+    assert "head" in passage_parameters["artifact_id"]["description"]
+    revision_parameters = {
+        item["name"] for item in revisions["get"]["parameters"]
+    }
+    assert revision_parameters == {"offset", "limit", "branchId"}
+    scopes = {
+        tuple(entry["nativeOAuth"])
+        for entry in write["security"]
+        if "nativeOAuth" in entry
+    }
+    assert scopes == {("app.read", "app.write")}
+
+    schemas = document["components"]["schemas"]
+    assert schemas["BranchPassagesResponse"]["required"] == [
+        "branch_id",
+        "session_id",
+        "project_id",
+        "source_language",
+        "target_language",
+        "head",
+        "source",
+        "media",
+        "total",
+        "offset",
+        "limit",
+        "passages",
+    ]
+    assert schemas["BranchPassage"]["required"] == [
+        "id",
+        "ordinal",
+        "start_ms",
+        "end_ms",
+        "text",
+        "text_sha256",
+        "source_text",
+        "source_sha256",
+        "speaker",
+        "review_state",
+        "review_note",
+    ]
+    assert schemas["BranchPassagesWriteResponse"]["required"] == [
+        "head",
+        "applied",
+        "conflicts",
+        "rebased_from",
+    ]
+    assert schemas["BranchRevisionItem"]["required"] == [
+        "artifact_id",
+        "revision",
+        "created_at",
+        "selected",
+        "attribution",
+    ]
+    checked_in = json.loads(
+        (Path(__file__).resolve().parents[1] / "openapi.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    for path in (
+        "/api/v1/translation-branches/{branchId}/passages",
+        "/api/v1/translation-branches/{branchId}/revisions",
+    ):
+        assert checked_in["paths"][path] == paths[path]
+
+
+def test_compact_hold_summary_is_bounded_and_full_history_stays_on_holds(summary_case):
+    from pandrator.web.review_holds import create_hold, record_hold_override
+
+    services, _, _, project_id, _ = summary_case
+    branch = add_branches(summary_case, 1)[0]
+    attribution = {
+        "actor": {"user_id": "user-1", "via": "token", "token_id": "token-1"},
+        "on_behalf_of": None,
+        "note": "",
+    }
+    with services.database.immediate_session() as db:
+        hold = create_hold(
+            db,
+            branch["id"],
+            holder="iarf-network",
+            ref="subtitle.track-9:de",
+            label="Gudrun's review",
+            expires_at=None,
+            attribution=attribution,
+            request_key="summary-hold-key",
+        )
+        record_hold_override(
+            db,
+            hold,
+            operation_id="operation-1",
+            note="Override note",
+            attribution={**attribution, "note": "Override note"},
+        )
+        hold_id = hold.id
+    with services.database.session() as db:
+        compact_branch = next(
+            row
+            for row in get_compact_project(db, project_id)["project"]["branches"]
+            if row["id"] == branch["id"]
+        )
+        full_branch = next(
+            row
+            for row in get_project(db, project_id)["project"]["branches"]
+            if row["id"] == branch["id"]
+        )
+    assert len(compact_branch["holds"]) == 1
+    compact_hold = compact_branch["holds"][0]
+    assert compact_hold == {
+        "id": hold_id,
+        "revision": 2,
+        "holder": "iarf-network",
+        "ref": "subtitle.track-9:de",
+        "label": "Gudrun's review",
+        "created_at": compact_hold["created_at"],
+        "expires_at": None,
+        "override_count": 1,
+    }
+    assert compact_hold["created_at"].endswith("+00:00")
+    assert full_branch["holds"][0]["overrides"][0]["operation_id"] == "operation-1"

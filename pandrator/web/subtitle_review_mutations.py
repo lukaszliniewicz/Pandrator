@@ -13,6 +13,7 @@ from .auth import Principal
 from .database import Database
 from .idempotency import IdempotencyService
 from .schemas import SubtitlePassageReviewRequest, SubtitleReviewRequest
+from .subtitle_attribution import attribution_from_principal
 from .subtitle_review import (
     PreparedSubtitleReview,
     SubtitleReviewService,
@@ -67,6 +68,7 @@ class SubtitleReviewMutationService:
                 dry_run=payload.dry_run,
                 source_artifact_id=payload.source_artifact_id,
                 expected_source_hash=payload.expected_source_hash,
+                attribution=attribution_from_principal(principal),
             ),
         )
 
@@ -98,8 +100,29 @@ class SubtitleReviewMutationService:
                 source_artifact_id=payload.source_artifact_id,
                 expected_source_hash=payload.expected_source_hash,
                 expected_composition_hash=payload.expected_composition_hash,
+                attribution=attribution_from_principal(principal),
             ),
         )
+
+    def _completed_replay(
+        self,
+        *,
+        session_id: str,
+        operation_id: str,
+        principal: Principal,
+        idempotency_key: str,
+        request_payload: dict[str, Any],
+    ) -> SubtitleMutationResult | None:
+        with self.database.snapshot_session() as session:
+            require_current_session_access(session, session_id, ProjectAction.EDIT)
+            reservation = self.idempotency.replay_if_present(
+                session, principal=principal, operation_id=operation_id,
+                idempotency_key=idempotency_key, payload=request_payload,
+            )
+            if reservation is not None and reservation.response is not None:
+                result, status_code = reservation.response
+                return SubtitleMutationResult(result, status_code, replayed=True)
+        return None
 
     def _save(
         self,
@@ -113,16 +136,29 @@ class SubtitleReviewMutationService:
     ) -> SubtitleMutationResult:
         session_id = str(request_payload["session_id"])
         if not dry_run and idempotency_key is not None:
-            with self.database.snapshot_session() as session:
-                require_current_session_access(session, session_id, ProjectAction.EDIT)
-                reservation = self.idempotency.replay_if_present(
-                    session, principal=principal, operation_id=operation_id,
-                    idempotency_key=idempotency_key, payload=request_payload,
+            replayed = self._completed_replay(
+                session_id=session_id,
+                operation_id=operation_id,
+                principal=principal,
+                idempotency_key=idempotency_key,
+                request_payload=request_payload,
+            )
+            if replayed is not None:
+                return replayed
+        try:
+            prepared = prepare()
+        except RuntimeError:
+            if not dry_run and idempotency_key is not None:
+                replayed = self._completed_replay(
+                    session_id=session_id,
+                    operation_id=operation_id,
+                    principal=principal,
+                    idempotency_key=idempotency_key,
+                    request_payload=request_payload,
                 )
-                if reservation is not None and reservation.response is not None:
-                    result, status_code = reservation.response
-                    return SubtitleMutationResult(result, status_code, replayed=True)
-        prepared = prepare()
+                if replayed is not None:
+                    return replayed
+            raise
         if isinstance(prepared, dict):
             return SubtitleMutationResult(prepared, status_code=200)
         published_paths: list[Path] = []
