@@ -21,6 +21,7 @@ Changes since [0.17.0](release-notes-0.17.0.md). A translation branch can be hel
 
 - **`GET translation-branches/{id}/outputs`** lists a branch's dub audio, dub video and subtitles, each with the translation it was made from.
 - New outputs are stamped with that translation when they are made. For older ones it is derived from the assembly's plan revision, and a dub video takes its audio's, or none.
+- **An output reports the translation it plays.** A dub's comes from its speech alone, or none; a source-only output's from the recording; a subtitle's from the subtitle. An output with none is recorded as none, so nothing made from it later picks up the translation of a recording beneath a dub.
 - **Passages pair with the English they were translated from**, following same-session translation parents, so after a correction run or a review write the input shown is the English, not the previous translation.
 
 ## Refresh from the reviewed translation

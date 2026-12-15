@@ -90,6 +90,8 @@ def _audio_parent_lineage(
 def _lineage(db: Session, artifact: Artifact) -> tuple[str | None, int | None]:
     metadata = artifact.metadata_json or {}
     recorded_id = metadata.get("source_translation_artifact_id")
+    if "source_translation_artifact_id" in metadata and recorded_id is None:
+        return None, None
     if isinstance(recorded_id, str) and recorded_id:
         recorded_revision = _recorded_int(metadata.get("source_translation_revision"))
         if recorded_revision is None:

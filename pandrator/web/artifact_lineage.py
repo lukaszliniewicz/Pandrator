@@ -126,6 +126,11 @@ def _walk(session: Session, starts: Iterable[str]) -> tuple[str, int | None] | N
             return current.id, _artifact_revision_number(session, current)
         metadata = current.metadata_json or {}
         stamped_id = metadata.get("source_translation_artifact_id")
+        if "source_translation_artifact_id" in metadata and stamped_id is None:
+            # Stamped with no translation: this output's lineage was decided
+            # when it was made (a dub whose speech has none, say), so its
+            # parents, such as the recording under a dub, must not decide it.
+            continue
         if isinstance(stamped_id, str) and stamped_id:
             stamped_revision = metadata.get("source_translation_revision")
             if isinstance(stamped_revision, bool) or not isinstance(stamped_revision, int):
@@ -184,7 +189,7 @@ def translation_lineage(session: Session, artifact_id: str) -> tuple[str, int | 
     artifact first. Otherwise walks generation provenance before artifact
     parents (edges and the metadata pointers derived subtitle artifacts
     carry) until a translation artifact is found. A stamped output returns its
-    recorded translation directly. The revision number is that artifact's
+    recorded translation directly, and one stamped with none ends its branch. The revision number is that artifact's
     document revision number, when it has a materialized revision.
     """
     return _walk(session, [str(artifact_id)])
@@ -221,7 +226,12 @@ def translation_lineage_metadata(
     else:
         lineage = _walk(session, artifact_ids)
     if lineage is None:
-        return {}
+        # Recorded as none, so a later walk from this output or anything made
+        # from it stops here instead of reaching parents that do not decide it.
+        return {
+            "source_translation_artifact_id": None,
+            "source_translation_revision": None,
+        }
     return {
         "source_translation_artifact_id": lineage[0],
         "source_translation_revision": lineage[1],
