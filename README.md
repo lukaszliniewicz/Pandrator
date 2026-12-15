@@ -29,23 +29,23 @@ opens Pandrator in your browser. Older workspace data can still be imported.
 For the retired Qt desktop interface, use an
 [older release](https://github.com/lukaszliniewicz/Pandrator/releases).
 
-[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.17.0/PandratorManager-0.9.34-windows-x86_64.exe)
-[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.17.0/PandratorManager-0.9.34-x86_64.AppImage)
+[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.18.0/PandratorManager-0.9.34-windows-x86_64.exe)
+[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.18.0/PandratorManager-0.9.34-x86_64.AppImage)
 
-Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.17.0 / Manager 0.9.34
+Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.18.0 / Manager 0.9.34
 
 [All downloads & release notes](https://github.com/lukaszliniewicz/Pandrator/releases/latest)
 · [Installation help](docs/getting-started/installation.md)
 · [User guides](docs/README.md)
 
-## New in 0.17.0
+## New in 0.18.0
 
-- **Who made each revision**: every saved subtitle revision records who saved it, and the subtitle review screen shows it.
-- **Saves no longer undo newer work**: a save made from an older revision is refused once a newer one exists, unless that older version was chosen as the output.
-- **Translation branch passages**: a translation review service can read a branch passage by passage and correct only what it changes, through three new API routes.
-- **One small database upgrade** on the first start, after a backup; Pandrator 0.16 cannot open the library afterwards. **Coming from 0.15?** See the [0.16.0 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.16.0) first.
+- **Review holds**: a translation branch can be held while someone outside Pandrator reviews it; a live hold stops new work on it, except subtitle exports, until it is released with a note.
+- **Refresh from the reviewed translation**: a branch's dub audio, video and subtitles can be rebuilt from its reviewed translation without any model call, and its outputs list the translation each came from.
+- **Review links keep a reviewer's work**: unsent corrections survive a reload, and reviewers see their submission and any rejection note.
+- **Two small database upgrades** on the first start, after a backup; Pandrator 0.17 cannot open the library afterwards. **Coming from 0.15?** See the [0.16.0 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.16.0) first.
 
-See the [0.17.0 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.17.0) and [detailed changes](docs/release-changes-0.17.0.md).
+See the [0.18.0 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.18.0) and [detailed changes](docs/release-changes-0.18.0.md).
 
 ## Try your first workflow
 
