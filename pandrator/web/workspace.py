@@ -1520,6 +1520,10 @@ class GenerationService(GenerationHistoryReader):
             inherited_snapshot = self._start_snapshot(prepared_source, None)
             resolved_for_new = (inherited_snapshot, stable_hash(inherited_snapshot))
         elif resolved_snapshot is not None:
+            if run_override:
+                raise ValueError(
+                    "A resolved settings snapshot cannot be combined with a run override."
+                )
             snapshot_copy = deepcopy(resolved_snapshot)
             resolved_for_new = (snapshot_copy, stable_hash(snapshot_copy))
         else:

@@ -4085,3 +4085,37 @@ def test_refresh_export_uses_validated_settings_snapshot(case, monkeypatch):
     with case.database.session() as db:
         job_row = db.get(m.Job, refresh_job.id)
         assert job_row.status == "succeeded", job_row.error_message
+
+
+def test_stage_snapshot_merges_overrides_like_live_resolution():
+    from pandrator.web.settings_policy import stable_hash
+    from pandrator.web.workflow_resolution import stage_settings_from_snapshot
+
+    snapshot = {
+        "output": {"format": "mp3", "bitrate": "192k"},
+        "source_cleaning": {"phase_max_iterations": {"first": 2, "second": 3}},
+    }
+    resolved, settings_hash = stage_settings_from_snapshot(
+        snapshot,
+        ["output", "source_cleaning"],
+        {
+            "output": {"format": "wav"},
+            "source_cleaning": {"phase_max_iterations": {"second": 5}},
+        },
+    )
+    assert resolved == {
+        "output": {"format": "wav", "bitrate": "192k"},
+        "source_cleaning": {"phase_max_iterations": {"first": 2, "second": 5}},
+    }
+    assert settings_hash == stable_hash(resolved)
+    assert snapshot["source_cleaning"]["phase_max_iterations"]["second"] == 3
+
+
+@pytest.mark.parametrize("section", ["tts", "stt"])
+def test_stage_snapshot_refuses_provider_overrides(section):
+    from pandrator.web.workflow_resolution import stage_settings_from_snapshot
+
+    with pytest.raises(ValueError, match="provider"):
+        stage_settings_from_snapshot(
+            {section: {"provider": "a"}}, [section], {section: {"provider": "b"}}
+        )

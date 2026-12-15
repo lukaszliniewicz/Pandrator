@@ -74,6 +74,54 @@ class WorkflowResolutionContext:
     resolved_stage_type: Callable[[], type[ResolvedWorkflowStage]]
 
 
+# Sections whose provider is chosen while they are resolved: an override on
+# top of an already resolved snapshot would skip that choice.
+_PROVIDER_RESOLVED_SECTIONS = frozenset({"tts", "stt"})
+
+
+def stage_settings_from_snapshot(
+    resolved_snapshot: Any,
+    requested_sections: list[str],
+    structured_override: dict[str, dict[str, Any]],
+) -> tuple[dict[str, Any], str]:
+    """Apply one stage's overrides to an already resolved settings snapshot.
+
+    The sections merge as live resolution merges them (nested values
+    included) and the hash is taken the same way, so a stage given a
+    snapshot resolves what it would have resolved from those settings.
+    """
+    from .settings_policy import (
+        _merge,
+        _secret_free,
+        normalize_subtitle_limit_override,
+        stable_hash,
+    )
+
+    if not isinstance(resolved_snapshot, dict):
+        raise ValueError("A resolved settings snapshot is required.")
+    provider_overrides = sorted(
+        section
+        for section in _PROVIDER_RESOLVED_SECTIONS
+        if structured_override.get(section)
+    )
+    if provider_overrides:
+        raise ValueError(
+            "A resolved settings snapshot cannot take overrides for "
+            f"{', '.join(provider_overrides)}: their provider is chosen at resolution."
+        )
+    resolved: dict[str, Any] = {}
+    for section in requested_sections:
+        supplied = resolved_snapshot.get(section)
+        if not isinstance(supplied, dict):
+            raise ValueError(f"The resolved settings snapshot has no {section} section.")
+        section_override = structured_override.get(section) or {}
+        if section == "subtitles":
+            section_override = normalize_subtitle_limit_override(section_override)
+        resolved[section] = _merge(supplied, section_override)
+    safe = _secret_free(resolved)
+    return safe, stable_hash(safe)
+
+
 def resolve_workflow_stage_in_session(
     context: WorkflowResolutionContext,
     session: Session,
@@ -88,11 +136,7 @@ def resolve_workflow_stage_in_session(
     # Resolve persisted defaults before the run is enqueued.  The resulting
     # snapshot is immutable job input: later settings edits affect only
     # future runs, and Run Now values still take highest precedence.
-    from .settings_policy import (
-        adapt_runtime_settings,
-        normalize_subtitle_limit_override,
-        stable_hash,
-    )
+    from .settings_policy import adapt_runtime_settings, normalize_subtitle_limit_override
     from .source_narration_settings import validate_source_narration_settings
     from .workspace_settings import WorkspaceSettingsService
 
@@ -150,20 +194,9 @@ def resolve_workflow_stage_in_session(
         if isinstance(run_values.get(section), dict)
     }
     if resolved_snapshot is not None:
-        if not isinstance(resolved_snapshot, dict):
-            raise ValueError("A resolved settings snapshot is required.")
-        resolved = {}
-        for section in requested_sections:
-            supplied = resolved_snapshot.get(section)
-            if not isinstance(supplied, dict):
-                raise ValueError(
-                    f"The resolved settings snapshot has no {section} section."
-                )
-            section_override = structured_override.get(section) or {}
-            if section == "subtitles":
-                section_override = normalize_subtitle_limit_override(section_override)
-            resolved[section] = {**deepcopy(supplied), **section_override}
-        settings_hash = stable_hash(resolved)
+        resolved, settings_hash = stage_settings_from_snapshot(
+            resolved_snapshot, requested_sections, structured_override
+        )
     else:
         resolved, settings_hash = WorkspaceSettingsService(
             context.database()
