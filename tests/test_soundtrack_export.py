@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 import wave
+from pathlib import Path
 from unittest.mock import patch
 
 from sqlalchemy import func, select
@@ -128,6 +129,247 @@ class SoundtrackExportTests(unittest.TestCase):
             settings=settings or self.settings,
             cancel_event=event or threading.Event(),
         )
+
+    def test_dubbed_master_takes_the_speech_translation_not_the_recording(self):
+        # The recording is an earlier export made from translation A and the
+        # speech comes from B. A dubbed master plays only B's speech; a source
+        # master plays only the recording, so it keeps A.
+        from pandrator.web.models import Artifact
+
+        def register_translation(name):
+            path = self.services.paths.uploads / name
+            path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
+            return self.services.artifacts.register(
+                path, kind="srt", role="translation", session_id=self.sid,
+                metadata={"language": "de"},
+            )
+
+        earlier = register_translation("earlier.srt")
+        current = register_translation("current.srt")
+        database = self.services.database
+        with database.session() as session:
+            for artifact_id, translation_id in (
+                (self.source.id, earlier.id),
+                (self.speech.id, current.id),
+            ):
+                row = session.get(Artifact, artifact_id)
+                row.metadata_json = {
+                    **(row.metadata_json or {}),
+                    "source_translation_artifact_id": translation_id,
+                }
+            session.commit()
+        for audio_mode, expected in (("dubbed", current.id), ("source", earlier.id)):
+            with self.subTest(audio_mode=audio_mode):
+                master = ensure_soundtrack_master(
+                    self.handlers,
+                    session_id=self.sid,
+                    source=self.source,
+                    speech=self.speech,
+                    audio_mode=audio_mode,
+                    settings=self.settings,
+                    cancel_event=threading.Event(),
+                )
+                self.assertEqual(
+                    expected, master.metadata_json.get("source_translation_artifact_id")
+                )
+
+    def test_dubbed_master_does_not_fall_back_to_the_recording_translation(self):
+        # The recording is an earlier export made from translation A and the
+        # speech has no translation lineage: a dubbed or mixed master has none.
+        from pandrator.web.models import Artifact
+
+        path = self.services.paths.uploads / "earlier.srt"
+        path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
+        earlier = self.services.artifacts.register(
+            path, kind="srt", role="translation", session_id=self.sid,
+            metadata={"language": "de"},
+        )
+        with self.services.database.session() as session:
+            row = session.get(Artifact, self.source.id)
+            row.metadata_json = {
+                **(row.metadata_json or {}),
+                "source_translation_artifact_id": earlier.id,
+            }
+            session.commit()
+        for audio_mode in ("dubbed", "mixed"):
+            with self.subTest(audio_mode=audio_mode):
+                master = ensure_soundtrack_master(
+                    self.handlers,
+                    session_id=self.sid,
+                    source=self.source,
+                    speech=self.speech,
+                    audio_mode=audio_mode,
+                    settings=self.settings,
+                    cancel_event=threading.Event(),
+                )
+                self.assertIsNone(master.metadata_json.get("source_translation_artifact_id"))
+
+    def test_every_export_reports_the_translation_it_plays(self):
+        """One lineage rule across every output kind and lineage state.
+
+        Rows: dub, mixed and source-only audio and video, and subtitles. States:
+        the speech made from translation B or from none, and the recording an
+        earlier export made from translation A or a plain upload. An output
+        reports the translation it plays: the speech's for dub and mixed (or
+        none), the recording's for source-only, the subtitle's own for
+        subtitles. A later walk from the output agrees, so it never reaches
+        the recording through a dub, and the recording stays a provenance
+        ancestor of every media output.
+        """
+        from pandrator.web.artifact_lineage import translation_lineage
+        from pandrator.web.models import ArtifactEdge
+
+        database = self.services.database
+
+        def ancestors(session, artifact_id):
+            seen, pending = set(), [artifact_id]
+            while pending:
+                current = pending.pop()
+                for parent in session.scalars(
+                    select(ArtifactEdge.parent_artifact_id).where(
+                        ArtifactEdge.child_artifact_id == current
+                    )
+                ):
+                    if parent not in seen:
+                        seen.add(parent)
+                        pending.append(parent)
+            return seen
+
+        def state(index, *, recording_from_a, speech_from_b):
+            sid = self.client.post(
+                "/api/v1/sessions",
+                json={"name": f"Lineage table {index}", "workflow_kind": "voiceover"},
+                headers=self.headers,
+            ).get_json()["id"]
+            folder = self.services.paths.uploads / f"lineage-{index}"
+            folder.mkdir()
+            recording_path = folder / "recording.mp4"
+            shutil.copy2(self.original, recording_path)
+            recording = self.services.artifacts.register(
+                recording_path, kind="mp4", role="upload", session_id=sid
+            )
+            asset = self.services.source_library.ensure_for_artifact(
+                recording.id, display_name="recording.mp4"
+            )
+            self.services.source_library.attach(
+                sid, asset["id"] if isinstance(asset, dict) else asset.id
+            )
+            speech_path = folder / "speech.wav"
+            self.write_speech(speech_path, 2.0)
+            speech = self.services.artifacts.register(
+                speech_path, kind="audio", role="dubbing_audio", session_id=sid
+            )
+            made = {}
+            for name in ("earlier", "current"):
+                path = folder / f"{name}.srt"
+                path.write_text(
+                    "1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8"
+                )
+                made[name] = self.services.artifacts.register(
+                    path, kind="srt", role="translation", session_id=sid,
+                    metadata={"language": "de"},
+                )
+            stamps = []
+            if recording_from_a:
+                stamps.append((recording.id, made["earlier"].id))
+            if speech_from_b:
+                stamps.append((speech.id, made["current"].id))
+            with database.session() as session:
+                for artifact_id, translation_id in stamps:
+                    row = session.get(Artifact, artifact_id)
+                    row.metadata_json = {
+                        **(row.metadata_json or {}),
+                        "source_translation_artifact_id": translation_id,
+                    }
+                session.commit()
+            return sid, recording, made["earlier"].id, made["current"].id
+
+        base = {"target_language": "de", "mix_ducking": "strong", "subtitle_mode": "none"}
+        rows = [
+            ("dub audio", {"export_mode": "audio", "format": "wav", "audio_mode": "dubbing_only"}, "speech"),
+            ("mixed audio", {"export_mode": "audio", "format": "wav", "audio_mode": "mixed"}, "speech"),
+            ("source-only audio", {"export_mode": "audio", "format": "wav", "audio_mode": "preserve"}, "recording"),
+            ("dub video", {"export_mode": "media", "audio_mode": "dubbing_only"}, "speech"),
+            ("mixed video", {"export_mode": "media", "audio_mode": "mixed"}, "speech"),
+            ("source-only video", {"export_mode": "media", "audio_mode": "preserve"}, "recording"),
+            ("subtitles", {"export_mode": "subtitles", "subtitle_selection": "translation"}, "subtitle"),
+        ]
+        states = [
+            (recording_from_a, speech_from_b)
+            for recording_from_a in (True, False)
+            for speech_from_b in (True, False)
+        ]
+        for index, (recording_from_a, speech_from_b) in enumerate(states):
+            sid, recording, earlier_id, current_id = state(
+                index, recording_from_a=recording_from_a, speech_from_b=speech_from_b
+            )
+            expected_by_source = {
+                "speech": current_id if speech_from_b else None,
+                "recording": earlier_id if recording_from_a else None,
+                "subtitle": current_id,
+            }
+            for kind, settings, source in rows:
+                with self.subTest(
+                    kind=kind, recording_from_a=recording_from_a, speech_from_b=speech_from_b
+                ):
+                    result = self.handlers.export(
+                        {"session_id": sid, "settings": {**base, **settings}},
+                        lambda *_: None,
+                        threading.Event(),
+                    )
+                    expected = expected_by_source[source]
+                    self.assertTrue(result["artifact_ids"])
+                    with database.session() as session:
+                        for artifact_id in result["artifact_ids"]:
+                            output = session.get(Artifact, artifact_id)
+                            if output.kind == "srt" and source != "subtitle":
+                                continue
+                            reported = (output.metadata_json or {}).get(
+                                "source_translation_artifact_id"
+                            )
+                            self.assertEqual(expected, reported, output.role)
+                            walked = translation_lineage(session, output.id)
+                            self.assertEqual(
+                                expected, walked[0] if walked else None, output.role
+                            )
+                            if source != "subtitle":
+                                self.assertIn(
+                                    recording.id, ancestors(session, output.id), output.role
+                                )
+
+    def test_attached_cover_art_is_not_a_video_track(self):
+        directory = Path(self.temp.name)
+        for name, extra in (
+            ("cover.mp4", ["-c:v", "mjpeg", "-disposition:v:0", "attached_pic"]),
+            (
+                "cover.mp3",
+                [
+                    "-c:a", "libmp3lame", "-c:v", "mjpeg",
+                    "-metadata:s:v", "title=Album cover",
+                    "-metadata:s:v", "comment=Cover (front)",
+                ],
+            ),
+        ):
+            with self.subTest(name=name):
+                path = directory / name
+                subprocess.run(
+                    [
+                        "ffmpeg", "-v", "error", "-y",
+                        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                        "-f", "lavfi", "-i", "color=black:s=64x64:r=1:d=1",
+                        "-map", "0:a", "-map", "1:v", "-t", "1",
+                        *extra,
+                        str(path),
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+                info = probe_soundtrack_media(path)
+                self.assertFalse(info["has_video"])
+                self.assertTrue(info["has_audio"])
+        real_video = probe_soundtrack_media(self.original)
+        self.assertTrue(real_video["has_video"])
+        self.assertTrue(real_video["has_audio"])
 
     def test_audio_only_settings_survive_saving_with_a_video_source(self):
         endpoint = f"/api/v1/sessions/{self.sid}/settings/output"

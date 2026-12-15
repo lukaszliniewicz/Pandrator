@@ -36,6 +36,7 @@ def test_native_mcp_fork_and_parallel_language_runs(tmp_path: Path):
             body=None,
             idempotency_key=None,
             if_match_revision=None,
+            parameters=None,
             **_kwargs,
         ):
             headers = dict(fixture.headers)
@@ -43,6 +44,11 @@ def test_native_mcp_fork_and_parallel_language_runs(tmp_path: Path):
                 headers["Idempotency-Key"] = idempotency_key
             if if_match_revision is not None:
                 headers["If-Match"] = str(if_match_revision)
+            if parameters:
+                from urllib.parse import urlencode
+
+                separator = "&" if "?" in path else "?"
+                path = f"{path}{separator}{urlencode(parameters)}"
             response = fixture.client.open(path, method=method, json=body, headers=headers)
             data = response.get_json()
             if response.status_code >= 400:
@@ -75,6 +81,10 @@ def test_native_mcp_fork_and_parallel_language_runs(tmp_path: Path):
                     "pandrator_retry_translation_project_operation_preview",
                     "pandrator_get_translation_project_export_manifest",
                     "pandrator_request_translation_project_export_bundle",
+                    "pandrator_create_translation_branch_hold",
+                    "pandrator_release_translation_branch_hold",
+                    "pandrator_list_translation_branch_holds",
+                    "pandrator_list_translation_branch_outputs",
                 ):
                     assert name in tools
                     action = ACTION_CATALOG.get(name)
@@ -152,6 +162,41 @@ def test_native_mcp_fork_and_parallel_language_runs(tmp_path: Path):
                     limits = settings["subtitle_profiles"]["target"]["limits"]
                     assert limits["max_chars_per_line"]["effective"] == (42 if carry else 60)
                     assert limits["max_chars_per_second"]["effective"] == (15 if carry else 20)
+                # Review holds are created, listed, released and outputs read.
+                hold = (
+                    await call(
+                        "pandrator_create_translation_branch_hold",
+                        {
+                            "branch_id": branches[0]["id"],
+                            "holder": "iarf-network",
+                            "ref": "subtitle.track-9:de",
+                            "label": "Gudrun's review",
+                            "request_key": "11111111-1111-4111-8111-111111111111",
+                        },
+                    )
+                )["hold"]
+                listed = await call(
+                    "pandrator_list_translation_branch_holds",
+                    {"branch_id": branches[0]["id"]},
+                )
+                assert listed["holds"] == [hold]
+                released = (
+                    await call(
+                        "pandrator_release_translation_branch_hold",
+                        {
+                            "branch_id": branches[0]["id"],
+                            "hold_id": hold["id"],
+                            "expected_revision": hold["revision"],
+                            "note": "Reviewed.",
+                        },
+                    )
+                )["hold"]
+                assert released["released_at"] is not None
+                outputs = await call(
+                    "pandrator_list_translation_branch_outputs",
+                    {"branch_id": branches[0]["id"], "kind": "dub_audio"},
+                )
+                assert outputs == {"schema_version": "1", "items": []}
                 # Both independent native passive runs remain claimable at once.
                 runs = []
                 for branch in branches:
@@ -346,6 +391,45 @@ def test_client_preserves_fork_revision_and_batch_idempotency():
         idempotency_key="project-client-sync-test",
     )
     assert "run_as_job" not in client._request_json.call_args.kwargs["body"]
+    client.create_translation_branch_hold(
+        "branch/a",
+        holder="iarf-network",
+        ref="subtitle.track-9:de",
+        label="Gudrun's review",
+        expires_at=None,
+        request_key="11111111-1111-4111-8111-111111111111",
+    )
+    assert client._request_json.call_args.args == (
+        "/api/v1/translation-branches/branch%2Fa/holds",
+    )
+    assert client._request_json.call_args.kwargs["body"]["expires_at"] is None
+    client.release_translation_branch_hold(
+        "branch/a", "hold-1", expected_revision=1, note="Reviewed."
+    )
+    assert client._request_json.call_args.args == (
+        "/api/v1/translation-branches/branch%2Fa/holds/hold-1/release",
+    )
+    assert client._request_json.call_args.kwargs["body"] == {
+        "expected_revision": 1,
+        "note": "Reviewed.",
+    }
+    client.list_translation_branch_holds("branch/a")
+    assert client._request_json.call_args.args == (
+        "/api/v1/translation-branches/branch%2Fa/holds",
+    )
+    client.list_translation_branch_holds("branch/a", include="all")
+    assert client._request_json.call_args.args == (
+        "/api/v1/translation-branches/branch%2Fa/holds",
+    )
+    assert client._request_json.call_args.kwargs == {"parameters": {"include": "all"}}
+    assert client._request_json.call_args.args == (
+        "/api/v1/translation-branches/branch%2Fa/holds",
+    )
+    client.list_translation_branch_outputs("branch/a", kind="dub_video")
+    assert client._request_json.call_args.args == (
+        "/api/v1/translation-branches/branch%2Fa/outputs",
+    )
+    assert client._request_json.call_args.kwargs["parameters"] == {"kind": "dub_video"}
 
 
 @pytest.mark.parametrize("value", ["true", 1, None])
@@ -506,6 +590,89 @@ def test_translation_project_operation_inputs_are_strict_and_bounded():
                     "idempotency_key": "execute-project-operation-001",
                 }
             )
+
+
+def test_refresh_operation_inputs_and_client_forward_override_fields(tmp_path):
+    from unittest.mock import Mock
+
+    from pandrator_mcp.schemas.session_branches import (
+        PreviewTranslationProjectOperationInput,
+    )
+    from pandrator_mcp.tools.session_branches import preview_translation_project_operation
+
+    valid = {
+        "project_id": "project-1",
+        "selected_branch_ids": ["branch-1"],
+        "expected_project_revision": 3,
+        "action": "refresh_outputs",
+        "expected_translation_artifact_ids": {"branch-1": "artifact-1"},
+        "outputs": ["dub_audio", "subtitles"],
+        "override_hold_ids": ["hold-1"],
+        "override_note": "Reviewed head.",
+        "idempotency_key": "refresh-project-operation-001",
+    }
+    parsed = PreviewTranslationProjectOperationInput.model_validate(valid)
+    assert parsed.action == "refresh_outputs"
+    assert parsed.expected_translation_artifact_ids == {"branch-1": "artifact-1"}
+    assert parsed.outputs == ["dub_audio", "subtitles"]
+    assert parsed.override_hold_ids == ["hold-1"]
+    assert parsed.override_note == "Reviewed head."
+    from pydantic import ValidationError
+
+    for invalid in (
+        {**valid, "outputs": []},
+        {**valid, "outputs": ["dub_audio", "dub_audio"]},
+        {**valid, "outputs": ["audio"]},
+        {**valid, "override_note": "x" * 2001},
+        {**valid, "expected_translation_artifact_ids": {"branch-1": 2}},
+    ):
+        with pytest.raises(ValidationError):
+            PreviewTranslationProjectOperationInput.model_validate(invalid)
+
+    application = Mock()
+    application.preview_translation_project_operation.return_value = {"id": "operation-1"}
+    runtime = Mock()
+    runtime.require_application.return_value = application
+    outcome = preview_translation_project_operation(
+        runtime, parsed
+    )
+    assert outcome.result == {"schema_version": "1", "id": "operation-1"}
+    assert application.preview_translation_project_operation.call_args.kwargs == {
+        "selected_branch_ids": ["branch-1"],
+        "expected_project_revision": 3,
+        "action": "refresh_outputs",
+        "export_kind": "configured",
+        "expected_translation_artifact_ids": {"branch-1": "artifact-1"},
+        "outputs": ["dub_audio", "subtitles"],
+        "override_hold_ids": ["hold-1"],
+        "override_note": "Reviewed head.",
+        "idempotency_key": "refresh-project-operation-001",
+    }
+
+    client = object.__new__(ApplicationClient)
+    client._request_json = Mock(return_value={"id": "operation-1"})
+    client.preview_translation_project_operation(
+        "project/a",
+        selected_branch_ids=["branch-1"],
+        expected_project_revision=3,
+        action="refresh_outputs",
+        export_kind="configured",
+        expected_translation_artifact_ids={"branch-1": "artifact-1"},
+        outputs=["dub_audio", "subtitles"],
+        override_hold_ids=["hold-1"],
+        override_note="Reviewed head.",
+        idempotency_key="refresh-project-operation-001",
+    )
+    assert client._request_json.call_args.kwargs["body"] == {
+        "selected_branch_ids": ["branch-1"],
+        "expected_project_revision": 3,
+        "action": "refresh_outputs",
+        "export_kind": "configured",
+        "expected_translation_artifact_ids": {"branch-1": "artifact-1"},
+        "outputs": ["dub_audio", "subtitles"],
+        "override_hold_ids": ["hold-1"],
+        "override_note": "Reviewed head.",
+    }
 
 
 def test_operation_handlers_forward_explicit_confirmations_and_full_results():

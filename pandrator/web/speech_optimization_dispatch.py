@@ -56,6 +56,7 @@ from .models import (
     SpeechOptimizationDispatchRun,
     utcnow,
 )
+from .review_holds import require_no_live_review_holds
 from .speech_structure_policy import assert_structural_annotation
 
 _SOURCE_ROLES_BY_WORKFLOW = {
@@ -561,6 +562,7 @@ class SpeechOptimizationDispatchRunService:
         record = session.get(SessionRecord, session_id)
         if record is None or record.trashed_at is not None:
             raise DispatchError("not_found", "Session not found.", 404)
+        require_no_live_review_holds(session, session_id)
         if record.workflow_kind not in {"audiobook", "voiceover", "media_edit"}:
             raise DispatchError(
                 "ineligible_session",
@@ -1460,6 +1462,7 @@ class SpeechOptimizationDispatchRunService:
         run = session.get(SpeechOptimizationDispatchRun, batch.dispatch_run_id)
         if run is None:
             raise DispatchError("not_found", "Dispatch run not found.", 404)
+        require_no_live_review_holds(session, run.session_id)
         try:
             normalized_delta = normalize_context_delta(context_delta)
         except (TypeError, ValueError) as error:
@@ -1798,6 +1801,7 @@ class SpeechOptimizationDispatchRunService:
         session: Session,
         run: SpeechOptimizationDispatchRun,
     ) -> None:
+        require_no_live_review_holds(session, run.session_id)
         source, source_path = self._verify_finalization_source(session, run)
         batches = list(
             session.scalars(

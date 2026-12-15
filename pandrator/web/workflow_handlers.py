@@ -3153,6 +3153,12 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             _render_sound_mix=self.sound_mixes.render_for_artifact,
         )
 
+    def refresh_outputs(self, payload, progress, cancel_event):
+        """Regenerate stale takes and make a branch refresh's requested outputs."""
+        from .translation_refresh import run_refresh_outputs
+
+        return run_refresh_outputs(self, payload, progress, cancel_event)
+
     def assemble_generation_output(self, payload, progress, cancel_event):
         """Assemble the current selected takes in plan order into an immutable artifact."""
         from .sound_workflow_outputs import finish_sound_assembly
@@ -3467,9 +3473,31 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         # Captured anonymous jobs are confined to the original legacy workspace
         # and have no actor record. Keep those trusted adapters on their existing
         # IO path; authenticated workers use the scoped delivery fences below.
+        publication_guard: Any = None
+        translation_pin = payload.get("refresh_translation_pin")
+        if (
+            isinstance(translation_pin, dict)
+            and translation_pin.get("branch_id")
+            and translation_pin.get("translation_artifact_id")
+        ):
+            from .translation_selection_guard import require_selected_translation
+
+            branch_id = str(translation_pin["branch_id"])
+            expected_translation = str(translation_pin["translation_artifact_id"])
+
+            def _publication_guard(session, _branch=branch_id, _expected=expected_translation):
+                require_selected_translation(session, _branch, _expected)
+
+            publication_guard = _publication_guard
+
         if delivery.job_id is None or current_execution_actor.get() is None:
             return _export(context, payload, progress, cancel_event)
-        with DeliveryRuntime(context, delivery, cancel_event) as scoped:
+        with DeliveryRuntime(
+            context,
+            delivery,
+            cancel_event,
+            publication_guard=publication_guard,
+        ) as scoped:
             return _export(scoped, payload, progress, cancel_event)
 
     def apply_pdf_edits(self, payload, progress, cancel_event):

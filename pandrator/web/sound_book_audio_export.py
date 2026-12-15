@@ -222,7 +222,7 @@ def _validate_active_lease(
         require_output_access(context, session)
         allowed_kinds = ("export.create", "export.variant")
         if getattr(context, "_authorization_guard", None) is not None:
-            allowed_kinds += ("workflow.continue",)
+            allowed_kinds += ("workflow.continue", "outputs.refresh")
         current_job = session.scalar(
             select(Job.id).where(
                 Job.id == job_id,

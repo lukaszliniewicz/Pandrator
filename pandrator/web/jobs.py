@@ -18,7 +18,7 @@ from typing import Any, ClassVar, TypeGuard
 
 from flask import g, has_request_context
 from sqlalchemy import and_, delete, false, func, or_, select, update
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session, aliased, load_only
 from sqlalchemy.sql.elements import ColumnElement
 
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY
@@ -50,15 +50,21 @@ from .models import (
     Job,
     JobActorRecord,
     JobEvent,
+    OutputAssembly,
     QuickTranscription,
     ResourceClaim,
     SessionPurge,
     SessionRecord,
+    SourceCleaningDispatchRun,
     utcnow,
 )
 from .output_storage import storage_effect_scope, storage_wait_detail
 from .projects.copy_contracts import PROJECT_COPY_JOB_KIND, public_copy_job_result
 from .resource_keys import canonical_resource_key
+from .review_holds import (
+    ReviewHoldActive,
+    require_job_allowed_under_review_holds,
+)
 from .storage_admission import StoragePressure
 from .training_state import reconcile_training_runs_in_session
 from .update_maintenance import update_maintenance_active
@@ -168,6 +174,7 @@ class JobQueue:
                 or kind
                 in {
                     "workflow.continue",
+                    "outputs.refresh",
                 }
                 or (kind == "rvc.convert" and bool(job.session_id))
             ):
@@ -193,11 +200,16 @@ class JobQueue:
                 "speech.prepare",
                 "speech.performance",
                 "workflow.continue",
+                "outputs.refresh",
             }
             or (kind == "rvc.convert" and bool(job.session_id))
         ):
             entities.add("generation")
-        if kind.startswith("generation.assemble") or kind.startswith("export."):
+        if (
+            kind.startswith("generation.assemble")
+            or kind.startswith("export.")
+            or kind == "outputs.refresh"
+        ):
             entities.add("output")
         if kind.startswith(("voice.", "tts.preview")):
             entities.add("voices")
@@ -304,6 +316,102 @@ class JobQueue:
             and as_utc(job.lease_expires_at) > utcnow()
         )
 
+    def _fail_held_job_locked(
+        self, session, job: Job, holds: list[dict], now
+    ) -> None:
+        message = self.secret_redactor.redact(str(ReviewHoldActive(holds)))
+        safe_holds = self.redact_diagnostic(holds)
+        job.status = "failed"
+        job.error_code = "review_hold_active"
+        job.error_message = message
+        job.result_json = {"holds": safe_holds}
+        job.progress_detail = None
+        job.lease_owner = None
+        job.lease_expires_at = None
+        job.finished_at = now
+        job.updated_at = now
+        self._event(
+            session,
+            job.id,
+            "job.failed",
+            {"code": "review_hold_active", "message": message, "holds": safe_holds},
+        )
+        self._reconcile_job_terminal_records_locked(session, job)
+
+    def _reconcile_job_terminal_records_locked(
+        self, session: Session, job: Job
+    ) -> None:
+        """Reconcile every linked domain record owned by one terminal job."""
+        self._reconcile_generation_run_for_job_locked(session, job)
+        self._reconcile_output_assemblies_for_jobs_locked(session, [job.id])
+        self._reconcile_source_cleaning_runs_for_jobs_locked(session, [job.id])
+        self._reconcile_agent_runs_for_jobs_locked(session, [job.id])
+        reconcile_training_runs_in_session(session, [job.id])
+
+    def _reconcile_output_assemblies_for_jobs_locked(
+        self, session: Session, job_ids: list[str]
+    ) -> None:
+        if not job_ids:
+            return
+        pairs = session.execute(
+            select(OutputAssembly, Job)
+            .join(Job, OutputAssembly.job_id == Job.id)
+            .where(
+                OutputAssembly.job_id.in_(job_ids),
+                OutputAssembly.status.in_(
+                    ("queued", "running", "cancel_requested")
+                ),
+            )
+        ).all()
+        for assembly, job in pairs:
+            if job.status == "failed":
+                assembly.status = "failed"
+                assembly.error_message = job.error_message
+            elif job.status in {"canceled", "interrupted"}:
+                assembly.status = "canceled"
+                assembly.error_message = None
+            else:
+                continue
+            assembly.updated_at = utcnow()
+
+    def _reconcile_source_cleaning_runs_for_jobs_locked(
+        self, session: Session, job_ids: list[str]
+    ) -> None:
+        if not job_ids:
+            return
+        pairs = session.execute(
+            select(SourceCleaningDispatchRun, Job)
+            .options(
+                load_only(
+                    SourceCleaningDispatchRun.id,
+                    SourceCleaningDispatchRun.job_id,
+                    SourceCleaningDispatchRun.status,
+                    SourceCleaningDispatchRun.error_code,
+                    SourceCleaningDispatchRun.error_message,
+                    SourceCleaningDispatchRun.updated_at,
+                )
+            )
+            .join(Job, SourceCleaningDispatchRun.job_id == Job.id)
+            .where(
+                SourceCleaningDispatchRun.job_id.in_(job_ids),
+                SourceCleaningDispatchRun.status.in_(("preparing", "retrying")),
+            )
+        ).all()
+        for run, job in pairs:
+            if job.status == "failed":
+                run.status = "failed"
+                run.error_code = job.error_code or "preparation_failed"
+                run.error_message = (job.error_message or "Source-cleaning preparation failed.")[:2000]
+            elif job.status in {"canceled", "interrupted"}:
+                run.status = "cancelled"
+                run.error_code = job.error_code or "preparation_cancelled"
+                run.error_message = (
+                    job.error_message or "Source-cleaning preparation was cancelled."
+                )[:2000]
+            else:
+                continue
+            run.updated_at = utcnow()
+
     def _reconcile_stale_locked(
         self, session, kinds: frozenset[str] | None = None,
     ) -> None:
@@ -350,6 +458,12 @@ class JobQueue:
                 session,
                 terminal_job_ids,
             )
+            self._reconcile_output_assemblies_for_jobs_locked(
+                session, terminal_job_ids
+            )
+            self._reconcile_source_cleaning_runs_for_jobs_locked(
+                session, terminal_job_ids
+            )
             self._reconcile_agent_runs_for_jobs_locked(session, terminal_job_ids)
             reconcile_training_runs_in_session(session, terminal_job_ids)
 
@@ -359,6 +473,8 @@ class JobQueue:
         root_id = str(payload.get("generation_run_id") or "")
         if job.kind == "generation.run":
             return bool(job.session_id == run.session_id and root_id == run.id)
+        if job.kind == "outputs.refresh":
+            return bool(job.session_id == run.session_id and run.job_id == job.id)
         if job.kind == "generation.repair-existing":
             snapshot = (
                 run.settings_snapshot_json
@@ -415,6 +531,16 @@ class JobQueue:
             ).all()
             for child in children:
                 self._apply_generation_job_status(child, job)
+            return
+        if job.kind == "outputs.refresh":
+            runs = session.scalars(
+                select(GenerationRun).where(
+                    GenerationRun.job_id == job.id,
+                    GenerationRun.status.in_(self.GENERATION_ACTIVE_STATUSES),
+                )
+            ).all()
+            for run in runs:
+                self._apply_generation_job_status(run, job)
             return
         if job.kind != "generation.run":
             return
@@ -695,6 +821,9 @@ class JobQueue:
                     raise ValueError(
                         "Restore the session before starting work; permanent deletion cannot be resumed as a session."
                     )
+                require_job_allowed_under_review_holds(
+                    session, session_id, kind, payload or {}
+                )
             # The flush has acquired the app SQLite writer transaction.  The
             # manager guard must run before the queue event and return so a busy
             # check raises into the caller's transaction and removes this job.
@@ -1163,10 +1292,32 @@ class JobQueue:
             now = utcnow()
             self._reconcile_stale_locked(session, kind_filter)
             session.flush()
-            candidate_id = self._next_claimable_job_id(session, now, kind_filter)
-            job = session.get(Job, candidate_id) if candidate_id is not None else None
-            if job is None:
-                return None
+            while True:
+                candidate_id = self._next_claimable_job_id(
+                    session, now, kind_filter
+                )
+                job = (
+                    session.get(Job, candidate_id)
+                    if candidate_id is not None
+                    else None
+                )
+                if job is None:
+                    return None
+                if job.status == "queued" and job.session_id:
+                    try:
+                        require_job_allowed_under_review_holds(
+                            session,
+                            job.session_id,
+                            job.kind,
+                            job.payload_json or {},
+                        )
+                    except ReviewHoldActive as error:
+                        self._fail_held_job_locked(
+                            session, job, error.holds, now
+                        )
+                        session.flush()
+                        continue
+                break
             reclaimed = job.status == "running"
             if job.error_code == "storage_pressure":
                 job.error_code = None
@@ -1341,9 +1492,7 @@ class JobQueue:
             event_type = "job.cancel_ignored"
         job.updated_at = utcnow()
         self._event(session, job.id, event_type)
-        self._reconcile_generation_run_for_job_locked(session, job)
-        self._reconcile_agent_runs_for_jobs_locked(session, [job.id])
-        reconcile_training_runs_in_session(session, [job_id])
+        self._reconcile_job_terminal_records_locked(session, job)
         if job.kind == "generation.admit" and isinstance(job.result_json, dict):
             marker = job.result_json
             run_id = str(marker.get("generation_run_id") or "")
@@ -1428,9 +1577,7 @@ class JobQueue:
             session, job.id, "job.succeeded",
             public_copy_job_result(job.id) if job.kind == PROJECT_COPY_JOB_KIND else job.result_json,
         )
-        self._reconcile_generation_run_for_job_locked(session, job)
-        self._reconcile_agent_runs_for_jobs_locked(session, [job.id])
-        reconcile_training_runs_in_session(session, [job_id])
+        self._reconcile_job_terminal_records_locked(session, job)
 
     def _finish_owned_cancellation_locked(self, session: Session, job: Job) -> None:
         """Seal an owned cancellation in the same writer transaction as its check."""
@@ -1441,9 +1588,7 @@ class JobQueue:
         job.finished_at = now
         job.updated_at = now
         self._event(session, job.id, "job.canceled")
-        self._reconcile_generation_run_for_job_locked(session, job)
-        self._reconcile_agent_runs_for_jobs_locked(session, [job.id])
-        reconcile_training_runs_in_session(session, [job.id])
+        self._reconcile_job_terminal_records_locked(session, job)
 
     def fail(
         self,
@@ -1454,6 +1599,7 @@ class JobQueue:
         *,
         lease_generation: int,
         trace: str | None = None,
+        details: dict[str, Any] | None = None,
     ) -> bool:
         with self.database.immediate_session() as session:
             job = session.get(Job, job_id)
@@ -1481,6 +1627,13 @@ class JobQueue:
             safe_trace = self.secret_redactor.redact(trace) if trace else ""
             job.error_code = safe_code
             job.error_message = safe_message
+            safe_details = (
+                self.redact_diagnostic(details)
+                if isinstance(details, dict) and details
+                else None
+            )
+            if safe_details is not None:
+                job.result_json = safe_details
             job.lease_owner = None
             job.lease_expires_at = None
             job.finished_at = None if retry else utcnow()
@@ -1489,12 +1642,15 @@ class JobQueue:
                 session,
                 job.id,
                 "job.retry_scheduled" if retry else "job.failed",
-                {"code": safe_code, "message": safe_message, "trace": safe_trace},
+                {
+                    "code": safe_code,
+                    "message": safe_message,
+                    "trace": safe_trace,
+                    **({"details": safe_details} if safe_details is not None else {}),
+                },
             )
             if not retry:
-                self._reconcile_generation_run_for_job_locked(session, job)
-                self._reconcile_agent_runs_for_jobs_locked(session, [job.id])
-                reconcile_training_runs_in_session(session, [job_id])
+                self._reconcile_job_terminal_records_locked(session, job)
             else:
                 # Handlers persist their own failure before the queue schedules
                 # another attempt. Keep the run non-resumable while that retry
@@ -2165,10 +2321,14 @@ class Worker:
                         )
                     except Exception:
                         long_path_message = None
+                failure_code = getattr(error, "code", None)
+                if not isinstance(failure_code, str) or not failure_code:
+                    failure_code = type(error).__name__
+                failure_details = getattr(error, "details", None)
                 self.queue.fail(
                     job.id,
                     self.worker_id,
-                    type(error).__name__,
+                    failure_code,
                     (
                         self.queue.secret_redactor.redact(long_path_message)
                         if long_path_message
@@ -2176,6 +2336,11 @@ class Worker:
                     ),
                     lease_generation=lease_generation,
                     trace=safe_trace,
+                    details=(
+                        failure_details
+                        if isinstance(failure_details, dict) and failure_details
+                        else None
+                    ),
                 )
         finally:
             monitor_stop.set()

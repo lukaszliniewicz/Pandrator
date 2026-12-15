@@ -162,6 +162,8 @@ _OPERATIONAL = frozenset(
         "session_settings_history",
         "outcome_plan_history",
         "project_folder_memberships",
+        # Review holds belong to a live review in this instance and are not copied.
+        "translation_branch_holds",
     }
 )
 _EDITORIAL = frozenset(
