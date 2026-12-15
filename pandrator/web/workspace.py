@@ -1799,6 +1799,7 @@ class GenerationService(GenerationHistoryReader):
         speech_plan_revision_id: str | None = None,
         stale_only: bool = False,
         missing_only: bool = False,
+        resolved_snapshot: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Read-only preflight for automatic generation modes.
 
@@ -1884,7 +1885,9 @@ class GenerationService(GenerationHistoryReader):
                 )
                 prepared_source["settings_source_snapshot"] = source_snapshot
                 prepared_source["settings_source_identity"] = source_identity
-            if settings_source_run_id or settings_source_mode == "matching_run":
+            if resolved_snapshot is not None:
+                resolved = resolved_snapshot
+            elif settings_source_run_id or settings_source_mode == "matching_run":
                 resolved = self._start_snapshot(prepared_source, None)
             else:
                 resolved, _ = self.settings.resolve(session_id, run_override=run_override)

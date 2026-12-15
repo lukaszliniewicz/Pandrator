@@ -19,6 +19,7 @@ from .models import (
     GenerationPlanRevision,
     GenerationRun,
     GenerationSegment,
+    Job,
     OutputAssembly,
     PerformancePlan,
     Segment,
@@ -26,6 +27,7 @@ from .models import (
     SpeechPlanReview,
     TranslationProjectBranch,
     TranslationProjectOperation,
+    utcnow,
 )
 from .review_holds import hold_overrides_cover, live_holds_for_branch
 from .settings_policy import RevisionConflict
@@ -134,12 +136,19 @@ def refresh_selection_view(
     services: Any,
     session_id: str,
     speech_plan_revision_id: str,
+    *,
+    resolved_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The generation service's own stale-only reuse selection, without writes."""
     return services.generation.preview_selection(
         session_id,
         speech_plan_revision_id=speech_plan_revision_id,
         stale_only=True,
+        **(
+            {"resolved_snapshot": resolved_snapshot}
+            if resolved_snapshot is not None
+            else {}
+        ),
     )
 
 
@@ -175,7 +184,7 @@ def _boundary_snapshot_for_projection(
 
 
 def _timed_assembly_projection_ms(
-    rows: list[tuple[GenerationSegment, int, Artifact | None]],
+    rows: list[tuple[GenerationSegment, AudioTake, int, Artifact | None]],
     source_timing_by_ref: dict[str, tuple[int, int, int]],
     audio_settings: dict[str, Any],
 ) -> int | None:
@@ -184,11 +193,17 @@ def _timed_assembly_projection_ms(
         min_block_gap_ms_from_settings,
         sentence_gap_ms_from_settings,
         slowdown_enabled_from_settings,
+        trim_silence_enabled_from_settings,
     )
 
+    if trim_silence_enabled_from_settings(audio_settings):
+        # Without the renderer's trim-aware duration, the untrimmed take is
+        # not proof of an overrun; the actual assembled duration is checked
+        # before the video export.
+        return None
     blocks: list[dict[str, Any]] = []
     previous_group: str | None = None
-    for segment, duration_ms, _artifact in rows:
+    for segment, _take, duration_ms, _artifact in rows:
         timings = sorted(
             {
                 source_timing_by_ref[str(reference)]
@@ -292,6 +307,66 @@ def _timed_assembly_projection_ms(
     return max(0, current_time) or None
 
 
+def _cached_assembly_duration_ms(
+    assemblies: list[OutputAssembly],
+    plan_revision_id: str,
+    rows: list[tuple[GenerationSegment, AudioTake, int, Artifact | None]],
+    audio_settings: dict[str, Any],
+) -> int | None:
+    from .workspace import OUTPUT_ASSEMBLY_ALGORITHM_VERSION
+
+    if not rows:
+        return None
+    for assembly in assemblies:
+        settings = (
+            assembly.settings_json if isinstance(assembly.settings_json, dict) else {}
+        )
+        if str(settings.get("plan_revision_id") or "") != plan_revision_id:
+            continue
+        duration = settings.get("duration_ms")
+        if not isinstance(duration, int) or isinstance(duration, bool) or duration <= 0:
+            continue
+        manifest = settings.get("takes")
+        if not isinstance(manifest, list) or len(manifest) != len(rows):
+            continue
+        matched = True
+        for (segment, take, _duration_ms, artifact), item in zip(
+            rows, manifest, strict=True
+        ):
+            if not isinstance(item, dict):
+                matched = False
+                break
+            if str(item.get("segment_id") or "") != segment.id:
+                matched = False
+                break
+            if str(item.get("take_id") or "") != take.id:
+                matched = False
+                break
+            listed_artifact = item.get("artifact_id")
+            if listed_artifact and (
+                artifact is None or str(listed_artifact) != artifact.id
+            ):
+                matched = False
+                break
+            if artifact is None or artifact.state != "current":
+                matched = False
+                break
+        if not matched:
+            continue
+        resolved = settings.get("resolved")
+        if not isinstance(resolved, dict):
+            continue
+        if resolved.get("assembly_algorithm") != OUTPUT_ASSEMBLY_ALGORITHM_VERSION:
+            continue
+        stored_audio = resolved.get("audio")
+        if not isinstance(stored_audio, dict) or stored_audio != (
+            audio_settings or {}
+        ):
+            continue
+        return duration
+    return None
+
+
 def _projected_assembly_duration_ms(
     session: Session,
     session_id: str,
@@ -300,23 +375,16 @@ def _projected_assembly_duration_ms(
     audio_settings: dict[str, Any] | None = None,
     tts_settings: dict[str, Any] | None = None,
 ) -> int | None:
-    assemblies = session.scalars(
-        select(OutputAssembly)
-        .where(
-            OutputAssembly.session_id == session_id,
-            OutputAssembly.status == "completed",
-        )
-        .order_by(OutputAssembly.created_at.desc(), OutputAssembly.id.desc())
-    ).all()
-    for assembly in assemblies:
-        settings = (
-            assembly.settings_json if isinstance(assembly.settings_json, dict) else {}
-        )
-        if str(settings.get("plan_revision_id") or "") != plan_revision_id:
-            continue
-        duration = settings.get("duration_ms")
-        if isinstance(duration, int) and not isinstance(duration, bool) and duration > 0:
-            return duration
+    assemblies = list(
+        session.scalars(
+            select(OutputAssembly)
+            .where(
+                OutputAssembly.session_id == session_id,
+                OutputAssembly.status == "completed",
+            )
+            .order_by(OutputAssembly.created_at.desc(), OutputAssembly.id.desc())
+        ).all()
+    )
     segments = list(
         session.scalars(
             select(GenerationSegment)
@@ -329,7 +397,7 @@ def _projected_assembly_duration_ms(
     )
     if not segments:
         return None
-    rows: list[tuple[GenerationSegment, int, Artifact | None]] = []
+    rows: list[tuple[GenerationSegment, AudioTake, int, Artifact | None]] = []
     for segment in segments:
         take = session.scalar(
             select(AudioTake)
@@ -353,7 +421,13 @@ def _projected_assembly_duration_ms(
             if take.artifact_id
             else None
         )
-        rows.append((segment, take.duration_ms, artifact))
+        rows.append((segment, take, take.duration_ms, artifact))
+    resolved_audio = dict(audio_settings or {})
+    cached = _cached_assembly_duration_ms(
+        assemblies, plan_revision_id, rows, resolved_audio
+    )
+    if cached is not None:
+        return cached
     revision = session.get(GenerationPlanRevision, plan_revision_id)
     source_timings: list[tuple[str, int, int | None, int | None]] = []
     if revision is not None and revision.source_revision_id:
@@ -375,7 +449,6 @@ def _projected_assembly_duration_ms(
     subtitle_timed = bool(source_timing_by_ref) and any(
         segment.node_kind == "subtitle_cue" for segment, *_rest in rows
     )
-    resolved_audio = dict(audio_settings or {})
     if subtitle_timed:
         return _timed_assembly_projection_ms(
             rows, source_timing_by_ref, resolved_audio
@@ -389,7 +462,7 @@ def _projected_assembly_duration_ms(
         session, plan_revision_id, resolved_audio, tts_settings
     )
     parts = []
-    for index, (segment, duration_ms, artifact) in enumerate(rows):
+    for index, (segment, _take, duration_ms, artifact) in enumerate(rows):
         pause = (
             assembly_pause(segment, boundary_snapshot)
             if index < len(rows) - 1
@@ -492,6 +565,8 @@ def refresh_video_tail_state(
     session_id: str,
     plan_revision_id: str,
     outputs: list[str],
+    *,
+    resolved_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Refuse a dub_video refresh preview the export would ask about."""
     if "dub_video" not in outputs:
@@ -500,20 +575,25 @@ def refresh_video_tail_state(
     from .source_resolution import resolve_media_source
 
     with services.database.snapshot_session() as session:
-        output_settings = services.workspace_settings.get_in_session(
-            session, session_id, "output"
-        )["effective"]
+        if resolved_snapshot is not None:
+            output_settings = dict(resolved_snapshot.get("output") or {})
+            audio_settings = dict(resolved_snapshot.get("audio") or {})
+            tts_settings = dict(resolved_snapshot.get("tts") or {})
+        else:
+            output_settings = services.workspace_settings.get_in_session(
+                session, session_id, "output"
+            )["effective"]
+            audio_settings = services.workspace_settings.get_in_session(
+                session, session_id, "audio"
+            )["effective"]
+            tts_settings = services.workspace_settings.get_in_session(
+                session, session_id, "tts"
+            )["effective"]
         if output_settings.get("audio_match_source_duration", True) is False:
             return None
         policy = str(output_settings.get("video_tail_extension_policy") or "ask")
         if policy != "ask":
             return None
-        audio_settings = services.workspace_settings.get_in_session(
-            session, session_id, "audio"
-        )["effective"]
-        tts_settings = services.workspace_settings.get_in_session(
-            session, session_id, "tts"
-        )["effective"]
         duration_ms = _projected_assembly_duration_ms(
             session,
             session_id,
@@ -543,7 +623,11 @@ def refresh_video_tail_state(
 
 
 def refresh_estimate(
-    services: Any, session_id: str, blocks_to_generate: int
+    services: Any,
+    session_id: str,
+    blocks_to_generate: int,
+    *,
+    resolved_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Estimate synthesis time for the blocks this refresh would generate."""
     if blocks_to_generate <= 0:
@@ -552,9 +636,14 @@ def refresh_estimate(
     from .settings_identity import settings_workspace_id
 
     with services.database.snapshot_session() as session:
-        snapshot, _settings_hash = services.workspace_settings.resolve_in_session(
-            session, session_id
-        )
+        if resolved_snapshot is not None:
+            snapshot = resolved_snapshot
+        else:
+            snapshot, _settings_hash = (
+                services.workspace_settings.resolve_in_session(
+                    session, session_id
+                )
+            )
         workspace_id = settings_workspace_id(session, session_id=session_id)
         return plan_time_estimate(
             session,
@@ -638,6 +727,14 @@ def _validate_refresh_job_state(
         raise RevisionConflict(
             "The reviewed speech plan changed after the refresh preview."
         )
+    if "dub_video" in [str(value) for value in (payload.get("outputs") or [])]:
+        from .source_resolution import resolve_media_source
+
+        media_resolution = resolve_media_source(session, session_id)
+        if media_resolution.artifact is None or not media_resolution.has_video:
+            raise RevisionConflict(
+                "A dub_video refresh requires a video media target."
+            )
     return branch, translation, plan_state
 
 
@@ -711,6 +808,96 @@ def _export_payload_for(
     return export_payload
 
 
+def _load_refresh_generation_checkpoint(
+    handler: Any,
+    *,
+    job_id: str,
+    session_id: str,
+    plan_revision_id: str,
+) -> str | None:
+    with handler.database.snapshot_session() as session:
+        job = session.get(Job, job_id)
+        result = job.result_json if job is not None else None
+        if not isinstance(result, dict):
+            return None
+        candidate = result.get("refresh_generation_run_id")
+        if not isinstance(candidate, str) or not candidate:
+            return None
+        run = session.get(GenerationRun, candidate)
+        if (
+            run is None
+            or run.session_id != session_id
+            or run.job_id != job_id
+            or run.plan_revision_id != plan_revision_id
+            or run.status != "completed"
+        ):
+            return None
+        return run.id
+
+
+def _persist_refresh_generation_checkpoint(
+    handler: Any, job_id: str, run_id: str
+) -> None:
+    with handler.database.immediate_session() as session:
+        job = session.get(Job, job_id)
+        if job is None:
+            return
+        result = (
+            dict(job.result_json) if isinstance(job.result_json, dict) else {}
+        )
+        result["refresh_generation_run_id"] = run_id
+        job.result_json = result
+        job.updated_at = utcnow()
+
+
+def _refresh_assembly_checkpoint(
+    handler: Any,
+    *,
+    session_id: str,
+    job_id: str,
+    generation_run_id: str | None,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Return a reusable queued assembly ID or completed assembly result."""
+    with handler.database.snapshot_session() as session:
+        statement = select(OutputAssembly).where(
+            OutputAssembly.session_id == session_id,
+            OutputAssembly.job_id == job_id,
+        )
+        if generation_run_id is None:
+            statement = statement.where(OutputAssembly.generation_run_id.is_(None))
+        else:
+            statement = statement.where(
+                OutputAssembly.generation_run_id == generation_run_id
+            )
+        assembly = session.scalar(
+            statement.order_by(
+                OutputAssembly.created_at.desc(), OutputAssembly.id.desc()
+            )
+        )
+        if assembly is None:
+            return None, None
+        if assembly.status == "completed" and assembly.artifact_id:
+            artifact = session.get(Artifact, assembly.artifact_id)
+            if artifact is None or artifact.state != "current":
+                return None, None
+            settings = (
+                assembly.settings_json
+                if isinstance(assembly.settings_json, dict)
+                else {}
+            )
+            duration = settings.get("duration_ms")
+            if not isinstance(duration, int) or isinstance(duration, bool):
+                duration = (artifact.metadata_json or {}).get("duration_ms")
+            return None, {
+                "output_assembly_id": assembly.id,
+                "artifact_id": assembly.artifact_id,
+                "duration_ms": duration,
+            }
+        if assembly.status in {"queued", "running"}:
+            return assembly.id, None
+        return None, None
+
+
 def run_refresh_outputs(
     handler: Any,
     payload: dict[str, Any],
@@ -758,18 +945,27 @@ def run_refresh_outputs(
     )
     if cancel_event.is_set():
         return {}
-    selection = generation.preview_selection(
-        session_id,
-        speech_plan_revision_id=speech_plan_revision_id,
-        stale_only=True,
+    generate_count = 0
+    new_run_id: str | None = _load_refresh_generation_checkpoint(
+        handler,
+        job_id=job_id,
+        session_id=session_id,
+        plan_revision_id=speech_plan_revision_id,
     )
-    if selection.get("selection_hash") != selection_hash:
-        raise RevisionConflict(
-            "The speech plan, audio selection, or settings changed after the refresh preview."
+    if new_run_id is not None:
+        progress(0.56, "Resuming from completed speech")
+    else:
+        selection = generation.preview_selection(
+            session_id,
+            speech_plan_revision_id=speech_plan_revision_id,
+            stale_only=True,
         )
-    generate_count = int(selection.get("generate_count") or 0)
-    new_run_id: str | None = None
-    if generate_count > 0:
+        if selection.get("selection_hash") != selection_hash:
+            raise RevisionConflict(
+                "The speech plan, audio selection, or settings changed after the refresh preview."
+            )
+        generate_count = int(selection.get("generate_count") or 0)
+    if new_run_id is None and generate_count > 0:
         progress(0.04, "Preparing required speech blocks")
         prepared = generation.prepare_start(
             session_id,
@@ -830,44 +1026,54 @@ def run_refresh_outputs(
                 "Refresh speech generation did not complete: "
                 f"{generated.get('status') or 'unknown'}."
             )
+        _persist_refresh_generation_checkpoint(handler, job_id, new_run_id)
 
     if cancel_event.is_set():
         return {}
-    progress(0.62, "Assembling dub audio")
-    prepared_assembly = generation.prepare_assembly(
-        session_id,
+    queued_assembly_id, assembled = _refresh_assembly_checkpoint(
+        handler,
+        session_id=session_id,
+        job_id=job_id,
         generation_run_id=new_run_id,
-        audio_version_side="after",
-        source_translation_lineage=(translation_id, translation_revision),
-        refresh_translation_pin={
-            "branch_id": branch_id,
-            "translation_artifact_id": translation_id,
-        },
     )
-    with handler.database.immediate_session() as session:
-        if new_run_id is None:
-            from .output_assembly_lifecycle import mark_output_assemblies_stale
+    assembly_id = queued_assembly_id
+    if assembled is None:
+        if assembly_id is None:
+            progress(0.62, "Assembling dub audio")
+            prepared_assembly = generation.prepare_assembly(
+                session_id,
+                generation_run_id=new_run_id,
+                audio_version_side="after",
+                source_translation_lineage=(translation_id, translation_revision),
+                refresh_translation_pin={
+                    "branch_id": branch_id,
+                    "translation_artifact_id": translation_id,
+                },
+            )
+            with handler.database.immediate_session() as session:
+                if new_run_id is None:
+                    from .output_assembly_lifecycle import mark_output_assemblies_stale
 
-            mark_output_assemblies_stale(session, session_id)
-        assembly = generation.create_assembly_in_session(
-            session,
-            session_id,
-            generation_run_id=new_run_id,
-            prepared=prepared_assembly,
-            existing_job_id=job_id,
+                    mark_output_assemblies_stale(session, session_id)
+                assembly = generation.create_assembly_in_session(
+                    session,
+                    session_id,
+                    generation_run_id=new_run_id,
+                    prepared=prepared_assembly,
+                    existing_job_id=job_id,
+                )
+            assembly_id = str(assembly["id"])
+        assembled = handler.assemble_generation_output(
+            {
+                "output_assembly_id": assembly_id,
+                "_job_id": job_id,
+                "_lease_generation": lease_generation,
+            },
+            lambda value, detail=None: progress(
+                0.62 + max(0.0, min(1.0, float(value))) * 0.16, detail
+            ),
+            cancel_event,
         )
-    assembly_id = str(assembly["id"])
-    assembled = handler.assemble_generation_output(
-        {
-            "output_assembly_id": assembly_id,
-            "_job_id": job_id,
-            "_lease_generation": lease_generation,
-        },
-        lambda value, detail=None: progress(
-            0.62 + max(0.0, min(1.0, float(value))) * 0.16, detail
-        ),
-        cancel_event,
-    )
     if cancel_event.is_set():
         return {}
     assembly_artifact_id = str((assembled or {}).get("artifact_id") or "")
@@ -948,6 +1154,25 @@ def run_refresh_outputs(
             )
         if not artifact_ids:
             raise ValueError(f"The refresh produced no {kind} artifact.")
+        if kind == "dub_video":
+            from .translation_branch_outputs import output_kind_for_role
+
+            with handler.database.snapshot_session() as session:
+                produced_artifacts = [
+                    session.get(Artifact, str(artifact_id))
+                    for artifact_id in artifact_ids
+                ]
+            if not any(
+                artifact is not None
+                and output_kind_for_role(
+                    artifact.role, artifact.metadata_json
+                )
+                == "dub_video"
+                for artifact in produced_artifacts
+            ):
+                raise ValueError(
+                    "The dub_video refresh produced no video artifact."
+                )
         for artifact_id in artifact_ids:
             stamp_refresh_output(
                 handler.database,

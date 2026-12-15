@@ -378,6 +378,12 @@ class ExportInputResolutionTests(unittest.TestCase):
             payload,
             "Multiple assembled audio versions are available",
         )
+        # An ordinary export plan keeps the exact current-assembly check even
+        # when it names one of two active-plan siblings.
+        self.assert_rejected_before_output(
+            {**payload, "expected_assembly_artifact_id": current.id},
+            "planned with is no longer current",
+        )
         with self.database.session() as session:
             older_assembly = session.scalar(
                 select(OutputAssembly).where(OutputAssembly.artifact_id == older.id)
@@ -397,21 +403,6 @@ class ExportInputResolutionTests(unittest.TestCase):
         _exported, output = self.artifacts.resolve(result["artifact_ids"][0])
         self.assertEqual(second.read_bytes(), output.read_bytes())
         self.assertNotEqual(first.read_bytes(), output.read_bytes())
-        with self.database.session() as session:
-            session.scalar(
-                select(OutputAssembly).where(OutputAssembly.artifact_id == older.id)
-            ).settings_json = {"plan_revision_id": revisions[1]}
-        # Naming one of them selects it explicitly even while another of the
-        # same plan remains available.
-        selected = self.handlers.export(
-            {**payload, "expected_assembly_artifact_id": current.id},
-            mock.Mock(),
-            threading.Event(),
-        )
-        _selected, selected_output = self.artifacts.resolve(
-            selected["artifact_ids"][0]
-        )
-        self.assertEqual(second.read_bytes(), selected_output.read_bytes())
 
     def test_audiobook_exports_with_valid_contract_or_legacy_payload(self):
         original = self.prepare_audiobook()

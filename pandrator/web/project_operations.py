@@ -298,6 +298,18 @@ class TranslationProjectOperationService:
                             details={"speech_plan": public_speech_plan(state)},
                         )
 
+    @staticmethod
+    def _require_video_target(db, session_id):
+        from .source_resolution import resolve_media_source
+
+        media_resolution = resolve_media_source(db, session_id)
+        if media_resolution.artifact is None or not media_resolution.has_video:
+            raise ProjectOperationError(
+                "video_target_required",
+                "A dub_video refresh requires a video media target.",
+                409,
+            )
+
     def _refresh_execute_guard(self, db, branch_id, session_id, refresh_capture):
         branch = db.get(m.TranslationProjectBranch, branch_id)
         if branch is None or branch.session_id != session_id:
@@ -335,6 +347,8 @@ class TranslationProjectOperationService:
                 409,
                 details={"speech_plan": public_speech_plan(state)},
             )
+        if "dub_video" in list(refresh_capture.get("outputs") or []):
+            TranslationProjectOperationService._require_video_target(db, session_id)
         return artifact, state
 
     def _refresh_capture(
@@ -393,10 +407,24 @@ class TranslationProjectOperationService:
                         409,
                         details={"speech_plan": public_speech_plan(state)},
                     )
+                if "dub_video" in refresh_request["outputs"]:
+                    self._require_video_target(db, guard["session_id"])
                 selected_id = artifact.id
                 selected_hash = artifact.content_hash
                 from .export_contract import normalize_audio_mode
 
+                resolved_settings, _settings_hash = (
+                    self.services.workspace_settings.resolve_in_session(
+                        db, guard["session_id"]
+                    )
+                )
+                record = db.get(m.SessionRecord, guard["session_id"])
+                outcome = db.get(m.OutcomePlan, guard["session_id"])
+                stage_context = {
+                    "session_revision": record.revision if record else 0,
+                    "workflow_kind": record.workflow_kind if record else "",
+                    "outcome_revision": outcome.revision if outcome else 0,
+                }
                 output_settings = self.services.workspace_settings.get_in_session(
                     db, guard["session_id"], "output"
                 )["effective"]
@@ -412,18 +440,25 @@ class TranslationProjectOperationService:
                     else "dubbing_only"
                 )
             selection = refresh_selection_view(
-                self.services, guard["session_id"], state["revision_id"]
+                self.services,
+                guard["session_id"],
+                state["revision_id"],
+                resolved_snapshot=resolved_settings,
             )
             blocks_total = int(selection.get("total_count") or 0)
             blocks_to_generate = int(selection.get("generate_count") or 0)
             estimate = refresh_estimate(
-                self.services, guard["session_id"], blocks_to_generate
+                self.services,
+                guard["session_id"],
+                blocks_to_generate,
+                resolved_snapshot=resolved_settings,
             )
             tail_state = refresh_video_tail_state(
                 self.services,
                 guard["session_id"],
                 state["revision_id"],
                 list(refresh_request["outputs"]),
+                resolved_snapshot=resolved_settings,
             )
             if tail_state is not None:
                 raise ProjectOperationError(
@@ -432,53 +467,35 @@ class TranslationProjectOperationService:
                     409,
                     details=tail_state,
                 )
-            selected_providers: list[dict] = []
-            external_services: list[dict] = []
-            resource_locks: list[str] = []
-            required_confirmations: list[str] = []
-            if blocks_to_generate > 0:
-                from .workflow_plans import WorkflowExecutionPlanService
-                from .workflows import ResolvedWorkflowStage
-                from .workspace import generation_resource_keys
+            from .workflow_plans import WorkflowExecutionPlanService
+            from .workflows import ResolvedWorkflowStage
+            from .workspace import generation_resource_keys
 
-                with self.database.session() as settings_db:
-                    snapshot, _settings_hash = (
-                        self.services.workspace_settings.resolve_in_session(
-                            settings_db, guard["session_id"]
-                        )
-                    )
-                    record = settings_db.get(m.SessionRecord, guard["session_id"])
-                    outcome = settings_db.get(m.OutcomePlan, guard["session_id"])
-                    stage_context = {
-                        "session_revision": record.revision if record else 0,
-                        "workflow_kind": record.workflow_kind if record else "",
-                        "outcome_revision": outcome.revision if outcome else 0,
-                    }
-                resource_locks = generation_resource_keys(
-                    guard["session_id"], snapshot
-                )
-                selected_providers = (
-                    WorkflowExecutionPlanService._provider_disclosures(
-                        ResolvedWorkflowStage(
-                            job_kind="generation.run",
-                            payload={"resolved_settings_snapshot": snapshot},
-                            resource_keys=tuple(resource_locks),
-                            source_artifact_id=selected_id,
-                            source_content_hash=selected_hash,
-                            **stage_context,
-                        )
+            resource_locks = generation_resource_keys(
+                guard["session_id"], resolved_settings
+            )
+            selected_providers = (
+                WorkflowExecutionPlanService._provider_disclosures(
+                    ResolvedWorkflowStage(
+                        job_kind="generation.run",
+                        payload={"resolved_settings_snapshot": resolved_settings},
+                        resource_keys=tuple(resource_locks),
+                        source_artifact_id=selected_id,
+                        source_content_hash=selected_hash,
+                        **stage_context,
                     )
                 )
-                external_services = [
-                    item
-                    for item in selected_providers
-                    if WorkflowExecutionPlanService._is_external(item)
-                ]
-                if external_services:
-                    required_confirmations = [
-                        "external_provider",
-                        "estimated_cost_unknown",
-                    ]
+            )
+            external_services = [
+                item
+                for item in selected_providers
+                if WorkflowExecutionPlanService._is_external(item)
+            ]
+            required_confirmations = (
+                ["external_provider", "estimated_cost_unknown"]
+                if blocks_to_generate > 0 and external_services
+                else []
+            )
             public = {
                 "blocks_total": blocks_total,
                 "blocks_to_generate": blocks_to_generate,
