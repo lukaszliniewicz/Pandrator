@@ -294,6 +294,29 @@ class VideoExportCleanupTests(unittest.TestCase):
             current.id, exported.metadata_json.get("source_translation_artifact_id")
         )
 
+    def test_dub_video_does_not_fall_back_to_the_recording_translation(self):
+        # The recording is an earlier export made from translation A and the
+        # speech has no translation lineage: the dub has none either.
+        path = self.session_dir / "earlier.srt"
+        path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
+        earlier = self.artifacts.register(
+            path,
+            kind="srt",
+            role="translation",
+            session_id=self.session.id,
+            metadata={"language": "de"},
+        )
+        with self.database.session() as session:
+            row = session.get(Artifact, self.source.id)
+            row.metadata_json = {
+                **(row.metadata_json or {}),
+                "source_translation_artifact_id": earlier.id,
+            }
+            session.commit()
+        result = self.export()
+        exported, _path = self.artifacts.resolve(result["artifact_ids"][0])
+        self.assertIsNone(exported.metadata_json.get("source_translation_artifact_id"))
+
     def test_dub_video_lineage_is_null_without_an_audio_translation_lineage(self):
         from pandrator.web import models as m
         from pandrator.web.translation_branch_outputs import list_branch_outputs

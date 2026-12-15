@@ -173,6 +173,37 @@ class SoundtrackExportTests(unittest.TestCase):
                     expected, master.metadata_json.get("source_translation_artifact_id")
                 )
 
+    def test_dubbed_master_does_not_fall_back_to_the_recording_translation(self):
+        # The recording is an earlier export made from translation A and the
+        # speech has no translation lineage: a dubbed or mixed master has none.
+        from pandrator.web.models import Artifact
+
+        path = self.services.paths.uploads / "earlier.srt"
+        path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
+        earlier = self.services.artifacts.register(
+            path, kind="srt", role="translation", session_id=self.sid,
+            metadata={"language": "de"},
+        )
+        with self.services.database.session() as session:
+            row = session.get(Artifact, self.source.id)
+            row.metadata_json = {
+                **(row.metadata_json or {}),
+                "source_translation_artifact_id": earlier.id,
+            }
+            session.commit()
+        for audio_mode in ("dubbed", "mixed"):
+            with self.subTest(audio_mode=audio_mode):
+                master = ensure_soundtrack_master(
+                    self.handlers,
+                    session_id=self.sid,
+                    source=self.source,
+                    speech=self.speech,
+                    audio_mode=audio_mode,
+                    settings=self.settings,
+                    cancel_event=threading.Event(),
+                )
+                self.assertIsNone(master.metadata_json.get("source_translation_artifact_id"))
+
     def test_attached_cover_art_is_not_a_video_track(self):
         directory = Path(self.temp.name)
         for name, extra in (

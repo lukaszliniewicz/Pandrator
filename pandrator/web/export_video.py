@@ -710,10 +710,14 @@ def render_video_export(
             }
             if isinstance(source_translation_lineage, dict)
             and source_translation_lineage.get("artifact_id")
-            # Speech before the recording, as in the soundtrack: the recording
-            # (first among the audio parents) is only the timeline or the bed.
+            # A dub's lineage is its speech's, or none, as in the soundtrack:
+            # the recording is only the timeline or the bed, and the audio
+            # parents reach it through the soundtrack master's edges.
             else output_lineage_metadata(
-                context, [*audio_parent_ids[1:], *audio_parent_ids[:1]]
+                context,
+                [selection.dubbing_audio.id]
+                if audio_mode in {"dubbed", "mixed"} and selection.dubbing_audio is not None
+                else audio_parent_ids,
             )
         )
         return publish_video_export(
