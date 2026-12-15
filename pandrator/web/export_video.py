@@ -710,7 +710,11 @@ def render_video_export(
             }
             if isinstance(source_translation_lineage, dict)
             and source_translation_lineage.get("artifact_id")
-            else output_lineage_metadata(context, audio_parent_ids)
+            # Speech before the recording, as in the soundtrack: the recording
+            # (first among the audio parents) is only the timeline or the bed.
+            else output_lineage_metadata(
+                context, [*audio_parent_ids[1:], *audio_parent_ids[:1]]
+            )
         )
         return publish_video_export(
             context, render_destination, requested_destination,

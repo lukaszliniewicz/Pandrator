@@ -4011,6 +4011,7 @@ def test_refresh_export_uses_validated_settings_snapshot(case, monkeypatch):
     refresh_job = next(job for job in jobs(case) if job.kind == "outputs.refresh")
     original_resolve = WorkflowService.resolve_stage
     edited: list[bool] = []
+    resolved_payloads: list[dict] = []
 
     def edit_then_resolve(self, *args, **kwargs):
         if not edited:
@@ -4021,7 +4022,17 @@ def test_refresh_export_uses_validated_settings_snapshot(case, monkeypatch):
                 "output",
                 {"language": "de"},
             )
-        return original_resolve(self, *args, **kwargs)
+            # A subtitle limit set on the session after the refresh captured
+            # its settings is neither used nor reported as the export's source.
+            set_settings(
+                case,
+                branch["session_id"],
+                "subtitles",
+                {"max_cps": 15.0},
+            )
+        resolved = original_resolve(self, *args, **kwargs)
+        resolved_payloads.append(dict(resolved.payload))
+        return resolved
 
     monkeypatch.setattr(WorkflowService, "resolve_stage", edit_then_resolve)
     synthesized: list[str] = []
@@ -4082,6 +4093,11 @@ def test_refresh_export_uses_validated_settings_snapshot(case, monkeypatch):
     assert synthesized == ["speech"]
     assert captured_settings
     assert captured_settings[0].get("language") == "ja"
+    assert captured_settings[0].get("subtitle_max_cps") != 15.0
+    assert resolved_payloads
+    max_cps = resolved_payloads[0]["subtitle_settings_provenance"]["fields"]["max_cps"]
+    assert max_cps["origin"] != "session_override"
+    assert max_cps["supplied"] != 15.0
     with case.database.session() as db:
         job_row = db.get(m.Job, refresh_job.id)
         assert job_row.status == "succeeded", job_row.error_message

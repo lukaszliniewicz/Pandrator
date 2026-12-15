@@ -130,6 +130,49 @@ class SoundtrackExportTests(unittest.TestCase):
             cancel_event=event or threading.Event(),
         )
 
+    def test_dubbed_master_takes_the_speech_translation_not_the_recording(self):
+        # The recording is an earlier export made from translation A and the
+        # speech comes from B. A dubbed master plays only B's speech; a source
+        # master plays only the recording, so it keeps A.
+        from pandrator.web.models import Artifact
+
+        def register_translation(name):
+            path = self.services.paths.uploads / name
+            path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
+            return self.services.artifacts.register(
+                path, kind="srt", role="translation", session_id=self.sid,
+                metadata={"language": "de"},
+            )
+
+        earlier = register_translation("earlier.srt")
+        current = register_translation("current.srt")
+        database = self.services.database
+        with database.session() as session:
+            for artifact_id, translation_id in (
+                (self.source.id, earlier.id),
+                (self.speech.id, current.id),
+            ):
+                row = session.get(Artifact, artifact_id)
+                row.metadata_json = {
+                    **(row.metadata_json or {}),
+                    "source_translation_artifact_id": translation_id,
+                }
+            session.commit()
+        for audio_mode, expected in (("dubbed", current.id), ("source", earlier.id)):
+            with self.subTest(audio_mode=audio_mode):
+                master = ensure_soundtrack_master(
+                    self.handlers,
+                    session_id=self.sid,
+                    source=self.source,
+                    speech=self.speech,
+                    audio_mode=audio_mode,
+                    settings=self.settings,
+                    cancel_event=threading.Event(),
+                )
+                self.assertEqual(
+                    expected, master.metadata_json.get("source_translation_artifact_id")
+                )
+
     def test_attached_cover_art_is_not_a_video_track(self):
         directory = Path(self.temp.name)
         for name, extra in (

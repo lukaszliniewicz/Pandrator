@@ -260,6 +260,40 @@ class VideoExportCleanupTests(unittest.TestCase):
             )))
         self.assertEqual({self.source.id, self.speech.id, subtitle.id, sidecar_id}, parents)
 
+    def test_dub_video_takes_the_speech_translation_not_the_recording(self):
+        # The recording is an earlier export made from translation A, and the
+        # speech comes from translation B: the dubbed video carries B, the only
+        # translation anyone hears.
+        def register_translation(name):
+            path = self.session_dir / name
+            path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
+            return self.artifacts.register(
+                path,
+                kind="srt",
+                role="translation",
+                session_id=self.session.id,
+                metadata={"language": "de"},
+            )
+
+        earlier = register_translation("earlier.srt")
+        current = register_translation("current.srt")
+        with self.database.session() as session:
+            for artifact_id, translation_id in (
+                (self.source.id, earlier.id),
+                (self.speech.id, current.id),
+            ):
+                row = session.get(Artifact, artifact_id)
+                row.metadata_json = {
+                    **(row.metadata_json or {}),
+                    "source_translation_artifact_id": translation_id,
+                }
+            session.commit()
+        result = self.export()
+        exported, _path = self.artifacts.resolve(result["artifact_ids"][0])
+        self.assertEqual(
+            current.id, exported.metadata_json.get("source_translation_artifact_id")
+        )
+
     def test_dub_video_lineage_is_null_without_an_audio_translation_lineage(self):
         from pandrator.web import models as m
         from pandrator.web.translation_branch_outputs import list_branch_outputs

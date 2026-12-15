@@ -131,6 +131,7 @@ def resolve_workflow_stage_in_session(
     *,
     continuation: bool,
     resolved_snapshot: dict[str, Any] | None = None,
+    subtitle_settings_snapshot: dict[str, Any] | None = None,
 ) -> ResolvedWorkflowStage:
 
     # Resolve persisted defaults before the run is enqueued.  The resulting
@@ -528,8 +529,14 @@ def resolve_workflow_stage_in_session(
         from .export_subtitles import subtitle_profile
         from .workspace_settings import subtitle_settings_provenance
 
-        subtitle_snapshot = WorkspaceSettingsService(context.database()).get_in_session(
-            session, session_id, "subtitles"
+        # A caller that froze its settings also froze the subtitle layers they
+        # came from, so the provenance describes the values the export uses.
+        subtitle_snapshot = (
+            subtitle_settings_snapshot
+            if subtitle_settings_snapshot is not None
+            else WorkspaceSettingsService(context.database()).get_in_session(
+                session, session_id, "subtitles"
+            )
         )
         original_run = dict(settings or {})
         structured_subtitles = original_run.get("subtitles")

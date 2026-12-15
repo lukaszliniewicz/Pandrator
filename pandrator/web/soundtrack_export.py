@@ -430,8 +430,11 @@ def ensure_soundtrack_master(
                 "duration_ms": samples * 1000 / SAMPLE_RATE,
                 "tail_extension_ms": tail_extension_ms,
                 "language": settings.get("target_language") or settings.get("language"),
+                # The speech carries the translation; the recording gives the
+                # timeline or the original bed, so a recording that is itself an
+                # earlier export must not lend the soundtrack its translation.
                 **output_lineage_metadata(
-                    handler, [item.id for item in (source, speech) if item is not None]
+                    handler, [item.id for item in (speech, source) if item is not None]
                 ),
             },
         )

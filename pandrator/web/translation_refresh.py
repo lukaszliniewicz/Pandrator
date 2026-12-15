@@ -975,13 +975,25 @@ def capture_refresh_settings(
 def _validated_refresh_settings_snapshot(
     handler: Any, session_id: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
+    """Resolve and validate one stage's settings in a single snapshot."""
+    resolved, _subtitle_layers = _validated_refresh_settings_capture(
+        handler, session_id, payload
+    )
+    return resolved
+
+
+def _validated_refresh_settings_capture(
+    handler: Any, session_id: str, payload: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Resolve and validate one stage's settings in a single snapshot.
 
     The resolved snapshot is returned for the stage to use verbatim, so a
     settings edit committing after this snapshot cannot change what the
     stage publishes. The stored-layer fingerprint is compared in the same
     snapshot, keeping synthesis from invalidating the approval by changing
-    derived effective defaults.
+    derived effective defaults. The stored subtitle layers are read in the
+    same snapshot, so the export's subtitle provenance names where the
+    frozen values came from.
     """
     expected = str(payload.get("settings_fingerprint") or "")
     from .workspace_settings import WorkspaceSettingsService
@@ -995,7 +1007,10 @@ def _validated_refresh_settings_snapshot(
             raise RevisionConflict(
                 "The refresh settings changed after the refresh preview."
             )
-    return deepcopy(resolved)
+        subtitle_layers = settings_service.get_in_session(
+            session, session_id, "subtitles"
+        )
+    return deepcopy(resolved), deepcopy(subtitle_layers)
 
 
 def _export_payload_for(
@@ -1011,6 +1026,7 @@ def _export_payload_for(
     branch_id: str,
     generation_run_id: str | None = None,
     resolved_snapshot: dict[str, Any] | None = None,
+    subtitle_settings_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from .export_contract import export_uses_generated_audio
     from .workflows import WorkflowService
@@ -1025,6 +1041,7 @@ def _export_payload_for(
         stage_settings,
         continuation=False,
         resolved_snapshot=resolved_snapshot,
+        subtitle_settings_snapshot=subtitle_settings_snapshot,
     )
     export_payload = dict(resolved.payload)
     export_payload["_job_id"] = job_id
@@ -1407,8 +1424,8 @@ def run_refresh_outputs(
     ) -> list[str]:
         with handler.database.session() as session:
             _validate_refresh_job_state(session, payload, handler.paths)
-        export_settings_snapshot = _validated_refresh_settings_snapshot(
-            handler, session_id, payload
+        export_settings_snapshot, export_subtitle_layers = (
+            _validated_refresh_settings_capture(handler, session_id, payload)
         )
         export_payload = _export_payload_for(
             handler,
@@ -1422,6 +1439,7 @@ def run_refresh_outputs(
             branch_id=branch_id,
             generation_run_id=generation_run_id,
             resolved_snapshot=export_settings_snapshot,
+            subtitle_settings_snapshot=export_subtitle_layers,
         )
         with delivery_child_scope(delivery, "export", export_payload):
             exported = handler.export(
