@@ -9,6 +9,8 @@
 - **Inherited connections stay inherited.** When someone who may not set connections saves a project's settings, a connection the project only inherits from its workspace is not stored with them, so a later change to the workspace's connection still reaches the project.
 - **Updating.** No database changes; 0.18.2 can open the library again if you go back. The Manager and MCP are unchanged.
 
+**What this fixes.** In collaboration mode, 0.18.2 let any sign-in or token holding `app.credentials.write` set connection fields, but it did not check the workspace role. A member's own sign-in carries that scope, so a member could set connections, endpoints and credential references in a project's settings or inline with a run, and Pandrator then used them with the workspace's stored credentials. Single-owner installations were not affected. If you run collaboration mode, update, then review the connection settings in your projects: Pandrator keeps using values stored before the update.
+
 [Detailed changes](https://github.com/lukaszliniewicz/Pandrator/blob/v.0.18.3/docs/release-changes-0.18.3.md).
 
 Includes **Pandrator 0.18.3**, **MCP 0.9.3**, and **Manager 0.9.34**. Use the Windows or Linux Manager download to install or update; the Windows launcher is unsigned. `SHA256SUMS` covers release assets. GitHub's source archives are intended for developers.
