@@ -108,6 +108,7 @@ def register_generation_routes(
         if rejected := connection_scope_error(
             payload.settings,
             where="generation_plan",
+            workspace_id=None,
             session_id=session_id,
             flat_sections=GENERATION_SECTIONS,
         ):
@@ -657,6 +658,7 @@ def register_generation_routes(
             payload.run_override,
             payload.selected_segment_override,
             where="generation_run",
+            workspace_id=None,
             session_id=session_id,
             flat_sections=GENERATION_SECTIONS,
         ):
@@ -796,6 +798,7 @@ def register_generation_routes(
             payload.run_override,
             payload.selected_segment_override,
             where="generation_run",
+            workspace_id=None,
             session_id=session_id,
             flat_sections=GENERATION_SECTIONS,
         ):
@@ -870,6 +873,7 @@ def register_generation_routes(
             payload.run_override,
             payload.selected_segment_override,
             where="generation_run",
+            workspace_id=None,
             session_id=session_id,
             flat_sections=GENERATION_SECTIONS,
         ):
@@ -1037,6 +1041,7 @@ def register_generation_routes(
         if rejected := connection_scope_error(
             payload.run_override,
             where="output_assembly",
+            workspace_id=None,
             session_id=session_id,
             flat_sections=EXPORT_SECTIONS,
         ):

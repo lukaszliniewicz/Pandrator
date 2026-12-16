@@ -963,6 +963,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         if rejected := context.guards.connection_scope_error(
             payload.settings,
             where="agent_run",
+            workspace_id=None,
             session_id=session_id,
             flat_sections=STAGE_SETTING_SECTIONS["clean_source"],
         ):
@@ -2310,7 +2311,9 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         payload = RvcConvertRequest.model_validate(request.get_json(silent=True) or {})
         if rejected := inline_credential_error(payload.settings):
             return rejected
-        if rejected := context.guards.connection_scope_error(payload.settings, where="rvc_convert"):
+        if rejected := context.guards.connection_scope_error(
+            payload.settings, where="rvc_convert", workspace_id=workspace_id
+        ):
             return rejected
         with database.snapshot_session() as db_session:
             require_local_tool_inputs(

@@ -19,6 +19,8 @@ from pandrator.logic.tts_provider_switch import (
 
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
+from .access.workspace_policy import actor_manages_workspace
+from .accounts.execution_actor import current_execution_actor
 from .connection_fields import ReachFields, actor_is_trusted, reach_fields, require_stored_reach
 from .database import Database
 from .host_field_trust import host_workspace_trusted, require_trusted_host_fields
@@ -472,6 +474,11 @@ class WorkspaceSettingsService:
                 ),
                 host_workspace_trusted=lambda: host_workspace_trusted(
                     session, _session_workspace_id(session, session_id)
+                ),
+                manages_workspace=lambda: actor_manages_workspace(
+                    session,
+                    current_execution_actor.get(),
+                    _session_workspace_id(session, session_id),
                 ),
                 where=f"session_settings.{section}",
             )

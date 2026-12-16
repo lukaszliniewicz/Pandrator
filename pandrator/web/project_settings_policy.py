@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from .access.workspace_policy import actor_manages_workspace
 from .accounts.execution_actor import UserActor, current_execution_actor
 from .connection_fields import actor_may_configure_connections
 from .credential_identity import credential_namespace
@@ -145,8 +146,9 @@ def validate_project_speech_preferences(
 
     Call after session action proof, before storing a user layer. Ordinary
     delivery-only overrides do not need another namespace query. Trusted
-    internal callers keep advanced compatibility. In the original solo
-    namespace an actor holding ``app.credentials.write`` may configure a
+    internal callers keep advanced compatibility. Connection settings need
+    the workspace manage role: in the original solo namespace an actor holding
+    ``app.credentials.write`` who may manage that workspace may configure a
     connection; any other user or token may not add or change one, though it
     may resubmit the ``stored`` layer's existing fields unchanged.
     """
@@ -158,7 +160,10 @@ def validate_project_speech_preferences(
         workspace_id = settings_workspace_id(session, session_id=session_id)
         legacy = credential_namespace(session, workspace_id).legacy_host_access
     if legacy and (
-        actor_may_configure_connections()
+        (
+            actor_may_configure_connections()
+            and actor_manages_workspace(session, current_execution_actor.get(), workspace_id)
+        )
         or (
             stored is not None
             and not any(_connection_override(_changed_fields(layer, stored)) for layer in layers)

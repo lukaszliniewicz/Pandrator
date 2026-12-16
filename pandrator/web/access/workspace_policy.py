@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..accounts.actor_authorization import require_actor_in_session
 from ..accounts.credential_resources import credential_workspace_clause
+from ..accounts.execution_actor import ExecutionActor, UserActor
 from ..accounts.models import Workspace, WorkspaceMembership
 from .contracts import AccessContext, AccessDenied, ProjectAction, WorkspaceNotFound
 from .project_permissions import workspace_roles_for_action
@@ -166,6 +167,24 @@ def require_workspace_access(
     if row is None:
         raise WorkspaceNotFound()
     return _workspace_access(row, context)
+
+
+def actor_manages_workspace(
+    session: Session, actor: ExecutionActor | None, workspace_id: str | None
+) -> bool:
+    """Non-raising ``WorkspaceAction.MANAGE`` query on the access statement."""
+    if type(actor) is not UserActor or not workspace_id:
+        return False
+    context = AccessContext(actor)
+    statement = _workspace_statement(context, action=WorkspaceAction.MANAGE).where(
+        Workspace.id == workspace_id
+    )
+    with session.no_autoflush:
+        row = session.execute(statement).one_or_none()
+    return (
+        row is not None
+        and WorkspaceAction.MANAGE in _workspace_access(row, context).allowed_actions
+    )
 
 
 def workspace_payload(access: WorkspaceAccess) -> dict[str, Any]:
