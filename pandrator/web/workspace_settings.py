@@ -21,7 +21,13 @@ from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
 from .access.workspace_policy import actor_manages_workspace
 from .accounts.execution_actor import current_execution_actor
-from .connection_fields import ReachFields, actor_is_trusted, reach_fields, require_stored_reach
+from .connection_fields import (
+    ReachFields,
+    actor_is_trusted,
+    actor_may_configure_connections,
+    reach_fields,
+    require_stored_reach,
+)
 from .database import Database
 from .host_field_trust import host_workspace_trusted, require_trusted_host_fields
 from .models import (
@@ -75,6 +81,24 @@ def _session_workspace_id(
         ) is None:
             raise KeyError(session_id) from error
         raise
+
+
+def _drop_connection_fields(value: Any, dropped: frozenset[str], prefix: str = "") -> Any:
+    """Copy a settings value without the connection fields named by ``dropped``."""
+    if isinstance(value, Mapping):
+        result = {}
+        for key, item in value.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            if path in dropped:
+                continue
+            result[key] = _drop_connection_fields(item, dropped, path)
+        return result
+    if isinstance(value, list):
+        return [
+            _drop_connection_fields(item, dropped, f"{prefix}[{index}]")
+            for index, item in enumerate(value)
+        ]
+    return value
 
 
 def migrate_legacy_subtitle_settings(
@@ -449,8 +473,11 @@ class WorkspaceSettingsService:
         A submitted field counts only when it differs, types included, both
         from what this session resolves for it and from what its override
         already stores, so a value an authorised actor stored may be
-        resubmitted unchanged, as a patch of other fields does. Returns the
-        stored override.
+        resubmitted unchanged, as a patch of other fields does. A connection
+        field that only repeats the resolved value and is not already in the
+        stored override is not persisted for an actor who may not set
+        connection fields; it is stripped from ``value`` silently, in place.
+        Returns the stored override.
         """
         record = session.get(SessionSetting, (session_id, section))
         stored = record.value_json if record is not None else None
@@ -482,6 +509,27 @@ class WorkspaceSettingsService:
                 ),
                 where=f"session_settings.{section}",
             )
+            inherited = tuple(
+                path
+                for path in reach_fields(value).connection
+                if path not in against_resolved.connection
+                and path not in reach_fields(stored).connection
+            )
+            if (
+                inherited
+                and isinstance(value, dict)
+                and not (
+                    actor_may_configure_connections()
+                    and actor_manages_workspace(
+                        session,
+                        current_execution_actor.get(),
+                        _session_workspace_id(session, session_id),
+                    )
+                )
+            ):
+                stripped = _drop_connection_fields(value, frozenset(inherited))
+                value.clear()
+                value.update(stripped)
         return stored
 
     @staticmethod
