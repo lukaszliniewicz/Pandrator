@@ -164,7 +164,9 @@ class PrivateTranscriptionExecution:
         if not namespace.host_credentials_allowed and (host := reach_fields(runtime).host):
             # The provider record's settings may name an executable or model
             # file; only the original workspace's settings may do that.
-            raise HostFieldRefused(tuple(f"stt.{path}" for path in host), where="quick_transcription")
+            raise HostFieldRefused(
+                tuple(f"stt.{path}" for path in host), where="quick_transcription"
+            )
         if not namespace.legacy_host_access:
             for key in _CONNECTION_ALIASES:
                 runtime.pop(key, None)
@@ -201,11 +203,28 @@ class PrivateTranscriptionExecution:
             )
         )
 
+    def _require_trusted_host_fields(self, runtime) -> None:
+        """Refuse saved settings that name a host executable or model file.
+
+        Creation checks them, but an upload saved before that check existed
+        still carries what it captured.
+        """
+        with self.database.snapshot_session() as unit:
+            self.check_in_session(unit)
+            namespace = credential_namespace(unit, self.header.workspace_id)
+        if not namespace.host_credentials_allowed and (host := reach_fields(runtime).host):
+            refused = HostFieldRefused(
+                tuple(f"stt.{path}" for path in host), where="quick_transcription"
+            )
+            self._reject(refused)
+            raise refused
+
     def runtime_settings(self, settings):
         self.before_io()
         runtime = deepcopy(settings)
         engine = runtime.get("stt_engine") or runtime.get("stt_backend") or ""
         if not cloud_stt.is_cloud_stt_engine(engine):
+            self._require_trusted_host_fields(runtime)
             return runtime
         try:
             runtime = self._cloud_runtime(runtime)

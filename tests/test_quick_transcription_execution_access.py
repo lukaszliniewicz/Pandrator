@@ -488,3 +488,27 @@ def test_cloud_freezes_effective_scoped_identity_and_never_uses_named_host_env(
         assert latched.value is denied.value
         assert post.call_count == 2
         assert operation.settings == {"stt_engine": "whisper", "stt_language": "en"}
+
+
+@pytest.mark.parametrize("owner", ["original", "shared"])
+def test_saved_local_settings_use_a_host_field_only_from_the_original_workspace(private, owner):
+    """An upload whose settings were saved before 0.18.2 is checked again when it runs."""
+    from pandrator.web.connection_fields import HostFieldRefused
+
+    f = private
+    work = _work(f, user_id=f.initial.user_id if owner == "original" else None)
+    saved = {"stt_engine": "whisper", "stt_language": "en", "crispasr_executable": "/bin/sh"}
+    with f.database.immediate_session() as unit:
+        record = unit.get(m.QuickTranscription, work.identifier)
+        assert record is not None
+        record.settings_json = dict(saved)
+    with _bound(work):
+        operation = _prepare(f, work)
+        assert operation is not None
+        if owner == "original":
+            assert operation.runtime_settings(operation.settings) == saved
+            return
+        with pytest.raises(HostFieldRefused, match="stt.crispasr_executable"):
+            operation.runtime_settings(operation.settings)
+        with pytest.raises(HostFieldRefused):
+            operation.raise_if_failed()
