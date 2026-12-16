@@ -238,6 +238,19 @@ def _dependency(key: str, value: Any, ids: set[str]) -> bool:
     return False
 
 
+def _secret_count(value: Any) -> int:
+    """Non-empty secret fields anywhere in ``value``."""
+    if isinstance(value, dict):
+        kept = _secret_free(value)
+        return sum(
+            (1 if _nonempty(item) else 0) if key not in kept else _secret_count(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return sum(_secret_count(item) for item in value)
+    return 0
+
+
 def _settings(
     value: Any,
     defaults: Any,
@@ -273,6 +286,9 @@ def _settings(
                 if _nonempty(item) and item != default:
                     blockers.add(("destination_binding_required", section))
                     removed["connection"] = removed.get("connection", 0) + 1
+                    # Secrets inside the dropped entry still count as secrets.
+                    if secrets := _secret_count(item):
+                        removed["secret"] = removed.get("secret", 0) + secrets
             elif private_model_selector(item):
                 blockers.add(("unsupported_state", "custom_settings"))
             else:
