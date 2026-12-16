@@ -282,12 +282,19 @@ def test_no_effect_render_is_sample_equivalent_and_metadata_copy_keeps_timing(
             {"title": "After insertion", "start_ms": 0.625},
         ],
     }
+    removal = {"start_frame": 6, "end_frame": 8}
+    metadata["trailing_breath_removal"] = {"ranges": [removal]}
+    metadata["takes"][1]["trailing_breath_removal"] = removal
     inserted = _plan(
         10,
         [_clip("effect", anchor=5, source_frames=2, mode="insert")],
     )
     remapped = remap_audio_metadata(metadata, inserted)
 
+    assert remapped["base_trailing_breath_removal"]["ranges"] == [removal]
+    assert remapped["takes"][1]["base_trailing_breath_removal"] == removal
+    assert "trailing_breath_removal" not in remapped
+    assert "trailing_breath_removal" not in remapped["takes"][1]
     assert metadata["audio_timeline"]["total_frames"] == 10
     assert remapped["audio_timeline"]["total_frames"] == 12
     assert remapped["duration_ms"] == 2

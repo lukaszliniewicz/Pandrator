@@ -24,6 +24,7 @@ from .media_process import (
     resolve_ffmpeg_executable,
     run_media_process,
 )
+from .trailing_breath import apply_tail, detect_tail
 
 OUTPUT_FORMATS = {"wav", "mp3", "m4b", "opus", "flac"}
 STREAMING_BACKEND = "streaming"
@@ -79,6 +80,7 @@ class AudioAssemblyPart:
     crossfade_after_ms: int = 0
     label: str = ""
     internal_silences: tuple[AudioSilenceInsertion, ...] = ()
+    remove_breath: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "path", Path(self.path))
@@ -180,6 +182,8 @@ class AudioAssemblyResult:
     total_frames: int = 0
     part_start_frames: tuple[int, ...] = ()
     part_end_frames: tuple[int, ...] = ()
+    # Absolute output frames, including ramps, indexed by part.
+    breath_ranges: tuple[tuple[int, int] | None, ...] = ()
 
 
 def resolve_assembly_backend(explicit: str | None = None) -> str:
@@ -408,6 +412,8 @@ def _normalize_part(
         "-sn",
         "-dn",
     ]
+    # Keep FFmpeg fades before resampling so clean normalized takes remain
+    # bit-identical. Only this fallback analyzes the already faded tail.
     fade_filter = _fade_filter(part)
     if fade_filter:
         command.extend(["-af", fade_filter])
@@ -446,16 +452,39 @@ def _write_silence(
         remaining -= count
 
 
+def _breath_bounds(
+    encoding: AudioEncodingSettings,
+    frames: int,
+    insertions: tuple[tuple[int, int], ...],
+    read_tail: Callable[[int], bytes],
+) -> tuple[int, int] | None:
+    """Inspect only the last voice, in normalized source frame coordinates."""
+    start = max(insertions[-1][0] if insertions else 0, frames - 3 * encoding.sample_rate_hz)
+    if start >= frames:
+        return None
+    bounds = detect_tail(read_tail(start), encoding.sample_rate_hz, encoding.channels)
+    return None if bounds is None else (start + bounds[0], start + bounds[1])
+
+
+def _output_bounds(
+    bounds: tuple[int, int] | None, start: int, insertions: tuple[tuple[int, int], ...]
+) -> tuple[int, int] | None:
+    if bounds is None:
+        return None
+    shift = start + sum(duration for _, duration in insertions)
+    return shift + bounds[0], shift + bounds[1]
+
+
 def _copy_direct_pcm_wav(
     source: Path,
     writer: wave.Wave_write,
     *,
     encoding: AudioEncodingSettings,
     cancel_event: threading.Event | None,
-    internal_silences: tuple[AudioSilenceInsertion, ...] = (),
+    part: AudioAssemblyPart,
     fades: _LinearFades | None = None,
     before_io: Callable[[], None] | None = None,
-) -> int | None:
+) -> tuple[int, tuple[int, int] | None] | None:
     copied = 0
     if before_io is not None:
         before_io()
@@ -471,7 +500,16 @@ def _copy_direct_pcm_wav(
             or reader.getnchannels() != encoding.channels
         ):
             return None
-        insertions = silence_frame_offsets(internal_silences, encoding.sample_rate_hz, reader.getnframes())
+        insertions = silence_frame_offsets(part.internal_silences, encoding.sample_rate_hz, reader.getnframes())
+        bounds = None
+        if part.remove_breath:
+            def read_tail(start: int) -> bytes:
+                reader.setpos(start)
+                return reader.readframes(reader.getnframes() - start)
+
+            bounds = _breath_bounds(encoding, reader.getnframes(), insertions, read_tail)
+            reader.rewind()
+        output_bounds = _output_bounds(bounds, writer.tell(), insertions)
         source_position = 0
         for offset, silence_frames in (*insertions, (reader.getnframes(), 0)):
             while source_position < offset:
@@ -481,6 +519,11 @@ def _copy_direct_pcm_wav(
                 if not frames:
                     raise MediaProcessError("Source PCM ended before its declared frame bounds.")
                 count = len(frames) // (encoding.sample_width_bytes * encoding.channels)
+                if bounds is not None and source_position + count > bounds[0]:
+                    frames = apply_tail(
+                        frames, encoding.sample_rate_hz, encoding.channels, bounds, source_position,
+                        ends_at_eof=bounds[1] == reader.getnframes(),
+                    )
                 if fades is not None:
                     frames = fades.apply(frames, source_position, encoding.channels)
                 writer.writeframesraw(frames)
@@ -489,7 +532,7 @@ def _copy_direct_pcm_wav(
             _write_silence(writer, silence_frames, encoding.sample_width_bytes * encoding.channels,
                            cancel_event=cancel_event)
             copied += silence_frames
-    return copied
+    return copied, output_bounds
 
 
 def _copy_normalized_wav(
@@ -498,15 +541,15 @@ def _copy_normalized_wav(
     *,
     encoding: AudioEncodingSettings,
     cancel_event: threading.Event | None,
-    internal_silences: tuple[AudioSilenceInsertion, ...] = (),
+    part: AudioAssemblyPart,
     before_io: Callable[[], None] | None = None,
-) -> int:
+) -> tuple[int, tuple[int, int] | None]:
     copied = _copy_direct_pcm_wav(
         source,
         writer,
         encoding=encoding,
         cancel_event=cancel_event,
-        internal_silences=internal_silences,
+        part=part,
         before_io=before_io,
     )
     if copied is None:
@@ -575,6 +618,7 @@ def _assemble_streaming(
     part_durations: list[int] = []
     part_start_frames: list[int] = []
     part_end_frames: list[int] = []
+    breath_ranges: list[tuple[int, int] | None] = []
     total_frames = 0
 
     if before_io is not None:
@@ -606,16 +650,16 @@ def _assemble_streaming(
                 for chapter_index in chapters_by_part.get(index, ()):
                     chapter_starts[chapter_index] = actual_start_ms
 
-                copied_frames = _copy_direct_pcm_wav(
+                copied = _copy_direct_pcm_wav(
                     part.path,
                     writer,
                     encoding=encoding,
                     cancel_event=cancel_event,
-                    internal_silences=part.internal_silences,
+                    part=part,
                     fades=_LinearFades.for_part(part, encoding.sample_rate_hz),
                     before_io=before_io,
                 )
-                if copied_frames is None:
+                if copied is None:
                     normalized = temporary_path / f"part-{index + 1:06d}.wav"
                     _normalize_part(
                         part,
@@ -625,15 +669,17 @@ def _assemble_streaming(
                         cancel_event=cancel_event,
                         before_io=before_io,
                     )
-                    copied_frames = _copy_normalized_wav(
+                    copied = _copy_normalized_wav(
                         normalized,
                         writer,
                         encoding=encoding,
                         cancel_event=cancel_event,
-                        internal_silences=part.internal_silences,
+                        part=part,
                         before_io=before_io,
                     )
                     normalized.unlink(missing_ok=True)
+                copied_frames, bounds = copied
+                breath_ranges.append(bounds)
                 part_durations.append(
                     int(round(copied_frames * 1000 / encoding.sample_rate_hz))
                 )
@@ -685,6 +731,7 @@ def _assemble_streaming(
         total_frames=total_frames,
         part_start_frames=tuple(part_start_frames),
         part_end_frames=tuple(part_end_frames),
+        breath_ranges=tuple(breath_ranges),
     )
 
 
@@ -710,6 +757,7 @@ def _assemble_pydub(
     part_durations: list[int] = []
     part_start_frames: list[int] = []
     part_end_frames: list[int] = []
+    breath_ranges: list[tuple[int, int] | None] = []
     for index, part in enumerate(plan.parts):
         if cancel_event is not None and cancel_event.is_set():
             raise MediaProcessCancelled("Audio assembly was canceled.")
@@ -729,11 +777,29 @@ def _assemble_pydub(
             .set_channels(encoding.channels)
             .set_sample_width(encoding.sample_width_bytes)
         )
+        bounds = None
+        if part.remove_breath:
+            count = int(audio.frame_count())
+            boundaries = silence_frame_offsets(part.internal_silences, encoding.sample_rate_hz, count)
+            pcm = cast(bytes, audio.raw_data)
+            bounds = _breath_bounds(
+                encoding, count, boundaries,
+                lambda start, data=pcm, width=audio.frame_width: data[start * width:],
+            )
+            if bounds is not None:
+                audio = audio._spawn(apply_tail(
+                    pcm, encoding.sample_rate_hz, encoding.channels, bounds, ends_at_eof=bounds[1] == count,
+                ))
         if part.fade_in_ms:
             audio = audio.fade_in(min(part.fade_in_ms, len(audio)))
         if part.fade_out_ms:
             audio = audio.fade_out(min(part.fade_out_ms, len(audio)))
-        offsets = silence_frame_offsets(part.internal_silences, encoding.sample_rate_hz, int(audio.frame_count()))
+        # Pydub fades can round the last partial millisecond away.
+        rendered_frames = int(audio.frame_count())
+        if bounds is not None:
+            bounds = (bounds[0], min(bounds[1], rendered_frames))
+        offsets = silence_frame_offsets(part.internal_silences, encoding.sample_rate_hz, rendered_frames)
+        breath_ranges.append(_output_bounds(bounds, part_start_frames[-1], offsets))
         if offsets:
             chunks = []
             previous = 0
@@ -776,6 +842,7 @@ def _assemble_pydub(
         total_frames=int(combined.frame_count()),
         part_start_frames=tuple(part_start_frames),
         part_end_frames=tuple(part_end_frames),
+        breath_ranges=tuple(breath_ranges),
     )
 
 
