@@ -373,7 +373,10 @@ def test_interrupted_or_expressive_endings_keep_their_audio():
     from pandrator.web.workflow_output_assembly import _allows_breath_removal
 
     assert _allows_breath_removal("Done.", None, "Done.")
-    for text in ('"Wait!"', "Why?", "Well...", "But\u2014", "[sigh]", "「本当？」", "待って！", "لماذا؟", "« Tu viens ?\u00a0»"):
+    for text in (
+        '"Wait!"', "Why?", "Well...", "But\u2014", "[sigh]", "「本当？」", "待って！", "لماذا؟",
+        "« Tu viens ?\u00a0»", "„Warum?“", "»Halt!«", "‚Warum?‘",
+    ):
         assert not _allows_breath_removal(text, None, "Done.")
         assert not _allows_breath_removal("Done.", text, "Done.")
         assert not _allows_breath_removal("Done.", None, text)

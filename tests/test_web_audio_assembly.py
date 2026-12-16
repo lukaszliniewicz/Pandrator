@@ -838,16 +838,29 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         # belongs to another speaker even when the pause is zero.
         source_id = second_row["artifact_id"]
         onset = voice.size + pause.size
-        for policy in (None, "assembly-v1"):
+        from pandrator.logic.speech_performance import compile_for_provider
+
+        for policy in (None, "assembly-v1", "expressive-source", "expressive-prepared"):
             parts = [
                 {"speaker": "Alice", "start_frame": 0, "end_frame": onset},
                 {"speaker": "Bob", "start_frame": onset, "end_frame": tail.size},
             ]
-            if policy:
+            if policy == "assembly-v1":
                 for part in parts:
                     part.update(silence_policy=policy, sample_rate_hz=rate, silence_before_ms=0)
             with self.database.session() as session:
-                session.get(Artifact, source_id).metadata_json = {"render_parts": parts}
+                source = session.get(Artifact, source_id)
+                if policy in ("expressive-source", "expressive-prepared"):
+                    segment = plan_blocks.block_by_id(session, second_row["segment_id"])
+                    segment.text = "Second?" if policy == "expressive-source" else "Second."
+                    prepared = compile_for_provider(
+                        "Second?" if policy == "expressive-prepared" else "Second.",
+                        {"service": "audio_cpp", "xtts_model": "breeze_tts_2_q8_0", "language": "en"},
+                        {"adapter": "audio_cpp"},
+                    )
+                    source.metadata_json = {"synthesized_text": prepared.input}
+                else:
+                    source.metadata_json = {"render_parts": parts}
             queued = self.generation.create_assembly(
                 self.record.id, generation_run_id=run_id, run_override={
                     "audio": {
@@ -862,7 +875,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             )
             artifact, path = ArtifactService(self.database, self.paths).resolve(result["artifact_id"])
             summary = artifact.metadata_json[key]
-            self.assertEqual(2 if policy else 1, summary["eligible_count"])
+            self.assertEqual(2 if policy == "assembly-v1" else 1, summary["eligible_count"])
             self.assertEqual(0, summary["removed_count"])
             self.assertEqual([], summary["ranges"])
             self.assertNotIn(key, artifact.metadata_json["takes"][1])

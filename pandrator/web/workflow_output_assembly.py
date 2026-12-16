@@ -70,7 +70,7 @@ def _allows_breath_removal(*texts: str | None) -> bool:
         if not isinstance(value, str):
             continue
         end = len(value)
-        while end and (value[end - 1].isspace() or value[end - 1] in "\"'’”»」』"):
+        while end and (value[end - 1].isspace() or value[end - 1] in "\"'’”»」』“«‘"):
             end -= 1
         if value[:end].endswith(
             ("...", "…", "-", "–", "—", "!", "?", "！", "？", "؟", "]", ")", "）", ">")

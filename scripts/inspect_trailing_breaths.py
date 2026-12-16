@@ -25,7 +25,7 @@ def inspect_take(path: Path, previews: Path | None, index: int) -> dict:
             with target.open("xb") as stream, wave.open(stream, "wb") as writer:
                 writer.setparams((channels, 2, rate, 0, "NONE", ""))
                 writer.writeframes(pcm)
-                writer.writeframes(bytes(rate * channels))
+                writer.writeframes(bytes((rate // 2) * channels * 2))
                 writer.writeframes(apply_tail(
                     pcm, rate, channels, bounds, ends_at_eof=bounds[1] * channels * 2 == len(pcm),
                 ))
