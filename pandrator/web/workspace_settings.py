@@ -83,6 +83,32 @@ def _session_workspace_id(
         raise
 
 
+_ABSENT = object()
+
+
+def _value_at(value: Any, path: str) -> Any:
+    for key in path.split("."):
+        if not isinstance(value, Mapping) or key not in value:
+            return _ABSENT
+        value = value[key]
+    return value
+
+
+def _inherited_paths(value: Any, resolved: Any, inherited: tuple[str, ...]) -> frozenset[str]:
+    """Mapping paths to drop from ``value`` so that they inherit again.
+
+    Layers replace a list whole when they merge, so an inherited entry inside a
+    list goes only with its whole list, and only when the list repeats the
+    resolved one exactly; a list the actor changed keeps its entries.
+    """
+    dropped: set[str] = set()
+    for path in inherited:
+        container = path.split("[", 1)[0]
+        if container == path or _value_at(value, container) == _value_at(resolved, container):
+            dropped.add(container)
+    return frozenset(dropped)
+
+
 def _drop_connection_fields(value: Any, dropped: frozenset[str], prefix: str = "") -> Any:
     """Copy a settings value without the connection fields named by ``dropped``."""
     if isinstance(value, Mapping):
@@ -476,7 +502,8 @@ class WorkspaceSettingsService:
         resubmitted unchanged, as a patch of other fields does. A connection
         field that only repeats the resolved value and is not already in the
         stored override is not persisted for an actor who may not set
-        connection fields; it is stripped from ``value`` silently, in place.
+        connection fields; it is stripped from ``value`` silently, in place
+        (inside a list, with its whole list when that repeats the resolved one).
         Returns the stored override.
         """
         record = session.get(SessionSetting, (session_id, section))
@@ -527,7 +554,9 @@ class WorkspaceSettingsService:
                     )
                 )
             ):
-                stripped = _drop_connection_fields(value, frozenset(inherited))
+                stripped = _drop_connection_fields(
+                    value, _inherited_paths(value, resolved.get(section, {}), inherited)
+                )
                 value.clear()
                 value.update(stripped)
         return stored

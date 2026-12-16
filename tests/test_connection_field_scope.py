@@ -584,8 +584,8 @@ def test_unrelated_edits_keep_working_after_the_owner_stored_a_connection_field(
 def test_legacy_tts_routing_overrides_need_the_scope_but_stored_ones_survive_edits(case):
     f = _legacy(case)
     routing = {"preview_service_id": "audio_cpp"}
-    response = _write(case, f, f.plain, "tts", routing)
-    assert body(response, 422)["error"]["code"] == "validation_error"
+    for method in ("put", "patch"):
+        _assert_denied(_write(case, f, f.plain, "tts", routing, method), "preview_service_id")
     body(_write(case, f, f.scoped, "tts", routing))
     body(_write(case, f, f.plain, "tts", {"speed": 1.1}, "patch"))
     stored = f.services.workspace_settings.get(f.session, "tts")["override"]
@@ -1457,6 +1457,59 @@ def test_resubmitting_the_inherited_endpoint_does_not_store_it_for_a_member(case
     )
     override = shared.services.workspace_settings.get(shared.session, "stt")["override"]
     assert override["stt_api_base"] == "https://changed.invalid" and override["stt_threads"] == 4
+
+
+def test_an_inherited_reference_in_a_list_goes_only_with_its_whole_list(case, monkeypatch):
+    shared = _shared(case, monkeypatch)
+    members = shared.members
+    inherited = {"options": {"refs": ["plain", "env:TEAM_KEY"]}}
+    body(
+        put_setting(
+            members.owner,
+            members.oh,
+            "defaults.translation",
+            inherited,
+            workspace=members.workspace_id,
+        )
+    )
+
+    def override():
+        return shared.services.workspace_settings.get(shared.session, "translation")["override"]
+
+    layer = {**inherited, "glossary": "Revised"}
+    body(_team_write(shared, members.alice, members.ah, "translation", layer))
+    assert override().get("options", {}) == {} and override()["glossary"] == "Revised"
+    resolved = members.alice.post(
+        f"/api/v1/sessions/{shared.session}/settings/resolve",
+        json={"sections": ["translation"]},
+        headers=members.ah,
+    )
+    assert body(resolved)["value"]["translation"]["options"] == inherited["options"]
+    # A list the member changed is the member's own; the entry it repeats stays in it.
+    edited = {"options": {"refs": ["edited", "env:TEAM_KEY"]}}
+    body(_team_write(shared, members.alice, members.ah, "translation", edited))
+    assert override()["options"] == edited["options"]
+
+
+def test_a_project_speech_connection_refusal_names_the_scope_or_the_role(case, monkeypatch):
+    from pandrator.web import project_settings_policy
+
+    f = _legacy(case)
+    selected = {"preview_service_id": "audio_cpp"}
+    refused = f.api.post(
+        f"/api/v1/sessions/{f.session}/generation-runs",
+        json={"run_override": {"tts": selected}},
+        headers=f.plain,
+    )
+    _assert_denied(refused, "preview_service_id")
+    assert "required" not in body(refused, 403)["error"]["details"]
+    monkeypatch.setattr(project_settings_policy, "actor_manages_workspace", lambda *_: False)
+    error = body(_write(case, f, f.scoped, "tts", selected), 403)["error"]
+    assert error["details"]["required"] == "workspace_manager"
+    monkeypatch.undo()
+    body(_write(case, f, f.scoped, "tts", selected))
+    stored = f.services.workspace_settings.get(f.session, "tts")["override"]
+    assert stored["preview_service_id"] == "audio_cpp"
 
 
 def test_stored_tts_layer_stays_refused_in_a_shared_workspace(case, monkeypatch):
