@@ -22,9 +22,12 @@ from .access.current_session_policy import require_current_session_access
 from .access.workspace_policy import actor_manages_workspace
 from .accounts.execution_actor import current_execution_actor
 from .connection_fields import (
+    FieldPath,
     ReachFields,
     actor_is_trusted,
     actor_may_configure_connections,
+    inherited_connection_paths,
+    lookup,
     reach_fields,
     require_stored_reach,
     same_value,
@@ -84,57 +87,34 @@ def _session_workspace_id(
         raise
 
 
-_ABSENT = object()
-
-
-def _value_at(value: Any, path: str) -> Any:
-    for key in path.split("."):
-        if not isinstance(value, Mapping) or key not in value:
-            return _ABSENT
-        value = value[key]
-    return value
-
-
-def _inherited_paths(value: Any, resolved: Any, inherited: tuple[str, ...]) -> frozenset[str]:
-    """Mapping paths to drop from ``value`` so that they inherit again.
+def _inherited_fields(value: Any, resolved: Any, paths: tuple[FieldPath, ...]) -> set[FieldPath]:
+    """The fields to leave out of ``value`` so that they inherit again.
 
     Layers replace a list whole when they merge, so an inherited entry inside a
     list goes only with its whole list, and only when the list repeats the
     resolved one exactly, types included; a list the actor changed keeps its
-    entries, as does one this lookup cannot find on both sides (under a key
-    that holds a dot, say).
+    entries.
     """
-    dropped: set[str] = set()
-    for path in inherited:
-        container = path.split("[", 1)[0]
-        if container == path:
-            dropped.add(container)
-            continue
-        submitted = _value_at(value, container)
-        if (
-            submitted is not _ABSENT
-            and (resolved_value := _value_at(resolved, container)) is not _ABSENT
-            and same_value(submitted, resolved_value)
-        ):
-            dropped.add(container)
-    return frozenset(dropped)
+    dropped: set[FieldPath] = set()
+    for path in paths:
+        index = next((i for i, part in enumerate(path) if isinstance(part, int)), None)
+        if index is None:
+            dropped.add(path)
+        elif index and same_value(lookup(value, path[:index]), lookup(resolved, path[:index])):
+            dropped.add(path[:index])
+    return dropped
 
 
-def _drop_connection_fields(value: Any, dropped: frozenset[str], prefix: str = "") -> Any:
-    """Copy a settings value without the connection fields named by ``dropped``."""
+def _without(value: Any, dropped: set[FieldPath], path: FieldPath = ()) -> Any:
+    """Copy a settings value without the fields at exactly the ``dropped`` paths."""
     if isinstance(value, Mapping):
-        result = {}
-        for key, item in value.items():
-            path = f"{prefix}.{key}" if prefix else str(key)
-            if path in dropped:
-                continue
-            result[key] = _drop_connection_fields(item, dropped, path)
-        return result
+        return {
+            key: _without(item, dropped, (*path, str(key)))
+            for key, item in value.items()
+            if (*path, str(key)) not in dropped
+        }
     if isinstance(value, list):
-        return [
-            _drop_connection_fields(item, dropped, f"{prefix}[{index}]")
-            for index, item in enumerate(value)
-        ]
+        return [_without(item, dropped, (*path, index)) for index, item in enumerate(value)]
     return value
 
 
@@ -547,12 +527,7 @@ class WorkspaceSettingsService:
                 ),
                 where=f"session_settings.{section}",
             )
-            inherited = tuple(
-                path
-                for path in reach_fields(value).connection
-                if path not in against_resolved.connection
-                and path not in reach_fields(stored).connection
-            )
+            inherited = inherited_connection_paths(value, resolved.get(section, {}), stored)
             if (
                 inherited
                 and isinstance(value, dict)
@@ -565,8 +540,8 @@ class WorkspaceSettingsService:
                     )
                 )
             ):
-                stripped = _drop_connection_fields(
-                    value, _inherited_paths(value, resolved.get(section, {}), inherited)
+                stripped = _without(
+                    value, _inherited_fields(value, resolved.get(section, {}), inherited)
                 )
                 value.clear()
                 value.update(stripped)

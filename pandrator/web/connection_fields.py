@@ -396,6 +396,21 @@ def reach_fields(new: Any, baseline: Any = _MISSING) -> ReachFields:
     return ReachFields(tuple(connection), tuple(host))
 
 
+def inherited_connection_paths(new: Any, resolved: Any, stored: Any) -> tuple[FieldPath, ...]:
+    """Connection fields in ``new`` that repeat ``resolved`` exactly and ``stored`` does not hold.
+
+    Structured paths, so that a key holding a dot is never confused with a
+    nested one.
+    """
+    return tuple(
+        path
+        for path, is_host in _walk(new, ())
+        if not is_host
+        and same_value(lookup(new, path), lookup(resolved, path))
+        and lookup(stored, path) is _MISSING
+    )
+
+
 def connection_field_paths(value: Any) -> tuple[str, ...]:
     """Dotted paths of every field of either tier set in a JSON-like value."""
     found = reach_fields(value)

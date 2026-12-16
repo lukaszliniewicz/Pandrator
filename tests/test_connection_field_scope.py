@@ -1515,6 +1515,27 @@ def test_a_list_changed_by_type_or_under_a_dotted_key_stays_the_members(case, mo
         assert same_value(stored["options"], edited["options"]), stored
 
 
+def test_stripping_an_inherited_field_keeps_a_setting_with_the_same_display_path(
+    case, monkeypatch
+):
+    shared = _shared(case, monkeypatch)
+    members = shared.members
+    inherited = {"options": {"x": {"y": "env:TEAM_KEY"}, "refs": ["plain", "env:TEAM_KEY"]}}
+    body(
+        put_setting(
+            members.owner,
+            members.oh,
+            "defaults.translation",
+            inherited,
+            workspace=members.workspace_id,
+        )
+    )
+    layer = {"options": {**inherited["options"], "x.y": "ordinary", "z.refs": ["edited"]}}
+    body(_team_write(shared, members.alice, members.ah, "translation", layer))
+    stored = shared.services.workspace_settings.get(shared.session, "translation")["override"]
+    assert stored["options"] == {"x": {}, "x.y": "ordinary", "z.refs": ["edited"]}
+
+
 def test_a_project_speech_connection_refusal_names_the_scope_or_the_role(case, monkeypatch):
     from pandrator.web import project_settings_policy
 
