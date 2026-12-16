@@ -1418,6 +1418,52 @@ def test_quick_transcription_uses_host_fields_only_from_the_original_workspace(c
     )
 
 
+def test_quick_transcription_saved_before_the_check_is_refused_at_start(case, monkeypatch):
+    import hashlib
+
+    from pandrator.web import models as m
+    from tests.test_evidence_access_routes import headers
+
+    shared = _shared(case, monkeypatch)
+    members = shared.members
+    content = b"RIFF" + bytes(60)
+    created = body(
+        members.alice.post(
+            "/api/v1/transcriptions",
+            json={
+                "filename": "private.wav",
+                "size_bytes": len(content),
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "engine": "whisper",
+                "language": "en",
+            },
+            headers=headers(members.ah, "quick-saved-before"),
+        ),
+        201,
+    )
+    identifier = created["id"]
+    body(
+        members.alice.put(
+            f"/api/v1/transcriptions/{identifier}/chunks/0", data=content, headers=members.ah
+        )
+    )
+    # As an upload saved before host fields were checked at creation would hold it.
+    with shared.services.database.immediate_session() as unit:
+        record = unit.get(m.QuickTranscription, identifier)
+        assert record is not None
+        record.settings_json = {**record.settings_json, "crispasr_executable": "/bin/sh"}
+    _assert_refused_at_run_time(
+        members.alice.post(
+            f"/api/v1/transcriptions/{identifier}/start", json={}, headers=members.ah
+        ),
+        "stt.crispasr_executable",
+    )
+    with shared.services.database.snapshot_session() as unit:
+        record = unit.get(m.QuickTranscription, identifier)
+        assert record is not None
+        assert record.job_id is None and record.state == "uploading"
+
+
 def test_voice_sample_transcription_uses_no_shared_workspace_host_field(case, monkeypatch):
     from pandrator.web.connection_fields import HostFieldRefused
     from pandrator.web.voice_sample_transcription import capture_voice_transcription_settings

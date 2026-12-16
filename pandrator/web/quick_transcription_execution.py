@@ -164,9 +164,11 @@ class PrivateTranscriptionExecution:
         if not namespace.host_credentials_allowed and (host := reach_fields(runtime).host):
             # The provider record's settings may name an executable or model
             # file; only the original workspace's settings may do that.
-            raise HostFieldRefused(
+            refused = HostFieldRefused(
                 tuple(f"stt.{path}" for path in host), where="quick_transcription"
             )
+            self._reject(refused)
+            raise refused
         if not namespace.legacy_host_access:
             for key in _CONNECTION_ALIASES:
                 runtime.pop(key, None)

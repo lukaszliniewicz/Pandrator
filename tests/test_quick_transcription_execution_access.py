@@ -512,3 +512,33 @@ def test_saved_local_settings_use_a_host_field_only_from_the_original_workspace(
             operation.runtime_settings(operation.settings)
         with pytest.raises(HostFieldRefused):
             operation.raise_if_failed()
+
+
+def test_a_cloud_provider_record_host_field_refusal_is_kept_for_the_job(private):
+    from pandrator.web.connection_fields import HostFieldRefused
+
+    f = private
+    work = _work(f)
+    engine = "azure_mai_transcribe_1_5"
+    profile = {
+        "id": engine,
+        "enabled": True,
+        "api_base": "https://private-one.cognitiveservices.azure.com",
+        "settings": {"crispasr_executable": "/bin/sh"},
+    }
+    with f.database.immediate_session() as unit:
+        unit.add(
+            m.WorkspaceSetting(
+                workspace_id=work.home,
+                key="services.stt",
+                value_json={"provider_configs": [profile]},
+            )
+        )
+    with _bound(work):
+        operation = _prepare(f, work)
+        assert operation is not None
+        with pytest.raises(HostFieldRefused, match="stt.crispasr_executable") as refused:
+            operation.runtime_settings({"stt_engine": engine, "stt_language": "en"})
+        with pytest.raises(HostFieldRefused) as latched:
+            operation.raise_if_failed()
+        assert latched.value is refused.value

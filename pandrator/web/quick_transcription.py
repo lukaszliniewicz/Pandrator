@@ -613,6 +613,19 @@ class QuickTranscriptionService:
                     "Upload the complete source before transcription.",
                     409,
                 )
+            # Saved settings are checked again before any attempt is spent on
+            # them: an upload saved before creation checked host fields keeps
+            # what it captured. The worker checks them once more.
+            saved = dict(record.settings_json or {})
+            saved.pop(_SELECTION_KEY, None)
+            require_trusted_host_fields(
+                session,
+                owner.workspace_id,
+                resolved={"stt": saved},
+                inline={},
+                stored={"stt": saved},
+                where="quick_transcription",
+            )
             directory = self._directory(record.id)
             source = directory / f"source{record.source_suffix}"
             digest = hashlib.sha256()
