@@ -66,6 +66,7 @@ def register_workflow_plan_routes(
         scope_error = context.guards.connection_scope_error(
             payload.overrides,
             where="workflow_plan",
+            workspace_id=None,
             session_id=session_id,
             flat_sections=tuple(
                 stage_requested_sections(stage_key_from_input(payload.target_stage))

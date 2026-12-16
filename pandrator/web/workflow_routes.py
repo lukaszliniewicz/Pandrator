@@ -248,6 +248,7 @@ def register_workflow_session_routes(
         if rejected := context.connection_scope_error(
             settings,
             where="stage_run",
+            workspace_id=None,
             session_id=session_id,
             flat_sections=tuple(stage_requested_sections(stage_key)),
         ):
