@@ -14,6 +14,7 @@ from pandrator.runtime import DataPaths
 from pandrator.web.accounts.identity import initial_personal_workspace
 
 from .access.contracts import AccessContext
+from .connection_fields import ReachFields, reach_fields, require_stored_reach
 from .credentials import (
     contains_inline_secret,
     prepare_stt_settings_for_storage,
@@ -21,6 +22,7 @@ from .credentials import (
     redact_inline_secrets,
 )
 from .database import Database
+from .host_field_trust import host_workspace_trusted
 from .models import (
     AppSetting,
     AppSettingHistory,
@@ -28,7 +30,7 @@ from .models import (
     WorkspaceSettingHistory,
     utcnow,
 )
-from .settings_access import SettingsScopeInvalid, require_settings_access
+from .settings_access import SERVICE_SETTING_KEYS, SettingsScopeInvalid, require_settings_access
 from .settings_identity import (
     HOST_SETTING_KEYS,
     settings_workspace_id,
@@ -216,6 +218,23 @@ class GlobalSettingsService:
                         "The setting changed in another client.",
                         409,
                     )
+            if not is_host_setting:
+                # Defaults and other workspace keys may select connections. Only
+                # a credential-scoped actor may add or change a connection field,
+                # and only the administrator, in the original workspace, a host
+                # executable or file path. Service catalogues already need the
+                # credentials scope; their provider records may still not carry
+                # a host field from any other workspace.
+                found = reach_fields(value, record.value_json if record is not None else {})
+                if setting_key in SERVICE_SETTING_KEYS:
+                    found = ReachFields(host=found.host)
+                require_stored_reach(
+                    found,
+                    host_workspace_trusted=lambda: host_workspace_trusted(
+                        session, actual_workspace_id
+                    ),
+                    where=f"settings.{setting_key}",
+                )
             prepared_value = (
                 prepare_tts_settings_for_storage(
                     session,

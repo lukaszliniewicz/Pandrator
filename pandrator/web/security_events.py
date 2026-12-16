@@ -141,11 +141,15 @@ class SecurityEventSink:
             self._warn_once()
             return False
         if self._target == "stdout":
+            stream = sys.stdout
             try:
-                written = sys.stdout.write(line)
+                written = stream.write(line)
                 if written is not None and written != len(line):
                     raise OSError("short stdout write")
-            except (OSError, ValueError):
+                # A pipe (systemd, a container log driver) is block-buffered:
+                # without a flush, events wait in memory and die with the process.
+                stream.flush()
+            except (AttributeError, OSError, ValueError):
                 self._warn_once()
                 return False
             return True

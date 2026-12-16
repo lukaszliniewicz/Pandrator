@@ -151,7 +151,7 @@ def test_non_tts_native_fields_are_rejected_from_selected_and_legacy_options(
 def test_legacy_options_reject_server_reference_paths_but_keep_unknown_fields(model):
     # VibeVoice refuses to run without a linked reference, so give it one.
     linked = (
-        {"audio_cpp_voice_ref": {"sample_id": "managed-reference"}}
+        {"audio_cpp_voice_ref": {"type": "base64", "data": "data:audio/wav;base64,UklGRg=="}}
         if model.startswith("vibevoice")
         else {}
     )
@@ -183,7 +183,7 @@ def test_moss_ttsd_prefixes_only_linked_reference_text_in_request(monkeypatch):
 
     monkeypatch.setattr(tts_handler, "_audio_cpp_model_metadata", cloning_metadata)
     _stub_compiler(monkeypatch)
-    reference = {"sample_id": "managed-reference"}
+    reference = {"type": "base64", "data": "data:audio/wav;base64,UklGRg=="}
     payload = _payload(
         model,
         audio_cpp_voice_ref=reference,
@@ -225,7 +225,7 @@ _LINKED_REFERENCE_MODELS = (
 def test_managed_linked_references_require_transcripts_before_compilation(
     monkeypatch, family, model, family_name
 ):
-    reference = {"sample_id": "managed-sample", "type": "path"}
+    reference = {"type": "base64", "data": "data:audio/wav;base64,UklGRg=="}
     message = (
         "KittenTTS2 voice cloning requires a matching reference transcript."
         if family == "kitten_tts2"
@@ -252,7 +252,7 @@ def test_managed_linked_references_require_transcripts_before_compilation(
 
 
 def test_generic_cached_voice_reference_behavior_and_omnivoice_guard_remain():
-    reference = {"cached_voice_id": "managed-cache-id"}
+    reference = {"type": "base64", "data": "data:audio/wav;base64,UklGRg=="}
     payload = _payload("qwen3_tts_1_7b_base_q8_0", audio_cpp_voice_ref=reference)
     assert payload["voice_ref"] == reference
     assert payload["options"]["x_vector_only_mode"] is True
@@ -281,7 +281,7 @@ def test_moss_nano_requires_audio_for_reference_text_before_compilation(monkeypa
                 audio_cpp_reference_text="Words from the missing reference.",
             )
 
-    reference = {"sample_id": "nano-reference"}
+    reference = {"type": "base64", "data": "data:audio/wav;base64,UklGRg=="}
     payload = _payload(
         "moss_tts_nano_100m_q8_0",
         audio_cpp_voice_ref=reference,

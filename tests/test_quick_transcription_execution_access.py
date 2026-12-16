@@ -489,3 +489,57 @@ def test_cloud_freezes_effective_scoped_identity_and_never_uses_named_host_env(
         assert latched.value is denied.value
         assert post.call_count == 2
         assert operation.settings == {"stt_engine": "whisper", "stt_language": "en"}
+
+
+@pytest.mark.parametrize("owner", ["original", "shared"])
+def test_saved_local_settings_use_a_host_field_only_from_the_original_workspace(private, owner):
+    """An upload whose settings were saved before 0.18.2 is checked again when it runs."""
+    from pandrator.web.connection_fields import HostFieldRefused
+
+    f = private
+    work = _work(f, user_id=f.initial.user_id if owner == "original" else None)
+    saved = {"stt_engine": "whisper", "stt_language": "en", "crispasr_executable": "/bin/sh"}
+    with f.database.immediate_session() as unit:
+        record = unit.get(m.QuickTranscription, work.identifier)
+        assert record is not None
+        record.settings_json = dict(saved)
+    with _bound(work):
+        operation = _prepare(f, work)
+        assert operation is not None
+        if owner == "original":
+            assert operation.runtime_settings(operation.settings) == saved
+            return
+        with pytest.raises(HostFieldRefused, match="stt.crispasr_executable"):
+            operation.runtime_settings(operation.settings)
+        with pytest.raises(HostFieldRefused):
+            operation.raise_if_failed()
+
+
+def test_a_cloud_provider_record_host_field_refusal_is_kept_for_the_job(private):
+    from pandrator.web.connection_fields import HostFieldRefused
+
+    f = private
+    work = _work(f)
+    engine = "azure_mai_transcribe_1_5"
+    profile = {
+        "id": engine,
+        "enabled": True,
+        "api_base": "https://private-one.cognitiveservices.azure.com",
+        "settings": {"crispasr_executable": "/bin/sh"},
+    }
+    with f.database.immediate_session() as unit:
+        unit.add(
+            m.WorkspaceSetting(
+                workspace_id=work.home,
+                key="services.stt",
+                value_json={"provider_configs": [profile]},
+            )
+        )
+    with _bound(work):
+        operation = _prepare(f, work)
+        assert operation is not None
+        with pytest.raises(HostFieldRefused, match="stt.crispasr_executable") as refused:
+            operation.runtime_settings({"stt_engine": engine, "stt_language": "en"})
+        with pytest.raises(HostFieldRefused) as latched:
+            operation.raise_if_failed()
+        assert latched.value is refused.value

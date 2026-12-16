@@ -167,6 +167,37 @@ def _magpie_voice_id(voice: str) -> str:
     return voice.split(" ", 1)[0]
 
 
+_VOICE_REFERENCE_OPTION_KEYS = frozenset(
+    {"voice_ref", "ref_audio", "reference_audio", "speaker_wav", "audio_sample"}
+)
+_INLINE_AUDIO_KEYS = frozenset({"type", "data"})
+
+
+def _forwardable_voice_reference(reference: Any, field: str) -> Any:
+    """Send audio.cpp only the one reference form Pandrator writes.
+
+    Pandrator links a reference as ``{"type": "base64", "data":
+    "data:audio/...;base64,..."}``. audio.cpp may read a path or fetch a URL
+    on its own host, so every other form (a path, a URL, an identifier, an
+    unknown field) is refused rather than passed through.
+    """
+    if reference is None or reference == "" or reference == {}:
+        return reference
+    if isinstance(reference, Mapping):
+        data = reference.get("data")
+        if (
+            str(reference.get("type") or "").strip().casefold() == "base64"
+            and set(reference) <= _INLINE_AUDIO_KEYS
+            and isinstance(data, str)
+            and data.strip().casefold().startswith("data:audio/")
+        ):
+            return reference
+    raise ValueError(
+        f"audio.cpp {field} must be a voice recording linked in Pandrator. "
+        "File paths, URLs and other reference forms are refused."
+    )
+
+
 def _has_managed_wav_reference(reference: Any) -> bool:
     if not isinstance(reference, dict) or not reference:
         return False
@@ -602,7 +633,7 @@ def _build_audio_cpp_audio_payload(
         payload["reference_text"] = reference_text
     voice_ref = raw_voice_ref
     if not is_prebuilt and not is_design and isinstance(voice_ref, dict) and voice_ref:
-        payload["voice_ref"] = dict(voice_ref)
+        payload["voice_ref"] = dict(_forwardable_voice_reference(voice_ref, "voice_ref"))
         # A linked Pandrator ID identifies the local sample, not a voice cached
         # inside audio.cpp. VoxCPM rejects cached_voice_id even with audio present.
         payload.pop("voice", None)
@@ -903,6 +934,9 @@ def _build_audio_cpp_audio_payload(
         # one) and drops any line without its own label, so the segment goes
         # as one line for its one speaker.
         payload["input"] = "Speaker 1: " + " ".join(str(payload["input"]).split())
+    for key, value in options.items():
+        if str(key).strip().casefold() in _VOICE_REFERENCE_OPTION_KEYS:
+            _forwardable_voice_reference(value, f"option '{key}'")
     if options:
         payload["options"] = options
     return payload

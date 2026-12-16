@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from .database import Database
 from .generation_run_summary import run_has_audio_version
+from .host_field_trust import require_inline_host_fields_match
 from .models import (
     Artifact,
     GenerationPlan,
@@ -123,6 +124,43 @@ def stage_settings_from_snapshot(
     return safe, stable_hash(safe)
 
 
+STAGE_SETTING_SECTIONS: dict[str, tuple[str, ...]] = {
+    "transcribe": ("stt", "subtitles"),
+    "correct": ("correction", "subtitles", "source_passages"),
+    "translate": ("translation", "subtitles", "source_passages"),
+    "optimize_tts": ("text",),
+    "clean_source": ("source_cleaning", "text"),
+    # TTS is part of the immutable prepare snapshot because the
+    # provider-aware chunk policy depends on it.  It is copied into a
+    # private setting rather than flattened into text runtime parameters
+    # consumed by the preprocessor.
+    "prepare_text": ("text", "audio", "tts"),
+    "generate_audio": ("text", "tts", "audio", "rvc", "output"),
+    "export": ("output", "audio", "subtitles"),
+}
+
+
+def stage_requested_sections(stage_key: str) -> list[str]:
+    """Sections a stage resolves; its flat settings are flattened from them."""
+    if stage_key == "generate_audio":
+        return sorted(
+            {
+                section
+                for key in (
+                    "transcribe",
+                    "correct",
+                    "translate",
+                    "clean_source",
+                    "prepare_text",
+                    "optimize_tts",
+                    "generate_audio",
+                )
+                for section in STAGE_SETTING_SECTIONS[key]
+            }
+        )
+    return list(STAGE_SETTING_SECTIONS.get(stage_key, ()))
+
+
 def resolve_workflow_stage_in_session(
     context: WorkflowResolutionContext,
     session: Session,
@@ -142,38 +180,8 @@ def resolve_workflow_stage_in_session(
     from .source_narration_settings import validate_source_narration_settings
     from .workspace_settings import WorkspaceSettingsService
 
-    section_map: dict[str, tuple[str, ...]] = {
-        "transcribe": ("stt", "subtitles"),
-        "correct": ("correction", "subtitles", "source_passages"),
-        "translate": ("translation", "subtitles", "source_passages"),
-        "optimize_tts": ("text",),
-        "clean_source": ("source_cleaning", "text"),
-        # TTS is part of the immutable prepare snapshot because the
-        # provider-aware chunk policy depends on it.  It is copied into a
-        # private setting below rather than flattened into text runtime
-        # parameters consumed by the preprocessor.
-        "prepare_text": ("text", "audio", "tts"),
-        "generate_audio": ("text", "tts", "audio", "rvc", "output"),
-        "export": ("output", "audio", "subtitles"),
-    }
-    pipeline_sections = {
-        section
-        for key in (
-            "transcribe",
-            "correct",
-            "translate",
-            "clean_source",
-            "prepare_text",
-            "optimize_tts",
-            "generate_audio",
-        )
-        for section in section_map[key]
-    }
-    requested_sections = (
-        sorted(pipeline_sections)
-        if stage_key == "generate_audio"
-        else list(section_map.get(stage_key, ()))
-    )
+    section_map = STAGE_SETTING_SECTIONS
+    requested_sections = stage_requested_sections(stage_key)
     run_values = normalize_subtitle_limit_override(dict(settings or {}), runtime=True)
     # The server owns this immutable snapshot. Never accept a caller-supplied
     # contract and accidentally make it authoritative.
@@ -196,6 +204,11 @@ def resolve_workflow_stage_in_session(
         if isinstance(run_values.get(section), dict)
     }
     if resolved_snapshot is not None:
+        # Live resolution checks host fields itself; a snapshot was checked
+        # when it was resolved, so only this stage's own overrides are new.
+        require_inline_host_fields_match(
+            structured_override, resolved_snapshot, where=f"stage_run.{stage_key}"
+        )
         resolved, settings_hash = stage_settings_from_snapshot(
             resolved_snapshot, requested_sections, structured_override
         )
@@ -219,13 +232,15 @@ def resolve_workflow_stage_in_session(
         )
     # Existing stage dialogs submit flat values.  Preserve that contract
     # while accepting the newer section-shaped override form as well.
-    flattened.update(
-        {
-            key: value
-            for key, value in run_values.items()
-            if key not in requested_sections
-        }
-    )
+    flat_values = {
+        key: value
+        for key, value in run_values.items()
+        if key not in requested_sections
+    }
+    # A run uses a host executable or file path only as resolved from
+    # trusted layers; a flat value may repeat it but not change it.
+    require_inline_host_fields_match(flat_values, flattened, where=f"stage_run.{stage_key}")
+    flattened.update(flat_values)
     if stage_key == "prepare_text":
         tts_snapshot = deepcopy(resolved.get("tts", {}))
         # Flat legacy stage submissions may contain provider fields.  The
@@ -258,12 +273,13 @@ def resolve_workflow_stage_in_session(
             if isinstance(provided_stage_settings, dict)
             else {}
         )
-        resolved_stage_settings[key] = {
-            **stage_value,
-            **normalize_subtitle_limit_override(
-                supplied if isinstance(supplied, dict) else {}, runtime=True,
-            ),
-        }
+        supplied_values = normalize_subtitle_limit_override(
+            supplied if isinstance(supplied, dict) else {}, runtime=True,
+        )
+        require_inline_host_fields_match(
+            supplied_values, stage_value, where=f"stage_settings.{key}"
+        )
+        resolved_stage_settings[key] = {**stage_value, **supplied_values}
         if key == "prepare_text":
             # Caller-supplied stage settings cannot replace the captured
             # provider snapshot or flatten its fields into preprocessing.

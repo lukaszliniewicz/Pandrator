@@ -398,3 +398,28 @@ def test_existing_inline_mcp_upload_builder_queues_owner_bound_worker(case, monk
         ("PUT", f"/api/v1/transcriptions/{queued['id']}/chunks/0"),
         ("POST", f"/api/v1/transcriptions/{queued['id']}/start"),
     ]
+
+
+@pytest.mark.parametrize("job_kept", [True, False])
+def test_a_failed_transcription_still_reports_failure_after_cleanup(case, monkeypatch, job_kept):
+    auth = {"X-CSRF-Token": case.csrf}
+
+    def fail():
+        raise RuntimeError("Synthetic recognition fault")
+
+    _fake_asr(case, monkeypatch, case.actor.user_id, effect=fail)
+    started, _content = _queue(case, case.client, auth)
+    assert _run(case, started).status == "failed"
+    _services(case).quick_transcriptions.cleanup()
+    if not job_kept:
+        with case.database.immediate_session() as unit:
+            unit.delete(unit.get_one(m.Job, started["job_id"]))
+    metadata = body(case.client.get(f"/api/v1/transcriptions/{started['id']}", headers=auth))
+    assert metadata["status"] == "failed"
+    assert metadata["result_available"] is False
+    assert metadata["progress"] != 1
+    assert metadata["error"]["code"] == "transcription_failed"
+    result = case.client.get(
+        f"/api/v1/transcriptions/{started['id']}/result?format=txt", headers=auth
+    )
+    assert result.status_code >= 400

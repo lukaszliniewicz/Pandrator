@@ -18,6 +18,7 @@ from .schemas import StageSelectionUpdate
 from .sessions import SessionService
 from .subtitle_selection import SubtitleSelectionUnavailable
 from .workflow_handlers import WorkflowHandlers
+from .workflow_resolution import stage_requested_sections
 from .workflow_stage_types import stage_key_from_input
 from .workflows import StageAlreadyRunning, WorkflowService
 
@@ -64,6 +65,7 @@ class WorkflowRouteContext:
     require_auth: Callable[[Callable[..., Any]], Callable[..., Any]]
     error_response: ErrorResponder
     inline_credential_error: Callable[[dict[str, Any]], RouteResponse | None]
+    connection_scope_error: Callable[..., RouteResponse | None]
     jsonify: Callable[[Any], Response]
     request: Callable[[], Request]
     stage_history: StageHistoryReader
@@ -242,6 +244,13 @@ def register_workflow_session_routes(
                 "validation_error", "Stage settings must be an object.", 422
             )
         if rejected := inline_credential_error(settings):
+            return rejected
+        if rejected := context.connection_scope_error(
+            settings,
+            where="stage_run",
+            session_id=session_id,
+            flat_sections=tuple(stage_requested_sections(stage_key)),
+        ):
             return rejected
         try:
             job = workflows.run_stage_for_user(context.access_context(), session_id, stage_key, settings)

@@ -535,6 +535,9 @@ class PandratorServeNetworkTests(unittest.TestCase):
             create_app.call_args.kwargs["trusted_hosts"],
         )
         serve.assert_called_once()
+        # The reverse proxy's forwarded headers reach the app that reads them.
+        self.assertEqual(1, create_app.call_args.kwargs["proxy_hops"])
+        self.assertTrue(serve.call_args.kwargs["trust_loopback_proxy"])
         services.close.assert_called_once_with()
 
 

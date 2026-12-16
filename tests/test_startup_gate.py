@@ -547,6 +547,8 @@ def test_serve_listens_before_it_prepares(
 
     def serve(gate, **kwargs):
         assert gate.app is None
+        # Without --proxy-hops no peer may say who the client is.
+        assert kwargs["trust_loopback_proxy"] is False
         kwargs["on_listening"]()
         deadline = time.monotonic() + 60
         while gate.app is None and time.monotonic() < deadline:

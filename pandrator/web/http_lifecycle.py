@@ -37,9 +37,11 @@ from .accounts.execution_actor import UserActor, actor_from_principal, current_e
 from .accounts.model_acquisition import model_acquisition_for_actor
 from .application_services import ApplicationServices
 from .auth import NetworkZone, Principal
+from .connection_fields import ConnectionScopeDenied
 from .credentials import contains_inline_secret
 from .database import current_write_scope
 from .http_compression import register_http_compression
+from .inline_settings_reach import require_inline_session_reach
 from .public_links.contracts import ProjectLinkContext, PublicLinkError
 from .review_holds import ReviewHoldActive
 from .update_maintenance import update_maintenance_active
@@ -222,6 +224,34 @@ class ApiGuards:
                 "API keys and other credentials must be saved in provider settings.",
                 422,
             )
+        return None
+
+    def connection_scope_response(self, error: ConnectionScopeDenied):
+        return self.error_response("scope_denied", str(error), 403, error.details())
+
+    def connection_scope_error(
+        self,
+        *values: Any,
+        where: str,
+        session_id: str | None = None,
+        flat_sections: tuple[str, ...] = (),
+    ):
+        """Inline run settings may select connections but not configure them.
+
+        With a session, a value it already resolves to may be repeated;
+        without one, every connection and host field counts.
+        """
+        try:
+            for value in values:
+                require_inline_session_reach(
+                    self.services.database,
+                    session_id,
+                    value,
+                    flat_sections=flat_sections,
+                    where=where,
+                )
+        except ConnectionScopeDenied as error:
+            return self.connection_scope_response(error)
         return None
 
     @staticmethod
@@ -853,6 +883,10 @@ class ApiGuards:
                 "The authenticated credential is no longer authorized for this operation.",
                 403,
             )
+
+        @app.errorhandler(ConnectionScopeDenied)
+        def _connection_scope_denied(error):
+            return self.connection_scope_response(error)
 
         @app.errorhandler(RequestAbandoned)
         def _request_abandoned(_error):

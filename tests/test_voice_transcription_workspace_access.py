@@ -154,13 +154,18 @@ def test_shared_transcription_cannot_supply_connections_paths_or_unapproved_serv
     route = f"/api/v1/voices/{voice['id']}/samples/{sid}/transcribe"
     for value in (
         {"provider_configs": [{"id": "azure", "api_base": "https://invalid.example"}]},
-        {"crispasr_executable": "/private/bin/custom"},
         {"stt_api_base": "https://invalid.example"},
         {"api_key": "SYNTHETIC SENTINEL"},
         {"stt_engine": "azure_mai_transcribe_2"},
         {"stt_engine": "whisper", "stt_backend": "moss"},
     ):
         assert members.alice.post(route, json=value, headers=members.ah).status_code == 422
+    # A host executable is refused for everyone before the workspace checks run.
+    refused = members.alice.post(
+        route, json={"crispasr_executable": "/private/bin/custom"}, headers=members.ah
+    )
+    assert refused.status_code == 403
+    assert refused.get_json()["error"]["details"]["fields"] == ["crispasr_executable"]
     with case.database.snapshot_session() as session:
         assert session.scalar(select(func.count()).select_from(m.Job)) == 0
 
