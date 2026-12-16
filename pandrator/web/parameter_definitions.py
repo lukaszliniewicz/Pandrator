@@ -373,6 +373,7 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "chapter_title_silence_ms": "Pause after a spoken chapter title, before the chapter's first text, during local assembly and playlist playback. The longer of this and the sentence, paragraph or dialogue pause applies, and the voice-change minimum can raise it further; a manually set segment pause overrides it. Zero leaves the regular pause. Generated takes stay unpadded; fixed subtitle timings take priority.",
         "scene_silence_ms": "Pause after a block marked as ending a scene, before the scene's first line, during local assembly and playlist playback. The longer of this and the sentence, paragraph or dialogue pause applies, and the voice-change minimum can raise it further; a manually set segment pause overrides it. Zero leaves the regular pause. Generated takes stay unpadded; fixed subtitle timings take priority.",
         "scene_heading_silence_ms": "Pause after a scene heading line (a block marked as a heading), before the scene's text, during local assembly and playlist playback. The longer of this and the sentence, paragraph or dialogue pause applies, and the voice-change minimum can raise it further; a manually set segment pause overrides it. Zero leaves the regular pause. Generated takes stay unpadded; fixed subtitle timings take priority.",
+        "trailing_breath_removal_enabled": "Suppress isolated breaths after speech when assembling an audiobook. Uncertain sounds are left alone. Reassemble the run to apply this change without regenerating or editing saved takes.",
         "fade_enabled": "Enables applying the configured fade-in and fade-out durations to assembled audio parts.",
         "fade_in_ms": "Sets the fade-in duration applied to each assembled audio part when fade_enabled is true, measured in milliseconds.",
         "fade_out_ms": "Sets the fade-out duration applied to each assembled audio part when fade_enabled is true, measured in milliseconds.",
@@ -1072,6 +1073,10 @@ _METADATA: dict[str, dict[str, dict[str, object]]] = {
         "chapter_title_silence_ms": {"minimum": 0, "maximum": 10000, "unit": "milliseconds"},
         "scene_silence_ms": {"minimum": 0, "maximum": 10000, "unit": "milliseconds"},
         "scene_heading_silence_ms": {"minimum": 0, "maximum": 10000, "unit": "milliseconds"},
+        "trailing_breath_removal_enabled": {
+            "label": "Remove trailing breaths in audiobooks",
+            "applicability": "Audiobook assembly only.",
+        },
         "fade_in_ms": {"minimum": 0, "unit": "milliseconds"},
         "fade_out_ms": {"minimum": 0, "unit": "milliseconds"},
         "synchronization_delay_ms": {"minimum": 0, "unit": "milliseconds"},
@@ -1267,8 +1272,10 @@ def describe_parameters(
             if (
                 requested_workflow is not None
                 and requested_workflow != "audiobook"
-                and section == "output"
-                and name.startswith("book_")
+                and (
+                    (section == "output" and name.startswith("book_"))
+                    or (section == "audio" and name == "trailing_breath_removal_enabled")
+                )
             ):
                 continue
             if name_filter and name not in name_filter:

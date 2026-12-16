@@ -46,6 +46,7 @@ const PAUSES = [
 test('the chapter and scene pauses follow the existing pauses in the audio section order', () => {
   const shuffled = [
     'fade_enabled',
+    'trailing_breath_removal_enabled',
     'scene_heading_silence_ms',
     ...[...PAUSES]
       .reverse()
@@ -58,6 +59,7 @@ test('the chapter and scene pauses follow the existing pauses in the audio secti
   assert.deepEqual(ordered, [
     'audio_verification_mode',
     ...PAUSES,
+    'trailing_breath_removal_enabled',
     'fade_enabled'
   ]);
 });
@@ -78,6 +80,10 @@ test('the chapter and scene pauses have their labels and apply with default sett
   assert.equal(
     settingLabel('scene_heading_silence_ms'),
     'Pause after a heading line (ms)'
+  );
+  assert.equal(
+    settingLabel('trailing_breath_removal_enabled'),
+    'Remove trailing breaths in audiobooks'
   );
   for (const key of BREAK_PAUSES)
     assert.equal(settingApplies('audio', key, {}), true);

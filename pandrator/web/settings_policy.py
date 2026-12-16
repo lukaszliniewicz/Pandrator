@@ -320,6 +320,7 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "chapter_title_silence_ms": 1750,
         "scene_silence_ms": 2000,
         "scene_heading_silence_ms": 1000,
+        "trailing_breath_removal_enabled": False,
         "fade_enabled": False,
         "fade_in_ms": 0,
         "fade_out_ms": 0,
@@ -921,6 +922,12 @@ def validate_dialogue_flow_setting(value: dict[str, Any]) -> None:
         raise ValueError("audiobook_dialogue_flow must be auto or off.")
 
 
+def validate_trailing_breath_setting(value: dict[str, Any]) -> None:
+    key = "trailing_breath_removal_enabled"
+    if key in value and type(value[key]) is not bool:
+        raise ValueError(f"{key} must be a boolean. Set it to true or false.")
+
+
 def validate_audio_pause_settings(value: dict[str, Any]) -> None:
     """Validate supplied pause overrides without restricting unrelated audio settings."""
     if not isinstance(value, dict):
@@ -935,6 +942,7 @@ def validate_audio_pause_settings(value: dict[str, Any]) -> None:
     key = "synchronization_min_block_gap_ms"
     if key in value and (type(value[key]) is not int or not 0 <= value[key] <= 5000):
         raise ValueError(f"{key} must be an integer from 0 to 5000.")
+    validate_trailing_breath_setting(value)
     key = "synchronization_trim_silence"
     if key in value and type(value[key]) is not bool:
         raise ValueError(f"{key} must be a boolean.")

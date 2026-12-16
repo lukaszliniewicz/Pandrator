@@ -137,8 +137,12 @@ def output_assembly_settings_snapshot(snapshot: dict[str, Any]) -> dict[str, Any
         "language",
         "cover_artifact_id",
     )
+    audio = dict(snapshot.get("audio") or {})
+    # Preserve the assembly hashes of runs saved before this opt-in existed.
+    if audio.get("trailing_breath_removal_enabled") is False:
+        audio.pop("trailing_breath_removal_enabled")
     return {
-        "audio": dict(snapshot.get("audio") or {}),
+        "audio": audio,
         "output": {key: output.get(key) for key in assembly_output_keys},
         # Bumped whenever assembly output changes for settings that did not
         # change, so an assembly built by an earlier algorithm stops matching

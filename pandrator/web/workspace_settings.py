@@ -65,6 +65,7 @@ from .settings_policy import (
     validate_output_settings,
     validate_stt_replacement,
     validate_stt_settings,
+    validate_trailing_breath_setting,
     validate_tts_retry_settings,
     validate_voiceover_repair_settings,
 )
@@ -1081,6 +1082,8 @@ class WorkspaceSettingsService:
                 for key in ("max_chars_per_line", "max_cps")
             ):
                 effective["language_defaults"] = False
+        if section == "audio" and session_record.workflow_kind != "audiobook":
+            effective.pop("trailing_breath_removal_enabled", None)
         if section == "output" and session_record.workflow_kind == "subtitles":
             if str(effective.get("export_mode") or "").lower() not in {
                 "subtitles",
@@ -1395,6 +1398,8 @@ class WorkspaceSettingsService:
             raise RevisionConflict("Session deletion has started; its settings can no longer change.")
         if section == "audio":
             validate_audio_pause_settings(value)
+            if session_record.workflow_kind != "audiobook":
+                value.pop("trailing_breath_removal_enabled", None)
         if section == "text":
             validate_dialogue_flow_setting(value)
             from pandrator.logic.audiobook_chunking import (
@@ -1630,6 +1635,10 @@ class WorkspaceSettingsService:
             )
             for section in requested
         }
+        if "audio" in resolved:
+            validate_trailing_breath_setting(resolved["audio"])
+            if "trailing_breath_removal_enabled" not in snapshots["audio"]["effective"]:
+                resolved["audio"].pop("trailing_breath_removal_enabled", None)
         # What the stored layers alone resolve to, for the host-field check.
         stored_baseline = {section: snapshots[section]["effective"] for section in requested}
         if "tts" in resolved:
