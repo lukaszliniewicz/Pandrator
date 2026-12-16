@@ -27,6 +27,7 @@ from .connection_fields import (
     actor_may_configure_connections,
     reach_fields,
     require_stored_reach,
+    same_value,
 )
 from .database import Database
 from .host_field_trust import host_workspace_trusted, require_trusted_host_fields
@@ -99,12 +100,22 @@ def _inherited_paths(value: Any, resolved: Any, inherited: tuple[str, ...]) -> f
 
     Layers replace a list whole when they merge, so an inherited entry inside a
     list goes only with its whole list, and only when the list repeats the
-    resolved one exactly; a list the actor changed keeps its entries.
+    resolved one exactly, types included; a list the actor changed keeps its
+    entries, as does one this lookup cannot find on both sides (under a key
+    that holds a dot, say).
     """
     dropped: set[str] = set()
     for path in inherited:
         container = path.split("[", 1)[0]
-        if container == path or _value_at(value, container) == _value_at(resolved, container):
+        if container == path:
+            dropped.add(container)
+            continue
+        submitted = _value_at(value, container)
+        if (
+            submitted is not _ABSENT
+            and (resolved_value := _value_at(resolved, container)) is not _ABSENT
+            and same_value(submitted, resolved_value)
+        ):
             dropped.add(container)
     return frozenset(dropped)
 

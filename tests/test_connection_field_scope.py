@@ -1491,6 +1491,30 @@ def test_an_inherited_reference_in_a_list_goes_only_with_its_whole_list(case, mo
     assert override()["options"] == edited["options"]
 
 
+def test_a_list_changed_by_type_or_under_a_dotted_key_stays_the_members(case, monkeypatch):
+    from pandrator.web.connection_fields import same_value
+
+    shared = _shared(case, monkeypatch)
+    members = shared.members
+    inherited = {"options": {"flags": ["env:TEAM_KEY", 1], "x.y": ["plain", "env:TEAM_KEY"]}}
+    body(
+        put_setting(
+            members.owner,
+            members.oh,
+            "defaults.translation",
+            inherited,
+            workspace=members.workspace_id,
+        )
+    )
+    for edited in (
+        {"options": {"flags": ["env:TEAM_KEY", True]}},
+        {"options": {"x.y": ["edited", "env:TEAM_KEY"]}},
+    ):
+        body(_team_write(shared, members.alice, members.ah, "translation", edited))
+        stored = shared.services.workspace_settings.get(shared.session, "translation")["override"]
+        assert same_value(stored["options"], edited["options"]), stored
+
+
 def test_a_project_speech_connection_refusal_names_the_scope_or_the_role(case, monkeypatch):
     from pandrator.web import project_settings_policy
 
