@@ -11,6 +11,7 @@ that such a value is refused at run time whoever starts the run.
 from __future__ import annotations
 
 import itertools
+import re
 import subprocess
 import sys
 import textwrap
@@ -23,7 +24,7 @@ from types import SimpleNamespace
 import pytest
 
 from pandrator.logic import tts_handler
-from pandrator.web import generation_routes, voice_routes, workflow_handlers
+from pandrator.web import api_routes, generation_routes, voice_routes, workflow_handlers
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     UserActor,
@@ -37,6 +38,7 @@ from pandrator.web.connection_fields import (
     ConnectionScopeDenied,
     HostFieldDenied,
     HostFieldRefused,
+    WorkspaceManagerRequired,
     connection_field_paths,
     reach_fields,
     require_inline_reach,
@@ -46,7 +48,7 @@ from pandrator.web.connection_fields import (
 from pandrator_mcp.clients.application import ApplicationClient
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body
-from tests.test_provider_workspace_access import scoped_token
+from tests.test_provider_workspace_access import promote, scoped_token
 from tests.test_settings_workspace_access import put as put_setting
 
 CREDENTIALS = "app.credentials.write"
@@ -314,19 +316,34 @@ def test_stored_guard_refuses_by_tier_and_actor():
     connection = reach_fields({"api_base": "https://elsewhere.invalid"})
     host = reach_fields({"crispasr_executable": "/bin/sh"})
     asked = []
+    manage_asked = []
 
     def trusted_workspace(answer):
         return lambda: asked.append(answer) or answer
 
+    def manages(answer):
+        return lambda: manage_asked.append(answer) or answer
+
     with execution_actor_scope(_token_actor(PLAIN_SCOPES)):
         with pytest.raises(ConnectionScopeDenied) as denied:
             require_stored_reach(
-                connection, host_workspace_trusted=trusted_workspace(True), where="u"
+                connection,
+                host_workspace_trusted=trusted_workspace(True),
+                manages_workspace=manages(True),
+                where="u",
             )
         with pytest.raises(HostFieldDenied):
-            require_stored_reach(host, host_workspace_trusted=trusted_workspace(True), where="u")
+            require_stored_reach(
+                host,
+                host_workspace_trusted=trusted_workspace(True),
+                manages_workspace=manages(True),
+                where="u",
+            )
         require_stored_reach(
-            reach_fields({"speed": 1}), host_workspace_trusted=trusted_workspace(False), where="u"
+            reach_fields({"speed": 1}),
+            host_workspace_trusted=trusted_workspace(False),
+            manages_workspace=manages(False),
+            where="u",
         )
     assert denied.value.details() == {
         "required_scope": CREDENTIALS,
@@ -334,19 +351,59 @@ def test_stored_guard_refuses_by_tier_and_actor():
         "fields": ["api_base"],
     }
     assert "elsewhere" not in str(denied.value)
-    assert asked == []  # a token without the scope never reaches the workspace question
+    assert asked == [] and manage_asked == []
     with execution_actor_scope(_token_actor(PLAIN_SCOPES | {CREDENTIALS})):
-        require_stored_reach(connection, host_workspace_trusted=trusted_workspace(False), where="u")
-        require_stored_reach(host, host_workspace_trusted=trusted_workspace(True), where="u")
+        require_stored_reach(
+            connection,
+            host_workspace_trusted=trusted_workspace(False),
+            manages_workspace=manages(True),
+            where="u",
+        )
+        require_stored_reach(
+            host,
+            host_workspace_trusted=trusted_workspace(True),
+            manages_workspace=manages(False),
+            where="u",
+        )
         with pytest.raises(HostFieldDenied) as host_denied:
-            require_stored_reach(host, host_workspace_trusted=trusted_workspace(False), where="u")
+            require_stored_reach(
+                host,
+                host_workspace_trusted=trusted_workspace(False),
+                manages_workspace=manages(True),
+                where="u",
+            )
+        with pytest.raises(WorkspaceManagerRequired) as manager_denied:
+            require_stored_reach(
+                connection,
+                host_workspace_trusted=trusted_workspace(False),
+                manages_workspace=manages(False),
+                where="u",
+            )
     assert host_denied.value.details() == {
         "required": "instance_administrator_in_original_workspace",
         "fields": ["crispasr_executable"],
     }
+    assert manager_denied.value.details() == {
+        "required_scope": CREDENTIALS,
+        "required_scopes": [CREDENTIALS],
+        "required": "workspace_manager",
+        "fields": ["api_base"],
+    }
+    assert "elsewhere" not in str(manager_denied.value)
     for actor in (HostActor("pandrator-cli"), None):
         with execution_actor_scope(actor):
-            require_stored_reach(host, host_workspace_trusted=trusted_workspace(False), where="u")
+            require_stored_reach(
+                host,
+                host_workspace_trusted=trusted_workspace(False),
+                manages_workspace=manages(False),
+                where="u",
+            )
+            require_stored_reach(
+                connection,
+                host_workspace_trusted=trusted_workspace(False),
+                manages_workspace=manages(False),
+                where="u",
+            )
 
 
 def test_inline_guard_refuses_host_fields_for_everyone():
@@ -359,11 +416,24 @@ def test_inline_guard_refuses_host_fields_for_everyone():
         None,
     ):
         with execution_actor_scope(actor), pytest.raises(HostFieldDenied):
-            require_inline_reach(host, where="u")
+            require_inline_reach(host, manages_workspace=lambda: True, where="u")
+    manage_asked = []
+
+    def manages(answer):
+        return lambda: manage_asked.append(answer) or answer
+
     with execution_actor_scope(_token_actor(PLAIN_SCOPES)), pytest.raises(ConnectionScopeDenied):
-        require_inline_reach(connection, where="u")
+        require_inline_reach(connection, manages_workspace=manages(True), where="u")
+    assert manage_asked == []
     with execution_actor_scope(_token_actor(PLAIN_SCOPES | {CREDENTIALS})):
-        require_inline_reach(connection, where="u")
+        require_inline_reach(connection, manages_workspace=manages(True), where="u")
+        with pytest.raises(WorkspaceManagerRequired) as manager_denied:
+            require_inline_reach(connection, manages_workspace=manages(False), where="u")
+    assert manager_denied.value.details()["required"] == "workspace_manager"
+    assert manager_denied.value.details()["fields"] == ["stt.stt_api_base"]
+    for actor in (HostActor("pandrator-cli"), None):
+        with execution_actor_scope(actor):
+            require_inline_reach(connection, manages_workspace=manages(False), where="u")
 
 
 # --- HTTP in the owner's original workspace ----------------------------------
@@ -424,6 +494,16 @@ def _assert_denied(response, *fields):
     else:
         assert error["details"]["required_scope"] == CREDENTIALS
     assert set(fields) <= set(error["details"]["fields"])
+
+
+def _assert_workspace_manager_denied(response, *fields):
+    """403 naming the workspace manage role and the fields, never the values."""
+    error = body(response, 403)["error"]
+    assert error["code"] == "scope_denied"
+    assert error["details"]["required_scope"] == CREDENTIALS
+    assert error["details"]["required"] == "workspace_manager"
+    assert set(fields) <= set(error["details"]["fields"])
+    assert "team.invalid" not in str(error) and "changed.invalid" not in str(error)
 
 
 SECTION_LAYERS = {
@@ -569,7 +649,10 @@ def _reach(monkeypatch, target, name):
 
 def _inline_requests(f):
     prefix = f"/api/v1/sessions/{f.session}"
-    voice = f"/api/v1/voices/{uuid.uuid4()}/samples/{uuid.uuid4()}/transcribe"
+    voice = (
+        f"/api/v1/voices/{uuid.uuid4()}/samples/{uuid.uuid4()}/transcribe"
+        f"?workspace_id={f.workspace}"
+    )
     return [
         (
             "generation_run",
@@ -1237,7 +1320,8 @@ def test_shared_workspace_layers_cannot_store_host_fields(case, monkeypatch):
     revision = body(
         api.get(f"/api/v1/sessions/{shared.session}/settings/stt", headers=shared.token)
     )["revision"]
-    # A credential-scoped member may store a connection, but not a host executable.
+    # A workspace manager may store a connection, but not a host executable.
+    promote(case, shared.members)
     stored = api.put(
         f"/api/v1/sessions/{shared.session}/settings/stt",
         json={"value": {"stt_api_base": "https://team.invalid"}},
@@ -1263,6 +1347,162 @@ def test_shared_workspace_layers_cannot_store_host_fields(case, monkeypatch):
         ),
         "crispasr_executable",
     )
+
+
+def _team_revision(shared, section):
+    return body(shared.members.alice.get(f"/api/v1/sessions/{shared.session}/settings/{section}"))[
+        "revision"
+    ]
+
+
+def _team_write(shared, client, headers, section, value, method="put"):
+    return getattr(client, method)(
+        f"/api/v1/sessions/{shared.session}/settings/{section}",
+        json={"value": value},
+        headers={**headers, "If-Match": f'"{_team_revision(shared, section)}"'},
+    )
+
+
+TEAM_SECTION_LAYERS = {
+    "stt": (
+        {"stt_api_base": "https://team.invalid"},
+        {"stt_threads": 2},
+        {"stt_threads": 3},
+        {"stt_api_base": "https://changed.invalid"},
+        "stt_api_base",
+    ),
+    "translation": (
+        {"llm_provider_configs": [{"id": "x", "api_base": "https://team.invalid"}]},
+        {"glossary": "Revised"},
+        {"glossary": "Again"},
+        {"llm_provider_configs": [{"id": "y"}]},
+        "llm_provider_configs",
+    ),
+}
+
+
+@pytest.mark.parametrize("section", ["stt", "translation"])
+def test_stored_connection_fields_need_the_workspace_manage_role(case, monkeypatch, section):
+    shared = _shared(case, monkeypatch)
+    members = shared.members
+    api = case.app.test_client()
+    layer, unrelated, patch_unrelated, changed, field = TEAM_SECTION_LAYERS[section]
+    before = _team_revision(shared, section)
+    _assert_workspace_manager_denied(
+        _team_write(shared, members.alice, members.ah, section, layer), field
+    )
+    _assert_workspace_manager_denied(_team_write(shared, api, shared.token, section, layer), field)
+    assert _team_revision(shared, section) == before
+    body(_team_write(shared, members.owner, members.oh, section, layer))
+    body(_team_write(shared, members.alice, members.ah, section, {**layer, **unrelated}))
+    body(_team_write(shared, members.alice, members.ah, section, patch_unrelated, "patch"))
+    _assert_workspace_manager_denied(
+        _team_write(shared, members.alice, members.ah, section, changed, "patch"), field
+    )
+
+
+def test_stored_tts_layer_stays_refused_in_a_shared_workspace(case, monkeypatch):
+    shared = _shared(case, monkeypatch)
+    members = shared.members
+    layer = {"provider_configs": [{"id": "p", "api_base": "https://team.invalid"}]}
+    before = _team_revision(shared, "tts")
+    _assert_workspace_manager_denied(
+        _team_write(shared, members.alice, members.ah, "tts", layer), "provider_configs"
+    )
+    refused = _team_write(shared, members.owner, members.oh, "tts", layer)
+    assert body(refused, 422)["error"]["code"] == "validation_error"
+    assert _team_revision(shared, "tts") == before
+
+
+def test_inline_connection_fields_need_the_workspace_manage_role(case, monkeypatch):
+    shared = _shared(case, monkeypatch)
+    members = shared.members
+    api = case.app.test_client()
+    generation_calls = _reach(monkeypatch, shared.services.generation, "start")
+    voice_calls = _reach(monkeypatch, voice_routes, "require_voice_access")
+    generation_path = f"/api/v1/sessions/{shared.session}/generation-runs"
+    generation_payload = {"run_override": {"translation": {"api_base": "https://team.invalid"}}}
+    voice_path = (
+        f"/api/v1/voices/{uuid.uuid4()}/samples/{uuid.uuid4()}/transcribe"
+        f"?workspace_id={members.workspace_id}"
+    )
+    voice_payload = {"provider_configs": [{"id": "x", "api_base": "https://team.invalid"}]}
+    for client, headers in ((members.alice, members.ah), (api, shared.token)):
+        for path, payload, field in (
+            (generation_path, generation_payload, "translation.api_base"),
+            (voice_path, voice_payload, "provider_configs"),
+        ):
+            _assert_workspace_manager_denied(
+                client.post(path, json=payload, headers=headers), field
+            )
+    assert generation_calls == [] and voice_calls == []
+    for path, payload in ((generation_path, generation_payload), (voice_path, voice_payload)):
+        with pytest.raises(Reached):
+            members.owner.post(path, json=payload, headers=members.oh)
+    assert len(generation_calls) == 1 and len(voice_calls) == 1
+    promote(case, members)
+    for path, payload in ((generation_path, generation_payload), (voice_path, voice_payload)):
+        with pytest.raises(Reached):
+            members.alice.post(path, json=payload, headers=members.ah)
+    assert len(generation_calls) == 2 and len(voice_calls) == 2
+
+
+def test_rvc_convert_connection_fields_need_the_workspace_manage_role(case, monkeypatch):
+    shared = _shared(case, monkeypatch)
+    members = shared.members
+    api = case.app.test_client()
+    monkeypatch.setattr(api_routes, "require_local_tool_inputs", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        api_routes,
+        "artifact_job_ownership",
+        lambda *args, **kwargs: SimpleNamespace(workspace_id=members.workspace_id, project_id=None),
+    )
+    monkeypatch.setattr(shared.services.artifacts, "resolve", lambda *args, **kwargs: None)
+    calls = _reach(monkeypatch, shared.services.jobs, "enqueue_in_session")
+    payload = {
+        "source_artifact_id": str(uuid.uuid4()),
+        "settings": {"api_base": "https://team.invalid"},
+    }
+    for client, headers in ((members.alice, members.ah), (api, shared.token)):
+        response = client.post("/api/v1/rvc/convert", json=payload, headers=headers)
+        assert response.status_code in {403, 404}, response.get_json()
+    assert calls == []
+    with pytest.raises(Reached):
+        members.owner.post("/api/v1/rvc/convert", json=payload, headers=members.oh)
+    assert len(calls) == 1
+
+
+def test_training_connection_fields_need_the_workspace_manage_role(case, monkeypatch):
+    shared = _shared(case, monkeypatch)
+    members = shared.members
+    api = case.app.test_client()
+    calls = _reach(monkeypatch, shared.services.training, "start")
+    payload = {
+        "model_name": "narrator",
+        "source_artifact_id": str(uuid.uuid4()),
+        "settings": {"api_base": "https://team.invalid"},
+    }
+    for client, headers in ((members.alice, members.ah), (api, shared.token)):
+        response = client.post("/api/v1/training", json=payload, headers=headers)
+        assert response.status_code == 403, response.get_json()
+    assert calls == []
+    with pytest.raises(Reached):
+        members.owner.post("/api/v1/training", json=payload, headers=members.oh)
+    assert len(calls) == 1
+
+
+def test_every_connection_scope_call_in_the_routes_names_a_workspace():
+    root = Path(__file__).resolve().parents[1] / "pandrator" / "web"
+    offenders = []
+    for path in sorted(root.rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        for match in re.finditer(r"connection_scope_error\(", text):
+            if text[max(0, match.start() - 4) : match.start()] == "def ":
+                continue
+            if "workspace_id=" not in text[match.start() : match.start() + 700]:
+                line = text[: match.start()].count("\n") + 1
+                offenders.append(f"{path.relative_to(root)}:{line}")
+    assert offenders == []
 
 
 def test_a_shared_workspace_service_record_cannot_carry_a_host_field(case, monkeypatch):
