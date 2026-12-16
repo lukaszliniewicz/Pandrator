@@ -1401,6 +1401,64 @@ def test_stored_connection_fields_need_the_workspace_manage_role(case, monkeypat
     )
 
 
+def test_resubmitting_the_inherited_endpoint_does_not_store_it_for_a_member(case, monkeypatch):
+    shared = _shared(case, monkeypatch)
+    members = shared.members
+    api = case.app.test_client()
+    defaults = body(
+        put_setting(
+            members.owner,
+            members.oh,
+            "defaults.stt",
+            {"stt_api_base": "https://team.invalid"},
+            workspace=members.workspace_id,
+        )
+    )
+    endpoint = {"stt_api_base": "https://team.invalid"}
+    body(_team_write(shared, members.alice, members.ah, "stt", endpoint))
+    override = shared.services.workspace_settings.get(shared.session, "stt")["override"]
+    assert "stt_api_base" not in override
+    _, plain = scoped_token(case, members.alice_id, PLAIN_SCOPES, workspace=members.workspace_id)
+    body(_team_write(shared, api, plain, "stt", {**endpoint, "stt_threads": 2}))
+    override = shared.services.workspace_settings.get(shared.session, "stt")["override"]
+    assert "stt_api_base" not in override and override["stt_threads"] == 2
+    body(
+        _team_write(
+            shared, members.alice, members.ah, "stt", {**endpoint, "stt_threads": 3}, "patch"
+        )
+    )
+    override = shared.services.workspace_settings.get(shared.session, "stt")["override"]
+    assert "stt_api_base" not in override and override["stt_threads"] == 3
+    body(
+        put_setting(
+            members.owner,
+            members.oh,
+            "defaults.stt",
+            {"stt_api_base": "https://changed.invalid"},
+            revision=defaults["revision"],
+            workspace=members.workspace_id,
+        )
+    )
+    resolved = body(_resolve(members.alice, members.ah, shared.session))["value"]["stt"]
+    assert resolved["stt_api_base"] == "https://changed.invalid"
+    body(
+        _team_write(shared, members.owner, members.oh, "stt", {"stt_api_base": "https://changed.invalid"})
+    )
+    override = shared.services.workspace_settings.get(shared.session, "stt")["override"]
+    assert override["stt_api_base"] == "https://changed.invalid"
+    body(
+        _team_write(
+            shared,
+            members.alice,
+            members.ah,
+            "stt",
+            {"stt_api_base": "https://changed.invalid", "stt_threads": 4},
+        )
+    )
+    override = shared.services.workspace_settings.get(shared.session, "stt")["override"]
+    assert override["stt_api_base"] == "https://changed.invalid" and override["stt_threads"] == 4
+
+
 def test_stored_tts_layer_stays_refused_in_a_shared_workspace(case, monkeypatch):
     shared = _shared(case, monkeypatch)
     members = shared.members
@@ -1445,6 +1503,42 @@ def test_inline_connection_fields_need_the_workspace_manage_role(case, monkeypat
         with pytest.raises(Reached):
             members.alice.post(path, json=payload, headers=members.ah)
     assert len(generation_calls) == 2 and len(voice_calls) == 2
+
+
+def test_voice_transcription_without_a_workspace_param_uses_the_voices_workspace(case, monkeypatch):
+    from pandrator.web.models import Voice
+
+    shared = _shared(case, monkeypatch)
+    members = shared.members
+    api = case.app.test_client()
+    original = body(case.client.get("/api/v1/providers"))["workspace_id"]
+    with shared.services.database.immediate_session() as session:
+        team_voice = Voice(workspace_id=members.workspace_id, name="Team voice")
+        original_voice = Voice(workspace_id=original, name="Original voice")
+        session.add_all([team_voice, original_voice])
+        session.flush()
+        team_voice_id, original_voice_id = team_voice.id, original_voice.id
+    calls = _reach(monkeypatch, voice_routes, "require_voice_access")
+    payload = {"provider_configs": [{"id": "x", "api_base": "https://team.invalid"}]}
+
+    def transcribe(voice_id):
+        return f"/api/v1/voices/{voice_id}/samples/{uuid.uuid4()}/transcribe"
+
+    with pytest.raises(Reached):
+        members.owner.post(transcribe(original_voice_id), json=payload, headers=members.oh)
+    assert len(calls) == 1
+    _assert_workspace_manager_denied(
+        members.alice.post(transcribe(team_voice_id), json=payload, headers=members.ah),
+        "provider_configs",
+    )
+    _assert_workspace_manager_denied(
+        api.post(transcribe(team_voice_id), json=payload, headers=shared.token),
+        "provider_configs",
+    )
+    assert len(calls) == 1
+    with pytest.raises(Reached):
+        members.owner.post(transcribe(team_voice_id), json=payload, headers=members.oh)
+    assert len(calls) == 2
 
 
 def test_rvc_convert_connection_fields_need_the_workspace_manage_role(case, monkeypatch):
