@@ -155,6 +155,9 @@ def test_shared_transcription_cannot_supply_connections_paths_or_unapproved_serv
     for value in (
         {"provider_configs": [{"id": "azure", "api_base": "https://invalid.example"}]},
         {"stt_api_base": "https://invalid.example"},
+    ):
+        assert members.alice.post(route, json=value, headers=members.ah).status_code == 403
+    for value in (
         {"api_key": "SYNTHETIC SENTINEL"},
         {"stt_engine": "azure_mai_transcribe_2"},
         {"stt_engine": "whisper", "stt_backend": "moss"},

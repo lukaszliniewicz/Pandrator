@@ -11,8 +11,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from .access.workspace_policy import actor_manages_workspace
+from .accounts.execution_actor import current_execution_actor
 from .connection_fields import ReachFields, reach_fields, require_inline_reach
 from .database import Database
+from .settings_identity import settings_workspace_id
 from .settings_policy import SETTING_SECTIONS, adapt_runtime_settings
 from .workflow_resolution import STAGE_SETTING_SECTIONS
 from .workflow_stage_types import stage_settings_from_input
@@ -79,16 +82,36 @@ def require_inline_session_reach(
     session_id: str | None,
     value: Any,
     *,
+    workspace_id: str | None,
     flat_sections: tuple[str, ...] = (),
     where: str,
 ) -> None:
-    """Refuse inline fields that add reach; without a session every field counts."""
+    """Refuse inline fields that add reach; without a session every field counts.
+
+    ``workspace_id`` names the workspace whose credentials the run would use.
+    With a session and no explicit workspace, the session's workspace is the
+    one checked.
+    """
+
+    def manages_workspace() -> bool:
+        resolved_workspace_id = workspace_id
+        if resolved_workspace_id is None and session_id:
+            with database.snapshot_session() as session:
+                try:
+                    resolved_workspace_id = settings_workspace_id(session, session_id=session_id)
+                except ValueError:
+                    return False
+        with database.snapshot_session() as session:
+            return actor_manages_workspace(
+                session, current_execution_actor.get(), resolved_workspace_id
+            )
+
     found = (
         inline_reach(database, session_id, value, flat_sections=flat_sections)
         if session_id
         else reach_fields(value)
     )
-    require_inline_reach(found, where=where)
+    require_inline_reach(found, manages_workspace=manages_workspace, where=where)
 
 
 __all__ = ["inline_reach", "require_inline_session_reach"]

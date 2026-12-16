@@ -1304,7 +1304,15 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
             return rejected
         # Voice samples belong to a workspace, not a session: nothing is
         # resolved to compare with, so every connection and host field counts.
-        if rejected := context.guards.connection_scope_error(settings, where="voice_transcription"):
+        # Without a workspace param, the voice's own workspace is checked.
+        if workspace_id is None:
+            with database.snapshot_session() as db_session:
+                workspace_id = db_session.scalar(
+                    select(Voice.workspace_id).where(Voice.id == voice_id)
+                )
+        if rejected := context.guards.connection_scope_error(
+            settings, where="voice_transcription", workspace_id=workspace_id
+        ):
             return rejected
         idempotency_key, idempotency_error = mutation_idempotency_key()
         if idempotency_error is not None:
