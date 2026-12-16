@@ -304,7 +304,7 @@ class ParallelTtsGenerationTests(unittest.TestCase):
             "language": "en",
             "speaker": "reader",
             "audio_cpp_reference_text": "Reference transcript.",
-            "audio_cpp_voice_ref": {"id": "reference-1", "data": "encoded"},
+            "audio_cpp_voice_ref": {"type": "base64", "data": "data:audio/wav;base64,UklGRg=="},
         }
         items = [
             TtsBatchItem(str(index), f"text-{index}", settings)
@@ -333,7 +333,7 @@ class ParallelTtsGenerationTests(unittest.TestCase):
                     "Reference transcript.", request["json"]["reference_text"]
                 )
                 self.assertEqual(
-                    {"id": "reference-1", "data": "encoded"},
+                    {"type": "base64", "data": "data:audio/wav;base64,UklGRg=="},
                     request["json"]["voice_ref"],
                 )
 

@@ -39,6 +39,11 @@ from .schemas import (
     TimingRepairRequest,
 )
 from .settings_policy import RevisionConflict as WorkspaceRevisionConflict
+from .workflow_resolution import STAGE_SETTING_SECTIONS, stage_requested_sections
+
+# Inline generation settings may repeat what these sections resolve.
+GENERATION_SECTIONS = tuple(stage_requested_sections("generate_audio"))
+EXPORT_SECTIONS = STAGE_SETTING_SECTIONS["export"]
 
 
 def register_generation_routes(
@@ -79,6 +84,7 @@ def register_generation_routes(
         return value, None
 
     inline_credential_error = context.guards.inline_credential_error
+    connection_scope_error = context.guards.connection_scope_error
     require_auth = context.guards.require_auth
     mutation_idempotency_key = idempotency.require_key
     idempotency_failure = idempotency.failure
@@ -98,6 +104,13 @@ def register_generation_routes(
     def generation_plan_create(session_id: str):
         payload = GenerationPlanCreate.model_validate(request.get_json(silent=True) or {})
         if rejected := inline_credential_error(payload.settings):
+            return rejected
+        if rejected := connection_scope_error(
+            payload.settings,
+            where="generation_plan",
+            session_id=session_id,
+            flat_sections=GENERATION_SECTIONS,
+        ):
             return rejected
         try:
             result = generation.create_plan(
@@ -640,6 +653,14 @@ def register_generation_routes(
             return rejected
         if rejected := inline_credential_error(payload.selected_segment_override):
             return rejected
+        if rejected := connection_scope_error(
+            payload.run_override,
+            payload.selected_segment_override,
+            where="generation_run",
+            session_id=session_id,
+            flat_sections=GENERATION_SECTIONS,
+        ):
+            return rejected
         idempotency_key, idempotency_error = mutation_idempotency_key()
         if idempotency_error is not None:
             return idempotency_error
@@ -771,6 +792,14 @@ def register_generation_routes(
             return rejected
         if rejected := inline_credential_error(payload.selected_segment_override):
             return rejected
+        if rejected := connection_scope_error(
+            payload.run_override,
+            payload.selected_segment_override,
+            where="generation_run",
+            session_id=session_id,
+            flat_sections=GENERATION_SECTIONS,
+        ):
+            return rejected
         key = str(request.headers.get("Idempotency-Key") or "").strip()
         if not key:
             return error_response(
@@ -836,6 +865,14 @@ def register_generation_routes(
         if rejected := inline_credential_error(payload.run_override):
             return rejected
         if rejected := inline_credential_error(payload.selected_segment_override):
+            return rejected
+        if rejected := connection_scope_error(
+            payload.run_override,
+            payload.selected_segment_override,
+            where="generation_run",
+            session_id=session_id,
+            flat_sections=GENERATION_SECTIONS,
+        ):
             return rejected
         try:
             result = generation.preview_selection(
@@ -996,6 +1033,13 @@ def register_generation_routes(
     def output_assembly_create(session_id: str):
         payload = OutputAssemblyCreateRequest.model_validate(request.get_json(silent=True) or {})
         if rejected := inline_credential_error(payload.run_override):
+            return rejected
+        if rejected := connection_scope_error(
+            payload.run_override,
+            where="output_assembly",
+            session_id=session_id,
+            flat_sections=EXPORT_SECTIONS,
+        ):
             return rejected
         idempotency_key, idempotency_error = mutation_idempotency_key()
         if idempotency_error is not None:

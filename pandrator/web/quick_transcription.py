@@ -26,7 +26,7 @@ from pandrator.logic.dubbing.crispasr import (
 )
 from pandrator.logic.dubbing.stt_backends import normalize_stt_backend
 from pandrator.logic.dubbing.stt_languages import validate_stt_language
-from pandrator.logic.dubbing.stt_provider_profiles import CLOUD_STT_ENGINE_IDS
+from pandrator.logic.dubbing.stt_provider_profiles import CLOUD_STT_ENGINE_IDS, is_cloud_stt_engine
 from pandrator.logic.dubbing.transcript_normalization import load_transcript
 from pandrator.logic.dubbing.transcription import transcribe_source_file_with_metadata
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
@@ -43,15 +43,23 @@ from .access.private_transcription_policy import (
 from .accounts.execution_actor import UserActor, actor_from_principal, current_execution_actor
 from .accounts.private_work_models import QuickTranscriptionOwner
 from .auth import Principal
+from .connection_fields import HostFieldRefused, reach_fields
+from .credential_identity import credential_namespace
 from .credentials import SecretRedactor, hydrate_stt_settings
 from .database import Database
+from .host_field_trust import require_trusted_host_fields
 from .idempotency import IdempotencyService
 from .job_identity import job_ownership
 from .jobs import JobQueue
 from .maintenance_threads import MaintenanceThread
 from .media_process import resolve_ffmpeg_executable
 from .models import Job, QuickTranscription, new_id, utcnow
-from .quick_transcription_execution import prepare_private_transcription_execution
+from .quick_transcription_execution import (
+    merged_cloud_settings,
+    prepare_private_transcription_execution,
+    selected_stt_provider,
+    stt_engine_id,
+)
 from .quick_transcription_schemas import (
     CHUNK_SIZE,
     INLINE_BYTES,
@@ -427,6 +435,15 @@ class QuickTranscriptionService:
             defaults = workspace_setting_in_workspace(session, workspace_id, "defaults.stt")
             if defaults and isinstance(defaults.value_json, dict):
                 settings.update(copy.deepcopy(defaults.value_json))
+            # Host executables and paths come only from trusted layers.
+            require_trusted_host_fields(
+                session,
+                workspace_id,
+                resolved={"stt": settings},
+                inline={},
+                stored={"stt": settings},
+                where="quick_transcription",
+            )
             legacy_quantization = settings.get("stt_model_quantization")
             explicit_quantization = payload.model_quantization is not None
             for field, setting in {
@@ -603,6 +620,30 @@ class QuickTranscriptionService:
                     "Upload the complete source before transcription.",
                     409,
                 )
+            # Saved settings are checked again before any attempt is spent on
+            # them: an upload saved before creation checked host fields keeps
+            # what it captured. The worker checks them once more.
+            saved = dict(record.settings_json or {})
+            saved.pop(_SELECTION_KEY, None)
+            require_trusted_host_fields(
+                session,
+                owner.workspace_id,
+                resolved={"stt": saved},
+                inline={},
+                stored={"stt": saved},
+                where="quick_transcription",
+            )
+            engine = stt_engine_id(saved)
+            if (
+                is_cloud_stt_engine(saved.get("stt_engine") or saved.get("stt_backend"))
+                and not credential_namespace(session, owner.workspace_id).host_credentials_allowed
+            ):
+                # The worker runs the selected provider record's settings too.
+                selected = selected_stt_provider(session, owner.workspace_id, engine)
+                if host := reach_fields(merged_cloud_settings(saved, selected)).host:
+                    raise HostFieldRefused(
+                        tuple(f"stt.{path}" for path in host), where="quick_transcription"
+                    )
             directory = self._directory(record.id)
             source = directory / f"source{record.source_suffix}"
             digest = hashlib.sha256()
@@ -654,6 +695,8 @@ class QuickTranscriptionService:
                 409,
             )
         status = job.status if job else record.state
+        if record.state in {"failed", "canceled"} and status not in TERMINAL:
+            status = record.state
         if record.state == "finished":
             status = "succeeded"
         if record.state in {"deleted", "expired", "deleting"}:
@@ -821,7 +864,15 @@ class QuickTranscriptionService:
                 elif job and job.status in TERMINAL:
                     self._remove_inputs(record.id)
                     if record.state == "submitted":
-                        record.state = "finished"
+                        # The worker marks a committed result finished itself;
+                        # a job that ended without one failed or was canceled.
+                        record.state = (
+                            "finished"
+                            if job.status == "succeeded"
+                            else "canceled"
+                            if job.status == "canceled"
+                            else "failed"
+                        )
                         record.expires_at = utcnow() + timedelta(hours=1)
             # Crash-before-commit scratch directories have no record; active records are never swept.
             known = set(session.scalars(select(QuickTranscription.id)).all())
