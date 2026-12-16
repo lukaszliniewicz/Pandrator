@@ -138,6 +138,12 @@ def test_stt_model_selections_are_host_fields_only_when_they_name_a_file(key):
         assert reach_fields({"stt": {key: path}}).host == (f"stt.{key}",), path
 
 
+def test_a_voice_reference_kind_of_any_json_type_is_classified_not_raised():
+    for kind in (["managed"], {"x": 1}, 3):
+        value = {"voice_ref": {"kind": kind, "voice_id": "v"}}
+        assert reach_fields(value).connection == ("voice_ref",)
+
+
 def test_keys_are_normalized_before_classification():
     assert connection_field_paths({" Kokoro-Base-URL ": "https://elsewhere.invalid"}) == (
         " Kokoro-Base-URL ",
@@ -852,6 +858,55 @@ def test_a_workflow_plan_checks_run_access_before_comparing_its_overrides(case, 
     error = body(response, 403)["error"]
     assert "fields" not in (error.get("details") or {})
     assert compared == []
+
+
+def test_a_patch_of_other_fields_keeps_a_stored_catalogue_that_differs_from_the_defaults(case):
+    f = _legacy(case)
+    client, csrf = _owner(case)
+    body(put_setting(client, csrf, "defaults.translation", {"llm_provider_configs": [{"id": "a"}]}))
+    body(_write(case, f, csrf, "translation", {"llm_provider_configs": [{"id": "b"}]}, owner=True))
+    body(_write(case, f, f.plain, "translation", {"glossary": "Revised"}, "patch"))
+    raw = f.services.workspace_settings.get(f.session, "translation")["override"]
+    assert raw["llm_provider_configs"] == [{"id": "b"}]
+    assert raw["glossary"] == "Revised"
+
+
+def test_a_workflow_plan_may_repeat_a_stored_host_field_as_a_flat_override(case, monkeypatch):
+    f = _legacy(case)
+    client, csrf = _owner(case)
+    stored = {"crispasr_executable": "/opt/crispasr/bin/crispasr"}
+    body(_write(case, f, csrf, "stt", stored, owner=True))
+    calls = _reach(monkeypatch, f.services.workflow_plans, "create")
+    with pytest.raises(Reached):
+        client.post(
+            f"/api/v1/sessions/{f.session}/workflow-plans",
+            json={"target_stage": "transcribe", "overrides": dict(stored)},
+            headers=csrf,
+        )
+    assert calls
+    _assert_denied(
+        client.post(
+            f"/api/v1/sessions/{f.session}/workflow-plans",
+            json={"target_stage": "transcribe", "overrides": {"crispasr_executable": "/bin/sh"}},
+            headers=csrf,
+        ),
+        "crispasr_executable",
+    )
+
+
+def test_an_inline_echo_of_a_service_layer_host_field_resolves(case):
+    f = _legacy(case)
+    client, csrf = _owner(case)
+    stored = {"crispasr_executable": "/opt/crispasr/bin/crispasr"}
+    body(put_setting(client, csrf, "services.stt", stored))
+    resolved = body(_resolve(client, csrf, f.session))["value"]["stt"]
+    assert resolved["crispasr_executable"] == stored["crispasr_executable"]
+    echoed = body(_resolve(client, csrf, f.session, stt=dict(stored)))["value"]["stt"]
+    assert echoed["crispasr_executable"] == stored["crispasr_executable"]
+    _assert_refused_at_run_time(
+        _resolve(client, csrf, f.session, stt={"crispasr_executable": "/bin/sh"}),
+        "stt.crispasr_executable",
+    )
 
 
 # --- the MCP's own request shapes, as a plain token --------------------------

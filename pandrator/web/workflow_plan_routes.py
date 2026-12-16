@@ -15,6 +15,8 @@ from .schemas import (
 )
 from .subtitle_selection import SubtitleSelectionUnavailable
 from .workflow_plans import WorkflowPlanError
+from .workflow_resolution import stage_requested_sections
+from .workflow_stage_types import stage_key_from_input
 
 MAXIMUM_PLAN_REQUEST_BYTES = 512 * 1024
 
@@ -62,7 +64,12 @@ def register_workflow_plan_routes(
         if inline_error is not None:
             return inline_error
         scope_error = context.guards.connection_scope_error(
-            payload.overrides, where="workflow_plan", session_id=session_id
+            payload.overrides,
+            where="workflow_plan",
+            session_id=session_id,
+            flat_sections=tuple(
+                stage_requested_sections(stage_key_from_input(payload.target_stage))
+            ),
         )
         if scope_error is not None:
             return scope_error

@@ -238,7 +238,8 @@ def _voice_reference(value: Any) -> bool:
     if _inline_audio(value):
         return False
     keys = {str(key) for key in value}
-    if "type" not in keys and value.get("kind") in {"managed", "provider"}:
+    kind = value.get("kind")
+    if "type" not in keys and isinstance(kind, str) and kind in {"managed", "provider"}:
         # A voice catalogue selection (VoiceReference), not audio.
         return not keys <= _MANAGED_VOICE_KEYS
     return True

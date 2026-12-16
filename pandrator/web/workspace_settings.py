@@ -19,7 +19,7 @@ from pandrator.logic.tts_provider_switch import (
 
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
-from .connection_fields import actor_is_trusted, reach_fields, require_stored_reach
+from .connection_fields import ReachFields, actor_is_trusted, reach_fields, require_stored_reach
 from .database import Database
 from .host_field_trust import host_workspace_trusted, require_trusted_host_fields
 from .models import (
@@ -444,9 +444,11 @@ class WorkspaceSettingsService:
     ) -> dict[str, Any]:
         """Refuse new connection and host fields the actor may not store.
 
-        A submitted field counts only when it differs, types included, from
-        what this session already resolves for it, so a value an authorised
-        actor stored may be resubmitted unchanged. Returns the stored override.
+        A submitted field counts only when it differs, types included, both
+        from what this session resolves for it and from what its override
+        already stores, so a value an authorised actor stored may be
+        resubmitted unchanged, as a patch of other fields does. Returns the
+        stored override.
         """
         record = session.get(SessionSetting, (session_id, section))
         stored = record.value_json if record is not None else None
@@ -455,8 +457,19 @@ class WorkspaceSettingsService:
             resolved, _digest = self.resolve_in_session(
                 session, session_id, [section], _check_host_fields=False
             )
+            against_resolved = reach_fields(value, resolved.get(section, {}))
+            against_stored = reach_fields(value, stored)
             require_stored_reach(
-                reach_fields(value, resolved.get(section, {})),
+                ReachFields(
+                    connection=tuple(
+                        path
+                        for path in against_resolved.connection
+                        if path in against_stored.connection
+                    ),
+                    host=tuple(
+                        path for path in against_resolved.host if path in against_stored.host
+                    ),
+                ),
                 host_workspace_trusted=lambda: host_workspace_trusted(
                     session, _session_workspace_id(session, session_id)
                 ),
@@ -1547,6 +1560,8 @@ class WorkspaceSettingsService:
             )
             for section in requested
         }
+        # What the stored layers alone resolve to, for the host-field check.
+        stored_baseline = {section: snapshots[section]["effective"] for section in requested}
         if "tts" in resolved:
             connections = workspace_setting_in_workspace(
                 session, workspace_id, "services.tts"
@@ -1576,6 +1591,14 @@ class WorkspaceSettingsService:
                 snapshot.get("session_context", {}),
                 snapshot["override"],
                 override.get("tts", {}),
+            )
+            stored_baseline["tts"] = _merge(
+                snapshot["builtin"],
+                snapshot["global"],
+                connection_value,
+                provider_defaults,
+                snapshot.get("session_context", {}),
+                snapshot["override"],
             )
             if selected:
                 for key, value in _tts_service_defaults(
@@ -1613,13 +1636,21 @@ class WorkspaceSettingsService:
                 snapshot["override"],
                 override.get("stt", {}),
             )
+            stored_baseline["stt"] = _merge(
+                snapshot["builtin"],
+                snapshot["global"],
+                connection_value,
+                provider_defaults,
+                snapshot.get("session_context", {}),
+                snapshot["override"],
+            )
         if _check_host_fields:
             require_trusted_host_fields(
                 session,
                 workspace_id,
                 resolved=resolved,
                 inline={section: override.get(section, {}) for section in requested},
-                stored={section: snapshots[section]["effective"] for section in requested},
+                stored=stored_baseline,
                 where="settings_resolution",
             )
         safe = _secret_free(resolved)
