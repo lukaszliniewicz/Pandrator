@@ -21,6 +21,7 @@ from .accounts.execution_actor import current_execution_actor
 from .accounts.job_authorization import require_current_job_actor_lease
 from .accounts.private_work_models import QuickTranscriptionOwner
 from .artifacts import sha256_file
+from .connection_fields import HostFieldRefused, reach_fields
 from .credential_identity import credential_namespace
 from .credentials import hydrate_stt_settings
 from .database import Database
@@ -45,6 +46,43 @@ _CONNECTION_ALIASES = frozenset(
         "secret_ref",
     }
 )
+
+
+def stt_engine_id(settings) -> str:
+    """The selected STT engine, normalised as provider record ids are compared."""
+    return (
+        str(settings.get("stt_engine") or settings.get("stt_backend") or "")
+        .strip()
+        .lower()
+        .replace("-", "_")
+    )
+
+
+def selected_stt_provider(unit, workspace_id: str, engine: str):
+    """A copy of the workspace's ``services.stt`` provider record for ``engine``, if any."""
+    record = workspace_setting_in_workspace(unit, workspace_id, "services.stt")
+    value = record.value_json if record is not None and isinstance(record.value_json, dict) else {}
+    return next(
+        (
+            deepcopy(item)
+            for item in value.get("provider_configs", [])
+            if isinstance(item, dict)
+            and str(item.get("id") or "").strip().lower().replace("-", "_") == engine
+        ),
+        None,
+    )
+
+
+def merged_cloud_settings(seed, selected):
+    """Saved settings over the provider record's own settings, as a cloud run uses them."""
+    runtime = deepcopy(seed)
+    if selected is not None:
+        defaults = selected.get("settings")
+        if not isinstance(defaults, dict):
+            defaults = {}
+        runtime = {**deepcopy(defaults), **runtime}
+        runtime["provider_configs"] = [selected]
+    return runtime
 
 
 class PrivateTranscriptionExecution:
@@ -125,41 +163,24 @@ class PrivateTranscriptionExecution:
 
     def _cloud_runtime(self, seed):
         self.before_io()
-        engine = (
-            str(seed.get("stt_engine") or seed.get("stt_backend") or "")
-            .strip()
-            .lower()
-            .replace("-", "_")
-        )
+        engine = stt_engine_id(seed)
         with self.database.snapshot_session() as unit:
             self.check_in_session(unit)
             namespace = credential_namespace(unit, self.header.workspace_id)
-            record = workspace_setting_in_workspace(unit, self.header.workspace_id, "services.stt")
-            value = (
-                deepcopy(record.value_json)
-                if record is not None and isinstance(record.value_json, dict)
-                else {}
-            )
-        selected = next(
-            (
-                deepcopy(item)
-                for item in value.get("provider_configs", [])
-                if isinstance(item, dict)
-                and str(item.get("id") or "").strip().lower().replace("-", "_") == engine
-            ),
-            None,
-        )
+            selected = selected_stt_provider(unit, self.header.workspace_id, engine)
         if selected is not None and selected.get("enabled", True) is not True:
             raise ValueError(_CONNECTION_CHANGED)
         if selected is None and not namespace.legacy_host_access:
             raise ValueError(_CONNECTION_CHANGED)
-        runtime = deepcopy(seed)
-        if selected is not None:
-            defaults = selected.get("settings")
-            if not isinstance(defaults, dict):
-                defaults = {}
-            runtime = {**deepcopy(defaults), **runtime}
-            runtime["provider_configs"] = [selected]
+        runtime = merged_cloud_settings(seed, selected)
+        if not namespace.host_credentials_allowed and (host := reach_fields(runtime).host):
+            # The provider record's settings may name an executable or model
+            # file; only the original workspace's settings may do that.
+            refused = HostFieldRefused(
+                tuple(f"stt.{path}" for path in host), where="quick_transcription"
+            )
+            self._reject(refused)
+            raise refused
         if not namespace.legacy_host_access:
             for key in _CONNECTION_ALIASES:
                 runtime.pop(key, None)
@@ -196,11 +217,28 @@ class PrivateTranscriptionExecution:
             )
         )
 
+    def _require_trusted_host_fields(self, runtime) -> None:
+        """Refuse saved settings that name a host executable or model file.
+
+        Creation checks them, but an upload saved before that check existed
+        still carries what it captured.
+        """
+        with self.database.snapshot_session() as unit:
+            self.check_in_session(unit)
+            namespace = credential_namespace(unit, self.header.workspace_id)
+        if not namespace.host_credentials_allowed and (host := reach_fields(runtime).host):
+            refused = HostFieldRefused(
+                tuple(f"stt.{path}" for path in host), where="quick_transcription"
+            )
+            self._reject(refused)
+            raise refused
+
     def runtime_settings(self, settings):
         self.before_io()
         runtime = deepcopy(settings)
         engine = runtime.get("stt_engine") or runtime.get("stt_backend") or ""
         if not cloud_stt.is_cloud_stt_engine(engine):
+            self._require_trusted_host_fields(runtime)
             return runtime
         try:
             runtime = self._cloud_runtime(runtime)

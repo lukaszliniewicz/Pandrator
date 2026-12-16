@@ -13,6 +13,7 @@ from pandrator.logic.dubbing.stt_provider_profiles import CLOUD_STT_ENGINE_IDS
 
 from .accounts.execution_actor import HostActor, current_execution_actor
 from .credential_identity import credential_namespace
+from .host_field_trust import require_trusted_host_fields
 from .models import WorkspaceSetting
 from .settings_policy import BUILTIN_DEFAULTS, validate_stt_settings
 from .voice_library import resolve_voice_sample_transcription_settings
@@ -70,6 +71,22 @@ def _settings(session: Session, workspace_id: str) -> tuple[dict[str, Any], dict
     return values, revisions
 
 
+def _trusted_runtime(
+    session: Session, workspace_id: str, values: dict[str, Any], choices: dict[str, Any]
+) -> dict[str, Any]:
+    """Resolve, refusing host executables and paths this workspace may not use."""
+    runtime = _resolved_runtime(values, choices)
+    require_trusted_host_fields(
+        session,
+        workspace_id,
+        resolved={"stt": runtime},
+        inline={},
+        stored={"stt": runtime},
+        where="voice_transcription",
+    )
+    return runtime
+
+
 def _resolved_runtime(values: dict[str, Any], choices: dict[str, Any]) -> dict[str, Any]:
     defaults = values.get("defaults.stt", {})
     connections = values.get("services.stt", {})
@@ -122,7 +139,7 @@ def capture_voice_transcription_settings(
     choices = resolve_voice_sample_transcription_settings(choices, voice_language)
     choices["stt_backend"] = choices["stt_engine"]
     validate_stt_settings(choices)
-    _resolved_runtime(values, choices)
+    _trusted_runtime(session, workspace_id, values, choices)
     return {"settings": choices, "stt_settings_revisions": revisions}
 
 
@@ -179,4 +196,4 @@ def resolve_voice_transcription_settings(
         raise ValueError(
             "Workspace transcription settings changed. Submit the transcription again."
         )
-    return _resolved_runtime(values, choices)
+    return _trusted_runtime(session, workspace_id, values, choices)

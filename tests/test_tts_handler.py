@@ -1155,7 +1155,7 @@ class TTSHandlerTests(unittest.TestCase):
             "default_model": "qwen3_tts_1_7b_base_q8_0",
             "model_catalog": tts_provider_profiles.AUDIO_CPP_MODEL_CATALOG,
         }
-        voice_ref = {"type": "base64", "data": "UklGRg=="}
+        voice_ref = {"type": "base64", "data": "data:audio/wav;base64,UklGRg=="}
 
         reviewed = tts_handler._build_audio_cpp_audio_payload(
             "Hello",
@@ -1213,7 +1213,7 @@ class TTSHandlerTests(unittest.TestCase):
                     "xtts_model": "omnivoice_q8_0",
                     "audio_cpp_voice_ref": {
                         "type": "base64",
-                        "data": "UklGRg==",
+                        "data": "data:audio/wav;base64,UklGRg==",
                     },
                 },
                 {},
@@ -1235,7 +1235,7 @@ class TTSHandlerTests(unittest.TestCase):
         cloned = tts_handler._build_audio_cpp_audio_payload(
             "Hello",
             {
-                "audio_cpp_voice_ref": {"type": "base64", "data": "UklGRg=="},
+                "audio_cpp_voice_ref": {"type": "base64", "data": "data:audio/wav;base64,UklGRg=="},
                 "audio_cpp_reference_text": "Reviewed reference words.",
             },
             endpoint,

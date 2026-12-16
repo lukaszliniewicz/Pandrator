@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from .accounts.execution_actor import UserActor, current_execution_actor
+from .connection_fields import actor_may_configure_connections
 from .credential_identity import credential_namespace
 from .settings_identity import settings_workspace_id
 from .settings_policy import SECRET_KEYS
@@ -126,12 +128,27 @@ def _connection_override(value: Any) -> bool:
     return False
 
 
-def validate_project_speech_preferences(session: Session, session_id: str, *layers: Any) -> None:
+def _changed_fields(layer: Any, stored: Mapping[str, Any]) -> Any:
+    if not isinstance(layer, Mapping):
+        return layer
+    missing = object()
+    return {key: item for key, item in layer.items() if stored.get(key, missing) != item}
+
+
+def validate_project_speech_preferences(
+    session: Session,
+    session_id: str,
+    *layers: Any,
+    stored: Mapping[str, Any] | None = None,
+) -> None:
     """User project layers may select a connection, never configure one.
 
     Call after session action proof, before storing a user layer. Ordinary
-    delivery-only overrides do not need another namespace query. The original
-    solo namespace and trusted internal callers retain advanced compatibility.
+    delivery-only overrides do not need another namespace query. Trusted
+    internal callers keep advanced compatibility. In the original solo
+    namespace an actor holding ``app.credentials.write`` may configure a
+    connection; any other user or token may not add or change one, though it
+    may resubmit the ``stored`` layer's existing fields unchanged.
     """
     if type(current_execution_actor.get()) is not UserActor or not any(
         _connection_override(layer) for layer in layers
@@ -139,8 +156,15 @@ def validate_project_speech_preferences(session: Session, session_id: str, *laye
         return
     with session.no_autoflush:
         workspace_id = settings_workspace_id(session, session_id=session_id)
-        if credential_namespace(session, workspace_id).legacy_host_access:
-            return
+        legacy = credential_namespace(session, workspace_id).legacy_host_access
+    if legacy and (
+        actor_may_configure_connections()
+        or (
+            stored is not None
+            and not any(_connection_override(_changed_fields(layer, stored)) for layer in layers)
+        )
+    ):
+        return
     raise ProjectSpeechPreferencesError(
         "Choose an existing workspace speech connection. Configure connections in workspace settings."
     )

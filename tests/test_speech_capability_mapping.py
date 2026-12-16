@@ -443,9 +443,9 @@ def test_irodori_exact_variants_and_reference_behavior(model: str, supported: bo
     else:
         assert "instruct" not in payload["options"]
         assert "instruction" not in payload["options"]
-    linked = _payload(model, audio_cpp_voice_ref={"sample_id": "local"}, audio_cpp_options={"no_ref": True}, **settings)
+    linked = _payload(model, audio_cpp_voice_ref={"type": "base64", "data": "data:audio/wav;base64,UklGRg=="}, audio_cpp_options={"no_ref": True}, **settings)
     assert linked["options"]["no_ref"] is False
-    assert linked["voice_ref"] == {"sample_id": "local"}
+    assert linked["voice_ref"] == {"type": "base64", "data": "data:audio/wav;base64,UklGRg=="}
 
 
 def test_voice_description_omits_phrase_directions_and_reports_approximation():

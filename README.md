@@ -29,21 +29,21 @@ opens Pandrator in your browser. Older workspace data can still be imported.
 For the retired Qt desktop interface, use an
 [older release](https://github.com/lukaszliniewicz/Pandrator/releases).
 
-[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.18.1/PandratorManager-0.9.34-windows-x86_64.exe)
-[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.18.1/PandratorManager-0.9.34-x86_64.AppImage)
+[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.18.2/PandratorManager-0.9.34-windows-x86_64.exe)
+[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.18.2/PandratorManager-0.9.34-x86_64.AppImage)
 
-Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.18.1 / Manager 0.9.34
+Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.18.2 / Manager 0.9.34
 
 [All downloads & release notes](https://github.com/lukaszliniewicz/Pandrator/releases/latest)
 · [Installation help](docs/getting-started/installation.md)
 · [User guides](docs/README.md)
 
-## New in 0.18.1
+## New in 0.18.2
 
-- **Behind a reverse proxy or tunnel on the same machine**, Pandrator now sees the real client address and HTTPS: sign-in throttling applies, the audit records who connected, and the status reports remote, secure access. Nothing changes without `--proxy-hops`.
+- **Update if you gave anyone an API token** with `app.write` or `app.run`, MCP tokens included. Only a sign-in or token with `app.credentials.write` can now set where Pandrator connects, which credential it reads, or which programs and files it runs; other tokens still select existing connections, voices and models.
 - **No database changes.** **Coming from 0.17?** 0.18 upgrades the library's database on the first start, after a backup; see the [0.18.0 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.18.0).
 
-See the [0.18.1 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.18.1) and [detailed changes](docs/release-changes-0.18.1.md).
+See the [0.18.2 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.18.2) and [detailed changes](docs/release-changes-0.18.2.md).
 
 ## Try your first workflow
 

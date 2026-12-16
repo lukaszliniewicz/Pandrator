@@ -165,6 +165,7 @@ from .uploads import cleanup_initialized_directories
 from .voice_routes import register_voice_routes
 from .workflow_improvements_routes import register_workflow_improvements_routes
 from .workflow_plan_routes import register_workflow_plan_routes
+from .workflow_resolution import STAGE_SETTING_SECTIONS
 from .workflow_routes import (
     WorkflowRouteContext,
     register_workflow_job_routes,
@@ -959,6 +960,13 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         payload = AgentRunCreateRequest.model_validate(request.get_json(silent=True) or {})
         if rejected := inline_credential_error(payload.settings):
             return rejected
+        if rejected := context.guards.connection_scope_error(
+            payload.settings,
+            where="agent_run",
+            session_id=session_id,
+            flat_sections=STAGE_SETTING_SECTIONS["clean_source"],
+        ):
+            return rejected
         try:
             result = services.agent_runs.create(session_id, payload.source_artifact_id, payload.settings)
         except KeyError:
@@ -1403,6 +1411,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         require_auth=require_auth,
         error_response=error_response,
         inline_credential_error=inline_credential_error,
+        connection_scope_error=context.guards.connection_scope_error,
         jsonify=lambda value: jsonify(value),
         request=lambda: request,
         stage_history=lambda session, session_id, stage_key, **kwargs: stage_history(
@@ -2300,6 +2309,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             )
         payload = RvcConvertRequest.model_validate(request.get_json(silent=True) or {})
         if rejected := inline_credential_error(payload.settings):
+            return rejected
+        if rejected := context.guards.connection_scope_error(payload.settings, where="rvc_convert"):
             return rejected
         with database.snapshot_session() as db_session:
             require_local_tool_inputs(
