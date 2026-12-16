@@ -1300,6 +1300,12 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
             return error_response(
                 "validation_error", "Transcription settings must be an object.", 422
             )
+        if rejected := context.guards.inline_credential_error(settings):
+            return rejected
+        # Voice samples belong to a workspace, not a session: nothing is
+        # resolved to compare with, so every connection and host field counts.
+        if rejected := context.guards.connection_scope_error(settings, where="voice_transcription"):
+            return rejected
         idempotency_key, idempotency_error = mutation_idempotency_key()
         if idempotency_error is not None:
             return idempotency_error

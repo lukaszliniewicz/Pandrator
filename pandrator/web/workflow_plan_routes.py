@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from flask import g, jsonify, request
 
+from .access.contracts import ProjectAction
 from .domain_blueprints import DomainBlueprints
+from .http_session_access import require_session_action
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .route_context import RouteContext
 from .schemas import (
@@ -38,6 +40,9 @@ def register_workflow_plan_routes(
 
     @app.post("/api/v1/sessions/<session_id>/workflow-plans")
     @context.guards.require_scope("app.run")
+    # Before the overrides are compared with the session's resolved settings,
+    # so a caller who may not run the project learns nothing from the answer.
+    @require_session_action(context, ProjectAction.RUN)
     def workflow_plan_create(session_id: str):
         if (
             request.content_length is not None
@@ -56,6 +61,11 @@ def register_workflow_plan_routes(
         )
         if inline_error is not None:
             return inline_error
+        scope_error = context.guards.connection_scope_error(
+            payload.overrides, where="workflow_plan", session_id=session_id
+        )
+        if scope_error is not None:
+            return scope_error
         principal = context.guards.principal()
         assert principal is not None
         identity = services.identity.snapshot(

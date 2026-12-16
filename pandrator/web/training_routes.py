@@ -25,6 +25,8 @@ def register_training_routes(app: DomainBlueprints, context: RouteContext) -> No
         payload = TrainingCreateRequest.model_validate(request.get_json(silent=True) or {})
         if rejected := context.guards.inline_credential_error(payload.settings):
             return rejected
+        if rejected := context.guards.connection_scope_error(payload.settings, where="training"):
+            return rejected
         try:
             record, job = training.start(payload)
         except TrainingNotFound as error:

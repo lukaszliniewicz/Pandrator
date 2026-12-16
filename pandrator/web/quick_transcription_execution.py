@@ -21,6 +21,7 @@ from .accounts.execution_actor import current_execution_actor
 from .accounts.job_authorization import require_current_job_actor_lease
 from .accounts.private_work_models import QuickTranscriptionOwner
 from .artifacts import sha256_file
+from .connection_fields import HostFieldRefused, reach_fields
 from .credential_identity import credential_namespace
 from .credentials import hydrate_stt_settings
 from .database import Database
@@ -160,6 +161,10 @@ class PrivateTranscriptionExecution:
                 defaults = {}
             runtime = {**deepcopy(defaults), **runtime}
             runtime["provider_configs"] = [selected]
+        if not namespace.host_credentials_allowed and (host := reach_fields(runtime).host):
+            # The provider record's settings may name an executable or model
+            # file; only the original workspace's settings may do that.
+            raise HostFieldRefused(tuple(f"stt.{path}" for path in host), where="quick_transcription")
         if not namespace.legacy_host_access:
             for key in _CONNECTION_ALIASES:
                 runtime.pop(key, None)

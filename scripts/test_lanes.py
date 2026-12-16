@@ -664,6 +664,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_project_copy_media.py",
         "tests/test_provider_workspace_access.py",
         "tests/test_settings_workspace_access.py",
+        "tests/test_connection_field_scope.py",
         "tests/test_speech_catalogue_workspace_access.py",
         "tests/test_voice_list_workspace_access.py",
         "tests/test_mcp_speech_workspace.py",

@@ -19,7 +19,9 @@ from pandrator.logic.tts_provider_switch import (
 
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
+from .connection_fields import actor_is_trusted, reach_fields, require_stored_reach
 from .database import Database
+from .host_field_trust import host_workspace_trusted, require_trusted_host_fields
 from .models import (
     Artifact,
     GenerationPlan,
@@ -436,6 +438,31 @@ def _has_current_translation(session: Session, session_id: str) -> bool:
 class WorkspaceSettingsService:
     def __init__(self, database: Database):
         self.database = database
+
+    def _require_section_reach(
+        self, session: Session, session_id: str, section: str, value: Any
+    ) -> dict[str, Any]:
+        """Refuse new connection and host fields the actor may not store.
+
+        A submitted field counts only when it differs, types included, from
+        what this session already resolves for it, so a value an authorised
+        actor stored may be resubmitted unchanged. Returns the stored override.
+        """
+        record = session.get(SessionSetting, (session_id, section))
+        stored = record.value_json if record is not None else None
+        stored = dict(stored) if isinstance(stored, dict) else {}
+        if reach_fields(value) and not actor_is_trusted():
+            resolved, _digest = self.resolve_in_session(
+                session, session_id, [section], _check_host_fields=False
+            )
+            require_stored_reach(
+                reach_fields(value, resolved.get(section, {})),
+                host_workspace_trusted=lambda: host_workspace_trusted(
+                    session, _session_workspace_id(session, session_id)
+                ),
+                where=f"session_settings.{section}",
+            )
+        return stored
 
     @staticmethod
     def _validate_section(section: str) -> str:
@@ -1138,7 +1165,8 @@ class WorkspaceSettingsService:
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Resolve a prospective saved selection without writing or reading files."""
         require_current_session_access(session, session_id, ProjectAction.EDIT)
-        validate_project_speech_preferences(session, session_id, value)
+        stored = self._require_section_reach(session, session_id, "tts", value)
+        validate_project_speech_preferences(session, session_id, value, stored=stored)
         current = self.get_in_session(session, session_id, "tts")
         if current["revision"] != expected_revision:
             raise RevisionConflict("Session settings changed in another client.")
@@ -1211,8 +1239,9 @@ class WorkspaceSettingsService:
 
         section = self._validate_section(section)
         require_current_session_access(session, session_id, ProjectAction.EDIT)
+        stored = self._require_section_reach(session, session_id, section, value)
         if section == "tts":
-            validate_project_speech_preferences(session, session_id, value)
+            validate_project_speech_preferences(session, session_id, value, stored=stored)
         try:
             _workspace_id = _session_workspace_id(session, session_id)
         except Exception:
@@ -1267,8 +1296,9 @@ class WorkspaceSettingsService:
     ) -> dict[str, Any]:
         section = self._validate_section(section)
         require_current_session_access(session, session_id, ProjectAction.EDIT)
+        stored = self._require_section_reach(session, session_id, section, value)
         if section == "tts":
-            validate_project_speech_preferences(session, session_id, value)
+            validate_project_speech_preferences(session, session_id, value, stored=stored)
         try:
             workspace_id = _session_workspace_id(session, session_id)
         except Exception:
@@ -1464,8 +1494,15 @@ class WorkspaceSettingsService:
         run_override: dict[str, Any] | None = None,
         *,
         _session_tts_override: dict[str, Any] | None = None,
+        _check_host_fields: bool = True,
     ) -> tuple[dict[str, Any], str]:
-        """Resolve sections and service connections from the caller's snapshot."""
+        """Resolve sections and service connections from the caller's snapshot.
+
+        Refuses a resolution that would use an untrusted host executable or
+        file path (``host_field_trust``). Settings checks that compare a
+        submitted value with this resolution pass ``_check_host_fields=False``
+        so a refused stored value can still be cleared.
+        """
         require_current_session_access(session, session_id)
         workspace_id = _session_workspace_id(session, session_id)
         requested = sections or list(SETTING_SECTIONS)
@@ -1575,6 +1612,15 @@ class WorkspaceSettingsService:
                 snapshot.get("session_context", {}),
                 snapshot["override"],
                 override.get("stt", {}),
+            )
+        if _check_host_fields:
+            require_trusted_host_fields(
+                session,
+                workspace_id,
+                resolved=resolved,
+                inline={section: override.get(section, {}) for section in requested},
+                stored={section: snapshots[section]["effective"] for section in requested},
+                where="settings_resolution",
             )
         safe = _secret_free(resolved)
         return safe, stable_hash(safe)

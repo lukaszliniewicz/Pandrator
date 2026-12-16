@@ -59,7 +59,7 @@ def test_firered_selects_design_or_reference_template_without_editing():
         payload("Hello.", settings("fireredtts3_instruct_q8_0"), {})
     cloning = {
         **opts,
-        "audio_cpp_voice_ref": {"data": "fixture"},
+        "audio_cpp_voice_ref": {"type": "base64", "data": "data:audio/wav;base64,UklGRg=="},
         "audio_cpp_reference_text": "Reference.",
     }
     cloned = payload("Hello.", cloning, {})
@@ -90,7 +90,7 @@ def test_unknown_model_does_not_silently_gain_cloning():
     with pytest.raises(ValueError, match="no verified speech request contract"):
         payload(
             "Hello.",
-            settings("mystery-model", audio_cpp_voice_ref={"data": "fixture"}),
+            settings("mystery-model", audio_cpp_voice_ref={"type": "base64", "data": "data:audio/wav;base64,UklGRg=="}),
             {},
         )
     result = payload(

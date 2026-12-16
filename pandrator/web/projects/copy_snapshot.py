@@ -18,6 +18,7 @@ from .. import plan_blocks
 from ..access.artifact_policy import visible_artifact_ids_statement
 from ..access.contracts import AccessContext, AccessDenied, ProjectAction
 from ..access.project_policy import require_project_access, require_project_creation
+from ..connection_fields import reach_fields
 from ..generation_control_schemas import CastSettings, VoiceBinding
 from ..generation_controls import iter_cast_voice_bindings
 from ..knowledge import KnowledgeLedgerStore, KnowledgeValidationError
@@ -265,7 +266,10 @@ def _settings(
                 if _nonempty(item):
                     blockers.add(("destination_binding_required", section))
                     removed["secret"] = removed.get("secret", 0) + 1
-            elif connection_key(key):
+            # Connection and host fields never travel with a copy: in the owner's
+            # original workspace a reference, executable or path copied from
+            # another workspace would reach the host.
+            elif connection_key(key) or reach_fields({key: item}):
                 if _nonempty(item) and item != default:
                     blockers.add(("destination_binding_required", section))
                     removed["connection"] = removed.get("connection", 0) + 1

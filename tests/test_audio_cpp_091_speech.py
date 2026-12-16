@@ -52,7 +52,7 @@ def test_kugel_is_prebuilt_and_emits_a_named_preset_without_clone_fields():
         "kugelaudio_0_open_q8_0",
         language="en",
         speaker="english_female",
-        audio_cpp_voice_ref={"sample_id": "local-sample"},
+        audio_cpp_voice_ref={"type": "base64", "data": "data:audio/wav;base64,UklGRg=="},
         audio_cpp_reference_text="A reviewed transcript.",
     )
     assert payload["voice"] == "english_female"
@@ -72,7 +72,7 @@ def test_kitten_presets_and_linked_clones_have_distinct_payloads():
     assert preset["options"]["preset"] == "expressive"
     assert "voice_ref" not in preset
 
-    linked_ref = {"type": "path", "path": "/tmp/reviewed-reference.wav"}
+    linked_ref = {"type": "base64", "data": "data:audio/wav;base64,UklGRg=="}
     clone = _payload(
         model,
         speaker="Bella",

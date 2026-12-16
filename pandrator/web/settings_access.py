@@ -16,6 +16,12 @@ from .accounts.identity import initial_personal_workspace
 from .settings_identity import HOST_SETTING_KEYS
 
 SERVICE_SETTING_KEYS = frozenset({"services.tts", "services.stt"})
+CREDENTIAL_SETTING_PREFIX = "credentials."
+
+
+def credential_scoped_setting(setting_key: str) -> bool:
+    """Connection catalogues and credential references need app.credentials.write."""
+    return setting_key in SERVICE_SETTING_KEYS or setting_key.startswith(CREDENTIAL_SETTING_PREFIX)
 
 
 class SettingsScopeInvalid(ValueError):
@@ -88,13 +94,13 @@ def require_settings_access(
         else WorkspaceAction.MANAGE_READ
     )
     access = require_workspace_access(session, context, workspace_id, action=action)
-    if write and setting_key in SERVICE_SETTING_KEYS:
+    if write and credential_scoped_setting(setting_key):
         require_actor_in_session(
             session,
             context.actor,
             required_scopes=("app.read", "app.write", "app.credentials.write"),
         )
     can_manage = WorkspaceAction.MANAGE in access.allowed_actions
-    if setting_key in SERVICE_SETTING_KEYS:
+    if credential_scoped_setting(setting_key):
         can_manage = can_manage and "app.credentials.write" in context.actor.scopes
     return SettingsAccess(access.id, "workspace", can_manage)

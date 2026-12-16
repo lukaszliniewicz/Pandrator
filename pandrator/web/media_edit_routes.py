@@ -14,6 +14,7 @@ from pandrator.logic.media_edit import MediaEditWordCoverageError
 
 from .auth import Principal
 from .domain_blueprints import DomainBlueprints
+from .host_field_trust import require_trusted_host_fields
 from .http_idempotency import MutationIdempotency
 from .idempotency import IdempotencyConflict, IdempotencyInProgress, IdempotencyReservation
 from .media_edit import MediaEditInputsChanged, MediaEditRevisionConflict
@@ -26,6 +27,7 @@ from .schemas import (
     MediaEditRenderRequest,
     MediaEditUpdateRequest,
 )
+from .settings_identity import settings_workspace_id
 from .settings_policy import adapt_runtime_settings, stable_hash
 
 
@@ -173,9 +175,19 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
 
     def _settings_snapshot(session_id: str, section: str) -> tuple[dict[str, Any], str]:
         resolved = services.workspace_settings.get(session_id, section)
-        settings = adapt_runtime_settings(
-            section, dict(resolved.get("effective") or {})
-        )
+        effective = dict(resolved.get("effective") or {})
+        # Read without resolution, so check here that an executable such as
+        # ffmpeg_executable comes only from the original workspace's settings.
+        with services.database.snapshot_session() as db_session:
+            require_trusted_host_fields(
+                db_session,
+                settings_workspace_id(db_session, session_id=session_id),
+                resolved={section: effective},
+                inline={},
+                stored={section: effective},
+                where=f"media_edit.{section}",
+            )
+        settings = adapt_runtime_settings(section, effective)
         return settings, stable_hash(settings)
 
     def _begin_enqueue_reservation(

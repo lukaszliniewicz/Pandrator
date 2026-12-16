@@ -45,6 +45,7 @@ from .accounts.private_work_models import QuickTranscriptionOwner
 from .auth import Principal
 from .credentials import SecretRedactor, hydrate_stt_settings
 from .database import Database
+from .host_field_trust import require_trusted_host_fields
 from .idempotency import IdempotencyService
 from .job_identity import job_ownership
 from .jobs import JobQueue
@@ -427,6 +428,15 @@ class QuickTranscriptionService:
             defaults = workspace_setting_in_workspace(session, workspace_id, "defaults.stt")
             if defaults and isinstance(defaults.value_json, dict):
                 settings.update(copy.deepcopy(defaults.value_json))
+            # Host executables and paths come only from trusted layers.
+            require_trusted_host_fields(
+                session,
+                workspace_id,
+                resolved={"stt": settings},
+                inline={},
+                stored={"stt": settings},
+                where="quick_transcription",
+            )
             legacy_quantization = settings.get("stt_model_quantization")
             explicit_quantization = payload.model_quantization is not None
             for field, setting in {
