@@ -48,6 +48,43 @@ _CONNECTION_ALIASES = frozenset(
 )
 
 
+def stt_engine_id(settings) -> str:
+    """The selected STT engine, normalised as provider record ids are compared."""
+    return (
+        str(settings.get("stt_engine") or settings.get("stt_backend") or "")
+        .strip()
+        .lower()
+        .replace("-", "_")
+    )
+
+
+def selected_stt_provider(unit, workspace_id: str, engine: str):
+    """A copy of the workspace's ``services.stt`` provider record for ``engine``, if any."""
+    record = workspace_setting_in_workspace(unit, workspace_id, "services.stt")
+    value = record.value_json if record is not None and isinstance(record.value_json, dict) else {}
+    return next(
+        (
+            deepcopy(item)
+            for item in value.get("provider_configs", [])
+            if isinstance(item, dict)
+            and str(item.get("id") or "").strip().lower().replace("-", "_") == engine
+        ),
+        None,
+    )
+
+
+def merged_cloud_settings(seed, selected):
+    """Saved settings over the provider record's own settings, as a cloud run uses them."""
+    runtime = deepcopy(seed)
+    if selected is not None:
+        defaults = selected.get("settings")
+        if not isinstance(defaults, dict):
+            defaults = {}
+        runtime = {**deepcopy(defaults), **runtime}
+        runtime["provider_configs"] = [selected]
+    return runtime
+
+
 class PrivateTranscriptionExecution:
     def __init__(
         self,
@@ -126,41 +163,16 @@ class PrivateTranscriptionExecution:
 
     def _cloud_runtime(self, seed):
         self.before_io()
-        engine = (
-            str(seed.get("stt_engine") or seed.get("stt_backend") or "")
-            .strip()
-            .lower()
-            .replace("-", "_")
-        )
+        engine = stt_engine_id(seed)
         with self.database.snapshot_session() as unit:
             self.check_in_session(unit)
             namespace = credential_namespace(unit, self.header.workspace_id)
-            record = workspace_setting_in_workspace(unit, self.header.workspace_id, "services.stt")
-            value = (
-                deepcopy(record.value_json)
-                if record is not None and isinstance(record.value_json, dict)
-                else {}
-            )
-        selected = next(
-            (
-                deepcopy(item)
-                for item in value.get("provider_configs", [])
-                if isinstance(item, dict)
-                and str(item.get("id") or "").strip().lower().replace("-", "_") == engine
-            ),
-            None,
-        )
+            selected = selected_stt_provider(unit, self.header.workspace_id, engine)
         if selected is not None and selected.get("enabled", True) is not True:
             raise ValueError(_CONNECTION_CHANGED)
         if selected is None and not namespace.legacy_host_access:
             raise ValueError(_CONNECTION_CHANGED)
-        runtime = deepcopy(seed)
-        if selected is not None:
-            defaults = selected.get("settings")
-            if not isinstance(defaults, dict):
-                defaults = {}
-            runtime = {**deepcopy(defaults), **runtime}
-            runtime["provider_configs"] = [selected]
+        runtime = merged_cloud_settings(seed, selected)
         if not namespace.host_credentials_allowed and (host := reach_fields(runtime).host):
             # The provider record's settings may name an executable or model
             # file; only the original workspace's settings may do that.
