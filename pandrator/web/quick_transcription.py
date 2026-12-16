@@ -677,6 +677,8 @@ class QuickTranscriptionService:
                 409,
             )
         status = job.status if job else record.state
+        if record.state in {"failed", "canceled"} and status not in TERMINAL:
+            status = record.state
         if record.state == "finished":
             status = "succeeded"
         if record.state in {"deleted", "expired", "deleting"}:
@@ -844,7 +846,15 @@ class QuickTranscriptionService:
                 elif job and job.status in TERMINAL:
                     self._remove_inputs(record.id)
                     if record.state == "submitted":
-                        record.state = "finished"
+                        # The worker marks a committed result finished itself;
+                        # a job that ended without one failed or was canceled.
+                        record.state = (
+                            "finished"
+                            if job.status == "succeeded"
+                            else "canceled"
+                            if job.status == "canceled"
+                            else "failed"
+                        )
                         record.expires_at = utcnow() + timedelta(hours=1)
             # Crash-before-commit scratch directories have no record; active records are never swept.
             known = set(session.scalars(select(QuickTranscription.id)).all())
