@@ -312,6 +312,10 @@ def remap_audio_metadata(metadata: dict[str, Any], plan: dict[str, Any]) -> dict
     timeline["total_frames"] = total_frames
     copied["duration_ms"] = duration_ms
 
+    # Inserted sounds can split a muted interval. Keep the diagnostics
+    # explicitly in the original assembly's coordinate system.
+    if "trailing_breath_removal" in copied:
+        copied["base_trailing_breath_removal"] = copied.pop("trailing_breath_removal")
     takes = copied.get("takes")
     if takes is not None:
         if not isinstance(takes, list):
@@ -338,6 +342,8 @@ def remap_audio_metadata(metadata: dict[str, Any], plan: dict[str, Any]) -> dict
             take["end_frame"] = mapped_end
             take["base_start_frame"] = start
             take["base_end_frame"] = end
+            if "trailing_breath_removal" in take:
+                take["base_trailing_breath_removal"] = take.pop("trailing_breath_removal")
 
     chapters = copied.get("chapters")
     if chapters is not None:
