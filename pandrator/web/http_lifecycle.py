@@ -232,13 +232,16 @@ class ApiGuards:
         self,
         *values: Any,
         where: str,
+        workspace_id: str | None,
         session_id: str | None = None,
         flat_sections: tuple[str, ...] = (),
     ):
         """Inline run settings may select connections but not configure them.
 
-        With a session, a value it already resolves to may be repeated;
-        without one, every connection and host field counts.
+        With a session, a value it already resolves to may be repeated, and
+        its workspace is checked when ``workspace_id`` is not given; without
+        a session, every connection and host field counts and ``workspace_id``
+        names the workspace checked.
         """
         try:
             for value in values:
@@ -246,6 +249,7 @@ class ApiGuards:
                     self.services.database,
                     session_id,
                     value,
+                    workspace_id=workspace_id,
                     flat_sections=flat_sections,
                     where=where,
                 )

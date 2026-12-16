@@ -14,6 +14,8 @@ from pandrator.runtime import DataPaths
 from pandrator.web.accounts.identity import initial_personal_workspace
 
 from .access.contracts import AccessContext
+from .access.workspace_policy import actor_manages_workspace
+from .accounts.execution_actor import current_execution_actor
 from .connection_fields import ReachFields, reach_fields, require_stored_reach
 from .credentials import (
     contains_inline_secret,
@@ -232,6 +234,13 @@ class GlobalSettingsService:
                     found,
                     host_workspace_trusted=lambda: host_workspace_trusted(
                         session, actual_workspace_id
+                    ),
+                    manages_workspace=lambda: actor_manages_workspace(
+                        session,
+                        access_context.actor
+                        if access_context is not None
+                        else current_execution_actor.get(),
+                        actual_workspace_id,
                     ),
                     where=f"settings.{setting_key}",
                 )

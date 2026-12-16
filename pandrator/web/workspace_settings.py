@@ -19,7 +19,19 @@ from pandrator.logic.tts_provider_switch import (
 
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
-from .connection_fields import ReachFields, actor_is_trusted, reach_fields, require_stored_reach
+from .access.workspace_policy import actor_manages_workspace
+from .accounts.execution_actor import current_execution_actor
+from .connection_fields import (
+    FieldPath,
+    ReachFields,
+    actor_is_trusted,
+    actor_may_configure_connections,
+    inherited_connection_paths,
+    lookup,
+    reach_fields,
+    require_stored_reach,
+    same_value,
+)
 from .database import Database
 from .host_field_trust import host_workspace_trusted, require_trusted_host_fields
 from .models import (
@@ -73,6 +85,37 @@ def _session_workspace_id(
         ) is None:
             raise KeyError(session_id) from error
         raise
+
+
+def _inherited_fields(value: Any, resolved: Any, paths: tuple[FieldPath, ...]) -> set[FieldPath]:
+    """The fields to leave out of ``value`` so that they inherit again.
+
+    Layers replace a list whole when they merge, so an inherited entry inside a
+    list goes only with its whole list, and only when the list repeats the
+    resolved one exactly, types included; a list the actor changed keeps its
+    entries.
+    """
+    dropped: set[FieldPath] = set()
+    for path in paths:
+        index = next((i for i, part in enumerate(path) if isinstance(part, int)), None)
+        if index is None:
+            dropped.add(path)
+        elif index and same_value(lookup(value, path[:index]), lookup(resolved, path[:index])):
+            dropped.add(path[:index])
+    return dropped
+
+
+def _without(value: Any, dropped: set[FieldPath], path: FieldPath = ()) -> Any:
+    """Copy a settings value without the fields at exactly the ``dropped`` paths."""
+    if isinstance(value, Mapping):
+        return {
+            key: _without(item, dropped, (*path, str(key)))
+            for key, item in value.items()
+            if (*path, str(key)) not in dropped
+        }
+    if isinstance(value, list):
+        return [_without(item, dropped, (*path, index)) for index, item in enumerate(value)]
+    return value
 
 
 def migrate_legacy_subtitle_settings(
@@ -447,8 +490,12 @@ class WorkspaceSettingsService:
         A submitted field counts only when it differs, types included, both
         from what this session resolves for it and from what its override
         already stores, so a value an authorised actor stored may be
-        resubmitted unchanged, as a patch of other fields does. Returns the
-        stored override.
+        resubmitted unchanged, as a patch of other fields does. A connection
+        field that only repeats the resolved value and is not already in the
+        stored override is not persisted for an actor who may not set
+        connection fields; it is stripped from ``value`` silently, in place
+        (inside a list, with its whole list when that repeats the resolved one).
+        Returns the stored override.
         """
         record = session.get(SessionSetting, (session_id, section))
         stored = record.value_json if record is not None else None
@@ -473,8 +520,31 @@ class WorkspaceSettingsService:
                 host_workspace_trusted=lambda: host_workspace_trusted(
                     session, _session_workspace_id(session, session_id)
                 ),
+                manages_workspace=lambda: actor_manages_workspace(
+                    session,
+                    current_execution_actor.get(),
+                    _session_workspace_id(session, session_id),
+                ),
                 where=f"session_settings.{section}",
             )
+            inherited = inherited_connection_paths(value, resolved.get(section, {}), stored)
+            if (
+                inherited
+                and isinstance(value, dict)
+                and not (
+                    actor_may_configure_connections()
+                    and actor_manages_workspace(
+                        session,
+                        current_execution_actor.get(),
+                        _session_workspace_id(session, session_id),
+                    )
+                )
+            ):
+                stripped = _without(
+                    value, _inherited_fields(value, resolved.get(section, {}), inherited)
+                )
+                value.clear()
+                value.update(stripped)
         return stored
 
     @staticmethod

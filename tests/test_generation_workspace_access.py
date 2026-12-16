@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from sqlalchemy import event, func, select
 
 from pandrator.web import models as m
+from pandrator.web.connection_fields import reach_fields
 from tests.test_evidence_access_routes import body, headers
 from tests.test_google_design_workspace_http import MODEL
 from tests.test_google_design_workspace_http import case as case  # noqa: F401
@@ -334,20 +335,25 @@ def test_member_project_overrides_select_connections_without_configuring_them(de
         {"preview_adapter": "openai_compatible"},
         {"preview_api_base": "https://unapproved.invalid"},
     ):
+        # Configuring a connection needs the workspace manage role, which a member
+        # lacks; selecting one is refused by the project layer's own rule.
+        expected = 403 if reach_fields(layer) else 422
         for method in ("put", "patch"):
             response = getattr(f.users.alice, method)(
                 prefix + "/settings/tts",
                 json={"value": layer},
                 headers={**headers(f.users.ah, "project-connection-settings"), "If-Match": '"0"'},
             )
-            assert response.status_code == 422, response.get_json()
+            assert response.status_code == expected, (layer, response.get_json())
         for suffix in ("generation-runs", "generation-admissions", "generation-runs/preview"):
             response = f.users.alice.post(
                 prefix + "/" + suffix,
                 json={"run_override": {"tts": layer}},
                 headers=headers(f.users.ah, "project-connection-run"),
             )
-            assert response.status_code == 422, (suffix, response.get_json())
+            assert response.status_code == expected, (suffix, layer, response.get_json())
+            if expected == 403:
+                assert response.get_json()["error"]["code"] == "scope_denied"
         assert counts(f) == before
 
 

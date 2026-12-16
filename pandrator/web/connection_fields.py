@@ -3,8 +3,10 @@
 Two tiers, both checked when a value is stored or carried inline into a run:
 
 * A connection field configures where Pandrator connects or which host
-  credential it reads. Only an actor holding ``app.credentials.write`` may set
-  one, in every namespace including the owner's original workspace. Selecting
+  credential it reads. Connection settings need the workspace manage role:
+  only an actor holding ``app.credentials.write`` who may manage the workspace
+  whose settings and credentials the value would be used with may set one, in
+  every namespace including the owner's original workspace. Selecting
   an existing connection, provider, service, model or voice is not configuring
   one.
 * A host field names an executable, directory or file that Pandrator runs or
@@ -148,6 +150,23 @@ class ConnectionScopeDenied(Exception):
         return {
             "required_scope": CREDENTIALS_SCOPE,
             "required_scopes": [CREDENTIALS_SCOPE],
+            "fields": list(self.fields[:_REPORTED_FIELDS]),
+        }
+
+
+class WorkspaceManagerRequired(ConnectionScopeDenied):
+    """A connection field was set by an actor who may not manage the workspace."""
+
+    message = (
+        "Connection fields can be set only by a workspace manager holding "
+        "app.credentials.write. Select an existing workspace connection instead."
+    )
+
+    def details(self) -> dict[str, Any]:
+        return {
+            "required_scope": CREDENTIALS_SCOPE,
+            "required_scopes": [CREDENTIALS_SCOPE],
+            "required": "workspace_manager",
             "fields": list(self.fields[:_REPORTED_FIELDS]),
         }
 
@@ -377,6 +396,21 @@ def reach_fields(new: Any, baseline: Any = _MISSING) -> ReachFields:
     return ReachFields(tuple(connection), tuple(host))
 
 
+def inherited_connection_paths(new: Any, resolved: Any, stored: Any) -> tuple[FieldPath, ...]:
+    """Connection fields in ``new`` that repeat ``resolved`` exactly and ``stored`` does not hold.
+
+    Structured paths, so that a key holding a dot is never confused with a
+    nested one.
+    """
+    return tuple(
+        path
+        for path, is_host in _walk(new, ())
+        if not is_host
+        and same_value(lookup(new, path), lookup(resolved, path))
+        and lookup(stored, path) is _MISSING
+    )
+
+
 def connection_field_paths(value: Any) -> tuple[str, ...]:
     """Dotted paths of every field of either tier set in a JSON-like value."""
     found = reach_fields(value)
@@ -395,32 +429,50 @@ def actor_is_trusted() -> bool:
 
 
 def require_stored_reach(
-    found: ReachFields, *, host_workspace_trusted: Callable[[], bool], where: str
+    found: ReachFields,
+    *,
+    host_workspace_trusted: Callable[[], bool],
+    manages_workspace: Callable[[], bool],
+    where: str,
 ) -> None:
     """Refuse new or changed fields a stored settings layer may not take.
 
     ``host_workspace_trusted`` is called only when a host field changed and
     the actor holds the credentials scope; it answers whether the layer's
     workspace is the instance administrator's original one.
+    ``manages_workspace`` is called only when a connection field changed and
+    the actor holds the credentials scope; it answers whether the actor may
+    manage the workspace the layer belongs to.
     """
     if not found or actor_is_trusted():
         return
     if found.host and not (actor_may_configure_connections() and host_workspace_trusted()):
         raise HostFieldDenied(found.host, where=where)
-    if found.connection and not actor_may_configure_connections():
-        raise ConnectionScopeDenied(found.connection, where=where)
+    if found.connection:
+        if not actor_may_configure_connections():
+            raise ConnectionScopeDenied(found.connection, where=where)
+        if not manages_workspace():
+            raise WorkspaceManagerRequired(found.connection, where=where)
 
 
-def require_inline_reach(found: ReachFields, *, where: str) -> None:
+def require_inline_reach(
+    found: ReachFields, *, manages_workspace: Callable[[], bool], where: str
+) -> None:
     """Refuse new or changed fields carried inline into a run.
 
     A host field is refused for everyone: a run uses one only from a trusted
-    stored layer. A connection field needs the credentials scope.
+    stored layer. A connection field needs the credentials scope and the
+    workspace manage role. ``manages_workspace`` is called only for a user
+    actor holding the credentials scope; it answers whether the actor may
+    manage the workspace the run would use the value with.
     """
     if found.host:
         raise HostFieldDenied(found.host, where=where)
-    if found.connection and not actor_may_configure_connections():
-        raise ConnectionScopeDenied(found.connection, where=where)
+    if found.connection and not actor_is_trusted():
+        if not actor_may_configure_connections():
+            raise ConnectionScopeDenied(found.connection, where=where)
+        if not manages_workspace():
+            raise WorkspaceManagerRequired(found.connection, where=where)
 
 
 __all__ = [
@@ -435,6 +487,7 @@ __all__ = [
     "HostFieldDenied",
     "HostFieldRefused",
     "ReachFields",
+    "WorkspaceManagerRequired",
     "actor_is_trusted",
     "actor_may_configure_connections",
     "connection_field_paths",
