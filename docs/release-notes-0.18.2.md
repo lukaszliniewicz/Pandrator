@@ -5,7 +5,7 @@
 **Only a sign-in or token that may manage credentials can now set where Pandrator connects, which credential it reads, or which programs and files it runs on its own machine.**
 
 - **Update if you gave anyone an API token** with `app.write` or `app.run`, MCP tokens included. Such a token could set connection, endpoint, credential-reference and executable settings that only `app.credentials.write` should allow, either in a project's settings or inline with a run.
-- **What such a token still does.** It selects existing connections, providers, models and voices, edits everything else and starts runs. Settings you stored keep working, and the browser and tokens with `app.credentials.write` work as before.
+- **What such a token still does.** It selects existing connections, providers, models and voices, edits everything else and starts runs. Settings you stored keep working, and nothing changes for your own sign-in or for tokens with `app.credentials.write`.
 - **Executables and file paths** (the audio.cpp, CrispASR and Qwen aligner programs, their model and cache paths, ffmpeg, ffprobe, the book font) are taken only from the original workspace's settings. In collaboration mode, a value another workspace stored makes runs there ask for it to be cleared, after which they use the installed defaults; a project holding one cannot be copied until it is cleared.
 - **The security log** now writes each event at once when Pandrator runs as a service.
 - **Updating.** No database changes; 0.18.1 can open the library again if you go back. The Manager and MCP are unchanged.
