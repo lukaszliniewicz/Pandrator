@@ -88,28 +88,59 @@ def _directed_segments(
 
     protected: set[str] = set()
 
-    def inspect(snapshot: dict[str, Any], segment_ids: set[str]) -> None:
+    # Each run's annotation keys are its own segment IDs. A clone may
+    # represent a different segment, or several copies of the same source.
+    targets: dict[str, dict[str, set[str]]] = {}
+
+    def remember(run_id: str | None, source: str, target: str) -> None:
+        if run_id:
+            targets.setdefault(run_id, {}).setdefault(source, set()).add(target)
+
+    pending: list[tuple[AudioTake, str]] = []
+    for segment, take, _ in selected:
+        if selected_run is not None:
+            remember(selected_run.id, segment.id, segment.id)
+        remember(take.generation_run_id, take.generation_segment_id, segment.id)
+        if take.parent_take_id:
+            pending.append((take, segment.id))
+
+    # Fetch one generation at a time, not one query per take. A new TTS
+    # recording also points to its predecessor, but shares no audio with it.
+    seen: set[tuple[str, str]] = set()
+    while pending:
+        ids = {child.parent_take_id for child, _ in pending if child.parent_take_id}
+        parents = {take.id: take for take in session.scalars(
+            select(AudioTake).where(AudioTake.id.in_(ids))
+        )}
+        current, pending = pending, []
+        for child, target in current:
+            parent = parents.get(child.parent_take_id or "")
+            if parent is None or (parent.id, target) in seen:
+                continue
+            if child.kind != "rvc" and (
+                not child.artifact_id or child.artifact_id != parent.artifact_id
+            ):
+                continue
+            seen.add((parent.id, target))
+            remember(parent.generation_run_id, parent.generation_segment_id, target)
+            if parent.parent_take_id:
+                pending.append((parent, target))
+
+    def inspect(snapshot: dict[str, Any], sources: dict[str, set[str]]) -> None:
         annotations = (snapshot.get("performance_snapshot") or {}).get("annotations") or {}
-        for segment_id in segment_ids:
-            record = (annotations.get(segment_id) or {}).get("annotation") or {}
+        for source, destinations in sources.items():
+            record = (annotations.get(source) or {}).get("annotation") or {}
             if record.get("events") or "<event" in (record_markup(record) or ""):
-                protected.add(segment_id)
+                protected.update(destinations)
 
     if selected_run is not None:
-        inspect(selected_run.settings_snapshot_json, {segment.id for segment, _, _ in selected})
-    # Reused takes may have been directed in a different run. Read those
-    # snapshots once per run, without retaining a book's worth of snapshots.
-    other_runs: dict[str, set[str]] = {}
-    for segment, take, _ in selected:
-        run_id = take.generation_run_id
-        if run_id and (selected_run is None or run_id != selected_run.id):
-            other_runs.setdefault(run_id, set()).add(segment.id)
-    if other_runs:
+        inspect(selected_run.settings_snapshot_json, targets.pop(selected_run.id, {}))
+    if targets:
         rows = select(GenerationRun.id, GenerationRun.settings_snapshot_json).where(
-            GenerationRun.session_id == session_id, GenerationRun.id.in_(other_runs.keys()),
+            GenerationRun.session_id == session_id, GenerationRun.id.in_(targets.keys()),
         ).execution_options(yield_per=1)
         for run_id, snapshot in session.execute(rows):
-            inspect(snapshot, other_runs[run_id])
+            inspect(snapshot, targets[run_id])
     return protected
 
 
