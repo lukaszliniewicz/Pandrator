@@ -760,6 +760,41 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                     [item["take_id"] for item in artifact.metadata_json["takes"]],
                 )
 
+    def test_directed_events_follow_converted_and_cloned_audio_but_not_regeneration(self):
+        from pandrator.web.workflow_output_assembly import _directed_segments
+
+        self._legacy_completed_run_assembly()
+        with self.database.session() as session:
+            source, target = session.scalars(select(AudioTake).limit(2)).all()
+            run = session.get(GenerationRun, source.generation_run_id)
+            run.settings_snapshot_json = {"performance_snapshot": {"annotations": {
+                source.generation_segment_id: {"annotation": {"events": [{"kind": "sigh"}]}},
+            }}}
+            conversion = GenerationRun(
+                session_id=self.record.id, plan_revision_id=run.plan_revision_id,
+                sequence_number=2, status="completed", settings_snapshot_json={},
+            )
+            session.add(conversion)
+            session.flush()
+            converted = AudioTake(
+                generation_segment_id=source.generation_segment_id, generation_run_id=conversion.id,
+                parent_take_id=source.id, kind="rvc", artifact_id=target.artifact_id,
+            )
+            session.add(converted)
+            session.flush()
+            target.parent_take_id = converted.id
+            target.generation_run_id = None
+            session.flush()
+            segment = plan_blocks.block_by_id(session, target.generation_segment_id)
+            selected = [(segment, target, session.get(Artifact, target.artifact_id))]
+            self.assertEqual(
+                {segment.id}, _directed_segments(session, self.record.id, conversion, selected)
+            )
+            # Fresh TTS keeps the previous active take for history only.
+            converted.kind = "tts"
+            session.flush()
+            self.assertEqual(set(), _directed_segments(session, self.record.id, conversion, selected))
+
     def test_completed_run_breath_removal_mutes_only_the_reported_range(self):
         self._check_completed_run_breath_removal(24000, eligible=True)
 
