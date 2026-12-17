@@ -108,12 +108,14 @@ def test_breath_removal_discovery_patch_and_workflow_scope(case):
     )
     assert patched.status_code == 200
     assert workspace.resolve(session_id, ["audio"])[0]["audio"][key] is True
-    with pytest.raises(ValueError, match="true or false"):
-        workspace.resolve(session_id, ["audio"], {"audio": {key: "false"}})
+    for section in ("audio", " Audio ", "AUDIO"):
+        with pytest.raises(ValueError, match="true or false"):
+            workspace.resolve(session_id, [section], {section: {key: "false"}})
     with case["services"]["database"].session() as session:
         session.get(m.SessionRecord, session_id).workflow_kind = "voiceover"
     assert key not in client.get(url).get_json()["effective"]
-    assert key not in workspace.resolve(session_id, ["audio"], {"audio": {key: True}})[0]["audio"]
+    for section in ("audio", " Audio ", "AUDIO"):
+        assert key not in workspace.resolve(session_id, [section], {section: {key: True}})[0][section]
 
 
 def test_minimum_block_gap_default_validation_and_explicit_zero_round_trip(case):
