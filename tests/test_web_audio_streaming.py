@@ -7,9 +7,11 @@ import threading
 import time
 import tracemalloc
 import unittest
+import wave
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
 from pydub import AudioSegment
 from pydub.generators import Sine
 
@@ -409,6 +411,22 @@ class WaveformHandlerTests(unittest.TestCase):
 
 
 class TrailingBreathTests(unittest.TestCase):
+    def test_offline_preview_keeps_odd_rate_stereo_frames_aligned(self):
+        from scripts import inspect_trailing_breaths
+
+        rate = 22051
+        pcm = np.tile(np.array([1000, -2000], dtype="<i2"), (rate, 1)).tobytes()
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "input.wav"
+            with wave.open(str(source), "wb") as writer:
+                writer.setparams((2, 2, rate, 0, "NONE", ""))
+                writer.writeframes(pcm)
+            with mock.patch.object(inspect_trailing_breaths, "detect_tail", return_value=(5000, 10000)):
+                result = inspect_trailing_breaths.inspect_take(source, Path(folder), 1)
+            with wave.open(result["comparison"], "rb") as reader:
+                reader.setpos(rate + rate // 2)
+                self.assertEqual(reader.readframes(100), pcm[:400])
+
     def test_two_bursts_form_one_tail_without_moving_the_pause(self):
         for rate in (16000, 22050, 24000):
             with self.subTest(rate=rate):

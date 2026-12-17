@@ -10,6 +10,7 @@ from copy import deepcopy
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 from mutagen.mp4 import MP4, MP4Cover
@@ -299,7 +300,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         _artifact, output_path = ArtifactService(self.database, self.paths).resolve(artifact_id)
         self.assertEqual(240, len(AudioSegment.from_file(output_path)))
 
-    def _plan_with_takes(self, frame_counts=None):
+    def _plan_with_takes(self, frame_counts=None, samples=None):
         plan = self.generation.create_plan(
             self.record.id,
             source_revision_id=None,
@@ -328,7 +329,10 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             zip(segment_ids, (100, 140), strict=False)
         ):
             path = self.session_dir / f"take-{index}.wav"
-            if frame_counts is None:
+            if samples is not None:
+                duration = len(samples[index])
+                samples[index].export(path, format="wav").close()
+            elif frame_counts is None:
                 Sine(440 + index * 110).to_audio_segment(duration=duration).export(
                     path, format="wav"
                 ).close()
@@ -483,8 +487,8 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             exported = session.get(Artifact, result["artifact_ids"][0])
             self.assertEqual("export", exported.role)
 
-    def _legacy_completed_run_assembly(self, *, stamped: bool = True):
-        self._plan_with_takes()
+    def _legacy_completed_run_assembly(self, *, stamped: bool = True, samples=None):
+        self._plan_with_takes(samples=samples)
         with self.database.session() as session:
             segment = session.scalar(
                 select(GenerationSegment).order_by(GenerationSegment.ordinal)
@@ -634,6 +638,185 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             )
         self.assertEqual([assembly_id], [assembly.id for assembly in assemblies])
         self.assertIsNotNone(edge)
+
+    def test_breath_removal_only_reuses_assemblies_with_the_same_effective_setting(self):
+        key = "trailing_breath_removal_enabled"
+        run_id, snapshot, _, assembly_id = self._legacy_completed_run_assembly()
+        self.assertIs(snapshot["audio"].pop(key), False)
+        legacy_hash = output_assembly_settings_hash(snapshot)
+        with self.database.session() as session:
+            for enabled in (True, False):
+                snapshot["audio"][key] = enabled
+                matched, _, digest = find_matching_output_assembly(
+                    session,
+                    session_id=self.record.id,
+                    run=session.get(GenerationRun, run_id),
+                    resolved_settings_snapshot=snapshot,
+                )
+                if enabled:
+                    self.assertNotEqual(legacy_hash, digest)
+                    self.assertIsNone(matched)
+                else:
+                    self.assertEqual(legacy_hash, digest)
+                    self.assertEqual(assembly_id, matched.id)
+
+        # Reassemble the already completed run using the current session toggle.
+        for revision, enabled in enumerate((True, False)):
+            self.settings.update(self.record.id, "audio", revision, {key: enabled})
+            queued = self.generation.create_assembly(
+                self.record.id, generation_run_id=run_id, run_override={"output": {"format": "wav"}}
+            )
+            result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
+                {"output_assembly_id": queued["id"]}, lambda *_: None, threading.Event()
+            )
+            artifact, _ = ArtifactService(self.database, self.paths).resolve(result["artifact_id"])
+            if enabled:
+                summary = artifact.metadata_json["trailing_breath_removal"]
+                self.assertEqual(2, summary["eligible_count"])
+                self.assertEqual(0, summary["removed_count"])  # Short pure tones.
+            else:
+                self.assertNotIn("trailing_breath_removal", artifact.metadata_json)
+            with self.database.session() as session:
+                takes = session.scalars(select(AudioTake)).all()
+                self.assertEqual(2, len(takes))
+                self.assertCountEqual(
+                    [take.id for take in takes],
+                    [item["take_id"] for item in artifact.metadata_json["takes"]],
+                )
+
+    def test_completed_run_breath_removal_mutes_only_the_reported_range(self):
+        self._check_completed_run_breath_removal(24000, eligible=True)
+
+    def test_completed_run_breath_removal_skips_low_sample_rates(self):
+        self._check_completed_run_breath_removal(8000, eligible=False)
+
+    def _check_completed_run_breath_removal(self, rate, *, eligible):
+        t = np.arange(rate // 2) / rate
+        voice = 6000 * np.sin(2 * np.pi * 180 * t)
+        pause = np.zeros(rate // 4)
+        noise = np.random.default_rng(73).normal(size=t.size)
+        breath = np.convolve(noise, [75, 120, 75], mode="same") * np.sin(2 * np.pi * t) ** 2
+        tail = np.concatenate([voice, pause, breath, pause]).astype("<i2")
+        first = Sine(440, sample_rate=rate).to_audio_segment(duration=100)
+        second = AudioSegment(tail.tobytes(), sample_width=2, frame_rate=rate, channels=1)
+        run_id, *_ = self._legacy_completed_run_assembly(samples=[first, second])
+        originals = {path: path.read_bytes() for path in self.session_dir.glob("take-*.wav")}
+        self.assertEqual(2, len(originals))
+        expected = np.concatenate([
+            np.frombuffer(first.raw_data, "<i2"), np.zeros(rate * 180 // 1000, "<i2"), tail,
+        ])
+        offset = expected.size - tail.size
+        center = offset + rate
+        key = "trailing_breath_removal"
+        for revision, enabled in enumerate((True, False)):
+            self.settings.update(self.record.id, "audio", revision, {
+                "trailing_breath_removal_enabled": enabled, "fade_enabled": False,
+            })
+            queued = self.generation.create_assembly(
+                self.record.id, generation_run_id=run_id, run_override={"output": {"format": "wav"}}
+            )
+            result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
+                {"output_assembly_id": queued["id"]}, lambda *_: None, threading.Event()
+            )
+            artifact, path = ArtifactService(self.database, self.paths).resolve(result["artifact_id"])
+            with wave.open(str(path)) as reader:
+                self.assertEqual(rate, reader.getframerate())
+                self.assertEqual(expected.size, reader.getnframes())
+                actual = np.frombuffer(reader.readframes(reader.getnframes()), "<i2")
+            for source, original in originals.items():
+                self.assertEqual(original, source.read_bytes())
+            first_row, second_row = artifact.metadata_json["takes"]
+            self.assertEqual(offset, second_row["start_frame"])
+            self.assertEqual(expected.size, second_row["end_frame"])
+            self.assertNotIn(key, first_row)
+            if enabled:
+                summary = artifact.metadata_json[key]
+                self.assertEqual(summary, result[key])
+                self.assertEqual(rate, summary["sample_rate_hz"])
+                self.assertEqual(2 if eligible else 0, summary["eligible_count"])
+                self.assertEqual(1 if eligible else 0, summary["removed_count"])
+                if not eligible:
+                    self.assertEqual([], summary["ranges"])
+            else:
+                self.assertNotIn(key, artifact.metadata_json)
+                self.assertNotIn(key, result)
+            if enabled and eligible:
+                bounds = second_row[key]
+                self.assertEqual([bounds], summary["ranges"])
+                start, end = bounds["start_frame"], bounds["end_frame"]
+                self.assertGreaterEqual(start, offset + voice.size)
+                self.assertLessEqual(end, expected.size)
+                self.assertEqual(round((end - start) * 1000 / rate), summary["duration_ms"])
+                np.testing.assert_array_equal(actual[:start], expected[:start])
+                np.testing.assert_array_equal(actual[end:], expected[end:])
+                middle = slice(center - rate // 20, center + rate // 20)
+                self.assertTrue(expected[middle].any())
+                np.testing.assert_array_equal(actual[middle], 0)
+            else:
+                self.assertNotIn(key, second_row)
+                np.testing.assert_array_equal(actual, expected)
+
+        if not eligible:
+            return
+        # Split the positive fixture at breath onset. The preceding voice
+        # belongs to another speaker even when the pause is zero.
+        source_id = second_row["artifact_id"]
+        onset = voice.size + pause.size
+        from pandrator.logic.speech_performance import compile_for_provider
+
+        for policy in (None, "assembly-v1", "expressive-source", "expressive-prepared", "authored-sigh"):
+            parts = [
+                {"speaker": "Alice", "start_frame": 0, "end_frame": onset},
+                {"speaker": "Bob", "start_frame": onset, "end_frame": tail.size},
+            ]
+            if policy == "assembly-v1":
+                for part in parts:
+                    part.update(silence_policy=policy, sample_rate_hz=rate, silence_before_ms=0)
+            with self.database.session() as session:
+                source = session.get(Artifact, source_id)
+                if policy == "authored-sigh":
+                    source.metadata_json = {"synthesized_text": "Second."}
+                    run = session.get(GenerationRun, run_id)
+                    run.settings_snapshot_json = {
+                        **run.settings_snapshot_json,
+                        "performance_snapshot": {"schema_version": 1, "annotations": {
+                            second_row["segment_id"]: {
+                                "annotation": {"events": [{"kind": "sigh", "position": "after"}]},
+                            },
+                        }},
+                    }
+                elif policy in ("expressive-source", "expressive-prepared"):
+                    segment = plan_blocks.block_by_id(session, second_row["segment_id"])
+                    segment.text = "Second?" if policy == "expressive-source" else "Second."
+                    prepared = compile_for_provider(
+                        "Second?" if policy == "expressive-prepared" else "Second.",
+                        {"service": "audio_cpp", "xtts_model": "breeze_tts_2_q8_0", "language": "en"},
+                        {"adapter": "audio_cpp"},
+                    )
+                    source.metadata_json = {"synthesized_text": prepared.input}
+                else:
+                    source.metadata_json = {"render_parts": parts}
+            queued = self.generation.create_assembly(
+                self.record.id, generation_run_id=run_id, run_override={
+                    "audio": {
+                        "trailing_breath_removal_enabled": True,
+                        "in_segment_voice_change_silence_ms": 0,
+                    },
+                    "output": {"format": "wav"},
+                },
+            )
+            result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
+                {"output_assembly_id": queued["id"]}, lambda *_: None, threading.Event()
+            )
+            artifact, path = ArtifactService(self.database, self.paths).resolve(result["artifact_id"])
+            summary = artifact.metadata_json[key]
+            self.assertEqual(2 if policy == "assembly-v1" else 1, summary["eligible_count"])
+            self.assertEqual(0, summary["removed_count"])
+            self.assertEqual([], summary["ranges"])
+            self.assertNotIn(key, artifact.metadata_json["takes"][1])
+            with wave.open(str(path)) as reader:
+                actual = np.frombuffer(reader.readframes(reader.getnframes()), "<i2")
+            np.testing.assert_array_equal(actual, expected)
 
     def test_legacy_assembly_without_the_algorithm_stamp_is_not_reused(self):
         run_id, legacy_snapshot, _legacy_hash, assembly_id = (

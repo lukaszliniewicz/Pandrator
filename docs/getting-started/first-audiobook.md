@@ -147,6 +147,47 @@ their alignment. Changing only assembly pauses can reuse existing takes.
 Then choose WAV, MP3, Opus, FLAC, or M4B. M4B can include chapters, metadata,
 and cover art.
 
+### Remove trailing breaths
+
+If a voice inhales just before the next block, try **Audio settings → Remove
+trailing breaths in audiobooks**. This experimental option is off by default.
+Save it, select the existing generation run and audio version, then assemble
+again. Listen to the **new assembly** at speaker changes and quiet endings
+before exporting. Individual take playback and raw take comparisons still
+play the originals. To undo the effect, switch it off and reassemble.
+Neither operation needs new speech when the selected takes are available.
+
+The detector looks for quiet, noise-like sounds separated from voiced speech
+by a pause in the last three seconds of a take. It mutes a detected group with
+short ramps. Take lengths, chapter positions and configured pauses stay fixed.
+Only the last voice in a take with known speaker boundaries is eligible.
+The detector skips blocks with authored vocal events in the saved performance
+plan, such as an intentional sigh.
+Ambiguous older multi-part takes, assembly rates below 12 kHz and endings such as
+questions, exclamations and interruptions are skipped. Some breaths will remain.
+An intentional soft sigh or whispered ending can sound like an inhale.
+Leave this off for performances where that distinction matters.
+
+With MCP, use `pandrator_describe_parameters` to check for
+`trailing_breath_removal_enabled`. Use `pandrator_patch_session_settings` with
+section `audio`, the current revision, a fresh idempotency key and value
+`{"trailing_breath_removal_enabled": true}`. Call
+`pandrator_assemble_generation_run` with the existing run and desired audio
+version, then poll `pandrator_get_work`. The completed job's
+`result_summary.trailing_breath_removal` reports eligible takes, modified
+takes, total muted duration including ramps and up to ten affected ranges.
+Divide the start and end frames by the reported sample rate to locate them
+in the assembled audio. Use `pandrator_download_artifact` to inspect the result.
+
+For an offline acoustic check from a source checkout, run
+`python scripts/inspect_trailing_breaths.py take.wav` in the project environment.
+Pass one or more exported mono or stereo 16-bit PCM takes at 12–192 kHz. Add
+`--previews new-folder` to hear each flagged tail before and after processing.
+The tool only sees the WAV, so it cannot apply the assembly's text or speaker
+guards. Use single-speaker takes and keep private samples outside the checkout.
+
+### Video books
+
 For a video book, open **Output**, select the completed audio version, and choose
 **Video book**. Start with **Reading passages** and preview 25 seconds before the
 full export. Choose **Timed subtitles** to export only SRT or WebVTT; **Whole segments**
