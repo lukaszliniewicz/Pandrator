@@ -840,7 +840,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         onset = voice.size + pause.size
         from pandrator.logic.speech_performance import compile_for_provider
 
-        for policy in (None, "assembly-v1", "expressive-source", "expressive-prepared"):
+        for policy in (None, "assembly-v1", "expressive-source", "expressive-prepared", "authored-sigh"):
             parts = [
                 {"speaker": "Alice", "start_frame": 0, "end_frame": onset},
                 {"speaker": "Bob", "start_frame": onset, "end_frame": tail.size},
@@ -850,7 +850,18 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                     part.update(silence_policy=policy, sample_rate_hz=rate, silence_before_ms=0)
             with self.database.session() as session:
                 source = session.get(Artifact, source_id)
-                if policy in ("expressive-source", "expressive-prepared"):
+                if policy == "authored-sigh":
+                    source.metadata_json = {"synthesized_text": "Second."}
+                    run = session.get(GenerationRun, run_id)
+                    run.settings_snapshot_json = {
+                        **run.settings_snapshot_json,
+                        "performance_snapshot": {"schema_version": 1, "annotations": {
+                            second_row["segment_id"]: {
+                                "annotation": {"events": [{"kind": "sigh", "position": "after"}]},
+                            },
+                        }},
+                    }
+                elif policy in ("expressive-source", "expressive-prepared"):
                     segment = plan_blocks.block_by_id(session, second_row["segment_id"])
                     segment.text = "Second?" if policy == "expressive-source" else "Second."
                     prepared = compile_for_provider(

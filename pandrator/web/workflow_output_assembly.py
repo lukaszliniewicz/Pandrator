@@ -79,6 +79,40 @@ def _allows_breath_removal(*texts: str | None) -> bool:
     return True
 
 
+def _directed_segments(
+    session: Session, session_id: str, selected_run: GenerationRun | None,
+    selected: list[tuple[GenerationSegment, AudioTake, Artifact]],
+) -> set[str]:
+    """Preserve authored vocal events, which can be absent from the spoken text."""
+    from .speech_annotation_records import record_markup
+
+    protected: set[str] = set()
+
+    def inspect(snapshot: dict[str, Any], segment_ids: set[str]) -> None:
+        annotations = (snapshot.get("performance_snapshot") or {}).get("annotations") or {}
+        for segment_id in segment_ids:
+            record = (annotations.get(segment_id) or {}).get("annotation") or {}
+            if record.get("events") or "<event" in (record_markup(record) or ""):
+                protected.add(segment_id)
+
+    if selected_run is not None:
+        inspect(selected_run.settings_snapshot_json, {segment.id for segment, _, _ in selected})
+    # Reused takes may have been directed in a different run. Read those
+    # snapshots once per run, without retaining a book's worth of snapshots.
+    other_runs: dict[str, set[str]] = {}
+    for segment, take, _ in selected:
+        run_id = take.generation_run_id
+        if run_id and (selected_run is None or run_id != selected_run.id):
+            other_runs.setdefault(run_id, set()).add(segment.id)
+    if other_runs:
+        rows = select(GenerationRun.id, GenerationRun.settings_snapshot_json).where(
+            GenerationRun.session_id == session_id, GenerationRun.id.in_(other_runs.keys()),
+        ).execution_options(yield_per=1)
+        for run_id, snapshot in session.execute(rows):
+            inspect(snapshot, other_runs[run_id])
+    return protected
+
+
 def _book_tail_settings(
     audiobook: bool,
     segment: GenerationSegment,
@@ -93,7 +127,7 @@ def _book_tail_settings(
         return (), False
     pauses = render_part_silences(metadata, audio_settings)
     inspect_tail = remove_breaths and _allows_breath_removal(
-        segment.text, segment.optimized_text, metadata.get("synthesized_text")
+        segment.text, segment.optimized_text, metadata.get("source_text"), metadata.get("synthesized_text")
     )
     render_parts = metadata.get("render_parts")
     if inspect_tail and isinstance(render_parts, list) and len(render_parts) > 1:
@@ -476,6 +510,10 @@ def assemble_generation_output(
                             f"Segment {segment.ordinal + 1} references an unavailable audio artifact."
                         )
                     selected.append((segment, take, artifact))
+            directed = (
+                _directed_segments(session, session_id, selected_run, selected)
+                if audio_settings.get("trailing_breath_removal_enabled") is True else set()
+            )
         if not selected:
             raise ValueError(
                 "No active generation segments are available for assembly."
@@ -824,7 +862,7 @@ def assemble_generation_output(
                 )
                 pauses, inspect_tail = _book_tail_settings(
                     audiobook, segment, _artifact.metadata_json or {}, audio_settings,
-                    remove_breaths and sample_rate_hz >= 12000,
+                    remove_breaths and sample_rate_hz >= 12000 and segment.id not in directed,
                 )
                 planned_parts.append(
                     AudioAssemblyPart(
