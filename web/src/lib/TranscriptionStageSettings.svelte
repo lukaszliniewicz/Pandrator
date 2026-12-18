@@ -44,11 +44,14 @@
     name === 'auto' ||
     (capabilities?.stt?.compute_backends ?? []).includes(name);
 
-  const isCloudStt = (engine: string) =>
+  const hasSttConnection = (engine: string) =>
     sttCatalogue.services.some(
       (service) =>
         service.id.replaceAll('-', '_') === engine.replaceAll('-', '_')
     );
+
+  const isCloudStt = (engine: string) =>
+    engine.startsWith('azure_mai_transcribe_') || hasSttConnection(engine);
 
   const sttOptionLabel = (engineId: string, label: string, timing: string) => {
     const info = capabilities?.stt?.models?.[engineId] ?? {};
@@ -370,6 +373,13 @@
       >{#each sttCatalogue.services as service}<option value={service.id}
           >{service.name} · cloud word timestamps</option
         >{/each}
+      {#if isCloudStt(draft.sttEngine) && !hasSttConnection(draft.sttEngine)}
+        <option value={draft.sttEngine}
+          >{sttCatalogue.profiles.find(
+            (profile) => profile.id === draft.sttEngine
+          )?.name ?? draft.sttEngine} · connection unavailable</option
+        >
+      {/if}
     </select><span class="muted mt-1 block text-xs"
       >{isCloudStt(draft.sttEngine)
         ? 'The selected connection runs remotely; audio is sent to its configured provider.'
@@ -395,7 +405,7 @@
         not available for this profile.
       </p>
       <a
-        href="/providers?tab=speech&service=stt"
+        href="/providers?tab=speech&speech=external&service=stt"
         class="mt-3 inline-flex text-xs font-semibold text-[var(--accent)]"
         >Manage recognition connection</a
       >

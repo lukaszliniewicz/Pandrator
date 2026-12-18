@@ -90,7 +90,13 @@ export function sttLanguageProblem(
     zhcn: 'zh'
   };
   const base = aliases[normalized] || normalized;
-  if (supported.includes(base) || supported.includes(code)) return '';
+  if (
+    supported.includes(code) ||
+    supported.includes(normalized) ||
+    supported.includes(base) ||
+    supported.includes(canonicalLanguageTag(normalized))
+  )
+    return '';
   return `${selected === 'parakeet' ? 'Parakeet' : selected === 'moss' ? 'MOSS' : selected === 'whisper' ? 'Whisper' : selected === 'qwen3' ? 'Qwen3 ASR' : selected} does not support ${code}. Choose another model or correct the source language.`;
 }
 

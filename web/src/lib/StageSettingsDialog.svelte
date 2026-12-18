@@ -264,6 +264,15 @@
       return 'auto';
     if (sttCatalogue.services.some((service) => service.id === normalized))
       return normalized;
+    const azureEngine = normalized.replaceAll('-', '_');
+    if (
+      [
+        'azure_mai_transcribe_1_5',
+        'azure_mai_transcribe_2',
+        'azure_mai_transcribe_2_5'
+      ].includes(azureEngine)
+    )
+      return azureEngine;
     if (normalized.includes('azure') && normalized.includes('mai'))
       return 'azure_mai_transcribe_1_5';
     if (normalized.includes('qwen')) return 'qwen3';
@@ -480,9 +489,8 @@
     draft.sttChunkSeconds = Number(saved.stt_chunk_seconds ?? 0);
     draft.sttChunkOverlap = Number(saved.stt_chunk_overlap_seconds ?? 3);
     draft.sttHotwords = String(saved.stt_hotwords ?? '');
-    draft.sttTranscribeStyle = String(
-      saved.stt_transcribe_style ?? 'readability'
-    );
+    draft.sttTranscribeStyle =
+      saved.stt_transcribe_style === 'verbatim' ? 'verbatim' : 'readability';
     draft.sttLidBackend = String(saved.stt_lid_backend ?? 'whisper');
     draft.sttBeamSize = Number(saved.stt_beam_size ?? 1);
     draft.parakeetDecoder = String(saved.parakeet_decoder ?? 'tdt');

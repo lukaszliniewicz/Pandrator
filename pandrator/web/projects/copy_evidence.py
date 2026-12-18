@@ -16,6 +16,7 @@ EVIDENCE_ROUTES = frozenset(
         "qwen3",
         "azure_mai_transcribe_1_5",
         "azure_mai_transcribe_2",
+        "azure_mai_transcribe_2_5",
         "audio_llm",
     }
 )

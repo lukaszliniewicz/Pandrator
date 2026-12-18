@@ -23,6 +23,7 @@ from sqlalchemy import select
 from pandrator.logic.audio_evidence import transcribe_audio_evidence
 from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.logic.dubbing.crispasr import MODELS as CRISPASR_MODELS
+from pandrator.logic.dubbing.languages import normalize_language_code
 from pandrator.logic.dubbing.stt_backends import (
     CLOUD_STT_ENGINE_IDS,
     STT_BACKEND_LABELS,
@@ -33,6 +34,7 @@ from pandrator.logic.dubbing.stt_languages import (
     supported_stt_languages,
 )
 from pandrator.logic.dubbing.stt_provider_profiles import (
+    STT_ENGINE_AZURE_MAI_TRANSCRIBE_2_5,
     get_stt_provider_profile,
 )
 from pandrator.logic.dubbing.transcript_normalization import (
@@ -204,6 +206,11 @@ def _language_supported(route: str, language: str | None) -> bool | None:
         return True
     if supported is None:
         return True
+    if route in CLOUD_STT_ENGINE_IDS:
+        requested_locale = language.strip().lower().replace("_", "-")
+        requested_code = normalize_language_code(language, default="").split("-", 1)[0]
+        if requested_locale in supported or requested_code in supported:
+            return True
     return normalized in supported or normalized.split("-", 1)[0] in supported
 
 
@@ -233,6 +240,7 @@ def evidence_route_catalog(
     paths = paths or getattr(session, "paths", None)
     discovered_local: dict[str, Any] = {}
     discovered_remote: dict[str, Any] = {}
+    configured_remote: dict[str, Any] = {}
     discovery_error = "Route readiness requires database and paths for discovery."
     if database is not None and paths is not None:
         try:
@@ -248,6 +256,11 @@ def evidence_route_catalog(
                 str(item.get("id") or "").strip().lower().replace("-", "_"): item
                 for item in profiles or []
                 if isinstance(item, dict)
+            }
+            configured_remote = {
+                str(item.get("id") or "").strip().lower().replace("-", "_"): item
+                for item in payload.get("services", [])
+                if isinstance(item, dict) and item.get("enabled") is not False
             }
         except Exception:  # noqa: BLE001
             if not discovered_local:
@@ -265,8 +278,19 @@ def evidence_route_catalog(
         elif database is None or paths is None:
             ready = None
             reason = discovery_error
+        elif (
+            route == STT_ENGINE_AZURE_MAI_TRANSCRIBE_2_5
+            and route in discovered_remote
+            and route not in configured_remote
+        ):
+            ready = False
+            reason = "Add the MAI-Transcribe-2.5 connection under speech recognition services."
         elif remote:
-            profile = discovered_remote.get(route)
+            profile = (
+                configured_remote.get(route)
+                if route == STT_ENGINE_AZURE_MAI_TRANSCRIBE_2_5
+                else discovered_remote.get(route)
+            )
             configured = (
                 profile.get("credential_configured")
                 if isinstance(profile, dict)
@@ -413,7 +437,7 @@ class SubtitleEvidenceService:
         normalized = [str(route).strip().lower().replace("-", "_") for route in routes]
         if len(normalized) > len(EVIDENCE_ROUTES) or len(set(normalized)) != len(normalized):
             raise ValueError(
-                "Evidence routes must be unique and contain at most seven routes."
+                f"Evidence routes must be unique and contain at most {len(EVIDENCE_ROUTES)} routes."
             )
         if any(route not in EVIDENCE_ROUTES for route in normalized):
             raise ValueError("Evidence route is not supported.")
@@ -1858,6 +1882,9 @@ class SubtitleEvidenceService:
                     )
                     if route == "azure_mai_transcribe_2":
                         settings = self._legacy_mai_v2_config(settings)
+                    elif route == STT_ENGINE_AZURE_MAI_TRANSCRIBE_2_5:
+                        # Evidence must preserve repetitions and fillers for review.
+                        settings["stt"]["stt_transcribe_style"] = "verbatim"
                     runtime_settings = hydrate_stt_settings(
                         self.database, self.paths, settings["stt"], session_id=session_id
                     )

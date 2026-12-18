@@ -121,13 +121,22 @@
       const existing = (payload.value.provider_configs ?? []).find(
         (item) => serviceId(item.id) === serviceId(profile.id)
       );
+      const sibling =
+        profile.id === 'azure_mai_transcribe_2_5'
+          ? payload.value.provider_configs?.find(
+              (item) => serviceId(item.id) === 'azure_mai_transcribe_2'
+            )
+          : undefined;
+      const connection = existing ?? {
+        api_base: sibling?.api_base
+      };
       await persist({
         ...payload.value,
         provider_configs: [
           ...(payload.value.provider_configs ?? []).filter(
             (item) => serviceId(item.id) !== serviceId(profile.id)
           ),
-          recordFrom(profile, existing)
+          recordFrom(profile, connection)
         ]
       });
     } catch (caught) {
@@ -365,12 +374,12 @@
           ><label class="mt-4 block text-sm font-semibold"
             >Model<input bind:value={editing.model} class="field" /></label
           >
-          {#if serviceId(editing.id) === 'azure_mai_transcribe_1_5'}
+          {#if serviceId(editing.id).startsWith('azure_mai_transcribe_')}
             <label class="mt-4 block text-sm font-semibold"
               >Transcript style<select
-                value={String(
-                  editing.settings?.stt_transcribe_style ?? 'readability'
-                )}
+                value={editing.settings?.stt_transcribe_style === 'verbatim'
+                  ? 'verbatim'
+                  : 'readability'}
                 onchange={(event) =>
                   setEditingSetting(
                     'stt_transcribe_style',
@@ -454,7 +463,9 @@
               currentSource={editing.credential_source ?? 'none'}
               existingBackend={editingExistingCredentialBackend}
               suggestedEnvironment={editing.api_key_env ?? ''}
-              secretLabel={serviceId(editing.id) === 'azure_mai_transcribe_1_5'
+              secretLabel={serviceId(editing.id).startsWith(
+                'azure_mai_transcribe_'
+              )
                 ? 'Azure Speech key'
                 : 'OpenAI API key'}
             />
