@@ -24,7 +24,8 @@ except ImportError:  # pragma: no cover - psutil is a core dependency
 def _read_record(path: Path) -> dict[str, Any]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
+        # ValueError covers malformed JSON and bytes that are not UTF-8.
         return {}
     return payload if isinstance(payload, dict) else {}
 
@@ -41,9 +42,18 @@ def worker_liveness_dir(database_path: Path) -> Path:
     return Path(database_path).parent / _LIVENESS_DIRECTORY_NAME
 
 
-def _liveness_record(directory: Path, worker_id: str) -> Path:
-    digest = hashlib.sha256(str(worker_id).encode("utf-8")).hexdigest()[:32]
-    return directory / f"{digest}.json"
+def _worker_digest(worker_id: str) -> str:
+    return hashlib.sha256(str(worker_id).encode("utf-8")).hexdigest()[:32]
+
+
+def _liveness_record(directory: Path, worker_id: str, pid: int) -> Path:
+    """One record per process serving a worker id.
+
+    A second process under the same id can neither overwrite nor remove the
+    first one's record, and a starting worker can tell a live namesake from
+    a dead predecessor.
+    """
+    return directory / f"{_worker_digest(worker_id)}-{int(pid)}.json"
 
 
 def _process_is_current(payload: dict[str, Any]) -> bool:
@@ -171,7 +181,7 @@ class WorkerLiveness:
         self.directory = Path(directory)
         self.worker_id = str(worker_id)
         self.token = uuid.uuid4().hex
-        self.path = _liveness_record(self.directory, self.worker_id)
+        self.path = _liveness_record(self.directory, self.worker_id, os.getpid())
         self.acquired = False
 
     def _payload(self) -> dict[str, Any]:
@@ -225,7 +235,11 @@ class WorkerLiveness:
     def _sweep(self) -> None:
         """Remove records that killed workers on this host left behind."""
         host = socket.gethostname()
-        for record in self.directory.glob("*.json"):
+        try:
+            records = list(self.directory.glob("*.json"))
+        except OSError:
+            return
+        for record in records:
             if record == self.path:
                 continue
             payload = _read_record(record)
@@ -271,16 +285,15 @@ def _liveness_process_is_current(payload: dict[str, Any]) -> bool:
     boot, and either one matching proves the same process; a reused pid
     matches neither.
     """
-    if psutil is None:
-        return _process_is_current(payload)
+    recorded = payload.get("process_create_time")
+    if psutil is None or recorded is None:
+        # Without a start identity a reused pid could pass for the worker.
+        return False
     try:
         pid = int(payload.get("pid") or 0)
         if pid <= 0 or not psutil.pid_exists(pid):
             return False
         created = psutil.Process(pid).create_time()
-        recorded = payload.get("process_create_time")
-        if recorded is None:
-            return True
         if abs(float(recorded) - created) <= _START_TOLERANCE_SECONDS:
             return True
         since_boot = payload.get("process_started_after_boot")
@@ -291,20 +304,35 @@ def _liveness_process_is_current(payload: dict[str, Any]) -> bool:
         return False
 
 
-def worker_is_alive(directory: str | os.PathLike[str], worker_id: str) -> bool:
-    """Report whether one worker's record proves its process still runs.
+def worker_is_alive(
+    directory: str | os.PathLike[str],
+    worker_id: str,
+    *,
+    excluding_pid: int | None = None,
+) -> bool:
+    """Report whether a record proves a process serving this worker id runs.
 
-    Only a record written by this worker id on this host, whose process is
+    Only a record written for this worker id on this host, whose process is
     still the same one, counts. Anything else is not proof of life.
+    ``excluding_pid`` ignores one process, so a starting worker can ask
+    whether another process under its id is still alive.
     """
+    host = socket.gethostname()
     try:
-        payload = _read_record(_liveness_record(Path(directory), worker_id))
-        if not payload:
-            return False
-        return bool(
-            str(payload.get("worker_id") or "") == str(worker_id)
-            and str(payload.get("host") or "") == socket.gethostname()
-            and _liveness_process_is_current(payload)
-        )
-    except (OSError, TypeError, ValueError):
+        records = list(Path(directory).glob(f"{_worker_digest(worker_id)}-*.json"))
+    except OSError:
         return False
+    for record in records:
+        try:
+            payload = _read_record(record)
+            if (
+                payload
+                and str(payload.get("worker_id") or "") == str(worker_id)
+                and str(payload.get("host") or "") == host
+                and (excluding_pid is None or int(payload.get("pid") or 0) != excluding_pid)
+                and _liveness_process_is_current(payload)
+            ):
+                return True
+        except (OSError, TypeError, ValueError):
+            continue
+    return False

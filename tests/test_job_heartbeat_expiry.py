@@ -6,6 +6,8 @@ import hashlib
 import json
 import socket
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -15,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import psutil
 import pytest
 from sqlalchemy import delete, event, func, select
 
@@ -28,6 +31,7 @@ from pandrator.web.jobs import (
 )
 from pandrator.web.models import Job, JobEvent, ResourceClaim, utcnow
 from pandrator.web.process_guard import WorkerLiveness, worker_liveness_dir
+from pandrator.web.storage_admission import StoragePressure
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -49,18 +53,14 @@ def write_liveness_record(database: Database, worker_id: str, **fields: Any) -> 
     directory = worker_liveness_dir(database.path)
     directory.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256(worker_id.encode("utf-8")).hexdigest()[:32]
-    path = directory / f"{digest}.json"
-    path.write_text(
-        json.dumps(
-            {
-                "worker_id": worker_id,
-                "host": socket.gethostname(),
-                "pid": 1_000_000_000,
-                **fields,
-            }
-        ),
-        encoding="utf-8",
-    )
+    payload = {
+        "worker_id": worker_id,
+        "host": socket.gethostname(),
+        "pid": 1_000_000_000,
+        **fields,
+    }
+    path = directory / f"{digest}-{payload['pid']}.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
     return path
 
 
@@ -514,5 +514,67 @@ def test_a_job_the_worker_could_not_close_is_freed_at_its_next_claim(tmp_path):
             worker.run_once()
             queue.reconcile()
         assert job_state(database, abandoned.id)[:2] == ("failed", "worker_lease_expired")
+    finally:
+        database.dispose()
+
+
+def test_a_starting_worker_leaves_a_live_namesakes_jobs_alone(tmp_path):
+    """Two live processes under one id: the second ends none of the first's leases."""
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        queue = JobQueue(database)
+        held = queue.enqueue("noop")
+        assert queue.claim("shared-worker") is not None
+        write_liveness_record(
+            database,
+            "shared-worker",
+            pid=other.pid,
+            process_create_time=psutil.Process(other.pid).create_time(),
+        )
+        worker = Worker(queue, "shared-worker", {"noop": lambda *_: {}})
+        with worker.serving():
+            queue.reconcile()
+            assert job_state(database, held.id) == ("running", None, "shared-worker")
+        other.kill()
+        other.wait()
+        # Its namesake is gone now: a new start frees the job.
+        with worker.serving():
+            queue.reconcile()
+        assert job_state(database, held.id)[:2] == ("failed", "worker_lease_expired")
+    finally:
+        if other.poll() is None:
+            other.kill()
+            other.wait()
+        database.dispose()
+
+
+def test_a_job_whose_storage_wait_could_not_be_recorded_is_freed(tmp_path):
+    """A failed deferral leaves the job in this worker's name; its next claim ends it."""
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        waiting = queue.enqueue("needs.space")
+
+        def needs_space(_payload, _progress, _cancel):
+            raise StoragePressure(
+                label="output",
+                estimated_bytes=10,
+                free_bytes=0,
+                reserved_bytes=0,
+                headroom_bytes=0,
+            )
+
+        worker = Worker(queue, "space-worker", {"needs.space": needs_space, "noop": lambda *_: {}})
+        with WorkerLiveness(worker_liveness_dir(database.path), "space-worker"):
+            with patch.object(
+                queue, "defer_for_storage", side_effect=RuntimeError("database is locked")
+            ):
+                assert worker.run_once() is True
+            assert job_state(database, waiting.id) == ("running", None, "space-worker")
+
+            worker.run_once()
+            queue.reconcile()
+        assert job_state(database, waiting.id)[:2] == ("failed", "worker_lease_expired")
     finally:
         database.dispose()

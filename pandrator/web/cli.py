@@ -733,7 +733,9 @@ def command_worker(args) -> int:
                         )
                         lane_thread.start()
                     if args.once:
-                        worker.run_once()
+                        # A one-shot worker proves its life as the loop does.
+                        with worker.serving():
+                            worker.run_once()
                     else:
                         worker.run_forever(
                             args.poll_interval,

@@ -209,6 +209,10 @@ def test_mcp_and_cli_composition_register_sound_contracts(case, tmp_path, monkey
         def run_once(self):
             return False
 
+        @contextmanager
+        def serving(self):
+            yield
+
         def run_forever(self, *_args, **_kwargs):
             raise AssertionError("the test worker must remain idle")
 

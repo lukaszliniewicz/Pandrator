@@ -567,7 +567,7 @@ def test_worker_cli_closes_after_native_handler_unwinds_before_database_disposal
         workers.append(instance)
         return instance
 
-    monkeypatch.setattr(cli, "_database", lambda _args: (paths, database))
+    monkeypatch.setattr(cli, "_database", lambda _args, **_kwargs: (paths, database))
     monkeypatch.setattr(database, "dispose", dispose)
     monkeypatch.setattr(cli, "WorkflowHandlers", handlers)
     monkeypatch.setattr(cli, "Worker", worker)
@@ -637,7 +637,7 @@ def test_worker_cli_retires_owned_registry_on_constructor_and_runner_exit(
             raise KeyboardInterrupt()
         raise RuntimeError("controlled worker failure")
 
-    monkeypatch.setattr(cli, "_database", lambda _args: (paths, database))
+    monkeypatch.setattr(cli, "_database", lambda _args, **_kwargs: (paths, database))
     monkeypatch.setattr(database, "dispose", dispose)
     monkeypatch.setattr(cli, "TtsProviderRegistry", lambda: providers)
     monkeypatch.setattr(cli, "WorkflowHandlers", handlers)

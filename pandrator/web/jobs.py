@@ -295,7 +295,13 @@ class JobQueue:
 
     @staticmethod
     def _stale_candidate_filter(now):
-        """Running jobs whose last beat is old enough to be judged for staleness."""
+        """Running jobs whose last beat is old enough to be judged for staleness.
+
+        The age of the last beat is read from the lease's expiry, which holds
+        because every worker claims and renews for WORKER_LEASE_SECONDS. A
+        caller passing another duration (tests do) shifts the dead-worker
+        window by the difference; the lease's own expiry still applies.
+        """
         return and_(
             Job.status.in_(("running", "cancel_requested")),
             or_(
@@ -2215,6 +2221,8 @@ class Worker:
         self.data_root = data_root
         # Jobs whose outcome could not be recorded: (job id, lease generation).
         self._abandoned_leases: list[tuple[str, int]] = []
+        # Set by serving(); a predecessor's leases still to be ended.
+        self._predecessor_cleanup_pending = False
         self.handlers = dict(handlers or {})
         # A lane worker claims only these kinds; None claims any job.
         self.kinds = frozenset(kinds) if kinds is not None else None
@@ -2550,6 +2558,11 @@ class Worker:
                         f"Worker could not defer job {job.id} after storage pressure",
                         recovery_error,
                     )
+                    self._abandoned_leases.append((job.id, lease_generation))
+            else:
+                # The monitor gave the lease up; if it was not taken over, the
+                # job is still in this worker's name: end it, not wait for it.
+                self._abandoned_leases.append((job.id, lease_generation))
         except Exception as error:
             safe_message = self.queue.secret_redactor.redact(error)
             safe_trace = self.queue.secret_redactor.redact(traceback.format_exc())
@@ -2617,11 +2630,50 @@ class Worker:
             log_handler.flush_pending()
             log_capture.close()
 
+    @contextmanager
+    def serving(self) -> Iterator[None]:
+        """Publish this process's liveness record while it serves the queue.
+
+        First ends the leases a stopped predecessor under the same id left
+        (the Manager restarts its workers under fixed ids), unless another
+        live process still serves that id. A cleanup that cannot reach the
+        writer is retried before each claim until it succeeds.
+        """
+        self._predecessor_cleanup_pending = True
+        self._end_predecessor_leases()
+        with WorkerLiveness(
+            worker_liveness_dir(self.queue.database.path), self.worker_id
+        ):
+            yield
+
+    def _end_predecessor_leases(self) -> None:
+        directory = worker_liveness_dir(self.queue.database.path)
+        if worker_is_alive(directory, self.worker_id, excluding_pid=os.getpid()):
+            # Another live process uses this id: its leases are its own.
+            logging.warning(
+                "Another live process is serving worker id %s; its jobs are left alone.",
+                self.worker_id,
+            )
+            self._predecessor_cleanup_pending = False
+            return
+        try:
+            self.queue.end_leases_held_by(self.worker_id)
+        except Exception as error:
+            self._report_exception(
+                "Could not end leases left under this worker id", error
+            )
+            return
+        self._predecessor_cleanup_pending = False
+
     def run_once(self) -> bool:
         """Claim and run at most one job without letting infrastructure errors escape."""
         job: Job | None = None
         lease_generation: int | None = None
         resources_acquired = False
+        if self._predecessor_cleanup_pending:
+            # This worker holds no job between runs, so every lease in its
+            # name is a stopped predecessor's.
+            self._end_predecessor_leases()
         if self._abandoned_leases:
             try:
                 self.queue.end_abandoned_leases(self.worker_id, self._abandoned_leases)
@@ -2718,16 +2770,7 @@ class Worker:
     ) -> None:
         # The record outlives every job this loop may hold: the reaper reads it
         # to tell a worker that is merely busy from one that is gone.
-        with WorkerLiveness(
-            worker_liveness_dir(self.queue.database.path), self.worker_id
-        ):
-            try:
-                self.queue.end_leases_held_by(self.worker_id)
-            except Exception as error:
-                # The claim path ends them as well; starting matters more.
-                self._report_exception(
-                    "Could not end leases left under this worker id", error
-                )
+        with self.serving():
             while not self.stop_event.is_set():
                 if stop_requested is not None and stop_requested():
                     break

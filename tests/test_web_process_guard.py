@@ -24,10 +24,10 @@ from pandrator.web.process_guard import (
 )
 
 
-def liveness_record_path(directory: Path, worker_id: str) -> Path:
-    """The record name the worker module derives from one worker id."""
+def liveness_record_path(directory: Path, worker_id: str, pid: int | None = None) -> Path:
+    """The record name the worker module derives from a worker id and process."""
     digest = hashlib.sha256(worker_id.encode("utf-8")).hexdigest()[:32]
-    return directory / f"{digest}.json"
+    return directory / f"{digest}-{os.getpid() if pid is None else pid}.json"
 
 
 def write_liveness_record(directory: Path, worker_id: str, **fields) -> Path:
@@ -38,7 +38,7 @@ def write_liveness_record(directory: Path, worker_id: str, **fields) -> Path:
         "pid": os.getpid(),
         **fields,
     }
-    path = liveness_record_path(directory, worker_id)
+    path = liveness_record_path(directory, worker_id, int(payload["pid"]))
     path.write_text(json.dumps(payload), encoding="utf-8")
     return path
 
@@ -228,6 +228,43 @@ class WorkerLivenessTests(unittest.TestCase):
                 payload["process_started_after_boot"] += 120
                 record.path.write_text(json.dumps(payload), encoding="utf-8")
                 self.assertFalse(worker_is_alive(liveness, "stepped"))
+
+    def test_a_record_without_a_start_identity_is_not_proof_of_life(self):
+        with tempfile.TemporaryDirectory() as directory:
+            liveness = Path(directory) / "worker-liveness"
+            write_liveness_record(liveness, "no-start")
+            self.assertFalse(worker_is_alive(liveness, "no-start"))
+
+    def test_an_unreadable_record_does_not_stop_a_worker_starting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            liveness = Path(directory) / "worker-liveness"
+            liveness.mkdir()
+            (liveness / "broken.json").write_bytes(b"\xff\xfe not json")
+            with WorkerLiveness(liveness, "starting") as record:
+                self.assertTrue(record.acquired)
+                self.assertTrue(worker_is_alive(liveness, "starting"))
+
+    def test_each_process_under_one_id_keeps_its_own_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            liveness = Path(directory) / "worker-liveness"
+            other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            try:
+                write_liveness_record(
+                    liveness,
+                    "shared",
+                    pid=other.pid,
+                    process_create_time=psutil.Process(other.pid).create_time(),
+                )
+                with WorkerLiveness(liveness, "shared"):
+                    self.assertTrue(
+                        worker_is_alive(liveness, "shared", excluding_pid=os.getpid())
+                    )
+                # Leaving removed only this process's record.
+                self.assertTrue(worker_is_alive(liveness, "shared"))
+            finally:
+                other.kill()
+                other.wait()
+            self.assertFalse(worker_is_alive(liveness, "shared"))
 
 
 if __name__ == "__main__":

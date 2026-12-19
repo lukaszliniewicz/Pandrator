@@ -34,6 +34,7 @@ from pandrator.web.models import (
     SessionRecord,
     TrainingRun,
 )
+from pandrator.web.process_guard import worker_is_alive, worker_liveness_dir
 from tests.web_test_support import prepare_web_test_data_root
 
 COMMANDS = {
@@ -297,8 +298,21 @@ def test_worker_leaves_wal_checkpoints_to_a_background_thread(tmp_path: Path) ->
             "wal-checkpoint-fixture",
         ]
     )
-    with patch.object(cli, "_database", side_effect=observing_database):
+    native_run_once = cli.Worker.run_once
+
+    def observing_run_once(worker):
+        # A one-shot worker proves its life while it runs, as the loop does.
+        observed["alive"] = worker_is_alive(
+            worker_liveness_dir(paths.database), worker.worker_id
+        )
+        return native_run_once(worker)
+
+    with (
+        patch.object(cli, "_database", side_effect=observing_database),
+        patch.object(cli.Worker, "run_once", observing_run_once),
+    ):
         assert args.handler(args) == 0
+    assert observed["alive"] is True
     assert observed["autocheckpoint"] == BACKGROUND_AUTOCHECKPOINT_PAGES
     assert len(observed["threads"]) == 1
     assert checkpoint_threads() == []
