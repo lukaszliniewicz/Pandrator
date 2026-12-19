@@ -12,11 +12,15 @@ from typing import Any
 
 STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5 = "azure_mai_transcribe_1_5"
 STT_ENGINE_AZURE_MAI_TRANSCRIBE_2 = "azure_mai_transcribe_2"
-CLOUD_STT_ENGINE_IDS = frozenset(
+STT_ENGINE_AZURE_MAI_TRANSCRIBE_2_5 = "azure_mai_transcribe_2_5"
+AZURE_MAI_TRANSCRIBE_V2_ENGINES = frozenset(
     {
         STT_ENGINE_AZURE_MAI_TRANSCRIBE_2,
-        STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5,
+        STT_ENGINE_AZURE_MAI_TRANSCRIBE_2_5,
     }
+)
+CLOUD_STT_ENGINE_IDS = frozenset(
+    {STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5, *AZURE_MAI_TRANSCRIBE_V2_ENGINES}
 )
 
 
@@ -131,6 +135,9 @@ AZURE_MAI_TRANSCRIBE_2_LOCALES = (
     "yue",
     "zh",
 )
+AZURE_MAI_TRANSCRIBE_2_5_LOCALES = tuple(
+    sorted((*AZURE_MAI_TRANSCRIBE_2_LOCALES, "cy", "hr", "jv", "my", "sr"))
+)
 
 
 def _azure_upload_limit() -> dict[str, Any]:
@@ -151,12 +158,14 @@ def _azure_upload_limit() -> dict[str, Any]:
     }
 
 
-def _azure_mai_transcribe_2_profile() -> dict[str, Any]:
+def _azure_mai_transcribe_v2_profile(
+    engine: str, model: str, locales: tuple[str, ...]
+) -> dict[str, Any]:
     return {
-        "id": STT_ENGINE_AZURE_MAI_TRANSCRIBE_2,
-        "engine": STT_ENGINE_AZURE_MAI_TRANSCRIBE_2,
-        "name": "Azure Speech · MAI-Transcribe-2",
-        "label": "Azure Speech · MAI-Transcribe-2",
+        "id": engine,
+        "engine": engine,
+        "name": f"Azure Speech · {model}",
+        "label": f"Azure Speech · {model}",
         "description": "Azure Speech synchronous transcription with native word timing.",
         "provider": "azure",
         "adapter": "azure_speech_fast_transcription",
@@ -164,8 +173,8 @@ def _azure_mai_transcribe_2_profile() -> dict[str, Any]:
         "base_url": "https://YOUR-RESOURCE-NAME.cognitiveservices.azure.com",
         "path": "/speechtotext/transcriptions:transcribe?api-version=2025-10-15",
         "transcription_path": "/speechtotext/transcriptions:transcribe?api-version=2025-10-15",
-        "model": "MAI-Transcribe-2",
-        "models": ["MAI-Transcribe-2"],
+        "model": model,
+        "models": [model],
         "api_key_env": "AZURE_SPEECH_KEY",
         "credential_required": True,
         "auth_mode": "subscription-key",
@@ -183,24 +192,25 @@ def _azure_mai_transcribe_2_profile() -> dict[str, Any]:
         "remote": True,
         "execution_mode": "synchronous",
         "synchronous": True,
-        "supported_locales": list(AZURE_MAI_TRANSCRIBE_2_LOCALES),
-        "locales": list(AZURE_MAI_TRANSCRIBE_2_LOCALES),
-        "languages": list(AZURE_MAI_TRANSCRIBE_2_LOCALES),
-        "regions": ["eastus", "northeurope", "southeastasia", "westus"],
+        "supported_locales": list(locales),
+        "locales": list(locales),
+        "languages": list(locales),
+        "regions": [
+            "centralindia",
+            "centralus",
+            "eastus",
+            "northeurope",
+            "southeastasia",
+            "swedencentral",
+            "westeurope",
+            "westus",
+            "westus2",
+        ],
         "settings": {
             "stt_transcribe_style": "clean",
             "stt_cloud_max_chunk_seconds": 5_400,
             "stt_cloud_chunk_search_seconds": 300,
             "stt_cloud_min_silence_ms": 1_500,
-        },
-        "pricing": {
-            "unit": "audio_hour",
-            "source": "published_list_price_estimate",
-            "source_url": "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/mai-transcribe-2-highest-quality-transcription-at-the-fastest-speed-and-lowest-c/4550972",
-            "amount_usd": 0.10,
-            "currency": "USD",
-            "estimate_only": True,
-            "price_effective_until": "2026-12-31",
         },
         "upload_limit": _azure_upload_limit(),
         "upload_limits": {
@@ -211,9 +221,9 @@ def _azure_mai_transcribe_2_profile() -> dict[str, Any]:
         },
         "upload_limit_bytes": None,
         "upload_limit_confidence": "conflicting",
-        "source_url": "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/mai-transcribe-2-highest-quality-transcription-at-the-fastest-speed-and-lowest-c/4550972",
+        "source_url": "https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe",
         "source_urls": [
-            "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/mai-transcribe-2-highest-quality-transcription-at-the-fastest-speed-and-lowest-c/4550972",
+            "https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe",
             "https://learn.microsoft.com/rest/api/speechtotext/transcriptions/transcribe?view=rest-speechtotext-2025-10-15",
         ],
         "documentation_urls": [
@@ -221,6 +231,41 @@ def _azure_mai_transcribe_2_profile() -> dict[str, Any]:
             "https://learn.microsoft.com/rest/api/speechtotext/transcriptions/transcribe?view=rest-speechtotext-2025-10-15",
         ],
     }
+
+
+def _azure_mai_transcribe_2_profile() -> dict[str, Any]:
+    profile = _azure_mai_transcribe_v2_profile(
+        STT_ENGINE_AZURE_MAI_TRANSCRIBE_2,
+        "MAI-Transcribe-2",
+        AZURE_MAI_TRANSCRIBE_2_LOCALES,
+    )
+    price_source = "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/mai-transcribe-2-highest-quality-transcription-at-the-fastest-speed-and-lowest-c/4550972"
+    profile["source_url"] = price_source
+    profile["source_urls"][0] = price_source
+    profile["pricing"] = {
+        "unit": "audio_hour",
+        "source": "published_list_price_estimate",
+        "source_url": price_source,
+        "amount_usd": 0.10,
+        "currency": "USD",
+        "estimate_only": True,
+        "price_effective_until": "2026-12-31",
+    }
+    return profile
+
+
+def _azure_mai_transcribe_2_5_profile() -> dict[str, Any]:
+    profile = _azure_mai_transcribe_v2_profile(
+        STT_ENGINE_AZURE_MAI_TRANSCRIBE_2_5,
+        "MAI-Transcribe-2.5",
+        AZURE_MAI_TRANSCRIBE_2_5_LOCALES,
+    )
+    profile["pricing"] = {
+        "unit": "audio_hour",
+        "source": "azure_speech_pricing",
+        "amount_usd": None,
+    }
+    return profile
 
 
 def _azure_profile() -> dict[str, Any]:
@@ -297,6 +342,7 @@ def _azure_profile() -> dict[str, Any]:
 STT_PROVIDER_PROFILES: list[dict[str, Any]] = [
     _azure_mai_transcribe_2_profile(),
     _azure_profile(),
+    _azure_mai_transcribe_2_5_profile(),
 ]
 
 
@@ -325,10 +371,13 @@ def is_cloud_stt_engine(engine: str | None) -> bool:
 
 __all__ = [
     "AZURE_MAI_TRANSCRIBE_1_5_LOCALES",
+    "AZURE_MAI_TRANSCRIBE_2_5_LOCALES",
     "AZURE_MAI_TRANSCRIBE_2_LOCALES",
+    "AZURE_MAI_TRANSCRIBE_V2_ENGINES",
     "CLOUD_STT_ENGINE_IDS",
     "STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5",
     "STT_ENGINE_AZURE_MAI_TRANSCRIBE_2",
+    "STT_ENGINE_AZURE_MAI_TRANSCRIBE_2_5",
     "STT_PROVIDER_PROFILES",
     "get_stt_provider_profile",
     "is_cloud_stt_engine",

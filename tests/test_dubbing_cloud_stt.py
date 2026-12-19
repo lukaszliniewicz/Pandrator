@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from pandrator.logic.dubbing import cloud_stt, stt_backends, stt_provider_profiles
+from pandrator.logic.dubbing import cloud_stt, languages, stt_backends, stt_provider_profiles
 
 
 def _write_wav(path: Path, samples: list[int], *, sample_rate: int = 1000) -> None:
@@ -138,7 +138,7 @@ class CloudSTTTests(unittest.TestCase):
         profiles = stt_provider_profiles.list_stt_provider_profiles()
         self.assertEqual(
             [item["id"] for item in profiles],
-            ["azure_mai_transcribe_2", "azure_mai_transcribe_1_5"],
+            ["azure_mai_transcribe_2", "azure_mai_transcribe_1_5", "azure_mai_transcribe_2_5"],
         )
         mai_2 = profiles[0]
         legacy = profiles[1]
@@ -374,6 +374,55 @@ class CloudSTTTests(unittest.TestCase):
         )
         self.assertEqual(transcript.metadata["engine"], "azure_mai_transcribe_2")
         self.assertEqual(transcript.metadata["model"], "MAI-Transcribe-2")
+
+    def test_mai_2_5_uses_its_own_model_and_languages(self):
+        engine = "azure_mai_transcribe_2_5"
+        profile = stt_provider_profiles.get_stt_provider_profile(engine)
+        assert profile is not None
+        self.assertEqual(65, len(profile["supported_locales"]))
+        self.assertIn("eastus", profile["regions"])
+        self.assertNotIn("eastus2", profile["regions"])
+        self.assertEqual(
+            "cy", stt_backends.normalize_stt_language_for_backend(engine, "Welsh").code
+        )
+        for language in ("Javanese", "jv", "jv-ID", "jw"):
+            with self.subTest(language=language):
+                self.assertEqual(
+                    "jv",
+                    stt_backends.normalize_stt_language_for_backend(engine, language).code,
+                )
+                definition = cloud_stt.build_azure_definition(
+                    {"stt_engine": engine, "stt_language": language}
+                )
+                self.assertEqual(["jv"], definition["locales"])
+        settings = {
+            "stt_engine": engine,
+            "stt_language": "Javanese",
+            "stt_transcribe_style": "verbatim",
+            "provider_configs": [{"id": engine, "model": "MAI-Transcribe-2"}],
+        }
+        self.assertEqual(
+            cloud_stt.build_azure_definition(settings),
+            {
+                "locales": ["jv"],
+                "enhancedMode": {
+                    "enabled": True,
+                    "model": "MAI-Transcribe-2.5",
+                    "modelOptions": {"timestamps": "word", "transcribeStyle": "verbatim"},
+                },
+            },
+        )
+        transcript = cloud_stt.parse_azure_response(_timed_payload(), engine=engine)
+        self.assertEqual(engine, transcript.metadata["engine"])
+        self.assertEqual("MAI-Transcribe-2.5", transcript.metadata["model"])
+        self.assertEqual("Javanese", languages.LANGUAGE_DISPLAY_NAMES["jv"])
+
+    def test_cloud_language_matching_keeps_compact_and_legacy_aliases(self):
+        for engine in ("azure_mai_transcribe_2", "azure_mai_transcribe_2_5"):
+            for language, base in (("ptBR", "pt"), ("zhcn", "zh"), ("iw", "he"), ("pt-BR", "pt")):
+                with self.subTest(engine=engine, language=language):
+                    code = stt_backends.normalize_stt_language_for_backend(engine, language).code
+                    self.assertEqual(base, code.split("-", 1)[0])
 
     def test_mai_2_usage_estimate_uses_exact_pcm_duration_and_published_price(self):
         request = {}

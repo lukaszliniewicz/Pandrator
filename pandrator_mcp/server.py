@@ -98,7 +98,7 @@ from .schemas.delegation import (
     native_execution_policy_json_schema,
 )
 from .schemas.e2e import AudioCppCatalogueInput, TtsCatalogRefreshInput
-from .schemas.subtitle_evidence import GetSubtitleEvidenceRoutesInput
+from .schemas.subtitle_evidence import EvidenceRoute, GetSubtitleEvidenceRoutesInput
 from .schemas.voice_lifecycle import VoiceCatalogField
 from .schemas.workflow_inputs import (
     ConfigureSpeechOptimizationInput,
@@ -1019,8 +1019,8 @@ def build_server(runtime: McpRuntime):
         cue_id: Annotated[int, Field(ge=1)],
         reason: Annotated[str, Field(min_length=1, max_length=4_000)],
         routes: Annotated[
-            list[Literal["whisper", "parakeet", "moss", "qwen3", "azure_mai_transcribe_2", "azure_mai_transcribe_1_5", "audio_llm"]],
-            Field(min_length=1, max_length=7),
+            list[EvidenceRoute],
+            Field(min_length=1, max_length=8),
         ],
         idempotency_key: Annotated[
             str,

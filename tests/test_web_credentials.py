@@ -115,6 +115,40 @@ class CredentialStorageTests(unittest.TestCase):
             stt_service_credential_key("azure_mai_transcribe_2"),
             stt_service_credential_key("azure_mai_transcribe_1_5"),
         )
+        self.assertEqual(STT_SERVICE_ENVS["azure_mai_transcribe_2_5"], "AZURE_SPEECH_KEY")
+        self.assertEqual(
+            stt_service_credential_key("azure_mai_transcribe_2_5"),
+            stt_service_credential_key("azure_mai_transcribe_1_5"),
+        )
+
+    def test_mai_2_5_connection_reuses_the_existing_azure_speech_key(self):
+        engine = "azure_mai_transcribe_2_5"
+        key = stt_service_credential_key("azure_mai_transcribe_2")
+        reference = database_reference(key)
+        paths = self.app.extensions["pandrator"]["paths"]
+        with self.database.session() as session:
+            upsert_credential(session, key, "Azure Speech API key", "shared-secret")
+            prepared = prepare_stt_settings_for_storage(
+                session,
+                self.database,
+                paths,
+                {
+                    "provider_configs": [
+                        {"id": engine, "api_base": "https://eastus.api.cognitive.microsoft.com/"}
+                    ]
+                },
+                {
+                    "provider_configs": [
+                        {"id": "azure_mai_transcribe_2", "secret_ref": reference}
+                    ]
+                },
+            )
+        record = prepared["provider_configs"][0]
+        self.assertEqual(reference, record["secret_ref"])
+        self.assertNotIn("api_key", record)
+        self.assertEqual("https://eastus.api.cognitive.microsoft.com", record["api_base"])
+        hydrated = hydrate_stt_settings(self.database, paths, {**prepared, "stt_engine": engine})
+        self.assertEqual("shared-secret", hydrated["provider_configs"][0]["api_key"])
 
     def test_stt_shared_credential_survives_removing_one_azure_mai_profile(self):
         key = stt_service_credential_key("azure_mai_transcribe_1_5")

@@ -276,7 +276,7 @@ XTTS training benefits strongly from an NVIDIA GPU.
 | **CrispASR (local)** | **Whisper large-v3** for multilingual transcription, **Parakeet TDT 0.6B v3** with native word timing, and **MOSS Transcribe-Diarize 0.9B** with speaker diarization. |
 | **Qwen3 ASR / ForcedAligner through audio.cpp (local)** | Multilingual transcription and alignment of accepted captions; selectable model packages and language controls. |
 | **Canary CTC (local)** | Forced alignment for existing captions and MOSS word timing; aligns text to audio. |
-| **Azure Speech (cloud)** | **MAI-Transcribe-2** and **MAI-Transcribe-1.5**, with word timing; these profiles do not provide diarization. |
+| **Azure Speech (cloud)** | **MAI-Transcribe-2.5**, **MAI-Transcribe-2** and **MAI-Transcribe-1.5**, with word timing; these profiles do not provide diarization. |
 
 ### Cloud speech and external servers
 

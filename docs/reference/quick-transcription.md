@@ -24,6 +24,24 @@ slower backends. The default separation timeout scales with recording length
 (at least one hour, at most 24 hours); an explicit operator timeout remains
 authoritative.
 
+## Azure Speech MAI-Transcribe-2.5
+
+In **Providers & services → Speech services → External → Transcription**, open
+**Compatible service profiles** and add **Azure Speech · MAI-Transcribe-2.5**.
+Use an Azure Speech endpoint in a
+[supported region](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe#supported-regions-for-mai-transcribe-2-and-mai-transcribe-25).
+East US is supported; East US 2 is not listed for this file API. If the
+workspace has MAI-Transcribe-2 configured, Pandrator pre-fills its endpoint and
+can reuse the workspace's Azure Speech database credential. Azure Speech
+selects the model per request and bills usage through that Speech resource.
+A separate Foundry deployment is unnecessary.
+
+Select MAI-Transcribe-2.5 in Quick Transcribe, or pass
+`engine: "azure_mai_transcribe_2_5"` to the API or `pandrator_transcribe`.
+The engine supports automatic language detection, 65 explicit languages and
+native word timings. The Pandrator adapter does not provide speaker diarization.
+Adding the connection does not change the workspace default engine.
+
 ## Lifetime and limits
 
 - Sources: up to **256 MiB**, with at most **two hours** of audio. Browser recording stops at two hours.

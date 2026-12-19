@@ -62,7 +62,9 @@ def test_retired_original_hydration_denies_native_environment_before_any_early_r
 
 
 @pytest.mark.parametrize("state", ("demoted", "disabled"))
-@pytest.mark.parametrize("engine", ("azure_mai_transcribe_1_5", "azure_mai_transcribe_2"))
+@pytest.mark.parametrize(
+    "engine", ("azure_mai_transcribe_1_5", "azure_mai_transcribe_2", "azure_mai_transcribe_2_5")
+)
 def test_retired_original_database_key_survives_native_profile_merge_without_host_read(
     host_case: HostPolicyCase, monkeypatch: pytest.MonkeyPatch, state: str, engine: str
 ) -> None:

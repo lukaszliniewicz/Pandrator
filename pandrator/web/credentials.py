@@ -27,6 +27,11 @@ from pandrator.logic.dubbing.cloud_stt import (
     CloudSTTConfigurationError,
     normalize_azure_speech_api_base,
 )
+from pandrator.logic.dubbing.stt_provider_profiles import (
+    AZURE_MAI_TRANSCRIBE_V2_ENGINES,
+    STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5,
+    list_stt_provider_profiles,
+)
 from pandrator.runtime import DataPaths
 
 from .accounts.models import User, Workspace
@@ -74,8 +79,7 @@ TTS_SERVICE_ENVS: dict[str, str] = {
     "elevenlabs": "ELEVENLABS_API_KEY",
 }
 STT_SERVICE_ENVS: dict[str, str] = {
-    "azure_mai_transcribe_2": "AZURE_SPEECH_KEY",
-    "azure_mai_transcribe_1_5": "AZURE_SPEECH_KEY",
+    profile["id"]: profile["api_key_env"] for profile in list_stt_provider_profiles()
 }
 SHARED_PROVIDER_CREDENTIALS = {"openai", "gemini", "vertex_ai"}
 AUXILIARY_CREDENTIALS: tuple[dict[str, str], ...] = (
@@ -243,8 +247,8 @@ def tts_service_credential_key(service_id: object) -> str:
 
 def stt_service_credential_key(service_id: object) -> str:
     normalized = normalize_credential_id(service_id).replace("-", "_")
-    if normalized == "azure_mai_transcribe_2":
-        normalized = "azure_mai_transcribe_1_5"
+    if normalized in AZURE_MAI_TRANSCRIBE_V2_ENGINES:
+        normalized = STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5
     return stt_credential_key(normalized)
 
 
@@ -1354,7 +1358,7 @@ def _prepare_stt_settings_for_storage(
     if not isinstance(records, list):
         return prepared
     # Collect all current profiles before changing any one credential.  The
-    # two Azure MAI profiles intentionally share one canonical credential key,
+    # Azure MAI profiles intentionally share one canonical credential key,
     # so a sibling later in the list must protect it during this pass too.
     current_ids: set[str] = {
         str(item.get("id") or "").strip().lower().replace("-", "_")
@@ -1410,7 +1414,7 @@ def _prepare_stt_settings_for_storage(
             record.get("secret_ref") or previous_record.get("secret_ref") or ""
         ).strip()
         if (
-            normalized_id == "azure_mai_transcribe_2"
+            normalized_id in AZURE_MAI_TRANSCRIBE_V2_ENGINES
             and not existing_reference
             and str(requested_backend or "database").strip().lower() == "database"
             and _database_credential_exists(
@@ -1419,7 +1423,7 @@ def _prepare_stt_settings_for_storage(
                 workspace_id=workspace_id,
             )
         ):
-            # A newly selected MAI-2 profile may arrive without the
+            # A newly selected MAI profile may arrive without the
             # write-only reference that was materialized for legacy 1.5.
             # Reuse the canonical locator when its row already exists; never
             # read or copy the stored secret.
@@ -1519,8 +1523,8 @@ def hydrate_stt_settings(
         return hydrated
     fallback_env = STT_SERVICE_ENVS.get(service_id, "")
     reference = record.get("secret_ref")
-    if not reference and service_id == "azure_mai_transcribe_2":
-        # MAI-2 reuses the legacy 1.5 locator.  Resolve that canonical
+    if not reference and service_id in AZURE_MAI_TRANSCRIBE_V2_ENGINES:
+        # These profiles reuse the legacy 1.5 locator. Resolve that canonical
         # reference only at runtime so no secret is copied into settings.
         reference = database_reference(stt_service_credential_key(service_id))
     resolved = resolve_provider_credential(

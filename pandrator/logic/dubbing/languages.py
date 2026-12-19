@@ -16,6 +16,7 @@ LANGUAGE_CODE_ALIASES = {
     "czech": "cs",
     "arabic": "ar",
     "bulgarian": "bg",
+    "burmese": "my",
     "chinese": "zh-cn",
     "croatian": "hr",
     "danish": "da",
@@ -23,6 +24,10 @@ LANGUAGE_CODE_ALIASES = {
     "finnish": "fi",
     "greek": "el",
     "japanese": "ja",
+    # The last name for a code becomes its display name.
+    "jav": "jv",
+    "jw": "jv",
+    "javanese": "jv",
     "日本語": "ja",
     "chinese (traditional)": "zh-tw",
     "chinese (simplified)": "zh-cn",
@@ -36,10 +41,12 @@ LANGUAGE_CODE_ALIASES = {
     "lithuanian": "lt",
     "maltese": "mt",
     "romanian": "ro",
+    "serbian": "sr",
     "slovak": "sk",
     "slovenian": "sl",
     "swedish": "sv",
     "ukrainian": "uk",
+    "welsh": "cy",
 }
 
 FFMPEG_SUBTITLE_LANGUAGE_CODES = {

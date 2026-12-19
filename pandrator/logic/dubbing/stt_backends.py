@@ -20,6 +20,7 @@ from .crispasr import (
     normalize_engine,
     resolve_executable,
 )
+from .languages import normalize_language_code
 from .stt_languages import (
     PARAKEET_V3_LANGUAGE_CODES,
     QWEN3_ASR_LANGUAGE_CODES,
@@ -27,11 +28,8 @@ from .stt_languages import (
     normalize_stt_language,
 )
 from .stt_provider_profiles import (
-    AZURE_MAI_TRANSCRIBE_1_5_LOCALES,
-    AZURE_MAI_TRANSCRIBE_2_LOCALES,
     CLOUD_STT_ENGINE_IDS,
-    STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5,
-    STT_ENGINE_AZURE_MAI_TRANSCRIBE_2,
+    get_stt_provider_profile,
     list_stt_provider_profiles,
 )
 
@@ -244,18 +242,15 @@ def select_available_stt_backend(preferred_backend: str, statuses=None) -> str:
 
 def language_options_for_backend(backend: str) -> tuple[STTLanguageOption, ...]:
     normalized = normalize_stt_backend(backend)
-    cloud_locales = {
-        STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5: AZURE_MAI_TRANSCRIBE_1_5_LOCALES,
-        STT_ENGINE_AZURE_MAI_TRANSCRIBE_2: AZURE_MAI_TRANSCRIBE_2_LOCALES,
-    }.get(normalized)
-    if cloud_locales is not None:
+    cloud_profile = get_stt_provider_profile(normalized)
+    if cloud_profile is not None:
         options = [STTLanguageOption("Automatic", "auto")]
         options.extend(
             STTLanguageOption(
                 cast(str, LANGUAGE_DISPLAY_NAMES.get(locale.split("-", 1)[0], locale)),
                 locale,
             )
-            for locale in cloud_locales
+            for locale in cloud_profile["supported_locales"]
         )
         return tuple(options)
     if normalized == STT_ENGINE_PARAKEET:
@@ -292,22 +287,27 @@ def normalize_stt_language_for_backend(
 ) -> STTLanguageOption:
     options = language_options_for_backend(backend)
     requested_name = str(language or "").strip().lower()
-    requested_code = normalize_stt_language(requested_name)
-    if normalize_stt_backend(backend) in {
-        STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5,
-        STT_ENGINE_AZURE_MAI_TRANSCRIBE_2,
-    }:
+    if normalize_stt_backend(backend) in CLOUD_STT_ENGINE_IDS:
         requested_locale = requested_name.replace("_", "-")
+        # Language names the STT table lacks (Javanese, Welsh) and its compact
+        # region and legacy aliases (ptBR, iw) both name a base language.
+        requested_codes = {
+            normalize_language_code(requested_name, default="").split("-", 1)[0],
+            normalize_stt_language(requested_name).split("-", 1)[0],
+        } - {"", "auto"}
+        for option in options:
+            if option.code.lower() == requested_locale:
+                return option
         return next(
             (
                 option
                 for option in options
-                if option.code.lower() == requested_locale
-                or option.code.lower().split("-", 1)[0] == requested_code
+                if option.code.lower().split("-", 1)[0] in requested_codes
                 or option.name.lower() == requested_name
             ),
             options[0],
         )
+    requested_code = normalize_stt_language(requested_name)
     return next(
         (
             option

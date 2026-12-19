@@ -35,7 +35,9 @@ const CHOICES: Record<string, SettingOption[]> = {
     option('parakeet', 'Parakeet 0.6B v3'),
     option('moss', 'MOSS Transcribe-Diarize 0.9B'),
     option('qwen3', 'Qwen3 ASR · local · separate word alignment'),
-    option('azure_mai_transcribe_1_5', 'Azure Speech · MAI-Transcribe-1.5')
+    option('azure_mai_transcribe_1_5', 'Azure Speech · MAI-Transcribe-1.5'),
+    option('azure_mai_transcribe_2', 'Azure Speech · MAI-Transcribe-2'),
+    option('azure_mai_transcribe_2_5', 'Azure Speech · MAI-Transcribe-2.5')
   ],
   qwen_asr_model: [
     option('qwen3_asr_0_6b', 'Qwen3 ASR 0.6B · Q8 · 1.01 GB'),
@@ -794,7 +796,7 @@ export function settingApplies(
     );
   if (key === 'whisper_prompt') return engine === 'whisper';
   if (key === 'stt_transcribe_style')
-    return engine === 'azure_mai_transcribe_1_5';
+    return engine.startsWith('azure_mai_transcribe_');
   if (key === 'parakeet_decoder') return engine === 'parakeet';
   if (key === 'moss_max_chunk_seconds')
     return moss && Number(settings.stt_chunk_seconds ?? 0) <= 0;
