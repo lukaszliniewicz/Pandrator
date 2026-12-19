@@ -14,3 +14,9 @@
   It supports native word timings and 65 languages. See
   [Quick transcription](reference/quick-transcription.md#azure-speech-mai-transcribe-25)
   for setup and how to reuse an existing Azure Speech connection.
+- Quick transcription now uses the transcript style saved on an Azure MAI
+  connection. The built-in default used to replace it, so a connection set to
+  Verbatim still produced a cleaned-up transcript.
+- Azure MAI requests accept the compact and legacy language codes the language
+  list already accepted, such as `ptBR`, `zhcn` and `iw`. They used to fail
+  with an unsupported-language error.

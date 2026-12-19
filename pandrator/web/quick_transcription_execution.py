@@ -74,13 +74,19 @@ def selected_stt_provider(unit, workspace_id: str, engine: str):
 
 
 def merged_cloud_settings(seed, selected):
-    """Saved settings over the provider record's own settings, as a cloud run uses them."""
+    """The provider record's own settings over the saved built-in and workspace defaults.
+
+    This is the order a session's resolution gives them (``resolve_in_session``),
+    so a connection's saved transcript style is not replaced by the built-in
+    default. The request's own choices (language, engine, model) are not keys a
+    provider record sets.
+    """
     runtime = deepcopy(seed)
     if selected is not None:
         defaults = selected.get("settings")
         if not isinstance(defaults, dict):
             defaults = {}
-        runtime = {**deepcopy(defaults), **runtime}
+        runtime = {**runtime, **deepcopy(defaults)}
         runtime["provider_configs"] = [selected]
     return runtime
 

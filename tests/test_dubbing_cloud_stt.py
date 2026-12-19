@@ -423,6 +423,16 @@ class CloudSTTTests(unittest.TestCase):
                 with self.subTest(engine=engine, language=language):
                     code = stt_backends.normalize_stt_language_for_backend(engine, language).code
                     self.assertEqual(base, code.split("-", 1)[0])
+                    definition = cloud_stt.build_azure_definition(
+                        {"stt_engine": engine, "stt_language": language}
+                    )
+                    self.assertEqual(definition["locales"], [base])
+        self.assertEqual(
+            cloud_stt.build_azure_definition(
+                {"stt_engine": "azure_mai_transcribe_1_5", "stt_language": "ptBR"}
+            )["locales"],
+            ["pt"],
+        )
 
     def test_mai_2_usage_estimate_uses_exact_pcm_duration_and_published_price(self):
         request = {}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import threading
 from contextlib import contextmanager
@@ -488,6 +489,52 @@ def test_cloud_freezes_effective_scoped_identity_and_never_uses_named_host_env(
         assert latched.value is denied.value
         assert post.call_count == 2
         assert operation.settings == {"stt_engine": "whisper", "stt_language": "en"}
+
+
+@pytest.mark.parametrize(
+    ("engine", "saved_style", "sent"),
+    [
+        ("azure_mai_transcribe_2_5", "verbatim", "verbatim"),
+        ("azure_mai_transcribe_2", "verbatim", "verbatim"),
+        ("azure_mai_transcribe_1_5", "verbatim", "verbatim"),
+        ("azure_mai_transcribe_2_5", None, "clean"),
+    ],
+)
+def test_a_connections_saved_style_outranks_the_builtin_default(
+    private, engine, saved_style, sent
+):
+    from pandrator.web.settings_policy import BUILTIN_DEFAULTS
+
+    f = private
+    work = _work(f)
+    profile = {
+        "id": engine,
+        "enabled": True,
+        "api_base": "https://private-one.cognitiveservices.azure.com",
+        "secret_ref": "db:private.azure",
+    }
+    if saved_style is not None:
+        profile["settings"] = {"stt_transcribe_style": saved_style}
+    with f.database.immediate_session() as unit:
+        upsert_credential(
+            unit, "private.azure", "Synthetic", "SCOPED_SECRET", workspace_id=work.home
+        )
+        unit.add(
+            m.WorkspaceSetting(
+                workspace_id=work.home,
+                key="services.stt",
+                value_json={"provider_configs": [profile]},
+            )
+        )
+    # What Quick Transcribe stores for a run: the built-in defaults, then the request.
+    seed = {**copy.deepcopy(BUILTIN_DEFAULTS["stt"]), "stt_engine": engine, "stt_language": "en"}
+    assert seed["stt_transcribe_style"] == "readability"
+    with _bound(work):
+        operation = _prepare(f, work)
+        assert operation is not None
+        runtime = operation.runtime_settings(seed)
+    enhanced = cloud_stt.build_azure_definition(runtime)["enhancedMode"]
+    assert enhanced.get("modelOptions", enhanced).get("transcribeStyle") == sent
 
 
 @pytest.mark.parametrize("owner", ["original", "shared"])
