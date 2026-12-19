@@ -1835,10 +1835,14 @@ class _JobLogHandler(logging.Handler):
                 self._last_error_type = type(error).__name__[:100]
 
     def flush_pending(self, max_records: int = 20, *, deadline: float | None = None) -> int:
-        """Persist one fenced batch with zero writer wait; retain it on failure.
+        """Persist one fenced batch; retain it on failure.
 
-        Terminal draining may wait for an already active flush, within its
-        existing deadline. Monitor flushing never waits on another flusher.
+        Monitor flushing (no deadline) never waits, neither on another flusher
+        nor on the SQLite writer: a busy writer only defers its batch. Terminal
+        draining waits for both within its existing deadline. The fence after
+        it waits for the same writer anyway, and a drain that gave up at the
+        first busy writer lost the job's last logs whenever another write
+        overlapped it, the job's own heartbeat included.
         """
         if max_records <= 0:
             return 0
@@ -1878,8 +1882,16 @@ class _JobLogHandler(logging.Handler):
                 batch.extend(records)
             if not batch:
                 return 0
+            # Taken after the lock wait, which may have used part of the budget.
+            busy_timeout_ms = (
+                0
+                if deadline is None
+                else max(0, int((deadline - time.monotonic()) * 1000))
+            )
             try:
-                with self.queue.database.immediate_session(busy_timeout_ms=0) as session:
+                with self.queue.database.immediate_session(
+                    busy_timeout_ms=busy_timeout_ms
+                ) as session:
                     job = session.get(Job, self.job_id)
                     if (
                         job is None
@@ -2047,8 +2059,10 @@ class Worker:
 
         def flush_terminal_logs() -> None:
             # A bounded drain outside the handler's writer, before terminal
-            # fencing clears ownership. Busy/error stops immediately. During
-            # DB failure persistence (including loss summaries) is best effort.
+            # fencing clears ownership. Each batch waits for a busy writer
+            # within the shared deadline; an error or the deadline stops it.
+            # During DB failure persistence (including loss summaries) is best
+            # effort.
             deadline = time.monotonic() + 0.5
             for _ in range((log_handler.MAX_RECORDS + 2 + 19) // 20):
                 if time.monotonic() >= deadline or not log_handler.flush_pending(deadline=deadline):
