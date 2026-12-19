@@ -852,27 +852,15 @@ def _split_text_into_chunks(text: str) -> list[str]:
             chunks.append(text[start:])
             break
 
-        # Find the next paragraph break to avoid splitting mid-paragraph
+        # Each chunk is prepared on its own, so a chunk ends only at a paragraph
+        # break: a paragraph cut in two would come out as two paragraphs.
         next_para_break = text.find('\n\n', end)
 
         if next_para_break == -1:
             chunks.append(text[start:])
             break
 
-        # Find the last sentence end before the paragraph break
-        last_sentence_end = max(
-            text.rfind('. ', start, next_para_break),
-            text.rfind('! ', start, next_para_break),
-            text.rfind('? ', start, next_para_break)
-        )
-
-        if last_sentence_end == -1 or last_sentence_end < start:
-            # If no sentence end found, split at the paragraph break
-            end = next_para_break + 2
-        else:
-            # Split after the last full sentence
-            end = last_sentence_end + 2
-        
+        end = next_para_break + 2
         chunks.append(text[start:end])
         start = end
         
