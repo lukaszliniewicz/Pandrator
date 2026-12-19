@@ -7,12 +7,15 @@ import threading
 import time
 import tracemalloc
 import unittest
+import wave
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
 from pydub import AudioSegment
 from pydub.generators import Sine
 
+from pandrator.web import audio_assembly
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.audio_assembly import (
     PYDUB_BACKEND,
@@ -30,6 +33,7 @@ from pandrator.web.media_process import (
     run_media_process,
 )
 from pandrator.web.sessions import SessionService
+from pandrator.web.trailing_breath import apply_tail, detect_tail
 from pandrator.web.waveform import WaveformCancelled, generate_waveform_peaks
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
@@ -102,6 +106,117 @@ class StreamingAudioAssemblyTests(unittest.TestCase):
             self.assertLess(decoded[150:160].max, decoded[60:100].max)
             self.assertLess(decoded[175:235].max, decoded[60:100].max // 20)
             self.assertLessEqual(abs(result.chapter_starts_ms[1] - 250), 15)
+
+    def test_fades_on_matching_wav_sources_equal_ffmpeg_without_starting_it(self):
+        # rate, channels, frames, expected ms, fade in ms, fade out ms
+        cases = (
+            (24000, 1, 24000, 1000, 25, 30),
+            (44100, 2, 4410, 100, 19, 25),
+            (22050, 1, 2205, 100, 10, 11),
+            (24000, 2, 1200, 50, 40, 40),  # overlapping
+            (24000, 1, 1200, 50, 120, 120),  # longer than the source
+            (24000, 1, 24013, 1001, 30, 50),  # recorded duration rounded up
+            (24000, 1, 24013, 1000, 30, 50),  # and down
+            (24000, 1, 2400, 80, 10, 20),  # recorded duration out of date
+            (24000, 1, 2400, 130, 10, 60),
+            (24000, 1, 2400, 0, 10, 10),  # unknown duration: no fade
+            (24000, 1, 200000, 8333, 20, 4000),  # fade across several reads
+        )
+        random = np.random.default_rng(7)
+        for case in cases:
+            rate, channels, frames, expected_ms, fade_in_ms, fade_out_ms = case
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / "source.wav"
+                samples = random.integers(-32768, 32768, size=(frames, channels), dtype="<i2")
+                with wave.open(str(source), "wb") as writer:
+                    writer.setparams((channels, 2, rate, 0, "NONE", ""))
+                    writer.writeframes(samples.tobytes())
+                plan = build_audio_assembly_plan(
+                    [
+                        AudioAssemblyPart(
+                            source, expected_ms, fade_in_ms=fade_in_ms, fade_out_ms=fade_out_ms
+                        )
+                    ],
+                    output_format="wav",
+                    sample_rate_hz=rate,
+                    channels=channels,
+                )
+                audio_assembly._normalize_part(
+                    plan.parts[0], root / "ffmpeg.wav", plan.encoding,
+                    ffmpeg_executable="ffmpeg", cancel_event=None,
+                )
+                with mock.patch.object(
+                    audio_assembly, "run_media_process", side_effect=AssertionError("FFmpeg started")
+                ):
+                    assemble_audio_plan(plan, root / "out.wav", backend=STREAMING_BACKEND)
+                with (
+                    wave.open(str(root / "ffmpeg.wav")) as reference,
+                    wave.open(str(root / "out.wav")) as result,
+                ):
+                    self.assertEqual(reference.getnframes(), result.getnframes())
+                    self.assertTrue(reference.readframes(frames) == result.readframes(frames))
+
+    def test_fades_with_breath_removal_on_matching_wav_equal_the_ffmpeg_path(self):
+        rate = 24000
+        t = np.arange(rate // 2) / rate
+        voice = 6000 * np.sin(2 * np.pi * 180 * t)
+        pause = np.zeros(rate // 4)
+        noise = np.random.default_rng(73).normal(size=t.size)
+        breath = np.convolve(noise, [75, 120, 75], mode="same") * np.sin(2 * np.pi * t) ** 2
+        take = np.concatenate([voice, pause, breath, pause]).astype("<i2")
+        expected_ms = round(take.size * 1000 / rate)
+        direct_copy = audio_assembly._copy_direct_pcm_wav
+
+        def through_ffmpeg(source, writer, **kwargs):
+            # The streaming loop passes fades only for the original take, so
+            # declining that call sends the take through FFmpeg first.
+            if kwargs.get("fades") is not None:
+                return None
+            return direct_copy(source, writer, **kwargs)
+
+        # fade in ms, fade out ms, whether the breath must be found
+        for fade_in_ms, fade_out_ms, found in ((0, 0, True), (20, 30, True), (20, 400, False)):
+            with (
+                self.subTest(fade_in_ms=fade_in_ms, fade_out_ms=fade_out_ms),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                source = root / "take.wav"
+                with wave.open(str(source), "wb") as writer:
+                    writer.setparams((1, 2, rate, 0, "NONE", ""))
+                    writer.writeframes(take.tobytes())
+                plan = build_audio_assembly_plan(
+                    [
+                        AudioAssemblyPart(
+                            source,
+                            expected_ms,
+                            fade_in_ms=fade_in_ms,
+                            fade_out_ms=fade_out_ms,
+                            remove_breath=True,
+                        )
+                    ],
+                    output_format="wav",
+                    sample_rate_hz=rate,
+                    channels=1,
+                )
+                with mock.patch.object(
+                    audio_assembly, "run_media_process", side_effect=AssertionError("FFmpeg started")
+                ):
+                    direct = assemble_audio_plan(plan, root / "direct.wav", backend=STREAMING_BACKEND)
+                with mock.patch.object(audio_assembly, "_copy_direct_pcm_wav", side_effect=through_ffmpeg):
+                    reference = assemble_audio_plan(plan, root / "ffmpeg.wav", backend=STREAMING_BACKEND)
+                if found:
+                    self.assertIsNotNone(direct.breath_ranges[0])
+                self.assertEqual(reference.breath_ranges, direct.breath_ranges)
+                with (
+                    wave.open(str(root / "ffmpeg.wav")) as expected,
+                    wave.open(str(root / "direct.wav")) as result,
+                ):
+                    self.assertEqual(expected.getnframes(), result.getnframes())
+                    self.assertTrue(
+                        expected.readframes(expected.getnframes()) == result.readframes(result.getnframes())
+                    )
 
     def test_streaming_encoder_supports_every_output_container(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -405,6 +520,95 @@ class WaveformHandlerTests(unittest.TestCase):
         self.assertEqual(500, payload["start_ms"])
         self.assertEqual(1500, payload["end_ms"])
         self.assertEqual(256, artifact.metadata_json["max_points"])
+
+
+class TrailingBreathTests(unittest.TestCase):
+    def test_offline_preview_keeps_odd_rate_stereo_frames_aligned(self):
+        from scripts import inspect_trailing_breaths
+
+        rate = 22051
+        pcm = np.tile(np.array([1000, -2000], dtype="<i2"), (rate, 1)).tobytes()
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "input.wav"
+            with wave.open(str(source), "wb") as writer:
+                writer.setparams((2, 2, rate, 0, "NONE", ""))
+                writer.writeframes(pcm)
+            with mock.patch.object(inspect_trailing_breaths, "detect_tail", return_value=(5000, 10000)):
+                result = inspect_trailing_breaths.inspect_take(source, Path(folder), 1)
+            with wave.open(result["comparison"], "rb") as reader:
+                reader.setpos(rate + rate // 2)
+                self.assertEqual(reader.readframes(100), pcm[:400])
+
+    def test_two_bursts_form_one_tail_without_moving_the_pause(self):
+        for rate in (16000, 22050, 24000):
+            with self.subTest(rate=rate):
+                t = np.arange(rate // 2) / rate
+                voice = 6000 * np.sin(2 * np.pi * 180 * t)
+                pause = np.zeros(rate // 4)
+                noise = np.random.default_rng(73).normal(size=t.size)
+                bursts = np.convolve(noise, [75, 120, 75], mode="same") * np.sin(4 * np.pi * t) ** 2
+                take = np.concatenate([voice, pause, bursts, pause]).astype("<i2").tobytes()
+                for clean in (take[:100], take[: 2 * voice.size], take[: 2 * (voice.size + pause.size)]):
+                    self.assertIsNone(detect_tail(clean, rate, 1))
+                bounds = detect_tail(take, rate, 1)
+                assert bounds is not None
+                result = apply_tail(take, rate, 1, bounds)
+                self.assertEqual(len(result), len(take))
+                self.assertEqual(result[: 2 * voice.size], take[: 2 * voice.size])
+                self.assertFalse(any(result[round(1.6 * rate):]))
+
+    def test_isolated_noise_and_protected_endings(self):
+        rate = 24000
+        t = np.arange(rate // 2) / rate
+        voice = 6000 * np.sin(2 * np.pi * 180 * t)
+        pause = np.zeros(rate // 4)
+        noise = np.random.default_rng(73).normal(size=t.size)
+        envelope = np.sin(np.pi * t * 2) ** 2
+        breath = np.convolve(noise, [75, 120, 75], mode="same") * envelope
+        sibilant = np.diff(noise, prepend=0) * envelope * 120
+
+        def pcm(*parts):
+            return np.concatenate(parts).astype("<i2").tobytes()
+
+        take = pcm(voice, pause, breath, pause)
+        bounds = detect_tail(take, rate, 1)
+        assert bounds is not None
+        self.assertGreaterEqual(bounds[0], voice.size)
+        self.assertLessEqual(bounds[1], len(take) // 2)
+        muted = np.frombuffer(apply_tail(take, rate, 1, bounds), "<i2")
+        center = voice.size + pause.size + breath.size // 2
+        np.testing.assert_array_equal(muted[center - rate // 20 : center + rate // 20], 0)
+        for case, audio in {
+            "attached fricative": pcm(voice, breath),
+            "detached sibilant": pcm(voice, pause, sibilant),
+            "short release": pcm(voice, pause, breath[:3600]),
+            "quiet syllable": pcm(voice, pause, voice * envelope / 24),
+            "whisper without voiced reference": pcm(noise * 4000, pause, breath),
+            "loud gasp": pcm(voice, pause, breath * 15),
+            "internal breath": pcm(voice, pause, breath, voice),
+            "silence": pcm(pause),
+        }.items():
+            with self.subTest(case=case):
+                self.assertIsNone(detect_tail(audio, rate, 1))
+
+        stereo = np.repeat(np.frombuffer(take, "<i2")[:, None], 2, axis=1)
+        self.assertEqual(bounds, detect_tail(stereo.tobytes(), rate, 2))
+        stereo[:, 1] = 0
+        self.assertIsNone(detect_tail(stereo.tobytes(), rate, 2))
+
+    def test_stereo_ramps_are_continuous_across_chunk_boundaries(self):
+        frames = np.tile(np.array([1000, -1000], dtype="<i2"), (1000, 1))
+        result = b"".join(
+            apply_tail(frames[i : i + 97].tobytes(), 24000, 2, (100, 900), offset=i)
+            for i in range(0, len(frames), 97)
+        )
+        actual = np.frombuffer(result, "<i2").reshape(-1, 2)
+        np.testing.assert_array_equal(actual[:101], frames[:101])
+        np.testing.assert_array_equal(actual[220], [500, -500])
+        np.testing.assert_array_equal(actual[340:660], 0)
+        np.testing.assert_array_equal(actual, actual[::-1])
+        cut = apply_tail(frames.tobytes(), 24000, 2, (100, 1000), ends_at_eof=True)
+        self.assertFalse(any(cut[340 * 4:]))
 
 
 if __name__ == "__main__":

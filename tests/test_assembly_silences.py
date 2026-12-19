@@ -311,3 +311,85 @@ def test_fractional_source_boundary_is_rescaled_once_without_losing_pcm(tmp_path
     assert inserted[:offset] == baseline[:offset]
     assert inserted[offset:offset + added] == b"\0" * added
     assert inserted[offset + added:] == baseline[offset:]
+
+
+@pytest.mark.parametrize("backend,rate", [("streaming", 24000), ("streaming", 48000), ("pydub", 24000)])
+def test_breath_removal_with_fades_preserves_output_frames(tmp_path, backend, rate, monkeypatch):
+    from pandrator.web import audio_assembly
+
+    source = tmp_path / "take.wav"
+    Sine(440, sample_rate=rate).to_audio_segment(duration=4000).export(source, format="wav").close()
+    original = source.read_bytes()
+    inspected = []
+
+    def detect(pcm, rate, channels):
+        assert (rate, channels) == (24000, 1)
+        if backend == "pydub" or len(pcm) == 72000:
+            assert AudioSegment(pcm[-480:], sample_width=2, frame_rate=rate, channels=1).rms > 10000
+        inspected.append(len(pcm) // 2)
+        return len(pcm) // 2 - 9600, len(pcm) // 2 - 2400
+
+    monkeypatch.setattr(audio_assembly, "detect_tail", detect)
+    monkeypatch.setattr(audio_assembly, "PCM_COPY_FRAMES", 1024)
+    parts = [
+        AudioAssemblyPart(source, 4000, fade_out_ms=500, remove_breath=enabled,
+                          internal_silences=(AudioSilenceInsertion(2 * rate, rate, 100),))
+        for enabled in (False, True)
+    ]
+    parts.append(AudioAssemblyPart(source, 4000, remove_breath=True))
+    output = tmp_path / "assembled.wav"
+    result = assemble_audio_plan(build_audio_assembly_plan(parts, output_format="wav", sample_rate_hz=24000),
+                                 output, backend=backend)
+    assert inspected == [48000, 72000]
+    assert result.part_end_frames == (98400, 196800, 292800)
+    assert result.breath_ranges == (None, (187200, 194400), (283200, 290400))
+    with wave.open(str(output)) as reader:
+        assert reader.getnframes() == 292800
+        reader.setpos(90000)
+        assert any(reader.readframes(4800))
+        reader.setpos(188400)
+        assert not any(reader.readframes(4800))
+        reader.setpos(195600)
+        assert any(reader.readframes(1200))
+    assert source.read_bytes() == original
+
+
+def test_pydub_eof_range_stays_inside_rounded_fade(tmp_path, monkeypatch):
+    from pandrator.web import audio_assembly
+
+    source = tmp_path / "fraction.wav"
+    with wave.open(str(source), "wb") as writer:
+        writer.setparams((1, 2, 24000, 0, "NONE", ""))
+        writer.writeframes(b"\x01\x00" * 30005)
+    monkeypatch.setattr(audio_assembly, "detect_tail", lambda *_: (20000, 30005))
+    part = AudioAssemblyPart(source, 1250, fade_in_ms=10, remove_breath=True)
+    plan = build_audio_assembly_plan([part], output_format="wav")
+    result = assemble_audio_plan(plan, tmp_path / "out.wav", backend="pydub")
+    assert result.breath_ranges == ((20000, result.part_end_frames[0]),)
+
+
+def test_interrupted_or_expressive_endings_keep_their_audio():
+    from pandrator.web.workflow_output_assembly import _allows_breath_removal
+
+    assert _allows_breath_removal("Done.", None, "Done.")
+    for text in (
+        '"Wait!"', "Why?", "Well...", "But\u2014", "[sigh]", "「本当？」", "待って！", "لماذا؟",
+        "« Tu viens ?\u00a0»", "„Warum?“", "»Halt!«", "‚Warum?‘",
+    ):
+        assert not _allows_breath_removal(text, None, "Done.")
+        assert not _allows_breath_removal("Done.", text, "Done.")
+        assert not _allows_breath_removal("Done.", None, text)
+
+
+def test_zero_pause_still_bounds_breath_detection_to_last_audiobook_voice():
+    from pandrator.web.workflow_output_assembly import _book_tail_settings
+
+    _, manifest = rendered()
+    segment = SimpleNamespace(text="AB", optimized_text=None)
+    settings = {"in_segment_voice_change_silence_ms": 0}
+    args = segment, {"render_parts": manifest}, settings
+    assert _book_tail_settings(False, *args, True) == ((), False)
+    assert _book_tail_settings(True, *args, False) == ((), False)
+    assert _book_tail_settings(True, *args, True) == ((AudioSilenceInsertion(2400, 24000, 0),), True)
+    segment.optimized_text = "AB!"
+    assert _book_tail_settings(True, *args, True) == ((), False)

@@ -1,7 +1,7 @@
 import re
 import tempfile
 import unittest
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
@@ -9,9 +9,11 @@ from pandrator.logic import sentence_segmenter
 from pandrator.logic.text_pipeline_cache import TextPipelineCache, active, using
 from pandrator.logic.text_preprocessor import (
     CHUNK_SIZE,
+    _coalesce_nonterminal_sentence_splits,
     _ensure_line_terminal_punctuation,
     _get_sentence_splitter,
     _parallel_preprocess_text,
+    _split_text_into_chunks,
     _split_with_sentence_splitter,
     append_short_sentences,
     find_best_split_index,
@@ -235,6 +237,269 @@ class TextPreprocessorTests(unittest.TestCase):
             _ensure_line_terminal_punctuation('He asked “Stop”』'),
             'He asked “Stop”』.',
         )
+
+    def test_trailing_comma_semicolon_and_colon_become_full_stop_in_place(self):
+        cases = [
+            ("Dear Father,", "Dear Father."),
+            ("She wrote:", "She wrote."),
+            ("First item;", "First item."),
+            ('"Wait,"', '"Wait."'),
+            ("He asked “Wait,”", "He asked “Wait.”"),
+            ("(first item;)", "(first item.)"),
+            ("[note:]", "[note.]"),
+            ("« Bonjour, »", "« Bonjour. »"),
+            ("Elle écrivit :", "Elle écrivit."),
+            ("« Elle écrivit : »", "« Elle écrivit. »"),
+            ("Premier point\u202f;", "Premier point."),
+            ("123 Main St.,", "123 Main St."),
+            ("123 Main St.,,", "123 Main St."),
+            ("Wait…,", "Wait…"),
+            ('He asked, "Really?",', 'He asked, "Really?"'),
+            ("Wait—,", "Wait—"),
+            ("Wait—,,", "Wait—"),
+            ('"Wait—,"', '"Wait—"'),
+            ("Dear Father,,", "Dear Father."),
+            ("Wait;,", "Wait."),
+            ("Note:,", "Note."),
+            ('He said "Wait,",', 'He said "Wait."'),
+            ('He said ("Wait,"),', 'He said ("Wait.")'),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(_ensure_line_terminal_punctuation(source), expected)
+
+    def test_greek_trailing_question_mark_is_terminal_punctuation(self):
+        cases = [
+            ("Τι κάνεις;", "Τι κάνεις;"),
+            ("Τι κάνεις\u037e", "Τι κάνεις\u037e"),
+            ("«Τι κάνεις;»", "«Τι κάνεις;»"),
+            ('"Τι κάνεις;"', '"Τι κάνεις;"'),
+            ("Τι κάνεις;,", "Τι κάνεις;"),
+            ("Τι κάνεις;,,", "Τι κάνεις;"),
+            ("Αγαπητέ πατέρα,", "Αγαπητέ πατέρα."),
+            ("Έγραψε:", "Έγραψε."),
+            ("«Έγραψε:»", "«Έγραψε.»"),
+            ("Πρώτο σημείο", "Πρώτο σημείο."),
+            ("Περίμενε—", "Περίμενε—"),
+        ]
+        for language in ("el", "el-GR", "EL", "el_gr"):
+            for source, expected in cases:
+                with self.subTest(language=language, source=source):
+                    self.assertEqual(
+                        _ensure_line_terminal_punctuation(source, language), expected
+                    )
+
+    def test_other_languages_still_replace_a_trailing_greek_question_mark(self):
+        for language in ("en", "fr", "de", "ru", "", None):
+            for source, expected in (
+                ("Τι κάνεις;", "Τι κάνεις."),
+                ("«Τι κάνεις;»", "«Τι κάνεις.»"),
+                ("Τι κάνεις;,", "Τι κάνεις."),
+                # U+037E is only ever a question mark, so every language keeps it.
+                ("Τι κάνεις\u037e", "Τι κάνεις\u037e"),
+                ("«Τι κάνεις\u037e»", "«Τι κάνεις\u037e»"),
+            ):
+                with self.subTest(language=language, source=source):
+                    self.assertEqual(
+                        _ensure_line_terminal_punctuation(source, language), expected
+                    )
+        self.assertEqual(_ensure_line_terminal_punctuation("Τι κάνεις;"), "Τι κάνεις.")
+
+    def test_automatic_language_keeps_a_trailing_question_mark_in_mostly_greek_paragraphs(
+        self,
+    ):
+        cases = [
+            # Greek paragraphs keep `;`; other clause marks still become a full stop.
+            ("Τι κάνεις;", "Τι κάνεις;"),
+            ("«Τι κάνεις;»", "«Τι κάνεις;»"),
+            ("Τι κάνεις;,", "Τι κάνεις;"),
+            ("Αγαπητέ πατέρα,", "Αγαπητέ πατέρα."),
+            # English paragraphs end a trailing `;` with a full stop.
+            ("He paused;", "He paused."),
+            ("«He paused;»", "«He paused.»"),
+            # Mixed paragraphs follow the majority of their letters.
+            ("Είπε ότι το Paris είναι ωραίο;", "Είπε ότι το Paris είναι ωραίο;"),
+            ("He said the word καλά;", "He said the word καλά."),
+            # Half Greek is not mostly Greek.
+            ("abcd αβγδ;", "abcd αβγδ."),
+            # No letters at all is not Greek.
+            ("123;", "123."),
+            # U+037E stays in every case.
+            ("He asked\u037e", "He asked\u037e"),
+        ]
+        for language in ("auto", "AUTO"):
+            for source, expected in cases:
+                with self.subTest(language=language, source=source):
+                    self.assertEqual(
+                        _ensure_line_terminal_punctuation(source, language), expected
+                    )
+        with self.subTest("each paragraph is judged on its own letters"):
+            self.assertEqual(
+                _ensure_line_terminal_punctuation("Τι κάνεις;\n\nHe paused;", "auto"),
+                "Τι κάνεις;\n\nHe paused.",
+            )
+
+    @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text", return_value=None)
+    def test_preprocess_text_keeps_greek_question_marks_in_legacy_and_audiobook_modes(
+        self, _split_text
+    ):
+        source = (
+            "Τι κάνεις;\n\n«Τι κάνεις;»\n\nΠού πας\u037e\n\nΑγαπητέ πατέρα,\n\nΚαλά."
+        )
+        greek = ["Τι κάνεις;", "«Τι κάνεις;»", "Πού πας\u037e", "Αγαπητέ πατέρα.", "Καλά."]
+        expected = {
+            "el": greek,
+            "el-GR": greek,
+            "auto": greek,
+            "en": ["Τι κάνεις.", "«Τι κάνεις.»", "Πού πας\u037e", "Αγαπητέ πατέρα.", "Καλά."],
+        }
+        for language, sentences in expected.items():
+            for audiobook_preparation in (False, True):
+                with self.subTest(
+                    language=language, audiobook_preparation=audiobook_preparation
+                ):
+                    rows = preprocess_text(
+                        source,
+                        {
+                            "language": language,
+                            "audiobook_preparation": audiobook_preparation,
+                            "enable_sentence_splitting": True,
+                            "enable_sentence_appending": False,
+                            "enable_nemo_normalization": False,
+                            "max_sentence_length": 200,
+                            "tts_service": "XTTS",
+                        },
+                    )
+                    self.assertEqual([row["original_sentence"] for row in rows], sentences)
+
+    @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text")
+    def test_greek_question_mark_ends_a_sentence_when_whole_sentences_are_kept(
+        self, split_text
+    ):
+        split_text.return_value = ["Τι κάνεις;", "Καλά είμαι."]
+        expected = {
+            "el": ["Τι κάνεις;", "Καλά είμαι."],
+            "auto": ["Τι κάνεις;", "Καλά είμαι."],
+            "en": ["Τι κάνεις; Καλά είμαι."],
+        }
+        for language, sentences in expected.items():
+            with self.subTest(language=language):
+                rows = preprocess_text(
+                    "Τι κάνεις; Καλά είμαι.",
+                    {
+                        "language": language,
+                        "audiobook_preparation": True,
+                        "audiobook_sentence_packing": "sentences",
+                        "enable_sentence_appending": False,
+                        "enable_nemo_normalization": False,
+                        "max_sentence_length": 350,
+                    },
+                )
+                self.assertEqual([row["original_sentence"] for row in rows], sentences)
+
+    def test_automatic_language_coalesces_by_the_paragraph_letters(self):
+        cases = [
+            (["Τι κάνεις;", "Καλά είμαι."], ["Τι κάνεις;", "Καλά είμαι."]),
+            (["He paused;", "Then he left."], ["He paused; Then he left."]),
+            # The English majority decides, though the cut sentence is Greek.
+            (
+                ["Τι κάνεις;", "he asked, and then he walked away."],
+                ["Τι κάνεις; he asked, and then he walked away."],
+            ),
+        ]
+        for sentences, expected in cases:
+            with self.subTest(sentences=sentences):
+                self.assertEqual(
+                    _coalesce_nonterminal_sentence_splits(sentences, "auto"), expected
+                )
+
+    def test_trailing_dash_keeps_cutoff_without_appending_full_stop(self):
+        cases = [
+            "Wait—",
+            "Wait–",
+            "Wait--",
+            '"I never meant to—"',
+            "“Wait–”",
+            '"Wait--"',
+            "(Wait—)",
+            "He asked “Wait—”』",
+        ]
+        for source in cases:
+            with self.subTest(source=source):
+                self.assertEqual(_ensure_line_terminal_punctuation(source), source)
+        self.assertEqual(_ensure_line_terminal_punctuation("Wait-"), "Wait-.")
+
+    def test_existing_terminal_punctuation_and_plain_paragraph_behavior_preserved(self):
+        unchanged = [
+            "Hello.",
+            "Stop!",
+            "Really?",
+            "And then…",
+            "これはテストです。",
+            "次の行です！",
+            "質問です？",
+        ]
+        for source in unchanged:
+            with self.subTest(source=source):
+                self.assertEqual(_ensure_line_terminal_punctuation(source), source)
+        self.assertEqual(_ensure_line_terminal_punctuation("Chapter One"), "Chapter One.")
+
+    @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text")
+    def test_mid_paragraph_dash_clause_still_coalesces_in_sentence_mode(self, split_text):
+        split_text.return_value = ["He stopped—", "then turned back."]
+        rows = preprocess_text(
+            "He stopped— then turned back.",
+            {
+                "language": "en",
+                "audiobook_preparation": True,
+                "audiobook_sentence_packing": "sentences",
+                "enable_sentence_appending": False,
+                "enable_nemo_normalization": False,
+                "max_sentence_length": 350,
+            },
+        )
+        self.assertEqual(
+            [row["original_sentence"] for row in rows],
+            ["He stopped— then turned back."],
+        )
+
+    @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text", return_value=None)
+    def test_preprocess_text_normalizes_trailing_punctuation_in_legacy_and_audiobook_modes(
+        self, _split_text
+    ):
+        source = (
+            '"Wait,"\n\n'
+            "She wrote:\n\n"
+            "(first item;)\n\n"
+            '"I never meant to—"\n\n'
+            "Wait–\n\n"
+            "Wait--\n\n"
+            "Chapter One"
+        )
+        expected = [
+            '"Wait."',
+            "She wrote.",
+            "(first item.)",
+            '"I never meant to—"',
+            "Wait–",
+            "Wait--",
+            "Chapter One.",
+        ]
+        for audiobook_preparation in (False, True):
+            with self.subTest(audiobook_preparation=audiobook_preparation):
+                rows = preprocess_text(
+                    source,
+                    {
+                        "language": "en",
+                        "audiobook_preparation": audiobook_preparation,
+                        "enable_sentence_splitting": True,
+                        "enable_sentence_appending": False,
+                        "enable_nemo_normalization": False,
+                        "max_sentence_length": 200,
+                        "tts_service": "XTTS",
+                    },
+                )
+                self.assertEqual([row["original_sentence"] for row in rows], expected)
 
     def test_preprocessor_pipeline_integration(self):
         settings = {
@@ -557,6 +822,122 @@ class ParallelPreprocessorContractTests(unittest.TestCase):
                 _parallel_preprocess_text("fixture", {})
         self.assertIs(error, raised.exception)
         executor.__exit__.assert_called_once()
+
+    # CodeRabbit's example on #184. "He paused. " is the last sentence end before
+    # the second chunk's paragraph break, so a cut there split the paragraph.
+    MIXED_PARAGRAPH = "He paused. Τι κάνεις;"
+    CHUNK_BORDER_TEXT = ("Filler.\n\n" * 700) + MIXED_PARAGRAPH + "\n\n" + ("More.\n\n" * 2000)
+    CHUNK_BORDER_TEXTS = {
+        "mixed paragraph": CHUNK_BORDER_TEXT,
+        # Every chunk's target end falls inside a paragraph of several sentences.
+        "every paragraph has sentences": "One. Two. Three.\n\n" * 1500,
+        # A cut inside a run of three newlines, which marks a scene gap.
+        "scene gaps": CHUNK_BORDER_TEXT.replace("\n\n", "\n\n\n"),
+    }
+
+    @staticmethod
+    def paragraphs(text):
+        return [paragraph.strip() for paragraph in re.split(r"\n{2,}", text) if paragraph.strip()]
+
+    def test_chunks_end_at_paragraph_breaks_and_keep_every_paragraph_whole(self):
+        for name, text in self.CHUNK_BORDER_TEXTS.items():
+            with self.subTest(text=name):
+                self.assertGreater(len(text), CHUNK_SIZE)
+
+                chunks = _split_text_into_chunks(text)
+
+                self.assertGreater(len(chunks), 1)
+                self.assertEqual(text, "".join(chunks))
+                for chunk in chunks[:-1]:
+                    self.assertTrue(chunk.endswith("\n\n"), repr(chunk[-30:]))
+                self.assertEqual(
+                    self.paragraphs(text),
+                    [paragraph for chunk in chunks for paragraph in self.paragraphs(chunk)],
+                )
+        self.assertIn(
+            self.MIXED_PARAGRAPH,
+            [
+                paragraph
+                for chunk in _split_text_into_chunks(self.CHUNK_BORDER_TEXT)
+                for paragraph in self.paragraphs(chunk)
+            ],
+        )
+
+    def test_a_last_paragraph_with_no_later_break_is_one_final_chunk(self):
+        head = "One. Two.\n\n" * 1000
+        tail = "A long last paragraph. It has sentences. " * 500
+        text = head + tail
+        self.assertGreater(len(text), CHUNK_SIZE)
+        # The second chunk's target end falls inside the last paragraph.
+        self.assertLess(len(head), 2 * (len(text) // 4))
+
+        chunks = _split_text_into_chunks(text)
+
+        self.assertEqual(2, len(chunks))
+        self.assertEqual(text, "".join(chunks))
+        self.assertTrue(chunks[0].endswith("One. Two.\n\n"), repr(chunks[0][-30:]))
+        self.assertTrue(chunks[1].endswith(tail))
+
+    def test_parallel_and_sequential_preparation_agree_on_paragraphs(self):
+        def prepare(text, settings, *, parallel):
+            with (
+                patch(
+                    "pandrator.logic.text_preprocessor.sentence_segmenter.is_available",
+                    return_value=False,
+                ),
+                patch(
+                    "pandrator.logic.text_preprocessor.sentence_segmenter.split_text",
+                    return_value=None,
+                ),
+                # Threads stand in for worker processes, so the patched
+                # segmenter reaches every chunk.
+                patch(
+                    "pandrator.logic.text_preprocessor.concurrent.futures.ProcessPoolExecutor",
+                    ThreadPoolExecutor,
+                ),
+                patch(
+                    "pandrator.logic.text_preprocessor.CHUNK_SIZE",
+                    CHUNK_SIZE if parallel else len(text),
+                ),
+                patch(
+                    "pandrator.logic.text_preprocessor._parallel_preprocess_text",
+                    wraps=_parallel_preprocess_text,
+                ) as parallel_path,
+            ):
+                rows = preprocess_text(text, settings)
+            self.assertEqual(parallel, parallel_path.called)
+            return [(row["original_sentence"], row["paragraph"]) for row in rows]
+
+        base = {
+            "language": "auto",
+            "enable_nemo_normalization": False,
+            "max_sentence_length": 160,
+            "tts_service": "XTTS",
+        }
+        for preparation, settings in (
+            ("legacy", base),
+            (
+                "audiobook",
+                {**base, "audiobook_preparation": True, "audiobook_dialogue_flow": "off"},
+            ),
+        ):
+            for name, text in self.CHUNK_BORDER_TEXTS.items():
+                with self.subTest(preparation=preparation, text=name):
+                    sequential = prepare(text, settings, parallel=False)
+                    parallel = prepare(text, settings, parallel=True)
+
+                    self.assertEqual(sequential, parallel)
+            # The mixed paragraph's rows, and how its closing `;` is read under
+            # `auto`, match the sequential path: one paragraph, ending at its last row.
+            with self.subTest(preparation=preparation, text="mixed paragraph rows"):
+                rows = prepare(self.CHUNK_BORDER_TEXT, settings, parallel=True)
+                mixed = [
+                    flag
+                    for sentence, flag in rows
+                    if "He paused" in sentence or "κάνεις" in sentence
+                ]
+                self.assertTrue(mixed)
+                self.assertEqual(["no"] * (len(mixed) - 1) + ["yes"], mixed)
 
 
 class AudiobookSegmentationTests(unittest.TestCase):
