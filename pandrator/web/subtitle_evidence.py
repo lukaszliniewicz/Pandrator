@@ -1587,7 +1587,9 @@ class SubtitleEvidenceService:
         candidate = deepcopy(cached["candidate"])
         old_transcript_path = Path(cached["transcript_path"])
         route_dir.mkdir(parents=True, exist_ok=True)
-        copy_path = route_dir / f"reused-{uuid4().hex}.json"
+        # Each route or model has its own folder in the attempt, so a fixed name is unique.
+        # Names here stay within DEEPEST_PATH_BELOW_DATA_ROOT (windows_paths.py).
+        copy_path = route_dir / "reused.json"
         shutil.copyfile(old_transcript_path, copy_path)
         transcript_artifact = self._register_execution_artifact(
             copy_path,
@@ -2215,7 +2217,7 @@ class SubtitleEvidenceService:
                     }
                     route_dir = root / "audio_llm" / model_record_id
                     route_dir.mkdir(parents=True, exist_ok=True)
-                    transcript_path = route_dir / "transcript.json"
+                    transcript_path = route_dir / "result.json"
                     transcript_path.write_text(
                         json.dumps(
                             {
