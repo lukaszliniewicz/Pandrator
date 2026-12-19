@@ -1,10 +1,13 @@
-"""Advisory process-presence records for visible worker scaling."""
+"""Worker presence, liveness, and process-identity records for the queue."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import socket
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -16,6 +19,31 @@ try:
     import psutil
 except ImportError:  # pragma: no cover - psutil is a core dependency
     psutil = None
+
+
+def _read_record(path: Path) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+_LIVENESS_DIRECTORY_NAME = "worker-liveness"
+
+
+def worker_liveness_dir(database_path: Path) -> Path:
+    """Return the directory holding one liveness record per running worker.
+
+    It sits beside the database so the reaper can read proof of a worker's life
+    without waiting for the single SQLite writer.
+    """
+    return Path(database_path).parent / _LIVENESS_DIRECTORY_NAME
+
+
+def _liveness_record(directory: Path, worker_id: str) -> Path:
+    digest = hashlib.sha256(str(worker_id).encode("utf-8")).hexdigest()[:32]
+    return directory / f"{digest}.json"
 
 
 def _process_is_current(payload: dict[str, Any]) -> bool:
@@ -77,11 +105,7 @@ class WorkerPresence:
 
     @staticmethod
     def _read(path: Path) -> dict[str, Any]:
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return {}
-        return payload if isinstance(payload, dict) else {}
+        return _read_record(path)
 
     def acquire(self) -> dict[str, Any] | None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -132,3 +156,155 @@ class WorkerPresence:
 
     def __exit__(self, _exc_type, _exc_value, _traceback) -> None:
         self.release()
+
+
+class WorkerLiveness:
+    """Own this worker process's liveness record while it serves the queue.
+
+    The record lives beside the database rather than inside it, so a long
+    write elsewhere cannot hide a live worker from the stale-job reaper. A
+    record that cannot be written, or one a killed process leaves behind,
+    proves nothing: its owner is reaped exactly as a worker with no record.
+    """
+
+    def __init__(self, directory: str | os.PathLike[str], worker_id: str):
+        self.directory = Path(directory)
+        self.worker_id = str(worker_id)
+        self.token = uuid.uuid4().hex
+        self.path = _liveness_record(self.directory, self.worker_id)
+        self.acquired = False
+
+    def _payload(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "token": self.token,
+            "worker_id": self.worker_id,
+            "host": socket.gethostname(),
+            "pid": os.getpid(),
+        }
+        if psutil is not None:
+            try:
+                created = psutil.Process(os.getpid()).create_time()
+                payload["process_create_time"] = created
+                payload["process_started_after_boot"] = created - psutil.boot_time()
+            except (OSError, psutil.Error):
+                pass
+        return payload
+
+    def acquire(self) -> bool:
+        """Write the record atomically, replacing an earlier one by this id."""
+        payload = self._payload()
+        temporary = ""
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            descriptor, temporary = tempfile.mkstemp(
+                dir=self.directory,
+                prefix=f".{self.path.stem}.",
+                suffix=".tmp",
+            )
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, self.path)
+            self._sweep()
+        except OSError as error:
+            logger.warning(
+                "Could not write worker liveness record %s: %s", self.path, error
+            )
+            if temporary:
+                try:
+                    os.unlink(temporary)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    pass
+            return False
+        self.acquired = True
+        return True
+
+    def _sweep(self) -> None:
+        """Remove records that killed workers on this host left behind."""
+        host = socket.gethostname()
+        for record in self.directory.glob("*.json"):
+            if record == self.path:
+                continue
+            payload = _read_record(record)
+            if payload.get("host") == host and not _liveness_process_is_current(payload):
+                try:
+                    record.unlink()
+                except OSError:
+                    pass
+
+    def release(self) -> None:
+        if not self.acquired:
+            return
+        if _read_record(self.path).get("token") == self.token:
+            try:
+                self.path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                logger.warning(
+                    "Could not remove worker liveness record %s: %s", self.path, error
+                )
+        self.acquired = False
+
+    def __enter__(self) -> "WorkerLiveness":
+        self.acquire()
+        return self
+
+    def __exit__(self, _exc_type, _exc_value, _traceback) -> None:
+        self.release()
+
+
+# Seconds of disagreement allowed between a recorded and a measured start.
+_START_TOLERANCE_SECONDS = 2.0
+
+
+def _liveness_process_is_current(payload: dict[str, Any]) -> bool:
+    """Whether a liveness record still names the same running process.
+
+    A process's start time can move when the wall clock is stepped (resume
+    from suspend, an NTP step): on Linux psutil derives it from the boot time,
+    which moves with the clock, and on Windows the boot time moves instead.
+    The record keeps both the absolute start and the start measured from
+    boot, and either one matching proves the same process; a reused pid
+    matches neither.
+    """
+    if psutil is None:
+        return _process_is_current(payload)
+    try:
+        pid = int(payload.get("pid") or 0)
+        if pid <= 0 or not psutil.pid_exists(pid):
+            return False
+        created = psutil.Process(pid).create_time()
+        recorded = payload.get("process_create_time")
+        if recorded is None:
+            return True
+        if abs(float(recorded) - created) <= _START_TOLERANCE_SECONDS:
+            return True
+        since_boot = payload.get("process_started_after_boot")
+        return since_boot is not None and abs(
+            float(since_boot) - (created - psutil.boot_time())
+        ) <= _START_TOLERANCE_SECONDS
+    except (OSError, TypeError, ValueError, psutil.Error):
+        return False
+
+
+def worker_is_alive(directory: str | os.PathLike[str], worker_id: str) -> bool:
+    """Report whether one worker's record proves its process still runs.
+
+    Only a record written by this worker id on this host, whose process is
+    still the same one, counts. Anything else is not proof of life.
+    """
+    try:
+        payload = _read_record(_liveness_record(Path(directory), worker_id))
+        if not payload:
+            return False
+        return bool(
+            str(payload.get("worker_id") or "") == str(worker_id)
+            and str(payload.get("host") or "") == socket.gethostname()
+            and _liveness_process_is_current(payload)
+        )
+    except (OSError, TypeError, ValueError):
+        return False

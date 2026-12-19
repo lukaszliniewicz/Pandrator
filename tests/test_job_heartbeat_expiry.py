@@ -2,16 +2,108 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import socket
+import sqlite3
+import threading
+import time
+from collections.abc import Callable
+from contextlib import closing
 from datetime import timedelta
+from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 from sqlalchemy import delete, event, func, select
 
+import pandrator.web.jobs as jobs
 from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
+from pandrator.web.jobs import (
+    DEAD_WORKER_SECONDS,
+    WORKER_LEASE_SECONDS,
+    JobQueue,
+    Worker,
+)
 from pandrator.web.models import Job, JobEvent, ResourceClaim, utcnow
+from pandrator.web.process_guard import WorkerLiveness, worker_liveness_dir
 from tests.web_test_support import prepare_web_test_data_root
+
+
+def give_last_beat_ago(
+    database: Database, job_id: str, owner: str, seconds_ago: float
+) -> None:
+    """Set a running job's lease as a worker that last beat seconds ago left it."""
+    with database.immediate_session() as session:
+        job = session.get(Job, job_id)
+        assert job is not None
+        job.status = "running"
+        job.lease_owner = owner
+        job.lease_expires_at = utcnow() + timedelta(
+            seconds=WORKER_LEASE_SECONDS - seconds_ago
+        )
+
+
+def write_liveness_record(database: Database, worker_id: str, **fields: Any) -> Path:
+    directory = worker_liveness_dir(database.path)
+    directory.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(worker_id.encode("utf-8")).hexdigest()[:32]
+    path = directory / f"{digest}.json"
+    path.write_text(
+        json.dumps(
+            {
+                "worker_id": worker_id,
+                "host": socket.gethostname(),
+                "pid": 1_000_000_000,
+                **fields,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def job_state(database: Database, job_id: str) -> tuple[str, str | None, str | None]:
+    with database.session() as session:
+        job = session.get(Job, job_id)
+        assert job is not None
+        return job.status, job.error_code, job.lease_owner
+
+
+def exercise_accessor(queue: JobQueue, accessor: str, job_id: str) -> None:
+    if accessor == "reconcile":
+        queue.reconcile()
+    elif accessor == "list":
+        assert [item.id for item in queue.list()] == [job_id]
+    elif accessor == "get":
+        queue.get(job_id)
+    elif accessor == "claim":
+        assert queue.claim("another-worker") is None
+    else:  # pragma: no cover - the parameter list is exhaustive
+        raise AssertionError(accessor)
+
+
+def call_promptly(function: Callable[[], Any], timeout: float) -> tuple[bool, Any]:
+    """Run one call in its own thread and report whether it finished in time."""
+    done = threading.Event()
+    outcome: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            outcome["value"] = function()
+        except BaseException as error:  # pragma: no cover - re-raised below
+            outcome["error"] = error
+        finally:
+            done.set()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    if not done.wait(timeout):
+        return False, None
+    if "error" in outcome:
+        raise outcome["error"]
+    return True, outcome["value"]
 
 
 @pytest.mark.parametrize("expiry", ["past", "missing"])
@@ -194,5 +286,233 @@ def test_expired_resource_cannot_be_revived_by_a_live_job(tmp_path):
             claim = unit.get(ResourceClaim, key)
             assert claim is not None
             assert claim.expires_at.replace(tzinfo=None) == expired_at.replace(tzinfo=None)
+    finally:
+        database.dispose()
+
+
+@pytest.mark.parametrize("accessor", ["reconcile", "list", "get", "claim"])
+def test_a_live_owner_keeps_its_quiet_job_running(tmp_path, accessor):
+    """A worker that proves it runs is not judged by its last beat alone."""
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        job = queue.enqueue("noop")
+        assert queue.claim("live-worker") is not None
+        with WorkerLiveness(worker_liveness_dir(database.path), "live-worker"):
+            # Inside the dead-worker window, well before the lease passes.
+            assert DEAD_WORKER_SECONDS < 40 < WORKER_LEASE_SECONDS
+            give_last_beat_ago(database, job.id, "live-worker", 40)
+            exercise_accessor(queue, accessor, job.id)
+            assert job_state(database, job.id) == ("running", None, "live-worker")
+    finally:
+        database.dispose()
+
+
+@pytest.mark.parametrize("owner_state", ["missing", "dead"])
+@pytest.mark.parametrize("accessor", ["reconcile", "list", "get", "claim"])
+def test_a_dead_owner_is_reaped_inside_the_long_lease(tmp_path, accessor, owner_state):
+    """A missing or dead liveness record reaps as fast as the short lease did."""
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        job = queue.enqueue("noop")
+        assert queue.claim("gone-worker") is not None
+        if owner_state == "dead":
+            write_liveness_record(database, "gone-worker")
+        give_last_beat_ago(database, job.id, "gone-worker", 40)
+        exercise_accessor(queue, accessor, job.id)
+        assert job_state(database, job.id) == (
+            "failed",
+            "worker_lease_expired",
+            None,
+        )
+    finally:
+        database.dispose()
+
+
+def test_a_passed_lease_is_reaped_even_when_its_owner_is_alive(tmp_path):
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        job = queue.enqueue("noop")
+        assert queue.claim("live-worker") is not None
+        with WorkerLiveness(worker_liveness_dir(database.path), "live-worker"):
+            with database.immediate_session() as session:
+                stored = session.get(Job, job.id)
+                assert stored is not None
+                stored.lease_expires_at = utcnow() - timedelta(seconds=1)
+            assert queue.get(job.id).status == "failed"
+            assert job_state(database, job.id) == (
+                "failed",
+                "worker_lease_expired",
+                None,
+            )
+    finally:
+        database.dispose()
+
+
+def test_the_quick_check_never_waits_for_the_writer(tmp_path):
+    """A quiet but live worker must not put every reader behind the writer."""
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        job = queue.enqueue("noop")
+        assert queue.claim("live-worker") is not None
+        with WorkerLiveness(worker_liveness_dir(database.path), "live-worker"):
+            give_last_beat_ago(database, job.id, "live-worker", 40)
+            with closing(sqlite3.connect(database.path, timeout=5)) as writer:
+                writer.execute("BEGIN IMMEDIATE")
+                try:
+                    finished, listed = call_promptly(queue.list, timeout=5.0)
+                    assert finished, "list waited for the writer's lock"
+                finally:
+                    writer.rollback()
+            assert [item.id for item in listed] == [job.id]
+            assert listed[0].status == "running"
+    finally:
+        database.dispose()
+
+
+def test_a_busy_writer_does_not_reap_a_live_worker(tmp_path, monkeypatch):
+    """The flow from the incident: the writer is held while a worker runs."""
+    monkeypatch.setattr(jobs, "WORKER_LEASE_SECONDS", 8)
+    monkeypatch.setattr(jobs, "WORKER_LEASE_SAFETY_SECONDS", 2)
+    monkeypatch.setattr(jobs, "DEAD_WORKER_SECONDS", 1)
+    monkeypatch.setattr(jobs, "WORKER_HEARTBEAT_SECONDS", 0.2)
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    started = threading.Event()
+    release_handler = threading.Event()
+
+    def handler(_payload, progress, _cancel_event):
+        progress(0.05, "Handler started")
+        started.set()
+        assert release_handler.wait(30)
+        return {"waited": True}
+
+    try:
+        queue = JobQueue(database)
+        job = queue.enqueue("noop")
+        worker = Worker(queue, "live-under-load", {"noop": handler})
+        runner = threading.Thread(target=worker.run_forever, args=(0.05,), daemon=True)
+        runner.start()
+        try:
+            assert started.wait(20)
+            observer = JobQueue(database)
+            with closing(sqlite3.connect(database.path, timeout=5)) as writer:
+                writer.execute("BEGIN IMMEDIATE")
+                try:
+                    # The last beat is now older than DEAD_WORKER_SECONDS.
+                    time.sleep(2.0)
+                    finished, listed = call_promptly(observer.list, timeout=5.0)
+                    assert finished, "a live worker's job made the reader wait"
+                finally:
+                    writer.rollback()
+            assert [item.id for item in listed] == [job.id]
+            assert listed[0].status == "running"
+            release_handler.set()
+            deadline = time.monotonic() + 20
+            while queue.get(job.id).status == "running" and time.monotonic() < deadline:
+                time.sleep(0.05)
+            stored = queue.get(job.id)
+            assert (stored.status, stored.result_json) == (
+                "succeeded",
+                {"waited": True},
+            )
+        finally:
+            release_handler.set()
+            worker.stop()
+            runner.join(timeout=20)
+    finally:
+        database.dispose()
+
+
+def test_a_dead_owners_retryable_job_is_reclaimed_inside_the_long_lease(tmp_path):
+    """Attempts left: a gone owner's job is retried at once, not after the lease."""
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        job = queue.enqueue("noop", max_attempts=2)
+        assert queue.claim("gone-worker") is not None
+        give_last_beat_ago(database, job.id, "gone-worker", 40)
+
+        reclaimed = queue.claim("next-worker")
+
+        assert reclaimed is not None and reclaimed.id == job.id
+        assert job_state(database, job.id) == ("running", None, "next-worker")
+        with database.session() as session:
+            types = list(
+                session.scalars(
+                    select(JobEvent.event_type).where(JobEvent.job_id == job.id)
+                )
+            )
+        assert "job.reclaimed" in types
+    finally:
+        database.dispose()
+
+
+def test_a_restarted_worker_frees_what_its_predecessor_held(tmp_path):
+    """The same worker id in a new process holds nothing it did not claim."""
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        held = queue.enqueue("noop", max_attempts=2, resource_keys=["service:tts:xtts"])
+        waiting = queue.enqueue("noop", resource_keys=["service:tts:xtts"])
+        claimed = queue.claim("pandrator.worker")
+        assert claimed is not None and claimed.id == held.id
+        assert queue.acquire_resources(
+            held.id,
+            "pandrator.worker",
+            ["service:tts:xtts"],
+            lease_generation=claimed.lease_generation,
+        )
+        # The process is killed mid-job; its successor starts under the same id
+        # and its liveness record now vouches for that id.
+        give_last_beat_ago(database, held.id, "pandrator.worker", 40)
+        with WorkerLiveness(worker_liveness_dir(database.path), "pandrator.worker"):
+            assert queue.end_leases_held_by("pandrator.worker") == 1
+            first = queue.claim("pandrator.worker")
+            assert first is not None and first.id == held.id
+            assert job_state(database, held.id) == ("running", None, "pandrator.worker")
+            with database.session() as session:
+                claims = list(
+                    session.scalars(
+                        select(ResourceClaim).where(ResourceClaim.job_id == held.id)
+                    )
+                )
+            assert claims and all(
+                claim.expires_at.replace(tzinfo=None) <= utcnow().replace(tzinfo=None)
+                for claim in claims
+            )
+            # The service the dead process held is free for the next job.
+            other = queue.claim("other-worker")
+            assert other is not None and other.id == waiting.id
+    finally:
+        database.dispose()
+
+
+def test_a_job_the_worker_could_not_close_is_freed_at_its_next_claim(tmp_path):
+    """A job given up without its outcome recorded is not kept for the lease."""
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        abandoned = queue.enqueue("broken")
+
+        def broken(_payload, _progress, _cancel):
+            raise RuntimeError("handler failed")
+
+        worker = Worker(queue, "busy-worker", {"broken": broken, "noop": lambda *_: {}})
+        with WorkerLiveness(worker_liveness_dir(database.path), "busy-worker"):
+            # The database is too busy to record the failure, every way the
+            # worker tries.
+            with (
+                patch.object(queue, "fail", side_effect=RuntimeError("database is locked")),
+                patch.object(Worker, "_run_claimed", side_effect=RuntimeError("database is locked")),
+            ):
+                assert worker.run_once() is True
+            assert job_state(database, abandoned.id) == ("running", None, "busy-worker")
+
+            worker.run_once()
+            queue.reconcile()
+        assert job_state(database, abandoned.id)[:2] == ("failed", "worker_lease_expired")
     finally:
         database.dispose()

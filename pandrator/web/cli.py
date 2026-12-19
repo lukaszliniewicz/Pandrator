@@ -40,7 +40,7 @@ from .auth import (
 )
 from .automation_enrollment import AutomationEnrollmentService
 from .bundles import SessionBundleService
-from .database import Database
+from .database import BACKGROUND_CHECKPOINT_SECONDS, Database
 from .job_handler_domains import DELIVERY_LANE_JOB_KINDS
 from .job_inputs import artifact_job_ownership
 from .job_registry import JobHandlerRegistry
@@ -99,7 +99,14 @@ def _warn_before_creating_data_root(args) -> None:
     )
 
 
-def _database(args) -> tuple[DataPaths, Database]:
+def _database(
+    args, *, checkpoint_interval: float | None = None
+) -> tuple[DataPaths, Database]:
+    """Open this data root's database for one command.
+
+    ``checkpoint_interval`` copies committed WAL pages on a background thread
+    instead of inside a commit; only the long-lived worker asks for it.
+    """
     paths = _paths(args)
     lock_path = paths.instance_lock
     if lock_path.is_file():
@@ -136,7 +143,7 @@ def _database(args) -> tuple[DataPaths, Database]:
             else:
                 raise RuntimeError(message)
     import_legacy_data(paths)
-    return paths, Database(paths.database)
+    return paths, Database(paths.database, checkpoint_interval=checkpoint_interval)
 
 
 @contextmanager
@@ -640,7 +647,11 @@ def command_worker(args) -> int:
     # A server preparing this folder is upgrading the same database, so going
     # on would run that upgrade again and queue on its write lock.
     startup_status.wait_while_server_prepares(_paths(args))
-    paths, database = _database(args)
+    # Its commits would otherwise run SQLite's inline WAL checkpoint while the
+    # worker holds the single writer, stalling every lease renewal.
+    paths, database = _database(
+        args, checkpoint_interval=BACKGROUND_CHECKPOINT_SECONDS
+    )
     tts_providers: TtsProviderRegistry | None = None
     try:
         queue = JobQueue(database)
