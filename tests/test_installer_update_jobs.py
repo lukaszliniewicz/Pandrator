@@ -19,7 +19,7 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue
+from pandrator.web.jobs import WORKER_LEASE_SECONDS, JobQueue
 from pandrator.web.models import Job, JobEvent
 from pandrator_installer import update_jobs
 from tests.web_test_support import prepare_web_test_data_root
@@ -36,7 +36,7 @@ def owned_job(tmp_path: Path) -> Iterator[tuple[Database, JobQueue, Job]]:
     database = Database(paths.database)
     queue = JobQueue(database)
     queue.enqueue("update-drain.fixture")
-    job = queue.claim("fixture-owner", lease_seconds=60)
+    job = queue.claim("fixture-owner", lease_seconds=WORKER_LEASE_SECONDS)
     assert job is not None
     try:
         yield database, queue, job
@@ -218,11 +218,13 @@ def test_native_compatibility_guard_rolls_back_all_requests_and_events(
 ) -> None:
     database, queue, _job = owned_job
     queue.enqueue("update-drain.second-fixture")
-    assert queue.claim("second-owner", lease_seconds=60) is not None
+    assert (
+        queue.claim("second-owner", lease_seconds=WORKER_LEASE_SECONDS) is not None
+    )
     original = queue_snapshot(database)
     setup = """
 from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue
+from pandrator.web.jobs import WORKER_LEASE_SECONDS, JobQueue
 from pandrator.web.models import utcnow
 """
     if incompatibility == "missing_session":
