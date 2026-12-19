@@ -74,6 +74,26 @@ def matching_media_edit_render_id(
     return None
 
 
+def render_source(artifact: Artifact) -> PrimarySourceResolution:
+    """Describe a rendered media-edit artifact as an export source."""
+
+    name = str(
+        (artifact.metadata_json or {}).get("original_filename")
+        or artifact.relative_path.rsplit("/", 1)[-1]
+    )
+    kind, mime = str(artifact.kind or "video"), str(artifact.mime_type or "")
+    return PrimarySourceResolution(
+        artifact=artifact,
+        source_asset=None,
+        attachment=None,
+        profile=classify_source(name=name, kind=kind, mime_type=mime),
+        name=name,
+        kind=kind,
+        mime_type=mime,
+        resolution="derived_media_edit",
+    )
+
+
 def resolve_output_media_source(unit: Session, session_id: str) -> OutputMediaSource:
     """Require the active edit render when this session has an edit plan."""
     require_current_session_access(unit, session_id, ProjectAction.RUN)
@@ -111,22 +131,8 @@ def resolve_output_media_source(unit: Session, session_id: str) -> OutputMediaSo
         if artifact_id is None:
             raise ValueError(error)
         artifact = unit.get_one(Artifact, artifact_id)
-        name = str(
-            (artifact.metadata_json or {}).get("original_filename")
-            or artifact.relative_path.rsplit("/", 1)[-1]
-        )
-        kind, mime = str(artifact.kind or "video"), str(artifact.mime_type or "")
         return OutputMediaSource(
-            PrimarySourceResolution(
-                artifact=artifact,
-                source_asset=None,
-                attachment=None,
-                profile=classify_source(name=name, kind=kind, mime_type=mime),
-                name=name,
-                kind=kind,
-                mime_type=mime,
-                resolution="derived_media_edit",
-            ),
+            render_source(artifact),
             revision.id,
             revision.content_hash,
         )

@@ -69,6 +69,12 @@ def _plan_source_artifact_id(session: Session, plan_revision_id: str | None) -> 
     return str(source_id) if isinstance(source_id, str) and source_id else None
 
 
+def plan_source_artifact_id(session: Session, plan_revision_id: str | None) -> str | None:
+    """The source artifact recorded by one speech plan revision."""
+
+    return _plan_source_artifact_id(session, plan_revision_id)
+
+
 def _generation_source_artifact_ids(session: Session, artifact: Artifact) -> list[str]:
     """Source artifacts recorded by generation provenance (takes, assemblies)."""
     metadata = artifact.metadata_json or {}

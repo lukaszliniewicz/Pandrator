@@ -159,7 +159,7 @@ class VoiceoverRepairTests(unittest.TestCase):
             session.flush()
             self.run_id = run.id
 
-    def generate(self, synth=None, event=None):
+    def generate(self, synth=None, event=None, segment_ids=None):
         from pandrator.web.generation_performance_snapshot import (
             performance_runtime_settings,
         )
@@ -193,8 +193,11 @@ class VoiceoverRepairTests(unittest.TestCase):
         with patch(
             "pandrator.logic.tts_handler.text_to_audio", side_effect=synth or ordinary
         ) as mocked:
+            payload = {"generation_run_id": self.run_id, "operation": "generate"}
+            if segment_ids is not None:
+                payload["segment_ids"] = list(segment_ids)
             result = self.handlers.run_generation(
-                {"generation_run_id": self.run_id, "operation": "generate"},
+                payload,
                 lambda *_args: None,
                 event or threading.Event(),
             )
@@ -427,6 +430,73 @@ class VoiceoverRepairTests(unittest.TestCase):
             }
         self.assertEqual(staged_segments, len(staged_takes))
         self.assertEqual({staged_id}, owners)
+
+    def test_a_missing_only_start_covering_the_whole_plan_runs_the_repair_pass(
+        self,
+    ):
+        self.plan()
+        with self.database.session() as session:
+            run = session.get(GenerationRun, self.run_id)
+            run.settings_snapshot_json = {
+                **run.settings_snapshot_json,
+                "missing_only": True,
+                # A missing-only start lists every block it will render, and
+                # records that it still covers the whole plan.
+                "generation_request_segment_ids": list(self.segment_ids),
+                "generation_selection_scope": "plan",
+            }
+
+        result, calls = self.generate(segment_ids=self.segment_ids)
+
+        self.assertEqual(1, result.get("repaired_blocks"))
+        self.assertEqual(4, calls)
+        self.assertNotEqual(self.revision_id, self.active())
+        self.assertEqual("applied", self.repairs()[0]["repair_status"])
+
+    def test_a_missing_only_start_that_keeps_takes_runs_no_repair_pass(self):
+        self.plan(enabled=False)
+        # The first block already has a take, so a missing-only start renders
+        # only the rest of the plan.
+        self.generate(segment_ids=[self.segment_ids[0]])
+        with self.database.session() as session:
+            previous = session.get(GenerationRun, self.run_id)
+            snapshot = {
+                **previous.settings_snapshot_json,
+                "missing_only": True,
+                "generation_request_segment_ids": [self.segment_ids[-1]],
+                "generation_selection_scope": "blocks",
+            }
+            snapshot["tts"] = {
+                **snapshot["tts"],
+                "speech_block_early_repair_enabled": True,
+            }
+            run = GenerationRun(
+                session_id=previous.session_id,
+                plan_revision_id=previous.plan_revision_id,
+                sequence_number=previous.sequence_number + 1,
+                status="queued",
+                settings_snapshot_json=snapshot,
+            )
+            session.add(run)
+            session.flush()
+            self.run_id = run.id
+
+        result, calls = self.generate(segment_ids=[self.segment_ids[-1]])
+
+        self.assertEqual(1, calls)
+        self.assertEqual(0, result.get("repaired_blocks", 0))
+        self.assertEqual(self.revision_id, self.active())
+        self.assertEqual([], self.repairs())
+        from pandrator.web.generation_history_reads import GenerationHistoryReader
+
+        listed = next(
+            item
+            for item in GenerationHistoryReader(self.database).list_runs(
+                self.record.id
+            )
+            if item["id"] == self.run_id
+        )
+        self.assertNotIn("timing_repair", listed)
 
     def _generate_with_identity_probe(self, probe):
         """Generate, calling ``probe`` while a staged split's audio identities are computed."""

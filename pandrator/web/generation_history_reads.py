@@ -51,6 +51,7 @@ COMPACT_ASSEMBLY_FIELDS = (
 # be added here, or the compact view diverges from the full one.
 COMPACT_RUN_SNAPSHOT_KEYS = (
     "tts", "rvc", "selected_segment_override", "audio",
+    "generation_selection_scope",
     EARLY_REPAIR_MARKER_KEY, REGROUP_MARKER_KEY,
 )
 
@@ -1067,6 +1068,10 @@ class GenerationHistoryReader:
             kind = "regroup"
         elif EARLY_REPAIR_REASON in reasons:
             kind = "repair"
+        elif repair_job is not None:
+            # An explicit timing repair with nothing staged yet: the request
+            # names the pass, whatever the root run would have chosen.
+            kind = "repair"
         elif not versions:
             # Zero children (e.g. repair enabled but nothing staged yet):
             # fall back to the immutable root snapshot's second-pass
@@ -1074,6 +1079,7 @@ class GenerationHistoryReader:
             # stay authoritative; never infer the operation from counts.
             from pandrator.logic.dubbing.passage_regroup import (
                 select_second_pass,
+                selection_is_partial,
             )
 
             snapshot = (
@@ -1084,7 +1090,7 @@ class GenerationHistoryReader:
             second_pass = select_second_pass(
                 snapshot,
                 operation=str(getattr(root, "operation", "") or ""),
-                has_selected_ids=False,
+                has_selected_ids=selection_is_partial(snapshot, None),
                 workflow_kind=str(context.get("workflow_kind") or ""),
             )
             kind = (
@@ -1337,7 +1343,10 @@ class GenerationHistoryReader:
             # The canceled repair belongs to the superseded attempt and must
             # not keep this logical run reporting a stopped secondary pass.
             repair_job = None
-        from pandrator.logic.dubbing.passage_regroup import select_second_pass
+        from pandrator.logic.dubbing.passage_regroup import (
+            select_second_pass,
+            selection_is_partial,
+        )
 
         if repair_job is not None:
             # A durable post-run repair request is authoritative even when
@@ -1347,7 +1356,7 @@ class GenerationHistoryReader:
             second_pass = None if version is not None else select_second_pass(
                 snapshot,
                 operation=str(run.operation or ""),
-                has_selected_ids=False,
+                has_selected_ids=selection_is_partial(snapshot, None),
                 workflow_kind=str(context["workflow_kind"] or ""),
             )
         # A historical completed run predating a repair-policy change must

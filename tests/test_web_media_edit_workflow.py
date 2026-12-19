@@ -905,6 +905,142 @@ class MediaEditWorkflowTests(unittest.TestCase):
         self.assertEqual(source.content_hash, contract["source_content_hash"])
         self.assertEqual("legacy", contract["source_resolution"])
 
+    def _cut_subtitle(self, name="edited.srt"):
+        return self._artifact(
+            name,
+            role="media_edit_subtitles",
+            kind="srt",
+            content=b"1\n00:00:00,000 --> 00:00:02,000\nHello\n",
+            parent_ids=[self.transcription.id],
+            metadata=self._edit_metadata(),
+        )
+
+    def _speech_plan_from(self, source_id):
+        with self.database.session() as session:
+            plan = GenerationPlan(session_id=self.record.id)
+            session.add(plan)
+            session.flush()
+            revision = GenerationPlanRevision(
+                plan_id=plan.id,
+                revision_number=1,
+                settings_json={"_source_artifact_id": source_id},
+                operation_json={},
+                content_hash=f"{source_id}-speech-plan",
+            )
+            session.add(revision)
+            session.flush()
+            plan.active_revision_id = revision.id
+        return revision.id
+
+    def test_voiceover_without_an_edit_plan_takes_the_render_of_its_cut_subtitle(self):
+        subtitle = self._cut_subtitle()
+        render = self._rendered_media("render-of-cut.mp4")
+        self._convert_to_voiceover()
+        with self.database.session() as unit:
+            unit.delete(unit.get_one(MediaEditPlan, self.plan["plan_id"]))
+        self._speech_plan_from(subtitle.id)
+
+        for export_mode in ("media", "audio"):
+            with self.subTest(export_mode=export_mode):
+                resolved = self.workflow.resolve_stage(
+                    self.record.id,
+                    "export",
+                    {"export_mode": export_mode, "audio_mode": "preserve"},
+                )
+
+                contract = resolved.payload["export_contract"]
+                self.assertEqual(render.id, contract["source_artifact_id"])
+                self.assertEqual(render.content_hash, contract["source_content_hash"])
+                self.assertEqual("derived_media_edit", contract["source_resolution"])
+                selection = select_media_export(
+                    resolve_export_inputs(
+                        self.handlers._output_workflow_context(), resolved.payload
+                    )
+                )
+                self.assertEqual(render.id, selection.upload_media.id)
+                self.assertIsNone(selection.upload_audio)
+
+    def test_voiceover_without_an_edit_plan_refuses_a_cut_subtitle_without_a_render(
+        self,
+    ):
+        subtitle = self._cut_subtitle()
+        self._convert_to_voiceover()
+        with self.database.session() as unit:
+            unit.delete(unit.get_one(MediaEditPlan, self.plan["plan_id"]))
+        self._speech_plan_from(subtitle.id)
+
+        with self.assertRaisesRegex(
+            ValueError, "cut-derived subtitle requires a matching rendered edit"
+        ):
+            self.workflow.resolve_stage(
+                self.record.id,
+                "export",
+                {"export_mode": "media", "audio_mode": "preserve"},
+            )
+
+    def test_voiceover_without_an_edit_plan_exports_the_media_its_run_was_timed_to(
+        self,
+    ):
+        subtitle = self._cut_subtitle()
+        render = self._rendered_media("render-of-cut.mp4")
+        self._convert_to_voiceover()
+        with self.database.session() as unit:
+            unit.delete(unit.get_one(MediaEditPlan, self.plan["plan_id"]))
+        # The run was made from a plan over the uncut recording; the plan has
+        # moved to the cut since.
+        uncut_revision_id = self._speech_plan_from(self.transcription.id)
+        with self.database.session() as session:
+            run = GenerationRun(
+                session_id=self.record.id,
+                plan_revision_id=uncut_revision_id,
+                sequence_number=1,
+                status="completed",
+                settings_snapshot_json={},
+            )
+            session.add(run)
+            plan = session.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == self.record.id)
+            )
+            cut_revision = GenerationPlanRevision(
+                plan_id=plan.id,
+                revision_number=2,
+                settings_json={"_source_artifact_id": subtitle.id},
+                operation_json={},
+                content_hash="cut-speech-plan",
+            )
+            session.add(cut_revision)
+            session.flush()
+            plan.active_revision_id = cut_revision.id
+            run_id = run.id
+
+        settings = {"export_mode": "media", "audio_mode": "preserve"}
+        older_run = self.workflow.resolve_stage(
+            self.record.id, "export", {**settings, "generation_run_id": run_id}
+        ).payload["export_contract"]
+        self.assertEqual(self.original.id, older_run["source_artifact_id"])
+        current_plan = self.workflow.resolve_stage(
+            self.record.id, "export", settings
+        ).payload["export_contract"]
+        self.assertEqual(render.id, current_plan["source_artifact_id"])
+
+    def test_voiceover_without_an_edit_plan_keeps_the_source_for_an_uncut_subtitle(
+        self,
+    ):
+        self._convert_to_voiceover()
+        with self.database.session() as unit:
+            unit.delete(unit.get_one(MediaEditPlan, self.plan["plan_id"]))
+        self._speech_plan_from(self.transcription.id)
+
+        resolved = self.workflow.resolve_stage(
+            self.record.id,
+            "export",
+            {"export_mode": "media", "audio_mode": "preserve"},
+        )
+
+        contract = resolved.payload["export_contract"]
+        self.assertEqual(self.original.id, contract["source_artifact_id"])
+        self.assertEqual(self.original.content_hash, contract["source_content_hash"])
+
     def test_continuation_uses_edited_subtitles_without_retranscribing_media(self):
         self.assertEqual(
             ("media_edit_subtitles",),

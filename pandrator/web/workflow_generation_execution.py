@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, defer
 
+from pandrator.logic.dubbing.passage_regroup import selection_is_partial
 from pandrator.logic.local_audio_decode import load_local_audio_segment
 from pandrator.logic.tts_retry import (
     DEFAULT_TTS_MAX_ATTEMPTS,
@@ -366,7 +367,7 @@ def _run_generation(
     second_pass = None if is_audio_version else context._voiceover_second_pass(
         settings_snapshot,
         operation=operation,
-        has_selected_ids=bool(selected_ids),
+        has_selected_ids=selection_is_partial(settings_snapshot, selected_ids),
         workflow_kind=workflow_kind,
     )
     # At most one optional second pass may run: early cue-boundary repair
