@@ -505,7 +505,12 @@ def _copy_direct_pcm_wav(
         if part.remove_breath:
             def read_tail(start: int) -> bytes:
                 reader.setpos(start)
-                return reader.readframes(reader.getnframes() - start)
+                tail = reader.readframes(reader.getnframes() - start)
+                # Judge the tail as it will be written: the FFmpeg path fades
+                # before the breath check, so the direct path does too.
+                if fades is not None:
+                    tail = fades.apply(tail, start, encoding.channels)
+                return tail
 
             bounds = _breath_bounds(encoding, reader.getnframes(), insertions, read_tail)
             reader.rewind()
@@ -519,13 +524,13 @@ def _copy_direct_pcm_wav(
                 if not frames:
                     raise MediaProcessError("Source PCM ended before its declared frame bounds.")
                 count = len(frames) // (encoding.sample_width_bytes * encoding.channels)
+                if fades is not None:
+                    frames = fades.apply(frames, source_position, encoding.channels)
                 if bounds is not None and source_position + count > bounds[0]:
                     frames = apply_tail(
                         frames, encoding.sample_rate_hz, encoding.channels, bounds, source_position,
                         ends_at_eof=bounds[1] == reader.getnframes(),
                     )
-                if fades is not None:
-                    frames = fades.apply(frames, source_position, encoding.channels)
                 writer.writeframesraw(frames)
                 source_position += count
                 copied += count

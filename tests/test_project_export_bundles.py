@@ -441,7 +441,7 @@ def test_manifest_and_bundle_keep_language_exports_separate_and_use_no_generatio
             )
 
 
-def test_bundle_stores_compressed_media_and_still_accepts_deflated_bundles(bundle_case):
+def test_bundle_deflates_all_members_and_accepts_legacy_stored_media(bundle_case):
     case = bundle_case
     operation = _complete_exports(case, audio=os.urandom(4096))
     response = case.bundles.manifest(operation["id"], case.principal, case.target)
@@ -460,7 +460,7 @@ def test_bundle_stores_compressed_media_and_still_accepts_deflated_bundles(bundl
         kinds = [(Path(i.filename).suffix, i.compress_type) for i in archive.infolist()]
     assert sorted(kinds) == [
         (".json", zipfile.ZIP_DEFLATED),
-        (".mp3", zipfile.ZIP_STORED), (".mp3", zipfile.ZIP_STORED),
+        (".mp3", zipfile.ZIP_DEFLATED), (".mp3", zipfile.ZIP_DEFLATED),
         (".srt", zipfile.ZIP_DEFLATED), (".srt", zipfile.ZIP_DEFLATED),
     ]
 
@@ -478,7 +478,7 @@ def test_bundle_stores_compressed_media_and_still_accepts_deflated_bundles(bundl
         )
 
     verify()
-    verify(mp3=zipfile.ZIP_DEFLATED)  # As every bundle was written before.
+    verify(mp3=zipfile.ZIP_STORED)  # Earlier fork builds stored media.
     with pytest.raises(ProjectExportBundleError, match="member metadata"):
         verify(srt=zipfile.ZIP_STORED)
 
@@ -829,12 +829,15 @@ def test_generation_rechecks_export_state_after_job_request(bundle_case):
     assert not output_root.exists() or not [path for path in output_root.iterdir() if path.is_dir()]
 
 
-def test_process_death_after_atomic_publish_recovers_one_pair_and_job_receipt(bundle_case):
+@pytest.mark.parametrize("audio", [None, b"x" * 4096], ids=["subtitles", "with-mp3"])
+def test_process_death_after_atomic_publish_recovers_one_pair_and_job_receipt(bundle_case, audio):
     class SimulatedProcessDeath(BaseException):
         pass
 
     case = bundle_case
-    operation = _complete_exports(case, [case.branches[0]], operation_key="crash-recovery-export")
+    operation = _complete_exports(
+        case, [case.branches[0]], operation_key="crash-recovery-export", audio=audio
+    )
     source_id = operation["children"][0]["result"]["artifacts"][0]["artifact_id"]
     manifest = case.bundles.manifest(operation["id"], case.principal, case.target)
     request, status = case.bundles.request_bundle(
@@ -867,6 +870,14 @@ def test_process_death_after_atomic_publish_recovers_one_pair_and_job_receipt(bu
     output_root = case.services.paths.artifacts / "project-exports" / case.project["id"]
     publication = output_root / job.payload_json["input_digest"]
     assert sorted(path.name for path in publication.iterdir()) == ["bundle.zip", "manifest.json"]
+    if audio is not None:
+        with zipfile.ZipFile(publication / "bundle.zip") as archive:
+            # A worker rolled back before retry requires DEFLATE for every member.
+            assert all(i.compress_type == zipfile.ZIP_DEFLATED for i in archive.infolist())
+            (mp3,) = [i for i in archive.infolist() if i.filename.endswith(".mp3")]
+            assert archive.read(mp3) == audio
+            # Repetitive input would shrink with ordinary compression.
+            assert mp3.compress_size >= len(audio)
     with case.database.session() as db:
         assert not list(
             db.scalars(

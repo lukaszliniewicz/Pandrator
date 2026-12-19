@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import tempfile
 import threading
 import unicodedata
@@ -71,7 +72,7 @@ _ALLOWED_EXTENSIONS = frozenset(
     }
 )
 # Already compressed: deflating these again costs time and saves almost nothing.
-_STORED_EXTENSIONS = frozenset(
+_PRECOMPRESSED_EXTENSIONS = frozenset(
     {
         "docx",
         "epub",
@@ -1317,10 +1318,15 @@ class ProjectExportBundleService:
         info = zipfile.ZipInfo(filename, date_time=(1980, 1, 1, 0, 0, 0))
         info.create_system = 3
         info.external_attr = 0o100644 << 16
-        extension = PurePosixPath(filename).suffix.removeprefix(".").lower()
-        info.compress_type = (
-            zipfile.ZIP_STORED if extension in _STORED_EXTENSIONS else zipfile.ZIP_DEFLATED
-        )
+        info.compress_type = zipfile.ZIP_DEFLATED
+        # A worker rolled back after publication checks for DEFLATE on retry.
+        # Level zero keeps that format without recompressing media.
+        if PurePosixPath(filename).suffix.removeprefix(".").lower() in _PRECOMPRESSED_EXTENSIONS:
+            if sys.version_info >= (3, 13):
+                info.compress_level = 0
+            else:
+                # Before 3.13 the per-member setting is private and absent from typeshed.
+                info._compresslevel = 0  # pyright: ignore[reportAttributeAccessIssue]
         info.flag_bits = 0
         return info
 
@@ -1405,9 +1411,15 @@ class ProjectExportBundleService:
                         info.is_dir()
                         or (info.external_attr >> 16) != 0o100644
                         or info.date_time != (1980, 1, 1, 0, 0, 0)
-                        # Bundles published earlier have every member deflated.
-                        or info.compress_type
-                        not in {zipfile.ZIP_DEFLATED, self._zip_info(info.filename).compress_type}
+                        # Earlier fork builds stored precompressed media without DEFLATE.
+                        or (
+                            info.compress_type != zipfile.ZIP_DEFLATED
+                            and not (
+                                info.compress_type == zipfile.ZIP_STORED
+                                and PurePosixPath(info.filename).suffix.removeprefix(".").lower()
+                                in _PRECOMPRESSED_EXTENSIONS
+                            )
+                        )
                     ):
                         raise ProjectExportBundleError(
                             "bundle_publication_invalid",

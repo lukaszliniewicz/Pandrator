@@ -321,12 +321,16 @@ def test_breath_removal_with_fades_preserves_output_frames(tmp_path, backend, ra
     Sine(440, sample_rate=rate).to_audio_segment(duration=4000).export(source, format="wav").close()
     original = source.read_bytes()
     inspected = []
-    source_rate = rate
 
     def detect(pcm, rate, channels):
         assert (rate, channels) == (24000, 1)
-        if backend == "pydub" or source_rate == rate:
-            assert AudioSegment(pcm[-480:], sample_width=2, frame_rate=rate, channels=1).rms > 10000
+        tail_rms = AudioSegment(pcm[-480:], sample_width=2, frame_rate=rate, channels=1).rms
+        # Both streaming paths fade the first inspected take before detection.
+        # The last take has no fade, and pydub detects before applying fades.
+        if backend == "streaming" and not inspected:
+            assert 0 < tail_rms < 500
+        else:
+            assert tail_rms > 10000
         inspected.append(len(pcm) // 2)
         return len(pcm) // 2 - 9600, len(pcm) // 2 - 2400
 

@@ -160,7 +160,10 @@ Neither operation needs new speech when the selected takes are available.
 The detector looks for quiet, noise-like sounds separated from voiced speech
 by a pause in the last three seconds of a take. It mutes a detected group with
 short ramps. Take lengths, chapter positions and configured pauses stay fixed.
-Only the last voice in a take with known speaker boundaries is eligible.
+A take recorded in one part is checked whole; in a take recorded in several
+parts, only the part after the last boundary is checked.
+The detector skips blocks with authored vocal events in the saved performance
+plan, such as an intentional sigh.
 Ambiguous older multi-part takes, assembly rates below 12 kHz and endings such as
 questions, exclamations and interruptions are skipped. Some breaths will remain.
 An intentional soft sigh or whispered ending can sound like an inhale.

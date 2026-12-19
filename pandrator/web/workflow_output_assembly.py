@@ -96,11 +96,27 @@ def _directed_segments(
         if run_id:
             targets.setdefault(run_id, {}).setdefault(source, set()).add(target)
 
+    def executor(take: AudioTake, metadata: object) -> str | None:
+        # A partial regenerate can write its takes into the run it repairs;
+        # the run that spoke the take, and froze its annotations, is then
+        # named in the artifact (see generation_recast._recorded_snapshots).
+        if not isinstance(metadata, dict):
+            return take.generation_run_id
+        # A later revision can keep a take after its run link is cleared.
+        return (
+            metadata.get("generation_task_run_id")
+            or take.generation_run_id
+            or metadata.get("generation_run_id")
+        )
+
     pending: list[tuple[AudioTake, str]] = []
-    for segment, take, _ in selected:
+    for segment, take, artifact in selected:
         if selected_run is not None:
             remember(selected_run.id, segment.id, segment.id)
-        remember(take.generation_run_id, take.generation_segment_id, segment.id)
+        remember(
+            executor(take, artifact.metadata_json),
+            take.generation_segment_id, segment.id,
+        )
         if take.parent_take_id:
             pending.append((take, segment.id))
 
@@ -112,6 +128,10 @@ def _directed_segments(
         parents = {take.id: take for take in session.scalars(
             select(AudioTake).where(AudioTake.id.in_(ids))
         )}
+        parent_artifacts = {parent.artifact_id for parent in parents.values() if parent.artifact_id}
+        metadata = dict(session.execute(
+            select(Artifact.id, Artifact.metadata_json).where(Artifact.id.in_(parent_artifacts))
+        ).tuples().all()) if parent_artifacts else {}
         current, pending = pending, []
         for child, target in current:
             parent = parents.get(child.parent_take_id or "")
@@ -122,7 +142,10 @@ def _directed_segments(
             ):
                 continue
             seen.add((parent.id, target))
-            remember(parent.generation_run_id, parent.generation_segment_id, target)
+            remember(
+                executor(parent, metadata.get(parent.artifact_id or "")),
+                parent.generation_segment_id, target,
+            )
             if parent.parent_take_id:
                 pending.append((parent, target))
 
@@ -140,7 +163,12 @@ def _directed_segments(
             GenerationRun.session_id == session_id, GenerationRun.id.in_(targets.keys()),
         ).execution_options(yield_per=1)
         for run_id, snapshot in session.execute(rows):
-            inspect(snapshot, targets[run_id])
+            inspect(snapshot, targets.pop(run_id))
+        # A deleted regeneration task can leave audio in the repaired run.
+        # Without its snapshot, keep the tail of each affected take intact.
+        for sources in targets.values():
+            for destinations in sources.values():
+                protected.update(destinations)
     return protected
 
 
