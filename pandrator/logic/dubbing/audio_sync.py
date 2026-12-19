@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+import numpy as np
+
 from ..media_input_policy import (
     LOCAL_MEDIA_INPUT_OPTIONS,
     MEDIA_PROBE_TIMEOUT_SECONDS,
@@ -177,14 +179,15 @@ def _pcm_frame_rms_fraction(frame: bytes, sample_width: int) -> float:
     samples = len(frame) // sample_width
     if samples <= 0:
         return 0.0
-    total = 0.0
-    for offset in range(0, samples * sample_width, sample_width):
-        value = int.from_bytes(
-            frame[offset : offset + sample_width], "little", signed=True
-        )
-        total += float(value) * float(value)
+    if sample_width in (1, 2, 4):
+        values = np.frombuffer(frame, f"<i{sample_width}", count=samples).astype(np.float64)
+    else:
+        octets = np.frombuffer(frame, np.uint8, count=samples * sample_width)
+        octets = octets.reshape(samples, sample_width)
+        values = octets @ 256.0 ** np.arange(sample_width)
+        values[octets[:, -1] >= 128] -= 256.0**sample_width
     full_scale = float(1 << (8 * sample_width - 1))
-    return math.sqrt(total / samples) / full_scale
+    return math.sqrt(float(values @ values) / samples) / full_scale
 
 
 def speech_edges_ms(

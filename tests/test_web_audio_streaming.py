@@ -7,12 +7,15 @@ import threading
 import time
 import tracemalloc
 import unittest
+import wave
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
 from pydub import AudioSegment
 from pydub.generators import Sine
 
+from pandrator.web import audio_assembly
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.audio_assembly import (
     PYDUB_BACKEND,
@@ -102,6 +105,56 @@ class StreamingAudioAssemblyTests(unittest.TestCase):
             self.assertLess(decoded[150:160].max, decoded[60:100].max)
             self.assertLess(decoded[175:235].max, decoded[60:100].max // 20)
             self.assertLessEqual(abs(result.chapter_starts_ms[1] - 250), 15)
+
+    def test_fades_on_matching_wav_sources_equal_ffmpeg_without_starting_it(self):
+        # rate, channels, frames, expected ms, fade in ms, fade out ms
+        cases = (
+            (24000, 1, 24000, 1000, 25, 30),
+            (44100, 2, 4410, 100, 19, 25),
+            (22050, 1, 2205, 100, 10, 11),
+            (24000, 2, 1200, 50, 40, 40),  # overlapping
+            (24000, 1, 1200, 50, 120, 120),  # longer than the source
+            (24000, 1, 24013, 1001, 30, 50),  # recorded duration rounded up
+            (24000, 1, 24013, 1000, 30, 50),  # and down
+            (24000, 1, 2400, 80, 10, 20),  # recorded duration out of date
+            (24000, 1, 2400, 130, 10, 60),
+            (24000, 1, 2400, 0, 10, 10),  # unknown duration: no fade
+            (24000, 1, 200000, 8333, 20, 4000),  # fade across several reads
+        )
+        random = np.random.default_rng(7)
+        for case in cases:
+            rate, channels, frames, expected_ms, fade_in_ms, fade_out_ms = case
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / "source.wav"
+                samples = random.integers(-32768, 32768, size=(frames, channels), dtype="<i2")
+                with wave.open(str(source), "wb") as writer:
+                    writer.setparams((channels, 2, rate, 0, "NONE", ""))
+                    writer.writeframes(samples.tobytes())
+                plan = build_audio_assembly_plan(
+                    [
+                        AudioAssemblyPart(
+                            source, expected_ms, fade_in_ms=fade_in_ms, fade_out_ms=fade_out_ms
+                        )
+                    ],
+                    output_format="wav",
+                    sample_rate_hz=rate,
+                    channels=channels,
+                )
+                audio_assembly._normalize_part(
+                    plan.parts[0], root / "ffmpeg.wav", plan.encoding,
+                    ffmpeg_executable="ffmpeg", cancel_event=None,
+                )
+                with mock.patch.object(
+                    audio_assembly, "run_media_process", side_effect=AssertionError("FFmpeg started")
+                ):
+                    assemble_audio_plan(plan, root / "out.wav", backend=STREAMING_BACKEND)
+                with (
+                    wave.open(str(root / "ffmpeg.wav")) as reference,
+                    wave.open(str(root / "out.wav")) as result,
+                ):
+                    self.assertEqual(reference.getnframes(), result.getnframes())
+                    self.assertTrue(reference.readframes(frames) == result.readframes(frames))
 
     def test_streaming_encoder_supports_every_output_container(self):
         with tempfile.TemporaryDirectory() as directory:

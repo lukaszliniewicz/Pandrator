@@ -237,7 +237,9 @@ def _start_export(case, branches, *, execute=True, operation_key="bundle-export-
     return started, translations
 
 
-def _complete_exports(case, branches=None, *, fail_branch_ids=(), operation_key="bundle-export"):
+def _complete_exports(
+    case, branches=None, *, fail_branch_ids=(), operation_key="bundle-export", audio=None
+):
     branches = branches or case.branches
     operation, translations = _start_export(case, branches, operation_key=operation_key)
     for child, branch in zip(operation["children"], branches, strict=True):
@@ -266,7 +268,16 @@ def _complete_exports(case, branches=None, *, fail_branch_ids=(), operation_key=
                 "source_artifact_id": translations[branch["id"]].id,
             },
         )
-        _finish_job(case, child["job_id"], {"artifact_ids": [exported.id]})
+        artifact_ids = [exported.id]
+        if audio is not None:
+            audio_path = directory / "export.mp3"
+            audio_path.write_bytes(audio)
+            artifact_ids.append(case.services.artifacts.register(
+                audio_path, kind="mp3", role="export_audio_mp3", session_id=branch["session_id"],
+                parent_ids=[translations[branch["id"]].id], settings=settings,
+                metadata={"language": branch["target_language"]},
+            ).id)
+        _finish_job(case, child["job_id"], {"artifact_ids": artifact_ids})
     return case.operations.get(
         operation["id"], principal=case.principal, target_identity=case.target
     )
@@ -776,12 +787,15 @@ def test_generation_rechecks_export_state_after_job_request(bundle_case):
     assert not output_root.exists() or not [path for path in output_root.iterdir() if path.is_dir()]
 
 
-def test_process_death_after_atomic_publish_recovers_one_pair_and_job_receipt(bundle_case):
+@pytest.mark.parametrize("audio", [None, b"x" * 4096], ids=["subtitles", "with-mp3"])
+def test_process_death_after_atomic_publish_recovers_one_pair_and_job_receipt(bundle_case, audio):
     class SimulatedProcessDeath(BaseException):
         pass
 
     case = bundle_case
-    operation = _complete_exports(case, [case.branches[0]], operation_key="crash-recovery-export")
+    operation = _complete_exports(
+        case, [case.branches[0]], operation_key="crash-recovery-export", audio=audio
+    )
     source_id = operation["children"][0]["result"]["artifacts"][0]["artifact_id"]
     manifest = case.bundles.manifest(operation["id"], case.principal, case.target)
     request, status = case.bundles.request_bundle(
@@ -814,6 +828,14 @@ def test_process_death_after_atomic_publish_recovers_one_pair_and_job_receipt(bu
     output_root = case.services.paths.artifacts / "project-exports" / case.project["id"]
     publication = output_root / job.payload_json["input_digest"]
     assert sorted(path.name for path in publication.iterdir()) == ["bundle.zip", "manifest.json"]
+    if audio is not None:
+        with zipfile.ZipFile(publication / "bundle.zip") as archive:
+            # A worker rolled back before retry requires DEFLATE for every member.
+            assert all(i.compress_type == zipfile.ZIP_DEFLATED for i in archive.infolist())
+            (mp3,) = [i for i in archive.infolist() if i.filename.endswith(".mp3")]
+            assert archive.read(mp3) == audio
+            # Repetitive input would shrink with ordinary compression.
+            assert mp3.compress_size >= len(audio)
     with case.database.session() as db:
         assert not list(
             db.scalars(

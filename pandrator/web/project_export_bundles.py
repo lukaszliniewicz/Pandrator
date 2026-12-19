@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import tempfile
 import threading
 import unicodedata
@@ -67,6 +68,27 @@ _ALLOWED_EXTENSIONS = frozenset(
         "webm",
         "webp",
         "xml",
+        "zip",
+    }
+)
+# Already compressed: deflating these again costs time and saves almost nothing.
+_PRECOMPRESSED_EXTENSIONS = frozenset(
+    {
+        "docx",
+        "epub",
+        "flac",
+        "jpeg",
+        "jpg",
+        "m4a",
+        "mkv",
+        "mov",
+        "mp3",
+        "mp4",
+        "ogg",
+        "opus",
+        "png",
+        "webm",
+        "webp",
         "zip",
     }
 )
@@ -1297,6 +1319,14 @@ class ProjectExportBundleService:
         info.create_system = 3
         info.external_attr = 0o100644 << 16
         info.compress_type = zipfile.ZIP_DEFLATED
+        # A worker rolled back after publication checks for DEFLATE on retry.
+        # Level zero keeps that format without recompressing media.
+        if PurePosixPath(filename).suffix.removeprefix(".").lower() in _PRECOMPRESSED_EXTENSIONS:
+            if sys.version_info >= (3, 13):
+                info.compress_level = 0
+            else:
+                # Before 3.13 the per-member setting is private and absent from typeshed.
+                info._compresslevel = 0  # pyright: ignore[reportAttributeAccessIssue]
         info.flag_bits = 0
         return info
 
