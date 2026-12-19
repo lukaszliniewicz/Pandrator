@@ -105,6 +105,14 @@
   let notice = $state('');
   let newName = $state('');
   let referenceSearch = $state('');
+  const referenceVoices = $derived.by(() => {
+    const search = referenceSearch.toLowerCase();
+    return voices.filter(
+      (voice) =>
+        (!focused || !voice.bundled) &&
+        `${voice.name} ${voice.language ?? ''}`.toLowerCase().includes(search)
+    );
+  });
   let pickerOpen = $state(true);
   let newNameInput = $state<HTMLInputElement>();
   let sampleUploadInput = $state<HTMLInputElement>();
@@ -1487,9 +1495,7 @@
               /></label
             >
             <div class="mt-3 max-h-72 space-y-1 overflow-y-auto">
-              {#each voices.filter((voice) => (!focused || !voice.bundled) && `${voice.name} ${voice.language ?? ''}`
-                    .toLowerCase()
-                    .includes(referenceSearch.toLowerCase())) as voice}<button
+              {#each referenceVoices as voice}<button
                   onclick={() => void choose(voice).catch(report)}
                   class:active={selected?.id === voice.id}
                   class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left"

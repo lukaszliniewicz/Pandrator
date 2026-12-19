@@ -66,6 +66,19 @@ async function openSearch(page: Page) {
   await expect(page.locator('#generation-search-panel')).toBeVisible();
 }
 
+async function replaceAllAndWaitForSave(page: Page, sessionId: string) {
+  const [saved] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname ===
+          `/api/v1/sessions/${sessionId}/generation-segments` &&
+        response.request().method() === 'PATCH'
+    ),
+    page.getByRole('button', { name: 'Replace all', exact: true }).click()
+  ]);
+  expect(saved.ok()).toBeTruthy();
+}
+
 type Box = {
   viewportWidth: number;
   drawerClient: number;
@@ -187,8 +200,14 @@ test.describe('drawer search layout @ narrow desktop', () => {
     await expect(find).toBeFocused();
     await find.fill('cat');
     await page.getByLabel('Replace in generation segments').fill(LONG_UNBROKEN);
-    await page.getByRole('button', { name: 'Replace all' }).click();
+    await replaceAllAndWaitForSave(page, sessionId);
+    // The open search lists only matching rows, so after the replace it lists
+    // none. Search for the replacement's ending to list the long rows again.
+    await expect(page.getByText('No matches')).toBeVisible();
+    await find.fill('end');
+    await expect(page.getByText('1 / 4', { exact: true })).toBeVisible();
     const fields = page.locator('tr[data-segment-id] .speech-editing-text');
+    await expect(fields).toHaveCount(3);
     // "cat" also matches inside "catfish": replace-all rewrites every hit.
     await expect(fields.nth(0)).toHaveText(`A ${LONG_UNBROKEN} naps quietly.`);
     await expect(fields.nth(1)).toHaveText(

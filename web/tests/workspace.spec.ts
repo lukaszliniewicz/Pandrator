@@ -1544,10 +1544,11 @@ test('generation segment search and replace preserves partial words and saves ev
   await page.getByRole('button', { name: 'Match whole word' }).click();
   await expect(page.getByText('1 / 2', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Replace all' }).click();
-
+  // The open search lists only matching rows, so once it refreshes after the
+  // replace it lists none. Check the fields in the full list instead.
+  await expect(page.getByText('No matches')).toBeVisible();
   const fields = page.locator('tbody tr[data-segment-id] .speech-editing-text');
-  await expect(fields.nth(0)).toHaveText('A dog waits.');
-  await expect(fields.nth(1)).toHaveText('A catfish and dog.');
+  await expect(fields).toHaveCount(0);
   const saved = await page.request.get(
     `/api/v1/sessions/${sessionId}/generation-segments`
   );
@@ -1556,6 +1557,9 @@ test('generation segment search and replace preserves partial words and saves ev
     'A dog waits.',
     'A catfish and dog.'
   ]);
+  await page.getByLabel('Find in generation segments').fill('');
+  await expect(fields.nth(0)).toHaveText('A dog waits.');
+  await expect(fields.nth(1)).toHaveText('A catfish and dog.');
 });
 
 test('Generation layout and menus survive segment regeneration refreshes', async ({
