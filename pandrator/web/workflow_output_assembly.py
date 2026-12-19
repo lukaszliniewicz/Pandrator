@@ -9,7 +9,7 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from sqlalchemy import and_, func, select, update
 from sqlalchemy.orm import Session
@@ -40,6 +40,9 @@ from .storage_admission import StoragePressure
 from .translation_selection_guard import require_selected_translation
 from .workflow_output_context import OutputWorkflowContext
 
+if TYPE_CHECKING:
+    from .audio_assembly import AudioAssemblyPart, AudioAssemblyResult, AudioSilenceInsertion
+
 # Preserve the historical logger name for existing log filters and dashboards.
 logger = logging.getLogger("pandrator.web.workflow_handlers")
 
@@ -50,6 +53,149 @@ logger = logging.getLogger("pandrator.web.workflow_handlers")
 # become visible.
 _ASSEMBLY_PROOF_REUSE_SECONDS = 30.0
 
+
+
+def _assembly_fades(audio_settings: dict[str, Any]) -> tuple[int, int]:
+    if not audio_settings.get("fade_enabled", audio_settings.get("enable_fade", False)):
+        return 0, 0
+    return (
+        max(0, int(audio_settings.get("fade_in_ms", audio_settings.get("fade_in_duration", 0)) or 0)),
+        max(0, int(audio_settings.get("fade_out_ms", audio_settings.get("fade_out_duration", 0)) or 0)),
+    )
+
+
+def _allows_breath_removal(*texts: str | None) -> bool:
+    """Keep deliberate effects, interruptions and expressive endings intact."""
+    for value in texts:
+        if not isinstance(value, str):
+            continue
+        end = len(value)
+        while end and (value[end - 1].isspace() or value[end - 1] in "\"'’”»」』“«‘"):
+            end -= 1
+        if value[:end].endswith(
+            ("...", "…", "-", "–", "—", "!", "?", "！", "？", "؟", "]", ")", "）", ">")
+        ):
+            return False
+    return True
+
+
+def _directed_segments(
+    session: Session, session_id: str, selected_run: GenerationRun | None,
+    selected: list[tuple[GenerationSegment, AudioTake, Artifact]],
+) -> set[str]:
+    """Preserve authored vocal events, which can be absent from the spoken text."""
+    from .speech_annotation_records import record_markup
+
+    protected: set[str] = set()
+
+    # Each run's annotation keys are its own segment IDs. A clone may
+    # represent a different segment, or several copies of the same source.
+    targets: dict[str, dict[str, set[str]]] = {}
+
+    def remember(run_id: str | None, source: str, target: str) -> None:
+        if run_id:
+            targets.setdefault(run_id, {}).setdefault(source, set()).add(target)
+
+    pending: list[tuple[AudioTake, str]] = []
+    for segment, take, _ in selected:
+        if selected_run is not None:
+            remember(selected_run.id, segment.id, segment.id)
+        remember(take.generation_run_id, take.generation_segment_id, segment.id)
+        if take.parent_take_id:
+            pending.append((take, segment.id))
+
+    # Fetch one generation at a time, not one query per take. A new TTS
+    # recording also points to its predecessor, but shares no audio with it.
+    seen: set[tuple[str, str]] = set()
+    while pending:
+        ids = {child.parent_take_id for child, _ in pending if child.parent_take_id}
+        parents = {take.id: take for take in session.scalars(
+            select(AudioTake).where(AudioTake.id.in_(ids))
+        )}
+        current, pending = pending, []
+        for child, target in current:
+            parent = parents.get(child.parent_take_id or "")
+            if parent is None or (parent.id, target) in seen:
+                continue
+            if child.kind != "rvc" and (
+                not child.artifact_id or child.artifact_id != parent.artifact_id
+            ):
+                continue
+            seen.add((parent.id, target))
+            remember(parent.generation_run_id, parent.generation_segment_id, target)
+            if parent.parent_take_id:
+                pending.append((parent, target))
+
+    def inspect(snapshot: dict[str, Any], sources: dict[str, set[str]]) -> None:
+        annotations = (snapshot.get("performance_snapshot") or {}).get("annotations") or {}
+        for source, destinations in sources.items():
+            record = (annotations.get(source) or {}).get("annotation") or {}
+            if record.get("events") or "<event" in (record_markup(record) or ""):
+                protected.update(destinations)
+
+    if selected_run is not None:
+        inspect(selected_run.settings_snapshot_json, targets.pop(selected_run.id, {}))
+    if targets:
+        rows = select(GenerationRun.id, GenerationRun.settings_snapshot_json).where(
+            GenerationRun.session_id == session_id, GenerationRun.id.in_(targets.keys()),
+        ).execution_options(yield_per=1)
+        for run_id, snapshot in session.execute(rows):
+            inspect(snapshot, targets[run_id])
+    return protected
+
+
+def _book_tail_settings(
+    audiobook: bool,
+    segment: GenerationSegment,
+    metadata: dict[str, Any],
+    audio_settings: dict[str, Any],
+    remove_breaths: bool,
+) -> tuple[tuple[AudioSilenceInsertion, ...], bool]:
+    from .assembly_silences import render_part_silences
+    from .audio_assembly import AudioSilenceInsertion
+
+    if not audiobook:
+        return (), False
+    pauses = render_part_silences(metadata, audio_settings)
+    inspect_tail = remove_breaths and _allows_breath_removal(
+        segment.text, segment.optimized_text, metadata.get("source_text"), metadata.get("synthesized_text")
+    )
+    render_parts = metadata.get("render_parts")
+    if inspect_tail and isinstance(render_parts, list) and len(render_parts) > 1:
+        # Only assembly-v1 supplies validated frame coordinates. Preserve
+        # the last boundary even when its requested pause is zero.
+        last = render_parts[-1]
+        if not isinstance(last, dict) or last.get("silence_policy") != "assembly-v1":
+            inspect_tail = False
+        elif not pauses or pauses[-1].offset_frames != last["start_frame"]:
+            pauses += (AudioSilenceInsertion(last["start_frame"], last["sample_rate_hz"], 0),)
+    return pauses, inspect_tail
+
+
+def _breath_summary(assembly_result: AudioAssemblyResult, eligible_count: int) -> dict[str, Any]:
+    ranges = [pair for pair in assembly_result.breath_ranges if pair is not None]
+    affected_frames = sum(end - start for start, end in ranges)
+    return {
+        "eligible_count": eligible_count,
+        "removed_count": len(ranges),
+        "duration_ms": round(affected_frames * 1000 / assembly_result.sample_rate_hz),
+        "sample_rate_hz": assembly_result.sample_rate_hz,
+        "ranges": [
+            {"start_frame": start, "end_frame": end} for start, end in ranges[:10]
+        ],
+    }
+
+
+def _breath_diagnostics(
+    enabled: bool, result: AudioAssemblyResult, parts: list[AudioAssemblyPart],
+    manifest: list[dict[str, Any]],
+) -> dict[str, Any]:
+    if not enabled:
+        return {}
+    for row, bounds in zip(manifest, result.breath_ranges, strict=True):
+        if bounds is not None:
+            row["trailing_breath_removal"] = {"start_frame": bounds[0], "end_frame": bounds[1]}
+    return {"trailing_breath_removal": _breath_summary(result, sum(part.remove_breath for part in parts))}
 
 
 def _require_refresh_translation_pin(
@@ -395,6 +541,10 @@ def assemble_generation_output(
                             f"Segment {segment.ordinal + 1} references an unavailable audio artifact."
                         )
                     selected.append((segment, take, artifact))
+            directed = (
+                _directed_segments(session, session_id, selected_run, selected)
+                if audio_settings.get("trailing_breath_removal_enabled") is True else set()
+            )
         if not selected:
             raise ValueError(
                 "No active generation segments are available for assembly."
@@ -403,6 +553,7 @@ def assemble_generation_output(
         loaded: list[tuple[GenerationSegment, AudioTake, Artifact, Path, int]] = []
         manifest: list[dict[str, Any]] = []
         timeline_metadata: dict[str, Any] = {}
+        breath_diagnostics: dict[str, Any] = {}
         chapter_markers: list[tuple[float, str]] = []
         parent_ids: list[str] = []
         for index, (segment, take, artifact) in enumerate(selected):
@@ -469,39 +620,7 @@ def assemble_generation_output(
         staging = tempfile.TemporaryDirectory(prefix=f".assembly-{assembly_id}-", dir=assemblies_dir)
         destination = Path(staging.name) / requested_destination.name
         backend = resolve_assembly_backend()
-        fade_enabled = bool(
-            audio_settings.get(
-                "fade_enabled", audio_settings.get("enable_fade", False)
-            )
-        )
-        fade_in_ms = (
-            max(
-                0,
-                int(
-                    audio_settings.get(
-                        "fade_in_ms",
-                        audio_settings.get("fade_in_duration", 0),
-                    )
-                    or 0
-                ),
-            )
-            if fade_enabled
-            else 0
-        )
-        fade_out_ms = (
-            max(
-                0,
-                int(
-                    audio_settings.get(
-                        "fade_out_ms",
-                        audio_settings.get("fade_out_duration", 0),
-                    )
-                    or 0
-                ),
-            )
-            if fade_enabled
-            else 0
-        )
+        fade_in_ms, fade_out_ms = _assembly_fades(audio_settings)
         sample_rate_hz, channels = preferred_pcm_format(
             loaded[0][3],
             cancel_event=cancel_event,
@@ -754,8 +873,10 @@ def assemble_generation_output(
                 int(alignment_diagnostics.get("final_drift_ms") or 0),
             )
         else:
-            from .assembly_silences import render_part_silences, silence_manifest
+            from .assembly_silences import silence_manifest
 
+            audiobook = session_record.workflow_kind == "audiobook"
+            remove_breaths = audiobook and audio_settings.get("trailing_breath_removal_enabled") is True
             planned_parts: list[AudioAssemblyPart] = []
             planned_chapters: list[tuple[int, str]] = []
             for index, (
@@ -770,6 +891,10 @@ def assemble_generation_output(
                     if index < len(loaded) - 1
                     else 0
                 )
+                pauses, inspect_tail = _book_tail_settings(
+                    audiobook, segment, _artifact.metadata_json or {}, audio_settings,
+                    remove_breaths and sample_rate_hz >= 12000 and segment.id not in directed,
+                )
                 planned_parts.append(
                     AudioAssemblyPart(
                         path=source_path,
@@ -778,8 +903,8 @@ def assemble_generation_output(
                         fade_in_ms=fade_in_ms,
                         fade_out_ms=fade_out_ms,
                         label=segment.id,
-                        internal_silences=render_part_silences(_artifact.metadata_json, audio_settings)
-                        if session_record.workflow_kind == "audiobook" else (),
+                        internal_silences=pauses,
+                        remove_breath=inspect_tail,
                     )
                 )
                 if segment.node_kind == "chapter_marker":
@@ -847,6 +972,10 @@ def assemble_generation_output(
                         "internal_silences": silence_manifest(planned_parts[index].internal_silences),
                     }
                 )
+            breath_diagnostics = _breath_diagnostics(
+                remove_breaths, assembly_result, planned_parts, manifest
+            )
+            timeline_metadata.update(breath_diagnostics)
 
         progress(0.9, "Applying output metadata")
         metadata: dict[str, str] = {}
@@ -929,7 +1058,7 @@ def assemble_generation_output(
                     {
                         key: value
                         for key, value in item.items()
-                        if key not in {"start_frame", "end_frame"}
+                        if key not in {"start_frame", "end_frame", "trailing_breath_removal"}
                     }
                     for item in manifest
                 ],
@@ -1081,6 +1210,7 @@ def assemble_generation_output(
             "segment_count": len(selected),
             "format": output_format,
             "assembly_backend": assembly_result.backend,
+            **breath_diagnostics,
             "synchronization": {
                 key: value
                 for key, value in alignment_diagnostics.items()

@@ -75,6 +75,49 @@ def test_trim_silence_defaults_on_and_accepts_both_booleans(case, value):
     assert resolved["audio"]["synchronization_trim_silence"] is value
 
 
+def test_breath_removal_discovery_patch_and_workflow_scope(case):
+    key = "trailing_breath_removal_enabled"
+    client = case["client"]
+    session_id = case["session_id"]
+    workspace = case["services"]["workspace_settings"]
+    for kind in ("audiobook", "voiceover", "media_edit", "subtitles"):
+        response = client.get(
+            "/api/v1/parameter-definitions", query_string={"workflow_kind": kind, "name": key}
+        )
+        assert response.status_code == 200
+        items = response.get_json()["items"]
+        if kind == "audiobook":
+            [item] = items
+            assert item["default"] is False and item["value_type"] == "boolean"
+            assert "Reassemble" in item["description"]
+        else:
+            assert items == []
+
+    url = f"/api/v1/sessions/{session_id}/settings/audio"
+    assert client.get(url).get_json()["effective"][key] is False
+    headers = {**case["headers"], "If-Match": '"0"'}
+    for index, value in enumerate(("false", 0, 1, None)):
+        rejected = client.patch(
+            url, json={"value": {key: value}},
+            headers={**headers, "Idempotency-Key": f"breath-invalid-{index}"},
+        )
+        assert rejected.status_code == 422
+        assert "true or false" in rejected.get_json()["error"]["message"]
+    patched = client.patch(
+        url, json={"value": {key: True}}, headers={**headers, "Idempotency-Key": "breath-on"}
+    )
+    assert patched.status_code == 200
+    assert workspace.resolve(session_id, ["audio"])[0]["audio"][key] is True
+    for section in ("audio", " Audio ", "AUDIO"):
+        with pytest.raises(ValueError, match="true or false"):
+            workspace.resolve(session_id, [section], {section: {key: "false"}})
+    with case["services"]["database"].session() as session:
+        session.get(m.SessionRecord, session_id).workflow_kind = "voiceover"
+    assert key not in client.get(url).get_json()["effective"]
+    for section in ("audio", " Audio ", "AUDIO"):
+        assert key not in workspace.resolve(session_id, [section], {section: {key: True}})[0][section]
+
+
 def test_minimum_block_gap_default_validation_and_explicit_zero_round_trip(case):
     services = case["services"]
     workspace = services["workspace_settings"]
@@ -468,6 +511,10 @@ def test_voice_gap_settings_do_not_change_multi_voice_provider_request_identity(
         assert before["settings_hash"] == after["settings_hash"]
         assert before["voice_reference_hash"] == after["voice_reference_hash"]
         assert before["performance_request_hash"] == after["performance_request_hash"]
+        for enabled in (False, True):
+            toggled = deepcopy(padded)
+            toggled["audio"]["trailing_breath_removal_enabled"] = enabled
+            assert AudioIdentityContext(session, toggled).for_segment(row) == after
         only_assembly = deepcopy(padded)
         only_assembly["audio"].update(
             sentence_silence_ms=999,

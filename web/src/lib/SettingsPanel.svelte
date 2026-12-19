@@ -219,6 +219,7 @@
       'clause_silence_ms',
       'in_segment_voice_change_silence_ms',
       'voice_change_silence_ms',
+      'trailing_breath_removal_enabled',
       'fade_enabled',
       'fade_in_ms',
       'fade_out_ms',

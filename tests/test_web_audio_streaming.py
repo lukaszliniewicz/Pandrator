@@ -33,6 +33,7 @@ from pandrator.web.media_process import (
     run_media_process,
 )
 from pandrator.web.sessions import SessionService
+from pandrator.web.trailing_breath import apply_tail, detect_tail
 from pandrator.web.waveform import WaveformCancelled, generate_waveform_peaks
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
@@ -458,6 +459,95 @@ class WaveformHandlerTests(unittest.TestCase):
         self.assertEqual(500, payload["start_ms"])
         self.assertEqual(1500, payload["end_ms"])
         self.assertEqual(256, artifact.metadata_json["max_points"])
+
+
+class TrailingBreathTests(unittest.TestCase):
+    def test_offline_preview_keeps_odd_rate_stereo_frames_aligned(self):
+        from scripts import inspect_trailing_breaths
+
+        rate = 22051
+        pcm = np.tile(np.array([1000, -2000], dtype="<i2"), (rate, 1)).tobytes()
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "input.wav"
+            with wave.open(str(source), "wb") as writer:
+                writer.setparams((2, 2, rate, 0, "NONE", ""))
+                writer.writeframes(pcm)
+            with mock.patch.object(inspect_trailing_breaths, "detect_tail", return_value=(5000, 10000)):
+                result = inspect_trailing_breaths.inspect_take(source, Path(folder), 1)
+            with wave.open(result["comparison"], "rb") as reader:
+                reader.setpos(rate + rate // 2)
+                self.assertEqual(reader.readframes(100), pcm[:400])
+
+    def test_two_bursts_form_one_tail_without_moving_the_pause(self):
+        for rate in (16000, 22050, 24000):
+            with self.subTest(rate=rate):
+                t = np.arange(rate // 2) / rate
+                voice = 6000 * np.sin(2 * np.pi * 180 * t)
+                pause = np.zeros(rate // 4)
+                noise = np.random.default_rng(73).normal(size=t.size)
+                bursts = np.convolve(noise, [75, 120, 75], mode="same") * np.sin(4 * np.pi * t) ** 2
+                take = np.concatenate([voice, pause, bursts, pause]).astype("<i2").tobytes()
+                for clean in (take[:100], take[: 2 * voice.size], take[: 2 * (voice.size + pause.size)]):
+                    self.assertIsNone(detect_tail(clean, rate, 1))
+                bounds = detect_tail(take, rate, 1)
+                assert bounds is not None
+                result = apply_tail(take, rate, 1, bounds)
+                self.assertEqual(len(result), len(take))
+                self.assertEqual(result[: 2 * voice.size], take[: 2 * voice.size])
+                self.assertFalse(any(result[round(1.6 * rate):]))
+
+    def test_isolated_noise_and_protected_endings(self):
+        rate = 24000
+        t = np.arange(rate // 2) / rate
+        voice = 6000 * np.sin(2 * np.pi * 180 * t)
+        pause = np.zeros(rate // 4)
+        noise = np.random.default_rng(73).normal(size=t.size)
+        envelope = np.sin(np.pi * t * 2) ** 2
+        breath = np.convolve(noise, [75, 120, 75], mode="same") * envelope
+        sibilant = np.diff(noise, prepend=0) * envelope * 120
+
+        def pcm(*parts):
+            return np.concatenate(parts).astype("<i2").tobytes()
+
+        take = pcm(voice, pause, breath, pause)
+        bounds = detect_tail(take, rate, 1)
+        assert bounds is not None
+        self.assertGreaterEqual(bounds[0], voice.size)
+        self.assertLessEqual(bounds[1], len(take) // 2)
+        muted = np.frombuffer(apply_tail(take, rate, 1, bounds), "<i2")
+        center = voice.size + pause.size + breath.size // 2
+        np.testing.assert_array_equal(muted[center - rate // 20 : center + rate // 20], 0)
+        for case, audio in {
+            "attached fricative": pcm(voice, breath),
+            "detached sibilant": pcm(voice, pause, sibilant),
+            "short release": pcm(voice, pause, breath[:3600]),
+            "quiet syllable": pcm(voice, pause, voice * envelope / 24),
+            "whisper without voiced reference": pcm(noise * 4000, pause, breath),
+            "loud gasp": pcm(voice, pause, breath * 15),
+            "internal breath": pcm(voice, pause, breath, voice),
+            "silence": pcm(pause),
+        }.items():
+            with self.subTest(case=case):
+                self.assertIsNone(detect_tail(audio, rate, 1))
+
+        stereo = np.repeat(np.frombuffer(take, "<i2")[:, None], 2, axis=1)
+        self.assertEqual(bounds, detect_tail(stereo.tobytes(), rate, 2))
+        stereo[:, 1] = 0
+        self.assertIsNone(detect_tail(stereo.tobytes(), rate, 2))
+
+    def test_stereo_ramps_are_continuous_across_chunk_boundaries(self):
+        frames = np.tile(np.array([1000, -1000], dtype="<i2"), (1000, 1))
+        result = b"".join(
+            apply_tail(frames[i : i + 97].tobytes(), 24000, 2, (100, 900), offset=i)
+            for i in range(0, len(frames), 97)
+        )
+        actual = np.frombuffer(result, "<i2").reshape(-1, 2)
+        np.testing.assert_array_equal(actual[:101], frames[:101])
+        np.testing.assert_array_equal(actual[220], [500, -500])
+        np.testing.assert_array_equal(actual[340:660], 0)
+        np.testing.assert_array_equal(actual, actual[::-1])
+        cut = apply_tail(frames.tobytes(), 24000, 2, (100, 1000), ends_at_eof=True)
+        self.assertFalse(any(cut[340 * 4:]))
 
 
 if __name__ == "__main__":
