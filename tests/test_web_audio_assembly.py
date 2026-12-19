@@ -719,6 +719,45 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             session.flush()
             self.assertEqual(set(), _directed_segments(session, self.record.id, conversion, selected))
 
+    def test_directed_events_come_from_the_run_that_spoke_the_take(self):
+        from pandrator.web.workflow_output_assembly import _directed_segments
+
+        self._legacy_completed_run_assembly()
+        with self.database.session() as session:
+            source, target = session.scalars(select(AudioTake).limit(2)).all()
+            run = session.get(GenerationRun, source.generation_run_id)
+            run.settings_snapshot_json = {}
+            # A partial regenerate wrote its take into the run it repaired,
+            # and only its own snapshot holds the authored inhale.
+            repair = GenerationRun(
+                session_id=self.record.id, plan_revision_id=run.plan_revision_id,
+                sequence_number=2, status="completed",
+                settings_snapshot_json={"performance_snapshot": {"annotations": {
+                    source.generation_segment_id: {"annotation": {"events": [{"kind": "inhale"}]}},
+                }}},
+            )
+            session.add(repair)
+            session.flush()
+            source_artifact = session.get(Artifact, source.artifact_id)
+            source_artifact.metadata_json = {
+                **(source_artifact.metadata_json or {}), "generation_task_run_id": repair.id,
+            }
+            target.parent_take_id = source.id
+            target.kind = "rvc"
+            target.generation_run_id = None
+            session.flush()
+            source_segment = plan_blocks.block_by_id(session, source.generation_segment_id)
+            target_segment = plan_blocks.block_by_id(session, target.generation_segment_id)
+            spoken = [(source_segment, source, source_artifact)]
+            converted = [(target_segment, target, session.get(Artifact, target.artifact_id))]
+            self.assertEqual({source_segment.id}, _directed_segments(session, self.record.id, None, spoken))
+            self.assertEqual({target_segment.id}, _directed_segments(session, self.record.id, None, converted))
+            # The repaired run's annotations do not speak for the new take.
+            run.settings_snapshot_json, repair.settings_snapshot_json = repair.settings_snapshot_json, {}
+            session.flush()
+            self.assertEqual(set(), _directed_segments(session, self.record.id, None, spoken))
+            self.assertEqual(set(), _directed_segments(session, self.record.id, None, converted))
+
     def test_completed_run_breath_removal_mutes_only_the_reported_range(self):
         self._check_completed_run_breath_removal(24000, eligible=True)
 
