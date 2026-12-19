@@ -978,6 +978,51 @@ class MediaEditWorkflowTests(unittest.TestCase):
                 {"export_mode": "media", "audio_mode": "preserve"},
             )
 
+    def test_voiceover_without_an_edit_plan_exports_the_media_its_run_was_timed_to(
+        self,
+    ):
+        subtitle = self._cut_subtitle()
+        render = self._rendered_media("render-of-cut.mp4")
+        self._convert_to_voiceover()
+        with self.database.session() as unit:
+            unit.delete(unit.get_one(MediaEditPlan, self.plan["plan_id"]))
+        # The run was made from a plan over the uncut recording; the plan has
+        # moved to the cut since.
+        uncut_revision_id = self._speech_plan_from(self.transcription.id)
+        with self.database.session() as session:
+            run = GenerationRun(
+                session_id=self.record.id,
+                plan_revision_id=uncut_revision_id,
+                sequence_number=1,
+                status="completed",
+                settings_snapshot_json={},
+            )
+            session.add(run)
+            plan = session.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == self.record.id)
+            )
+            cut_revision = GenerationPlanRevision(
+                plan_id=plan.id,
+                revision_number=2,
+                settings_json={"_source_artifact_id": subtitle.id},
+                operation_json={},
+                content_hash="cut-speech-plan",
+            )
+            session.add(cut_revision)
+            session.flush()
+            plan.active_revision_id = cut_revision.id
+            run_id = run.id
+
+        settings = {"export_mode": "media", "audio_mode": "preserve"}
+        older_run = self.workflow.resolve_stage(
+            self.record.id, "export", {**settings, "generation_run_id": run_id}
+        ).payload["export_contract"]
+        self.assertEqual(self.original.id, older_run["source_artifact_id"])
+        current_plan = self.workflow.resolve_stage(
+            self.record.id, "export", settings
+        ).payload["export_contract"]
+        self.assertEqual(render.id, current_plan["source_artifact_id"])
+
     def test_voiceover_without_an_edit_plan_keeps_the_source_for_an_uncut_subtitle(
         self,
     ):

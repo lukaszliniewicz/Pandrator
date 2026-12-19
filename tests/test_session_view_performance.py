@@ -943,6 +943,15 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 repair_job.project_id = ownership.project_id
                 session.add(repair_job)
             sessions.append(session_id)
+        # A run that kept earlier audio for some blocks gets no second pass.
+        partial_id, (partial_run_id,) = voiceover(1)
+        with self.database.session() as session:
+            session.get(GenerationRun, partial_run_id).settings_snapshot_json = {
+                "tts": {"voice": "partial", **early},
+                "generation_selection_scope": "blocks",
+                **pad,
+            }
+        sessions.append(partial_id)
         return sessions
 
     def _compact_pairs(self, session_id):

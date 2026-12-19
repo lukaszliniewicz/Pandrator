@@ -605,17 +605,22 @@ def resolve_workflow_stage_in_session(
             from .output_media_source import render_source
             from .subtitle_media import is_cut_derived, resolve_subtitle_media
 
-            speech_plan = session.scalar(
-                select(GenerationPlan).where(GenerationPlan.session_id == session_id)
+            # The audio is timed to the plan of the run being exported, which
+            # may be older than the active plan.
+            exported_run_id = str(flattened.get("generation_run_id") or "").strip()
+            exported_run = (
+                session.get(GenerationRun, exported_run_id) if exported_run_id else None
             )
-            speech_revision = (
-                session.get(GenerationPlanRevision, speech_plan.active_revision_id)
-                if speech_plan is not None and speech_plan.active_revision_id
-                else None
-            )
-            subtitle_id = plan_source_artifact_id(
-                session, speech_revision.id if speech_revision is not None else None
-            )
+            if exported_run is not None and exported_run.session_id == session_id:
+                speech_revision_id = exported_run.plan_revision_id
+            else:
+                speech_plan = session.scalar(
+                    select(GenerationPlan).where(GenerationPlan.session_id == session_id)
+                )
+                speech_revision_id = (
+                    speech_plan.active_revision_id if speech_plan is not None else None
+                )
+            subtitle_id = plan_source_artifact_id(session, speech_revision_id or None)
             subtitle = session.get(Artifact, subtitle_id) if subtitle_id else None
             if subtitle is not None and is_cut_derived(session, session_id, subtitle):
                 export_source = render_source(

@@ -1068,6 +1068,10 @@ class GenerationHistoryReader:
             kind = "regroup"
         elif EARLY_REPAIR_REASON in reasons:
             kind = "repair"
+        elif repair_job is not None:
+            # An explicit timing repair with nothing staged yet: the request
+            # names the pass, whatever the root run would have chosen.
+            kind = "repair"
         elif not versions:
             # Zero children (e.g. repair enabled but nothing staged yet):
             # fall back to the immutable root snapshot's second-pass
