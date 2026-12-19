@@ -157,6 +157,67 @@ class StreamingAudioAssemblyTests(unittest.TestCase):
                     self.assertEqual(reference.getnframes(), result.getnframes())
                     self.assertTrue(reference.readframes(frames) == result.readframes(frames))
 
+    def test_fades_with_breath_removal_on_matching_wav_equal_the_ffmpeg_path(self):
+        rate = 24000
+        t = np.arange(rate // 2) / rate
+        voice = 6000 * np.sin(2 * np.pi * 180 * t)
+        pause = np.zeros(rate // 4)
+        noise = np.random.default_rng(73).normal(size=t.size)
+        breath = np.convolve(noise, [75, 120, 75], mode="same") * np.sin(2 * np.pi * t) ** 2
+        take = np.concatenate([voice, pause, breath, pause]).astype("<i2")
+        expected_ms = round(take.size * 1000 / rate)
+        direct_copy = audio_assembly._copy_direct_pcm_wav
+
+        def through_ffmpeg(source, writer, **kwargs):
+            # The streaming loop passes fades only for the original take, so
+            # declining that call sends the take through FFmpeg first.
+            if kwargs.get("fades") is not None:
+                return None
+            return direct_copy(source, writer, **kwargs)
+
+        # fade in ms, fade out ms, whether the breath must be found
+        for fade_in_ms, fade_out_ms, found in ((0, 0, True), (20, 30, True), (20, 400, False)):
+            with (
+                self.subTest(fade_in_ms=fade_in_ms, fade_out_ms=fade_out_ms),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                source = root / "take.wav"
+                with wave.open(str(source), "wb") as writer:
+                    writer.setparams((1, 2, rate, 0, "NONE", ""))
+                    writer.writeframes(take.tobytes())
+                plan = build_audio_assembly_plan(
+                    [
+                        AudioAssemblyPart(
+                            source,
+                            expected_ms,
+                            fade_in_ms=fade_in_ms,
+                            fade_out_ms=fade_out_ms,
+                            remove_breath=True,
+                        )
+                    ],
+                    output_format="wav",
+                    sample_rate_hz=rate,
+                    channels=1,
+                )
+                with mock.patch.object(
+                    audio_assembly, "run_media_process", side_effect=AssertionError("FFmpeg started")
+                ):
+                    direct = assemble_audio_plan(plan, root / "direct.wav", backend=STREAMING_BACKEND)
+                with mock.patch.object(audio_assembly, "_copy_direct_pcm_wav", side_effect=through_ffmpeg):
+                    reference = assemble_audio_plan(plan, root / "ffmpeg.wav", backend=STREAMING_BACKEND)
+                if found:
+                    self.assertIsNotNone(direct.breath_ranges[0])
+                self.assertEqual(reference.breath_ranges, direct.breath_ranges)
+                with (
+                    wave.open(str(root / "ffmpeg.wav")) as expected,
+                    wave.open(str(root / "direct.wav")) as result,
+                ):
+                    self.assertEqual(expected.getnframes(), result.getnframes())
+                    self.assertTrue(
+                        expected.readframes(expected.getnframes()) == result.readframes(result.getnframes())
+                    )
+
     def test_streaming_encoder_supports_every_output_container(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
