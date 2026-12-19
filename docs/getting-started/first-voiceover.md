@@ -49,7 +49,8 @@ or create alternate takes rather than overwriting the subtitle track.
 
 In **Block settings**, enable **Reduce speech getting ahead of subtitles** if
 short speech is finishing too early within its subtitle window.
-After a complete generation run, Pandrator checks multi-cue blocks that finish
+After a generation run that renders every block (the first run, or a later one
+that keeps none of the earlier audio), Pandrator checks multi-cue blocks that finish
 at least one second and 20% early by default, accounting for the configured start delay.
 Open **Repair thresholds** to adjust these two limits, the minimum timing
 improvement (1000 ms), and the minimum cue span per new block (1000 ms).

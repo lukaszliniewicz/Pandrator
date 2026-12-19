@@ -129,6 +129,15 @@ def _lineage_artifacts(
     return cut_ancestors, list(explicit_media.values())
 
 
+def is_cut_derived(session: Session, session_id: str, artifact: Artifact) -> bool:
+    """Whether a subtitle artifact descends from a cut media edit."""
+
+    cut_ancestors, _explicit_media = _lineage_artifacts(
+        session, session_id, artifact
+    )
+    return bool(cut_ancestors)
+
+
 def resolve_subtitle_media(
     session: Session,
     session_id: str,

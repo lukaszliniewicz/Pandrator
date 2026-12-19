@@ -101,6 +101,22 @@ if TYPE_CHECKING:
 OUTPUT_ASSEMBLY_ALGORITHM_VERSION = 2
 # Assemblies stored before the version field existed predate version 2.
 LEGACY_OUTPUT_ASSEMBLY_ALGORITHM_VERSION = 1
+# Segment changes that alter what an assembly renders, so its stored output no
+# longer matches the plan.
+_ASSEMBLY_CHANGE_KEYS = frozenset(
+    {
+        "text",
+        "optimized_text",
+        "speech_plan",
+        "node_kind",
+        "paragraph_break_after",
+        "voice_id",
+        "voice",
+        "language",
+        "silence_after_ms",
+        "removed",
+    }
+)
 
 
 def output_assembly_settings_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
@@ -918,19 +934,7 @@ class GenerationService(GenerationHistoryReader):
                 )
             for take in takes:
                 take.status = "stale"
-        assembly_changed = any(
-            key in changes
-            for key in (
-                "text",
-                "node_kind",
-                "paragraph_break_after",
-                "voice_id",
-                "voice",
-                "language",
-                "silence_after_ms",
-                "removed",
-            )
-        )
+        assembly_changed = not _ASSEMBLY_CHANGE_KEYS.isdisjoint(changes)
         if mark_assemblies and assembly_changed:
             plan_revision = session.get(GenerationPlanRevision, segment.plan_revision_id)
             plan = session.get(GenerationPlan, plan_revision.plan_id) if plan_revision else None
@@ -1170,24 +1174,14 @@ class GenerationService(GenerationHistoryReader):
         ).all():
             completed_takes_by_segment.setdefault(take.generation_segment_id, []).append(take)
 
-        assembly_keys = {
-            "text",
-            "optimized_text",
-            "speech_plan",
-            "node_kind",
-            "paragraph_break_after",
-            "voice_id",
-            "voice",
-            "language",
-            "silence_after_ms",
-            "removed",
-        }
         assembly_changed = False
         results = []
         for item in updates:
             segment = segments[str(item["id"])]
             changes = dict(item["changes"])
-            assembly_changed = assembly_changed or bool(assembly_keys.intersection(changes))
+            assembly_changed = assembly_changed or bool(
+                _ASSEMBLY_CHANGE_KEYS.intersection(changes)
+            )
             results.append(
                 self._apply_segment_changes(
                     session,
@@ -2317,6 +2311,19 @@ class GenerationService(GenerationHistoryReader):
         inherit_edit_copy_audio(session, plan_revision_id)
         snapshot["generation_selection_guards"] = capture_selection_guards(session, plan_revision_id)
         snapshot["generation_request_segment_ids"] = list(requested_segment_ids)
+        # Recorded once, when the run is created, whether it renders the whole
+        # plan or only some of it: named blocks, or an automatic selection
+        # that kept existing takes. Readers of the second-pass decision use
+        # this instead of inferring it from the request's id list, which an
+        # automatic selection expands to every block it will render.
+        if (
+            prepared.get("explicit_segment_ids")
+            or (prepared.get("missing_only") and prepared.get("preserved_take_ids"))
+            or (prepared.get("stale_only") and prepared.get("reusable_take_ids"))
+        ):
+            snapshot["generation_selection_scope"] = "blocks"
+        else:
+            snapshot["generation_selection_scope"] = "plan"
         if prepared.get("stale_only"):
             snapshot["stale_only"] = True
         if prepared.get("missing_only"):

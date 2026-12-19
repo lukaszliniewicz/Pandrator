@@ -580,19 +580,47 @@ def resolve_workflow_stage_in_session(
         export_source = context.resolve_media_source(session, session_id)
         # Converting an edited recording to voiceover retains its cut
         # timeline. Export must keep using the matching render.
-        if record.workflow_kind == "media_edit" or (
+        voiceover_media_export = (
             record.workflow_kind == "voiceover"
-            and media_edit_plan is not None
             and context.normalize_export_mode(
                 flattened.get("export_mode"),
                 workflow_kind=record.workflow_kind,
-            ) in {"media", "audio"}
+            )
+            in {"media", "audio"}
+        )
+        if record.workflow_kind == "media_edit" or (
+            voiceover_media_export and media_edit_plan is not None
         ):
             from .output_media_source import resolve_output_media_source
 
             if media_edit_plan is None:
                 raise ValueError("Render and review the media edit before exporting it.")
             export_source = resolve_output_media_source(session, session_id).source
+        elif voiceover_media_export:
+            # A session without an edit plan (a fork that left the media
+            # assets behind, for instance) still speaks over the cut its
+            # subtitle was made from: export that edit's render, or refuse
+            # rather than muxing the uncut recording.
+            from .artifact_lineage import plan_source_artifact_id
+            from .output_media_source import render_source
+            from .subtitle_media import is_cut_derived, resolve_subtitle_media
+
+            speech_plan = session.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == session_id)
+            )
+            speech_revision = (
+                session.get(GenerationPlanRevision, speech_plan.active_revision_id)
+                if speech_plan is not None and speech_plan.active_revision_id
+                else None
+            )
+            subtitle_id = plan_source_artifact_id(
+                session, speech_revision.id if speech_revision is not None else None
+            )
+            subtitle = session.get(Artifact, subtitle_id) if subtitle_id else None
+            if subtitle is not None and is_cut_derived(session, session_id, subtitle):
+                export_source = render_source(
+                    resolve_subtitle_media(session, session_id, subtitle)
+                )
         payload["export_contract"] = context.build_export_contract(
             workflow_kind=record.workflow_kind,
             settings=flattened,
