@@ -1865,7 +1865,17 @@
 
   async function continueTimingRepair() {
     const target = repairHistoryRun;
-    if (!target) return;
+    if (!target || inspectorPending) return;
+    // An accepted repair replaces the active revision and closes the
+    // inspector, so an unsaved draft is saved or discarded first, as for a
+    // generation start.
+    if (inspectorDirty) {
+      inspector?.requestClose(() => {
+        closeInspector();
+        void continueTimingRepair();
+      });
+      return;
+    }
     loading = true;
     error = '';
     try {

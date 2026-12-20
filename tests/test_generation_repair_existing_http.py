@@ -11,10 +11,12 @@ from pandrator.web.models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
+    GenerationSegment,
     Job,
     utcnow,
 )
 from pandrator.web.projects.models import Project
+from pandrator.web.repair_continuation import interrupted_repair_pass
 from tests.test_evidence_access_routes import body
 from tests.test_generation_workspace_access import project
 from tests.test_google_design_workspace_http import case as case  # noqa: F401
@@ -306,6 +308,140 @@ def _interrupt_repair_pass(design, p, *, thresholds=None) -> dict:
             "child_id": child.id,
             "job_id": interrupted.id,
         }
+
+
+def _stage_attempt(design, p, *, ordinal: int, status: str) -> None:
+    """Add one later staged repair attempt with the given outcome."""
+
+    with design.case.database.immediate_session() as session:
+        root = session.get(GenerationRun, p.run_id)
+        plan = session.scalar(
+            select(GenerationPlan).where(GenerationPlan.session_id == root.session_id)
+        )
+        base = session.get(GenerationPlanRevision, root.plan_revision_id)
+        number = int(
+            session.scalar(
+                select(func.max(GenerationPlanRevision.revision_number)).where(
+                    GenerationPlanRevision.plan_id == plan.id
+                )
+            )
+            or 0
+        ) + 1
+        session.add(
+            GenerationPlanRevision(
+                plan_id=plan.id,
+                parent_revision_id=base.id,
+                source_revision_id=base.source_revision_id,
+                revision_number=number,
+                settings_json={},
+                content_hash=f"attempt-{number}",
+                operation_json={
+                    "action": "split",
+                    "reason": "early_timing_repair",
+                    "source_generation_run_id": root.id,
+                    "repair_status": status,
+                    "source_block_ordinal": ordinal,
+                },
+            )
+        )
+
+
+def _root_block(design, p, ordinal: int) -> str:
+    with design.case.database.snapshot_session() as session:
+        root = session.get(GenerationRun, p.run_id)
+        block = session.scalar(
+            select(GenerationSegment.id).where(
+                GenerationSegment.plan_revision_id == root.plan_revision_id,
+                GenerationSegment.ordinal == ordinal,
+            )
+        )
+    assert block is not None
+    return block
+
+
+@pytest.mark.parametrize("status", ["pending", "stopped", "failed"])
+def test_an_attempt_cut_off_before_its_decision_is_tried_again(design, status):
+    # The pass accepted block 0, staged block 1 and stopped before deciding
+    # it: the continuation resumes after block 0, so block 1 is checked.
+    p = _ready(design)
+    _interrupt_repair_pass(design, p)
+    _stage_attempt(design, p, ordinal=1, status=status)
+    with design.case.database.snapshot_session() as session:
+        found = interrupted_repair_pass(session, p.run_id)
+    assert found is not None
+    assert found.resume_after_source_id == _root_block(design, p, 0)
+
+
+def test_an_earlier_pass_that_accepted_nothing_lends_no_position(design):
+    # An earlier pass rejected block 1 on its merits and accepted nothing, so
+    # a new pass started again; it accepted block 0 and stopped.
+    p = _ready(design)
+    _stage_attempt(design, p, ordinal=1, status="not_applied")
+    _interrupt_repair_pass(design, p)
+    with design.case.database.snapshot_session() as session:
+        found = interrupted_repair_pass(session, p.run_id)
+    assert found is not None
+    assert found.resume_after_source_id == _root_block(design, p, 0)
+
+
+def test_a_workflow_receipt_that_completed_the_pass_ends_it(design):
+    # A workflow-driven root keeps its pass receipt in its stage list.
+    p = _ready(design)
+    _interrupt_repair_pass(design, p)
+    with design.case.database.immediate_session() as session:
+        project_row = session.get(Project, p.source["project_id"])
+        workflow = Job(
+            workspace_id=project_row.workspace_id,
+            project_id=p.source["project_id"],
+            session_id=p.source["id"],
+            kind="workflow.continue",
+            status="succeeded",
+            payload_json={"session_id": p.source["id"]},
+            result_json={
+                "artifacts": [
+                    {"stage": "generation", "repair_completed": True, "repaired_blocks": 1}
+                ]
+            },
+            attempts=1,
+        )
+        session.add(workflow)
+        session.flush()
+        session.get(GenerationRun, p.run_id).job_id = workflow.id
+    with design.case.database.snapshot_session() as session:
+        assert interrupted_repair_pass(session, p.run_id) is None
+
+
+@pytest.mark.parametrize("status", ["canceled", "failed"])
+def test_a_root_that_is_not_completed_refuses_and_is_not_offered(design, status):
+    p = _ready(design)
+    _interrupt_repair_pass(design, p)
+    with design.case.database.immediate_session() as session:
+        session.get(GenerationRun, p.run_id).status = status
+    error = body(
+        design.users.owner.post(
+            f"/api/v1/generation-runs/{p.run_id}/repair-timing",
+            json={},
+            headers=design.users.oh,
+        ),
+        409,
+    )["error"]
+    assert error["message"] == (
+        "Timing repair requires a completed voiceover on its active speech plan."
+    )
+
+
+def test_a_paused_root_is_not_offered_the_continuation(design):
+    p = _ready(design)
+    _interrupt_repair_pass(design, p)
+    run_url = f"/api/v1/generation-runs/{p.run_id}"
+    listed = body(design.users.owner.get(run_url, headers=design.users.oh), 200)
+    assert listed["timing_repair"]["continuable"] is True
+    with design.case.database.immediate_session() as session:
+        root = session.get(GenerationRun, p.run_id)
+        root.status = "paused"
+        root.pause_requested = True
+    listed = body(design.users.owner.get(run_url, headers=design.users.oh), 200)
+    assert listed["timing_repair"]["continuable"] is False
 
 
 def test_timing_repair_continues_an_interrupted_pass(design):

@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.repair_markers import (
@@ -67,6 +67,10 @@ REPAIR_THRESHOLD_KEYS = (
 
 #: How far a run chain is followed before it is treated as malformed.
 _MAX_CHAIN = 64
+
+#: Attempt outcomes that are a decision about the block. A pending, stopped or
+#: failed attempt was cut off before one, so its block is tried again.
+SETTLED_ATTEMPT_STATUSES = frozenset({"applied", "not_applied"})
 
 
 def pass_receipt(result: Any) -> dict[str, Any]:
@@ -206,26 +210,23 @@ def _chain_to_root(
 def _resume_after(
     session: Session, root: GenerationRun
 ) -> str | None:
-    """The last block of the root's revision this pass attempted.
+    """The block of the root's revision after which this pass resumes.
 
-    Each attempt stages one revision whose operation records the ordinal of
-    the block it split, taken from the root's own block list, so the highest
-    ordinal names the attempt furthest through the pass. A rejected attempt
-    restores the placement and the loop moves on, which is why a rejection
-    also marks a position the continuation must not revisit.
+    Each attempt stages one revision that records the ordinal of the block it
+    split, taken from the root's own block list, and later the attempt's
+    outcome. The latest attempt that reached a decision (accepted, or rejected
+    on its merits) is where the pass resumes, so an attempt cut off before its
+    decision is tried again instead of skipped. Taking the latest by revision
+    number, not the highest ordinal, keeps an earlier pass that accepted
+    nothing and was started again from lending this one its position.
     """
 
     revision = session.get(GenerationPlanRevision, root.plan_revision_id)
     if revision is None:
         return None
-    ordinal = session.scalar(
-        select(
-            func.max(
-                GenerationPlanRevision.operation_json[
-                    "source_block_ordinal"
-                ].as_integer()
-            )
-        ).where(
+    attempts = session.execute(
+        select(GenerationPlanRevision.operation_json)
+        .where(
             GenerationPlanRevision.plan_id == revision.plan_id,
             GenerationPlanRevision.operation_json["reason"].as_string()
             == EARLY_REPAIR_REASON,
@@ -234,6 +235,16 @@ def _resume_after(
             ].as_string()
             == root.id,
         )
+        .order_by(GenerationPlanRevision.revision_number.desc())
+    ).scalars()
+    ordinal = next(
+        (
+            operation.get("source_block_ordinal")
+            for operation in attempts
+            if isinstance(operation, dict)
+            and operation.get("repair_status") in SETTLED_ATTEMPT_STATUSES
+        ),
+        None,
     )
     if type(ordinal) is not int:
         return None
@@ -244,6 +255,26 @@ def _resume_after(
             GenerationSegment.removed.is_(False),
         )
     )
+
+
+def continuation_refusal(root: GenerationRun) -> str | None:
+    """Why the root's state refuses a continuation now, or ``None``.
+
+    Admission refuses with this message and history offers the continuation
+    only without one, so the button never leads to a refusal. The worker runs
+    a continuation only for a completed root.
+    """
+
+    if root.status == "paused" or root.pause_requested:
+        return "This voiceover is paused. Resume it to continue its timing repair."
+    if root.status in {"queued", "running", "pausing"}:
+        # The automatic pass runs inside the generation job, which holds the
+        # root here until the pass ends; a second request would only queue
+        # behind it and fail.
+        return "This voiceover is still running. Its timing repair continues on its own."
+    if root.status != "completed":
+        return "Timing repair requires a completed voiceover on its active speech plan."
+    return None
 
 
 def interrupted_repair_pass(session: Session, run_id: str) -> InterruptedPass | None:
@@ -278,7 +309,10 @@ def interrupted_repair_pass(session: Session, run_id: str) -> InterruptedPass | 
     generation_jobs = _jobs_of_kind(
         session, root.session_id, GENERATION_JOB_KIND, root.id
     )
-    for job in (*repair_jobs, *generation_jobs):
+    # The root's own job may be a workflow continuation, whose receipt sits in
+    # its stage list and which names no generation run in its payload.
+    root_job = session.get(Job, root.job_id) if root.job_id else None
+    for job in (*repair_jobs, *generation_jobs, *([root_job] if root_job else [])):
         if pass_completed(job.result_json):
             return None
     chain = _active_chain(session, root, plan.active_revision_id)
@@ -305,6 +339,8 @@ def interrupted_repair_pass(session: Session, run_id: str) -> InterruptedPass | 
 
 __all__ = [
     "GENERATION_JOB_KIND",
+    "SETTLED_ATTEMPT_STATUSES",
+    "continuation_refusal",
     "InterruptedPass",
     "PASS_RECEIPT_KEYS",
     "REPAIR_JOB_KIND",

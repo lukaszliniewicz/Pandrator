@@ -38,6 +38,7 @@ from .models import (
 )
 from .repair_continuation import (
     REPAIR_RECEIPT_KEYS,
+    continuation_refusal,
     interrupted_repair_pass,
     pass_receipt,
 )
@@ -1375,7 +1376,9 @@ class GenerationHistoryReader:
                 run,
                 job,
                 repair_job=repair_job,
-                continuable=interrupted_repair_pass(session, run.id) is not None,
+                # Offered only where admission would accept it.
+                continuable=continuation_refusal(run) is None
+                and interrupted_repair_pass(session, run.id) is not None,
             )
             payload["timing_repair"] = timing_repair
             if repair_active:

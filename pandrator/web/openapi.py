@@ -227,7 +227,7 @@ def build_openapi_document() -> dict:
             },
             "generation_run_id": {
                 "type": "string",
-                "description": "Root of the pass: the completed run the repair was requested for, or the root of the interrupted pass a continuation picks up.",
+                "description": "Run the repair was requested for. A continuation may be requested on the pass's root or on the child it accepted; its job names the root either way.",
             },
             "session_id": {"type": "string"},
             "status": {

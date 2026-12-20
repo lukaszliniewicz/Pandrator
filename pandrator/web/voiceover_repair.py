@@ -677,22 +677,23 @@ def _continuation_state(
     split_originals = {
         original for original, ids in descendants.items() if len(ids) > 1
     }
-    active_by_block = {
-        segment.id: group for group in active_groups for segment in group.segments
+    # A group holds one take path per block, in block order. Map each active
+    # block to its own path: two blocks of one group must not bring the whole
+    # group twice.
+    path_by_block = {
+        segment.id: path
+        for group in active_groups
+        if len(group.segments) == len(group.paths)
+        for segment, path in zip(group.segments, group.paths, strict=True)
     }
     for group in groups:
         if any(len(descendants.get(segment.id) or ()) != 1 for segment in group.segments):
             continue
-        measured: list[TimingGroup] = []
-        for segment in group.segments:
-            replaced = active_by_block.get(current_ids.get(segment.id, ""))
-            if replaced is None:
-                break
-            measured.append(replaced)
-        else:
-            paths = [path for item in measured for path in item.paths]
-            if len(paths) == len(group.paths):
-                group.paths = paths
+        paths = [
+            path_by_block.get(current_ids.get(segment.id, "")) for segment in group.segments
+        ]
+        if len(paths) == len(group.paths) and all(path is not None for path in paths):
+            group.paths = [path for path in paths if path is not None]
     entry_cursors: dict[int, int] = {}
     cursor = (
         _place_group_run(

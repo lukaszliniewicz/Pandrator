@@ -2442,7 +2442,7 @@ class GenerationService(GenerationHistoryReader):
     def request_timing_repair_in_session(
         self, session: Session, run_id: str, *, preview: bool = False
     ) -> dict[str, Any]:
-        from .repair_continuation import interrupted_repair_pass
+        from .repair_continuation import continuation_refusal, interrupted_repair_pass
         from .settings_policy import repair_thresholds
 
         require_generation_resource_access(
@@ -2473,17 +2473,9 @@ class GenerationService(GenerationHistoryReader):
                 raise ValueError(
                     "Timing repair requires a completed voiceover on its active speech plan."
                 )
-            if root.status == "paused" or root.pause_requested:
-                raise ValueError(
-                    "This voiceover is paused. Resume it to continue its timing repair."
-                )
-            if root.status in {"queued", "running", "pausing"}:
-                # The automatic pass runs inside the generation job, which
-                # holds the root here until the pass ends; a second request
-                # would only queue behind it and fail.
-                raise ValueError(
-                    "This voiceover is still running. Its timing repair continues on its own."
-                )
+            refusal = continuation_refusal(root)
+            if refusal is not None:
+                raise ValueError(refusal)
             if active.audio_version_json is not None:
                 raise ValueError(
                     "Timing repair requires a completed voiceover on its active speech plan."

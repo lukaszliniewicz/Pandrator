@@ -705,6 +705,83 @@ def delete_managed_reference(
     return False
 
 
+def check_credential_reference(
+    session: Session,
+    database: Database,
+    paths: DataPaths,
+    *,
+    key: str,
+    current_reference: object = "",
+    backend: object = "database",
+    locator: object = "",
+    secret_value: object = "",
+    delete_previous: bool = False,
+    workspace_id: str | None = None,
+) -> None:
+    """Refuse what ``configure_credential_reference`` would refuse, writing nothing.
+
+    A batch of connections runs this for every record before any of them
+    writes, so a later invalid record cannot leave an earlier one's keyring
+    value behind when the database rolls back. Only the outcome of the write
+    itself (the keyring's own verification) is left to configuration.
+    """
+
+    namespace = credential_namespace(session, workspace_id)
+    selected = str(backend or "database").strip().lower()
+    current = str(current_reference or "").strip()
+    submitted = str(secret_value or "").strip()
+    if selected not in {"database", "environment", "keyring", "file"}:
+        raise ValueError(
+            "Credential storage must be database, environment, keyring, or file."
+        )
+    if (
+        delete_previous
+        and current
+        and not namespace.host_credentials_allowed
+        and credential_backend(current) in {"environment", "keyring", "file"}
+    ):
+        raise ValueError(_HOST_CREDENTIAL_REQUIRED)
+    if selected != "database" and not namespace.host_credentials_allowed:
+        raise ValueError(_HOST_CREDENTIAL_REQUIRED)
+    if selected == "keyring" and not submitted:
+        desired = keyring_reference(key)
+        if current != desired:
+            raise ValueError(
+                "Enter the credential value before moving it to the operating-system store."
+            )
+        if not resolve_secret_reference(
+            database, paths, desired, workspace_id=namespace.workspace_id
+        ).configured:
+            raise ValueError(
+                "The operating-system credential store does not contain this credential."
+            )
+    elif selected == "environment":
+        if submitted:
+            raise ValueError(
+                "Do not send a credential value when using an environment variable."
+            )
+        if not resolve_secret_reference(
+            database,
+            paths,
+            environment_reference(locator),
+            workspace_id=namespace.workspace_id,
+        ).configured:
+            raise ValueError(
+                "That environment variable is not available to this Pandrator process. "
+                "Set it for the launching account, restart Pandrator, and try again."
+            )
+    elif selected == "file":
+        if submitted:
+            raise ValueError("Do not send a credential value when using a secret file.")
+        if not resolve_secret_reference(
+            database,
+            paths,
+            secret_file_reference(locator),
+            workspace_id=namespace.workspace_id,
+        ).configured:
+            raise ValueError("The secret file does not contain a usable value.")
+
+
 def configure_credential_reference(
     session: Session,
     database: Database,
@@ -727,23 +804,22 @@ def configure_credential_reference(
     still use them.
     """
 
+    check_credential_reference(
+        session,
+        database,
+        paths,
+        key=key,
+        current_reference=current_reference,
+        backend=backend,
+        locator=locator,
+        secret_value=secret_value,
+        delete_previous=delete_previous,
+        workspace_id=workspace_id,
+    )
     namespace = credential_namespace(session, workspace_id)
     selected = str(backend or "database").strip().lower()
     current = str(current_reference or "").strip()
     submitted = str(secret_value or "").strip()
-    if selected not in {"database", "environment", "keyring", "file"}:
-        raise ValueError(
-            "Credential storage must be database, environment, keyring, or file."
-        )
-    if (
-        delete_previous
-        and current
-        and not namespace.host_credentials_allowed
-        and credential_backend(current) in {"environment", "keyring", "file"}
-    ):
-        raise ValueError(_HOST_CREDENTIAL_REQUIRED)
-    if selected != "database" and not namespace.host_credentials_allowed:
-        raise ValueError(_HOST_CREDENTIAL_REQUIRED)
     desired: str | None
 
     if selected == "database":
@@ -1245,14 +1321,22 @@ def _prepare_tts_settings_for_storage(
         if submitted_key and normalized_id == "vertex_ai":
             validate_vertex_service_account_json(submitted_key)
         if requested_backend is not None or submitted_key:
-            # configure_credential_reference rejects an unknown backend; do it
-            # here, before any record of the batch has written a credential.
-            if str(requested_backend or "database").strip().lower() not in {
-                "database", "environment", "keyring", "file"
-            }:
-                raise ValueError(
-                    "Credential storage must be database, environment, keyring, or file."
-                )
+            # Everything configuration would refuse is refused here, before
+            # any record of the batch has written a credential.
+            check_credential_reference(
+                session,
+                database,
+                paths,
+                key=tts_service_credential_key(normalized_id),
+                current_reference=str(
+                    previous_record.get("secret_ref") or existing_reference
+                ),
+                backend=requested_backend or "database",
+                locator=requested_locator,
+                secret_value=submitted_key,
+                delete_previous=delete_previous,
+                workspace_id=workspace_id,
+            )
         elif existing_reference and not clear_key:
             # A kept reference is what the workspace validators must see; no
             # credential is configured for it again.
@@ -1493,14 +1577,26 @@ def _prepare_stt_settings_for_storage(
             # read or copy the stored secret.
             existing_reference = database_reference(stt_service_credential_key(normalized_id))
         if requested_backend is not None or submitted_key:
-            # configure_credential_reference rejects an unknown backend; do it
-            # here, before any record of the batch has written a credential.
-            if str(requested_backend or "database").strip().lower() not in {
-                "database", "environment", "keyring", "file"
-            }:
-                raise ValueError(
-                    "Credential storage must be database, environment, keyring, or file."
-                )
+            # Everything configuration would refuse is refused here, before
+            # any record of the batch has written a credential.
+            check_key = stt_service_credential_key(normalized_id)
+            check_credential_reference(
+                session,
+                database,
+                paths,
+                key=check_key,
+                current_reference=str(
+                    previous_record.get("secret_ref") or existing_reference
+                ),
+                backend=requested_backend or "database",
+                locator=requested_locator,
+                secret_value=submitted_key,
+                delete_previous=delete_previous
+                and not _stt_credential_key_in_use(
+                    check_key, credential_consumer_ids, excluding=normalized_id
+                ),
+                workspace_id=workspace_id,
+            )
         elif existing_reference and not clear_key:
             # A kept reference is what the workspace validators must see; no
             # credential is configured for it again.

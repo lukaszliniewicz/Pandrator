@@ -2809,3 +2809,41 @@ class VoiceoverRepairTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_continuation_adopts_each_blocks_refreshed_take_in_a_shared_group(monkeypatch):
+    # Two blocks of one timing group map to two descendants that also share
+    # an active group: each block takes its own refreshed path.
+    from contextlib import nullcontext
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from pandrator.web import voiceover_repair as vr
+
+    def block(identifier):
+        return SimpleNamespace(id=identifier)
+
+    root_group = vr.TimingGroup(
+        [block("s1"), block("s2")], [Path("old-1.wav"), Path("old-2.wav")], 0, 4000, [0, 1]
+    )
+    active_group = vr.TimingGroup(
+        [block("d1"), block("d2")], [Path("new-1.wav"), Path("new-2.wav")], 0, 4000, [0, 1]
+    )
+    monkeypatch.setattr(
+        vr, "_lineage_descendants", lambda *_args: {"s1": ["d1"], "s2": ["d2"]}
+    )
+    monkeypatch.setattr(vr, "_load_groups", lambda *_args, **_kwargs: ([active_group], {}))
+    monkeypatch.setattr(vr, "_resume_index", lambda *_args: 1)
+    monkeypatch.setattr(vr, "_place_group_run", lambda *_args, **_kwargs: 0)
+    handler = SimpleNamespace(database=SimpleNamespace(session=nullcontext))
+    state = vr._continuation_state(
+        handler,
+        SimpleNamespace(active_run_id="active", resume_after_source_id="s1"),
+        "root",
+        [root_group],
+        {},
+        Path("."),
+        None,
+    )
+    assert state is not None
+    assert root_group.paths == [Path("new-1.wav"), Path("new-2.wav")]

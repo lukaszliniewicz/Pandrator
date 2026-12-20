@@ -9,9 +9,9 @@ Changes since [0.19.0](release-notes-0.19.0.md). An interrupted timing repair ca
 
 ## Timing repair
 
-- **An interrupted pass can be continued.** A timing repair pass that accepted one or more repairs and then stopped (a pause, a restart of its worker, a lost lease) left the voiceover's plan on the repaired block. A new request on the voiceover was refused because a repaired block held the plan, and a request on that block was refused because it was itself a repair, so the blocks after the stop were never checked (#990). A request on either now continues the same pass: the same voiceover and block list, the thresholds the pass began with, from the block after the last one it tried. Repairs already accepted are kept and not tried again; a block they split is walked past, not repaired twice.
+- **An interrupted pass can be continued.** A timing repair pass that accepted one or more repairs and then stopped (a pause, a restart of its worker, a lost lease) left the voiceover's plan on the repaired block. A new request on the voiceover was refused because a repaired block held the plan, and a request on that block was refused because it was itself a repair, so the blocks after the stop were never checked (#990). A request on either now continues the same pass: the same voiceover and block list, the thresholds the pass began with, from the block after the last one it tried. Repairs already accepted are kept and not tried again; a block they split is walked past, not repaired twice. A block whose attempt was cut off before its decision is tried again.
 - **The history offers the continuation.** The split / repair history shows **Continue timing repair** when a pass can be continued, and stops offering it once the continuation runs. Through the API and MCP, asking for a timing repair on the voiceover or on its repaired block gives the same job.
-- **A paused voiceover is resumed first.** A continuation request on a paused voiceover asks for it to be resumed, and resuming continues an automatic pass by itself. While the automatic pass is still running, a request is refused instead of queueing a second repair behind it.
+- **A paused voiceover is resumed first.** A continuation request on a paused voiceover asks for it to be resumed, and resuming continues an automatic pass by itself. While the automatic pass is still running, a request is refused instead of queueing a second repair behind it. A cancelled or failed voiceover is not offered a continuation.
 - **Pause and cancel work on the repaired block.** During a continuation, pausing or cancelling from the repaired block the plan shows stops the continuation. Cancelling leaves that block, which holds the current audio, as it was.
 - **A lost worker during the automatic pass** no longer marks the finished voiceover as failed: its audio was complete before the pass began. The pass's own state is recorded with the job, so it can be continued.
 
@@ -22,7 +22,7 @@ Changes since [0.19.0](release-notes-0.19.0.md). An interrupted timing repair ca
 
 ## Connections
 
-- **A refused save leaves the keyring as it was.** Saving speech or speech recognition connections wrote each key to the system keyring as it reached that connection. When a later connection made the save invalid, the database rolled back but the keyring kept the new key, and a connection sharing that keyring entry then used it. Every connection is now checked first, including its storage choice, and keys are written only when the whole save is valid.
+- **A refused save leaves the keyring as it was.** Saving speech or speech recognition connections wrote each key to the system keyring as it reached that connection. When a later connection made the save invalid, the database rolled back but the keyring kept the new key, and a connection sharing that keyring entry then used it. Every connection is now checked first, including its storage choice and whether the environment variable or secret file it names can be read, and keys are written only when the whole save is valid.
 
 ## Exports and the Output page
 

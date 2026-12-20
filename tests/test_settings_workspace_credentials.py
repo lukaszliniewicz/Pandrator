@@ -308,6 +308,57 @@ def test_a_later_invalid_record_leaves_no_keyring_value(
     assert keyring.values == {}
 
 
+@pytest.mark.parametrize("kind", ("tts", "stt"))
+@pytest.mark.parametrize(
+    "variable", ("PANDRATOR_TEST_UNSET_CREDENTIAL_6E1", "not a variable name")
+)
+def test_a_later_unusable_environment_record_leaves_no_keyring_value(
+    settings_credential_case: SettingsCredentialCase,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    variable: str,
+) -> None:
+    # A supported backend whose own checks fail (an unset or invalid
+    # environment variable) is refused before the batch writes anything.
+    case = settings_credential_case
+    keyring = _MemoryKeyring()
+    monkeypatch.setattr(
+        credentials, "_load_keyring", lambda: (keyring, SimpleNamespace(priority=1))
+    )
+    monkeypatch.delenv("PANDRATOR_TEST_UNSET_CREDENTIAL_6E1", raising=False)
+    first = {"api_key": "synthetic-first-write", "credential_backend": "keyring"}
+    later = {"credential_backend": "environment", "credential_reference": variable}
+    with case.database.session() as session:
+        with pytest.raises(ValueError):
+            if kind == "tts":
+                credentials.prepare_tts_settings_for_storage(
+                    session,
+                    case.database,
+                    case.paths,
+                    {
+                        "provider_configs": [
+                            {"id": "openai", **first},
+                            {"id": "gemini", **later},
+                        ]
+                    },
+                    {},
+                    workspace_id=case.workspaces["personal"],
+                )
+            else:
+                credentials.prepare_stt_settings_for_storage(
+                    session,
+                    case.database,
+                    case.paths,
+                    _stt_value(
+                        {"id": "azure_mai_transcribe_1_5", **first},
+                        {"id": "azure_mai_transcribe_2_5", **later},
+                    ),
+                    {},
+                    workspace_id=case.workspaces["personal"],
+                )
+    assert keyring.values == {}
+
+
 def test_hydration_uses_typed_session_owner_and_rejects_workspace_mismatch(
     settings_credential_case: SettingsCredentialCase,
 ) -> None:
