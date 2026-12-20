@@ -377,6 +377,106 @@ def _record_isolation_provenance(
         logger.warning("Could not record vocal-isolation provenance: %s", error)
 
 
+def _milliseconds(value: Any) -> int | None:
+    try:
+        return max(0, int(round(float(value))))
+    except (TypeError, ValueError):
+        return None
+
+
+def _audio_duration_ms(path: str | os.PathLike[str]) -> int | None:
+    """Read a WAV's duration, or None when the file is not readable as one."""
+
+    try:
+        import wave as _wave
+
+        with _wave.open(str(path), "rb") as source:
+            return int(source.getnframes() * 1000 / source.getframerate())
+    except Exception:
+        return None
+
+
+def _transcript_speech_spans(payload: Any) -> list[tuple[int, int]]:
+    """Read millisecond speech spans from a native or canonical transcript."""
+
+    if not isinstance(payload, dict):
+        return []
+    spans: list[tuple[int, int]] = []
+    native = payload.get("transcription")
+    if isinstance(native, list):
+        for item in native:
+            if not isinstance(item, dict) or not str(item.get("text") or "").strip():
+                continue
+            offsets = item.get("offsets")
+            if not isinstance(offsets, dict):
+                offsets = {}
+            start, end = _milliseconds(offsets.get("from")), _milliseconds(offsets.get("to"))
+            if start is not None and end is not None and end > start:
+                spans.append((start, end))
+    if spans:
+        return spans
+    segments = payload.get("segments")
+    if isinstance(segments, list):
+        for item in segments:
+            if not isinstance(item, dict) or not str(item.get("text") or "").strip():
+                continue
+            start, end = _milliseconds(item.get("start_ms")), _milliseconds(item.get("end_ms"))
+            if start is not None and end is not None and end > start:
+                spans.append((start, end))
+    return spans
+
+
+def _language_check_metadata(
+    payload: Any,
+    *,
+    transcribe_path: str,
+    settings: dict[str, Any],
+    ffmpeg_executable: str,
+    crispasr_executable: str,
+    run_func: Callable[..., Any],
+    cancel_event: threading.Event | None,
+) -> dict[str, Any]:
+    """Detect the language across a finished transcript; never fails the run."""
+
+    from .stt_language_detection import (
+        detect_window_languages,
+        select_language_check_windows,
+        summarize_language_check,
+    )
+
+    spans = _transcript_speech_spans(payload)
+    duration_ms = _audio_duration_ms(transcribe_path) or max(
+        (end for _start, end in spans), default=0
+    )
+    windows = select_language_check_windows(spans, duration_ms)
+    if not windows:
+        return summarize_language_check([])
+    try:
+        results = detect_window_languages(
+            transcribe_path,
+            windows,
+            settings=settings,
+            excerpt_func=extract_audio_excerpt,
+            cancel_event=cancel_event,
+            ffmpeg_executable=ffmpeg_executable,
+            crispasr_executable=crispasr_executable,
+            run_func=run_func,
+        )
+    except ProcessCancelled:
+        raise
+    except Exception as error:
+        reason = (str(error) or type(error).__name__)[:200]
+        logger.info("Language check unavailable: %s", reason)
+        return {"status": "unavailable", "reason": reason}
+    if all(item.language is None for item in results):
+        logger.info("Language check unavailable: every window failed")
+        return {"status": "unavailable", "reason": "language_detection_failed"}
+    block = summarize_language_check(results)
+    if block["message"]:
+        logger.warning("%s", block["message"])
+    return block
+
+
 def transcribe_source_file_with_metadata(
     session_dir: str | os.PathLike[str],
     source_file: str | os.PathLike[str],
@@ -591,9 +691,30 @@ def transcribe_source_file_with_metadata(
         routing["resolved_language"] = effective_language
         if effective_language != "auto":
             routing["language_source"] = "native"
+    language_check = None
+    if (
+        not cloud_stt.is_cloud_stt_engine(configured_engine)
+        and (requested_language == "auto" or configured_engine == "parakeet")
+        and not (cancel_event is not None and cancel_event.is_set())
+    ):
+        if before_io is not None:
+            before_io()
+        language_check = _language_check_metadata(
+            payload,
+            transcribe_path=transcribe_path,
+            settings=settings,
+            ffmpeg_executable=ffmpeg_executable,
+            crispasr_executable=crispasr_executable,
+            run_func=run_func,
+            cancel_event=cancel_event,
+        )
     if not isinstance(payload.get("metadata"), dict):
         payload["metadata"] = {}
     payload["metadata"]["stt_routing"] = routing
+    if language_check is not None:
+        # Stored beside routing; the returned metadata carries it inside.
+        payload["metadata"]["language_check"] = language_check
+        routing = {**routing, "language_check": language_check}
     payload["language"] = effective_language
     if isinstance(payload.get("crispasr"), dict):
         payload["crispasr"]["language"] = effective_language

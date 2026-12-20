@@ -91,10 +91,7 @@ const CHOICES: Record<string, SettingOption[]> = {
     option('vulkan', 'Vulkan'),
     option('metal', 'Apple Metal')
   ],
-  stt_lid_backend: [
-    option('whisper', 'Whisper language detection'),
-    option('parakeet', 'Parakeet language detection')
-  ],
+  stt_lid_backend: [option('whisper', 'Whisper language detection')],
   parakeet_decoder: [option('tdt', 'TDT'), option('rnnt', 'RNNT')],
   crispasr_vad_model: [option('silero', 'Silero VAD')],
   max_lines: [option(1, '1 line'), option(2, '2 lines'), option(3, '3 lines')],

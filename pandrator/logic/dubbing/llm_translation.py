@@ -1338,11 +1338,17 @@ def translate_srt_content(
     on_unit_completed: UnitCompletedCallback | None = None,
 ) -> TranslationResult:
     logical_passages = settings.get("_logical_passages_version") == 1
-    source_language = str(
-        settings.get("original_language")
-        or settings.get("stt_language")
-        or settings.get("whisper_language")
-        or "English"
+    source_language = next(
+        (
+            str(value)
+            for value in (
+                settings.get("original_language"),
+                settings.get("stt_language"),
+                settings.get("whisper_language"),
+            )
+            if value and str(value).strip().lower() != "auto"
+        ),
+        "English",
     )
     target_language = str(settings.get("target_language") or "en")
     char_limit = int(
