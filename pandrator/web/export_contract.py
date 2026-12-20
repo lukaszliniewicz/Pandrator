@@ -133,6 +133,7 @@ class ExportContract:
     source_artifact_id: str | None
     source_content_hash: str | None
     source_profile: str
+    source_resolution: str | None
 
     @classmethod
     def verify(
@@ -187,4 +188,9 @@ class ExportContract:
                 else None
             ),
             source_profile=str(payload.get("source_profile") or "none"),
+            source_resolution=(
+                str(payload.get("source_resolution"))
+                if payload.get("source_resolution")
+                else None
+            ),
         )

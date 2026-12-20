@@ -611,7 +611,9 @@ class WorkspaceSettingsService:
                 selection
                 for role, selection in (
                     ("translation", "translation"),
-                    ("correction", "correction"),
+                    # The corrected subtitle is the source track, not a
+                    # selection of its own.
+                    ("correction", "source"),
                     ("media_edit_subtitles", "source"),
                     ("transcription", "source"),
                 )
