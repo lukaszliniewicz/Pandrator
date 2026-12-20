@@ -22,12 +22,18 @@ EARLY_REPAIR_MARKER_KEY = "early_repair_parent_run_id"
 REGROUP_MARKER_KEY = "regroup_parent_run_id"
 SECOND_PASS_MARKER_KEYS = (EARLY_REPAIR_MARKER_KEY, REGROUP_MARKER_KEY)
 
+#: How many repair children a lineage walk follows before it treats the chain
+#: as malformed. A pass accepts at most one repair per block, so a legitimate
+#: chain stays far below this; the walks also stop on any cycle.
+REPAIR_CHAIN_LIMIT = 100_000
+
 __all__ = [
     "EARLY_REPAIR_MARKER_KEY",
     "EARLY_REPAIR_REASON",
     "MIXED_REASON",
     "REGROUP_MARKER_KEY",
     "REGROUP_REASON",
+    "REPAIR_CHAIN_LIMIT",
     "SECOND_PASS_MARKER_KEYS",
     "SECOND_PASS_REASONS",
     "UNDO_REGROUP_REASON",

@@ -1173,6 +1173,51 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
             )
 
 
+    def test_mai_evidence_clone_forces_literal_verbatim_style(self):
+        saved = self.client.put(
+            "/api/v1/settings/services.stt",
+            json={
+                "value": {
+                    "provider_configs": [
+                        {
+                            "id": "azure_mai_transcribe_1_5",
+                            "api_base": "https://eastus.api.cognitive.microsoft.com",
+                            "api_key": "synthetic-mai-1-5-key",
+                        }
+                    ]
+                }
+            },
+            headers={**self.headers, "If-Match": '"0"'},
+        )
+        self.assertEqual(200, saved.status_code, saved.get_json())
+        settings, _settings_hash = (
+            self.services.subtitle_evidence._evidence_route_settings(
+                self.session.id, "azure_mai_transcribe_2"
+            )
+        )
+        stt = settings["stt"]
+        self.assertEqual("verbatim", stt["stt_transcribe_style"])
+        clone = next(
+            item
+            for item in stt["provider_configs"]
+            if item["id"] == "azure_mai_transcribe_2"
+        )
+        legacy = next(
+            item
+            for item in stt["provider_configs"]
+            if item["id"] == "azure_mai_transcribe_1_5"
+        )
+        self.assertEqual("MAI-Transcribe-2", clone["model"])
+        self.assertEqual(legacy["api_base"], clone["api_base"])
+        self.assertEqual(legacy.get("secret_ref"), clone.get("secret_ref"))
+        self.assertNotIn("pricing", clone)
+        profile = cloud_stt._profile_for(
+            {**stt, "stt_engine": "azure_mai_transcribe_2"}
+        )
+        self.assertEqual(0.10, profile["pricing"]["amount_usd"])
+        self.assertEqual("2026-12-31", profile["pricing"]["price_effective_until"])
+
+
 class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
     def test_candidate_text_is_cropped_to_the_cue_not_the_context_padding(self):
         service = self._service_class()
@@ -1390,37 +1435,6 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
         self.assertTrue(configured_by_route["azure_mai_transcribe_2_5"]["language_supported"])
         self.assertFalse(configured_by_route["azure_mai_transcribe_2"]["language_supported"])
         self.assertNotIn("sensitive-test-value", json.dumps(discovered))
-
-    def test_mai_evidence_clone_forces_literal_verbatim_style(self):
-        service = self._service_class()
-        result = service._legacy_mai_v2_config(
-            {
-                "stt_transcribe_style": "clean",
-                "provider_configs": [
-                    {
-                        "id": "azure_mai_transcribe_1_5",
-                        "api_base": "https://eastus.api.cognitive.microsoft.com",
-                        "secret_ref": "db:credential:stt:azure_mai_transcribe_1_5",
-                        "path": "/legacy-path",
-                        "pricing": {"amount_usd": None},
-                    }
-                ],
-            }
-        )
-        self.assertEqual("verbatim", result["stt_transcribe_style"])
-        clone = next(
-            item
-            for item in result["provider_configs"]
-            if item["id"] == "azure_mai_transcribe_2"
-        )
-        self.assertEqual("MAI-Transcribe-2", clone["model"])
-        self.assertNotIn("path", clone)
-        self.assertNotIn("pricing", clone)
-        profile = cloud_stt._profile_for(
-            {**result, "stt_engine": "azure_mai_transcribe_2"}
-        )
-        self.assertEqual(0.10, profile["pricing"]["amount_usd"])
-        self.assertEqual("2026-12-31", profile["pricing"]["price_effective_until"])
 
     @staticmethod
     def _service_class():

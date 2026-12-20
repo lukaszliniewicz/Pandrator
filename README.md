@@ -29,23 +29,22 @@ opens Pandrator in your browser. Older workspace data can still be imported.
 For the retired Qt desktop interface, use an
 [older release](https://github.com/lukaszliniewicz/Pandrator/releases).
 
-[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.19.0/PandratorManager-0.9.34-windows-x86_64.exe)
-[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.19.0/PandratorManager-0.9.34-x86_64.AppImage)
+[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.19.1/PandratorManager-0.9.34-windows-x86_64.exe)
+[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.19.1/PandratorManager-0.9.34-x86_64.AppImage)
 
-Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.19.0 / Manager 0.9.34
+Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.19.1 / Manager 0.9.34
 
 [All downloads & release notes](https://github.com/lukaszliniewicz/Pandrator/releases/latest)
 · [Installation help](docs/getting-started/installation.md)
 · [User guides](docs/README.md)
 
-## New in 0.19.0
+## New in 0.19.1
 
-- **A busy computer no longer fails a healthy worker's job.** A running worker shows it is alive and keeps its job for up to five minutes without a renewal; a worker that has really stopped is still caught after 30 seconds.
-- **Azure Speech MAI-Transcribe-2.5** is available for transcription and subtitle evidence, with native word timings and 65 languages.
-- **Voiceover and audiobooks.** A voiceover planned from an edited recording exports over that edit, early-finish repair runs after the first generation, **Remove trailing breaths in audiobooks** is a new optional setting, and assembling 5,000 blocks with fades takes 0.6 seconds instead of 223.
-- **No database changes.** 0.18.3 can open the library again if you go back, though not use what was made with MAI-Transcribe-2.5; keep a backup from before the update in case you do.
+- **A timing repair that stopped part way can be continued** from where it stopped, with the thresholds it began with; the split / repair history offers **Continue timing repair**.
+- **Smaller fixes.** A copied take keeps its sound events protected from breath removal, a refused connection save leaves the keyring as it was, an Output page export refuses a replaced assembly, and older audiobook and dubbing outputs keep their remove button.
+- **No database changes.** 0.19.0 can open the library again if you go back.
 
-See the [0.19.0 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.19.0) and [detailed changes](docs/release-changes-0.19.0.md).
+See the [0.19.1 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.19.1) and [detailed changes](docs/release-changes-0.19.1.md).
 
 ## Try your first workflow
 

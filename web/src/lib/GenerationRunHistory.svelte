@@ -18,13 +18,16 @@
     versionId = '',
     activeMix = false,
     disabled = false,
-    onSelectVersion
+    onSelectVersion,
+    onContinueRepair
   }: {
     run: GenerationRun;
     versionId?: string;
     activeMix?: boolean;
     disabled?: boolean;
     onSelectVersion: (versionId: string) => void;
+    /** Offered only where the pass can be picked up from where it stopped. */
+    onContinueRepair?: () => void;
   } = $props();
   const repair = $derived(run.timing_repair);
   const kind = $derived(secondPassKind(run));
@@ -59,6 +62,17 @@
         <p class="mt-1 text-[var(--muted)]">
           {helper}
         </p>
+        {#if repair.continuable && onContinueRepair}
+          <p class="repair-continue mt-2">
+            <span class="text-[var(--muted)]"
+              >This pass stopped before its last block. Its accepted repairs
+              stay; the rest of the voiceover can still be checked.</span
+            >
+            <button type="button" {disabled} onclick={onContinueRepair}
+              >Continue timing repair</button
+            >
+          </p>
+        {/if}
       </div>
       <div
         class="repair-choices"
@@ -149,6 +163,12 @@
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
+  }
+  .repair-continue {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
   }
   .repair-choices {
     display: flex;

@@ -2442,6 +2442,11 @@ class GenerationService(GenerationHistoryReader):
     def request_timing_repair_in_session(
         self, session: Session, run_id: str, *, preview: bool = False
     ) -> dict[str, Any]:
+        from .repair_continuation import (
+            continuation_refusal,
+            interrupted_repair_pass,
+            repair_root_refusal,
+        )
         from .settings_policy import repair_thresholds
 
         require_generation_resource_access(
@@ -2454,7 +2459,34 @@ class GenerationService(GenerationHistoryReader):
             select(GenerationPlan).where(GenerationPlan.session_id == run.session_id)
         )
         source = session.get(SessionRecord, run.session_id)
-        if (
+        # A pass that accepted a repair and then stopped is the same pass
+        # picked up: it is admitted on that evidence, names its own root and
+        # keeps the thresholds the first part froze. Without one, every check
+        # below is exactly the single-pass admission it was.
+        continuation = interrupted_repair_pass(session, run_id)
+        repair_target_id = continuation.root_id if continuation is not None else run_id
+        if continuation is not None:
+            root = session.get(GenerationRun, continuation.root_id)
+            active = session.get(GenerationRun, continuation.active_run_id)
+            if (
+                source is None
+                or source.workflow_kind != "voiceover"
+                or root is None
+                or active is None
+            ):
+                raise ValueError(
+                    "Timing repair requires a completed voiceover on its active speech plan."
+                )
+            # The root-job rule concerns only the repair job, so it is
+            # applied after the preview branch, which queues no repair.
+            refusal = continuation_refusal(session, root, check_root_job=False)
+            if refusal is not None:
+                raise ValueError(refusal)
+            if active.audio_version_json is not None:
+                raise ValueError(
+                    "Timing repair requires a completed voiceover on its active speech plan."
+                )
+        elif (
             plan is None or source is None or source.workflow_kind != "voiceover"
             or run.status != "completed"
             or plan.active_revision_id != run.plan_revision_id
@@ -2464,8 +2496,9 @@ class GenerationService(GenerationHistoryReader):
                 "Timing repair requires a completed voiceover on its active speech plan."
             )
         snapshot = dict(run.settings_snapshot_json or {})
-        if snapshot.get(EARLY_REPAIR_MARKER_KEY) or snapshot.get(
-            REGROUP_MARKER_KEY
+        if continuation is None and (
+            snapshot.get(EARLY_REPAIR_MARKER_KEY)
+            or snapshot.get(REGROUP_MARKER_KEY)
         ):
             # The optional second pass is intentionally single-pass. A staged
             # child must not start another automatic repair/regroup cycle.
@@ -2481,7 +2514,9 @@ class GenerationService(GenerationHistoryReader):
         from .generation_performance_snapshot import performance_runtime_settings
 
         directed = performance_runtime_settings(snapshot)
-        if directed.get("performance_enabled") or directed.get("casting_enabled"):
+        if continuation is None and (
+            directed.get("performance_enabled") or directed.get("casting_enabled")
+        ):
             raise ValueError(
                 "Timing repair is not available for a voiceover generated with "
                 "casting or performance directions. A repair replaces speech "
@@ -2489,13 +2524,18 @@ class GenerationService(GenerationHistoryReader):
                 "the affected blocks in the speech plan, review the speaker "
                 "plan, and regenerate them instead."
             )
-        # An explicit request is a separate decision from the run's frozen
-        # automatic-pass flag: it uses the thresholds resolved right now, so a
-        # finished voiceover can be repaired without re-synthesising it.
-        resolved, _settings_hash = self.settings.resolve_in_session(
-            session, run.session_id, ["tts"]
-        )
-        thresholds = repair_thresholds(resolved.get("tts") or {})
+        if continuation is not None:
+            # The first part's thresholds decide what the rest of the pass
+            # considers a candidate, so the continuation inherits them.
+            thresholds = continuation.thresholds
+        else:
+            # An explicit request is a separate decision from the run's frozen
+            # automatic-pass flag: it uses the thresholds resolved right now, so
+            # a finished voiceover can be repaired without re-synthesising it.
+            resolved, _settings_hash = self.settings.resolve_in_session(
+                session, run.session_id, ["tts"]
+            )
+            thresholds = repair_thresholds(resolved.get("tts") or {})
         if preview:
             # Measuring 480 blocks costs about a minute of placement work, so
             # the preview is a CPU-only job rather than an HTTP response.
@@ -2513,7 +2553,7 @@ class GenerationService(GenerationHistoryReader):
                 .order_by(Job.created_at.desc())
             ).all():
                 previous_payload = previous.payload_json or {}
-                if previous_payload.get("generation_run_id") != run_id:
+                if previous_payload.get("generation_run_id") != repair_target_id:
                     continue
                 # The preview reports the thresholds in force, so a queued job
                 # measured with other thresholds cannot answer this request.
@@ -2526,14 +2566,16 @@ class GenerationService(GenerationHistoryReader):
                     "status": previous.status,
                     "reused_job": True,
                 }
+            payload: dict[str, Any] = {
+                "session_id": run.session_id,
+                "generation_run_id": repair_target_id,
+            }
+            if thresholds is not None:
+                payload["repair_thresholds"] = thresholds
             job = self.jobs.enqueue_in_session(
                 session,
                 "generation.repair-preview",
-                {
-                    "session_id": run.session_id,
-                    "generation_run_id": run_id,
-                    "repair_thresholds": thresholds,
-                },
+                payload,
                 session_id=run.session_id,
                 resource_keys=[f"session:{run.session_id}"],
             )
@@ -2545,6 +2587,12 @@ class GenerationService(GenerationHistoryReader):
                 "reused_job": False,
             }
 
+        # The preview only measures; a repair job must be one the execution
+        # policy will run, or it would only fail at dispatch.
+        root_run = session.get(GenerationRun, repair_target_id)
+        refusal = repair_root_refusal(session, root_run) if root_run is not None else None
+        if refusal is not None:
+            raise ValueError(refusal)
         # The exact immutable root can only be checked once successfully.
         # A canceled or failed job can be retried using a fresh job; an active
         # one is returned rather than racing another synthesis pass. A
@@ -2561,7 +2609,7 @@ class GenerationService(GenerationHistoryReader):
         ).all()
         for previous in existing_jobs:
             payload = previous.payload_json or {}
-            if payload.get("generation_run_id") != run_id:
+            if payload.get("generation_run_id") != repair_target_id:
                 continue
             if previous.status == "cancel_requested":
                 # The prior optional pass is still acknowledging cancellation.
@@ -2611,14 +2659,18 @@ class GenerationService(GenerationHistoryReader):
                 "status": previous.status,
                 "reused_job": True,
             }
+        repair_payload: dict[str, Any] = {
+            "session_id": run.session_id,
+            "generation_run_id": repair_target_id,
+        }
+        if thresholds is not None:
+            # A continuation of the automatic pass keeps using the thresholds
+            # frozen with the run, so its payload carries none.
+            repair_payload["repair_thresholds"] = thresholds
         job = self.jobs.enqueue_in_session(
             session,
             "generation.repair-existing",
-            {
-                "session_id": run.session_id,
-                "generation_run_id": run_id,
-                "repair_thresholds": thresholds,
-            },
+            repair_payload,
             session_id=run.session_id,
             resource_keys=generation_resource_keys(run.session_id, snapshot),
         )
@@ -2646,6 +2698,8 @@ class GenerationService(GenerationHistoryReader):
             if isinstance(run.settings_snapshot_json, dict)
             else {}
         )
+        from .repair_continuation import on_active_chain
+
         parent = snapshot.get(EARLY_REPAIR_MARKER_KEY)
         root_id = parent if isinstance(parent, str) and parent else run.id
         if run.id != root_id and (
@@ -2693,10 +2747,59 @@ class GenerationService(GenerationHistoryReader):
             session_id = payload.get("session_id")
             if session_id is not None and session_id != run.session_id:
                 continue
-            if run.id != root_id and run.job_id != job.id:
+            if (
+                run.id != root_id
+                and run.job_id != job.id
+                and (
+                    run.status != "completed"
+                    or not on_active_chain(session, root, run.id)
+                )
+            ):
+                # A continuation drives the pass through the completed
+                # children its earlier part accepted; those name this pass
+                # too. An unfinished child of another job is not its work,
+                # and neither is a completed one a later check rejected:
+                # the marker and status hold for both, only acceptance puts
+                # a child on the active chain.
                 continue
             return job, root
         return None
+
+    @staticmethod
+    def _running_root_of_accepted_child(
+        session: Session, run: GenerationRun
+    ) -> GenerationRun | None:
+        """The running root whose generation job continues this child's pass.
+
+        A resumed voiceover continues an interrupted timing repair inside its
+        own generation job, while the plan shows the children that pass
+        accepted.
+        A stop sent to that completed child is meant for the voiceover, so it
+        goes to the root, whose job owns the remaining work.
+        """
+
+        if run.status != "completed":
+            return None
+        snapshot = (
+            run.settings_snapshot_json
+            if isinstance(run.settings_snapshot_json, dict)
+            else {}
+        )
+        root_id = snapshot.get(EARLY_REPAIR_MARKER_KEY)
+        if not isinstance(root_id, str) or not root_id or root_id == run.id:
+            return None
+        root = session.get(GenerationRun, root_id)
+        if (
+            root is None
+            or root.session_id != run.session_id
+            or root.status not in {"queued", "running", "pausing"}
+        ):
+            return None
+        from .repair_continuation import on_active_chain
+
+        # Only a child the plan still holds is the voiceover; a rejected one
+        # is history, and a stop on it must not reach the running root.
+        return root if on_active_chain(session, root, run.id) else None
 
     def request_pause(self, run_id: str) -> dict[str, Any]:
         with self.database.immediate_session() as session:
@@ -2707,6 +2810,8 @@ class GenerationService(GenerationHistoryReader):
             if run is None:
                 raise KeyError(run_id)
             repair = self._active_timing_repair(session, run)
+            if repair is None:
+                run = self._running_root_of_accepted_child(session, run) or run
             if repair is not None:
                 job, root = repair
                 # The optional repair has no resumable progress of its own.
@@ -2762,7 +2867,15 @@ class GenerationService(GenerationHistoryReader):
             # Canceling the optional pass must not cancel the completed
             # generation it was derived from. A staged child can still show
             # its own immediate stop; the finished root stays completed.
-            if run.id != root.id:
+            if (
+                run.id != root.id
+                and run.job_id == job.id
+                and run.status != "completed"
+            ):
+                # Only an unfinished child this job staged is stopped; a
+                # completed child, accepted by this part or an earlier one,
+                # keeps its audio and its status, so the pass stays
+                # continuable.
                 run.cancel_requested = True
                 run.status = "cancel_requested"
                 run.updated_at = utcnow()
@@ -2783,6 +2896,9 @@ class GenerationService(GenerationHistoryReader):
                 "job_id": job.id,
                 "status": root.status if run.id == root.id else run.status,
             }
+        owner = self._running_root_of_accepted_child(session, run)
+        if owner is not None:
+            return self.cancel_in_session(session, owner.id)
         if run.status == "completed":
             # The post-run repair already ended or never existed. A completed
             # run has nothing to cancel, and must keep its original job link.

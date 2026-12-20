@@ -64,6 +64,38 @@ def run_can_be_exported(run: GenerationRun) -> bool:
     return run.status == "completed" or run.audio_version_json is not None
 
 
+def named_version_artifact_id(audio: Mapping[str, Any] | None) -> str:
+    """The artifact of a named audio version that has a completed assembly.
+
+    Only such a version can be bound: execution checks the binding against
+    that assembly, and audio without one keeps the export's own selection.
+    """
+
+    version = (
+        audio.get("version")
+        if isinstance(audio, Mapping) and audio.get("status") == "named"
+        else None
+    )
+    if not isinstance(version, Mapping) or not version.get("assembly_id"):
+        return ""
+    return str(version.get("artifact_id") or "")
+
+
+def bind_expected_assembly(
+    payload: dict[str, Any], settings: Mapping[str, Any], artifact_id: str
+) -> None:
+    """Bind an export that names no run to the assembly it was planned with.
+
+    An export that names no run resolves the current assembly when it runs.
+    The binding makes a replaced or removed assembly a refusal instead of an
+    unreviewed render. A run-named export keeps its own exact checks, and
+    nothing is bound without an assembly.
+    """
+
+    if artifact_id and not str(settings.get("generation_run_id") or "").strip():
+        payload["expected_assembly_artifact_id"] = artifact_id
+
+
 def describe_export_audio(db_session: Session, session_id: str) -> dict[str, Any]:
     """Describe the audio an export with no run chosen would use today.
 

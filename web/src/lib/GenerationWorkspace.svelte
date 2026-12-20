@@ -1863,6 +1863,34 @@
     await load();
   }
 
+  async function continueTimingRepair() {
+    const target = repairHistoryRun;
+    if (!target || inspectorPending) return;
+    // An accepted repair replaces the active revision and closes the
+    // inspector, so an unsaved draft is saved or discarded first, as for a
+    // generation start.
+    if (inspectorDirty) {
+      inspector?.requestClose(() => {
+        closeInspector();
+        void continueTimingRepair();
+      });
+      return;
+    }
+    loading = true;
+    error = '';
+    try {
+      await generationApi.continueTimingRepair(target.id);
+      // The queued part changes the run's history; reread it rather than
+      // wait for the job's event.
+      generationStore.reconcileActivity();
+      await load();
+    } catch (caught) {
+      error = errorMessage(caught);
+    } finally {
+      loading = false;
+    }
+  }
+
   async function assemble() {
     loading = true;
     error = '';
@@ -3539,6 +3567,7 @@
               activeMix={!selectedRunId}
               disabled={loading}
               onSelectVersion={selectRepairVersion}
+              onContinueRepair={continueTimingRepair}
             />
           </div>
         {/if}

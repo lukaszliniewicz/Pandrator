@@ -893,6 +893,29 @@ class SubtitleEvidenceService:
         hydrated["provider_configs"] = records
         return hydrated
 
+    def _evidence_route_settings(
+        self, session_id: str, route: str
+    ) -> tuple[dict[str, Any], str]:
+        """Resolve one evidence route's settings, keeping the literal utterance.
+
+        The resolved shape is the service wrapper. MAI-2 evidence reuses the
+        MAI-1.5 connection and the verbatim style *inside* it, so both reach
+        hydration. The hash stays the resolved one: the clone follows from
+        settings it already covers.
+        """
+
+        settings, settings_hash = self.workspace_settings.resolve(
+            session_id,
+            ["stt"],
+            run_override={"stt": {"stt_engine": route}},
+        )
+        if route == "azure_mai_transcribe_2":
+            settings["stt"] = self._legacy_mai_v2_config(settings["stt"])
+        elif route == STT_ENGINE_AZURE_MAI_TRANSCRIBE_2_5:
+            # Evidence must preserve repetitions and fillers for review.
+            settings["stt"]["stt_transcribe_style"] = "verbatim"
+        return settings, settings_hash
+
     @staticmethod
     def _safe_cost(metadata: Mapping[str, Any], *, commercial: bool) -> dict[str, Any]:
         if not commercial:
@@ -1875,16 +1898,9 @@ class SubtitleEvidenceService:
                 try:
                     if _execution is not None:
                         _execution.check()
-                    settings, settings_hash = self.workspace_settings.resolve(
-                        session_id,
-                        ["stt"],
-                        run_override={"stt": {"stt_engine": route}},
+                    settings, settings_hash = self._evidence_route_settings(
+                        session_id, route
                     )
-                    if route == "azure_mai_transcribe_2":
-                        settings = self._legacy_mai_v2_config(settings)
-                    elif route == STT_ENGINE_AZURE_MAI_TRANSCRIBE_2_5:
-                        # Evidence must preserve repetitions and fillers for review.
-                        settings["stt"]["stt_transcribe_style"] = "verbatim"
                     runtime_settings = hydrate_stt_settings(
                         self.database, self.paths, settings["stt"], session_id=session_id
                     )

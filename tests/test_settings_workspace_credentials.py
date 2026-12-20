@@ -4,6 +4,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
@@ -237,6 +238,167 @@ def test_failed_settings_batch_rolls_back_earlier_keys_and_caller_writes(
     with case.database.snapshot_session() as session:
         assert session.get(StoredCredential, (workspace_id, key)) is None
         assert session.get(AppSetting, "rollback-synthetic-marker") is None
+
+
+class _MemoryKeyring:
+    def __init__(self) -> None:
+        self.values: dict[tuple[str, str], str] = {}
+
+    def set_password(self, service: str, username: str, value: str) -> None:
+        self.values[(service, username)] = value
+
+    def get_password(self, service: str, username: str) -> str | None:
+        return self.values.get((service, username))
+
+    def delete_password(self, service: str, username: str) -> None:
+        del self.values[(service, username)]
+
+
+@pytest.mark.parametrize("kind", ("tts", "stt"))
+def test_a_later_invalid_record_leaves_no_keyring_value(
+    settings_credential_case: SettingsCredentialCase,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    case = settings_credential_case
+    keyring = _MemoryKeyring()
+    monkeypatch.setattr(
+        credentials, "_load_keyring", lambda: (keyring, SimpleNamespace(priority=1))
+    )
+    with case.database.session() as session:
+        with pytest.raises(ValueError):
+            if kind == "tts":
+                credentials.prepare_tts_settings_for_storage(
+                    session,
+                    case.database,
+                    case.paths,
+                    {
+                        "provider_configs": [
+                            {
+                                "id": "openai",
+                                "api_key": "synthetic-first-write",
+                                "credential_backend": "keyring",
+                            },
+                            {
+                                "id": "gemini",
+                                "api_key": "synthetic-second-write",
+                                "credential_backend": "unsupported",
+                            },
+                        ]
+                    },
+                    {},
+                    workspace_id=case.workspaces["personal"],
+                )
+            else:
+                credentials.prepare_stt_settings_for_storage(
+                    session,
+                    case.database,
+                    case.paths,
+                    _stt_value(
+                        {
+                            "id": "azure_mai_transcribe_1_5",
+                            "api_key": "synthetic-first-write",
+                            "credential_backend": "keyring",
+                        },
+                        {"id": "unsupported_stt", "api_key": "synthetic-second-write"},
+                    ),
+                    {},
+                    workspace_id=case.workspaces["personal"],
+                )
+    assert keyring.values == {}
+
+
+@pytest.mark.parametrize("kind", ("tts", "stt"))
+@pytest.mark.parametrize(
+    "variable", ("PANDRATOR_TEST_UNSET_CREDENTIAL_6E1", "not a variable name")
+)
+def test_a_later_unusable_environment_record_leaves_no_keyring_value(
+    settings_credential_case: SettingsCredentialCase,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    variable: str,
+) -> None:
+    # A supported backend whose own checks fail (an unset or invalid
+    # environment variable) is refused before the batch writes anything.
+    case = settings_credential_case
+    keyring = _MemoryKeyring()
+    monkeypatch.setattr(
+        credentials, "_load_keyring", lambda: (keyring, SimpleNamespace(priority=1))
+    )
+    monkeypatch.delenv("PANDRATOR_TEST_UNSET_CREDENTIAL_6E1", raising=False)
+    first = {"api_key": "synthetic-first-write", "credential_backend": "keyring"}
+    later = {"credential_backend": "environment", "credential_reference": variable}
+    with case.database.session() as session:
+        with pytest.raises(ValueError):
+            if kind == "tts":
+                credentials.prepare_tts_settings_for_storage(
+                    session,
+                    case.database,
+                    case.paths,
+                    {
+                        "provider_configs": [
+                            {"id": "openai", **first},
+                            {"id": "gemini", **later},
+                        ]
+                    },
+                    {},
+                    workspace_id=case.workspaces["personal"],
+                )
+            else:
+                credentials.prepare_stt_settings_for_storage(
+                    session,
+                    case.database,
+                    case.paths,
+                    _stt_value(
+                        {"id": "azure_mai_transcribe_1_5", **first},
+                        {"id": "azure_mai_transcribe_2_5", **later},
+                    ),
+                    {},
+                    workspace_id=case.workspaces["personal"],
+                )
+    assert keyring.values == {}
+
+
+def test_a_batch_that_restores_a_shared_keyring_entry_keeps_the_siblings_reference(
+    settings_credential_case: SettingsCredentialCase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The Azure MAI profiles share one keyring entry. When it has gone, a save
+    # that writes it again on the first profile restores it for the second,
+    # which keeps its reference.
+    case = settings_credential_case
+    keyring = _MemoryKeyring()
+    monkeypatch.setattr(
+        credentials, "_load_keyring", lambda: (keyring, SimpleNamespace(priority=1))
+    )
+    shared = credentials.keyring_reference(
+        credentials.stt_service_credential_key("azure_mai_transcribe_1_5")
+    )
+    previous = _stt_value(
+        {"id": "azure_mai_transcribe_1_5", "secret_ref": shared},
+        {"id": "azure_mai_transcribe_2_5", "secret_ref": shared},
+    )
+    with case.database.session() as session:
+        prepared = credentials.prepare_stt_settings_for_storage(
+            session,
+            case.database,
+            case.paths,
+            _stt_value(
+                {
+                    "id": "azure_mai_transcribe_1_5",
+                    "api_key": "synthetic-restored",
+                    "credential_backend": "keyring",
+                },
+                {"id": "azure_mai_transcribe_2_5", "credential_backend": "keyring"},
+            ),
+            previous,
+            workspace_id=case.workspaces["personal"],
+        )
+    assert list(keyring.values.values()) == ["synthetic-restored"]
+    assert [record.get("secret_ref") for record in prepared["provider_configs"]] == [
+        shared,
+        shared,
+    ]
 
 
 def test_hydration_uses_typed_session_owner_and_rejects_workspace_mismatch(

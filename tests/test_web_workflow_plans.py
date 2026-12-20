@@ -1,5 +1,6 @@
 import hashlib
 import tempfile
+import threading
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -2231,6 +2232,35 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             self.assertEqual(
                 artifact_id,
                 stored.plan_json["_execution"]["payload"]["expected_assembly_artifact_id"],
+            )
+
+    def test_a_no_run_export_binds_the_assembly_it_resolved(self):
+        """The direct path binds the version it resolved, as the plan does."""
+
+        session_id, _artifact_id, _asset_id = self._ready_session(
+            workflow_kind="voiceover",
+            suffix="mp4",
+        )
+        output = {"export_mode": "media", "audio_mode": "mixed"}
+        self._assembly_for_plan(session_id, output)
+        artifact_id, _assembly_id = self._current_takes_assembly(session_id)
+        resolved = self.extension["services"].workflows.resolve_stage(
+            session_id,
+            "export",
+            {"output": output},
+            continuation=False,
+        )
+        self.assertEqual(
+            artifact_id,
+            resolved.payload.get("expected_assembly_artifact_id"),
+        )
+        # Replacing the assembly after scheduling must refuse, not render it.
+        self._current_takes_assembly(session_id, revision_number=3, name="replacement")
+        with self.assertRaisesRegex(ValueError, "no longer current"):
+            self.extension["services"].workflow_handlers.export(
+                resolved.payload,
+                lambda *_args: None,
+                threading.Event(),
             )
 
     def test_export_plan_drops_figures_measured_on_another_assembly(self):

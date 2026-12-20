@@ -11,7 +11,7 @@ import secrets
 import stat
 import threading
 import time
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -705,6 +705,87 @@ def delete_managed_reference(
     return False
 
 
+def check_credential_reference(
+    session: Session,
+    database: Database,
+    paths: DataPaths,
+    *,
+    key: str,
+    current_reference: object = "",
+    backend: object = "database",
+    locator: object = "",
+    secret_value: object = "",
+    delete_previous: bool = False,
+    workspace_id: str | None = None,
+    staged_in_batch: bool = False,
+) -> None:
+    """Refuse what ``configure_credential_reference`` would refuse, writing nothing.
+
+    A batch of connections runs this for every record before any of them
+    writes, so a later invalid record cannot leave an earlier one's keyring
+    value behind when the database rolls back. Only the outcome of the write
+    itself (the keyring's own verification) is left to configuration.
+    ``staged_in_batch`` says an earlier record of the same batch writes this
+    key to the keyring, so a kept reference to it is not checked against the
+    store as it is now.
+    """
+
+    namespace = credential_namespace(session, workspace_id)
+    selected = str(backend or "database").strip().lower()
+    current = str(current_reference or "").strip()
+    submitted = str(secret_value or "").strip()
+    if selected not in {"database", "environment", "keyring", "file"}:
+        raise ValueError(
+            "Credential storage must be database, environment, keyring, or file."
+        )
+    if (
+        delete_previous
+        and current
+        and not namespace.host_credentials_allowed
+        and credential_backend(current) in {"environment", "keyring", "file"}
+    ):
+        raise ValueError(_HOST_CREDENTIAL_REQUIRED)
+    if selected != "database" and not namespace.host_credentials_allowed:
+        raise ValueError(_HOST_CREDENTIAL_REQUIRED)
+    if selected == "keyring" and not submitted:
+        desired = keyring_reference(key)
+        if current != desired:
+            raise ValueError(
+                "Enter the credential value before moving it to the operating-system store."
+            )
+        if not staged_in_batch and not resolve_secret_reference(
+            database, paths, desired, workspace_id=namespace.workspace_id
+        ).configured:
+            raise ValueError(
+                "The operating-system credential store does not contain this credential."
+            )
+    elif selected == "environment":
+        if submitted:
+            raise ValueError(
+                "Do not send a credential value when using an environment variable."
+            )
+        if not resolve_secret_reference(
+            database,
+            paths,
+            environment_reference(locator),
+            workspace_id=namespace.workspace_id,
+        ).configured:
+            raise ValueError(
+                "That environment variable is not available to this Pandrator process. "
+                "Set it for the launching account, restart Pandrator, and try again."
+            )
+    elif selected == "file":
+        if submitted:
+            raise ValueError("Do not send a credential value when using a secret file.")
+        if not resolve_secret_reference(
+            database,
+            paths,
+            secret_file_reference(locator),
+            workspace_id=namespace.workspace_id,
+        ).configured:
+            raise ValueError("The secret file does not contain a usable value.")
+
+
 def configure_credential_reference(
     session: Session,
     database: Database,
@@ -727,23 +808,22 @@ def configure_credential_reference(
     still use them.
     """
 
+    check_credential_reference(
+        session,
+        database,
+        paths,
+        key=key,
+        current_reference=current_reference,
+        backend=backend,
+        locator=locator,
+        secret_value=secret_value,
+        delete_previous=delete_previous,
+        workspace_id=workspace_id,
+    )
     namespace = credential_namespace(session, workspace_id)
     selected = str(backend or "database").strip().lower()
     current = str(current_reference or "").strip()
     submitted = str(secret_value or "").strip()
-    if selected not in {"database", "environment", "keyring", "file"}:
-        raise ValueError(
-            "Credential storage must be database, environment, keyring, or file."
-        )
-    if (
-        delete_previous
-        and current
-        and not namespace.host_credentials_allowed
-        and credential_backend(current) in {"environment", "keyring", "file"}
-    ):
-        raise ValueError(_HOST_CREDENTIAL_REQUIRED)
-    if selected != "database" and not namespace.host_credentials_allowed:
-        raise ValueError(_HOST_CREDENTIAL_REQUIRED)
     desired: str | None
 
     if selected == "database":
@@ -1130,6 +1210,22 @@ def validate_vertex_service_account_json(value: object) -> dict[str, Any]:
     return payload
 
 
+@dataclass
+class _PendingCredential:
+    """One record's credential work, held until the whole batch validates."""
+
+    record: dict[str, Any]
+    service_id: str
+    normalized_id: str
+    previous_record: dict[str, Any]
+    submitted_key: str
+    clear_key: bool
+    requested_backend: Any
+    requested_locator: Any
+    delete_previous: bool
+    existing_reference: str
+
+
 def prepare_tts_settings_for_storage(
     session: Session,
     database: Database,
@@ -1143,7 +1239,7 @@ def prepare_tts_settings_for_storage(
 
     try:
         namespace = credential_namespace(session, workspace_id)
-        prepared = _prepare_tts_settings_for_storage(
+        prepared, configure = _prepare_tts_settings_for_storage(
             session,
             database,
             paths,
@@ -1153,6 +1249,9 @@ def prepare_tts_settings_for_storage(
         )
         _validate_workspace_provider_credential_references(prepared, namespace)
         _revalidate_credential_namespace(session, namespace)
+        # Nothing above this line changes a credential store, so a rejected
+        # batch leaves the keyring as it found it.
+        configure()
         return prepared
     except Exception:
         session.rollback()
@@ -1167,7 +1266,7 @@ def _prepare_tts_settings_for_storage(
     previous_value: Any,
     *,
     workspace_id: str,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], Callable[[], None]]:
     """Move submitted inline TTS keys to the credential table and retain only references."""
 
     if not isinstance(value, dict):
@@ -1184,8 +1283,11 @@ def _prepare_tts_settings_for_storage(
     }
     records = prepared.get("provider_configs")
     if not isinstance(records, list):
-        return prepared
+        return prepared, lambda: None
     current_ids: set[str] = set()
+    pending: list[_PendingCredential] = []
+    # Keys an earlier record of this batch writes to the keyring.
+    keyring_writes: set[str] = set()
     for record in records:
         if not isinstance(record, dict):
             continue
@@ -1225,49 +1327,99 @@ def _prepare_tts_settings_for_storage(
         if submitted_key and normalized_id == "vertex_ai":
             validate_vertex_service_account_json(submitted_key)
         if requested_backend is not None or submitted_key:
-            key = tts_service_credential_key(normalized_id)
-            configured = configure_credential_reference(
+            # Everything configuration would refuse is refused here, before
+            # any record of the batch has written a credential.
+            check_key = tts_service_credential_key(normalized_id)
+            check_credential_reference(
                 session,
                 database,
                 paths,
-                key=key,
-                label=f"{record.get('name') or service_id} API key",
-                current_reference=str(previous_record.get("secret_ref") or existing_reference),
+                key=check_key,
+                current_reference=str(
+                    previous_record.get("secret_ref") or existing_reference
+                ),
                 backend=requested_backend or "database",
                 locator=requested_locator,
                 secret_value=submitted_key,
                 delete_previous=delete_previous,
                 workspace_id=workspace_id,
+                staged_in_batch=check_key in keyring_writes,
             )
-            if configured.reference:
-                record["secret_ref"] = configured.reference
-            else:
-                record.pop("secret_ref", None)
-        elif clear_key:
-            current_reference = existing_reference or database_reference(
-                tts_service_credential_key(normalized_id)
-            )
-            delete_managed_reference(
-                session,
-                current_reference,
-                preserve_shared=False,
-                workspace_id=workspace_id,
-            )
-            record.pop("secret_ref", None)
-        elif existing_reference:
+            if submitted_key and str(requested_backend or "").strip().lower() == "keyring":
+                keyring_writes.add(check_key)
+        elif existing_reference and not clear_key:
+            # A kept reference is what the workspace validators must see; no
+            # credential is configured for it again.
             record["secret_ref"] = existing_reference
-    for normalized_id, previous_record in previous_records.items():
-        if normalized_id in current_ids:
-            continue
-        previous_reference = str(previous_record.get("secret_ref") or "").strip()
-        delete_managed_reference(
-            session,
-            previous_reference or database_reference(tts_service_credential_key(normalized_id)),
-            workspace_id=workspace_id,
+        pending.append(
+            _PendingCredential(
+                record=record,
+                service_id=service_id,
+                normalized_id=normalized_id,
+                previous_record=previous_record,
+                submitted_key=submitted_key,
+                clear_key=clear_key,
+                requested_backend=requested_backend,
+                requested_locator=requested_locator,
+                delete_previous=delete_previous,
+                existing_reference=existing_reference,
+            )
         )
+    removals = [
+        (normalized_id, previous_record)
+        for normalized_id, previous_record in previous_records.items()
+        if normalized_id not in current_ids
+    ]
     if contains_inline_secret(prepared):
         raise ValueError("TTS credentials must be saved in the API key field.")
-    return prepared
+
+    def configure() -> None:
+        for item in pending:
+            record = item.record
+            if item.requested_backend is not None or item.submitted_key:
+                key = tts_service_credential_key(item.normalized_id)
+                configured = configure_credential_reference(
+                    session,
+                    database,
+                    paths,
+                    key=key,
+                    label=f"{record.get('name') or item.service_id} API key",
+                    current_reference=str(
+                        item.previous_record.get("secret_ref")
+                        or item.existing_reference
+                    ),
+                    backend=item.requested_backend or "database",
+                    locator=item.requested_locator,
+                    secret_value=item.submitted_key,
+                    delete_previous=item.delete_previous,
+                    workspace_id=workspace_id,
+                )
+                if configured.reference:
+                    record["secret_ref"] = configured.reference
+                else:
+                    record.pop("secret_ref", None)
+            elif item.clear_key:
+                current_reference = item.existing_reference or database_reference(
+                    tts_service_credential_key(item.normalized_id)
+                )
+                delete_managed_reference(
+                    session,
+                    current_reference,
+                    preserve_shared=False,
+                    workspace_id=workspace_id,
+                )
+                record.pop("secret_ref", None)
+            elif item.existing_reference:
+                record["secret_ref"] = item.existing_reference
+        for normalized_id, previous_record in removals:
+            previous_reference = str(previous_record.get("secret_ref") or "").strip()
+            delete_managed_reference(
+                session,
+                previous_reference or database_reference(tts_service_credential_key(normalized_id)),
+                workspace_id=workspace_id,
+            )
+
+    return prepared, configure
 
 
 def _stt_credential_key_in_use(
@@ -1314,7 +1466,7 @@ def prepare_stt_settings_for_storage(
 
     try:
         namespace = credential_namespace(session, workspace_id)
-        prepared = _prepare_stt_settings_for_storage(
+        prepared, configure = _prepare_stt_settings_for_storage(
             session,
             database,
             paths,
@@ -1324,6 +1476,9 @@ def prepare_stt_settings_for_storage(
         )
         _validate_workspace_provider_credential_references(prepared, namespace)
         _revalidate_credential_namespace(session, namespace)
+        # Nothing above this line changes a credential store, so a rejected
+        # batch leaves the keyring as it found it.
+        configure()
         return prepared
     except Exception:
         session.rollback()
@@ -1338,11 +1493,13 @@ def _prepare_stt_settings_for_storage(
     previous_value: Any,
     *,
     workspace_id: str,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], Callable[[], None]]:
     """Move submitted cloud-STT keys into credential storage.
 
     Recognition profiles deliberately use their own settings catalogue and
-    write-only credential references.
+    write-only credential references. Every profile is validated before any
+    credential is written: a later invalid record must not leave the keyring
+    changed while the database rolls back.
     """
 
     if not isinstance(value, dict):
@@ -1356,7 +1513,7 @@ def _prepare_stt_settings_for_storage(
     }
     records = prepared.get("provider_configs")
     if not isinstance(records, list):
-        return prepared
+        return prepared, lambda: None
     # Collect all current profiles before changing any one credential.  The
     # Azure MAI profiles intentionally share one canonical credential key,
     # so a sibling later in the list must protect it during this pass too.
@@ -1376,6 +1533,9 @@ def _prepare_stt_settings_for_storage(
             and not str(item.get("api_key") or "").strip()
         )
     }
+    pending: list[_PendingCredential] = []
+    # Keys an earlier record of this batch writes to the keyring.
+    keyring_writes: set[str] = set()
     for record in records:
         if not isinstance(record, dict):
             continue
@@ -1429,61 +1589,117 @@ def _prepare_stt_settings_for_storage(
             # read or copy the stored secret.
             existing_reference = database_reference(stt_service_credential_key(normalized_id))
         if requested_backend is not None or submitted_key:
-            key = stt_service_credential_key(normalized_id)
-            shared_by_sibling = _stt_credential_key_in_use(
-                key, credential_consumer_ids, excluding=normalized_id
-            )
-            configured = configure_credential_reference(
+            # Everything configuration would refuse is refused here, before
+            # any record of the batch has written a credential.
+            check_key = stt_service_credential_key(normalized_id)
+            check_credential_reference(
                 session,
                 database,
                 paths,
-                key=key,
-                label=f"{record.get('name') or service_id} API key",
-                current_reference=str(previous_record.get("secret_ref") or existing_reference),
+                key=check_key,
+                current_reference=str(
+                    previous_record.get("secret_ref") or existing_reference
+                ),
                 backend=requested_backend or "database",
                 locator=requested_locator,
                 secret_value=submitted_key,
-                delete_previous=delete_previous and not shared_by_sibling,
+                delete_previous=delete_previous
+                and not _stt_credential_key_in_use(
+                    check_key, credential_consumer_ids, excluding=normalized_id
+                ),
                 workspace_id=workspace_id,
+                staged_in_batch=check_key in keyring_writes,
             )
-            if configured.reference:
-                record["secret_ref"] = configured.reference
-            else:
-                record.pop("secret_ref", None)
-        elif clear_key:
-            current_reference = existing_reference or database_reference(
-                stt_service_credential_key(normalized_id)
-            )
-            if not _stt_credential_key_in_use(
-                stt_service_credential_key(normalized_id),
-                credential_consumer_ids,
-                excluding=normalized_id,
-            ):
-                delete_managed_reference(
-                    session,
-                    current_reference,
-                    preserve_shared=False,
-                    workspace_id=workspace_id,
-                )
-            record.pop("secret_ref", None)
-        elif existing_reference:
+            # The Azure MAI profiles share one key: a record that writes it
+            # restores it for a later sibling that keeps its reference.
+            if submitted_key and str(requested_backend or "").strip().lower() == "keyring":
+                keyring_writes.add(check_key)
+        elif existing_reference and not clear_key:
+            # A kept reference is what the workspace validators must see; no
+            # credential is configured for it again.
             record["secret_ref"] = existing_reference
-    for normalized_id, previous_record in previous_records.items():
-        if normalized_id in current_ids:
-            continue
-        key = stt_service_credential_key(normalized_id)
-        if _stt_credential_key_in_use(key, credential_consumer_ids):
-            continue
-        previous_reference = str(previous_record.get("secret_ref") or "").strip()
-        delete_managed_reference(
-            session,
-            previous_reference or database_reference(key),
-            preserve_shared=False,
-            workspace_id=workspace_id,
+        pending.append(
+            _PendingCredential(
+                record=record,
+                service_id=service_id,
+                normalized_id=normalized_id,
+                previous_record=previous_record,
+                submitted_key=submitted_key,
+                clear_key=clear_key,
+                requested_backend=requested_backend,
+                requested_locator=requested_locator,
+                delete_previous=delete_previous,
+                existing_reference=existing_reference,
+            )
         )
+    removals = [
+        (normalized_id, previous_record)
+        for normalized_id, previous_record in previous_records.items()
+        if normalized_id not in current_ids
+    ]
     if contains_inline_secret(prepared):
         raise ValueError("STT credentials must be saved in the API key field.")
-    return prepared
+
+    def configure() -> None:
+        for item in pending:
+            record = item.record
+            normalized_id = item.normalized_id
+            if item.requested_backend is not None or item.submitted_key:
+                key = stt_service_credential_key(normalized_id)
+                shared_by_sibling = _stt_credential_key_in_use(
+                    key, credential_consumer_ids, excluding=normalized_id
+                )
+                configured = configure_credential_reference(
+                    session,
+                    database,
+                    paths,
+                    key=key,
+                    label=f"{record.get('name') or item.service_id} API key",
+                    current_reference=str(
+                        item.previous_record.get("secret_ref")
+                        or item.existing_reference
+                    ),
+                    backend=item.requested_backend or "database",
+                    locator=item.requested_locator,
+                    secret_value=item.submitted_key,
+                    delete_previous=item.delete_previous and not shared_by_sibling,
+                    workspace_id=workspace_id,
+                )
+                if configured.reference:
+                    record["secret_ref"] = configured.reference
+                else:
+                    record.pop("secret_ref", None)
+            elif item.clear_key:
+                current_reference = item.existing_reference or database_reference(
+                    stt_service_credential_key(normalized_id)
+                )
+                if not _stt_credential_key_in_use(
+                    stt_service_credential_key(normalized_id),
+                    credential_consumer_ids,
+                    excluding=normalized_id,
+                ):
+                    delete_managed_reference(
+                        session,
+                        current_reference,
+                        preserve_shared=False,
+                        workspace_id=workspace_id,
+                    )
+                record.pop("secret_ref", None)
+            elif item.existing_reference:
+                record["secret_ref"] = item.existing_reference
+        for normalized_id, previous_record in removals:
+            key = stt_service_credential_key(normalized_id)
+            if _stt_credential_key_in_use(key, credential_consumer_ids):
+                continue
+            previous_reference = str(previous_record.get("secret_ref") or "").strip()
+            delete_managed_reference(
+                session,
+                previous_reference or database_reference(key),
+                preserve_shared=False,
+                workspace_id=workspace_id,
+            )
+
+    return prepared, configure
 
 
 def hydrate_stt_settings(

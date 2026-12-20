@@ -144,13 +144,17 @@ class ManagerDoctor:
     def inspect(self) -> DoctorReport:
         checks: list[DoctorCheck] = []
         checks.extend(self._workspace_checks())
+        # The database checks answer a stop themselves and report what they
+        # found, so they run even then; no later group is started once the
+        # Manager is shutting down.
         checks.extend(self._database_checks())
-        checks.extend(self._release_checks())
-        checks.extend(self._component_checks())
-        checks.extend(self._service_checks())
-        checks.extend(self._ownership_checks())
-        checks.extend(self._integration_checks())
-        checks.extend(self._transaction_checks())
+        if self.stop is None or not self.stop.is_set():
+            checks.extend(self._release_checks())
+            checks.extend(self._component_checks())
+            checks.extend(self._service_checks())
+            checks.extend(self._ownership_checks())
+            checks.extend(self._integration_checks())
+            checks.extend(self._transaction_checks())
         summary: dict[DoctorStatus, int] = {
             status: sum(check.status == status for check in checks)
             for status in ("pass", "warning", "error")
@@ -254,7 +258,7 @@ class ManagerDoctor:
 
     def _database_checks(self) -> Iterable[DoctorCheck]:
         layout = self.context.layout
-        state, details = _sqlite_health(layout.database)
+        state, details = _sqlite_health(layout.database, self.stop)
         schema_version: int | None = None
         if state == "ok":
             try:
@@ -264,15 +268,24 @@ class ManagerDoctor:
                 details["schema_error"] = str(error)
         expected = MIGRATIONS[-1][0] if MIGRATIONS else 0
         schema_ok = schema_version == expected
+        if state == "stopped":
+            manager_status = "warning"
+            manager_message = (
+                "The Manager stopped before the state database was checked."
+            )
+        elif state == "ok" and schema_ok:
+            manager_status = "pass"
+            manager_message = "Manager state database is healthy and current."
+        else:
+            manager_status = "error"
+            manager_message = (
+                "Manager state database is missing, corrupt, or has an unexpected schema."
+            )
         yield _check(
             "database.manager",
             "database",
-            "pass" if state == "ok" and schema_ok else "error",
-            (
-                "Manager state database is healthy and current."
-                if state == "ok" and schema_ok
-                else "Manager state database is missing, corrupt, or has an unexpected schema."
-            ),
+            manager_status,
+            manager_message,
             repairable=False,
             schema_version=schema_version,
             expected_schema_version=expected,

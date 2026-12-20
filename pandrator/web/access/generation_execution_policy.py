@@ -15,7 +15,7 @@ from typing import Any, NamedTuple, NoReturn, TypeGuard
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY
+from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY, REPAIR_CHAIN_LIMIT
 
 from ..accounts.credential_resources import credential_project_clause
 from ..accounts.execution_actor import (
@@ -323,6 +323,17 @@ def generation_child_scope(
         _generation_child_scope.reset(token)
 
 
+def _repair_marker() -> Any:
+    """The run's second-pass marker, read without decoding its settings body.
+
+    Only the marker key is extracted, so the walk never loads a settings
+    snapshot. A run carries the marker of the completed root its optional pass
+    belongs to.
+    """
+
+    return GenerationRun.settings_snapshot_json[EARLY_REPAIR_MARKER_KEY].as_string()
+
+
 def _require_child_lineage(
     session: Session,
     child: GenerationExecutionProof,
@@ -330,13 +341,18 @@ def _require_child_lineage(
 ) -> None:
     def headers():
         return (
-            select(GenerationRun.id, GenerationRun.source_generation_run_id)
+            select(
+                GenerationRun.id,
+                GenerationRun.source_generation_run_id,
+                GenerationRun.job_id,
+                GenerationRun.status,
+                _repair_marker().label("repair_marker"),
+            )
             .join(
                 GenerationPlanRevision, GenerationPlanRevision.id == GenerationRun.plan_revision_id
             )
             .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
             .where(
-                GenerationRun.job_id == parent.job_id,
                 GenerationRun.session_id == parent.session_id,
                 GenerationPlan.session_id == GenerationRun.session_id,
             )
@@ -353,7 +369,19 @@ def _require_child_lineage(
     lineage = lineage.union(
         headers()
         .join(lineage, GenerationRun.id == lineage.c.source_generation_run_id)
-        .where(lineage.c.id != parent.run_id)
+        .where(
+            lineage.c.id != parent.run_id,
+            # An optional pass continues across hops staged by an earlier job:
+            # a resumed generation run may drive its own child through the
+            # completed repair children its earlier job left behind. Every hop
+            # this job did not stage must be completed and belong to the same
+            # pass, named by its marker.
+            (GenerationRun.job_id == parent.job_id)
+            | (
+                (GenerationRun.status == "completed")
+                & (_repair_marker() == parent.run_id)
+            ),
+        )
     )
     if session.scalar(select(lineage.c.id).where(lineage.c.id == parent.run_id).limit(1)) is None:
         _deny()
@@ -402,7 +430,7 @@ def _require_repair_child_lineage(
 
     current = child_id
     seen: set[str] = set()
-    for _ in range(64):
+    for _ in range(REPAIR_CHAIN_LIMIT):
         if current == root_id:
             return
         if current in seen:
@@ -413,19 +441,25 @@ def _require_repair_child_lineage(
                 GenerationRun.source_generation_run_id,
                 GenerationRun.job_id,
                 GenerationRun.session_id,
+                GenerationRun.status,
                 GenerationRun.settings_snapshot_json,
             ).where(GenerationRun.id == current)
         ).one_or_none()
         if row is None:
             _deny()
-        source_id, run_job_id, run_session_id, snapshot = row
+        source_id, run_job_id, run_session_id, run_status, snapshot = row
         if (
-            run_job_id != job_id
-            or run_session_id != session_id
+            run_session_id != session_id
             or not isinstance(snapshot, dict)
             or snapshot.get(EARLY_REPAIR_MARKER_KEY) != root_id
             or not _identifier(source_id)
         ):
+            _deny()
+        if run_job_id != job_id and run_status != "completed":
+            # A continuation drives the child it stages itself. The hops
+            # before that child were staged by the earlier job of the same
+            # pass, so they are accepted only when they finished: an unfinish-
+            # ed intermediate is another request's work in progress.
             _deny()
         current = source_id
     _deny()

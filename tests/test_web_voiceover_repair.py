@@ -55,7 +55,13 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.database.dispose()
         self.temporary.cleanup()
 
-    def plan(self, *, enabled=True, previous=False, groups=1, tail=()):
+    def plan(self, *, enabled=True, previous=False, groups=1, tail=(), record=None):
+        """Build one voiceover fixture.
+
+        ``record`` builds the same plan in another session and returns its
+        ids, so one test can compare two passes over identical fixtures.
+        """
+        owner = record or self.record
         cues = []
         if previous:
             cues.append((0, 2000, "An earlier complete sentence."))
@@ -73,7 +79,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         cues.extend(tail)
         with self.database.session() as session:
             document = Document(
-                session_id=self.record.id, stage="translation", language="en"
+                session_id=owner.id, stage="translation", language="en"
             )
             session.add(document)
             session.flush()
@@ -130,17 +136,17 @@ class VoiceoverRepairTests(unittest.TestCase):
                 }
             )
             offset += count
-        self.revision_id, self.segment_ids = self.handlers._store_generation_plan(
-            self.record.id,
+        revision_id, segment_ids = self.handlers._store_generation_plan(
+            owner.id,
             records,
             settings={},
             source_revision_id=source_id,
         )
         with self.database.session() as session:
             run = GenerationRun(
-                session_id=self.record.id,
-                sequence_number=int(session.scalar(select(func.max(GenerationRun.sequence_number)).where(GenerationRun.session_id == self.record.id)) or 0) + 1,
-                plan_revision_id=self.revision_id,
+                session_id=owner.id,
+                sequence_number=int(session.scalar(select(func.max(GenerationRun.sequence_number)).where(GenerationRun.session_id == owner.id)) or 0) + 1,
+                plan_revision_id=revision_id,
                 status="queued",
                 settings_snapshot_json={
                     "tts": {
@@ -157,21 +163,38 @@ class VoiceoverRepairTests(unittest.TestCase):
             )
             session.add(run)
             session.flush()
-            self.run_id = run.id
+            run_id = run.id
+        if record is not None:
+            return revision_id, segment_ids, run_id
+        self.revision_id, self.segment_ids = revision_id, segment_ids
+        self.run_id = run_id
 
-    def generate(self, synth=None, event=None, segment_ids=None):
+    def ordinary_synth(self):
+        """Deterministic takes: the two-cue block is longer than one cue."""
+
+        def ordinary(text, *_args, **_kwargs):
+            return Sine(440).to_audio_segment(
+                duration=2000
+                if text.startswith(self.first) and self.second in text
+                else 1000
+            )
+
+        return ordinary
+
+    def generate(self, synth=None, event=None, segment_ids=None, run_id=None, lease=None):
         from pandrator.web.generation_performance_snapshot import (
             performance_runtime_settings,
         )
         from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
 
+        run_id = run_id or self.run_id
         # Real generation admission freezes the complete semantic window
         # before TTS starts. These tests invoke run_generation directly, so
         # reproduce that admission step for contextual runs. Tests for
         # intentionally legacy/unfrozen runs may still create one with
         # tts_context_mode=off and mutate it after generation.
         with self.database.session() as session:
-            run = session.get(GenerationRun, self.run_id)
+            run = session.get(GenerationRun, run_id)
             snapshot = dict(run.settings_snapshot_json or {})
             settings = performance_runtime_settings(snapshot)
             if (
@@ -183,19 +206,17 @@ class VoiceoverRepairTests(unittest.TestCase):
                 )
                 run.settings_snapshot_json = snapshot
 
-        def ordinary(text, *_args, **_kwargs):
-            return Sine(440).to_audio_segment(
-                duration=2000
-                if text.startswith(self.first) and self.second in text
-                else 1000
-            )
-
         with patch(
-            "pandrator.logic.tts_handler.text_to_audio", side_effect=synth or ordinary
+            "pandrator.logic.tts_handler.text_to_audio",
+            side_effect=synth or self.ordinary_synth(),
         ) as mocked:
-            payload = {"generation_run_id": self.run_id, "operation": "generate"}
+            payload = {"generation_run_id": run_id, "operation": "generate"}
             if segment_ids is not None:
                 payload["segment_ids"] = list(segment_ids)
+            if lease is not None:
+                # The queue injects the lease pair into a leased job's payload.
+                payload["_job_id"] = lease["job_id"]
+                payload["_lease_generation"] = lease["lease_generation"]
             result = self.handlers.run_generation(
                 payload,
                 lambda *_args: None,
@@ -203,11 +224,11 @@ class VoiceoverRepairTests(unittest.TestCase):
             )
         return result, mocked.call_count
 
-    def active(self):
+    def active(self, session_id=None):
         with self.database.session() as session:
             return session.scalar(
                 select(GenerationPlan.active_revision_id).where(
-                    GenerationPlan.session_id == self.record.id
+                    GenerationPlan.session_id == (session_id or self.record.id)
                 )
             )
 
@@ -256,6 +277,190 @@ class VoiceoverRepairTests(unittest.TestCase):
                 )
             )
         self.assertEqual([take_id], selected)
+
+    def repair_service(self):
+        return GenerationService(
+            self.database,
+            self.handlers.jobs,
+            WorkspaceSettingsService(self.database),
+            self.handlers.artifacts,
+        )
+
+    def second_fixture(self):
+        """A second voiceover session, so one test can compare two passes."""
+
+        record = SessionService(self.database).create(
+            "Baseline repair", workflow_kind="voiceover"
+        )
+        (self.paths.sessions / record.storage_key).mkdir()
+        return record
+
+    def pass_revisions(self, session_id=None):
+        """The early-timing-repair revisions of one fixture, in order."""
+
+        with self.database.session() as session:
+            rows = list(
+                session.scalars(
+                    select(GenerationPlanRevision)
+                    .join(
+                        GenerationPlan,
+                        GenerationPlan.id == GenerationPlanRevision.plan_id,
+                    )
+                    .where(
+                        GenerationPlan.session_id == (session_id or self.record.id)
+                    )
+                    .order_by(GenerationPlanRevision.revision_number)
+                )
+            )
+        return [
+            dict(row.operation_json or {})
+            for row in rows
+            if (row.operation_json or {}).get("reason") == "early_timing_repair"
+        ]
+
+    def active_state(self, revision_id):
+        """Each active block's text and its selected take's measured length."""
+
+        with self.database.session() as session:
+            rows = list(
+                session.scalars(
+                    select(GenerationSegment)
+                    .where(GenerationSegment.plan_revision_id == revision_id)
+                    .order_by(GenerationSegment.ordinal)
+                )
+            )
+            state = []
+            for row in rows:
+                take = session.scalar(
+                    select(AudioTake).where(
+                        AudioTake.generation_segment_id == row.id,
+                        AudioTake.is_active.is_(True),
+                        AudioTake.status == "completed",
+                    )
+                )
+                state.append((row.text, take.duration_ms if take is not None else None))
+        return state
+
+    def claim_repair_job(self, worker="explicit-repair-worker"):
+        job = self.handlers.jobs.claim(
+            worker, lease_seconds=300, kinds=("generation.repair-existing",)
+        )
+        self.assertIsNotNone(job)
+        assert job is not None
+        return job
+
+    def fail_as_lost_lease(self, job: Job, worker="explicit-repair-worker"):
+        """Fail a job as the queue does when its worker's lease is lost."""
+
+        self.assertTrue(
+            self.handlers.jobs.fail(
+                job.id,
+                worker,
+                "worker_lease_lost",
+                "The worker stopped before this job completed.",
+                lease_generation=job.lease_generation,
+            )
+        )
+
+    def run_queued_repair_job(self, *, event=None, synth=None):
+        """Claim the queued repair job and run it under its own lease."""
+
+        from pandrator.web.job_execution import current_job_lease
+
+        job = self.claim_repair_job()
+        lease_token = current_job_lease.set(
+            {
+                "job_id": job.id,
+                "owner_id": job.lease_owner,
+                "lease_generation": job.lease_generation,
+            }
+        )
+        try:
+            with patch(
+                "pandrator.logic.tts_handler.text_to_audio",
+                side_effect=synth or self.ordinary_synth(),
+            ):
+                result = self.handlers.run_repair_existing_generation(
+                    {
+                        **dict(job.payload_json),
+                        "_job_id": job.id,
+                        "_lease_generation": job.lease_generation,
+                    },
+                    lambda *_args: None,
+                    event or threading.Event(),
+                )
+        finally:
+            current_job_lease.reset(lease_token)
+        return job, result
+
+    def complete_repair_job(self, job, result):
+        self.handlers.jobs.complete(
+            job.id,
+            "explicit-repair-worker",
+            result,
+            lease_generation=job.lease_generation,
+        )
+
+    def after_next_acceptance(self, callback):
+        """Call ``callback`` in the acceptance path, once one has committed."""
+
+        import pandrator.web.voiceover_repair as repair_module
+
+        adopt = repair_module._adopt_refreshed_takes
+
+        def accepting(groups, staged_neighbours):
+            adopt(groups, staged_neighbours)
+            callback()
+
+        return patch.object(
+            repair_module, "_adopt_refreshed_takes", side_effect=accepting
+        )
+
+    def stop_after_next_acceptance(self, event, *, on_accept=None):
+        """Stop the pass where a lost lease does, right after an acceptance."""
+
+        def stop():
+            if on_accept is not None:
+                on_accept()
+            event.set()
+
+        return self.after_next_acceptance(stop)
+
+    def uninterrupted_explicit_pass(self, *, groups=2):
+        """One completed explicit pass over a fixture of its own."""
+
+        record = self.second_fixture()
+        _revision, _segments, run_id = self.plan(
+            enabled=False, groups=groups, record=record
+        )
+        self.generate(run_id=run_id)
+        self.repair_service().request_timing_repair(run_id)
+        job, result = self.run_queued_repair_job()
+        self.complete_repair_job(job, result)
+        return record, run_id, result
+
+    def interrupted_explicit_pass(self, *, groups=2):
+        """Generate a fixture and stop its explicit pass after one acceptance."""
+
+        self.plan(enabled=False, groups=groups)
+        self.generate()
+        event = threading.Event()
+        self.repair_service().request_timing_repair(self.run_id)
+        with self.stop_after_next_acceptance(event):
+            job, result = self.run_queued_repair_job(event=event)
+        self.fail_as_lost_lease(job)
+        return job, result
+
+    def history_run(self, run_id):
+        from pandrator.web.generation_history_reads import GenerationHistoryReader
+
+        return next(
+            item
+            for item in GenerationHistoryReader(self.database).list_runs(
+                self.record.id
+            )
+            if item["id"] == run_id
+        )
 
     def _check_native_repair_pause(self, stage):
         self.plan()
@@ -430,6 +635,169 @@ class VoiceoverRepairTests(unittest.TestCase):
             }
         self.assertEqual(staged_segments, len(staged_takes))
         self.assertEqual({staged_id}, owners)
+
+    def _lease_this_run(self, worker_id):
+        job = self.handlers.jobs.enqueue(
+            "generation.run",
+            {"generation_run_id": self.run_id, "operation": "generate"},
+            session_id=self.record.id,
+        )
+        claimed = self.handlers.jobs.claim(worker_id)
+        self.assertEqual(job.id, claimed.id)
+        with self.database.immediate_session() as session:
+            session.get(GenerationRun, self.run_id).job_id = job.id
+        return {
+            "job_id": job.id,
+            "owner_id": worker_id,
+            "lease_generation": claimed.lease_generation,
+        }
+
+    def test_a_worker_that_lost_its_lease_does_not_activate_its_repair(self):
+        # The old worker finished synthesis, but recovery handed its job to a
+        # successor just before activation: the active revision stays put.
+        import pandrator.web.voiceover_repair as repair_module
+        from pandrator.web.job_execution import current_job_lease
+
+        self.plan()
+        lease = self._lease_this_run("old-worker")
+        real_check = repair_module.job_lease_held
+
+        def hand_over_then_check(session, **kwargs):
+            job = session.get(Job, lease["job_id"])
+            job.lease_owner = "successor"
+            job.lease_generation = lease["lease_generation"] + 1
+            session.flush()
+            return real_check(session, **kwargs)
+
+        token = current_job_lease.set(lease)
+        try:
+            with patch.object(
+                repair_module, "job_lease_held", side_effect=hand_over_then_check
+            ):
+                result, _calls = self.generate(lease=lease)
+        finally:
+            current_job_lease.reset(token)
+        self.assertEqual(0, result.get("repaired_blocks"))
+        self.assertEqual(self.revision_id, self.active())
+        self.assertEqual(
+            [("stopped", "generation_stopped")],
+            [(item["repair_status"], item["repair_reason"]) for item in self.repairs()],
+        )
+
+    def test_a_worker_that_lost_its_lease_leaves_its_rejection_open(self):
+        # The replacement overran (a decision on its merits), but the job had
+        # been handed on before the outcome was written: a successor must try
+        # the block again, so the attempt is recorded stopped.
+        import pandrator.web.voiceover_repair as repair_module
+        from pandrator.web.job_execution import current_job_lease
+
+        self.plan()
+        lease = self._lease_this_run("old-worker")
+        real_check = repair_module.job_lease_held
+
+        def hand_over_then_check(session, **kwargs):
+            job = session.get(Job, lease["job_id"])
+            job.lease_owner = "successor"
+            session.flush()
+            return real_check(session, **kwargs)
+
+        def synth(text, *_args, **_kwargs):
+            is_child = text in (self.first, self.second)
+            return Sine(440).to_audio_segment(duration=16000 if is_child else 2000)
+
+        token = current_job_lease.set(lease)
+        try:
+            with patch.object(
+                repair_module, "job_lease_held", side_effect=hand_over_then_check
+            ):
+                result, _calls = self.generate(synth, lease=lease)
+        finally:
+            current_job_lease.reset(token)
+        self.assertEqual(0, result.get("repaired_blocks"))
+        self.assertEqual(self.revision_id, self.active())
+        self.assertEqual(
+            [("stopped", "generation_stopped")],
+            [(item["repair_status"], item["repair_reason"]) for item in self.repairs()],
+        )
+
+    def test_a_rejection_judged_against_replaced_audio_leaves_the_block_open(self):
+        # The editor replaced a take on the plan after the attempt was staged;
+        # the attempt's own audio then overran. Its rejection judged audio the
+        # plan no longer holds, so it is recorded as interrupted, not decided.
+        state = {"changed": False}
+
+        def synth(text, *_args, **_kwargs):
+            is_child = text in (self.first, self.second)
+            if is_child and not state["changed"]:
+                state["changed"] = True
+                with self.database.immediate_session() as session:
+                    take = session.scalar(
+                        select(AudioTake)
+                        .join(
+                            GenerationSegment,
+                            GenerationSegment.id == AudioTake.generation_segment_id,
+                        )
+                        .where(
+                            GenerationSegment.plan_revision_id == self.revision_id,
+                            AudioTake.is_active.is_(True),
+                        )
+                    )
+                    take.revision += 1
+            return Sine(440).to_audio_segment(duration=16000 if is_child else 2000)
+
+        self.plan()
+        result, _calls = self.generate(synth)
+        self.assertTrue(state["changed"])
+        self.assertEqual(0, result.get("repaired_blocks"))
+        self.assertEqual(
+            [("not_applied", "selection_changed")],
+            [(item["repair_status"], item["repair_reason"]) for item in self.repairs()],
+        )
+        # The receipt agrees with the stored attempt, and the pass stops
+        # instead of reporting itself complete over an open block.
+        self.assertEqual({"selection_changed": 1}, result["repair_rejection_reasons"])
+        self.assertFalse(result["repair_completed"])
+
+    def test_status_restoration_is_fenced_to_the_worker_that_began_the_pass(self):
+        # A reaped worker unwinding after a successor set the run running must
+        # not restore its first-pass status over the successor's.
+        from pandrator.web.job_execution import current_job_lease
+        from pandrator.web.workflow_generation_finalization import (
+            restore_optional_pass_status,
+        )
+
+        self.plan()
+        lease = self._lease_this_run("old-worker")
+        for holder, expected in (("successor", "running"), ("old-worker", "completed")):
+            with self.subTest(holder=holder):
+                with self.database.immediate_session() as session:
+                    session.get(GenerationRun, self.run_id).status = "running"
+                    session.get(Job, lease["job_id"]).lease_owner = holder
+                token = current_job_lease.set(lease)
+                try:
+                    status = restore_optional_pass_status(
+                        self.database, self.run_id, "completed"
+                    )
+                finally:
+                    current_job_lease.reset(token)
+                self.assertEqual(expected, status)
+                with self.database.session() as session:
+                    self.assertEqual(
+                        expected, session.get(GenerationRun, self.run_id).status
+                    )
+
+    def test_a_worker_that_holds_its_lease_activates_its_repair(self):
+        from pandrator.web.job_execution import current_job_lease
+
+        self.plan()
+        lease = self._lease_this_run("only-worker")
+        token = current_job_lease.set(lease)
+        try:
+            result, _calls = self.generate(lease=lease)
+        finally:
+            current_job_lease.reset(token)
+        self.assertEqual(1, result.get("repaired_blocks"))
+        self.assertNotEqual(self.revision_id, self.active())
 
     def test_a_missing_only_start_covering_the_whole_plan_runs_the_repair_pass(
         self,
@@ -625,7 +993,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.assertTrue(repeat["reused_job"])
         self.assertEqual(retry["job_id"], repeat["job_id"])
 
-    def test_partial_repair_keeps_applied_child_but_rejects_repeated_repair(self):
+    def test_partial_repair_keeps_applied_child_and_offers_one_continuation(self):
         self.plan(groups=2)
         import pandrator.web.voiceover_repair as repair_module
 
@@ -685,25 +1053,393 @@ class VoiceoverRepairTests(unittest.TestCase):
         )
         self.assertEqual("partial", listed["timing_repair"]["status"])
         self.assertFalse(listed["timing_repair"]["pass_completed"])
-        service = GenerationService(
-            self.database, self.handlers.jobs, WorkspaceSettingsService(self.database)
+        service = self.repair_service()
+        # The pass stopped after an acceptance, so it is picked up rather than
+        # refused: the root and its active child name the same pass and job.
+        continued = service.request_timing_repair(self.run_id)
+        self.assertFalse(continued["reused_job"])
+        repeated = service.request_timing_repair(applied_run)
+        self.assertTrue(repeated["reused_job"])
+        self.assertEqual(continued["job_id"], repeated["job_id"])
+        with self.database.session() as session:
+            jobs = list(
+                session.scalars(
+                    select(Job).where(
+                        Job.session_id == self.record.id,
+                        Job.kind == "generation.repair-existing",
+                    )
+                )
+            )
+            self.assertEqual(1, len(jobs))
+            self.assertEqual(self.run_id, jobs[0].payload_json["generation_run_id"])
+
+    def test_interrupted_explicit_pass_continues_to_the_uninterrupted_result(self):
+        baseline, _baseline_run, baseline_result = self.uninterrupted_explicit_pass()
+        self.assertEqual(2, baseline_result["repaired_blocks"])
+        self.assertTrue(baseline_result["repair_completed"])
+
+        job, stopped = self.interrupted_explicit_pass()
+        self.assertEqual(1, stopped["repaired_blocks"])
+        self.assertFalse(stopped["repair_completed"])
+
+        service = self.repair_service()
+        continued = service.request_timing_repair(self.run_id)
+        self.assertFalse(continued["reused_job"])
+        self.assertNotEqual(job.id, continued["job_id"])
+        second_job, continued_result = self.run_queued_repair_job()
+        self.complete_repair_job(second_job, continued_result)
+
+        self.assertTrue(continued_result["repair_completed"])
+        self.assertEqual(1, continued_result["repaired_blocks"])
+        self.assertEqual(
+            self.segment_ids[0], continued_result["repair_continued_after"]
         )
-        with self.assertRaisesRegex(ValueError, "active speech plan"):
-            service.request_timing_repair(self.run_id)
-        with self.assertRaisesRegex(ValueError, "at most once"):
-            service.request_timing_repair(applied_run)
+        # One pass in two parts, so the same accepted blocks in the same order,
+        # each original block attempted once, and the same final takes.
+        self.assertEqual(
+            [
+                (operation.get("source_block_ordinal"), operation.get("repair_status"))
+                for operation in self.pass_revisions(baseline.id)
+            ],
+            [
+                (operation.get("source_block_ordinal"), operation.get("repair_status"))
+                for operation in self.pass_revisions()
+            ],
+        )
+        ordinals = [
+            operation.get("source_block_ordinal") for operation in self.pass_revisions()
+        ]
+        self.assertEqual(len(ordinals), len(set(ordinals)))
+        self.assertEqual(
+            self.active_state(self.active(baseline.id)),
+            self.active_state(self.active()),
+        )
+        # One pass, so one batch: both parts are its attempts.
+        from pandrator.web.repair_batches import grouped_revision_history
+
+        grouped = grouped_revision_history(self.database, self.record.id)
+        batches = [item for item in grouped["items"] if item.get("repair_batch")]
+        self.assertEqual(1, len(batches))
+        self.assertEqual(2, batches[0]["repair_batch"]["attempt_count"])
+        self.assertEqual(2, batches[0]["repair_batch"]["applied_count"])
+        self.assertEqual("completed", batches[0]["repair_batch"]["status"])
+
+    def test_continuation_requested_on_the_active_child_continues_the_same_pass(self):
+        job, stopped = self.interrupted_explicit_pass()
+        active_child = stopped["repaired_generation_run_id"]
+        self.assertNotEqual(self.run_id, active_child)
+
+        continued = self.repair_service().request_timing_repair(active_child)
+        self.assertFalse(continued["reused_job"])
+        second_job, continued_result = self.run_queued_repair_job()
+        self.complete_repair_job(second_job, continued_result)
+
         with self.database.session() as session:
             self.assertEqual(
-                0,
+                self.run_id,
+                session.get(Job, second_job.id).payload_json["generation_run_id"],
+            )
+        self.assertTrue(continued_result["repair_completed"])
+        self.assertEqual(2, len(self.pass_revisions()))
+        self.assertEqual(
+            ["applied", "applied"],
+            [operation["repair_status"] for operation in self.pass_revisions()],
+        )
+
+    def test_continuation_walks_the_split_children_without_repairing_them_again(self):
+        self.interrupted_explicit_pass()
+        self.assertEqual(1, len(self.pass_revisions()))
+
+        continued = self.repair_service().request_timing_repair(self.run_id)
+        self.assertFalse(continued["reused_job"])
+        second_job, continued_result = self.run_queued_repair_job()
+
+        # Blocks after the stop only: the split children are placed, not
+        # inspected.
+        self.assertEqual(2, continued_result["repair_checked_blocks"])
+        self.assertEqual(1, continued_result["repair_attempted_blocks"])
+        self.assertTrue(continued_result["repair_completed"])
+        self.assertEqual(
+            [0, 1],
+            [operation["source_block_ordinal"] for operation in self.pass_revisions()],
+        )
+        self.assertEqual(
+            [
+                self.first,
+                self.second,
+                self.first,
+                self.second,
+                "The unchanged closing sentence.",
+            ],
+            [text for text, _duration in self.active_state(self.active())],
+        )
+
+    def test_continuation_inspects_a_refreshed_neighbour_with_its_new_take(self):
+        self._contextual_plan(groups=2, enabled=False)
+        block_text = f"{self.first} {self.second}"
+        durations = {}
+
+        def synth(text, *_args, **_kwargs):
+            seen = durations.setdefault(text, [])
+            # First part: the block split and the longer neighbour that is not
+            # a candidate. The refresh shortens that neighbour into one.
+            lengths = [2000, 7000, 5000] if text == block_text else []
+            duration = lengths[len(seen)] if len(seen) < len(lengths) else 1000
+            seen.append(duration)
+            return Sine(440).to_audio_segment(duration=duration)
+
+        self.generate(synth)
+        event = threading.Event()
+        self.repair_service().request_timing_repair(self.run_id)
+        with self.stop_after_next_acceptance(event):
+            job, stopped = self.run_queued_repair_job(event=event, synth=synth)
+        self.assertEqual(1, stopped["repaired_blocks"])
+        self.assertFalse(stopped["repair_completed"])
+        self.fail_as_lost_lease(job)
+
+        queued = self.repair_service().request_timing_repair(self.run_id)
+        self.assertFalse(queued["reused_job"])
+        second_job, continued = self.run_queued_repair_job(synth=synth)
+        self.complete_repair_job(second_job, continued)
+
+        # The neighbour was refreshed by the first acceptance. Its new, shorter
+        # take is what makes it overrun its cue window, so only the take the
+        # plan now holds can produce this second repair.
+        self.assertEqual(1, continued["repaired_blocks"])
+        self.assertEqual(2, continued["repair_checked_blocks"])
+        self.assertEqual(
+            [0, 1],
+            [operation["source_block_ordinal"] for operation in self.pass_revisions()],
+        )
+        self.assertEqual(5, len(self.active_state(self.active())))
+
+    def test_completed_pass_refuses_requests_on_root_and_child(self):
+        record, run_id, result = self.uninterrupted_explicit_pass(groups=1)
+        self.assertTrue(result["repair_completed"])
+        service = self.repair_service()
+        with self.assertRaisesRegex(ValueError, "active speech plan"):
+            service.request_timing_repair(run_id)
+        with self.assertRaisesRegex(ValueError, "at most once"):
+            service.request_timing_repair(result["repaired_generation_run_id"])
+        with self.database.session() as session:
+            self.assertEqual(
+                1,
                 session.scalar(
                     select(func.count())
                     .select_from(Job)
                     .where(
-                        Job.session_id == self.record.id,
+                        Job.session_id == record.id,
                         Job.kind == "generation.repair-existing",
                     )
                 ),
             )
+
+    def test_stop_before_any_acceptance_still_runs_the_full_pass(self):
+        baseline, _run_id, baseline_result = self.uninterrupted_explicit_pass(groups=1)
+        self.assertEqual(1, baseline_result["repaired_blocks"])
+
+        self.plan(enabled=False)
+        self.generate()
+        event = threading.Event()
+
+        def stop_before_acceptance(text, *_args, **_kwargs):
+            event.set()
+            return Sine(440).to_audio_segment(duration=1000)
+
+        self.repair_service().request_timing_repair(self.run_id)
+        job, stopped = self.run_queued_repair_job(event=event, synth=stop_before_acceptance)
+        self.assertEqual(0, stopped["repaired_blocks"])
+        self.assertEqual(self.revision_id, self.active())
+        self.fail_as_lost_lease(job)
+
+        # Nothing was accepted, so the active plan never moved and the ordinary
+        # pass runs again from the start.
+        retried = self.repair_service().request_timing_repair(self.run_id)
+        self.assertFalse(retried["reused_job"])
+        second_job, result = self.run_queued_repair_job()
+        self.complete_repair_job(second_job, result)
+        self.assertEqual(1, result["repaired_blocks"])
+        self.assertTrue(result["repair_completed"])
+        self.assertNotIn("repair_continued_after", result)
+        self.assertEqual(
+            self.active_state(self.active(baseline.id)),
+            self.active_state(self.active()),
+        )
+
+    def test_paused_automatic_pass_resumes_and_continues_from_the_stop(self):
+        self.plan(groups=2)
+        job = self.handlers.jobs.enqueue(
+            "generation.run",
+            {"generation_run_id": self.run_id, "operation": "generate"},
+            session_id=self.record.id,
+        )
+        with self.database.session() as session:
+            session.get(GenerationRun, self.run_id).job_id = job.id
+        claimed = self.handlers.jobs.claim("auto-repair-worker", lease_seconds=300)
+        self.assertEqual(job.id, claimed.id)
+
+        def pause():
+            with self.database.immediate_session() as session:
+                run = session.get(GenerationRun, self.run_id)
+                run.pause_requested = True
+                run.status = "pausing"
+
+        with self.after_next_acceptance(pause):
+            paused, _calls = self.generate()
+        self.assertEqual("paused", paused["status"])
+        self.assertEqual(1, paused["repaired_blocks"])
+        self.handlers.jobs.complete(
+            job.id, "auto-repair-worker", paused, lease_generation=claimed.lease_generation
+        )
+
+        service = self.repair_service()
+        resumed = service.resume(self.run_id)
+        self.assertEqual("queued", resumed["status"])
+        resumed_job = self.handlers.jobs.claim("auto-repair-resume", lease_seconds=300)
+        self.assertEqual(resumed["job_id"], resumed_job.id)
+        with patch(
+            "pandrator.logic.tts_handler.text_to_audio",
+            side_effect=self.ordinary_synth(),
+        ):
+            result = self.handlers.run_generation(
+                resumed_job.payload_json, lambda *_args: None, threading.Event()
+            )
+        self.handlers.jobs.complete(
+            resumed_job.id,
+            "auto-repair-resume",
+            result,
+            lease_generation=resumed_job.lease_generation,
+        )
+
+        # The resumed run picks the pass up instead of finding nothing to do.
+        self.assertEqual("completed", result["status"])
+        self.assertEqual(1, result["repaired_blocks"])
+        self.assertEqual(2, result["repair_checked_blocks"])
+        self.assertTrue(result["repair_completed"])
+        self.assertEqual(self.segment_ids[0], result["repair_continued_after"])
+        self.assertNotIn("active_plan_changed", result["repair_rejection_reasons"])
+        listed = self.history_run(self.run_id)
+        self.assertEqual("completed", listed["timing_repair"]["status"])
+        self.assertTrue(listed["timing_repair"]["pass_completed"])
+        self.assertFalse(listed["timing_repair"]["continuable"])
+
+    def test_automatic_pass_lease_loss_keeps_root_completed_and_can_be_continued(self):
+        self.plan(groups=2)
+        job = self.handlers.jobs.enqueue(
+            "generation.run",
+            {"generation_run_id": self.run_id, "operation": "generate"},
+            session_id=self.record.id,
+        )
+        with self.database.session() as session:
+            session.get(GenerationRun, self.run_id).job_id = job.id
+        claimed = self.handlers.jobs.claim("auto-repair-worker", lease_seconds=300)
+        self.assertEqual(job.id, claimed.id)
+        event = threading.Event()
+        observed = {}
+
+        def lose_lease():
+            self.handlers.jobs.fail(
+                job.id,
+                "auto-repair-worker",
+                "worker_lease_lost",
+                "The worker stopped before this job completed.",
+                lease_generation=claimed.lease_generation,
+            )
+            with self.database.session() as session:
+                observed["root"] = session.get(GenerationRun, self.run_id).status
+            event.set()
+
+        with self.after_next_acceptance(lose_lease):
+            self.generate(event=event)
+
+        # The first pass finished; only the optional second pass was lost.
+        self.assertEqual("completed", observed["root"])
+        with self.database.session() as session:
+            self.assertEqual("completed", session.get(GenerationRun, self.run_id).status)
+            from pandrator.web.repair_continuation import interrupted_repair_pass
+
+            continuation = interrupted_repair_pass(session, self.run_id)
+            self.assertIsNotNone(continuation)
+            assert continuation is not None
+            self.assertEqual(self.segment_ids[0], continuation.resume_after_source_id)
+
+        service = self.repair_service()
+        continued = service.request_timing_repair(self.run_id)
+        self.assertFalse(continued["reused_job"])
+        second_job, result = self.run_queued_repair_job()
+        self.complete_repair_job(second_job, result)
+        self.assertTrue(result["repair_completed"])
+        self.assertEqual(1, result["repaired_blocks"])
+        self.assertEqual(2, len(self.pass_revisions()))
+        self.assertEqual(
+            ["applied", "applied"],
+            [operation["repair_status"] for operation in self.pass_revisions()],
+        )
+
+    def test_plan_edited_after_the_stop_refuses_and_skips(self):
+        self.interrupted_explicit_pass()
+        other_revision, _ = self.handlers._store_generation_plan(
+            self.record.id,
+            [{"text": "Another plan selected after the stop."}],
+            settings={},
+            force_new=True,
+        )
+        self.assertEqual(other_revision, self.active())
+
+        with self.assertRaisesRegex(ValueError, "active speech plan"):
+            self.repair_service().request_timing_repair(self.run_id)
+
+        # A job queued before the edit still skips: the active revision is
+        # outside the pass's chain.
+        result = self.handlers._repair_early_generation_blocks(
+            self.run_id, lambda *_args: None, threading.Event()
+        )
+        self.assertEqual({"active_plan_changed": 1}, result["repair_rejection_reasons"])
+        self.assertEqual(0, result["repair_checked_blocks"])
+        self.assertEqual(other_revision, self.active())
+
+    def test_paused_root_refuses_with_the_resume_message(self):
+        self.plan(groups=2)
+        event = threading.Event()
+
+        def pause():
+            with self.database.immediate_session() as session:
+                run = session.get(GenerationRun, self.run_id)
+                run.pause_requested = True
+                run.status = "paused"
+
+        with self.after_next_acceptance(pause):
+            self.generate(event=event)
+        with self.database.session() as session:
+            self.assertEqual("paused", session.get(GenerationRun, self.run_id).status)
+
+        with self.assertRaisesRegex(
+            ValueError, "This voiceover is paused. Resume it to continue its timing repair."
+        ):
+            self.repair_service().request_timing_repair(self.run_id)
+
+    def test_preview_of_an_interrupted_pass_quotes_the_remaining_blocks(self):
+        self.interrupted_explicit_pass()
+        service = self.repair_service()
+        created = service.request_timing_repair(self.run_id, preview=True)
+        self.assertFalse(created["reused_job"])
+        job = self.handlers.jobs.claim(
+            "repair-preview-worker",
+            lease_seconds=300,
+            kinds=("generation.repair-preview",),
+        )
+        assert job is not None
+        self.assertEqual(created["job_id"], job.id)
+
+        preview = self.handlers.run_repair_preview(
+            dict(job.payload_json), lambda *_args: None, threading.Event()
+        )
+
+        self.assertIsNone(preview["skipped_reason"])
+        self.assertEqual(3, preview["planned_blocks"])
+        # The blocks after the stop only: the split children are not candidates.
+        self.assertEqual(2, preview["checked_count"])
+        self.assertEqual([1], [item["ordinal"] for item in preview["candidates"]])
 
     def test_passage_repair_rebinds_one_before_one_after_semantic_context(self):
         from pandrator.web.generation_performance_snapshot import (
@@ -864,10 +1600,12 @@ class VoiceoverRepairTests(unittest.TestCase):
             )
             self.assertEqual([take.id], [item.id for item in active_takes])
 
-    def _contextual_plan(self, *, previous: bool = False) -> None:
+    def _contextual_plan(
+        self, *, previous: bool = False, groups: int = 1, enabled: bool = True
+    ) -> None:
         """Frozen 1/1 semantic context, so a split refreshes its neighbours."""
 
-        self.plan(previous=previous)
+        self.plan(previous=previous, groups=groups, enabled=enabled)
         with self.database.session() as session:
             run = session.get(GenerationRun, self.run_id)
             run.settings_snapshot_json = {
@@ -2238,3 +2976,41 @@ class VoiceoverRepairTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_continuation_adopts_each_blocks_refreshed_take_in_a_shared_group(monkeypatch):
+    # Two blocks of one timing group map to two descendants that also share
+    # an active group: each block takes its own refreshed path.
+    from contextlib import nullcontext
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from pandrator.web import voiceover_repair as vr
+
+    def block(identifier):
+        return SimpleNamespace(id=identifier)
+
+    root_group = vr.TimingGroup(
+        [block("s1"), block("s2")], [Path("old-1.wav"), Path("old-2.wav")], 0, 4000, [0, 1]
+    )
+    active_group = vr.TimingGroup(
+        [block("d1"), block("d2")], [Path("new-1.wav"), Path("new-2.wav")], 0, 4000, [0, 1]
+    )
+    monkeypatch.setattr(
+        vr, "_lineage_descendants", lambda *_args: {"s1": ["d1"], "s2": ["d2"]}
+    )
+    monkeypatch.setattr(vr, "_load_groups", lambda *_args, **_kwargs: ([active_group], {}))
+    monkeypatch.setattr(vr, "_resume_index", lambda *_args: 1)
+    monkeypatch.setattr(vr, "_place_group_run", lambda *_args, **_kwargs: 0)
+    handler = SimpleNamespace(database=SimpleNamespace(session=nullcontext))
+    state = vr._continuation_state(
+        handler,
+        SimpleNamespace(active_run_id="active", resume_after_source_id="s1"),
+        "root",
+        [root_group],
+        {},
+        Path("."),
+        None,
+    )
+    assert state is not None
+    assert root_group.paths == [Path("new-1.wav"), Path("new-2.wav")]

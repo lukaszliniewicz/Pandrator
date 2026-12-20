@@ -3087,10 +3087,18 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             plan = session.scalar(
                 select(GenerationPlan).where(GenerationPlan.session_id == session_id)
             )
+            # A continuation names the interrupted pass's root, whose child is
+            # the active revision; the predicate proves that state instead of
+            # requiring the root to still be active.
+            from .repair_continuation import interrupted_repair_pass
+
             if (
                 run is None or run.session_id != session_id
                 or run.status != "completed" or plan is None
-                or plan.active_revision_id != run.plan_revision_id
+                or (
+                    plan.active_revision_id != run.plan_revision_id
+                    and interrupted_repair_pass(session, run_id) is None
+                )
             ):
                 raise ValueError("Completed run is no longer on the active speech plan.")
         # An explicit request does not consult the frozen automatic-pass flag:

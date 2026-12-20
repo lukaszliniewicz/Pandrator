@@ -11,11 +11,13 @@ from . import plan_blocks
 from .database import Database
 from .generation_audio_versions import audio_version_summary
 from .generation_run_selection import resolve_generation_run_take_ids
+from .job_lease_fence import OWNED_JOB_STATUSES, job_lease_held
 from .models import (
     Artifact,
     AudioTake,
     GenerationRun,
     GenerationSegment,
+    Job,
     generation_run_takes_table,
     utcnow,
 )
@@ -134,10 +136,11 @@ def finalize_generation_run(
             if version_summary is not None:
                 final_status = "paused"
         else:
-            run.status = (
-                "running" if repair_requested and final_status == "completed" else final_status
-            )
+            held_for_repair = repair_requested and final_status == "completed"
+            run.status = "running" if held_for_repair else final_status
             run.updated_at = utcnow()
+            if held_for_repair:
+                _record_first_pass_status(session, run, final_status)
         if output_run_id != run_id and final_status in {"completed", "partial"}:
             output_run = session.get(GenerationRun, output_run_id)
             if output_run is not None and output_run.status in {
@@ -151,12 +154,36 @@ def finalize_generation_run(
     return final_status, incomplete
 
 
+def _record_first_pass_status(
+    session: Any, run: GenerationRun, final_status: str
+) -> None:
+    """Keep the finished first pass's status on the job that is still running.
+
+    The optional pass runs inside the same job, after synthesis finished. If
+    that job is lost (a dead worker, an expired lease) the queue projects it as
+    a failure, which would report a finished voiceover as failed. The job's own
+    result is replaced only on success, so the first pass's status survives a
+    failure and the projection can use it instead.
+    """
+
+    job = session.get(Job, run.job_id) if run.job_id else None
+    if job is None or job.kind != "generation.run":
+        return
+    result = job.result_json if isinstance(job.result_json, dict) else {}
+    job.result_json = {**result, "first_pass_status": final_status}
+    job.updated_at = utcnow()
+
+
 def restore_optional_pass_status(database: Database, run_id: str, final_status: str) -> str:
     """Restore the first-pass result or settle a durable stop request."""
     with database.immediate_session() as session:
         current = session.get(GenerationRun, run_id)
         if current is None:
             return final_status
+        if not job_lease_held(session, statuses=OWNED_JOB_STATUSES):
+            # The job was handed on (reaped, then perhaps resumed by a new
+            # job): the run's status is no longer this worker's to restore.
+            return current.status
         if current.cancel_requested or current.status in {"cancel_requested", "canceled"}:
             return current.status
         if current.pause_requested or current.status in {"pausing", "pause_requested", "paused"}:

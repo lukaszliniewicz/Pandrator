@@ -244,7 +244,15 @@
   ): kind is 'export.create' | 'export.variant' {
     return kind === 'export.create' || kind === 'export.variant';
   }
-  async function listAssemblies() {
+  // The assembly roles the page can remove. Each loads every page of its own,
+  // so a removable assembly keeps its row however many newer outputs the
+  // general list holds.
+  const removableAssemblyRoles = [
+    'assembled_audio',
+    'audiobook_audio',
+    'dubbing_audio'
+  ] as const;
+  async function listAssemblyRole(role: string) {
     const items: ArtifactRecord[] = [];
     for (;;) {
       const page = await artifactApi.list({
@@ -252,12 +260,18 @@
         limit: 500,
         offset: items.length,
         outputOnly: true,
-        role: 'assembled_audio'
+        role
       });
       items.push(...page.items);
       // A bound, in case a page ever came back full forever.
-      if (page.items.length < 500 || items.length >= 20_000) return { items };
+      if (page.items.length < 500 || items.length >= 20_000) return items;
     }
+  }
+  async function listAssemblies() {
+    const pages = await Promise.all(
+      removableAssemblyRoles.map((role) => listAssemblyRole(role))
+    );
+    return { items: pages.flat() };
   }
   async function load() {
     const revision = ++loadRevision;
@@ -281,8 +295,8 @@
       jobPayload
     ] = await Promise.all([
       artifactApi.list({ sessionId, limit: 300, outputOnly: true }),
-      // Assemblies load on their own, every page of them, so an export
-      // candidate the note asks to remove always has its row.
+      // Removable assemblies load on their own, every page of them, so an
+      // export candidate the note asks to remove always has its row.
       listAssemblies(),
       generationApi.runs(sessionId),
       sessionApi.get(sessionId),
@@ -451,9 +465,7 @@
       artifact.kind === 'export' ||
       artifact.role === 'export' ||
       artifact.role.startsWith('export_') ||
-      ['assembled_audio', 'audiobook_audio', 'dubbing_audio'].includes(
-        artifact.role
-      )
+      (removableAssemblyRoles as readonly string[]).includes(artifact.role)
     );
   }
   function outputName(artifact: ArtifactRecord) {

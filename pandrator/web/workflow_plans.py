@@ -24,7 +24,9 @@ from .credentials import contains_inline_secret, is_sensitive_field
 from .database import Database
 from .export_audio_version import (
     active_plan_assemblies,
+    bind_expected_assembly,
     describe_export_audio,
+    named_version_artifact_id,
     run_can_be_exported,
     utc_aware,
     utc_iso,
@@ -1863,19 +1865,7 @@ class WorkflowExecutionPlanService:
             if speech_timing is not None
             else ""
         )
-        named_version = (
-            export_audio.get("version")
-            if export_audio is not None and export_audio.get("status") == "named"
-            else None
-        )
-        # Only a version with a completed assembly can be bound: execution
-        # checks the binding against that assembly, and audio without one
-        # keeps the export's own single-artifact selection.
-        named_artifact_id = (
-            str(named_version.get("artifact_id") or "")
-            if isinstance(named_version, dict) and named_version.get("assembly_id")
-            else ""
-        )
+        named_artifact_id = named_version_artifact_id(export_audio)
         if named_artifact_id:
             # Bind the export to the version the plan names, also when the
             # timing figures could not be read. Figures measured on another
@@ -2238,21 +2228,14 @@ class WorkflowExecutionPlanService:
             warnings.extend(transcription_readiness_warnings(readiness))
         execution_payload = dict(resolved.payload)
         planned_settings = execution_payload.get("settings")
-        if (
-            reviewed_assembly_artifact_id
-            and not str(
-                (planned_settings if isinstance(planned_settings, dict) else {}).get(
-                    "generation_run_id"
-                )
-                or ""
-            ).strip()
-        ):
-            # An export that names no run resolves the current assembly when
-            # it runs. Bind it to the one this plan measured, so a replaced or
-            # removed assembly is refused instead of rendered unreviewed.
-            execution_payload["expected_assembly_artifact_id"] = (
-                reviewed_assembly_artifact_id
-            )
+        # The direct resolution binds what it reads; this plan decides again
+        # from its own reads, so a binding it does not stand behind is dropped.
+        execution_payload.pop("expected_assembly_artifact_id", None)
+        bind_expected_assembly(
+            execution_payload,
+            planned_settings if isinstance(planned_settings, dict) else {},
+            reviewed_assembly_artifact_id,
+        )
         if continuation:
             reused = {
                 str(item["stage"])

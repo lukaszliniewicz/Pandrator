@@ -58,24 +58,28 @@ def workspace(tmp_path):
                             operation='generate', status='completed', settings_snapshot_json={}, settings_hash='fixture')
         session.add(run)
         session.flush()
-        run_id, first_id = run.id, rows[0].id
+        run_id, first_id, second_id = run.id, rows[0].id, rows[1].id
     context = dict(app=app, client=client, headers=headers, services=services,
                    database=database, generation=generation, sid=sid, base_id=base_id,
-                   run_id=run_id, first_id=first_id, artifact_id=artifact.id,
+                   run_id=run_id, first_id=first_id, second_id=second_id,
+                   artifact_id=artifact.id,
                    url=f'/api/v1/sessions/{sid}/generation-plan')
     yield context
     database.dispose()
 
 
-def apply_repair(w, *, guarded=True):
+def apply_repair(w, *, guarded=True, parent=None, segment_id=None, ordinal=None):
+    """Stage one accepted repair; the guard base stays the pass's root revision."""
     with w['database'].immediate_session() as session:
         snapshot = capture_repair_base(session, w['base_id']) if guarded else None
-        operation = {'action': 'split', 'segment_id': w['first_id'], 'cursor': 15,
+        operation = {'action': 'split', 'segment_id': segment_id or w['first_id'], 'cursor': 15,
                      'text_layer': 'display', 'reason': 'early_timing_repair',
                      'source_generation_run_id': w['run_id'], 'repair_status': 'applied'}
+        if ordinal is not None:
+            operation['source_block_ordinal'] = ordinal
         if guarded:
             operation[GUARD_KEY] = snapshot
-        result = w['generation'].revise_topology_in_session(session, w['sid'], w['base_id'], operation)
+        result = w['generation'].revise_topology_in_session(session, w['sid'], parent or w['base_id'], operation)
         for segment_id in result['affected_segment_ids']:
             segment = plan_blocks.block_by_id(session, segment_id)
             segment.status = 'completed'
@@ -162,6 +166,36 @@ def test_changes_after_acceptance_block_undo_without_mutation(workspace, change)
     response = undo(w, summary)
     assert response.status_code == 409, response.get_json()
     assert revision_count(w) == before
+    assert batch(w)['can_undo'] is False
+
+
+def test_one_pass_in_two_parts_stays_one_batch_and_one_undo(workspace):
+    """A continuation stages its revisions on the same pass's root."""
+
+    w = workspace
+    first = apply_repair(w, ordinal=0)
+    second = apply_repair(w, parent=first, segment_id=w['second_id'], ordinal=1)
+    summary = batch(w)
+    assert summary['attempt_count'] == 2
+    assert summary['applied_count'] == 2
+    assert summary['result_revision_id'] == second
+    assert summary['can_undo'] is True
+    restored = undo(w, summary)
+    assert restored.status_code == 201, restored.get_json()
+    restored_id = restored.get_json()['plan_revision_id']
+    assert revision_count(w) == 4
+    with w['database'].session() as session:
+        rows = list(
+            session.scalars(
+                select(GenerationSegment)
+                .where(GenerationSegment.plan_revision_id == restored_id)
+                .order_by(GenerationSegment.ordinal)
+            )
+        )
+        assert [row.text for row in rows] == [
+            'First sentence. Second sentence.',
+            'Unchanged final sentence.',
+        ]
     assert batch(w)['can_undo'] is False
 
 

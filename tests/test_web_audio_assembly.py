@@ -758,6 +758,60 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             self.assertEqual(set(), _directed_segments(session, self.record.id, None, spoken))
             self.assertEqual(set(), _directed_segments(session, self.record.id, None, converted))
 
+    def test_directed_events_survive_a_copied_take(self):
+        """A copied take keeps its authored events without the run that spoke it."""
+
+        from pandrator.web.recorded_speech_contracts import (
+            PROVENANCE_KEY,
+            project_recorded_snapshot,
+        )
+        from tests.test_project_audio_copy import TEXT, source_snapshot
+
+        self._plan_with_takes()
+        with self.database.session() as session:
+            segment = session.scalars(
+                select(GenerationSegment).order_by(GenerationSegment.ordinal)
+            ).all()[1]
+            segment.text = segment.optimized_text = TEXT
+            take = session.scalar(
+                select(AudioTake).where(AudioTake.generation_segment_id == segment.id)
+            )
+            take.generation_run_id = None
+            source = source_snapshot(segment_id=segment.id)
+            entry = source["generation_control_snapshot"]["segments"][segment.id]
+            entry["speech_xml"] = entry["speech_xml"].replace(
+                f'<segment id="{segment.id}">',
+                f'<segment id="{segment.id}"><event kind="sigh"/>',
+                1,
+            )
+            snapshot = project_recorded_snapshot(
+                source,
+                entry_id=segment.id,
+                segment_id=segment.id,
+                revision_id=segment.plan_revision_id,
+                text=TEXT,
+            )
+            artifact = session.get(Artifact, take.artifact_id)
+            artifact.metadata_json = {
+                **(artifact.metadata_json or {}),
+                PROVENANCE_KEY: {"version": 1, "segments": {segment.id: snapshot}},
+            }
+        queued = self.generation.create_assembly(
+            self.record.id,
+            run_override={
+                "audio": {"trailing_breath_removal_enabled": True},
+                "output": {"format": "wav"},
+            },
+        )
+        result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
+            {"output_assembly_id": queued["id"]}, lambda *_: None, threading.Event(),
+        )
+        artifact, _path = ArtifactService(self.database, self.paths).resolve(
+            result["artifact_id"]
+        )
+        # The copied take is directed, so only the other segment is inspected.
+        self.assertEqual(1, artifact.metadata_json["trailing_breath_removal"]["eligible_count"])
+
     def test_completed_run_breath_removal_mutes_only_the_reported_range(self):
         self._check_completed_run_breath_removal(24000, eligible=True)
 

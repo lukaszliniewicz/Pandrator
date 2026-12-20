@@ -46,6 +46,7 @@ from .generation_audio_identity import plan_audio_identities
 from .generation_run_selection import resolve_generation_run_take_ids, run_take_ids
 from .generation_start_preparation import snapshot_guard
 from .generation_topology import GenerationTopologyService
+from .job_lease_fence import OWNED_JOB_STATUSES, job_lease_held
 from .models import (
     Artifact,
     AudioTake,
@@ -69,6 +70,26 @@ class _RepairNotApplied(Exception):
     def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason
+
+
+def _inputs_changed(
+    session: Session,
+    session_id: str,
+    revision_id: str,
+    plan_hash: str,
+    take_hash: str,
+) -> bool:
+    """Whether the plan an attempt was staged from has moved on since."""
+
+    plan = session.scalar(
+        select(GenerationPlan).where(GenerationPlan.session_id == session_id)
+    )
+    return (
+        plan is None
+        or plan.active_revision_id != revision_id
+        or plan_signature(session, revision_id) != plan_hash
+        or _selection_state(session, revision_id)[1] != take_hash
+    )
 
 
 def _record_repair_outcome(
@@ -579,6 +600,139 @@ def _place_group_run(
     return cursor
 
 
+def _lineage_descendants(
+    session: Session, root_id: str, active_run_id: str, block_ids: Collection[str]
+) -> dict[str, list[str]]:
+    """Map each block of the root's revision to the blocks it became.
+
+    Every accepted repair records, in its staged revision's operation, which
+    block of the revision it built on became which blocks. Composing those
+    maps from the root to the active descendant names every descendant of an
+    original block, so a continuation knows which blocks an earlier repair
+    split and can keep them out of the loop as single slots.
+    """
+
+    revisions: list[str] = []
+    current = session.get(GenerationRun, active_run_id)
+    while current is not None and current.id != root_id:
+        revisions.append(current.plan_revision_id)
+        source_id = current.source_generation_run_id
+        current = session.get(GenerationRun, source_id) if source_id else None
+    if current is None:
+        raise ValueError("A repair continuation has no chain back to its root.")
+    descendants = {block_id: [block_id] for block_id in block_ids}
+    for revision_id in reversed(revisions):
+        revision = session.get(GenerationPlanRevision, revision_id)
+        lineage = (revision.operation_json or {}).get("lineage") if revision else None
+        if not isinstance(lineage, dict):
+            raise ValueError("A repair revision has no lineage to continue from.")
+        descendants = {
+            original: [
+                child for block in blocks for child in (lineage.get(block) or [block])
+            ]
+            for original, blocks in descendants.items()
+        }
+    return descendants
+
+
+def _resume_index(
+    groups: list[TimingGroup], resume_after_source_id: str
+) -> int | None:
+    """The loop index after the block an interrupted pass last attempted."""
+
+    for index, group in enumerate(groups):
+        if any(segment.id == resume_after_source_id for segment in group.segments):
+            return index + 1
+    return None
+
+
+@dataclass(frozen=True)
+class _ContinuationState:
+    """The in-memory state an interrupted pass held when it stopped."""
+
+    current_ids: dict[str, str]
+    split_originals: set[str]
+    take_ids: dict[str, str]
+    cursor: int
+    start_index: int
+    entry_cursors: dict[int, int]
+
+
+def _continuation_state(
+    handler: Any,
+    continuation: Any,
+    root_run_id: str,
+    groups: list[TimingGroup],
+    audio_settings: dict[str, Any],
+    work: Path,
+    cancel_event: Any,
+) -> _ContinuationState | None:
+    """Rebuild the state an interrupted pass held when it stopped.
+
+    The continuation walks the same root block list, so its indexes match the
+    first part's, but the plan now holds the accepted descendants. Every block
+    of the root is mapped to its first descendant, an original a repair split
+    keeps both children out of the loop, and each group's audio is replaced by
+    the accepted descendant's takes where the shape still matches (as
+    ``_adopt_refreshed_takes`` does after an acceptance). A block an earlier
+    repair split keeps its original take, so the walk never understates it.
+    The entry cursors are then measured with the audio the plan holds now.
+    """
+
+    with handler.database.session() as session:
+        descendants = _lineage_descendants(
+            session,
+            root_run_id,
+            continuation.active_run_id,
+            [segment.id for group in groups for segment in group.segments],
+        )
+    active_groups, active_takes = _load_groups(
+        handler, continuation.active_run_id, own_takes=True
+    )
+    index = _resume_index(groups, continuation.resume_after_source_id)
+    if not active_groups or index is None:
+        return None
+    current_ids = {
+        original: ids[0] for original, ids in descendants.items() if ids
+    }
+    split_originals = {
+        original for original, ids in descendants.items() if len(ids) > 1
+    }
+    # A group holds one take path per block, in block order. Map each active
+    # block to its own path: two blocks of one group must not bring the whole
+    # group twice.
+    path_by_block = {
+        segment.id: path
+        for group in active_groups
+        if len(group.segments) == len(group.paths)
+        for segment, path in zip(group.segments, group.paths, strict=True)
+    }
+    for group in groups:
+        if any(len(descendants.get(segment.id) or ()) != 1 for segment in group.segments):
+            continue
+        paths = [
+            path_by_block.get(current_ids.get(segment.id, "")) for segment in group.segments
+        ]
+        if len(paths) == len(group.paths) and all(path is not None for path in paths):
+            group.paths = [path for path in paths if path is not None]
+    entry_cursors: dict[int, int] = {}
+    cursor = (
+        _place_group_run(
+            groups, 0, index - 1, 0, audio_settings, work, cancel_event, entries=entry_cursors
+        )
+        if index > 0
+        else 0
+    )
+    return _ContinuationState(
+        current_ids=current_ids,
+        split_originals=split_originals,
+        take_ids=active_takes,
+        cursor=cursor,
+        start_index=index,
+        entry_cursors=entry_cursors,
+    )
+
+
 def _starts_later(
     groups: list[TimingGroup],
     replayed: dict[int, int],
@@ -828,8 +982,10 @@ def repair_early_blocks(
     thresholds frozen with that run, so its replay stays reproducible.
     """
     from .repair_batches import GUARD_KEY, capture_repair_base, record_accepted_repair
+    from .repair_continuation import interrupted_repair_pass
     from .settings_policy import repair_thresholds as _resolve_thresholds
 
+    continuation = None
     with handler.database.session() as session:
         source_run = session.get(GenerationRun, run_id)
         snapshot = deepcopy(source_run.settings_snapshot_json or {})
@@ -838,7 +994,15 @@ def repair_early_blocks(
         active = session.scalar(
             select(GenerationPlan).where(GenerationPlan.session_id == session_id)
         )
-        if active is None or active.active_revision_id != source_revision_id:
+        # An earlier pass that accepted a repair and then stopped leaves its
+        # child active. It is the same pass picked up, not a new one, so the
+        # active-plan check admits it and the state below rebuilds where it
+        # stopped. While nothing was accepted the predicate returns nothing and
+        # this branch is exactly the old skip or full pass.
+        continuation = interrupted_repair_pass(session, run_id)
+        if active is None or (
+            active.active_revision_id != source_revision_id and continuation is None
+        ):
             return _skipped_repair_result(
                 "active_plan_changed", run_id, source_revision_id
             )
@@ -885,18 +1049,52 @@ def repair_early_blocks(
         checked = 0
         inspection_failed = False
         pass_completed = False
+        # Set when the outcome write finds that the last decision no longer
+        # holds (its inputs moved on, or this worker lost its lease): the pass
+        # then stops, as a selection change caught earlier does.
+        decision_invalidated = False
         # The cursor that entered each block in this pass's own placement. A
         # later attempt needs it to compare a refreshed preceding neighbour
         # against the placement the pass actually used.
         entry_cursors: dict[int, int] = {}
         # Source blocks whose take was re-synthesised by an applied repair.
         # Their recorded entry cursor was measured with the old audio, so a
-        # preceding-neighbour comparison through them cannot be trusted.
+        # preceding-neighbour comparison through them cannot be trusted. A
+        # continuation starts empty: it measures every entry cursor below with
+        # the audio the plan holds now, so none of them can be stale.
         refreshed_by_earlier_repairs: set[str] = set()
         # Source blocks an applied repair split into two; each now places as
         # two blocks, so no single child stands in for its loop slot.
         split_originals: set[str] = set()
-        for index, group in enumerate(groups):
+        start_index = 0
+        if continuation is not None:
+            rebuilt = _continuation_state(
+                handler,
+                continuation,
+                run_id,
+                groups,
+                audio_settings,
+                work,
+                stop,
+            )
+            if rebuilt is None:
+                # The accepted child cannot be rebuilt from its rows; keep the
+                # ordinary skip rather than guess a start state.
+                return _skipped_repair_result(
+                    "active_plan_changed", run_id, source_revision_id
+                )
+            current_ids = rebuilt.current_ids
+            split_originals = rebuilt.split_originals
+            take_ids = rebuilt.take_ids
+            cursor = rebuilt.cursor
+            entry_cursors = rebuilt.entry_cursors
+            start_index = rebuilt.start_index
+            current_run_id = continuation.active_run_id
+            current_revision_id = continuation.active_revision_id
+        for index in range(start_index, len(groups)):
+            if decision_invalidated:
+                break
+            group = groups[index]
             entry_cursors[index] = cursor
             if stop.is_set():
                 rejection_reasons["generation_stopped"] += 1
@@ -957,6 +1155,8 @@ def repair_early_blocks(
             )
             staged_run_id = None
             staged_revision_id = None
+            source_signature: str | None = None
+            source_take_signature: str | None = None
             repair_status = "failed"
             repair_reason: str | None = "generation_failed"
             try:
@@ -1398,8 +1598,10 @@ def repair_early_blocks(
                             GenerationPlan.session_id == session_id
                         )
                     )
+                    lease_lost = not job_lease_held(session)
                     if (
                         stop.is_set()
+                        or lease_lost
                         or active.active_revision_id != current_revision_id
                         or plan_signature(session, current_revision_id)
                         != source_signature
@@ -1408,7 +1610,7 @@ def repair_early_blocks(
                     ):
                         repair_status, repair_reason = (
                             ("stopped", "generation_stopped")
-                            if stop.is_set()
+                            if stop.is_set() or lease_lost
                             else ("not_applied", "selection_changed")
                         )
                         break
@@ -1501,16 +1703,46 @@ def repair_early_blocks(
                             staged.status = "failed"
                 break
             finally:
-                if repair_status != "applied":
-                    rejection_reasons[repair_reason or repair_status] += 1
                 if staged_revision_id and repair_status != "applied":
-                    with handler.database.session() as session:
+                    with handler.database.immediate_session() as session:
+                        if repair_status == "not_applied" and not job_lease_held(
+                            session, statuses=OWNED_JOB_STATUSES
+                        ):
+                            # A worker that lost its lease decided nothing a
+                            # successor may build on: the block stays open.
+                            repair_status, repair_reason = (
+                                "stopped", "generation_stopped"
+                            )
+                            decision_invalidated = True
+                        elif (
+                            repair_status == "not_applied"
+                            and source_signature is not None
+                            and source_take_signature is not None
+                            and _inputs_changed(
+                                session,
+                                session_id,
+                                current_revision_id,
+                                source_signature,
+                                source_take_signature,
+                            )
+                        ):
+                            # The plan or a take changed after staging, so the
+                            # rejection judged audio the plan no longer holds:
+                            # the block stays open for a continuation.
+                            repair_status, repair_reason = (
+                                "not_applied", "selection_changed"
+                            )
+                            decision_invalidated = True
                         _record_repair_outcome(
                             session, staged_revision_id, repair_status, repair_reason
                         )
+                # Counted once the outcome is final, so the receipt agrees
+                # with the stored attempt.
+                if repair_status != "applied":
+                    rejection_reasons[repair_reason or repair_status] += 1
         else:
-            pass_completed = not stop.is_set()
-    return {
+            pass_completed = not stop.is_set() and not decision_invalidated
+    result: dict[str, Any] = {
         "repair_checked_blocks": checked,
         "repair_candidate_blocks": repair_candidates,
         "repair_attempted_blocks": repair_attempts,
@@ -1529,6 +1761,11 @@ def repair_early_blocks(
         # repair was applied, where blocks is zero.
         "repair_effect": dict(effect),
     }
+    if continuation is not None:
+        # The same pass, picked up: the receipt names the block it continued
+        # after so a reader can tell one pass's two parts from two passes.
+        result["repair_continued_after"] = continuation.resume_after_source_id
+    return result
 
 
 @dataclass(frozen=True)
@@ -1587,6 +1824,7 @@ def preview_early_blocks(
     """
 
     from .generation_performance_snapshot import performance_runtime_settings
+    from .repair_continuation import interrupted_repair_pass
     from .settings_policy import repair_thresholds as _resolve_thresholds
 
     requested = _coerced_thresholds(thresholds) if thresholds is not None else None
@@ -1599,6 +1837,10 @@ def preview_early_blocks(
         session_id = source_run.session_id
         tts_settings = performance_runtime_settings(snapshot)
         resolved_thresholds = requested or _resolve_thresholds(tts_settings)
+        # A preview of an interrupted pass quotes what the continuation would
+        # inspect, so it is admitted on the same evidence and starts at the
+        # same block.
+        continuation = interrupted_repair_pass(session, run_id)
         if source_run.audio_version_json is not None:
             return _preview_envelope(
                 run_id,
@@ -1610,7 +1852,9 @@ def preview_early_blocks(
         plan = session.scalar(
             select(GenerationPlan).where(GenerationPlan.session_id == session_id)
         )
-        if plan is None or plan.active_revision_id != source_revision_id:
+        if plan is None or (
+            plan.active_revision_id != source_revision_id and continuation is None
+        ):
             return _preview_envelope(
                 run_id,
                 session_id,
@@ -1654,12 +1898,34 @@ def preview_early_blocks(
     event = cancel_event if cancel_event is not None else threading.Event()
     checked = 0
     cursor = 0
+    start_index = 0
     estimated_calls = 0
     candidates: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="voiceover-repair-preview-") as directory:
         work = Path(directory)
+        if continuation is not None:
+            rebuilt = _continuation_state(
+                loader,
+                continuation,
+                run_id,
+                groups,
+                audio_settings,
+                work,
+                event,
+            )
+            if rebuilt is None:
+                return _preview_envelope(
+                    run_id,
+                    session_id,
+                    source_revision_id,
+                    resolved_thresholds,
+                    skipped_reason="active_plan_changed",
+                )
+            cursor = rebuilt.cursor
+            start_index = rebuilt.start_index
         with database.session() as session:
-            for index, group in enumerate(groups):
+            for index in range(start_index, len(groups)):
+                group = groups[index]
                 if event.is_set():
                     break
                 inspection = _inspect_group(

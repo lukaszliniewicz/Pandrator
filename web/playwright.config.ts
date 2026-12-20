@@ -1,6 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
+// One port for the server the tests start and the URL they open, so a busy
+// default port can be moved from the environment.
+const port = process.env.PANDRATOR_E2E_PORT ?? '8098';
+const baseURL = `http://127.0.0.1:${port}`;
+
 export default defineConfig({
   testDir: './tests',
   fullyParallel: false,
@@ -18,7 +23,7 @@ export default defineConfig({
   snapshotPathTemplate:
     '{testDir}/__screenshots__/{testFilePath}/{arg}-{projectName}{ext}',
   use: {
-    baseURL: 'http://127.0.0.1:8098',
+    baseURL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure'
@@ -26,7 +31,7 @@ export default defineConfig({
   webServer: {
     command: 'python -m scripts.run_web_e2e_server',
     cwd: fileURLToPath(new URL('..', import.meta.url)),
-    url: 'http://127.0.0.1:8098/api/v1/health',
+    url: `${baseURL}/api/v1/health`,
     reuseExistingServer: !process.env.CI,
     timeout: 45_000
   },

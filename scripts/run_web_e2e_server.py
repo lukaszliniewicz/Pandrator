@@ -110,7 +110,7 @@ atexit.register(stop_worker)
 serve(
     app,
     host="127.0.0.1",
-    port=8098,
+    port=int(os.environ.get("PANDRATOR_E2E_PORT", "8098")),
     # Match the production CLI default: event streams also occupy worker threads.
     threads=12,
     connection_limit=512,
