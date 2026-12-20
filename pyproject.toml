@@ -103,7 +103,11 @@ exclude = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--strict-markers"
+# huggingface_hub 2.x (transitive, through wtpsplit-lite) registers a pytest
+# plugin that reads os.environ while it writes every test's report. Tests that
+# forbid environment reads (tests/test_host_credential_policy.py) then crash
+# the run after they pass, so the plugin stays off.
+addopts = "--strict-markers -p no:huggingface_hub"
 
 [tool.ruff]
 required-version = "==0.17.3"
