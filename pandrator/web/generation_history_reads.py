@@ -1377,7 +1377,7 @@ class GenerationHistoryReader:
                 job,
                 repair_job=repair_job,
                 # Offered only where admission would accept it.
-                continuable=continuation_refusal(run) is None
+                continuable=continuation_refusal(session, run) is None
                 and interrupted_repair_pass(session, run.id) is not None,
             )
             payload["timing_repair"] = timing_repair

@@ -717,6 +717,7 @@ def check_credential_reference(
     secret_value: object = "",
     delete_previous: bool = False,
     workspace_id: str | None = None,
+    staged_in_batch: bool = False,
 ) -> None:
     """Refuse what ``configure_credential_reference`` would refuse, writing nothing.
 
@@ -724,6 +725,9 @@ def check_credential_reference(
     writes, so a later invalid record cannot leave an earlier one's keyring
     value behind when the database rolls back. Only the outcome of the write
     itself (the keyring's own verification) is left to configuration.
+    ``staged_in_batch`` says an earlier record of the same batch writes this
+    key to the keyring, so a kept reference to it is not checked against the
+    store as it is now.
     """
 
     namespace = credential_namespace(session, workspace_id)
@@ -749,7 +753,7 @@ def check_credential_reference(
             raise ValueError(
                 "Enter the credential value before moving it to the operating-system store."
             )
-        if not resolve_secret_reference(
+        if not staged_in_batch and not resolve_secret_reference(
             database, paths, desired, workspace_id=namespace.workspace_id
         ).configured:
             raise ValueError(
@@ -1282,6 +1286,8 @@ def _prepare_tts_settings_for_storage(
         return prepared, lambda: None
     current_ids: set[str] = set()
     pending: list[_PendingCredential] = []
+    # Keys an earlier record of this batch writes to the keyring.
+    keyring_writes: set[str] = set()
     for record in records:
         if not isinstance(record, dict):
             continue
@@ -1323,11 +1329,12 @@ def _prepare_tts_settings_for_storage(
         if requested_backend is not None or submitted_key:
             # Everything configuration would refuse is refused here, before
             # any record of the batch has written a credential.
+            check_key = tts_service_credential_key(normalized_id)
             check_credential_reference(
                 session,
                 database,
                 paths,
-                key=tts_service_credential_key(normalized_id),
+                key=check_key,
                 current_reference=str(
                     previous_record.get("secret_ref") or existing_reference
                 ),
@@ -1336,7 +1343,10 @@ def _prepare_tts_settings_for_storage(
                 secret_value=submitted_key,
                 delete_previous=delete_previous,
                 workspace_id=workspace_id,
+                staged_in_batch=check_key in keyring_writes,
             )
+            if submitted_key and str(requested_backend or "").strip().lower() == "keyring":
+                keyring_writes.add(check_key)
         elif existing_reference and not clear_key:
             # A kept reference is what the workspace validators must see; no
             # credential is configured for it again.
@@ -1524,6 +1534,8 @@ def _prepare_stt_settings_for_storage(
         )
     }
     pending: list[_PendingCredential] = []
+    # Keys an earlier record of this batch writes to the keyring.
+    keyring_writes: set[str] = set()
     for record in records:
         if not isinstance(record, dict):
             continue
@@ -1596,7 +1608,12 @@ def _prepare_stt_settings_for_storage(
                     check_key, credential_consumer_ids, excluding=normalized_id
                 ),
                 workspace_id=workspace_id,
+                staged_in_batch=check_key in keyring_writes,
             )
+            # The Azure MAI profiles share one key: a record that writes it
+            # restores it for a later sibling that keeps its reference.
+            if submitted_key and str(requested_backend or "").strip().lower() == "keyring":
+                keyring_writes.add(check_key)
         elif existing_reference and not clear_key:
             # A kept reference is what the workspace validators must see; no
             # credential is configured for it again.

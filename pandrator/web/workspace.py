@@ -2442,7 +2442,11 @@ class GenerationService(GenerationHistoryReader):
     def request_timing_repair_in_session(
         self, session: Session, run_id: str, *, preview: bool = False
     ) -> dict[str, Any]:
-        from .repair_continuation import continuation_refusal, interrupted_repair_pass
+        from .repair_continuation import (
+            continuation_refusal,
+            interrupted_repair_pass,
+            repair_root_refusal,
+        )
         from .settings_policy import repair_thresholds
 
         require_generation_resource_access(
@@ -2473,7 +2477,7 @@ class GenerationService(GenerationHistoryReader):
                 raise ValueError(
                     "Timing repair requires a completed voiceover on its active speech plan."
                 )
-            refusal = continuation_refusal(root)
+            refusal = continuation_refusal(session, root)
             if refusal is not None:
                 raise ValueError(refusal)
             if active.audio_version_json is not None:
@@ -2581,6 +2585,12 @@ class GenerationService(GenerationHistoryReader):
                 "reused_job": False,
             }
 
+        # The preview only measures; a repair job must be one the execution
+        # policy will run, or it would only fail at dispatch.
+        root_run = session.get(GenerationRun, repair_target_id)
+        refusal = repair_root_refusal(session, root_run) if root_run is not None else None
+        if refusal is not None:
+            raise ValueError(refusal)
         # The exact immutable root can only be checked once successfully.
         # A canceled or failed job can be retried using a fresh job; an active
         # one is returned rather than racing another synthesis pass. A

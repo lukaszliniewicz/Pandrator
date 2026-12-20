@@ -359,6 +359,48 @@ def test_a_later_unusable_environment_record_leaves_no_keyring_value(
     assert keyring.values == {}
 
 
+def test_a_batch_that_restores_a_shared_keyring_entry_keeps_the_siblings_reference(
+    settings_credential_case: SettingsCredentialCase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The Azure MAI profiles share one keyring entry. When it has gone, a save
+    # that writes it again on the first profile restores it for the second,
+    # which keeps its reference.
+    case = settings_credential_case
+    keyring = _MemoryKeyring()
+    monkeypatch.setattr(
+        credentials, "_load_keyring", lambda: (keyring, SimpleNamespace(priority=1))
+    )
+    shared = credentials.keyring_reference(
+        credentials.stt_service_credential_key("azure_mai_transcribe_1_5")
+    )
+    previous = _stt_value(
+        {"id": "azure_mai_transcribe_1_5", "secret_ref": shared},
+        {"id": "azure_mai_transcribe_2_5", "secret_ref": shared},
+    )
+    with case.database.session() as session:
+        prepared = credentials.prepare_stt_settings_for_storage(
+            session,
+            case.database,
+            case.paths,
+            _stt_value(
+                {
+                    "id": "azure_mai_transcribe_1_5",
+                    "api_key": "synthetic-restored",
+                    "credential_backend": "keyring",
+                },
+                {"id": "azure_mai_transcribe_2_5", "credential_backend": "keyring"},
+            ),
+            previous,
+            workspace_id=case.workspaces["personal"],
+        )
+    assert list(keyring.values.values()) == ["synthetic-restored"]
+    assert [record.get("secret_ref") for record in prepared["provider_configs"]] == [
+        shared,
+        shared,
+    ]
+
+
 def test_hydration_uses_typed_session_owner_and_rejects_workspace_mismatch(
     settings_credential_case: SettingsCredentialCase,
 ) -> None:
