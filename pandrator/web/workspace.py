@@ -2757,6 +2757,37 @@ class GenerationService(GenerationHistoryReader):
             return job, root
         return None
 
+    @staticmethod
+    def _running_root_of_accepted_child(
+        session: Session, run: GenerationRun
+    ) -> GenerationRun | None:
+        """The running root whose generation job continues this child's pass.
+
+        A resumed voiceover continues an interrupted timing repair inside its
+        own generation job, while the plan shows the child that pass accepted.
+        A stop sent to that completed child is meant for the voiceover, so it
+        goes to the root, whose job owns the remaining work.
+        """
+
+        if run.status != "completed":
+            return None
+        snapshot = (
+            run.settings_snapshot_json
+            if isinstance(run.settings_snapshot_json, dict)
+            else {}
+        )
+        root_id = snapshot.get(EARLY_REPAIR_MARKER_KEY)
+        if not isinstance(root_id, str) or not root_id or root_id == run.id:
+            return None
+        root = session.get(GenerationRun, root_id)
+        if (
+            root is None
+            or root.session_id != run.session_id
+            or root.status not in {"queued", "running", "pausing"}
+        ):
+            return None
+        return root
+
     def request_pause(self, run_id: str) -> dict[str, Any]:
         with self.database.immediate_session() as session:
             require_generation_resource_access(
@@ -2766,6 +2797,8 @@ class GenerationService(GenerationHistoryReader):
             if run is None:
                 raise KeyError(run_id)
             repair = self._active_timing_repair(session, run)
+            if repair is None:
+                run = self._running_root_of_accepted_child(session, run) or run
             if repair is not None:
                 job, root = repair
                 # The optional repair has no resumable progress of its own.
@@ -2850,6 +2883,9 @@ class GenerationService(GenerationHistoryReader):
                 "job_id": job.id,
                 "status": root.status if run.id == root.id else run.status,
             }
+        owner = self._running_root_of_accepted_child(session, run)
+        if owner is not None:
+            return self.cancel_in_session(session, owner.id)
         if run.status == "completed":
             # The post-run repair already ended or never existed. A completed
             # run has nothing to cancel, and must keep its original job link.

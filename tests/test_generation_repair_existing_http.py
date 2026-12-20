@@ -690,6 +690,68 @@ def test_canceling_a_child_this_part_accepted_keeps_its_audio_and_status(design)
         assert child.cancel_requested is False
 
 
+def _resume_root_under_a_running_job(design, p) -> str:
+    """The voiceover resumed: its generation job continues the pass."""
+
+    with design.case.database.immediate_session() as session:
+        project_row = session.get(Project, p.source["project_id"])
+        job = Job(
+            workspace_id=project_row.workspace_id,
+            project_id=p.source["project_id"],
+            session_id=p.source["id"],
+            kind="generation.run",
+            status="running",
+            payload_json={"session_id": p.source["id"], "generation_run_id": p.run_id},
+            attempts=1,
+        )
+        session.add(job)
+        session.flush()
+        root = session.get(GenerationRun, p.run_id)
+        root.job_id = job.id
+        root.status = "running"
+        return job.id
+
+
+def test_pausing_an_accepted_child_pauses_the_resumed_voiceover_continuing_it(design):
+    p = _ready(design)
+    state = _interrupt_repair_pass(design, p)
+    _resume_root_under_a_running_job(design, p)
+    paused = body(
+        design.users.owner.post(
+            f"/api/v1/generation-runs/{state['child_id']}/pause",
+            headers=design.users.oh,
+        ),
+        202,
+    )
+    assert paused["id"] == p.run_id
+    with design.case.database.snapshot_session() as session:
+        root = session.get(GenerationRun, p.run_id)
+        assert root.status == "pausing"
+        assert root.pause_requested is True
+        assert session.get(GenerationRun, state["child_id"]).status == "completed"
+
+
+def test_canceling_an_accepted_child_stops_the_resumed_voiceover_continuing_it(design):
+    p = _ready(design)
+    state = _interrupt_repair_pass(design, p)
+    job_id = _resume_root_under_a_running_job(design, p)
+    canceled = body(
+        design.users.owner.post(
+            f"/api/v1/generation-runs/{state['child_id']}/cancel",
+            headers=design.users.oh,
+        ),
+        202,
+    )
+    assert canceled["id"] == p.run_id
+    assert canceled["job_id"] == job_id
+    with design.case.database.snapshot_session() as session:
+        assert session.get(GenerationRun, p.run_id).cancel_requested is True
+        assert session.get(Job, job_id).status in {"cancel_requested", "canceled"}
+        child = session.get(GenerationRun, state["child_id"])
+        assert child.status == "completed"
+        assert child.cancel_requested is False
+
+
 def test_timing_repair_admission_is_idempotent_and_queues_only_one_job(design):
     p = _ready(design)
     url = f"/api/v1/generation-runs/{p.run_id}/repair-timing"

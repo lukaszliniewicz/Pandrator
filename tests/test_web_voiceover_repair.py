@@ -181,7 +181,7 @@ class VoiceoverRepairTests(unittest.TestCase):
 
         return ordinary
 
-    def generate(self, synth=None, event=None, segment_ids=None, run_id=None):
+    def generate(self, synth=None, event=None, segment_ids=None, run_id=None, lease=None):
         from pandrator.web.generation_performance_snapshot import (
             performance_runtime_settings,
         )
@@ -213,6 +213,10 @@ class VoiceoverRepairTests(unittest.TestCase):
             payload = {"generation_run_id": run_id, "operation": "generate"}
             if segment_ids is not None:
                 payload["segment_ids"] = list(segment_ids)
+            if lease is not None:
+                # The queue injects the lease pair into a leased job's payload.
+                payload["_job_id"] = lease["job_id"]
+                payload["_lease_generation"] = lease["lease_generation"]
             result = self.handlers.run_generation(
                 payload,
                 lambda *_args: None,
@@ -631,6 +635,67 @@ class VoiceoverRepairTests(unittest.TestCase):
             }
         self.assertEqual(staged_segments, len(staged_takes))
         self.assertEqual({staged_id}, owners)
+
+    def _lease_this_run(self, worker_id):
+        job = self.handlers.jobs.enqueue(
+            "generation.run",
+            {"generation_run_id": self.run_id, "operation": "generate"},
+            session_id=self.record.id,
+        )
+        claimed = self.handlers.jobs.claim(worker_id)
+        self.assertEqual(job.id, claimed.id)
+        with self.database.immediate_session() as session:
+            session.get(GenerationRun, self.run_id).job_id = job.id
+        return {
+            "job_id": job.id,
+            "owner_id": worker_id,
+            "lease_generation": claimed.lease_generation,
+        }
+
+    def test_a_worker_that_lost_its_lease_does_not_activate_its_repair(self):
+        # The old worker finished synthesis, but recovery handed its job to a
+        # successor just before activation: the active revision stays put.
+        import pandrator.web.voiceover_repair as repair_module
+        from pandrator.web.job_execution import current_job_lease
+
+        self.plan()
+        lease = self._lease_this_run("old-worker")
+        real_check = repair_module._worker_lease_held
+
+        def hand_over_then_check(session):
+            job = session.get(Job, lease["job_id"])
+            job.lease_owner = "successor"
+            job.lease_generation = lease["lease_generation"] + 1
+            session.flush()
+            return real_check(session)
+
+        token = current_job_lease.set(lease)
+        try:
+            with patch.object(
+                repair_module, "_worker_lease_held", side_effect=hand_over_then_check
+            ):
+                result, _calls = self.generate(lease=lease)
+        finally:
+            current_job_lease.reset(token)
+        self.assertEqual(0, result.get("repaired_blocks"))
+        self.assertEqual(self.revision_id, self.active())
+        self.assertEqual(
+            [("stopped", "generation_stopped")],
+            [(item["repair_status"], item["repair_reason"]) for item in self.repairs()],
+        )
+
+    def test_a_worker_that_holds_its_lease_activates_its_repair(self):
+        from pandrator.web.job_execution import current_job_lease
+
+        self.plan()
+        lease = self._lease_this_run("only-worker")
+        token = current_job_lease.set(lease)
+        try:
+            result, _calls = self.generate(lease=lease)
+        finally:
+            current_job_lease.reset(token)
+        self.assertEqual(1, result.get("repaired_blocks"))
+        self.assertNotEqual(self.revision_id, self.active())
 
     def test_a_missing_only_start_covering_the_whole_plan_runs_the_repair_pass(
         self,
