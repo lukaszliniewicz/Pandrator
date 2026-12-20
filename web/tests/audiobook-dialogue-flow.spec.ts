@@ -31,8 +31,13 @@ async function openStageSettings(page: Page, title: string) {
   if (
     (await disclosure.count()) &&
     (await disclosure.getAttribute('aria-expanded')) === 'false'
-  )
-    await disclosure.click();
+  ) {
+    // Keyboard activation: a card can move while the page settles, and a
+    // pointer click aimed before the move can land on nothing.
+    await disclosure.focus();
+    await page.keyboard.press('Enter');
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  }
   await card
     .getByRole('button', { name: /^(Settings|Timing & settings)$/ })
     .click();
