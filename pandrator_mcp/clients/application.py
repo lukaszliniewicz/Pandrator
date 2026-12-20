@@ -276,7 +276,16 @@ class ApplicationClient(
     ApplicationMediaEditMethods,
     ApplicationWorkManagerMethods,
 ):
-    """HTTP-only Pandrator client; endpoints always come from TargetRegistry."""
+    """HTTP-only Pandrator client; endpoints always come from TargetRegistry.
+
+    ``session`` carries every JSON and binary request and the local sign-in,
+    under ``_session_lock``. Artifact content streams outside that lock on a
+    fresh session from ``stream_session_factory`` (a plain ``requests.Session``
+    by default), given the shared session's cookies and its own pinned
+    adapter, and closed afterwards. An integration that customises ``session``
+    and needs the same behaviour for content passes a factory that returns a
+    fresh, equally configured session on every call.
+    """
 
     def __init__(
         self,
@@ -954,16 +963,24 @@ class ApplicationClient(
 
         destination.parent.mkdir(parents=True, exist_ok=True)
         # The stream no longer runs under the session lock, so two callers
-        # could otherwise append to the same partial file.
-        key = os.path.normcase(str(destination.parent.resolve() / destination.name))
+        # could otherwise write the same files. A download claims its
+        # destination and its partial file together, case-folded because a
+        # case-insensitive volume (macOS by default) treats Final.bin and
+        # final.bin as one file; on a case-sensitive one this only refuses
+        # names that differ by case while the first download runs.
+        parent = destination.parent.resolve()
+        keys = {
+            os.path.normcase(str(parent / name)).casefold()
+            for name in (destination.name, f".{destination.name}.part")
+        }
         with self._download_paths_guard:
-            if key in self._download_paths:
+            if keys & self._download_paths:
                 raise PandratorMcpError(
                     "state_conflict",
                     "Another download is already writing this local output path.",
                     retryable=True,
                 )
-            self._download_paths.add(key)
+            self._download_paths |= keys
         try:
             return self._download_claimed(
                 artifact_id,
@@ -974,7 +991,7 @@ class ApplicationClient(
             )
         finally:
             with self._download_paths_guard:
-                self._download_paths.discard(key)
+                self._download_paths -= keys
 
     def _download_claimed(
         self,

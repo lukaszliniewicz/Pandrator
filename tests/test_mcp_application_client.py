@@ -613,15 +613,19 @@ class ApplicationClientTests(unittest.TestCase):
             worker.start()
             try:
                 self.assertTrue(started.wait(5), "the download did not start streaming")
-                with self.assertRaises(PandratorMcpError) as captured:
-                    client.download_artifact(
-                        "artifact-1",
-                        Path(directory) / "." / "final.bin",
-                        expected_size=len(content),
-                        expected_hash=digest,
-                    )
-                self.assertEqual("state_conflict", captured.exception.code)
-                self.assertTrue(captured.exception.retryable)
+                # The same path spelled differently, the same name in another
+                # case, and a destination that is the first one's partial file.
+                for name in ("./final.bin", "FINAL.bin", ".final.bin.part"):
+                    with self.subTest(name=name):
+                        with self.assertRaises(PandratorMcpError) as captured:
+                            client.download_artifact(
+                                "artifact-1",
+                                Path(directory) / name,
+                                expected_size=len(content),
+                                expected_hash=digest,
+                            )
+                        self.assertEqual("state_conflict", captured.exception.code)
+                        self.assertTrue(captured.exception.retryable)
             finally:
                 release.set()
                 worker.join(timeout=10)
