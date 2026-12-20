@@ -605,6 +605,68 @@ def test_a_requested_language_outranks_the_connections_saved_language(
     )
 
 
+def test_a_connection_edited_after_admission_does_not_change_the_reserved_resources(
+    private,
+):
+    f = private
+    work = _work(f)
+    engine = "azure_mai_transcribe_2_5"
+    _azure_connection(f, work, engine)
+    seed = _stored_seed(
+        f,
+        work,
+        {
+            "stt_engine": engine,
+            "stt_language": "en",
+            "stt_compute_backend": "cpu",
+            "transcription_vocal_isolation": "bs_roformer",
+        },
+    )
+    assert "audio_cpp_backend" not in seed
+    reserved = stt_resource_keys(seed)
+    assert "gpu:default" not in reserved
+    # After admission the connection moves audio.cpp onto CUDA.
+    with f.database.immediate_session() as unit:
+        setting = unit.scalar(
+            select(m.WorkspaceSetting).where(
+                m.WorkspaceSetting.workspace_id == work.home,
+                m.WorkspaceSetting.key == "services.stt",
+            )
+        )
+        records = copy.deepcopy(setting.value_json["provider_configs"])
+        records[0]["settings"] = {"audio_cpp_backend": "cuda"}
+        setting.value_json = {"provider_configs": records}
+    runtime = _runtime(f, work, seed)
+    assert "audio_cpp_backend" not in runtime
+    assert stt_resource_keys(runtime) == reserved
+
+
+def test_every_setting_the_reservation_reads_is_frozen_for_the_run():
+    # A new key read by stt_resource_keys must join RESOURCE_SETTING_KEYS, or a
+    # connection could change it after admission.
+    from pandrator.web.stt_resources import RESOURCE_SETTING_KEYS
+
+    class Recording(dict):
+        read: set[str] = set()
+
+        def get(self, key, default=None):
+            Recording.read.add(key)
+            return super().get(key, default)
+
+        def __getitem__(self, key):
+            Recording.read.add(key)
+            return super().__getitem__(key)
+
+    for settings in (
+        {},
+        {"stt_engine": "qwen3", "transcription_vocal_isolation": "bs_roformer"},
+        {"stt_engine": "whisper", "caption_alignment_ctc_model": "qwen3_forced_aligner"},
+        {"stt_compute_backend": "cpu", "stt_language": "ja"},
+    ):
+        stt_resource_keys(Recording(settings))
+    assert Recording.read and Recording.read <= RESOURCE_SETTING_KEYS
+
+
 def test_a_seed_stored_before_the_connection_layer_keeps_its_precedence(private):
     # A record stored by an earlier version holds only built-in, workspace and
     # request values; they still win over the connection, as they did then.
