@@ -207,6 +207,29 @@ class ManagerDoctorTests(unittest.TestCase):
         self.assertEqual(stopped.status, "warning")
         self.assertIn("stopped", stopped.message)
 
+    def test_a_stopping_manager_abandons_the_state_database_check(self):
+        # The state database is read in full too, and the scan stops with the
+        # Manager: no later check group runs once it is shutting down.
+        self.assertEqual(
+            "pass", self.check(self.application.doctor(), "database.manager").status
+        )
+        stop = threading.Event()
+        stop.set()
+        with patch.object(doctor_module, "_STOP_CHECK_STEPS", 100):
+            report = self.application.doctor(stop=stop)
+        stopped = self.check(report, "database.manager")
+        self.assertEqual("warning", stopped.status)
+        self.assertIn("stopped", stopped.message)
+        self.assertEqual(
+            [],
+            [
+                check.id
+                for check in report.checks
+                if check.id.startswith(("release.", "service.", "ownership."))
+            ],
+        )
+        self.assertTrue(report.healthy)
+
     def test_a_request_during_an_inspection_shares_it(self):
         started, release = threading.Event(), threading.Event()
         inspected = []

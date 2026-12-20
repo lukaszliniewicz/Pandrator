@@ -577,6 +577,24 @@ def resolve_workflow_stage_in_session(
         payload["display_subtitle_snapshot"] = context.capture_display_subtitle_snapshot(
             session, session_id, flattened
         )
+        from .export_audio_version import (
+            bind_expected_assembly,
+            describe_export_audio,
+            named_version_artifact_id,
+        )
+        from .export_contract import export_uses_generated_audio
+
+        if export_uses_generated_audio(
+            workflow_kind=record.workflow_kind, settings=flattened
+        ):
+            # The worker resolves the current assembly for an export that names
+            # no run; bind the one resolved here so a replaced assembly is
+            # refused instead of rendered unreviewed.
+            bind_expected_assembly(
+                payload,
+                flattened,
+                named_version_artifact_id(describe_export_audio(session, session_id)),
+            )
         export_source = context.resolve_media_source(session, session_id)
         # Converting an edited recording to voiceover retains its cut
         # timeline. Export must keep using the matching render.

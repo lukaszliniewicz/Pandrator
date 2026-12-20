@@ -150,6 +150,10 @@ def _directed_segments(
             if record.get("events") or "<event" in (record_markup(record) or ""):
                 protected.update(destinations)
 
+    def inspect_copied(entry: dict[str, Any], destinations: set[str]) -> None:
+        if "<event" in str(entry.get("speech_xml") or ""):
+            protected.update(destinations)
+
     if selected_run is not None:
         inspect(selected_run.settings_snapshot_json, targets.pop(selected_run.id, {}))
     if targets:
@@ -158,6 +162,31 @@ def _directed_segments(
         ).execution_options(yield_per=1)
         for run_id, snapshot in session.execute(rows):
             inspect(snapshot, targets[run_id])
+
+    # A copied take has no run left to name its executor. Its provenance keeps
+    # the authored markup, validated exactly as recast impact reads it.
+    from .generation_recast import copied_evidence_context, copied_recording_entry
+    from .recorded_speech_contracts import PROVENANCE_KEY
+
+    copies = [
+        (segment, take, artifact)
+        for segment, take, artifact in selected
+        if take.generation_run_id is None
+        and artifact is not None
+        and isinstance(artifact.metadata_json, dict)
+        and PROVENANCE_KEY in artifact.metadata_json
+    ]
+    if copies:
+        owner, segments = copied_evidence_context(
+            session, session_id, [take for _, take, _ in copies]
+        )
+        wrappers: dict[str, dict[str, Any] | None] = {}
+        for segment, take, artifact in copies:
+            copied = copied_recording_entry(
+                take, artifact, owner, segments.get(take.generation_segment_id), wrappers
+            )
+            if copied is not None:
+                inspect_copied(copied[1], {segment.id})
     return protected
 
 
@@ -898,7 +927,7 @@ def assemble_generation_output(
             planned_chapters: list[tuple[int, str]] = []
             for index, (
                 segment,
-                _take,
+                take,
                 _artifact,
                 source_path,
                 duration_ms,
@@ -919,7 +948,7 @@ def assemble_generation_output(
                         silence_after_ms=silence_after_ms,
                         fade_in_ms=fade_in_ms,
                         fade_out_ms=fade_out_ms,
-                        label=segment.id,
+                        label=f"{segment.id} (take {take.id})",
                         internal_silences=pauses,
                         remove_breath=inspect_tail,
                     )

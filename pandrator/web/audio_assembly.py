@@ -522,7 +522,10 @@ def _copy_direct_pcm_wav(
                     raise MediaProcessCancelled("Audio assembly was canceled.")
                 frames = reader.readframes(min(PCM_COPY_FRAMES, offset - source_position))
                 if not frames:
-                    raise MediaProcessError("Source PCM ended before its declared frame bounds.")
+                    raise MediaProcessError(
+                        "Source PCM ended before its declared frame bounds: "
+                        f"part {part.label!r} of {source.name}."
+                    )
                 count = len(frames) // (encoding.sample_width_bytes * encoding.channels)
                 if fades is not None:
                     frames = fades.apply(frames, source_position, encoding.channels)

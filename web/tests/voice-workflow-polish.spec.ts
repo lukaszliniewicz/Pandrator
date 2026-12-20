@@ -353,7 +353,18 @@ test('comparison has its own renderer, reference playback, and per-voice results
   await mockVoices(page);
   await login(page);
   await page.getByRole('button', { name: 'Scrooge', exact: true }).click();
-  await page.locator('summary').filter({ hasText: 'Renderers' }).click();
+  // A click that lands before the section is ready is lost (seen on Windows
+  // Firefox), so open it until it stays open.
+  const renderers = page
+    .locator('summary')
+    .filter({ hasText: 'Renderers' })
+    .locator('xpath=..');
+  await expect(async () => {
+    if ((await renderers.getAttribute('open')) === null) {
+      await renderers.locator('summary').first().click();
+    }
+    await expect(renderers).toHaveAttribute('open', '', { timeout: 2_000 });
+  }).toPass({ timeout: 35_000 });
   await expect(
     page.getByText('Using the saved model list.', { exact: false })
   ).toBeVisible();

@@ -123,6 +123,33 @@ def _load(session, model, ids):
     return result
 
 
+def copied_evidence_context(session, session_id, takes):
+    """Owner and arrival-revision segments for copied takes' provenance reads.
+
+    Copied audio's provenance names the revision its block arrived in, which
+    later revisions may still list; read the block there.
+    """
+    owner = session.execute(select(m.Project.workspace_id, m.Project.id, m.SessionRecord.id)
+        .join(m.SessionRecord, m.SessionRecord.project_id == m.Project.id)
+        .where(m.SessionRecord.id == session_id)).one_or_none()
+    arrived: dict[str, list[str]] = {}
+    for block_id, revision_id in plan_blocks.first_revisions(
+        session, {take.generation_segment_id for take in takes}
+    ).items():
+        arrived.setdefault(revision_id, []).append(block_id)
+    segments = {}
+    for revision_id, identifiers in arrived.items():
+        for offset in range(0, len(identifiers), 500):
+            for segment in session.scalars(select(m.GenerationSegment)
+                .join(m.GenerationPlanRevision, m.GenerationPlanRevision.id == m.GenerationSegment.plan_revision_id)
+                .join(m.GenerationPlan, m.GenerationPlan.id == m.GenerationPlanRevision.plan_id)
+                .where(m.GenerationSegment.id.in_(identifiers[offset:offset + 500]),
+                       m.GenerationSegment.plan_revision_id == revision_id,
+                       m.GenerationPlan.session_id == session_id)):
+                segments[segment.id] = segment
+    return owner, segments
+
+
 def _recorded_snapshots(session, session_id, recorded):
     """Find the actual executor, including copied-take ancestry, in bounded batches."""
     takes = _load(session, m.AudioTake, [take["id"] for take in recorded.values()])
@@ -159,25 +186,9 @@ def _recorded_snapshots(session, session_id, recorded):
     copied_wrappers = {}
     owner = None
     if copied_candidates:
-        owner = session.execute(select(m.Project.workspace_id, m.Project.id, m.SessionRecord.id)
-            .join(m.SessionRecord, m.SessionRecord.project_id == m.Project.id)
-            .where(m.SessionRecord.id == session_id)).one_or_none()
-        # Copied audio's provenance names the revision its block arrived in,
-        # which later revisions may still list; read the block there.
-        arrived: dict[str, list[str]] = {}
-        for block_id, revision_id in plan_blocks.first_revisions(
-            session, {take.generation_segment_id for take in copied_candidates}
-        ).items():
-            arrived.setdefault(revision_id, []).append(block_id)
-        for revision_id, identifiers in arrived.items():
-            for offset in range(0, len(identifiers), 500):
-                for segment in session.scalars(select(m.GenerationSegment)
-                    .join(m.GenerationPlanRevision, m.GenerationPlanRevision.id == m.GenerationSegment.plan_revision_id)
-                    .join(m.GenerationPlan, m.GenerationPlan.id == m.GenerationPlanRevision.plan_id)
-                    .where(m.GenerationSegment.id.in_(identifiers[offset:offset + 500]),
-                           m.GenerationSegment.plan_revision_id == revision_id,
-                           m.GenerationPlan.session_id == session_id)):
-                    copied_segments[segment.id] = segment
+        owner, copied_segments = copied_evidence_context(
+            session, session_id, copied_candidates
+        )
     result = {}
     for segment_id, selected in recorded.items():
         take = takes.get(selected["id"])
@@ -216,8 +227,13 @@ def _recorded_snapshots(session, session_id, recorded):
 
 
 
-def _copied_recording(take, artifact, owner, segment, wrappers):
-    """Use owned finite jobless evidence only; it never replaces an actual executor."""
+def copied_recording_entry(take, artifact, owner, segment, wrappers):
+    """Validate one copied take's provenance entry against its plan revision.
+
+    Shared by recast impact and audiobook assembly, which both need the same
+    owned, finite evidence: no secret, no unowned artifact, no forged text.
+    Returns ``(snapshot, entry)`` or None when the evidence does not stand.
+    """
     if (artifact is None or take.generation_run_id is not None or artifact.kind != "audio"
             or artifact.role != "generation_take" or artifact.state != "current"):
         return None
@@ -256,10 +272,25 @@ def _copied_recording(take, artifact, owner, segment, wrappers):
         frozen = snapshot["generation_control_snapshot"]
         if frozen is None:
             return None
-        token = "copied-speech:" + stable_hash([artifact.id, identifier])
-        return (snapshot, frozen["segments"][identifier], token, identifier, metadata.get(IDENTITY_KEY))
+        return snapshot, frozen["segments"][identifier]
     except (ValueError, TypeError, KeyError):
         return None
+
+
+def _copied_recording(take, artifact, owner, segment, wrappers):
+    """Use owned finite jobless evidence only; it never replaces an actual executor."""
+    copied = copied_recording_entry(take, artifact, owner, segment, wrappers)
+    if copied is None:
+        return None
+    snapshot, entry = copied
+    identifier = take.generation_segment_id
+    token = "copied-speech:" + stable_hash([artifact.id, identifier])
+    identity = (
+        artifact.metadata_json.get(IDENTITY_KEY)
+        if isinstance(artifact.metadata_json, dict)
+        else None
+    )
+    return (snapshot, entry, token, identifier, identity)
 
 
 def _selectors(controls, segments):

@@ -82,6 +82,11 @@
   let impactFlowSerial = 0;
   let lastImpactKey = '';
   let lastImpactFlowSerial = -1;
+  // What the comparison in flight is fetching, so a settle that becomes due
+  // for the same thing leaves it running instead of starting it again.
+  let impactInFlight = '';
+  const impactIdentity = () =>
+    `${sessionId}|${service}|${model}|${revision}|${impactFlowSerial}`;
   // The recast dialog runs its own preview; a panel refresh due while it is
   // open waits for the dialog to close instead of running beside it.
   let impactHeld = false;
@@ -93,7 +98,7 @@
     {
       settleMs: 750,
       onwait: () => {
-        impactController?.abort();
+        if (impactInFlight !== impactIdentity()) impactController?.abort();
         impactLoading = true;
         impactError = '';
       }
@@ -122,7 +127,7 @@
       key === lastImpactKey &&
       impactFlowSerial === lastImpactFlowSerial
     ) {
-      impactLoading = false;
+      impactLoading = impactInFlight !== '';
       return;
     }
     lastImpactKey = key;
@@ -130,6 +135,7 @@
     impactController?.abort();
     const controller = new AbortController();
     impactController = controller;
+    impactInFlight = impactIdentity();
     impactLoading = true;
     impactError = '';
     try {
@@ -143,7 +149,11 @@
       if (!controller.signal.aborted && alive)
         impactError = errorMessage(caught);
     } finally {
-      if (controller.signal.aborted) {
+      const current = impactController === controller;
+      if (current) impactInFlight = '';
+      // A newer comparison that aborted this one has set its own guard; only
+      // an abandoned fetch with no successor must not hold the guard.
+      if (controller.signal.aborted && current) {
         lastImpactKey = '';
         lastImpactFlowSerial = -1;
       }

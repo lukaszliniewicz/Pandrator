@@ -105,6 +105,29 @@ def test_invalid_and_cancelled_assembly_never_publishes(tmp_path, backend):
     assert not destination.exists()
 
 
+def test_a_truncated_source_names_its_part_and_file(tmp_path):
+    from pandrator.web.media_process import MediaProcessError
+
+    source = tmp_path / "truncated-take.wav"
+    with wave.open(str(source), "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(24000)
+        writer.writeframes(b"\x01\x00" * 4800)
+    with source.open("r+b") as handle:
+        # The header still declares every frame; half the data is gone.
+        handle.truncate(handle.seek(0, 2) - 4800)
+    plan = build_audio_assembly_plan(
+        [AudioAssemblyPart(source, 200, label="segment-1 (take 2)")],
+        output_format="wav",
+        sample_rate_hz=24000,
+    )
+    with pytest.raises(MediaProcessError) as raised:
+        assemble_audio_plan(plan, tmp_path / "output.wav", backend="streaming")
+    assert "segment-1 (take 2)" in str(raised.value)
+    assert source.name in str(raised.value)
+
+
 def test_invalid_manifest_and_instruction_coordinates_fail_closed():
     _, manifest = rendered()
     for bad in (None, -1, "2400"):
