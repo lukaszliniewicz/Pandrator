@@ -1049,6 +1049,10 @@ def repair_early_blocks(
         checked = 0
         inspection_failed = False
         pass_completed = False
+        # Set when the outcome write finds that the last decision no longer
+        # holds (its inputs moved on, or this worker lost its lease): the pass
+        # then stops, as a selection change caught earlier does.
+        decision_invalidated = False
         # The cursor that entered each block in this pass's own placement. A
         # later attempt needs it to compare a refreshed preceding neighbour
         # against the placement the pass actually used.
@@ -1088,6 +1092,8 @@ def repair_early_blocks(
             current_run_id = continuation.active_run_id
             current_revision_id = continuation.active_revision_id
         for index in range(start_index, len(groups)):
+            if decision_invalidated:
+                break
             group = groups[index]
             entry_cursors[index] = cursor
             if stop.is_set():
@@ -1697,8 +1703,6 @@ def repair_early_blocks(
                             staged.status = "failed"
                 break
             finally:
-                if repair_status != "applied":
-                    rejection_reasons[repair_reason or repair_status] += 1
                 if staged_revision_id and repair_status != "applied":
                     with handler.database.immediate_session() as session:
                         if repair_status == "not_applied" and not job_lease_held(
@@ -1709,6 +1713,7 @@ def repair_early_blocks(
                             repair_status, repair_reason = (
                                 "stopped", "generation_stopped"
                             )
+                            decision_invalidated = True
                         elif (
                             repair_status == "not_applied"
                             and source_signature is not None
@@ -1727,11 +1732,16 @@ def repair_early_blocks(
                             repair_status, repair_reason = (
                                 "not_applied", "selection_changed"
                             )
+                            decision_invalidated = True
                         _record_repair_outcome(
                             session, staged_revision_id, repair_status, repair_reason
                         )
+                # Counted once the outcome is final, so the receipt agrees
+                # with the stored attempt.
+                if repair_status != "applied":
+                    rejection_reasons[repair_reason or repair_status] += 1
         else:
-            pass_completed = not stop.is_set()
+            pass_completed = not stop.is_set() and not decision_invalidated
     result: dict[str, Any] = {
         "repair_checked_blocks": checked,
         "repair_candidate_blocks": repair_candidates,

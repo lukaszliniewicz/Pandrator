@@ -753,6 +753,10 @@ class VoiceoverRepairTests(unittest.TestCase):
             [("not_applied", "selection_changed")],
             [(item["repair_status"], item["repair_reason"]) for item in self.repairs()],
         )
+        # The receipt agrees with the stored attempt, and the pass stops
+        # instead of reporting itself complete over an open block.
+        self.assertEqual({"selection_changed": 1}, result["repair_rejection_reasons"])
+        self.assertFalse(result["repair_completed"])
 
     def test_status_restoration_is_fenced_to_the_worker_that_began_the_pass(self):
         # A reaped worker unwinding after a successor set the run running must
