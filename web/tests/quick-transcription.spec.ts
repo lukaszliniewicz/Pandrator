@@ -14,7 +14,10 @@ async function signIn(page: Page) {
   ).toBeVisible();
 }
 
-async function mockTranscription(page: Page) {
+async function mockTranscription(
+  page: Page,
+  options: { warnings?: string[] } = {}
+) {
   let starts = 0;
   let removed = false;
   const requestedFormats: string[] = [];
@@ -42,7 +45,8 @@ async function mockTranscription(page: Page) {
     format: 'txt',
     result_available: true,
     inline_result: true,
-    result_url: '/api/v1/transcriptions/quick-ui-test/result?format=txt'
+    result_url: '/api/v1/transcriptions/quick-ui-test/result?format=txt',
+    warnings: options.warnings ?? []
   };
   await page.route('**/api/v1/transcriptions**', async (route) => {
     const request = route.request();
@@ -61,7 +65,12 @@ async function mockTranscription(page: Page) {
       expect(request.postDataBuffer()?.byteLength).toBeGreaterThan(0);
       return route.fulfill({
         status: 202,
-        json: { ...status, status: 'queued', result_available: false }
+        json: {
+          ...status,
+          status: 'queued',
+          result_available: false,
+          warnings: []
+        }
       });
     }
     if (url.pathname.endsWith('/result')) {
@@ -454,6 +463,30 @@ test('upload, switch formats, reload result and delete without a project', async
   ).toBeVisible();
   expect(mock.removed()).toBe(true);
   await expect(page).not.toHaveURL(/id=/);
+});
+
+test('a mixed-language warning is announced with the finished transcript', async ({
+  page
+}) => {
+  const warning =
+    'Parts of this recording seem to be in English and parts in Polish, but it was transcribed as one language, so the Polish parts may be wrong.';
+  await mockTranscription(page, { warnings: [warning] });
+  await signIn(page);
+  await page.getByLabel('Audio or video file', { exact: true }).setInputFiles({
+    name: 'sample.wav',
+    mimeType: 'audio/wav',
+    buffer: Buffer.from('fixture audio')
+  });
+  await page.getByRole('button', { name: 'Transcribe', exact: true }).click();
+  await expect(page.getByLabel('Transcript', { exact: true })).toHaveValue(
+    'Hello from a temporary transcription.'
+  );
+  // The warning lands in a status region that was there while the job ran.
+  await expect(
+    page.getByRole('status').filter({ hasText: warning })
+  ).toBeVisible();
+  const scan = await new AxeBuilder({ page }).include('main').analyze();
+  expect(scan.violations).toEqual([]);
 });
 
 test('record, preview and transcribe on a narrow screen', async ({ page }) => {

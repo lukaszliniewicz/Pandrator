@@ -549,6 +549,15 @@
           >
         </div>
       </div>
+      <!-- Present from the start of the job, so a screen reader announces the
+           warning when polling brings the finished result. -->
+      <div role="status">
+        {#if job.result_available && job.warnings?.length}<div
+            class="mt-5 rounded-xl border border-[var(--warning)] p-4 text-sm"
+          >
+            {#each job.warnings as warning (warning)}<p>{warning}</p>{/each}
+          </div>{/if}
+      </div>
       {#if running}
         <div class="mt-5" role="status">
           <p class="mb-3 text-sm">
@@ -588,11 +597,6 @@
             ).toLocaleTimeString()}</span
           >
         </div>
-        {#if job.warnings?.length}<div
-            class="mt-5 rounded-xl border border-[var(--warning)] p-4 text-sm"
-          >
-            {#each job.warnings as warning (warning)}<p>{warning}</p>{/each}
-          </div>{/if}
         <label class="mt-5 block text-sm"
           >{truncated
             ? 'Transcript preview (download for the complete result)'
