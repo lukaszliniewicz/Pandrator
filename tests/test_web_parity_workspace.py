@@ -320,6 +320,23 @@ class WebParityWorkspaceTests(unittest.TestCase):
         self.assertEqual("soft", subtitle_first["effective"]["subtitle_mode"])
         self.assertEqual("source", subtitle_first["effective"]["subtitle_selection"])
 
+        corrected_path = Path(self.temporary.name) / "voiceover-corrected.srt"
+        corrected_path.write_text(
+            "1\n00:00:00,000 --> 00:00:01,000\nHello there\n",
+            encoding="utf-8",
+        )
+        ArtifactService(extension["database"], extension["paths"]).register(
+            corrected_path,
+            kind="srt",
+            role="correction",
+            session_id=voiceover["id"],
+        )
+        corrected_first = self.client.get(
+            f"/api/v1/sessions/{voiceover['id']}/settings/output"
+        ).get_json()
+        self.assertEqual("source", corrected_first["context"]["subtitle_selection"])
+        self.assertEqual("source", corrected_first["effective"]["subtitle_selection"])
+
         generated_path = Path(self.temporary.name) / "voiceover-assembly.wav"
         generated_path.write_bytes(b"generated voice fixture")
         ArtifactService(extension["database"], extension["paths"]).register(

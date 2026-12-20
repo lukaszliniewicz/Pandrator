@@ -1062,15 +1062,16 @@ class GenerationHistoryReader:
             str(history.repair_operations.get(str(child.id), {}).get("reason") or "")
             for child in history.repair_children
         }
-        if REGROUP_REASON in reasons and EARLY_REPAIR_REASON in reasons:
+        if repair_job is not None and not attempt_children:
+            # An explicit timing repair with nothing staged yet: the request
+            # names the pass, whatever the root run or an earlier regroup of
+            # it chose. Once it stages children their reasons decide.
+            kind = "repair"
+        elif REGROUP_REASON in reasons and EARLY_REPAIR_REASON in reasons:
             kind = MIXED_REASON
         elif REGROUP_REASON in reasons:
             kind = "regroup"
         elif EARLY_REPAIR_REASON in reasons:
-            kind = "repair"
-        elif repair_job is not None:
-            # An explicit timing repair with nothing staged yet: the request
-            # names the pass, whatever the root run would have chosen.
             kind = "repair"
         elif not versions:
             # Zero children (e.g. repair enabled but nothing staged yet):

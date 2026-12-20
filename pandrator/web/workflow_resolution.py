@@ -602,6 +602,7 @@ def resolve_workflow_stage_in_session(
             # subtitle was made from: export that edit's render, or refuse
             # rather than muxing the uncut recording.
             from .artifact_lineage import plan_source_artifact_id
+            from .export_contract import resolve_export_audio_mode
             from .output_media_source import render_source
             from .subtitle_media import is_cut_derived, resolve_subtitle_media
 
@@ -622,10 +623,32 @@ def resolve_workflow_stage_in_session(
                 )
             subtitle_id = plan_source_artifact_id(session, speech_revision_id or None)
             subtitle = session.get(Artifact, subtitle_id) if subtitle_id else None
-            if subtitle is not None and is_cut_derived(session, session_id, subtitle):
-                export_source = render_source(
-                    resolve_subtitle_media(session, session_id, subtitle)
-                )
+            cut_derived = False
+            if subtitle is not None:
+                try:
+                    cut_derived = is_cut_derived(session, session_id, subtitle)
+                except ValueError:
+                    # A broken provenance chain (a deleted or unattached
+                    # parent) counts as a cut only when the plan's subtitle
+                    # is the cut's own, as voiceover regrouping decides.
+                    cut_derived = subtitle.role == "media_edit_subtitles"
+            if subtitle is not None and cut_derived:
+                # Voiceover only audio takes nothing from the recording but
+                # its length, so a missing render does not stop it; the
+                # picture and the original sound must come from the cut.
+                uses_recording = context.normalize_export_mode(
+                    flattened.get("export_mode"),
+                    workflow_kind=record.workflow_kind,
+                ) == "media" or resolve_export_audio_mode(
+                    workflow_kind=record.workflow_kind, settings=flattened
+                ) in {"preserve", "mixed"}
+                try:
+                    export_source = render_source(
+                        resolve_subtitle_media(session, session_id, subtitle)
+                    )
+                except ValueError:
+                    if uses_recording:
+                        raise
         payload["export_contract"] = context.build_export_contract(
             workflow_kind=record.workflow_kind,
             settings=flattened,

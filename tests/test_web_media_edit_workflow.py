@@ -969,14 +969,77 @@ class MediaEditWorkflowTests(unittest.TestCase):
             unit.delete(unit.get_one(MediaEditPlan, self.plan["plan_id"]))
         self._speech_plan_from(subtitle.id)
 
-        with self.assertRaisesRegex(
-            ValueError, "cut-derived subtitle requires a matching rendered edit"
+        # Exports that need the cut's picture or its original sound.
+        for export_mode, audio_mode in (
+            ("media", "preserve"),
+            ("media", "dubbing_only"),
+            ("audio", "preserve"),
+            ("audio", "mixed"),
         ):
-            self.workflow.resolve_stage(
-                self.record.id,
-                "export",
-                {"export_mode": "media", "audio_mode": "preserve"},
-            )
+            with (
+                self.subTest(export_mode=export_mode, audio_mode=audio_mode),
+                self.assertRaisesRegex(
+                    ValueError, "cut-derived subtitle requires a matching rendered edit"
+                ),
+            ):
+                self.workflow.resolve_stage(
+                    self.record.id,
+                    "export",
+                    {"export_mode": export_mode, "audio_mode": audio_mode},
+                )
+
+    def test_voiceover_only_audio_of_a_cut_subtitle_exports_without_a_render(self):
+        subtitle = self._cut_subtitle()
+        self._convert_to_voiceover()
+        with self.database.session() as unit:
+            unit.delete(unit.get_one(MediaEditPlan, self.plan["plan_id"]))
+        self._speech_plan_from(subtitle.id)
+
+        resolved = self.workflow.resolve_stage(
+            self.record.id,
+            "export",
+            {"export_mode": "audio", "audio_mode": "dubbing_only"},
+        )
+
+        contract = resolved.payload["export_contract"]
+        self.assertEqual("dubbing_only", contract["audio_mode"])
+        self.assertEqual(self.original.id, contract["source_artifact_id"])
+        self.assertNotEqual("derived_media_edit", contract["source_resolution"])
+
+    def test_voiceover_without_an_edit_plan_reads_a_broken_lineage_as_regrouping_does(
+        self,
+    ):
+        # The plan's subtitle names a parent that was deleted since: that
+        # alone does not make it a cut, so the export keeps the source.
+        lost = self._artifact(
+            "lost.srt",
+            role="transcription",
+            kind="srt",
+            content=b"1\n00:00:00,000 --> 00:00:01,000\nGone\n",
+        )
+        corrected = self._artifact(
+            "corrected.srt",
+            role="correction",
+            kind="srt",
+            content=b"1\n00:00:00,000 --> 00:00:01,000\nHello\n",
+            parent_ids=[lost.id],
+        )
+        with self.database.session() as session:
+            session.get_one(Artifact, lost.id).state = "deleted"
+        self._convert_to_voiceover()
+        with self.database.session() as unit:
+            unit.delete(unit.get_one(MediaEditPlan, self.plan["plan_id"]))
+        self._speech_plan_from(corrected.id)
+
+        resolved = self.workflow.resolve_stage(
+            self.record.id,
+            "export",
+            {"export_mode": "media", "audio_mode": "preserve"},
+        )
+
+        self.assertEqual(
+            self.original.id, resolved.payload["export_contract"]["source_artifact_id"]
+        )
 
     def test_voiceover_without_an_edit_plan_exports_the_media_its_run_was_timed_to(
         self,
