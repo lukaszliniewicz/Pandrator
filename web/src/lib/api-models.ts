@@ -1751,6 +1751,8 @@ export type GenerationRun = {
     candidate_count?: number | null;
     attempted_count?: number | null;
     pass_completed?: boolean | null;
+    /** A pass that accepted a repair and stopped can be continued. */
+    continuable?: boolean | null;
     no_effect?: boolean | null;
     usage?: UsageSummary;
     status:

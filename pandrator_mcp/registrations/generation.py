@@ -543,7 +543,7 @@ def register_generation_execution_tools(
         ] = None,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
-        """Find and repair speech blocks that finish well before their subtitles, on a completed voiceover run. preview=true lists the candidates and the estimated synthesis calls; preview=false queues the repair with the current repair thresholds."""
+        """Find and repair speech blocks that finish well before their subtitles, on a completed voiceover run. preview=true lists the candidates and the estimated synthesis calls; preview=false queues the repair with the current repair thresholds. A pass that accepted a repair and then stopped is continued from where it stopped, with the thresholds it began with; naming its root run or an accepted repair child gives the same job."""
 
         return response(_call_with_validated_input(
             repair_generation_timing,

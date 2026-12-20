@@ -715,6 +715,152 @@ def test_timing_repair_job_proves_every_staged_lineage_hop(case: Any):
 
 
 
+def _repair_child(case: Any, parent_id: str, job: Job, root_id: str) -> str:
+    """Create a staged repair child of ``parent_id`` under ``job``."""
+
+    child_id = _child(case, parent_id, job)
+    _change(
+        case,
+        GenerationRun,
+        child_id,
+        settings_snapshot_json={"early_repair_parent_run_id": root_id},
+    )
+    return child_id
+
+
+def _finish_job(case: Any, job: Job) -> None:
+    """Close a job so its session claims are free for the next one."""
+
+    case.services.jobs.complete(
+        job.id, job.lease_owner, {}, lease_generation=job.lease_generation
+    )
+
+
+def _second_job(case: Any, actor: Any, root: Any, kind: str, *, worker: str, payload: dict[str, Any], run_id: str) -> Job:
+    with execution_actor_scope(actor):
+        queued = case.services.jobs.enqueue(
+            kind,
+            payload,
+            workspace_id=case.team,
+            project_id=root.project_id,
+            session_id=root.id,
+        )
+    claimed = case.services.jobs.claim(worker, lease_seconds=300, kinds=(kind,))
+    assert claimed is not None and claimed.id == queued.id
+    if kind == "generation.run":
+        _change(case, GenerationRun, run_id, job_id=claimed.id)
+    return claimed
+
+
+def test_repair_continuation_crosses_a_completed_hop_of_an_earlier_job(case: Any):
+    actor = credential(case, "member").actor
+    root_id = _run(case)
+    _first_run, _queued, first_job, _first_supplied = _job(
+        case,
+        actor,
+        kind="generation.repair-existing",
+        stored={"session_id": case.a.id, "generation_run_id": root_id},
+    )
+    _finish_job(case, first_job)
+    accepted = _child(case, root_id, first_job)
+    _change(
+        case,
+        GenerationRun,
+        accepted,
+        settings_snapshot_json={"early_repair_parent_run_id": root_id},
+        status="completed",
+    )
+    continuation_job = _second_job(
+        case,
+        actor,
+        case.a,
+        "generation.repair-existing",
+        worker="generation-policy-continuation",
+        payload={"session_id": case.a.id, "generation_run_id": root_id},
+        run_id=root_id,
+    )
+    staged = _repair_child(case, accepted, continuation_job, root_id)
+    supplied = {
+        "generation_run_id": staged,
+        "operation": "resume",
+        "segment_ids": [],
+        "_job_id": continuation_job.id,
+        "_lease_generation": continuation_job.lease_generation,
+    }
+    # The continuation's own child, through the completed child the earlier
+    # job of the same pass left behind.
+    assert _call(case, actor, continuation_job, supplied).run_id == staged
+
+    # A hop that another attempt has not finished is never crossed.
+    _change(case, GenerationRun, accepted, status="running")
+    with pytest.raises(AccessDenied):
+        _call(case, actor, continuation_job, supplied)
+    _change(case, GenerationRun, accepted, status="completed")
+
+    # Nor is a hop of another pass.
+    _change(
+        case,
+        GenerationRun,
+        accepted,
+        settings_snapshot_json={"early_repair_parent_run_id": "unrelated"},
+    )
+    with pytest.raises(AccessDenied):
+        _call(case, actor, continuation_job, supplied)
+    _change(
+        case,
+        GenerationRun,
+        accepted,
+        settings_snapshot_json={"early_repair_parent_run_id": root_id},
+    )
+
+    # The child being driven must still be freshly staged by this job.
+    foreign = _repair_child(case, accepted, first_job, root_id)
+    with pytest.raises(AccessDenied):
+        _call(
+            case,
+            actor,
+            continuation_job,
+            {**supplied, "generation_run_id": foreign},
+        )
+
+
+def test_resumed_generation_crosses_a_completed_repair_hop(case: Any):
+    actor = credential(case, "member").actor
+    root_id, _queued, first_job, _first_payload = _job(case, actor)
+    _finish_job(case, first_job)
+    resumed = _second_job(
+        case,
+        actor,
+        case.a,
+        "generation.run",
+        worker="generation-policy-resume",
+        payload={"generation_run_id": root_id, "operation": "generate"},
+        run_id=root_id,
+    )
+    supplied = {
+        **dict(resumed.payload_json),
+        "_job_id": resumed.id,
+        "_lease_generation": resumed.lease_generation,
+    }
+    parent = _call(case, actor, resumed, supplied)
+    staged = _child(case, root_id, first_job)
+    _change(
+        case,
+        GenerationRun,
+        staged,
+        settings_snapshot_json={"early_repair_parent_run_id": root_id},
+        status="completed",
+    )
+    child = _child(case, staged, resumed)
+
+    with generation_child_scope(parent, supplied):
+        assert _call(case, actor, resumed, _resume(child)).run_id == child
+
+    _change(case, GenerationRun, staged, status="queued")
+    with generation_child_scope(parent, supplied), pytest.raises(AccessDenied):
+        _call(case, actor, resumed, _resume(child))
+
+
 @pytest.mark.parametrize("kind", ["workflow.continue"])
 @pytest.mark.parametrize("injected", [True, False])
 def test_linked_bridge_accepts_only_internal_generate_request(case: Any, kind: str, injected: bool):
@@ -1437,9 +1583,13 @@ def test_derived_lineage_is_bounded_by_current_job_session_and_valid_plans(case:
                 raw.set_progress_handler(None, 0)
     cte = next(statement for statement in statements if "WITH RECURSIVE" in statement.upper())
     assert "UNION ALL" not in cte.upper() and "UNION" in cte.upper()
-    assert not any(
-        "settings_snapshot_json" in statement or "payload_json" in statement
+    assert not any("payload_json" in statement for statement in statements)
+    # The walk reads one snapshot key, the second-pass marker, through a JSON
+    # extraction. It never selects or decodes a settings body.
+    assert all(
+        "JSON_EXTRACT" in statement.upper()
         for statement in statements
+        if "settings_snapshot_json" in statement
     )
 
 
@@ -1480,7 +1630,13 @@ def test_derived_execution_is_select_only_and_preserves_pending_work(case: Any):
         for statement in statements
     )
     assert any("payload_json" in statement for statement in statements)
-    assert not any("settings_snapshot_json" in statement for statement in statements)
+    # The derived walk extracts one snapshot key, the second-pass marker,
+    # through a JSON extraction instead of reading a settings body.
+    assert all(
+        "JSON_EXTRACT" in statement.upper()
+        for statement in statements
+        if "settings_snapshot_json" in statement
+    )
 
 
 @pytest.mark.parametrize(
@@ -1526,7 +1682,13 @@ def test_derived_scope_reproves_current_parent_and_child_authority(case: Any, dr
                 )
                 with pytest.raises(AccessDenied):
                     require_generation_execution(session, _resume(child_id), expected=child)
-        assert not any("settings_snapshot_json" in statement for statement in statements)
+        # The derived walk extracts one snapshot key, the second-pass marker,
+        # through a JSON extraction instead of reading a settings body.
+        assert all(
+            "JSON_EXTRACT" in statement.upper()
+            for statement in statements
+            if "settings_snapshot_json" in statement
+        )
         if drift != "payload":
             assert not any("payload_json" in statement for statement in statements)
 

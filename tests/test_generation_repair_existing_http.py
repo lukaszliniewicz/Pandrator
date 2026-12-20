@@ -4,9 +4,16 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
 from sqlalchemy import func, select
 
-from pandrator.web.models import GenerationPlanRevision, GenerationRun, Job, utcnow
+from pandrator.web.models import (
+    GenerationPlan,
+    GenerationPlanRevision,
+    GenerationRun,
+    Job,
+    utcnow,
+)
 from pandrator.web.projects.models import Project
 from tests.test_evidence_access_routes import body
 from tests.test_generation_workspace_access import project
@@ -216,6 +223,229 @@ def test_timing_repair_preview_queues_a_cpu_only_job(design):
             )
             == 1
         )
+
+
+def _interrupt_repair_pass(design, p, *, thresholds=None) -> dict:
+    """Leave the root with an applied repair child as the active revision.
+
+    This is the row state a repair pass leaves behind when it stops after an
+    acceptance, written directly so the admission route is tested without a
+    synthesis pass.
+    """
+
+    with design.case.database.immediate_session() as session:
+        root = session.get(GenerationRun, p.run_id)
+        plan = session.scalar(
+            select(GenerationPlan).where(GenerationPlan.session_id == root.session_id)
+        )
+        base = session.get(GenerationPlanRevision, plan.active_revision_id)
+        number = int(
+            session.scalar(
+                select(func.max(GenerationPlanRevision.revision_number)).where(
+                    GenerationPlanRevision.plan_id == base.plan_id
+                )
+            )
+            or 0
+        ) + 1
+        accepted = GenerationPlanRevision(
+            plan_id=base.plan_id,
+            parent_revision_id=base.id,
+            source_revision_id=base.source_revision_id,
+            revision_number=number,
+            settings_json={},
+            content_hash="interrupted-repair",
+            operation_json={
+                "action": "split",
+                "reason": "early_timing_repair",
+                "source_generation_run_id": root.id,
+                "repair_status": "applied",
+                "source_block_ordinal": 0,
+            },
+        )
+        session.add(accepted)
+        session.flush()
+        plan.active_revision_id = accepted.id
+        project_row = session.get(Project, p.source["project_id"])
+        payload = {"session_id": p.source["id"], "generation_run_id": p.run_id}
+        if thresholds is not None:
+            payload["repair_thresholds"] = thresholds
+        interrupted = Job(
+            workspace_id=project_row.workspace_id,
+            project_id=p.source["project_id"],
+            session_id=p.source["id"],
+            kind="generation.repair-existing",
+            status="failed",
+            payload_json=payload,
+            error_code="worker_lease_lost",
+            attempts=1,
+        )
+        session.add(interrupted)
+        session.flush()
+        sequence_number = int(
+            session.scalar(
+                select(func.max(GenerationRun.sequence_number)).where(
+                    GenerationRun.session_id == root.session_id
+                )
+            )
+            or 0
+        ) + 1
+        child = GenerationRun(
+            session_id=root.session_id,
+            plan_revision_id=accepted.id,
+            source_generation_run_id=root.id,
+            job_id=interrupted.id,
+            sequence_number=sequence_number,
+            operation="generate",
+            status="completed",
+            settings_snapshot_json={"early_repair_parent_run_id": root.id},
+        )
+        session.add(child)
+        session.flush()
+        return {
+            "revision_id": accepted.id,
+            "child_id": child.id,
+            "job_id": interrupted.id,
+        }
+
+
+def test_timing_repair_continues_an_interrupted_pass(design):
+    p = _ready(design)
+    thresholds = {
+        "min_shortfall_ms": 1200,
+        "min_shortfall_percent": 25,
+        "min_advance_ms": 900,
+        "min_child_span_ms": 800,
+    }
+    state = _interrupt_repair_pass(design, p, thresholds=thresholds)
+    url = f"/api/v1/generation-runs/{p.run_id}/repair-timing"
+    run_url = f"/api/v1/generation-runs/{p.run_id}"
+    # The history offers the continuation while nothing runs it.
+    listed = body(design.users.owner.get(run_url, headers=design.users.oh), 200)
+    assert listed["timing_repair"]["continuable"] is True
+
+    created = body(design.users.owner.post(url, json={}, headers=design.users.oh), 202)
+    listed = body(design.users.owner.get(run_url, headers=design.users.oh), 200)
+    assert listed["timing_repair"]["continuable"] is False
+    assert created["generation_run_id"] == p.run_id
+    assert created["reused_job"] is False
+    with design.case.database.snapshot_session() as session:
+        job = session.get(Job, created["job_id"])
+        assert job is not None and job.kind == "generation.repair-existing"
+        # The continuation names the pass's root and keeps its thresholds.
+        assert job.payload_json == {
+            "session_id": p.source["id"],
+            "generation_run_id": p.run_id,
+            "repair_thresholds": thresholds,
+        }
+
+    # The active child names the same pass, so it answers with the same job.
+    child_url = f"/api/v1/generation-runs/{state['child_id']}/repair-timing"
+    repeated = body(
+        design.users.owner.post(child_url, json={}, headers=design.users.oh), 200
+    )
+    assert repeated["job_id"] == created["job_id"]
+    assert repeated["reused_job"] is True
+
+
+def test_timing_repair_refuses_a_paused_interrupted_pass(design):
+    p = _ready(design)
+    _interrupt_repair_pass(design, p)
+    with design.case.database.immediate_session() as session:
+        root = session.get(GenerationRun, p.run_id)
+        root.status = "paused"
+        root.pause_requested = True
+    response = design.users.owner.post(
+        f"/api/v1/generation-runs/{p.run_id}/repair-timing",
+        json={},
+        headers=design.users.oh,
+    )
+    error = body(response, 409)["error"]
+    assert error["code"] == "invalid_state"
+    assert (
+        error["message"]
+        == "This voiceover is paused. Resume it to continue its timing repair."
+    )
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+def test_timing_repair_refuses_a_pass_that_is_still_running(design, status):
+    # The automatic pass runs inside the generation job: the plan already
+    # holds an accepted child while the root is still running.
+    p = _ready(design)
+    _interrupt_repair_pass(design, p)
+    with design.case.database.immediate_session() as session:
+        session.get(GenerationRun, p.run_id).status = status
+    response = design.users.owner.post(
+        f"/api/v1/generation-runs/{p.run_id}/repair-timing",
+        json={},
+        headers=design.users.oh,
+    )
+    error = body(response, 409)["error"]
+    assert error["code"] == "invalid_state"
+    assert error["message"] == (
+        "This voiceover is still running. Its timing repair continues on its own."
+    )
+    with design.case.database.snapshot_session() as session:
+        assert not list(session.scalars(
+            select(Job).where(
+                Job.session_id == p.source["id"],
+                Job.kind == "generation.repair-existing",
+                Job.status == "queued",
+            )
+        ))
+
+
+def _start_continuation(design, p) -> tuple[dict, dict]:
+    state = _interrupt_repair_pass(design, p)
+    created = body(
+        design.users.owner.post(
+            f"/api/v1/generation-runs/{p.run_id}/repair-timing",
+            json={},
+            headers=design.users.oh,
+        ),
+        202,
+    )
+    return state, created
+
+
+def test_pausing_the_accepted_child_stops_a_continuation(design):
+    # The plan shows the child the first part accepted, so that is the run a
+    # person pauses; it was staged by the earlier job.
+    p = _ready(design)
+    state, created = _start_continuation(design, p)
+    paused = body(
+        design.users.owner.post(
+            f"/api/v1/generation-runs/{state['child_id']}/pause",
+            headers=design.users.oh,
+        ),
+        202,
+    )
+    assert paused["job_id"] == created["job_id"]
+    assert paused["status"] == "paused"
+    with design.case.database.snapshot_session() as session:
+        assert session.get(Job, created["job_id"]).status == "canceled"
+        assert session.get(GenerationRun, p.run_id).status == "paused"
+        assert session.get(GenerationRun, state["child_id"]).status == "completed"
+
+
+def test_canceling_the_accepted_child_stops_a_continuation_and_keeps_the_child(design):
+    p = _ready(design)
+    state, created = _start_continuation(design, p)
+    canceled = body(
+        design.users.owner.post(
+            f"/api/v1/generation-runs/{state['child_id']}/cancel",
+            headers=design.users.oh,
+        ),
+        202,
+    )
+    assert canceled["job_id"] == created["job_id"]
+    with design.case.database.snapshot_session() as session:
+        assert session.get(Job, created["job_id"]).status == "canceled"
+        assert session.get(GenerationRun, p.run_id).status == "completed"
+        child = session.get(GenerationRun, state["child_id"])
+        # The accepted child holds the active revision's audio.
+        assert child.status == "completed"
+        assert child.cancel_requested is False
 
 
 def test_timing_repair_admission_is_idempotent_and_queues_only_one_job(design):

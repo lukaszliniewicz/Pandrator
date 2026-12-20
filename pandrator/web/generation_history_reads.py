@@ -36,6 +36,11 @@ from .models import (
     UsageEvent,
     utcnow,
 )
+from .repair_continuation import (
+    REPAIR_RECEIPT_KEYS,
+    interrupted_repair_pass,
+    pass_receipt,
+)
 
 COMPACT_ASSEMBLY_FIELDS = (
     "id", "session_id", "generation_run_id", "audio_version_side", "job_id",
@@ -117,26 +122,6 @@ def _select_narrow_assemblies(query: Select[Any], session: Session) -> list[Outp
     return assemblies
 
 
-_REPAIR_RECEIPT_KEYS = (
-    "repair_checked_blocks",
-    "repair_candidate_blocks",
-    "repair_attempted_blocks",
-    "repaired_blocks",
-    "repair_completed",
-)
-
-#: Keys that identify a job result as the optional pass receipt. Regroup
-#: receipts use group counters but live in the same place, including inside a
-#: workflow continuation's stage list.
-_PASS_RECEIPT_KEYS = (
-    *_REPAIR_RECEIPT_KEYS,
-    "repair_effect",
-    "regrouped_groups",
-    "regroup_status",
-    "regroup_attempted_groups",
-)
-
-
 #: Regroup statuses that inspected no group at all. Each carries an explicit
 #: reason in the receipt; the fallback keeps older receipts readable.
 _REGROUP_SKIP_REASONS = {
@@ -158,35 +143,6 @@ class _RegroupReceiptOutcome:
     completed: bool | None = None
 
 
-def _repair_receipt(result: Any) -> dict[str, Any]:
-    """Return the optional-pass receipt carried by one job result.
-
-    A generation job stores the pass counters at the top level. A workflow
-    continuation (``workflow.continue``) instead appends each stage's result to
-    ``artifacts`` as ``{"stage": key, **stage_result}``, so the pass counters
-    sit one level down. Both shapes describe the same pass, and reading only
-    the top level reported zero checked and zero candidate blocks for a
-    workflow-driven run. The last matching stage wins because later stages
-    cannot rewrite the generation stage's counters.
-    """
-
-    if not isinstance(result, dict):
-        return {}
-    if any(key in result for key in _PASS_RECEIPT_KEYS):
-        return result
-    artifacts = result.get("artifacts")
-    if isinstance(artifacts, list):
-        for entry in reversed(artifacts):
-            if not isinstance(entry, dict):
-                continue
-            receipt = _repair_receipt(
-                {key: value for key, value in entry.items() if key != "artifacts"}
-            )
-            if receipt:
-                return receipt
-    return {}
-
-
 def _regroup_receipt_outcome(
     receipt: dict[str, Any],
 ) -> _RegroupReceiptOutcome | None:
@@ -205,7 +161,7 @@ def _regroup_receipt_outcome(
     inspected no group project ``skipped`` with their explicit reason.
     """
 
-    if any(key in receipt for key in _REPAIR_RECEIPT_KEYS):
+    if any(key in receipt for key in REPAIR_RECEIPT_KEYS):
         return None
     regroup_status = receipt.get("regroup_status")
     if not isinstance(regroup_status, str):
@@ -933,6 +889,7 @@ class GenerationHistoryReader:
         root_job: Job | None,
         *,
         repair_job: Job | None = None,
+        continuable: bool = False,
     ) -> tuple[dict[str, Any], bool]:
         status, active = self._timing_repair_status(
             root, history, root_job, repair_job
@@ -940,7 +897,7 @@ class GenerationHistoryReader:
         receipt_job = repair_job or root_job
         # A workflow continuation stores the generation stage's result inside
         # its own receipt, so read the counters where that job put them.
-        receipt = _repair_receipt(
+        receipt = pass_receipt(
             receipt_job.result_json if receipt_job is not None else None
         )
         # A post-run repair job owns its own evidence. The root job's receipt
@@ -1123,6 +1080,10 @@ class GenerationHistoryReader:
             "result_sequence_number": result.sequence_number,
             "applied_count": len(history.applied_children),
             "attempt_count": len(history.repair_children),
+            # An interrupted pass whose accepted child is still active can be
+            # picked up; the interface offers that continuation instead of a
+            # refused request, and stops offering it once a part is running.
+            "continuable": continuable and not active,
             # Additive diagnostics: the current attempt's receipt is the
             # authoritative evidence for a truthful status. A repair that has
             # written no receipt has inspected nothing it can report, so its
@@ -1373,7 +1334,7 @@ class GenerationHistoryReader:
         ):
             # Read the receipt where the job put it: top level for a plain
             # generation job, a stage entry for a workflow continuation.
-            receipt = _repair_receipt(job.result_json)
+            receipt = pass_receipt(job.result_json)
             if (
                 second_pass == "repair"
                 and not history.repair_children
@@ -1402,7 +1363,7 @@ class GenerationHistoryReader:
             and repair_job is None
             and job is not None
             and job.status in {"succeeded", "failed", "canceled"}
-            and "regrouped_groups" in _repair_receipt(job.result_json)
+            and "regrouped_groups" in pass_receipt(job.result_json)
         )
         if (
             is_original_root
@@ -1414,6 +1375,7 @@ class GenerationHistoryReader:
                 run,
                 job,
                 repair_job=repair_job,
+                continuable=interrupted_repair_pass(session, run.id) is not None,
             )
             payload["timing_repair"] = timing_repair
             if repair_active:

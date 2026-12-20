@@ -227,7 +227,7 @@ def build_openapi_document() -> dict:
             },
             "generation_run_id": {
                 "type": "string",
-                "description": "Completed source generation run the repair was requested for.",
+                "description": "Root of the pass: the completed run the repair was requested for, or the root of the interrupted pass a continuation picks up.",
             },
             "session_id": {"type": "string"},
             "status": {
@@ -3625,7 +3625,12 @@ def build_openapi_document() -> dict:
                         "on its active speech plan, using the repair thresholds "
                         "resolved at request time. The frozen automatic-pass "
                         "setting is not required; audio-version and second-pass "
-                        "child runs are refused. A new job returns 202, while an "
+                        "child runs are refused, except that a pass which accepted "
+                        "a repair and then stopped is continued: from the block "
+                        "after the last one it attempted, with the thresholds it "
+                        "began with, whether the request names its root or the "
+                        "child it accepted. A paused or still running voiceover "
+                        "refuses the continuation. A new job returns 202, while an "
                         "eligible existing job returns 200 with reused_job=true. "
                         "Reusing the same Idempotency-Key replays the retained "
                         "receipt."

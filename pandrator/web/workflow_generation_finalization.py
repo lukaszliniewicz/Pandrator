@@ -16,6 +16,7 @@ from .models import (
     AudioTake,
     GenerationRun,
     GenerationSegment,
+    Job,
     generation_run_takes_table,
     utcnow,
 )
@@ -134,10 +135,11 @@ def finalize_generation_run(
             if version_summary is not None:
                 final_status = "paused"
         else:
-            run.status = (
-                "running" if repair_requested and final_status == "completed" else final_status
-            )
+            held_for_repair = repair_requested and final_status == "completed"
+            run.status = "running" if held_for_repair else final_status
             run.updated_at = utcnow()
+            if held_for_repair:
+                _record_first_pass_status(session, run, final_status)
         if output_run_id != run_id and final_status in {"completed", "partial"}:
             output_run = session.get(GenerationRun, output_run_id)
             if output_run is not None and output_run.status in {
@@ -149,6 +151,26 @@ def finalize_generation_run(
                 output_run.status = final_status
                 output_run.updated_at = utcnow()
     return final_status, incomplete
+
+
+def _record_first_pass_status(
+    session: Any, run: GenerationRun, final_status: str
+) -> None:
+    """Keep the finished first pass's status on the job that is still running.
+
+    The optional pass runs inside the same job, after synthesis finished. If
+    that job is lost (a dead worker, an expired lease) the queue projects it as
+    a failure, which would report a finished voiceover as failed. The job's own
+    result is replaced only on success, so the first pass's status survives a
+    failure and the projection can use it instead.
+    """
+
+    job = session.get(Job, run.job_id) if run.job_id else None
+    if job is None or job.kind != "generation.run":
+        return
+    result = job.result_json if isinstance(job.result_json, dict) else {}
+    job.result_json = {**result, "first_pass_status": final_status}
+    job.updated_at = utcnow()
 
 
 def restore_optional_pass_status(database: Database, run_id: str, final_status: str) -> str:

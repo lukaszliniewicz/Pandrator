@@ -1863,6 +1863,24 @@
     await load();
   }
 
+  async function continueTimingRepair() {
+    const target = repairHistoryRun;
+    if (!target) return;
+    loading = true;
+    error = '';
+    try {
+      await generationApi.continueTimingRepair(target.id);
+      // The queued part changes the run's history; reread it rather than
+      // wait for the job's event.
+      generationStore.reconcileActivity();
+      await load();
+    } catch (caught) {
+      error = errorMessage(caught);
+    } finally {
+      loading = false;
+    }
+  }
+
   async function assemble() {
     loading = true;
     error = '';
@@ -3539,6 +3557,7 @@
               activeMix={!selectedRunId}
               disabled={loading}
               onSelectVersion={selectRepairVersion}
+              onContinueRepair={continueTimingRepair}
             />
           </div>
         {/if}

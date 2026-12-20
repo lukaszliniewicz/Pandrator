@@ -1504,6 +1504,16 @@ export const generationApi = {
       path: { runId }
     });
   },
+  /** Continue a timing repair pass that accepted a repair and stopped. */
+  continueTimingRepair: (runId: string) =>
+    typedApiJson<
+      '/api/v1/generation-runs/{runId}/repair-timing',
+      'post',
+      ApiSchema<'GenerationTimingRepairReceipt'>
+    >('/api/v1/generation-runs/{runId}/repair-timing', 'post', {
+      path: { runId },
+      body: {}
+    }),
   createAssembly: (
     sessionId: string,
     generationRunId: string | null,

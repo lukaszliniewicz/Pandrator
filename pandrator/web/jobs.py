@@ -739,6 +739,18 @@ class JobQueue:
             # A terminal queue success cannot fabricate missing audio for a
             # child that is still queued or running; fail that orphan instead.
             status = "failed"
+        if job.kind == "generation.run" and status == "failed":
+            # The optional second pass runs inside the generation job after the
+            # first pass finished. Losing that job (dead worker, expired lease)
+            # says nothing about the finished audio, so the first pass's own
+            # status stands instead of a failure. A cancellation stays one.
+            first_pass = (
+                job.result_json.get("first_pass_status")
+                if isinstance(job.result_json, dict)
+                else None
+            )
+            if isinstance(first_pass, str) and first_pass:
+                status = first_pass
         run.status = status
         run.cancel_requested = False
         run.pause_requested = False

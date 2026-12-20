@@ -345,3 +345,50 @@ test('output defaults to accepted repair and can export the original', async ({
     path: testInfo.outputPath('repair-output-mobile.png')
   });
 });
+
+test('a stopped repair pass can be continued from the history', async ({
+  page
+}) => {
+  const { session, root } = await fixture(page);
+  root.timing_repair!.status = 'partial';
+  root.timing_repair!.continuable = true;
+  const requested: string[] = [];
+  await page.route('**/api/v1/generation-runs/*/repair-timing', (route) => {
+    const runId = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    requested.push(runId);
+    // The continuation is queued: the history stops offering it.
+    root.timing_repair!.status = 'running';
+    root.timing_repair!.continuable = false;
+    return route.fulfill({
+      status: 202,
+      json: {
+        generation_run_id: runId,
+        job_id: 'continuation-job',
+        reused_job: false,
+        session_id: session.id,
+        status: 'queued'
+      }
+    });
+  });
+  await page.goto(`/sessions/${session.id}`);
+  await page.getByRole('link', { name: 'Generation', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Display options', exact: true })
+    .click();
+  await page
+    .getByRole('button', { name: 'Show split / repair history', exact: true })
+    .click();
+  const history = page.getByRole('region', { name: 'Timing repair history' });
+  const resume = history.getByRole('button', {
+    name: 'Continue timing repair',
+    exact: true
+  });
+  await expect(
+    history.getByText('This pass stopped before its last block.', {
+      exact: false
+    })
+  ).toBeVisible();
+  await resume.click();
+  await expect.poll(() => requested).toEqual(['root']);
+  await expect(resume).toHaveCount(0);
+});
