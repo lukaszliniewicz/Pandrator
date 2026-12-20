@@ -16,6 +16,7 @@ from pandrator.web.accounts.execution_actor import (
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.job_execution import current_job_lease
+from pandrator.web.jobs import WORKER_LEASE_SECONDS, JobQueue
 from pandrator.web.model_base import utcnow
 from pandrator.web.models import (
     Artifact,
@@ -24,6 +25,7 @@ from pandrator.web.models import (
     GenerationRun,
     Job,
     JobActorRecord,
+    SessionRecord,
 )
 from pandrator.web.tts_providers import (
     TtsBatchResult,
@@ -975,6 +977,144 @@ class GenerationRegenerationTests(unittest.TestCase):
             )
             self.assertIsNotNone(session.get(GenerationRun, other["id"]))
 
+    def _paused_root_with_replacement(self, session_id, segment_ids):
+        """One run interrupted by a replacement that still holds its baton."""
+        root = self._start(session_id)
+        replacement = self._start(
+            session_id,
+            operation="regenerate",
+            segment_ids=[segment_ids[0]],
+        )
+        with self.database.immediate_session() as session:
+            session.get(GenerationRun, root["id"]).status = "paused"
+            child_run = session.get(GenerationRun, replacement["id"])
+            self.assertTrue(child_run.resume_source_on_completion)
+        return root, replacement
+
+    def _mark_replacement_running(self, replacement, *, owner, expires_at):
+        with self.database.immediate_session() as session:
+            job = session.get(Job, replacement["job_id"])
+            job.status = "running"
+            job.attempts = 1
+            job.max_attempts = 1
+            job.lease_owner = owner
+            job.lease_generation = 1
+            job.lease_expires_at = expires_at
+            job.updated_at = utcnow()
+
+    def _released_outcome(self, root, replacement):
+        """What a terminal replacement leaves for the parent and the baton."""
+        with self.database.session() as session:
+            root_run = session.get(GenerationRun, root["id"])
+            child_run = session.get(GenerationRun, replacement["id"])
+            child_job = session.get(Job, replacement["job_id"])
+            resume_job = session.get(Job, root_run.job_id)
+            resume_payload = dict(resume_job.payload_json or {})
+            self.assertEqual(root["id"], resume_payload.get("generation_run_id"))
+            return {
+                "root_status": root_run.status,
+                "root_pause_requested": root_run.pause_requested,
+                "child_status": child_run.status,
+                "child_baton": child_run.resume_source_on_completion,
+                "child_marker": (
+                    "auto_resume_source_generation_run_id"
+                    in (child_job.payload_json or {})
+                ),
+                "child_job_status": child_job.status,
+                "parent_job_operation": resume_payload.get("operation"),
+            }
+
+    def test_reaped_replacement_releases_its_paused_parent_like_a_failure(self):
+        queue = JobQueue(self.database)
+
+        failed_root, failed_replacement = self._paused_root_with_replacement(
+            self.session_id, self.segment_ids
+        )
+        self._mark_replacement_running(
+            failed_replacement,
+            owner="terminal-replacement-worker",
+            expires_at=utcnow() + timedelta(minutes=5),
+        )
+        self.assertTrue(
+            queue.fail(
+                failed_replacement["job_id"],
+                "terminal-replacement-worker",
+                "worker_lease_expired",
+                "The worker stopped before this job completed.",
+                lease_generation=1,
+            )
+        )
+        expected = self._released_outcome(failed_root, failed_replacement)
+        self.assertEqual("queued", expected["root_status"])
+        self.assertEqual("resume", expected["parent_job_operation"])
+
+        other_session_id, other_segments = self._create_session_with_plan()
+        reaped_root, reaped_replacement = self._paused_root_with_replacement(
+            other_session_id, other_segments
+        )
+        self._mark_replacement_running(
+            reaped_replacement,
+            owner="reaped-replacement-worker",
+            expires_at=utcnow()
+            + timedelta(seconds=WORKER_LEASE_SECONDS - 40),
+        )
+        queue.reconcile()
+        with self.database.session() as session:
+            reaped_job = session.get(Job, reaped_replacement["job_id"])
+            self.assertEqual(
+                (reaped_job.status, reaped_job.error_code),
+                ("failed", "worker_lease_expired"),
+            )
+
+        self.assertEqual(
+            self._released_outcome(reaped_root, reaped_replacement),
+            expected,
+        )
+
+    def test_reaped_replacement_whose_parent_cannot_resume_is_released_later(self):
+        """A refused release leaves the reaper's pass standing and is retried."""
+        queue = JobQueue(self.database)
+        root, replacement = self._paused_root_with_replacement(
+            self.session_id, self.segment_ids
+        )
+        self._mark_replacement_running(
+            replacement,
+            owner="reaped-replacement-worker",
+            expires_at=utcnow() + timedelta(seconds=WORKER_LEASE_SECONDS - 40),
+        )
+        with self.database.immediate_session() as session:
+            root_job_id = session.get(GenerationRun, root["id"]).job_id
+            # Enqueueing work for a trashed session is refused.
+            session.get(SessionRecord, self.session_id).trashed_at = utcnow()
+
+        with self.assertLogs("pandrator.web.jobs", level="WARNING") as logs:
+            queue.reconcile()
+
+        self.assertIn(replacement["id"], "\n".join(logs.output))
+        with self.database.session() as session:
+            child_job = session.get(Job, replacement["job_id"])
+            child_run = session.get(GenerationRun, replacement["id"])
+            root_run = session.get(GenerationRun, root["id"])
+            self.assertEqual(
+                ("failed", "worker_lease_expired"),
+                (child_job.status, child_job.error_code),
+            )
+            # The baton survives the refused release, so it can be retried.
+            self.assertTrue(child_run.resume_source_on_completion)
+            self.assertEqual("paused", root_run.status)
+            self.assertEqual(root_job_id, root_run.job_id)
+
+        with self.database.immediate_session() as session:
+            session.get(SessionRecord, self.session_id).trashed_at = None
+        queue.reconcile()
+
+        with self.database.session() as session:
+            child_run = session.get(GenerationRun, replacement["id"])
+            root_run = session.get(GenerationRun, root["id"])
+            resume_job = session.get(Job, root_run.job_id)
+            self.assertFalse(child_run.resume_source_on_completion)
+            self.assertEqual("queued", root_run.status)
+            self.assertEqual("resume", (resume_job.payload_json or {}).get("operation"))
 
 if __name__ == "__main__":
     unittest.main()

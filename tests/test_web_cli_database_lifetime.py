@@ -8,6 +8,7 @@ import json
 import os
 import secrets
 import sqlite3
+import threading
 import wave
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
@@ -17,14 +18,14 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.pool import Pool
 
 from pandrator.runtime import DataPaths
 from pandrator.web import cli
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
+from pandrator.web.database import BACKGROUND_AUTOCHECKPOINT_PAGES, Database
 from pandrator.web.models import (
     ApiToken,
     Artifact,
@@ -33,6 +34,7 @@ from pandrator.web.models import (
     SessionRecord,
     TrainingRun,
 )
+from pandrator.web.process_guard import worker_is_alive, worker_liveness_dir
 from tests.web_test_support import prepare_web_test_data_root
 
 COMMANDS = {
@@ -264,6 +266,56 @@ def test_worker_once_completes_native_job_before_retiring_pool(owner: HeldDataba
         1,
         {"echo": "native worker completion", "worker": "ready"},
     )
+
+
+def checkpoint_threads() -> list[threading.Thread]:
+    return [thread for thread in threading.enumerate() if thread.name == "pandrator-wal-checkpoint"]
+
+
+def test_worker_leaves_wal_checkpoints_to_a_background_thread(tmp_path: Path) -> None:
+    """A worker commit must not run a checkpoint while holding the writer."""
+    paths = prepare_web_test_data_root(tmp_path)
+    observed: dict[str, Any] = {}
+    native_database = cli._database
+
+    def observing_database(args: argparse.Namespace, **kwargs: Any):
+        result = native_database(args, **kwargs)
+        database = result[1]
+        with database.session() as session:
+            observed["autocheckpoint"] = session.execute(
+                text("PRAGMA wal_autocheckpoint")
+            ).scalar_one()
+        observed["threads"] = checkpoint_threads()
+        return result
+
+    args = cli.build_parser().parse_args(
+        [
+            "--data-dir",
+            str(paths.root),
+            "worker",
+            "--once",
+            "--worker-id",
+            "wal-checkpoint-fixture",
+        ]
+    )
+    native_run_once = cli.Worker.run_once
+
+    def observing_run_once(worker):
+        # A one-shot worker proves its life while it runs, as the loop does.
+        observed["alive"] = worker_is_alive(
+            worker_liveness_dir(paths.database), worker.worker_id
+        )
+        return native_run_once(worker)
+
+    with (
+        patch.object(cli, "_database", side_effect=observing_database),
+        patch.object(cli.Worker, "run_once", observing_run_once),
+    ):
+        assert args.handler(args) == 0
+    assert observed["alive"] is True
+    assert observed["autocheckpoint"] == BACKGROUND_AUTOCHECKPOINT_PAGES
+    assert len(observed["threads"]) == 1
+    assert checkpoint_threads() == []
 
 
 @pytest.mark.parametrize("state", ["present", "deleted", "missing"])
