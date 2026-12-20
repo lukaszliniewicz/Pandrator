@@ -387,6 +387,25 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             job.resource_keys_json,
         )
 
+    def test_creation_records_the_settings_the_request_chose(self):
+        # The worker keeps these over a saved connection's settings.
+        chosen = self._create(
+            key="quick-chosen", language="en", transcription_vocal_isolation="bs_roformer"
+        )
+        self.assertEqual(
+            ["stt_language", "transcription_vocal_isolation"],
+            self._record(chosen["id"]).settings_json[
+                "_quick_transcription_requested_settings"
+            ],
+        )
+        inherited = self._create(b"other audio", key="quick-inherited")
+        self.assertEqual(
+            [],
+            self._record(inherited["id"]).settings_json[
+                "_quick_transcription_requested_settings"
+            ],
+        )
+
     def test_txt_requests_recognizer_only_and_never_publishes_srt(self):
         started = self._create_upload_start()
         fake = _FakeQuickTranscriber(text="Filipino transcript without word timing")

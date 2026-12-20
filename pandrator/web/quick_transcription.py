@@ -55,6 +55,8 @@ from .maintenance_threads import MaintenanceThread
 from .media_process import resolve_ffmpeg_executable
 from .models import Job, QuickTranscription, new_id, utcnow
 from .quick_transcription_execution import (
+    REQUEST_SETTINGS,
+    REQUESTED_SETTINGS_KEY,
     SELECTION_KEY,
     merged_cloud_settings,
     prepare_private_transcription_execution,
@@ -447,17 +449,12 @@ class QuickTranscriptionService:
             )
             legacy_quantization = settings.get("stt_model_quantization")
             explicit_quantization = payload.model_quantization is not None
-            for field, setting in {
-                "language": "stt_language",
-                "engine": "stt_engine",
-                "model_quantization": "stt_model_quantization",
-                "compute_backend": "stt_compute_backend",
-                "qwen_asr_model": "qwen_asr_model",
-                "transcription_vocal_isolation": "transcription_vocal_isolation",
-            }.items():
+            requested_settings: list[str] = []
+            for field, setting in REQUEST_SETTINGS.items():
                 value = getattr(payload, field)
                 if value is not None:
                     settings[setting] = value
+                    requested_settings.append(setting)
             canonical_engine = normalize_stt_backend(
                 settings.get("stt_engine") or settings.get("stt_backend")
             )
@@ -511,6 +508,8 @@ class QuickTranscriptionService:
             )
             settings = self.idempotency.redactor.redact_value(settings)
             settings[_SELECTION_KEY] = selection
+            # A saved connection's settings never replace these at run time.
+            settings[REQUESTED_SETTINGS_KEY] = requested_settings
 
             active = session.scalars(
                 select(QuickTranscription).where(
@@ -626,6 +625,7 @@ class QuickTranscriptionService:
             # what it captured. The worker checks them once more.
             saved = dict(record.settings_json or {})
             saved.pop(_SELECTION_KEY, None)
+            saved.pop(REQUESTED_SETTINGS_KEY, None)
             require_trusted_host_fields(
                 session,
                 owner.workspace_id,
@@ -940,6 +940,7 @@ class QuickTranscriptionService:
             transcript_format = header.format
             generation = header.lease[2]
         initial_selection = settings.pop(_SELECTION_KEY, None)
+        settings.pop(REQUESTED_SETTINGS_KEY, None)
         require_word_timestamps = transcript_format != "txt"
         directory = self._directory(identifier)
         suffix = f"-{new_id()}" if execution is not None else ""

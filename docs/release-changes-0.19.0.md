@@ -4,7 +4,7 @@ Changes since [0.18.3](release-notes-0.18.3.md). Workers keep their jobs on a bu
 
 ## Updating
 
-- **No database changes.** Pandrator 0.18.3 can open the library again if you go back. It does not know MAI-Transcribe-2.5: a connection to it does not work there, and a project holding its subtitle evidence cannot be copied.
+- **No database changes.** Pandrator 0.18.3 can open the library again if you go back. It does not know MAI-Transcribe-2.5: a connection to it does not work there, and a project holding its subtitle evidence cannot be copied. Keep a backup from before the update if you may want to go back.
 - **The Manager is unchanged** (0.9.34). **MCP 0.9.4** adds MAI-Transcribe-2.5 to the subtitle evidence engines.
 
 ## Jobs

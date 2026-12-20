@@ -1150,6 +1150,35 @@ class GenerationRegenerationTests(unittest.TestCase):
             self.assertEqual("queued", root_run.status)
             self.assertEqual("resume", (resume_job.payload_json or {}).get("operation"))
 
+    def test_an_idle_workers_polls_retry_a_refused_release(self):
+        """No read, no restart: the worker's own empty polls try it again."""
+        queue = JobQueue(self.database)
+        root, replacement = self._paused_root_with_replacement(
+            self.session_id, self.segment_ids
+        )
+        self._mark_replacement_running(
+            replacement,
+            owner="reaped-replacement-worker",
+            expires_at=utcnow() + timedelta(seconds=WORKER_LEASE_SECONDS - 40),
+        )
+        with self.database.immediate_session() as session:
+            session.get(SessionRecord, self.session_id).trashed_at = utcnow()
+        clock = [1_000.0]
+        with patch("pandrator.web.jobs.time.monotonic", lambda: clock[0]):
+            with self.assertLogs("pandrator.web.jobs", level="WARNING"):
+                queue.reconcile()
+            with self.database.immediate_session() as session:
+                session.get(SessionRecord, self.session_id).trashed_at = None
+            clock[0] += 3_600  # well past any retry interval
+            # A lane that claims nothing queued here, so the poll stays idle.
+            self.assertIsNone(queue.claim("idle-worker", kinds={"noop"}))
+
+        with self.database.session() as session:
+            child_run = session.get(GenerationRun, replacement["id"])
+            root_run = session.get(GenerationRun, root["id"])
+            self.assertFalse(child_run.resume_source_on_completion)
+            self.assertEqual("queued", root_run.status)
+
     def test_a_reaped_replacement_announces_its_pausing_parent_running_again(self):
         queue = JobQueue(self.database)
         root, replacement = self._paused_root_with_replacement(

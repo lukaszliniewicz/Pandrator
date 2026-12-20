@@ -538,6 +538,59 @@ def test_a_connections_saved_style_outranks_the_builtin_default(
 
 
 @pytest.mark.parametrize(
+    ("requested", "isolation"), [(True, "bs_roformer"), (False, "off")]
+)
+def test_a_requested_vocal_isolation_outranks_the_connections_saved_one(
+    private, requested, isolation
+):
+    from pandrator.web.settings_policy import BUILTIN_DEFAULTS
+
+    f = private
+    work = _work(f)
+    engine = "azure_mai_transcribe_2_5"
+    profile = {
+        "id": engine,
+        "enabled": True,
+        "api_base": "https://private-one.cognitiveservices.azure.com",
+        "secret_ref": "db:private.azure",
+        "settings": {"transcription_vocal_isolation": "off"},
+    }
+    seed = {
+        **copy.deepcopy(BUILTIN_DEFAULTS["stt"]),
+        "stt_engine": engine,
+        "stt_language": "en",
+        "transcription_vocal_isolation": "bs_roformer" if requested else "off",
+    }
+    with f.database.immediate_session() as unit:
+        upsert_credential(
+            unit, "private.azure", "Synthetic", "SCOPED_SECRET", workspace_id=work.home
+        )
+        unit.add(
+            m.WorkspaceSetting(
+                workspace_id=work.home,
+                key="services.stt",
+                value_json={"provider_configs": [profile]},
+            )
+        )
+        record = unit.get(m.QuickTranscription, work.identifier)
+        assert record is not None
+        # What creation stores: the seed and the settings the request chose.
+        record.settings_json = {
+            **seed,
+            "_quick_transcription_requested_settings": (
+                ["stt_language", "transcription_vocal_isolation"]
+                if requested
+                else ["stt_language"]
+            ),
+        }
+    with _bound(work):
+        operation = _prepare(f, work)
+        assert operation is not None
+        runtime = operation.runtime_settings(seed)
+    assert runtime["transcription_vocal_isolation"] == isolation
+
+
+@pytest.mark.parametrize(
     ("requested_language", "seed_language", "sent"),
     [("en", "en", "en"), (None, "auto", "de")],
 )

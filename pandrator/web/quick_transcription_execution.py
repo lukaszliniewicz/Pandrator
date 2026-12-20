@@ -74,30 +74,49 @@ def selected_stt_provider(unit, workspace_id: str, engine: str):
 
 
 SELECTION_KEY = "_quick_transcription_selection"
-# The request fields a Quick Transcribe call can set, and the settings each one
+# The settings a request set itself, by key, stored beside the selection.
+REQUESTED_SETTINGS_KEY = "_quick_transcription_requested_settings"
+# The request fields a Quick Transcribe call can set, and the setting each one
 # writes into the stored seed (``QuickTranscriptionService.create``).
-_REQUEST_CHOICES = {
+REQUEST_SETTINGS = {
     "language": "stt_language",
     "engine": "stt_engine",
     "model_quantization": "stt_model_quantization",
     "compute_backend": "stt_compute_backend",
+    "qwen_asr_model": "qwen_asr_model",
+    "transcription_vocal_isolation": "transcription_vocal_isolation",
 }
 
 
-def requested_choices(settings) -> dict:
-    """What the request itself asked for, as its stored selection records it."""
-    selection = settings.get(SELECTION_KEY) if isinstance(settings, dict) else None
+def requested_settings(settings) -> frozenset[str]:
+    """The setting keys the request itself chose.
+
+    A record stored before the list was kept falls back to the choices its
+    selection names.
+    """
+    if not isinstance(settings, dict):
+        return frozenset()
+    stored = settings.get(REQUESTED_SETTINGS_KEY)
+    if isinstance(stored, list):
+        return frozenset(key for key in stored if key in REQUEST_SETTINGS.values())
+    selection = settings.get(SELECTION_KEY)
     requested = selection.get("requested") if isinstance(selection, dict) else None
-    return dict(requested) if isinstance(requested, dict) else {}
+    if not isinstance(requested, dict):
+        return frozenset()
+    return frozenset(
+        REQUEST_SETTINGS[field]
+        for field, value in requested.items()
+        if value is not None and field in REQUEST_SETTINGS
+    )
 
 
-def merged_cloud_settings(seed, selected, requested=None):
+def merged_cloud_settings(seed, selected, requested=frozenset()):
     """The provider record's own settings over the saved built-in and workspace defaults.
 
     This is the order a session's resolution gives them (``resolve_in_session``),
     so a connection's saved transcript style is not replaced by the built-in
-    default. A choice the request made itself (``requested``, from its stored
-    selection) still wins over the connection, as a run's own settings win
+    default. A choice the request made itself (``requested``, the setting keys
+    ``requested_settings`` reads) still wins over the connection, as a run's own settings win
     over a session's: a connection saved with German does not turn a request
     for English into German.
     """
@@ -108,8 +127,8 @@ def merged_cloud_settings(seed, selected, requested=None):
             defaults = {}
         runtime = {**runtime, **deepcopy(defaults)}
         runtime["provider_configs"] = [selected]
-        for field, key in _REQUEST_CHOICES.items():
-            if (requested or {}).get(field) is not None and key in seed:
+        for key in requested:
+            if key in seed:
                 runtime[key] = deepcopy(seed[key])
     return runtime
 
@@ -201,7 +220,7 @@ class PrivateTranscriptionExecution:
             raise ValueError(_CONNECTION_CHANGED)
         if selected is None and not namespace.legacy_host_access:
             raise ValueError(_CONNECTION_CHANGED)
-        runtime = merged_cloud_settings(seed, selected, requested_choices(self.settings))
+        runtime = merged_cloud_settings(seed, selected, requested_settings(self.settings))
         if not namespace.host_credentials_allowed and (host := reach_fields(runtime).host):
             # The provider record's settings may name an executable or model
             # file; only the original workspace's settings may do that.

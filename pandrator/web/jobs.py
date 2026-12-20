@@ -1559,6 +1559,9 @@ class JobQueue:
         kind_filter = frozenset(kinds) if kinds is not None else None
         if update_maintenance_active(self.database.path.parent):
             return None
+        # A worker's own polls retry a parent release its queue could not
+        # make, even while it finds nothing to claim.
+        self._retry_unreleased_resumes()
         now = utcnow()
         with self.database.session() as session:
             # One read answers whether there is anything to do at all: queued
