@@ -160,3 +160,52 @@ def test_mcp_projects_only_safe_subtitle_diagnostics_and_settings():
     assert "relative_path" not in str(new)
     assert "secret" not in str(new)
     assert old["subtitle_diagnostics"] == {"status": "unavailable"}
+    assert artifacts["offset"] == 0
+    assert artifacts["next_offset"] is None
+
+
+def test_mcp_artifact_list_paging_counts_server_rows_before_filters():
+    class Application:
+        def __init__(self):
+            self.calls = []
+
+        def list_artifacts(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"items": [
+                {"id": "srt-1", "kind": "srt"},
+                {"id": "wav-1", "kind": "wav"},
+            ]}
+
+    application = Application()
+    runtime = SimpleNamespace(require_application=lambda: application)
+
+    page = list_artifacts(
+        runtime,
+        ListArtifactsInput(limit=2, offset=4, kind="srt"),
+    )
+
+    assert application.calls == [
+        {"session_id": None, "limit": 2, "offset": 4, "summary": True, "kind": "srt"}
+    ]
+    assert [item["id"] for item in page["items"]] == ["srt-1"]
+    assert page["offset"] == 4
+    # The kind filter drops one row here, but paging follows the server's two.
+    assert page["next_offset"] == 6
+
+    last_page = list_artifacts(runtime, ListArtifactsInput(limit=3))
+    assert application.calls[-1]["offset"] == 0
+    assert last_page["next_offset"] is None
+
+
+def test_mcp_artifact_list_never_advertises_an_offset_past_its_ceiling():
+    class Application:
+        def list_artifacts(self, **_kwargs):
+            return {"items": [{"id": "a", "kind": "srt"}, {"id": "b", "kind": "srt"}]}
+
+    runtime = SimpleNamespace(require_application=lambda: Application())
+
+    page = list_artifacts(runtime, ListArtifactsInput(limit=2, offset=999_999))
+
+    assert page["offset"] == 999_999
+    # 1,000,001 could not be sent back as an offset, so no next page is offered.
+    assert page["next_offset"] is None

@@ -284,6 +284,7 @@ class ApplicationClient(
         credentials: CredentialResolver,
         *,
         session: requests.Session | None = None,
+        stream_session_factory: Callable[[], requests.Session] | None = None,
         local_bootstrap: LocalBootstrap | None = None,
         timeout_seconds: float = 15.0,
         maximum_response_bytes: int = 8 * 1024 * 1024,
@@ -292,9 +293,13 @@ class ApplicationClient(
         self.credentials = credentials
         self.session = session or requests.Session()
         self.session.trust_env = False
+        self.stream_session_factory = stream_session_factory or requests.Session
         self._session_lock = threading.RLock()
         self._local_bootstrap = local_bootstrap
         self._local_authenticated_origins: set[str] = set()
+        # Bumped on each local sign-in, so a download that streamed with an
+        # older cookie cannot discard a newer sign-in when it is rejected.
+        self._local_auth_generation: dict[str, int] = {}
         self._local_csrf_tokens: dict[str, str] = {}
         self.timeout_seconds = max(1.0, min(float(timeout_seconds), 1200.0))
         self.maximum_response_bytes = max(
@@ -453,9 +458,7 @@ class ApplicationClient(
                             target,
                             self.session,
                         )
-                        if csrf_token:
-                            self._local_csrf_tokens[target.application.origin] = csrf_token
-                        self._local_authenticated_origins.add(target.application.origin)
+                        self._mark_local_authenticated(target.application.origin, csrf_token)
                     if encoded_body is not None:
                         headers["Content-Type"] = "application/json"
                     if idempotency_key is not None:
@@ -704,9 +707,7 @@ class ApplicationClient(
                     ):
                         assert self._local_bootstrap is not None
                         csrf_token = self._local_bootstrap(target, self.session)
-                        if csrf_token:
-                            self._local_csrf_tokens[target.application.origin] = csrf_token
-                        self._local_authenticated_origins.add(target.application.origin)
+                        self._mark_local_authenticated(target.application.origin, csrf_token)
                     csrf_token = self._local_csrf_tokens.get(target.application.origin)
                     if target.application_credential is None and csrf_token:
                         headers["X-CSRF-Token"] = csrf_token
@@ -921,6 +922,14 @@ class ApplicationClient(
             "identity_pinned": bool(target.expected_identity.application_instance_id),
         }
 
+    def _mark_local_authenticated(self, origin: str, csrf_token: str | None) -> None:
+        """Record a local sign-in; the caller holds the session lock."""
+
+        if csrf_token:
+            self._local_csrf_tokens[origin] = csrf_token
+        self._local_authenticated_origins.add(origin)
+        self._local_auth_generation[origin] = self._local_auth_generation.get(origin, 0) + 1
+
     def download_artifact(
         self,
         artifact_id: str,
@@ -996,28 +1005,30 @@ class ApplicationClient(
             target,
             f"/api/v1/artifacts/{quote(artifact_id, safe='')}/content",
         )
+        local_retry = False
+        auth_generation = 0
         try:
             with self._session_lock:
-                adapter: PinnedAddressAdapter | None = None
-                prior_adapter = None
-                if isinstance(self.session, requests.Session):
-                    prior_adapter = self.session.get_adapter(url)
-                    adapter = PinnedAddressAdapter(
-                        target.application.origin,
-                        target.application.addresses,
-                    )
-                    self.session.mount(f"{target.application.origin}/", adapter)
+                if (
+                    target.application_credential is None
+                    and target.application.origin not in self._local_authenticated_origins
+                ):
+                    assert self._local_bootstrap is not None
+                    csrf_token = self._local_bootstrap(target, self.session)
+                    self._mark_local_authenticated(target.application.origin, csrf_token)
+                cookies = self.session.cookies.copy()
+                auth_generation = self._local_auth_generation.get(target.application.origin, 0)
+            stream_session = self.stream_session_factory()
+            try:
+                stream_session.trust_env = False
+                stream_session.cookies.update(cookies)
+                adapter = PinnedAddressAdapter(
+                    target.application.origin,
+                    target.application.addresses,
+                )
+                stream_session.mount(f"{target.application.origin}/", adapter)
                 try:
-                    if (
-                        target.application_credential is None
-                        and target.application.origin not in self._local_authenticated_origins
-                    ):
-                        assert self._local_bootstrap is not None
-                        csrf_token = self._local_bootstrap(target, self.session)
-                        if csrf_token:
-                            self._local_csrf_tokens[target.application.origin] = csrf_token
-                        self._local_authenticated_origins.add(target.application.origin)
-                    response = self.session.get(
+                    response = stream_session.get(
                         url,
                         headers=headers,
                         timeout=_DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS,
@@ -1039,19 +1050,8 @@ class ApplicationClient(
                         and _allow_local_retry
                     ):
                         response.close()
-                        self._local_authenticated_origins.discard(target.application.origin)
-                        self._local_csrf_tokens.pop(
-                            target.application.origin,
-                            None,
-                        )
-                        return self.download_artifact(
-                            artifact_id,
-                            destination,
-                            expected_size=expected_size,
-                            expected_hash=expected_hash,
-                            _allow_local_retry=False,
-                        )
-                    if response.status_code not in {200, 206}:
+                        local_retry = True
+                    elif response.status_code not in {200, 206}:
                         status = response.status_code
                         response.close()
                         if status == 401:
@@ -1075,33 +1075,31 @@ class ApplicationClient(
                             details={"status": status},
                             retryable=status >= 500,
                         )
-                    append = response.status_code == 206 and offset > 0
-                    if not append:
-                        offset = 0
-                    flags = (
-                        os.O_WRONLY
-                        | os.O_CREAT
-                        | getattr(os, "O_CLOEXEC", 0)
-                        | getattr(os, "O_NOFOLLOW", 0)
-                        | (os.O_APPEND if append else os.O_TRUNC)
-                    )
-                    try:
-                        descriptor = os.open(partial, flags, 0o600)
-                        with os.fdopen(descriptor, "ab" if append else "wb") as output:
-                            for chunk in response.iter_content(chunk_size=1024 * 1024):
-                                if chunk:
-                                    output.write(chunk)
-                            output.flush()
-                            os.fsync(output.fileno())
-                    finally:
-                        response.close()
-                finally:
-                    if adapter is not None and prior_adapter is not None:
-                        self.session.mount(
-                            f"{target.application.origin}/",
-                            prior_adapter,
+                    else:
+                        append = response.status_code == 206 and offset > 0
+                        if not append:
+                            offset = 0
+                        flags = (
+                            os.O_WRONLY
+                            | os.O_CREAT
+                            | getattr(os, "O_CLOEXEC", 0)
+                            | getattr(os, "O_NOFOLLOW", 0)
+                            | (os.O_APPEND if append else os.O_TRUNC)
                         )
-                        adapter.close()
+                        try:
+                            descriptor = os.open(partial, flags, 0o600)
+                            with os.fdopen(descriptor, "ab" if append else "wb") as output:
+                                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                                    if chunk:
+                                        output.write(chunk)
+                                output.flush()
+                                os.fsync(output.fileno())
+                        finally:
+                            response.close()
+                finally:
+                    adapter.close()
+            finally:
+                stream_session.close()
         except requests.exceptions.SSLError as error:
             raise PandratorMcpError(
                 "tls_validation_failed",
@@ -1113,6 +1111,21 @@ class ApplicationClient(
                 "The artifact download was interrupted and can be resumed.",
                 retryable=True,
             ) from error
+        if local_retry:
+            with self._session_lock:
+                if self._local_auth_generation.get(target.application.origin, 0) == auth_generation:
+                    self._local_authenticated_origins.discard(target.application.origin)
+                    self._local_csrf_tokens.pop(
+                        target.application.origin,
+                        None,
+                    )
+            return self.download_artifact(
+                artifact_id,
+                destination,
+                expected_size=expected_size,
+                expected_hash=expected_hash,
+                _allow_local_retry=False,
+            )
         size = partial.stat().st_size
         digest = self._sha256_path(partial)
         if size != expected_size or (expected_hash and digest != expected_hash):
