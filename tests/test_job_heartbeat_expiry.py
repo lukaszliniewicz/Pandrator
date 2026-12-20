@@ -578,3 +578,94 @@ def test_a_job_whose_storage_wait_could_not_be_recorded_is_freed(tmp_path):
         assert job_state(database, waiting.id)[:2] == ("failed", "worker_lease_expired")
     finally:
         database.dispose()
+
+
+def test_a_cancellation_during_a_storage_wait_is_not_kept_for_the_lease(tmp_path):
+    """A stop that commits between the check and the deferral ends the job at once."""
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        waiting = queue.enqueue("needs.space")
+
+        def needs_space(_payload, _progress, _cancel):
+            raise StoragePressure(
+                label="output",
+                estimated_bytes=10,
+                free_bytes=0,
+                reserved_bytes=0,
+                headroom_bytes=0,
+            )
+
+        def cancelled_after_the_check(job_id, *_args, **_kwargs):
+            queue.request_cancel(job_id)
+            return False
+
+        worker = Worker(queue, "space-worker", {"needs.space": needs_space, "noop": lambda *_: {}})
+        with WorkerLiveness(worker_liveness_dir(database.path), "space-worker"):
+            with patch.object(queue, "should_cancel", side_effect=cancelled_after_the_check):
+                assert worker.run_once() is True
+            assert job_state(database, waiting.id) == ("cancel_requested", None, "space-worker")
+
+            worker.run_once()
+            queue.reconcile()
+            assert job_state(database, waiting.id)[0] == "canceled"
+    finally:
+        database.dispose()
+
+
+@pytest.mark.parametrize("resources", ["busy", "unreachable"])
+def test_a_cancellation_during_a_resource_wait_is_not_kept_for_the_lease(tmp_path, resources):
+    """A job cancelled before its deferral is ended, not left for the lease."""
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        waiting = queue.enqueue("noop", resource_keys=["service:tts:xtts"])
+
+        def cancelled_while_acquiring(job_id, *_args, **_kwargs):
+            queue.request_cancel(job_id)
+            if resources == "unreachable":
+                raise RuntimeError("database is locked")
+            return False
+
+        worker = Worker(queue, "tts-worker", {"noop": lambda *_: {}})
+        with WorkerLiveness(worker_liveness_dir(database.path), "tts-worker"):
+            with patch.object(queue, "acquire_resources", side_effect=cancelled_while_acquiring):
+                worker.run_once()
+            assert job_state(database, waiting.id) == ("cancel_requested", None, "tts-worker")
+
+            worker.run_once()
+            queue.reconcile()
+            assert job_state(database, waiting.id)[0] == "canceled"
+    finally:
+        database.dispose()
+
+
+def test_a_worker_claims_nothing_until_its_predecessors_leases_end(tmp_path):
+    """Its own record would keep a stopped predecessor's job for the whole lease."""
+    database = Database(prepare_web_test_data_root(tmp_path).database)
+    try:
+        queue = JobQueue(database)
+        held = queue.enqueue("noop")
+        assert queue.claim("pandrator.worker") is not None
+        give_last_beat_ago(database, held.id, "pandrator.worker", 40)
+        waiting = queue.enqueue("noop")
+        end_leases = queue.end_leases_held_by
+        unreachable = iter([True, True])
+
+        def busy_then_free(worker_id):
+            if next(unreachable, False):
+                raise RuntimeError("database is locked")
+            return end_leases(worker_id)
+
+        worker = Worker(queue, "pandrator.worker", {"noop": lambda *_: {}})
+        with patch.object(queue, "end_leases_held_by", side_effect=busy_then_free):
+            with worker.serving():
+                # The start and the first retry cannot reach the writer.
+                assert worker.run_once() is False
+                assert job_state(database, waiting.id) == ("queued", None, None)
+                assert job_state(database, held.id) == ("running", None, "pandrator.worker")
+                # The next retry ends the predecessor's lease before claiming.
+                assert worker.run_once() is True
+        assert job_state(database, held.id)[:2] == ("failed", "worker_lease_expired")
+    finally:
+        database.dispose()

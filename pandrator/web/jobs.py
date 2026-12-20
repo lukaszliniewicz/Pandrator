@@ -2547,7 +2547,7 @@ class Worker:
             elif not lease_lost_event.is_set():
                 flush_terminal_logs()
                 try:
-                    self.queue.defer_for_storage(
+                    deferred = self.queue.defer_for_storage(
                         job.id,
                         self.worker_id,
                         lease_generation=lease_generation,
@@ -2558,6 +2558,11 @@ class Worker:
                         f"Worker could not defer job {job.id} after storage pressure",
                         recovery_error,
                     )
+                    deferred = False
+                if not deferred:
+                    # The wait was not recorded (a busy writer, or a cancellation
+                    # that committed after the check above), so the job is still
+                    # in this worker's name: end it, not wait for it.
                     self._abandoned_leases.append((job.id, lease_generation))
             else:
                 # The monitor gave the lease up; if it was not taken over, the
@@ -2637,7 +2642,9 @@ class Worker:
         First ends the leases a stopped predecessor under the same id left
         (the Manager restarts its workers under fixed ids), unless another
         live process still serves that id. A cleanup that cannot reach the
-        writer is retried before each claim until it succeeds.
+        writer is retried before each claim, and nothing is claimed until it
+        succeeds: this process's record would otherwise keep the
+        predecessor's jobs for their whole lease.
         """
         self._predecessor_cleanup_pending = True
         self._end_predecessor_leases()
@@ -2674,6 +2681,8 @@ class Worker:
             # This worker holds no job between runs, so every lease in its
             # name is a stopped predecessor's.
             self._end_predecessor_leases()
+            if self._predecessor_cleanup_pending:
+                return False
         if self._abandoned_leases:
             try:
                 self.queue.end_abandoned_leases(self.worker_id, self._abandoned_leases)
@@ -2696,11 +2705,14 @@ class Worker:
                 list(job.resource_keys_json or []),
                 lease_generation=lease_generation,
             ):
-                self.queue.defer_for_resources(
+                if not self.queue.defer_for_resources(
                     job.id,
                     self.worker_id,
                     lease_generation=lease_generation,
-                )
+                ):
+                    # A cancellation committed since the claim: the job is
+                    # still in this worker's name.
+                    self._abandoned_leases.append((job.id, lease_generation))
                 return False
             resources_acquired = True
 
@@ -2733,12 +2745,12 @@ class Worker:
                             lease_generation=lease_generation,
                             trace=safe_trace,
                         )
-                    else:
-                        self.queue.defer_for_resources(
-                            job.id,
-                            self.worker_id,
-                            lease_generation=lease_generation,
-                        )
+                    elif not self.queue.defer_for_resources(
+                        job.id,
+                        self.worker_id,
+                        lease_generation=lease_generation,
+                    ):
+                        self._abandoned_leases.append((job.id, lease_generation))
                 except Exception as recovery_error:
                     self._report_exception(
                         f"Worker could not recover job {job.id} after an infrastructure failure",

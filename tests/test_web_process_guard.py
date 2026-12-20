@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
@@ -215,7 +216,10 @@ class WorkerLivenessTests(unittest.TestCase):
                     self.assertTrue(other.path.exists())
 
     def test_a_clock_step_does_not_disprove_a_live_worker(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch("pandrator.web.process_guard._boot_id", return_value="boot-a"),
+        ):
             liveness = Path(directory) / "worker-liveness"
             with WorkerLiveness(liveness, "stepped") as record:
                 payload = json.loads(record.path.read_text(encoding="utf-8"))
@@ -228,6 +232,54 @@ class WorkerLivenessTests(unittest.TestCase):
                 payload["process_started_after_boot"] += 120
                 record.path.write_text(json.dumps(payload), encoding="utf-8")
                 self.assertFalse(worker_is_alive(liveness, "stepped"))
+
+    def test_a_record_from_an_earlier_boot_is_not_proof_of_life(self):
+        with tempfile.TemporaryDirectory() as directory:
+            liveness = Path(directory) / "worker-liveness"
+            with mock.patch("pandrator.web.process_guard._boot_id", return_value="boot-a"):
+                record = WorkerLiveness(liveness, "rebooted")
+                self.assertTrue(record.acquire())
+            try:
+                payload = json.loads(record.path.read_text(encoding="utf-8"))
+                self.assertEqual("boot-a", payload["boot_id"])
+                # After a restart another process got the pid and started at
+                # the same offset from boot; only its absolute start differs.
+                payload["process_create_time"] += 86_400
+                record.path.write_text(json.dumps(payload), encoding="utf-8")
+                with mock.patch("pandrator.web.process_guard._boot_id", return_value="boot-b"):
+                    self.assertFalse(worker_is_alive(liveness, "rebooted"))
+                with mock.patch("pandrator.web.process_guard._boot_id", return_value=None):
+                    self.assertFalse(worker_is_alive(liveness, "rebooted"))
+                del payload["boot_id"]
+                record.path.write_text(json.dumps(payload), encoding="utf-8")
+                with mock.patch("pandrator.web.process_guard._boot_id", return_value="boot-a"):
+                    self.assertFalse(worker_is_alive(liveness, "rebooted"))
+            finally:
+                record.release()
+
+    @unittest.skipIf(sys.platform == "win32", "Windows has no unreaped child state")
+    def test_an_exited_worker_its_parent_has_not_reaped_is_not_proof_of_life(self):
+        exited = subprocess.Popen([sys.executable, "-c", "pass"])
+        try:
+            process = psutil.Process(exited.pid)
+            started_at = process.create_time()
+            deadline = time.monotonic() + 60
+            # Not waited for, so it stays a zombie with its pid and start time.
+            while process.status() != psutil.STATUS_ZOMBIE:
+                self.assertLess(time.monotonic(), deadline, "the child never exited")
+                time.sleep(0.05)
+            self.assertEqual(started_at, process.create_time())
+            with tempfile.TemporaryDirectory() as directory:
+                liveness = Path(directory) / "worker-liveness"
+                write_liveness_record(
+                    liveness,
+                    "unreaped",
+                    pid=exited.pid,
+                    process_create_time=started_at,
+                )
+                self.assertFalse(worker_is_alive(liveness, "unreaped"))
+        finally:
+            exited.wait(timeout=60)
 
     def test_a_record_without_a_start_identity_is_not_proof_of_life(self):
         with tempfile.TemporaryDirectory() as directory:

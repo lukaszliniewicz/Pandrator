@@ -198,6 +198,9 @@ class WorkerLiveness:
                 payload["process_started_after_boot"] = created - psutil.boot_time()
             except (OSError, psutil.Error):
                 pass
+            boot_id = _boot_id()
+            if boot_id is not None:
+                payload["boot_id"] = boot_id
         return payload
 
     def acquire(self) -> bool:
@@ -273,6 +276,15 @@ class WorkerLiveness:
 
 # Seconds of disagreement allowed between a recorded and a measured start.
 _START_TOLERANCE_SECONDS = 2.0
+_BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
+
+
+def _boot_id() -> str | None:
+    """This boot's identity, where the system publishes one (Linux)."""
+    try:
+        return _BOOT_ID_PATH.read_text(encoding="ascii").strip() or None
+    except OSError:
+        return None
 
 
 def _liveness_process_is_current(payload: dict[str, Any]) -> bool:
@@ -283,7 +295,10 @@ def _liveness_process_is_current(payload: dict[str, Any]) -> bool:
     which moves with the clock, and on Windows the boot time moves instead.
     The record keeps both the absolute start and the start measured from
     boot, and either one matching proves the same process; a reused pid
-    matches neither.
+    matches neither. The start measured from boot counts only within the
+    boot that recorded it, since after a restart another process can start
+    at the same offset. A process that has exited but not yet been reaped
+    keeps its pid and start time, and is not alive.
     """
     recorded = payload.get("process_create_time")
     if psutil is None or recorded is None:
@@ -293,13 +308,21 @@ def _liveness_process_is_current(payload: dict[str, Any]) -> bool:
         pid = int(payload.get("pid") or 0)
         if pid <= 0 or not psutil.pid_exists(pid):
             return False
-        created = psutil.Process(pid).create_time()
+        process = psutil.Process(pid)
+        if process.status() == psutil.STATUS_ZOMBIE:
+            return False
+        created = process.create_time()
         if abs(float(recorded) - created) <= _START_TOLERANCE_SECONDS:
             return True
         since_boot = payload.get("process_started_after_boot")
-        return since_boot is not None and abs(
-            float(since_boot) - (created - psutil.boot_time())
-        ) <= _START_TOLERANCE_SECONDS
+        boot_id = _boot_id()
+        return (
+            since_boot is not None
+            and boot_id is not None
+            and payload.get("boot_id") == boot_id
+            and abs(float(since_boot) - (created - psutil.boot_time()))
+            <= _START_TOLERANCE_SECONDS
+        )
     except (OSError, TypeError, ValueError, psutil.Error):
         return False
 
