@@ -720,6 +720,40 @@ class VoiceoverRepairTests(unittest.TestCase):
             [(item["repair_status"], item["repair_reason"]) for item in self.repairs()],
         )
 
+    def test_a_rejection_judged_against_replaced_audio_leaves_the_block_open(self):
+        # The editor replaced a take on the plan after the attempt was staged;
+        # the attempt's own audio then overran. Its rejection judged audio the
+        # plan no longer holds, so it is recorded as interrupted, not decided.
+        state = {"changed": False}
+
+        def synth(text, *_args, **_kwargs):
+            is_child = text in (self.first, self.second)
+            if is_child and not state["changed"]:
+                state["changed"] = True
+                with self.database.immediate_session() as session:
+                    take = session.scalar(
+                        select(AudioTake)
+                        .join(
+                            GenerationSegment,
+                            GenerationSegment.id == AudioTake.generation_segment_id,
+                        )
+                        .where(
+                            GenerationSegment.plan_revision_id == self.revision_id,
+                            AudioTake.is_active.is_(True),
+                        )
+                    )
+                    take.revision += 1
+            return Sine(440).to_audio_segment(duration=16000 if is_child else 2000)
+
+        self.plan()
+        result, _calls = self.generate(synth)
+        self.assertTrue(state["changed"])
+        self.assertEqual(0, result.get("repaired_blocks"))
+        self.assertEqual(
+            [("not_applied", "selection_changed")],
+            [(item["repair_status"], item["repair_reason"]) for item in self.repairs()],
+        )
+
     def test_status_restoration_is_fenced_to_the_worker_that_began_the_pass(self):
         # A reaped worker unwinding after a successor set the run running must
         # not restore its first-pass status over the successor's.

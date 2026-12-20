@@ -15,7 +15,7 @@ from typing import Any, NamedTuple, NoReturn, TypeGuard
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY
+from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY, REPAIR_CHAIN_LIMIT
 
 from ..accounts.credential_resources import credential_project_clause
 from ..accounts.execution_actor import (
@@ -430,7 +430,7 @@ def _require_repair_child_lineage(
 
     current = child_id
     seen: set[str] = set()
-    for _ in range(64):
+    for _ in range(REPAIR_CHAIN_LIMIT):
         if current == root_id:
             return
         if current in seen:

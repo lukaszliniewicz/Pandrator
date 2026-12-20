@@ -2698,6 +2698,8 @@ class GenerationService(GenerationHistoryReader):
             if isinstance(run.settings_snapshot_json, dict)
             else {}
         )
+        from .repair_continuation import on_active_chain
+
         parent = snapshot.get(EARLY_REPAIR_MARKER_KEY)
         root_id = parent if isinstance(parent, str) and parent else run.id
         if run.id != root_id and (
@@ -2748,11 +2750,17 @@ class GenerationService(GenerationHistoryReader):
             if (
                 run.id != root_id
                 and run.job_id != job.id
-                and run.status != "completed"
+                and (
+                    run.status != "completed"
+                    or not on_active_chain(session, root, run.id)
+                )
             ):
                 # A continuation drives the pass through the completed
                 # children its earlier part accepted; those name this pass
-                # too. An unfinished child of another job is not its work.
+                # too. An unfinished child of another job is not its work,
+                # and neither is a completed one a later check rejected:
+                # the marker and status hold for both, only acceptance puts
+                # a child on the active chain.
                 continue
             return job, root
         return None

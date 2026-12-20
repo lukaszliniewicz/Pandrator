@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from pandrator.logic.dubbing.repair_markers import (
     EARLY_REPAIR_MARKER_KEY,
     EARLY_REPAIR_REASON,
+    REPAIR_CHAIN_LIMIT,
 )
 
 from .models import (
@@ -64,9 +65,6 @@ REPAIR_THRESHOLD_KEYS = (
     "min_advance_ms",
     "min_child_span_ms",
 )
-
-#: How far a run chain is followed before it is treated as malformed.
-_MAX_CHAIN = 64
 
 #: Attempt outcomes that are a decision about the block. A pending, stopped or
 #: failed attempt was cut off before one, so its block is tried again.
@@ -206,7 +204,7 @@ def _chain_to_root(
     seen: set[str] = set()
     current = owner
     while current.id != root.id:
-        if len(chain) >= _MAX_CHAIN or current.id in seen:
+        if len(chain) >= REPAIR_CHAIN_LIMIT or current.id in seen:
             return None
         seen.add(current.id)
         chain.append(current)
@@ -354,6 +352,9 @@ def interrupted_repair_pass(session: Session, run_id: str) -> InterruptedPass | 
         # Nothing was accepted, so there is nothing to continue: the ordinary
         # pass runs from the start.
         return None
+    chain = _active_chain(session, root, plan.active_revision_id)
+    if not chain:
+        return None
     repair_jobs = _jobs_of_kind(session, root.session_id, REPAIR_JOB_KIND, root.id)
     generation_jobs = _jobs_of_kind(
         session, root.session_id, GENERATION_JOB_KIND, root.id
@@ -361,12 +362,20 @@ def interrupted_repair_pass(session: Session, run_id: str) -> InterruptedPass | 
     # The root's own job may be a workflow continuation, whose receipt sits in
     # its stage list and which names no generation run in its payload.
     root_job = session.get(Job, root.job_id) if root.job_id else None
+    # Only a receipt of this pass ends it. The pass began with the job that
+    # accepted its first repair (the chain's last child); an earlier job's
+    # receipt, such as an automatic pass that completed without accepting
+    # anything before an explicit pass began, belongs to another pass.
+    first_job = session.get(Job, chain[-1].job_id) if chain[-1].job_id else None
     for job in (*repair_jobs, *generation_jobs, *([root_job] if root_job else [])):
+        if (
+            first_job is not None
+            and job.id != first_job.id
+            and job.created_at < first_job.created_at
+        ):
+            continue
         if pass_completed(job.result_json):
             return None
-    chain = _active_chain(session, root, plan.active_revision_id)
-    if not chain:
-        return None
     resume_after = _resume_after(session, root)
     if resume_after is None:
         # An acceptance without a staged revision cannot be located; refuse to

@@ -450,6 +450,68 @@ def test_a_voiceover_a_workflow_generated_refuses_a_repair_job(design, interrupt
         assert listed["timing_repair"]["continuable"] is False
 
 
+def test_a_pass_with_more_than_64_accepted_repairs_stays_continuable(design):
+    # A long voiceover can accept a repair on hundreds of blocks; the chain
+    # from the active child back to the root is followed to its end.
+    p = _ready(design)
+    state = _interrupt_repair_pass(design, p)
+    with design.case.database.immediate_session() as session:
+        root = session.get(GenerationRun, p.run_id)
+        child = session.get(GenerationRun, state["child_id"])
+        number = int(
+            session.scalar(
+                select(func.max(GenerationRun.sequence_number)).where(
+                    GenerationRun.session_id == root.session_id
+                )
+            )
+            or 0
+        )
+        previous = root.id
+        for offset in range(70):
+            hop = GenerationRun(
+                session_id=root.session_id,
+                plan_revision_id=root.plan_revision_id,
+                source_generation_run_id=previous,
+                job_id=state["job_id"],
+                sequence_number=number + offset + 1,
+                operation="generate",
+                status="completed",
+                settings_snapshot_json={"early_repair_parent_run_id": root.id},
+            )
+            session.add(hop)
+            session.flush()
+            previous = hop.id
+        child.source_generation_run_id = previous
+    with design.case.database.snapshot_session() as session:
+        found = interrupted_repair_pass(session, p.run_id)
+    assert found is not None
+    assert found.active_run_id == state["child_id"]
+
+
+def test_an_earlier_automatic_receipt_does_not_end_a_later_explicit_pass(design):
+    # The automatic pass completed without accepting anything; an explicit
+    # pass with lower thresholds then accepted a repair and stopped.
+    p = _ready(design)
+    with design.case.database.immediate_session() as session:
+        project_row = session.get(Project, p.source["project_id"])
+        session.add(
+            Job(
+                workspace_id=project_row.workspace_id,
+                project_id=p.source["project_id"],
+                session_id=p.source["id"],
+                kind="generation.run",
+                status="succeeded",
+                payload_json={"session_id": p.source["id"], "generation_run_id": p.run_id},
+                result_json={"repair_completed": True, "repaired_blocks": 0},
+                attempts=1,
+                created_at=utcnow() - timedelta(hours=1),
+            )
+        )
+    _interrupt_repair_pass(design, p)
+    with design.case.database.snapshot_session() as session:
+        assert interrupted_repair_pass(session, p.run_id) is not None
+
+
 def test_an_earlier_pass_that_accepted_nothing_lends_no_position(design):
     # An earlier pass rejected block 1 on its merits and accepted nothing, so
     # a new pass started again; it accepted block 0 and stopped.
@@ -749,6 +811,25 @@ def test_a_stop_on_a_rejected_child_does_not_reach_the_resumed_voiceover(design)
         assert root.status == "running"
         assert root.pause_requested is False
         assert root.cancel_requested is False
+
+
+def test_a_stop_on_a_rejected_child_does_not_stop_a_running_continuation(design):
+    # The explicit continuation is queued; a child an earlier job staged and a
+    # later check rejected is not part of it.
+    p = _ready(design)
+    state, created = _start_continuation(design, p)
+    rejected = _add_repair_child(design, p, state["job_id"], status="completed")
+    design.users.owner.post(
+        f"/api/v1/generation-runs/{rejected}/cancel", headers=design.users.oh
+    )
+    design.users.owner.post(
+        f"/api/v1/generation-runs/{rejected}/pause", headers=design.users.oh
+    )
+    with design.case.database.snapshot_session() as session:
+        assert session.get(Job, created["job_id"]).status == "queued"
+        root = session.get(GenerationRun, p.run_id)
+        assert root.status == "completed"
+        assert root.pause_requested is False
 
 
 def test_canceling_an_accepted_child_stops_the_resumed_voiceover_continuing_it(design):

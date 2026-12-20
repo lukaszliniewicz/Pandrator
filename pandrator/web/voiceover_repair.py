@@ -72,6 +72,26 @@ class _RepairNotApplied(Exception):
         self.reason = reason
 
 
+def _inputs_changed(
+    session: Session,
+    session_id: str,
+    revision_id: str,
+    plan_hash: str,
+    take_hash: str,
+) -> bool:
+    """Whether the plan an attempt was staged from has moved on since."""
+
+    plan = session.scalar(
+        select(GenerationPlan).where(GenerationPlan.session_id == session_id)
+    )
+    return (
+        plan is None
+        or plan.active_revision_id != revision_id
+        or plan_signature(session, revision_id) != plan_hash
+        or _selection_state(session, revision_id)[1] != take_hash
+    )
+
+
 def _record_repair_outcome(
     session: Session, revision_id: str, status: str, reason: str | None = None
 ) -> None:
@@ -1129,6 +1149,8 @@ def repair_early_blocks(
             )
             staged_run_id = None
             staged_revision_id = None
+            source_signature: str | None = None
+            source_take_signature: str | None = None
             repair_status = "failed"
             repair_reason: str | None = "generation_failed"
             try:
@@ -1686,6 +1708,24 @@ def repair_early_blocks(
                             # successor may build on: the block stays open.
                             repair_status, repair_reason = (
                                 "stopped", "generation_stopped"
+                            )
+                        elif (
+                            repair_status == "not_applied"
+                            and source_signature is not None
+                            and source_take_signature is not None
+                            and _inputs_changed(
+                                session,
+                                session_id,
+                                current_revision_id,
+                                source_signature,
+                                source_take_signature,
+                            )
+                        ):
+                            # The plan or a take changed after staging, so the
+                            # rejection judged audio the plan no longer holds:
+                            # the block stays open for a continuation.
+                            repair_status, repair_reason = (
+                                "not_applied", "selection_changed"
                             )
                         _record_repair_outcome(
                             session, staged_revision_id, repair_status, repair_reason
