@@ -10,7 +10,7 @@
 - **Audiobooks.** **Remove trailing breaths in audiobooks** is a new, optional audio setting, off by default, that softens a short isolated inhale at the end of a selected take when the book is assembled; existing runs can be reassembled without generating speech again. Assembling with fades no longer starts FFmpeg for every block: 5,000 blocks took 0.6 seconds instead of 223. Text preparation turns a paragraph's trailing comma, semicolon or colon into the full stop, so `Dear Father,` is no longer read as `Dear Father,.`.
 - **Subtitle Review.** Typing in a 5,000-cue review takes about 50 ms a key press instead of about 300. Reusing an earlier audio-model check no longer fails on Windows when the data folder's path is long.
 - **MCP 0.9.4** lists MAI-Transcribe-2.5 among the subtitle evidence engines.
-- **Updating.** No database changes; 0.18.3 can open the library again if you go back. The Manager is unchanged.
+- **Updating.** No database changes, so 0.18.3 can open the library again if you go back, though not use what was made with MAI-Transcribe-2.5. The Manager is unchanged.
 
 Thanks to Patrick Nadeau (@ValtorX), who contributed the trailing breath removal (#200), the faster assembly (#191), the Subtitle Review typing speed-up (#194), the shorter evidence paths on Windows (#190) and both text preparation fixes (#184, #185).
 

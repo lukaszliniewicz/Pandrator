@@ -55,6 +55,7 @@ from .maintenance_threads import MaintenanceThread
 from .media_process import resolve_ffmpeg_executable
 from .models import Job, QuickTranscription, new_id, utcnow
 from .quick_transcription_execution import (
+    SELECTION_KEY,
     merged_cloud_settings,
     prepare_private_transcription_execution,
     selected_stt_provider,
@@ -74,7 +75,7 @@ MIME_TYPES = {
     "srt": "application/x-subrip",
     "json": "application/json",
 }
-_SELECTION_KEY = "_quick_transcription_selection"
+_SELECTION_KEY = SELECTION_KEY
 _STRICT_QUANTIZATION_KEY = "_strict_stt_model_quantization"
 _SAFE_PROVENANCE_TOKEN = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
 _SAFE_LANGUAGE_TOKEN = re.compile(r"^[A-Za-z0-9_-]{1,40}$")

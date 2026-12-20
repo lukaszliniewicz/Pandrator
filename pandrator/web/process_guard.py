@@ -312,14 +312,19 @@ def _liveness_process_is_current(payload: dict[str, Any]) -> bool:
         if process.status() == psutil.STATUS_ZOMBIE:
             return False
         created = process.create_time()
+        boot_id = _boot_id()
+        recorded_boot = payload.get("boot_id")
+        if boot_id is not None and recorded_boot is not None and recorded_boot != boot_id:
+            # Written in an earlier boot: its process is gone, whatever start
+            # time a pid reused since happens to have.
+            return False
         if abs(float(recorded) - created) <= _START_TOLERANCE_SECONDS:
             return True
         since_boot = payload.get("process_started_after_boot")
-        boot_id = _boot_id()
         return (
             since_boot is not None
             and boot_id is not None
-            and payload.get("boot_id") == boot_id
+            and recorded_boot == boot_id
             and abs(float(since_boot) - (created - psutil.boot_time()))
             <= _START_TOLERANCE_SECONDS
         )

@@ -434,6 +434,21 @@ class CloudSTTTests(unittest.TestCase):
             ["pt"],
         )
 
+    def test_cloud_language_matching_reaches_tags_only_the_stt_table_knows(self):
+        # The general table returns no code for these, which used to leave
+        # the language to detection although the model supports it.
+        for language, base in (("ca-ES-valencia", "ca"), ("fil-PH", "fil")):
+            with self.subTest(language=language):
+                definition = cloud_stt.build_azure_definition(
+                    {"stt_engine": "azure_mai_transcribe_2_5", "stt_language": language}
+                )
+                self.assertEqual(definition["locales"], [base])
+        # A name neither table knows still leaves it to detection.
+        definition = cloud_stt.build_azure_definition(
+            {"stt_engine": "azure_mai_transcribe_2_5", "stt_language": "Klingon"}
+        )
+        self.assertFalse(definition.get("locales"))
+
     def test_mai_2_usage_estimate_uses_exact_pcm_duration_and_published_price(self):
         request = {}
 

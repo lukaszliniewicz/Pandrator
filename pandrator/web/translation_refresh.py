@@ -1263,6 +1263,9 @@ def run_refresh_outputs(
             retain_speech_inputs=False,
             resolved_snapshot=validated_settings,
         )
+        # The assembly below and a resumed job both expect this revision, so
+        # no optional pass may replace it (``start_in_session``).
+        prepared["pinned_plan"] = True
         run = None
         try:
             with handler.database.immediate_session() as session:

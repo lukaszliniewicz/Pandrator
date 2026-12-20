@@ -537,6 +537,68 @@ def test_a_connections_saved_style_outranks_the_builtin_default(
     assert enhanced.get("modelOptions", enhanced).get("transcribeStyle") == sent
 
 
+@pytest.mark.parametrize(
+    ("requested_language", "seed_language", "sent"),
+    [("en", "en", "en"), (None, "auto", "de")],
+)
+def test_a_requested_language_outranks_the_connections_saved_language(
+    private, requested_language, seed_language, sent
+):
+    from pandrator.web.settings_policy import BUILTIN_DEFAULTS
+
+    f = private
+    work = _work(f)
+    engine = "azure_mai_transcribe_2_5"
+    profile = {
+        "id": engine,
+        "enabled": True,
+        "api_base": "https://private-one.cognitiveservices.azure.com",
+        "secret_ref": "db:private.azure",
+        "settings": {"stt_language": "de", "stt_transcribe_style": "verbatim"},
+    }
+    seed = {
+        **copy.deepcopy(BUILTIN_DEFAULTS["stt"]),
+        "stt_engine": engine,
+        "stt_language": seed_language,
+    }
+    with f.database.immediate_session() as unit:
+        upsert_credential(
+            unit, "private.azure", "Synthetic", "SCOPED_SECRET", workspace_id=work.home
+        )
+        unit.add(
+            m.WorkspaceSetting(
+                workspace_id=work.home,
+                key="services.stt",
+                value_json={"provider_configs": [profile]},
+            )
+        )
+        record = unit.get(m.QuickTranscription, work.identifier)
+        assert record is not None
+        # What creation stores: the seed and what the request itself asked for.
+        record.settings_json = {
+            **seed,
+            "_quick_transcription_selection": {
+                "requested": {
+                    "engine": engine,
+                    "language": requested_language,
+                    "model_quantization": None,
+                    "compute_backend": None,
+                }
+            },
+        }
+    with _bound(work):
+        operation = _prepare(f, work)
+        assert operation is not None
+        runtime = operation.runtime_settings(seed)
+    assert runtime["stt_language"] == sent
+    # The connection's other settings still rank above the defaults.
+    assert runtime["stt_transcribe_style"] == "verbatim"
+    locales = cloud_stt.build_azure_definition(runtime).get("locales") or []
+    assert locales and all(
+        locale.casefold().split("-", 1)[0] == sent for locale in locales
+    )
+
+
 @pytest.mark.parametrize("owner", ["original", "shared"])
 def test_saved_local_settings_use_a_host_field_only_from_the_original_workspace(private, owner):
     """An upload whose settings were saved before 0.18.2 is checked again when it runs."""

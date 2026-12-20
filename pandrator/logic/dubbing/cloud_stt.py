@@ -614,10 +614,9 @@ def _language_locale(
         if lowered == locale.casefold():
             return locale
     language_code = normalize_language_code(raw, default="").split("-", 1)[0]
-    if language_code in _AUTO_LANGUAGE_VALUES:
-        return None
     # The STT normaliser also resolves compact region and legacy aliases (ptBR,
-    # zhcn, iw), as the language options in stt_backends do.
+    # zhcn, iw) and tags the general table does not know (ca-ES-valencia,
+    # fil-PH), as the language options in stt_backends do.
     requested_codes = {
         language_code,
         normalize_stt_language(raw).split("-", 1)[0],
@@ -625,6 +624,9 @@ def _language_locale(
     for locale in locales:
         if locale.casefold().split("-", 1)[0] in requested_codes:
             return locale
+    # A name neither table recognises leaves the language to detection.
+    if language_code in _AUTO_LANGUAGE_VALUES:
+        return None
     model = str((profile or {}).get("model") or "mai-transcribe-1.5").strip()
     if (
         str((profile or {}).get("id") or "")

@@ -2316,7 +2316,13 @@ class GenerationService(GenerationHistoryReader):
         # that kept existing takes. Readers of the second-pass decision use
         # this instead of inferring it from the request's id list, which an
         # automatic selection expands to every block it will render.
-        if (
+        if prepared.get("pinned_plan"):
+            # A translation refresh renders against the plan revision and
+            # selection its preview showed, and resumes only on that revision.
+            # An optional pass that activates a repaired or regrouped revision
+            # would break both, so none runs, as before 0.19.
+            snapshot["generation_selection_scope"] = "pinned"
+        elif (
             prepared.get("explicit_segment_ids")
             or (prepared.get("missing_only") and prepared.get("preserved_take_ids"))
             or (prepared.get("stale_only") and prepared.get("reusable_take_ids"))

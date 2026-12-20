@@ -43,7 +43,7 @@ Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.19.0 / Manager 0.9.34
 - **A busy computer no longer fails a healthy worker's job.** A running worker shows it is alive and keeps its job for up to five minutes without a renewal; a worker that has really stopped is still caught after 30 seconds.
 - **Azure Speech MAI-Transcribe-2.5** is available for transcription and subtitle evidence, with native word timings and 65 languages.
 - **Voiceover and audiobooks.** A voiceover planned from an edited recording exports over that edit, early-finish repair runs after the first generation, **Remove trailing breaths in audiobooks** is a new optional setting, and assembling 5,000 blocks with fades takes 0.6 seconds instead of 223.
-- **No database changes.** 0.18.3 can open the library again if you go back.
+- **No database changes.** 0.18.3 can open the library again if you go back, though not use what was made with MAI-Transcribe-2.5.
 
 See the [0.19.0 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.19.0) and [detailed changes](docs/release-changes-0.19.0.md).
 

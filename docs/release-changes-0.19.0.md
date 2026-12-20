@@ -4,7 +4,7 @@ Changes since [0.18.3](release-notes-0.18.3.md). Workers keep their jobs on a bu
 
 ## Updating
 
-- **No database changes.** Pandrator 0.18.3 can open the library again if you go back.
+- **No database changes.** Pandrator 0.18.3 can open the library again if you go back. It does not know MAI-Transcribe-2.5: a connection to it does not work there, and a project holding its subtitle evidence cannot be copied.
 - **The Manager is unchanged** (0.9.34). **MCP 0.9.4** adds MAI-Transcribe-2.5 to the subtitle evidence engines.
 
 ## Jobs
@@ -21,12 +21,12 @@ Changes since [0.18.3](release-notes-0.18.3.md). Workers keep their jobs on a bu
 
 - **Azure Speech MAI-Transcribe-2.5** is available for transcription and subtitle evidence, with native word timings and 65 languages. See [Quick transcription](reference/quick-transcription.md#azure-speech-mai-transcribe-25) for setup and how to reuse an existing Azure Speech connection.
 - **Quick transcription uses the transcript style saved on an Azure MAI connection.** The built-in default used to replace it, so a connection set to Verbatim still produced a cleaned-up transcript. A connection's settings now rank as they do in a project's own runs.
-- **Azure MAI requests accept the compact and legacy language codes** the language list already accepted, such as `ptBR`, `zhcn` and `iw`. They used to fail with an unsupported-language error, on MAI-Transcribe-1.5 and 2 as well.
+- **Azure MAI requests accept the compact and legacy language codes** the language list already accepted, such as `ptBR`, `zhcn` and `iw`. They used to fail with an unsupported-language error, on MAI-Transcribe-1.5 and 2 as well. Tags such as `ca-ES-valencia` and `fil-PH` now reach the supported language instead of being left to detection.
 
 ## Voiceover
 
 - **A voiceover whose speech was planned from an edited recording exports over that edit's render** even when the project has no media-edit plan of its own, as after a copy that left the media behind. If the render is missing, a video export, or an audio export that keeps or mixes the original sound, refuses instead of using the uncut recording, which had put speech timed to a 1:25 edit over the 1:56 original. A **Voiceover only** audio export, which uses neither, still goes ahead.
-- **Early-finish repair runs after the first generation** from the Generate button (**Refresh changed audio**) and after **Continue unfinished audio** before any block has audio. Those starts render every block but named each one, which repair took for a partial selection, so repair was skipped while the run history said it would run. A run that keeps earlier audio for some blocks, or renders blocks picked by hand, is still partial and gets no repair, and the history now says so. A timing repair asked for after a regroup is shown as a repair, not as "Combining passages".
+- **Early-finish repair runs after the first generation** from the Generate button (**Refresh changed audio**) and after **Continue unfinished audio** before any block has audio. Those starts render every block but named each one, which repair took for a partial selection, so repair was skipped while the run history said it would run. A run that keeps earlier audio for some blocks, or renders blocks picked by hand, is still partial and gets no repair, and the history now says so. So does a translation branch's dub refresh, which renders against the plan its preview showed. A timing repair asked for after a regroup is shown as a repair, not as "Combining passages".
 - **A voiceover project with corrected subtitles can export before any speech is generated.** Its output defaults named the corrected track as a selection of its own, which no export accepts, so the export was refused with "subtitle_selection must be auto, source, translation, or dual". The corrected track is now the source selection, as the export screen already treated it.
 - **Editing the spoken text of a single block marks the finished assembly out of date**, as a batch edit already did, so an export can no longer pick up audio that does not match the text.
 

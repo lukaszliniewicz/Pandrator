@@ -137,23 +137,57 @@ class WorkerLivenessTests(unittest.TestCase):
             self.assertEqual([], list(liveness.glob("*.json")))
 
     def test_record_for_another_host_is_not_proof_of_life(self):
+        # This process's own start time: only the host can disprove it.
+        started_at = psutil.Process(os.getpid()).create_time()
         with tempfile.TemporaryDirectory() as directory:
             liveness = Path(directory) / "worker-liveness"
-            write_liveness_record(liveness, "remote-worker", host="another-host.invalid")
+            write_liveness_record(
+                liveness, "remote-worker", process_create_time=started_at
+            )
+            self.assertTrue(worker_is_alive(liveness, "remote-worker"))
+            write_liveness_record(
+                liveness,
+                "remote-worker",
+                host="another-host.invalid",
+                process_create_time=started_at,
+            )
             self.assertFalse(worker_is_alive(liveness, "remote-worker"))
 
     def test_record_for_a_mismatched_worker_id_is_not_proof_of_life(self):
+        started_at = psutil.Process(os.getpid()).create_time()
         with tempfile.TemporaryDirectory() as directory:
             liveness = Path(directory) / "worker-liveness"
-            write_liveness_record(liveness, "other-worker")
+            # Under the expected worker's own name, naming another worker.
+            path = liveness_record_path(liveness, "expected-worker", os.getpid())
+            liveness.mkdir(parents=True)
+            payload = {
+                "worker_id": "expected-worker",
+                "host": socket.gethostname(),
+                "pid": os.getpid(),
+                "process_create_time": started_at,
+            }
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertTrue(worker_is_alive(liveness, "expected-worker"))
+            path.write_text(
+                json.dumps({**payload, "worker_id": "other-worker"}), encoding="utf-8"
+            )
             self.assertFalse(worker_is_alive(liveness, "expected-worker"))
 
     def test_record_of_a_finished_process_is_not_proof_of_life(self):
-        finished = subprocess.Popen([sys.executable, "-c", "pass"])
-        finished.wait(timeout=60)
+        finished = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1)"])
+        try:
+            # Its start time, taken while it ran: only its exit disproves it.
+            started_at = psutil.Process(finished.pid).create_time()
+        finally:
+            finished.wait(timeout=60)
         with tempfile.TemporaryDirectory() as directory:
             liveness = Path(directory) / "worker-liveness"
-            write_liveness_record(liveness, "exited-worker", pid=finished.pid)
+            write_liveness_record(
+                liveness,
+                "exited-worker",
+                pid=finished.pid,
+                process_create_time=started_at,
+            )
             self.assertFalse(worker_is_alive(liveness, "exited-worker"))
 
     def test_record_of_a_different_process_start_is_not_proof_of_life(self):
@@ -242,6 +276,12 @@ class WorkerLivenessTests(unittest.TestCase):
             try:
                 payload = json.loads(record.path.read_text(encoding="utf-8"))
                 self.assertEqual("boot-a", payload["boot_id"])
+                # A record of an earlier boot is refused even when the pid's
+                # start time happens to match it.
+                with mock.patch("pandrator.web.process_guard._boot_id", return_value="boot-b"):
+                    self.assertFalse(worker_is_alive(liveness, "rebooted"))
+                with mock.patch("pandrator.web.process_guard._boot_id", return_value="boot-a"):
+                    self.assertTrue(worker_is_alive(liveness, "rebooted"))
                 # After a restart another process got the pid and started at
                 # the same offset from boot; only its absolute start differs.
                 payload["process_create_time"] += 86_400

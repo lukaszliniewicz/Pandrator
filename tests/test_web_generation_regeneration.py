@@ -25,6 +25,7 @@ from pandrator.web.models import (
     GenerationRun,
     Job,
     JobActorRecord,
+    JobEvent,
     SessionRecord,
 )
 from pandrator.web.tts_providers import (
@@ -1115,6 +1116,82 @@ class GenerationRegenerationTests(unittest.TestCase):
             self.assertFalse(child_run.resume_source_on_completion)
             self.assertEqual("queued", root_run.status)
             self.assertEqual("resume", (resume_job.payload_json or {}).get("operation"))
+
+    def test_a_refused_release_is_retried_while_the_queue_serves(self):
+        """No restart is needed: the reaper's pass tries it again when due."""
+        queue = JobQueue(self.database)
+        root, replacement = self._paused_root_with_replacement(
+            self.session_id, self.segment_ids
+        )
+        self._mark_replacement_running(
+            replacement,
+            owner="reaped-replacement-worker",
+            expires_at=utcnow() + timedelta(seconds=WORKER_LEASE_SECONDS - 40),
+        )
+        with self.database.immediate_session() as session:
+            session.get(SessionRecord, self.session_id).trashed_at = utcnow()
+        clock = [1_000.0]
+        with patch("pandrator.web.jobs.time.monotonic", lambda: clock[0]):
+            with self.assertLogs("pandrator.web.jobs", level="WARNING"):
+                queue.list()  # an ordinary read runs the reaper's pass
+            with self.database.immediate_session() as session:
+                session.get(SessionRecord, self.session_id).trashed_at = None
+            queue.list()  # not due yet
+            with self.database.session() as session:
+                self.assertEqual("paused", session.get(GenerationRun, root["id"]).status)
+            clock[0] += 3_600  # well past any retry interval
+            queue.list()
+
+        with self.database.session() as session:
+            child_run = session.get(GenerationRun, replacement["id"])
+            root_run = session.get(GenerationRun, root["id"])
+            resume_job = session.get(Job, root_run.job_id)
+            self.assertFalse(child_run.resume_source_on_completion)
+            self.assertEqual("queued", root_run.status)
+            self.assertEqual("resume", (resume_job.payload_json or {}).get("operation"))
+
+    def test_a_reaped_replacement_announces_its_pausing_parent_running_again(self):
+        queue = JobQueue(self.database)
+        root, replacement = self._paused_root_with_replacement(
+            self.session_id, self.segment_ids
+        )
+        self._mark_replacement_running(
+            replacement,
+            owner="reaped-replacement-worker",
+            expires_at=utcnow() + timedelta(seconds=WORKER_LEASE_SECONDS - 40),
+        )
+        with self.database.immediate_session() as session:
+            root_run = session.get(GenerationRun, root["id"])
+            root_run.status = "pausing"
+            # The parent is still pausing, so its own worker holds a fresh lease.
+            root_job = session.get(Job, root_run.job_id)
+            root_job.status = "running"
+            root_job.attempts = 1
+            root_job.lease_owner = "pausing-root-worker"
+            root_job.lease_generation = 1
+            root_job.lease_expires_at = utcnow() + timedelta(seconds=WORKER_LEASE_SECONDS)
+            root_job.updated_at = utcnow()
+            root_job_id = root_job.id
+        queue.reconcile()
+
+        with self.database.session() as session:
+            self.assertEqual("running", session.get(GenerationRun, root["id"]).status)
+            failed_at = session.scalar(
+                select(JobEvent.id).where(
+                    JobEvent.job_id == replacement["job_id"],
+                    JobEvent.event_type == "job.failed",
+                )
+            )
+            announced = session.scalars(
+                select(JobEvent).where(
+                    JobEvent.job_id == root_job_id,
+                    JobEvent.event_type == "job.progress",
+                    JobEvent.id > failed_at,
+                )
+            ).all()
+        self.assertEqual(1, len(announced))
+        self.assertEqual("running", announced[0].payload_json["status"])
+        self.assertEqual(root["id"], announced[0].payload_json["generation_run_id"])
 
 if __name__ == "__main__":
     unittest.main()

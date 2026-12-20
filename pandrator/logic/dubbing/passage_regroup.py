@@ -234,12 +234,14 @@ def selection_is_partial(
     A run records its selection scope when it is created: an automatic
     missing-only or stale-only selection that kept existing takes, or a
     caller's named block ids, render part of the plan even though the request
-    lists explicit ids. Runs created before the scope was recorded fall back
-    to whether ids were given at all.
+    lists explicit ids (``blocks``). A translation refresh's run is pinned to
+    its plan revision (``pinned``) and counts as partial too. Only ``plan``
+    renders the whole plan. Runs created before the scope was recorded fall
+    back to whether ids were given at all.
     """
 
     if snapshot is not None and "generation_selection_scope" in snapshot:
-        return snapshot["generation_selection_scope"] == "blocks"
+        return snapshot["generation_selection_scope"] != "plan"
     return bool(selected_ids)
 
 

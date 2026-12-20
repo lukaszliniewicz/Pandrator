@@ -281,10 +281,15 @@ def test_worker_leaves_wal_checkpoints_to_a_background_thread(tmp_path: Path) ->
     def observing_database(args: argparse.Namespace, **kwargs: Any):
         result = native_database(args, **kwargs)
         database = result[1]
-        with database.session() as session:
-            observed["autocheckpoint"] = session.execute(
-                text("PRAGMA wal_autocheckpoint")
-            ).scalar_one()
+        try:
+            with database.session() as session:
+                observed["autocheckpoint"] = session.execute(
+                    text("PRAGMA wal_autocheckpoint")
+                ).scalar_one()
+        except BaseException:
+            # The command never received the database, so it cannot close it.
+            database.dispose()
+            raise
         observed["threads"] = checkpoint_threads()
         return result
 
@@ -315,6 +320,33 @@ def test_worker_leaves_wal_checkpoints_to_a_background_thread(tmp_path: Path) ->
     assert observed["alive"] is True
     assert observed["autocheckpoint"] == BACKGROUND_AUTOCHECKPOINT_PAGES
     assert len(observed["threads"]) == 1
+    assert checkpoint_threads() == []
+
+
+def test_a_one_shot_worker_that_could_not_poll_reports_an_error(tmp_path: Path) -> None:
+    """Startup cleanup that never reaches the writer is not an empty queue."""
+    paths = prepare_web_test_data_root(tmp_path)
+    args = cli.build_parser().parse_args(
+        [
+            "--data-dir",
+            str(paths.root),
+            "worker",
+            "--once",
+            "--worker-id",
+            "blocked-startup-fixture",
+        ]
+    )
+    stderr = io.StringIO()
+    with (
+        patch.object(
+            cli.JobQueue,
+            "end_leases_held_by",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ),
+        redirect_stderr(stderr),
+    ):
+        assert args.handler(args) == 1
+    assert "nothing was claimed" in stderr.getvalue()
     assert checkpoint_threads() == []
 
 

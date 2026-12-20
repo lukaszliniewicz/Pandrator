@@ -653,6 +653,7 @@ def command_worker(args) -> int:
         args, checkpoint_interval=BACKGROUND_CHECKPOINT_SECONDS
     )
     tts_providers: TtsProviderRegistry | None = None
+    exit_code = 0
     try:
         queue = JobQueue(database)
         artifacts = ArtifactService(database, paths)
@@ -736,6 +737,13 @@ def command_worker(args) -> int:
                         # A one-shot worker proves its life as the loop does.
                         with worker.serving():
                             worker.run_once()
+                            if worker.claims_blocked:
+                                print(
+                                    "The jobs an earlier worker left under this worker id "
+                                    "could not be ended, so nothing was claimed.",
+                                    file=sys.stderr,
+                                )
+                                exit_code = 1
                     else:
                         worker.run_forever(
                             args.poll_interval,
@@ -754,7 +762,7 @@ def command_worker(args) -> int:
                 tts_providers.close()
         finally:
             database.dispose()
-    return 0
+    return exit_code
 
 
 def command_auth_init(args) -> int:
