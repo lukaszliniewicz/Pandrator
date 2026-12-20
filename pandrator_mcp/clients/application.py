@@ -295,6 +295,8 @@ class ApplicationClient(
         self.session.trust_env = False
         self.stream_session_factory = stream_session_factory or requests.Session
         self._session_lock = threading.RLock()
+        self._download_paths: set[str] = set()
+        self._download_paths_guard = threading.Lock()
         self._local_bootstrap = local_bootstrap
         self._local_authenticated_origins: set[str] = set()
         # Bumped on each local sign-in, so a download that streamed with an
@@ -431,6 +433,7 @@ class ApplicationClient(
             if target.application.proxy_origin
             else {}
         )
+        request_auth_generation = 0
         try:
             with self._session_lock:
                 url = self._url(target, path)
@@ -459,6 +462,9 @@ class ApplicationClient(
                             self.session,
                         )
                         self._mark_local_authenticated(target.application.origin, csrf_token)
+                    request_auth_generation = self._local_auth_generation.get(
+                        target.application.origin, 0
+                    )
                     if encoded_body is not None:
                         headers["Content-Type"] = "application/json"
                     if idempotency_key is not None:
@@ -561,12 +567,7 @@ class ApplicationClient(
                 and target.application_credential is None
                 and _allow_local_retry
             ):
-                with self._session_lock:
-                    self._local_authenticated_origins.discard(target.application.origin)
-                    self._local_csrf_tokens.pop(
-                        target.application.origin,
-                        None,
-                    )
+                self._forget_local_sign_in(target.application.origin, request_auth_generation)
                 return self._request_json(
                     path,
                     method=method,
@@ -688,6 +689,7 @@ class ApplicationClient(
             if target.application.proxy_origin
             else {}
         )
+        request_auth_generation = 0
         try:
             with self._session_lock:
                 url = self._url(target, path)
@@ -708,6 +710,9 @@ class ApplicationClient(
                         assert self._local_bootstrap is not None
                         csrf_token = self._local_bootstrap(target, self.session)
                         self._mark_local_authenticated(target.application.origin, csrf_token)
+                    request_auth_generation = self._local_auth_generation.get(
+                        target.application.origin, 0
+                    )
                     csrf_token = self._local_csrf_tokens.get(target.application.origin)
                     if target.application_credential is None and csrf_token:
                         headers["X-CSRF-Token"] = csrf_token
@@ -770,9 +775,7 @@ class ApplicationClient(
                 "Pandrator returned an invalid JSON response.",
             ) from error
         if status_code == 401 and target.mode == TargetMode.LOCAL_MANAGED and _allow_local_retry:
-            with self._session_lock:
-                self._local_authenticated_origins.discard(target.application.origin)
-                self._local_csrf_tokens.pop(target.application.origin, None)
+            self._forget_local_sign_in(target.application.origin, request_auth_generation)
             return self._request_binary_json(
                 path,
                 method=method,
@@ -930,6 +933,14 @@ class ApplicationClient(
         self._local_authenticated_origins.add(origin)
         self._local_auth_generation[origin] = self._local_auth_generation.get(origin, 0) + 1
 
+    def _forget_local_sign_in(self, origin: str, generation: int) -> None:
+        """Drop a rejected local sign-in unless a newer one has replaced it."""
+
+        with self._session_lock:
+            if self._local_auth_generation.get(origin, 0) == generation:
+                self._local_authenticated_origins.discard(origin)
+                self._local_csrf_tokens.pop(origin, None)
+
     def download_artifact(
         self,
         artifact_id: str,
@@ -941,8 +952,40 @@ class ApplicationClient(
     ) -> dict[str, Any]:
         """Resume one immutable artifact into a caller-approved local path."""
 
-        partial = destination.with_name(f".{destination.name}.part")
         destination.parent.mkdir(parents=True, exist_ok=True)
+        # The stream no longer runs under the session lock, so two callers
+        # could otherwise append to the same partial file.
+        key = os.path.normcase(str(destination.parent.resolve() / destination.name))
+        with self._download_paths_guard:
+            if key in self._download_paths:
+                raise PandratorMcpError(
+                    "state_conflict",
+                    "Another download is already writing this local output path.",
+                    retryable=True,
+                )
+            self._download_paths.add(key)
+        try:
+            return self._download_claimed(
+                artifact_id,
+                destination,
+                expected_size=expected_size,
+                expected_hash=expected_hash,
+                _allow_local_retry=_allow_local_retry,
+            )
+        finally:
+            with self._download_paths_guard:
+                self._download_paths.discard(key)
+
+    def _download_claimed(
+        self,
+        artifact_id: str,
+        destination: Path,
+        *,
+        expected_size: int,
+        expected_hash: str | None,
+        _allow_local_retry: bool = True,
+    ) -> dict[str, Any]:
+        partial = destination.with_name(f".{destination.name}.part")
         if destination.is_symlink() or partial.is_symlink():
             raise PandratorMcpError(
                 "network_policy_denied",
@@ -1014,7 +1057,21 @@ class ApplicationClient(
                     and target.application.origin not in self._local_authenticated_origins
                 ):
                     assert self._local_bootstrap is not None
-                    csrf_token = self._local_bootstrap(target, self.session)
+                    bootstrap_adapter: PinnedAddressAdapter | None = None
+                    prior_adapter = None
+                    if isinstance(self.session, requests.Session):
+                        prior_adapter = self.session.get_adapter(url)
+                        bootstrap_adapter = PinnedAddressAdapter(
+                            target.application.origin,
+                            target.application.addresses,
+                        )
+                        self.session.mount(f"{target.application.origin}/", bootstrap_adapter)
+                    try:
+                        csrf_token = self._local_bootstrap(target, self.session)
+                    finally:
+                        if bootstrap_adapter is not None and prior_adapter is not None:
+                            self.session.mount(f"{target.application.origin}/", prior_adapter)
+                            bootstrap_adapter.close()
                     self._mark_local_authenticated(target.application.origin, csrf_token)
                 cookies = self.session.cookies.copy()
                 auth_generation = self._local_auth_generation.get(target.application.origin, 0)
@@ -1112,14 +1169,8 @@ class ApplicationClient(
                 retryable=True,
             ) from error
         if local_retry:
-            with self._session_lock:
-                if self._local_auth_generation.get(target.application.origin, 0) == auth_generation:
-                    self._local_authenticated_origins.discard(target.application.origin)
-                    self._local_csrf_tokens.pop(
-                        target.application.origin,
-                        None,
-                    )
-            return self.download_artifact(
+            self._forget_local_sign_in(target.application.origin, auth_generation)
+            return self._download_claimed(
                 artifact_id,
                 destination,
                 expected_size=expected_size,

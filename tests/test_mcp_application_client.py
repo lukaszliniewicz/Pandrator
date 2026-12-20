@@ -30,6 +30,7 @@ from pandrator_mcp.credentials import (
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.network_policy import NetworkPolicy, TargetMode
 from pandrator_mcp.targets import TargetProfile, TargetRegistry
+from pandrator_mcp.transport import PinnedAddressAdapter
 
 
 class FakeResponse:
@@ -504,6 +505,133 @@ class ApplicationClientTests(unittest.TestCase):
         self.assertEqual(["bootstrap"], bootstraps)
         self.assertEqual("csrf-newer", client._local_csrf_tokens[origin])
         self.assertIn(origin, client._local_authenticated_origins)
+
+    def test_a_download_signs_in_through_the_pinned_address(self):
+        origin = "http://127.0.0.1:8097"
+        content = b"abcdef"
+        content_url = f"{origin}/api/v1/artifacts/artifact-1/content"
+        shared_session = FakeSession([])
+        adapter_before = shared_session.get_adapter(content_url)
+        bootstrap_adapters: list[Any] = []
+
+        def bootstrap(_target, session):
+            bootstrap_adapters.append(session.get_adapter(content_url))
+            return "csrf-value"
+
+        client = ApplicationClient(
+            local_registry(origin).bind("local"),
+            CredentialResolver(()),
+            session=shared_session,
+            stream_session_factory=lambda: FakeSession([FakeResponse(200, body=content)]),
+            local_bootstrap=bootstrap,
+            timeout_seconds=1200.0,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            client.download_artifact(
+                "artifact-1",
+                Path(directory) / "final.bin",
+                expected_size=len(content),
+                expected_hash=hashlib.sha256(content).hexdigest(),
+            )
+        self.assertEqual(1, len(bootstrap_adapters))
+        self.assertIsInstance(bootstrap_adapters[0], PinnedAddressAdapter)
+        self.assertIs(adapter_before, shared_session.get_adapter(content_url))
+
+    def test_a_rejected_request_keeps_a_newer_local_sign_in(self):
+        origin = "http://127.0.0.1:8097"
+        bootstraps: list[str] = []
+
+        def bootstrap(_target, _session):
+            bootstraps.append("bootstrap")
+            return f"csrf-{len(bootstraps)}"
+
+        client: ApplicationClient
+
+        class StaleThenFreshSession(FakeSession):
+            def get(self, url: str, **kwargs: Any) -> FakeResponse:
+                if len(self.calls) == 1:
+                    # A download signs in again while this request is in flight
+                    # with the older cookie, which the server then rejects.
+                    with client._session_lock:
+                        client._mark_local_authenticated(origin, "csrf-newer")
+                return super().get(url, **kwargs)
+
+        session = StaleThenFreshSession(
+            [
+                FakeResponse(200, {"schema_version": "1"}),
+                FakeResponse(401, {"error": "stale"}),
+                FakeResponse(200, {"schema_version": "1"}),
+            ]
+        )
+        client = ApplicationClient(
+            local_registry(origin).bind("local"),
+            CredentialResolver(()),
+            session=session,
+            local_bootstrap=bootstrap,
+        )
+        client.capabilities()
+        self.assertEqual({"schema_version": "1"}, client.capabilities())
+        self.assertEqual(["bootstrap"], bootstraps)
+        self.assertEqual("csrf-newer", client._local_csrf_tokens[origin])
+        self.assertIn(origin, client._local_authenticated_origins)
+
+    def test_a_second_download_to_the_same_path_is_refused_while_the_first_writes(self):
+        origin = "http://127.0.0.1:8097"
+        content = b"abcdef"
+        started = threading.Event()
+        release = threading.Event()
+
+        class BlockingResponse(FakeResponse):
+            def iter_content(self, chunk_size: int):
+                started.set()
+                release.wait(10)
+                yield from super().iter_content(chunk_size)
+
+        stream_session = FakeSession([BlockingResponse(200, body=content)])
+        client = ApplicationClient(
+            local_registry(origin).bind("local"),
+            CredentialResolver(()),
+            session=FakeSession([]),
+            stream_session_factory=lambda: stream_session,
+            local_bootstrap=lambda _target, _session: "csrf-value",
+            timeout_seconds=1200.0,
+        )
+        digest = hashlib.sha256(content).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "final.bin"
+            outcome: dict[str, Any] = {}
+
+            def download() -> None:
+                try:
+                    outcome["result"] = client.download_artifact(
+                        "artifact-1", destination, expected_size=len(content), expected_hash=digest
+                    )
+                except Exception as error:
+                    outcome["error"] = error
+
+            worker = threading.Thread(target=download)
+            worker.start()
+            try:
+                self.assertTrue(started.wait(5), "the download did not start streaming")
+                with self.assertRaises(PandratorMcpError) as captured:
+                    client.download_artifact(
+                        "artifact-1",
+                        Path(directory) / "." / "final.bin",
+                        expected_size=len(content),
+                        expected_hash=digest,
+                    )
+                self.assertEqual("state_conflict", captured.exception.code)
+                self.assertTrue(captured.exception.retryable)
+            finally:
+                release.set()
+                worker.join(timeout=10)
+            self.assertNotIn("error", outcome)
+            self.assertEqual(content, destination.read_bytes())
+            # Once the first download has finished, the path is free again.
+            again = client.download_artifact(
+                "artifact-1", destination, expected_size=len(content), expected_hash=digest
+            )
+            self.assertTrue(again["reused"])
 
     def test_session_creation_forwards_an_explicit_workspace(self):
         transport = FakeSession([FakeResponse(201, {"id": "session-1", "revision": 1})])
