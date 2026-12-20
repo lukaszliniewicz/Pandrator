@@ -58,9 +58,10 @@ For comparison, tools panes and draft handling, see [Reviewing and previewing wo
 
 [GitHub Releases](https://github.com/lukaszliniewicz/Pandrator/releases) has the
 latest downloads, checksums, and release notes. Read the
-[0.19.0 release notes](release-notes-0.19.0.md) and [detailed changes](release-changes-0.19.0.md) for the current release.
+[0.19.1 release notes](release-notes-0.19.1.md) and [detailed changes](release-changes-0.19.1.md) for the current release.
 The [next release notes](release-notes-next.md) track further development.
-Earlier changes are described in the [0.18.3 notes](release-notes-0.18.3.md)
+Earlier changes are described in the [0.19.0 notes](release-notes-0.19.0.md)
+and [detailed changes](release-changes-0.19.0.md), the [0.18.3 notes](release-notes-0.18.3.md)
 and [detailed changes](release-changes-0.18.3.md), the [0.18.2 notes](release-notes-0.18.2.md)
 and [detailed changes](release-changes-0.18.2.md), the [0.18.1 notes](release-notes-0.18.1.md)
 and [detailed changes](release-changes-0.18.1.md), the [0.18.0 notes](release-notes-0.18.0.md)
