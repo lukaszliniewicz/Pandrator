@@ -660,19 +660,19 @@ class VoiceoverRepairTests(unittest.TestCase):
 
         self.plan()
         lease = self._lease_this_run("old-worker")
-        real_check = repair_module._worker_lease_held
+        real_check = repair_module.job_lease_held
 
-        def hand_over_then_check(session):
+        def hand_over_then_check(session, **kwargs):
             job = session.get(Job, lease["job_id"])
             job.lease_owner = "successor"
             job.lease_generation = lease["lease_generation"] + 1
             session.flush()
-            return real_check(session)
+            return real_check(session, **kwargs)
 
         token = current_job_lease.set(lease)
         try:
             with patch.object(
-                repair_module, "_worker_lease_held", side_effect=hand_over_then_check
+                repair_module, "job_lease_held", side_effect=hand_over_then_check
             ):
                 result, _calls = self.generate(lease=lease)
         finally:
@@ -683,6 +683,70 @@ class VoiceoverRepairTests(unittest.TestCase):
             [("stopped", "generation_stopped")],
             [(item["repair_status"], item["repair_reason"]) for item in self.repairs()],
         )
+
+    def test_a_worker_that_lost_its_lease_leaves_its_rejection_open(self):
+        # The replacement overran (a decision on its merits), but the job had
+        # been handed on before the outcome was written: a successor must try
+        # the block again, so the attempt is recorded stopped.
+        import pandrator.web.voiceover_repair as repair_module
+        from pandrator.web.job_execution import current_job_lease
+
+        self.plan()
+        lease = self._lease_this_run("old-worker")
+        real_check = repair_module.job_lease_held
+
+        def hand_over_then_check(session, **kwargs):
+            job = session.get(Job, lease["job_id"])
+            job.lease_owner = "successor"
+            session.flush()
+            return real_check(session, **kwargs)
+
+        def synth(text, *_args, **_kwargs):
+            is_child = text in (self.first, self.second)
+            return Sine(440).to_audio_segment(duration=16000 if is_child else 2000)
+
+        token = current_job_lease.set(lease)
+        try:
+            with patch.object(
+                repair_module, "job_lease_held", side_effect=hand_over_then_check
+            ):
+                result, _calls = self.generate(synth, lease=lease)
+        finally:
+            current_job_lease.reset(token)
+        self.assertEqual(0, result.get("repaired_blocks"))
+        self.assertEqual(self.revision_id, self.active())
+        self.assertEqual(
+            [("stopped", "generation_stopped")],
+            [(item["repair_status"], item["repair_reason"]) for item in self.repairs()],
+        )
+
+    def test_status_restoration_is_fenced_to_the_worker_that_began_the_pass(self):
+        # A reaped worker unwinding after a successor set the run running must
+        # not restore its first-pass status over the successor's.
+        from pandrator.web.job_execution import current_job_lease
+        from pandrator.web.workflow_generation_finalization import (
+            restore_optional_pass_status,
+        )
+
+        self.plan()
+        lease = self._lease_this_run("old-worker")
+        for holder, expected in (("successor", "running"), ("old-worker", "completed")):
+            with self.subTest(holder=holder):
+                with self.database.immediate_session() as session:
+                    session.get(GenerationRun, self.run_id).status = "running"
+                    session.get(Job, lease["job_id"]).lease_owner = holder
+                token = current_job_lease.set(lease)
+                try:
+                    status = restore_optional_pass_status(
+                        self.database, self.run_id, "completed"
+                    )
+                finally:
+                    current_job_lease.reset(token)
+                self.assertEqual(expected, status)
+                with self.database.session() as session:
+                    self.assertEqual(
+                        expected, session.get(GenerationRun, self.run_id).status
+                    )
 
     def test_a_worker_that_holds_its_lease_activates_its_repair(self):
         from pandrator.web.job_execution import current_job_lease

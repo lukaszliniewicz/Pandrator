@@ -2764,7 +2764,8 @@ class GenerationService(GenerationHistoryReader):
         """The running root whose generation job continues this child's pass.
 
         A resumed voiceover continues an interrupted timing repair inside its
-        own generation job, while the plan shows the child that pass accepted.
+        own generation job, while the plan shows the children that pass
+        accepted.
         A stop sent to that completed child is meant for the voiceover, so it
         goes to the root, whose job owns the remaining work.
         """
@@ -2786,7 +2787,11 @@ class GenerationService(GenerationHistoryReader):
             or root.status not in {"queued", "running", "pausing"}
         ):
             return None
-        return root
+        from .repair_continuation import on_active_chain
+
+        # Only a child the plan still holds is the voiceover; a rejected one
+        # is history, and a stop on it must not reach the running root.
+        return root if on_active_chain(session, root, run.id) else None
 
     def request_pause(self, run_id: str) -> dict[str, Any]:
         with self.database.immediate_session() as session:

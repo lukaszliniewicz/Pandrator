@@ -183,6 +183,22 @@ def _active_chain(
     return None
 
 
+def on_active_chain(session: Session, root: GenerationRun, run_id: str) -> bool:
+    """Whether ``run_id`` is a run the plan's active revision walks back through.
+
+    An accepted repair child is on that chain; a child a later check rejected
+    keeps its marker and its completed status but is not.
+    """
+
+    plan = session.scalar(
+        select(GenerationPlan).where(GenerationPlan.session_id == root.session_id)
+    )
+    if plan is None or not plan.active_revision_id:
+        return False
+    chain = _active_chain(session, root, plan.active_revision_id)
+    return chain is not None and any(item.id == run_id for item in chain)
+
+
 def _chain_to_root(
     session: Session, root: GenerationRun, owner: GenerationRun
 ) -> list[GenerationRun] | None:
@@ -381,6 +397,7 @@ __all__ = [
     "REPAIR_RECEIPT_KEYS",
     "interrupted_repair_pass",
     "pass_completed",
+    "on_active_chain",
     "pass_receipt",
     "repair_root_refusal",
 ]

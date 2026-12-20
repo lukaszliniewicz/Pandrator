@@ -11,6 +11,7 @@ from . import plan_blocks
 from .database import Database
 from .generation_audio_versions import audio_version_summary
 from .generation_run_selection import resolve_generation_run_take_ids
+from .job_lease_fence import OWNED_JOB_STATUSES, job_lease_held
 from .models import (
     Artifact,
     AudioTake,
@@ -179,6 +180,10 @@ def restore_optional_pass_status(database: Database, run_id: str, final_status: 
         current = session.get(GenerationRun, run_id)
         if current is None:
             return final_status
+        if not job_lease_held(session, statuses=OWNED_JOB_STATUSES):
+            # The job was handed on (reaped, then perhaps resumed by a new
+            # job): the run's status is no longer this worker's to restore.
+            return current.status
         if current.cancel_requested or current.status in {"cancel_requested", "canceled"}:
             return current.status
         if current.pause_requested or current.status in {"pausing", "pause_requested", "paused"}:

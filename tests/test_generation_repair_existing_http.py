@@ -731,6 +731,26 @@ def test_pausing_an_accepted_child_pauses_the_resumed_voiceover_continuing_it(de
         assert session.get(GenerationRun, state["child_id"]).status == "completed"
 
 
+def test_a_stop_on_a_rejected_child_does_not_reach_the_resumed_voiceover(design):
+    # A child a later check rejected keeps its marker and completed status,
+    # but the plan no longer holds it: it is history, not the voiceover.
+    p = _ready(design)
+    state = _interrupt_repair_pass(design, p)
+    rejected = _add_repair_child(design, p, state["job_id"], status="completed")
+    _resume_root_under_a_running_job(design, p)
+    design.users.owner.post(
+        f"/api/v1/generation-runs/{rejected}/pause", headers=design.users.oh
+    )
+    design.users.owner.post(
+        f"/api/v1/generation-runs/{rejected}/cancel", headers=design.users.oh
+    )
+    with design.case.database.snapshot_session() as session:
+        root = session.get(GenerationRun, p.run_id)
+        assert root.status == "running"
+        assert root.pause_requested is False
+        assert root.cancel_requested is False
+
+
 def test_canceling_an_accepted_child_stops_the_resumed_voiceover_continuing_it(design):
     p = _ready(design)
     state = _interrupt_repair_pass(design, p)

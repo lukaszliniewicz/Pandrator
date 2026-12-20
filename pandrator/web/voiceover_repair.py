@@ -46,8 +46,7 @@ from .generation_audio_identity import plan_audio_identities
 from .generation_run_selection import resolve_generation_run_take_ids, run_take_ids
 from .generation_start_preparation import snapshot_guard
 from .generation_topology import GenerationTopologyService
-from .job_execution import current_job_lease
-from .model_base import as_utc
+from .job_lease_fence import OWNED_JOB_STATUSES, job_lease_held
 from .models import (
     Artifact,
     AudioTake,
@@ -55,7 +54,6 @@ from .models import (
     GenerationPlanRevision,
     GenerationRun,
     GenerationSegment,
-    Job,
     Segment,
     utcnow,
 )
@@ -948,29 +946,6 @@ def _skipped_repair_result(
 
 
 
-def _worker_lease_held(session: Session) -> bool:
-    """Whether the worker running this pass still holds its job's lease.
-
-    A worker that has lost its lease may not yet see its cancellation. It must
-    not change the active revision, which a successor may already have adopted
-    and built on. Without a worker lease (a direct call) there is nothing to
-    fence.
-    """
-
-    lease = current_job_lease.get()
-    if lease is None:
-        return True
-    job = session.get(Job, lease["job_id"], populate_existing=True)
-    return bool(
-        job is not None
-        and job.status == "running"
-        and job.lease_owner == lease["owner_id"]
-        and job.lease_generation == lease["lease_generation"]
-        and job.lease_expires_at is not None
-        and as_utc(job.lease_expires_at) > utcnow()
-    )
-
-
 def repair_early_blocks(
     handler: Any,
     run_id: str,
@@ -1595,7 +1570,7 @@ def repair_early_blocks(
                             GenerationPlan.session_id == session_id
                         )
                     )
-                    lease_lost = not _worker_lease_held(session)
+                    lease_lost = not job_lease_held(session)
                     if (
                         stop.is_set()
                         or lease_lost
@@ -1703,7 +1678,15 @@ def repair_early_blocks(
                 if repair_status != "applied":
                     rejection_reasons[repair_reason or repair_status] += 1
                 if staged_revision_id and repair_status != "applied":
-                    with handler.database.session() as session:
+                    with handler.database.immediate_session() as session:
+                        if repair_status == "not_applied" and not job_lease_held(
+                            session, statuses=OWNED_JOB_STATUSES
+                        ):
+                            # A worker that lost its lease decided nothing a
+                            # successor may build on: the block stays open.
+                            repair_status, repair_reason = (
+                                "stopped", "generation_stopped"
+                            )
                         _record_repair_outcome(
                             session, staged_revision_id, repair_status, repair_reason
                         )
