@@ -468,7 +468,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
                         self.assertLessEqual(len(selects), budget + (read_name != "full"))
                         self.assertEqual(
                             0 if read_name == "full" else 1,
-                            sum("json_type(" in sql for sql in selects),
+                            sum("AS history_markers" in sql for sql in selects),
                         )
                         self.assertEqual(1 if job_status == "queued" else 0, len(blockers))
 
@@ -579,7 +579,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
                         self.assertEqual(run_ids[-1], latest["id"])
                         self.assertEqual(count, latest["sequence_number"])
                         self.assertLessEqual(len(selects), 9)
-                        self.assertEqual(1, sum("json_type(" in sql for sql in selects))
+                        self.assertEqual(1, sum("AS history_markers" in sql for sql in selects))
                         self.assertLessEqual(len(blockers), 1)
 
     def test_database_only_history_reader_preserves_service_payloads(self):
