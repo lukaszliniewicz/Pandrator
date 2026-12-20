@@ -14,8 +14,8 @@ from .access.artifact_policy import (
     ArtifactNotFound,
     require_artifact_access,
     require_artifact_content_access,
-    visible_artifact_ids_statement,
-    visible_usage_event_ids_statement,
+    visible_artifact_clause,
+    visible_usage_event_clause,
 )
 from .access.contracts import AccessContext, AccessDenied, ProjectAction
 from .access.job_policy import job_visibility_clause
@@ -71,8 +71,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
         access = context.guards.access_context()
         with database.snapshot_session() as db_session:
             output_only = request.args.get("output_only") == "true"
-            visible = visible_artifact_ids_statement(db_session, access).correlate(None)
-            statement = select(Artifact).where(Artifact.id.in_(visible))
+            statement = select(Artifact).where(visible_artifact_clause(db_session, access))
             if output_only:
                 statement = statement.where(
                     (Artifact.role == "export")
@@ -460,33 +459,24 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                 artifact = require_artifact_access(db_session, access, artifact_id)
             except ArtifactNotFound:
                 return error_response("not_found", "Artifact not found.", 404)
-            visible = visible_artifact_ids_statement(db_session, access).correlate(None)
-            parent_ids = list(
+            # Each lineage edge is checked against the visibility of the
+            # artifact it reaches, so only those rows are evaluated.
+            visible = visible_artifact_clause(db_session, access)
+            parents = list(
                 db_session.scalars(
-                    select(ArtifactEdge.parent_artifact_id).where(
-                        ArtifactEdge.child_artifact_id == artifact_id,
-                        ArtifactEdge.parent_artifact_id.in_(visible),
-                    )
+                    select(Artifact)
+                    .join(ArtifactEdge, ArtifactEdge.parent_artifact_id == Artifact.id)
+                    .where(ArtifactEdge.child_artifact_id == artifact_id, visible)
                 ).all()
             )
-            parents = (
-                list(db_session.scalars(select(Artifact).where(Artifact.id.in_(parent_ids))).all())
-                if parent_ids
-                else []
-            )
+            parent_ids = [item.id for item in parents]
             parents.sort(key=lambda item: (item.role != "extracted_text", item.created_at))
-            child_ids = list(
+            children = list(
                 db_session.scalars(
-                    select(ArtifactEdge.child_artifact_id).where(
-                        ArtifactEdge.parent_artifact_id == artifact_id,
-                        ArtifactEdge.child_artifact_id.in_(visible),
-                    )
+                    select(Artifact)
+                    .join(ArtifactEdge, ArtifactEdge.child_artifact_id == Artifact.id)
+                    .where(ArtifactEdge.parent_artifact_id == artifact_id, visible)
                 ).all()
-            )
-            children = (
-                list(db_session.scalars(select(Artifact).where(Artifact.id.in_(child_ids))).all())
-                if child_ids
-                else []
             )
             children.sort(key=lambda item: (item.created_at, item.id))
             usage_artifact_ids = {artifact.id, *parent_ids}
@@ -514,9 +504,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                 else None
             )
             usage = select(UsageEvent).where(
-                UsageEvent.id.in_(
-                    visible_usage_event_ids_statement(db_session, access).correlate(None)
-                ),
+                visible_usage_event_clause(db_session, access),
                 or_(
                     UsageEvent.artifact_id.in_(usage_artifact_ids),
                     UsageEvent.generation_run_id == valid_run_id
@@ -524,7 +512,9 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                     else false(),
                 ),
             )
-            events = list(db_session.scalars(usage).all())
+            # A fixed order keeps the summed float costs reproducible whatever
+            # plan SQLite picks; the former IN-list plan also returned id order.
+            events = list(db_session.scalars(usage.order_by(UsageEvent.id)).all())
             from .usage import usage_summary
 
             return jsonify(
@@ -624,9 +614,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                     Artifact.workspace_id == source.workspace_id,
                     Artifact.project_id == source.project_id,
                     Artifact.session_id == source.session_id,
-                    Artifact.id.in_(
-                        visible_artifact_ids_statement(db_session, access).correlate(None)
-                    ),
+                    visible_artifact_clause(db_session, access),
                 )
                 .order_by(Artifact.created_at.desc(), Artifact.id.desc())
             )
@@ -720,9 +708,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                         Artifact.workspace_id == source.workspace_id,
                         Artifact.project_id == source.project_id,
                         Artifact.session_id == source.session_id,
-                        Artifact.id.in_(
-                            visible_artifact_ids_statement(db_session, access).correlate(None)
-                        ),
+                        visible_artifact_clause(db_session, access),
                     ).order_by(Artifact.created_at.desc())
                 ).all()
                 for candidate in candidates:

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, TypedDict, overload
 
-from sqlalchemy import Select, case, func, select
+from sqlalchemy import JSON, Select, func, select
 from sqlalchemy.orm import Session, defer
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -79,25 +79,38 @@ def _select_narrow_runs(query: Select[Any], session: Session) -> list[Generation
     as a float.
     """
     narrow = query.add_columns(
-        *(
-            GenerationRun.settings_snapshot_json[key].label(f"snapshot_key_{index}")
-            for index, key in enumerate(COMPACT_RUN_SNAPSHOT_KEYS)
-        )
+        _snapshot_values(COMPACT_RUN_SNAPSHOT_KEYS).label("snapshot_keys")
     ).options(defer(GenerationRun.settings_snapshot_json, raiseload=True))
     runs: list[GenerationRun] = []
     for row in session.execute(narrow):
         run = row[0]
+        values = row[1] if isinstance(row[1], list) else [None] * len(COMPACT_RUN_SNAPSHOT_KEYS)
         set_committed_value(
             run,
             "settings_snapshot_json",
             {
                 key: value
-                for key, value in zip(COMPACT_RUN_SNAPSHOT_KEYS, row[1:], strict=True)
+                for key, value in zip(COMPACT_RUN_SNAPSHOT_KEYS, values, strict=True)
                 if value is not None
             },
         )
         runs.append(run)
     return runs
+
+
+def _snapshot_values(keys: Sequence[str]):
+    """Extract several top-level snapshot keys with one parse of the column.
+
+    A run snapshot averages hundreds of kilobytes; each separate
+    ``json_extract`` parses the whole value again. With several paths SQLite
+    returns one JSON array, ``null`` for an absent key, which the JSON type
+    decodes to a list in key order.
+    """
+    return func.json_extract(
+        GenerationRun.settings_snapshot_json,
+        *(f'$."{key}"' for key in keys),
+        type_=JSON,
+    )
 
 
 def _select_narrow_assemblies(query: Select[Any], session: Session) -> list[OutputAssembly]:
@@ -572,7 +585,9 @@ class GenerationHistoryReader:
         take_counts: dict[str, int] = {}
         if output_run_ids:
             for generation_run_id, count in session.execute(
-                select(AudioTake.generation_run_id, func.count(AudioTake.id))
+                # count(*) equals count(id) for the primary key and is
+                # answered from the generation_run_id index alone.
+                select(AudioTake.generation_run_id, func.count())
                 .where(AudioTake.generation_run_id.in_(output_run_ids))
                 .group_by(AudioTake.generation_run_id)
             ):
@@ -637,25 +652,10 @@ class GenerationHistoryReader:
         session_id: str,
     ) -> tuple[list[_RunHistoryIndex], dict[str, _RevisionHistoryIndex]]:
         """Read ancestry columns without hydrating historical payloads."""
-        early_marker = case(
-            (
-                func.json_type(
-                    GenerationRun.settings_snapshot_json,
-                    f"$.{EARLY_REPAIR_MARKER_KEY}",
-                ) == "text",
-                GenerationRun.settings_snapshot_json[EARLY_REPAIR_MARKER_KEY].as_string(),
-            ),
-            else_=None,
-        )
-        regroup_marker = case(
-            (
-                func.json_type(
-                    GenerationRun.settings_snapshot_json,
-                    f"$.{REGROUP_MARKER_KEY}",
-                ) == "text",
-                GenerationRun.settings_snapshot_json[REGROUP_MARKER_KEY].as_string(),
-            ),
-            else_=None,
+        # Both markers in one read of the snapshot; a marker counts only when
+        # it is a JSON string, as ``json_type(...) = 'text'`` required.
+        markers = _snapshot_values((EARLY_REPAIR_MARKER_KEY, REGROUP_MARKER_KEY)).label(
+            "history_markers"
         )
         rows = session.execute(
             select(
@@ -668,8 +668,7 @@ class GenerationHistoryReader:
                 GenerationRun.operation,
                 GenerationRun.status,
                 GenerationRun.created_at,
-                early_marker,
-                regroup_marker,
+                markers,
                 GenerationPlanRevision.operation_json,
             )
             .outerjoin(
@@ -685,8 +684,10 @@ class GenerationHistoryReader:
         runs: list[_RunHistoryIndex] = []
         revisions: dict[str, _RevisionHistoryIndex] = {}
         for row in rows:
-            early_value: object = row[9]
-            regroup_value: object = row[10]
+            marker_values: object = row[9]
+            early_value, regroup_value = (
+                marker_values if isinstance(marker_values, list) else (None, None)
+            )
             run = _RunHistoryIndex(
                 id=row[0],
                 session_id=row[1],
@@ -702,7 +703,7 @@ class GenerationHistoryReader:
                     REGROUP_MARKER_KEY: regroup_value if isinstance(regroup_value, str) else None,
                 },
             )
-            operation: object = row[11]
+            operation: object = row[10]
             runs.append(run)
             revisions[run.plan_revision_id] = _RevisionHistoryIndex(operation)
         return runs, revisions
@@ -815,7 +816,9 @@ class GenerationHistoryReader:
 
         logical_ids = GenerationHistoryReader._logical_run_ids(context["runs"], history)
         events: list[UsageEvent] = []
-        for run_id in logical_ids:
+        # Costs are float sums, so a set's iteration order (which depends on
+        # PYTHONHASHSEED) would make the reported total vary by a few ulps.
+        for run_id in sorted(logical_ids):
             events.extend(context["usage_by_run_id"].get(run_id, ()))
         return events
 

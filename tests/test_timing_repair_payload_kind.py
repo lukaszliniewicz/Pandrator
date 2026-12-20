@@ -5,8 +5,11 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest import mock
 
+from pandrator.web.generation_history_reads import GenerationHistoryReader
 from pandrator.web.generation_run_history import GenerationRunHistory
+from pandrator.web.usage import usage_summary
 from pandrator.web.workspace import GenerationService
 
 
@@ -680,6 +683,74 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
             status="succeeded", result_json={"repaired_blocks": 0}
         ))
         self.assertIsNone(summary["effect"])
+
+
+class _OrderedRunIds(set):
+    """A run-id set that iterates in an explicit order, not a hash order."""
+
+    def __init__(self, order: tuple[str, ...]) -> None:
+        super().__init__(order)
+        self._order = order
+
+    def __iter__(self):
+        return iter(self._order)
+
+
+def _logical_usage(order, history, context):
+    with mock.patch.object(
+        GenerationHistoryReader,
+        "_logical_run_ids",
+        lambda _runs, _history: _OrderedRunIds(order),
+    ):
+        events = GenerationHistoryReader._logical_usage_events(context, history)
+    return [event.id for event in events], usage_summary(events)["total_cost_usd"]
+
+
+class TimingRepairUsageOrderTests(unittest.TestCase):
+    def test_logical_usage_total_does_not_follow_the_run_id_set_order(self):
+        # Ten-cent costs whose float sum depends on the order they are added in.
+        costs = {
+            "run-1": 0.1,
+            "run-2": 0.2,
+            "run-3": 0.3,
+            "run-4": 0.4,
+            "run-5": 0.5,
+            "run-6": 0.6,
+        }
+        root = _root()
+        children = [_child(run_id, index) for index, run_id in enumerate(costs, start=2)]
+        history = GenerationRunHistory(
+            root=root,
+            repair_children=tuple(children),
+            result=root,
+            repair_operations=_operations(children, "early_timing_repair"),
+        )
+        context = {
+            "runs": [root, *children],
+            "usage_by_run_id": {
+                run_id: [_usage_event(f"event-{run_id}", input_tokens=1, cost=cost)]
+                for run_id, cost in costs.items()
+            },
+            "workflow_kind": "voiceover",
+        }
+        id_order = tuple(costs)
+        shuffled = ("run-2", "run-4", "run-6", "run-1", "run-3", "run-5")
+
+        def running_total(order):
+            total = 0.0
+            for run_id in order:
+                total += costs[run_id]
+            return total
+
+        # The case discriminates: added in these two orders the costs differ in
+        # the last digit, as the hash-ordered set did (1.4363159999999995
+        # against 1.4363160000000006 on the live data).
+        self.assertNotEqual(running_total(id_order), running_total(shuffled))
+        _, id_total = _logical_usage(id_order, history, context)
+        event_ids, shuffled_total = _logical_usage(shuffled, history, context)
+        self.assertEqual(id_total, shuffled_total)
+        self.assertEqual(event_ids, [f"event-{run_id}" for run_id in sorted(costs)])
+        self.assertEqual(running_total(sorted(costs)), id_total)
 
 
 if __name__ == "__main__":

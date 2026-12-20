@@ -840,6 +840,11 @@ class Artifact(Base):
         DateTime(timezone=True), default=utcnow, nullable=False
     )
 
+    # The artifact list's creation-order indexes (idx_artifacts_created_roots,
+    # idx_artifacts_session_created_roots, idx_artifacts_kind_created_roots)
+    # are created only by migration 0098. Declared here, a fresh migration
+    # chain fails at 0061 ("artifacts.workspace_id must have exactly one
+    # ownership index").
     __table_args__ = (
         UniqueConstraint("relative_path", name="uq_artifact_relative_path"),
     )
