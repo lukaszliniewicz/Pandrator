@@ -2477,7 +2477,9 @@ class GenerationService(GenerationHistoryReader):
                 raise ValueError(
                     "Timing repair requires a completed voiceover on its active speech plan."
                 )
-            refusal = continuation_refusal(session, root)
+            # The root-job rule concerns only the repair job, so it is
+            # applied after the preview branch, which queues no repair.
+            refusal = continuation_refusal(session, root, check_root_job=False)
             if refusal is not None:
                 raise ValueError(refusal)
             if active.audio_version_json is not None:
@@ -2819,9 +2821,15 @@ class GenerationService(GenerationHistoryReader):
             # Canceling the optional pass must not cancel the completed
             # generation it was derived from. A staged child can still show
             # its own immediate stop; the finished root stays completed.
-            if run.id != root.id and run.job_id == job.id:
-                # Only a child this job staged is stopped; a completed child
-                # an earlier part accepted keeps its audio and its status.
+            if (
+                run.id != root.id
+                and run.job_id == job.id
+                and run.status != "completed"
+            ):
+                # Only an unfinished child this job staged is stopped; a
+                # completed child, accepted by this part or an earlier one,
+                # keeps its audio and its status, so the pass stays
+                # continuable.
                 run.cancel_requested = True
                 run.status = "cancel_requested"
                 run.updated_at = utcnow()

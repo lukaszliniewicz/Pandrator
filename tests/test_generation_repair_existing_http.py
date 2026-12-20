@@ -432,6 +432,15 @@ def test_a_voiceover_a_workflow_generated_refuses_a_repair_job(design, interrupt
             )
         ))
     if interrupted:
+        # The preview only measures, so it still runs for such a voiceover.
+        body(
+            design.users.owner.post(
+                f"/api/v1/generation-runs/{p.run_id}/repair-timing",
+                json={"preview": True},
+                headers=design.users.oh,
+            ),
+            202,
+        )
         listed = body(
             design.users.owner.get(
                 f"/api/v1/generation-runs/{p.run_id}", headers=design.users.oh
@@ -649,6 +658,34 @@ def test_canceling_the_accepted_child_stops_a_continuation_and_keeps_the_child(d
         assert session.get(GenerationRun, p.run_id).status == "completed"
         child = session.get(GenerationRun, state["child_id"])
         # The accepted child holds the active revision's audio.
+        assert child.status == "completed"
+        assert child.cancel_requested is False
+
+
+def test_canceling_a_child_this_part_accepted_keeps_its_audio_and_status(design):
+    # The running part accepted a block and is still working when its
+    # accepted child is canceled: the job stops, the child keeps its audio and
+    # status.
+    p = _ready(design)
+    _install_completed_root_job(design, p)
+    created = body(
+        design.users.owner.post(
+            f"/api/v1/generation-runs/{p.run_id}/repair-timing",
+            json={},
+            headers=design.users.oh,
+        ),
+        202,
+    )
+    child_id = _add_repair_child(design, p, created["job_id"], status="completed")
+    body(
+        design.users.owner.post(
+            f"/api/v1/generation-runs/{child_id}/cancel", headers=design.users.oh
+        ),
+        202,
+    )
+    with design.case.database.snapshot_session() as session:
+        assert session.get(Job, created["job_id"]).status == "canceled"
+        child = session.get(GenerationRun, child_id)
         assert child.status == "completed"
         assert child.cancel_requested is False
 

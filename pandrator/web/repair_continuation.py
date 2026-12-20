@@ -286,13 +286,16 @@ def repair_root_refusal(session: Session, root: GenerationRun) -> str | None:
     return None
 
 
-def continuation_refusal(session: Session, root: GenerationRun) -> str | None:
+def continuation_refusal(
+    session: Session, root: GenerationRun, *, check_root_job: bool = True
+) -> str | None:
     """Why the root's state refuses a continuation now, or ``None``.
 
     Admission refuses with this message and history offers the continuation
     only without one, so the button never leads to a refusal. The worker runs
     a continuation only for a completed root, and the policy only under a
-    generation job's root.
+    generation job's root. ``check_root_job=False`` leaves out that last rule
+    for a caller that applies it only to the repair job, not to a preview.
     """
 
     if root.status == "paused" or root.pause_requested:
@@ -304,7 +307,7 @@ def continuation_refusal(session: Session, root: GenerationRun) -> str | None:
         return "This voiceover is still running. Its timing repair continues on its own."
     if root.status != "completed":
         return "Timing repair requires a completed voiceover on its active speech plan."
-    return repair_root_refusal(session, root)
+    return repair_root_refusal(session, root) if check_root_job else None
 
 
 def interrupted_repair_pass(session: Session, run_id: str) -> InterruptedPass | None:
