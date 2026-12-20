@@ -145,7 +145,7 @@ class SubtitleEvidenceMcpTests(unittest.TestCase):
             set(evidence_stt_routes()) | {"audio_llm"},
             set(route_schema["items"]["enum"]),
         )
-        self.assertEqual(7, route_schema["maxItems"])
+        self.assertEqual(len(set(evidence_stt_routes()) | {"audio_llm"}), route_schema["maxItems"])
         resolve_tool = next(item for item in registered if item.name == "pandrator_resolve_subtitle_evidence")
         self.assertIn("expected_revision", resolve_tool.input_schema["properties"])
         route_tool = next(item for item in registered if item.name == "pandrator_get_subtitle_evidence_routes")

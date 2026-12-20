@@ -298,6 +298,50 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
         summary = _payload(root, [], {}, repair_job=job)
         self.assertEqual("running", summary["status"])
 
+    def test_explicit_repair_after_a_partial_run_is_named_a_repair(self):
+        # A run that kept earlier audio gets no automatic repair, but a
+        # timing repair asked for afterwards is still a repair.
+        root = _root({
+            "generation_selection_scope": "blocks",
+            "tts": {
+                "speech_block_generation_mode": "passage",
+                "speech_block_early_repair_enabled": True,
+            },
+        })
+        job = SimpleNamespace(
+            id="repair-job",
+            status="queued",
+            progress=0.0,
+            result_json=None,
+            error_code=None,
+            error_message=None,
+        )
+        summary = _payload(root, [], {}, repair_job=job)
+        self.assertEqual("repair", summary["kind"])
+
+    def test_explicit_repair_after_a_regroup_is_named_a_repair(self):
+        # An earlier regroup staged children of the root; the timing repair
+        # asked for afterwards has staged none of its own yet.
+        root = _root()
+        grouped = _child("grouped", 2, job_id="regroup-job")
+        operations = _operations([grouped], "passage_regroup")
+        job = SimpleNamespace(
+            id="repair-job",
+            status="queued",
+            progress=0.0,
+            result_json=None,
+            error_code=None,
+            error_message=None,
+        )
+        summary = _payload(root, [grouped], operations, repair_job=job)
+        self.assertEqual("repair", summary["kind"])
+        self.assertEqual("running", summary["status"])
+        # Once the repair stages a child, the persisted reasons decide again.
+        repaired = _child("repaired", 3, job_id="repair-job")
+        operations.update(_operations([repaired], "early_timing_repair"))
+        summary = _payload(root, [grouped, repaired], operations, repair_job=job)
+        self.assertEqual("mixed", summary["kind"])
+
     def test_post_run_repair_failure_is_reported_with_diagnostics(self):
         root = _root()
         job = SimpleNamespace(

@@ -28,6 +28,7 @@ from .database import Database
 from .job_execution import current_job_lease
 from .models import Job, QuickTranscription
 from .settings_identity import workspace_setting_in_workspace
+from .stt_resources import RESOURCE_SETTING_KEYS
 
 _CONNECTION_CHANGED = "The selected transcription service is no longer available."
 _SOURCE_CHANGED = "The temporary transcription source changed or is unavailable."
@@ -73,13 +74,39 @@ def selected_stt_provider(unit, workspace_id: str, engine: str):
     )
 
 
+SELECTION_KEY = "_quick_transcription_selection"
+# The request fields a Quick Transcribe call can set, and the setting each one
+# writes into the stored seed (``QuickTranscriptionService.create``).
+REQUEST_SETTINGS = {
+    "language": "stt_language",
+    "engine": "stt_engine",
+    "model_quantization": "stt_model_quantization",
+    "compute_backend": "stt_compute_backend",
+    "qwen_asr_model": "qwen_asr_model",
+    "transcription_vocal_isolation": "transcription_vocal_isolation",
+}
+
+
 def merged_cloud_settings(seed, selected):
-    """Saved settings over the provider record's own settings, as a cloud run uses them."""
+    """Saved settings over the provider record's own settings, as a cloud run uses them.
+
+    Creation already placed the connection's defaults in the seed, in a
+    session's order (``with_connection_defaults``), so the job reserved what
+    this run uses. A seed stored before that keeps the precedence it had. The
+    connection only fills what the seed lacks, and never a setting the job's
+    resources were reserved from (``RESOURCE_SETTING_KEYS``): a connection
+    edited after admission must not move the run onto a GPU it never claimed.
+    """
     runtime = deepcopy(seed)
     if selected is not None:
         defaults = selected.get("settings")
         if not isinstance(defaults, dict):
             defaults = {}
+        defaults = {
+            key: value
+            for key, value in defaults.items()
+            if key not in RESOURCE_SETTING_KEYS
+        }
         runtime = {**deepcopy(defaults), **runtime}
         runtime["provider_configs"] = [selected]
     return runtime

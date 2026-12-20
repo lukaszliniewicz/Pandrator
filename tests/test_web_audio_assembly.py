@@ -1145,6 +1145,33 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         with self.database.session() as session:
             self.assertEqual("stale", session.get(Artifact, artifact.id).state)
 
+    def test_optimized_text_edit_marks_assembly_stale(self):
+        segment_ids = self._plan_with_takes()
+        queued = self.generation.create_assembly(self.record.id)
+        WorkflowHandlers(self.database, self.paths).assemble_generation_output(
+            {"output_assembly_id": queued["id"]},
+            lambda *_args: None,
+            threading.Event(),
+        )
+        latest = self.generation.latest_assembly(self.record.id)
+        self.assertEqual("completed", latest["status"])
+        artifact, _path = ArtifactService(self.database, self.paths).resolve(
+            latest["artifact_id"]
+        )
+
+        with self.database.session() as session:
+            segment = plan_blocks.block_by_id(session, segment_ids[0])
+            revision = segment.revision
+        self.generation.update_segment(
+            segment_ids[0], revision, {"optimized_text": "Different words"}
+        )
+
+        self.assertEqual(
+            "stale", self.generation.latest_assembly(self.record.id)["status"]
+        )
+        with self.database.session() as session:
+            self.assertEqual("stale", session.get(Artifact, artifact.id).state)
+
     def test_assembly_payload_exposes_durable_job_progress_detail(self):
         self._plan_with_takes()
         queued = self.generation.create_assembly(self.record.id)

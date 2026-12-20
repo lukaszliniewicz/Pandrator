@@ -289,7 +289,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.18.3",
+            "default": "0.19.0",
             "title": "Application Version",
             "type": "string"
           },
@@ -15222,13 +15222,14 @@
                 "moss",
                 "azure_mai_transcribe_1_5",
                 "azure_mai_transcribe_2",
+                "azure_mai_transcribe_2_5",
                 "parakeet",
                 "qwen3",
                 "audio_llm"
               ],
               "type": "string"
             },
-            "maxItems": 7,
+            "maxItems": 8,
             "minItems": 1,
             "title": "Routes",
             "type": "array"
@@ -35865,7 +35866,8 @@
                           "moss",
                           "qwen3",
                           "azure_mai_transcribe_1_5",
-                          "azure_mai_transcribe_2"
+                          "azure_mai_transcribe_2",
+                          "azure_mai_transcribe_2_5"
                         ],
                         "type": "string"
                       },

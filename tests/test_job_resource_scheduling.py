@@ -424,3 +424,57 @@ def test_service_display_name_and_alias_share_one_resource_key(queue):
         contender.id, "second", ["service:tts:vertex_ai"],
         lease_generation=second.lease_generation,
     )
+
+
+@pytest.mark.parametrize("ending", ["succeeded", "failed", "retried", "canceled"])
+def test_an_attempts_end_frees_its_services_without_the_workers_release(queue, ending):
+    # The worker releases its claims after the handler, but that release can
+    # fail; the terminal write must not leave the service held for the lease.
+    jobs, database = queue
+    owner = hold(jobs, ["service:tts:xtts"])
+    generation = owner.lease_generation
+    if ending == "succeeded":
+        jobs.complete(owner.id, "holder", {}, lease_generation=generation)
+    elif ending == "canceled":
+        jobs.request_cancel(owner.id)
+        assert jobs.cancel_owned(owner.id, "holder", lease_generation=generation)
+    else:
+        if ending == "failed":
+            with database.immediate_session() as unit:
+                unit.get(Job, owner.id).max_attempts = 1
+        assert jobs.fail(owner.id, "holder", "boom", "Boom", lease_generation=generation)
+    with database.snapshot_session() as unit:
+        assert unit.get(ResourceClaim, "service:tts:xtts") is None
+    waiting = jobs.enqueue("next", resource_keys=["service:tts:xtts"])
+    claimed = jobs.claim("other-worker")
+    assert claimed is not None
+    if ending == "retried":
+        # The retried attempt is first in line again.
+        assert claimed.id == owner.id
+    else:
+        assert claimed.id == waiting.id
+    assert jobs.acquire_resources(
+        claimed.id,
+        "other-worker",
+        ["service:tts:xtts"],
+        lease_generation=claimed.lease_generation,
+    )
+
+
+def test_an_old_attempts_release_leaves_the_retried_attempts_claim(queue):
+    jobs, database = queue
+    owner = hold(jobs, ["service:tts:xtts"])
+    first = owner.lease_generation
+    assert jobs.fail(owner.id, "holder", "boom", "Boom", lease_generation=first)
+    retried = jobs.claim("holder")
+    assert retried is not None and retried.id == owner.id
+    assert retried.lease_generation != first
+    assert jobs.acquire_resources(
+        owner.id, "holder", ["service:tts:xtts"], lease_generation=retried.lease_generation
+    )
+    # The first attempt's late release must not free the second's service.
+    jobs.release_resources(owner.id, "holder", lease_generation=first)
+    with database.snapshot_session() as unit:
+        claim = unit.get(ResourceClaim, "service:tts:xtts")
+        assert claim is not None
+        assert claim.lease_generation == retried.lease_generation

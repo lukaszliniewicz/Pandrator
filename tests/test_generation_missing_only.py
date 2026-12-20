@@ -11,6 +11,10 @@ from unittest.mock import patch
 
 from sqlalchemy import func, select
 
+from pandrator.logic.dubbing.passage_regroup import (
+    select_second_pass,
+    selection_is_partial,
+)
 from pandrator.web import plan_blocks
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
@@ -504,6 +508,66 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             )
 
     # --- the snapshot holds the identities the run compares ---
+
+    def test_a_missing_only_start_freezes_whether_it_covers_the_whole_plan(self):
+        whole_session, _revision, _segment_ids = self._create_case(name="whole-plan")
+        whole = self.generation.start(
+            whole_session, run_override=self._override(), missing_only=True
+        )
+        with self.database.session() as session:
+            snapshot = session.get(GenerationRun, whole["id"]).settings_snapshot_json
+        self.assertEqual("plan", snapshot["generation_selection_scope"])
+
+        partial_session, _revision, segment_ids = self._create_case(name="partial")
+        self._seed_completed(partial_session, [segment_ids[0]], self._override())
+        partial = self.generation.start(
+            partial_session, run_override=self._override(), missing_only=True
+        )
+        with self.database.session() as session:
+            snapshot = session.get(GenerationRun, partial["id"]).settings_snapshot_json
+        self.assertEqual("blocks", snapshot["generation_selection_scope"])
+
+        # The Generate button's first start is stale-only (Refresh changed
+        # audio); with nothing rendered it covers the whole plan too.
+        fresh_session, _revision, _segment_ids = self._create_case(name="stale-fresh")
+        fresh = self.generation.start(
+            fresh_session, run_override=self._override(), stale_only=True
+        )
+        with self.database.session() as session:
+            snapshot = session.get(GenerationRun, fresh["id"]).settings_snapshot_json
+        self.assertEqual("plan", snapshot["generation_selection_scope"])
+
+    def test_a_translation_refresh_start_is_pinned_to_its_plan(self):
+        # The refresh prepares a stale-only start over every block, as the
+        # Generate button does, but the run must not change the plan it pins.
+        session_id, _revision, _segment_ids = self._create_case(name="refresh")
+        prepared = self.generation.prepare_start(
+            session_id, run_override=self._override(), stale_only=True
+        )
+        prepared["pinned_plan"] = True
+        try:
+            with self.database.immediate_session() as session:
+                run = self.generation.start_in_session(
+                    session, session_id, prepared=prepared, include_history=False
+                )
+        finally:
+            self.generation.cleanup_prepared_start(prepared)
+        with self.database.session() as session:
+            snapshot = session.get(GenerationRun, run["id"]).settings_snapshot_json
+        self.assertEqual("pinned", snapshot["generation_selection_scope"])
+        with_repair = {**snapshot, "tts": {"speech_block_early_repair_enabled": True}}
+        for scope, expected in (("plan", "repair"), ("pinned", None)):
+            with self.subTest(scope=scope):
+                frozen = {**with_repair, "generation_selection_scope": scope}
+                self.assertEqual(
+                    expected,
+                    select_second_pass(
+                        frozen,
+                        operation="generate",
+                        has_selected_ids=selection_is_partial(frozen, None),
+                        workflow_kind="voiceover",
+                    ),
+                )
 
     def _late_character(self, session_id):
         from pandrator.web.generation_controls import save_generation_controls

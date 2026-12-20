@@ -473,6 +473,13 @@ def select_media_export(inputs: ExportInputs) -> MediaExportSelection:
         export_mode = "media"
     if contract is not None:
         export_mode = contract.export_mode
+    derived_media_export = (
+        record.workflow_kind == "voiceover"
+        and export_mode in {"media", "audio"}
+        and media_edit_plan is None
+        and contract is not None
+        and contract.source_resolution == "derived_media_edit"
+    )
     requires_edited_media = (
         record.workflow_kind == "media_edit" and export_mode == "media"
     ) or (
@@ -487,7 +494,31 @@ def select_media_export(inputs: ExportInputs) -> MediaExportSelection:
             or any(item.role == "media_edit_media" for item in attached_sources)
         )
     )
-    if requires_edited_media:
+    if derived_media_export:
+        # A session without an edit plan: the contract names the render of
+        # the cut its speech plan was made from.
+        assert contract is not None
+        edited_media = next(
+            (
+                item
+                for item in attached_sources
+                if item.id == contract.source_artifact_id
+            ),
+            None,
+        )
+        if (
+            edited_media is None
+            or edited_media.session_id != inputs.session_id
+            or edited_media.role != "media_edit_media"
+            or edited_media.state == "deleted"
+            or edited_media.content_hash != contract.source_content_hash
+        ):
+            raise ValueError(
+                "The rendered media edit is no longer available; render it again before exporting."
+            )
+        upload_media = edited_media
+        upload_audio = None
+    elif requires_edited_media:
         edited_media = by_role.get("media_edit_media")
         if contract is None or edited_media is None:
             raise ValueError(

@@ -17,6 +17,29 @@ def audio_cpp_resource_keys(*backends: str) -> list[str]:
     return keys
 
 
+# Every setting ``stt_resource_keys`` reads, ``uses_qwen`` included. A run
+# takes these only from the settings its job reserved from, never from a
+# connection edited after admission.
+RESOURCE_SETTING_KEYS = frozenset(
+    {
+        "stt_compute_backend",
+        "compute_backend",
+        "device",
+        "stt_engine",
+        "stt_backend",
+        "qwen_asr_backend",
+        "transcription_vocal_isolation",
+        "audio_cpp_backend",
+        "qwen_aligner_backend",
+        "caption_alignment_ctc_model",
+        "original_language",
+        "source_language",
+        "stt_language",
+        "whisper_language",
+    }
+)
+
+
 def stt_resource_keys(settings: dict[str, Any]) -> list[str]:
     keys = ["service:stt"]
     compute = str(

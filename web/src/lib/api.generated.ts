@@ -5907,7 +5907,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.18.3
+             * @default 0.19.0
              */
             application_version?: string;
             /** Canonical Origin */
@@ -11644,7 +11644,7 @@ export interface components {
             /** Reason */
             reason: string;
             /** Routes */
-            routes: ("whisper" | "moss" | "azure_mai_transcribe_1_5" | "azure_mai_transcribe_2" | "parakeet" | "qwen3" | "audio_llm")[];
+            routes: ("whisper" | "moss" | "azure_mai_transcribe_1_5" | "azure_mai_transcribe_2" | "azure_mai_transcribe_2_5" | "parakeet" | "qwen3" | "audio_llm")[];
             /** Source Artifact Id */
             source_artifact_id: string;
         };
@@ -25014,7 +25014,7 @@ export interface operations {
                         /** @enum {string} */
                         qwen_asr_model?: "qwen3_asr_0_6b" | "qwen3_asr_1_7b";
                         /** @enum {string} */
-                        stt_engine?: "auto" | "whisper" | "parakeet" | "moss" | "qwen3" | "azure_mai_transcribe_1_5" | "azure_mai_transcribe_2";
+                        stt_engine?: "auto" | "whisper" | "parakeet" | "moss" | "qwen3" | "azure_mai_transcribe_1_5" | "azure_mai_transcribe_2" | "azure_mai_transcribe_2_5";
                         stt_language?: string;
                         /** @enum {string} */
                         stt_lid_backend?: "auto" | "whisper" | "ecapa" | "off" | "none" | "disabled";

@@ -29,21 +29,23 @@ opens Pandrator in your browser. Older workspace data can still be imported.
 For the retired Qt desktop interface, use an
 [older release](https://github.com/lukaszliniewicz/Pandrator/releases).
 
-[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.18.3/PandratorManager-0.9.34-windows-x86_64.exe)
-[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.18.3/PandratorManager-0.9.34-x86_64.AppImage)
+[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.19.0/PandratorManager-0.9.34-windows-x86_64.exe)
+[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.19.0/PandratorManager-0.9.34-x86_64.AppImage)
 
-Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.18.3 / Manager 0.9.34
+Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.19.0 / Manager 0.9.34
 
 [All downloads & release notes](https://github.com/lukaszliniewicz/Pandrator/releases/latest)
 · [Installation help](docs/getting-started/installation.md)
 · [User guides](docs/README.md)
 
-## New in 0.18.3
+## New in 0.19.0
 
-- **In collaboration mode, connection settings need a workspace manager.** Only a manager holding `app.credentials.write` can set connections, endpoints and credential references, in a project's settings or with a run; members still select existing ones. On a single-owner installation nothing changes.
-- **Coming from 0.18.1 or earlier?** Since 0.18.2 only a sign-in or token with `app.credentials.write` can set where Pandrator connects, which credential it reads, or which programs and files it runs; see the [0.18.2 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.18.2). **Coming from 0.17?** 0.18 upgrades the library's database on the first start, after a backup; see the [0.18.0 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.18.0).
+- **A busy computer no longer fails a healthy worker's job.** A running worker shows it is alive and keeps its job for up to five minutes without a renewal; a worker that has really stopped is still caught after 30 seconds.
+- **Azure Speech MAI-Transcribe-2.5** is available for transcription and subtitle evidence, with native word timings and 65 languages.
+- **Voiceover and audiobooks.** A voiceover planned from an edited recording exports over that edit, early-finish repair runs after the first generation, **Remove trailing breaths in audiobooks** is a new optional setting, and assembling 5,000 blocks with fades takes 0.6 seconds instead of 223.
+- **No database changes.** 0.18.3 can open the library again if you go back, though not use what was made with MAI-Transcribe-2.5; keep a backup from before the update in case you do.
 
-See the [0.18.3 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.18.3) and [detailed changes](docs/release-changes-0.18.3.md).
+See the [0.19.0 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.19.0) and [detailed changes](docs/release-changes-0.19.0.md).
 
 ## Try your first workflow
 
@@ -276,7 +278,7 @@ XTTS training benefits strongly from an NVIDIA GPU.
 | **CrispASR (local)** | **Whisper large-v3** for multilingual transcription, **Parakeet TDT 0.6B v3** with native word timing, and **MOSS Transcribe-Diarize 0.9B** with speaker diarization. |
 | **Qwen3 ASR / ForcedAligner through audio.cpp (local)** | Multilingual transcription and alignment of accepted captions; selectable model packages and language controls. |
 | **Canary CTC (local)** | Forced alignment for existing captions and MOSS word timing; aligns text to audio. |
-| **Azure Speech (cloud)** | **MAI-Transcribe-2** and **MAI-Transcribe-1.5**, with word timing; these profiles do not provide diarization. |
+| **Azure Speech (cloud)** | **MAI-Transcribe-2.5**, **MAI-Transcribe-2** and **MAI-Transcribe-1.5**, with word timing; these profiles do not provide diarization. |
 
 ### Cloud speech and external servers
 

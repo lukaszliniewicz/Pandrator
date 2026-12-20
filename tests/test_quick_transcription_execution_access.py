@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import threading
 from contextlib import contextmanager
@@ -38,6 +39,7 @@ from pandrator.web.job_execution import JobLease, current_job_lease
 from pandrator.web.jobs import JobQueue
 from pandrator.web.quick_transcription_execution import prepare_private_transcription_execution
 from pandrator.web.sessions import SessionService
+from pandrator.web.stt_resources import stt_resource_keys
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -488,6 +490,206 @@ def test_cloud_freezes_effective_scoped_identity_and_never_uses_named_host_env(
         assert latched.value is denied.value
         assert post.call_count == 2
         assert operation.settings == {"stt_engine": "whisper", "stt_language": "en"}
+
+
+def _azure_connection(f, work, engine, settings=None):
+    profile = {
+        "id": engine,
+        "enabled": True,
+        "api_base": "https://private-one.cognitiveservices.azure.com",
+        "secret_ref": "db:private.azure",
+    }
+    if settings is not None:
+        profile["settings"] = settings
+    with f.database.immediate_session() as unit:
+        upsert_credential(
+            unit, "private.azure", "Synthetic", "SCOPED_SECRET", workspace_id=work.home
+        )
+        unit.add(
+            m.WorkspaceSetting(
+                workspace_id=work.home,
+                key="services.stt",
+                value_json={"provider_configs": [profile]},
+            )
+        )
+
+
+def _stored_seed(f, work, requested):
+    """What Quick Transcribe stores: built-in defaults, the connection's, the request's."""
+    from pandrator.web.quick_transcription import with_connection_defaults
+    from pandrator.web.settings_policy import BUILTIN_DEFAULTS
+
+    seed = {**copy.deepcopy(BUILTIN_DEFAULTS["stt"]), **requested}
+    with f.database.snapshot_session() as unit:
+        return with_connection_defaults(unit, work.home, seed, requested)
+
+
+def _runtime(f, work, seed):
+    with f.database.immediate_session() as unit:
+        record = unit.get(m.QuickTranscription, work.identifier)
+        assert record is not None
+        record.settings_json = copy.deepcopy(seed)
+    with _bound(work):
+        operation = _prepare(f, work)
+        assert operation is not None
+        return operation.runtime_settings(seed)
+
+
+@pytest.mark.parametrize(
+    ("engine", "saved_style", "sent"),
+    [
+        ("azure_mai_transcribe_2_5", "verbatim", "verbatim"),
+        ("azure_mai_transcribe_2", "verbatim", "verbatim"),
+        ("azure_mai_transcribe_1_5", "verbatim", "verbatim"),
+        ("azure_mai_transcribe_2_5", None, "clean"),
+    ],
+)
+def test_a_connections_saved_style_outranks_the_builtin_default(
+    private, engine, saved_style, sent
+):
+    f = private
+    work = _work(f)
+    _azure_connection(
+        f, work, engine,
+        {"stt_transcribe_style": saved_style} if saved_style is not None else None,
+    )
+    seed = _stored_seed(f, work, {"stt_engine": engine, "stt_language": "en"})
+    runtime = _runtime(f, work, seed)
+    enhanced = cloud_stt.build_azure_definition(runtime)["enhancedMode"]
+    assert enhanced.get("modelOptions", enhanced).get("transcribeStyle") == sent
+
+
+@pytest.mark.parametrize(
+    ("requested", "isolation"), [("off", "off"), (None, "bs_roformer")]
+)
+def test_a_requested_vocal_isolation_outranks_the_connections_saved_one(
+    private, requested, isolation
+):
+    # An explicit "off" holds against a connection that isolates vocals.
+    f = private
+    work = _work(f)
+    engine = "azure_mai_transcribe_2_5"
+    _azure_connection(f, work, engine, {"transcription_vocal_isolation": "bs_roformer"})
+    chosen = {"stt_engine": engine, "stt_language": "en"}
+    if requested is not None:
+        chosen["transcription_vocal_isolation"] = requested
+    seed = _stored_seed(f, work, chosen)
+    assert seed["transcription_vocal_isolation"] == isolation
+    # The job reserves from the stored settings what the run then uses.
+    assert ("service:tts:audio_cpp" in stt_resource_keys(seed)) is (isolation != "off")
+    assert _runtime(f, work, seed)["transcription_vocal_isolation"] == isolation
+
+
+@pytest.mark.parametrize(
+    ("requested_language", "sent"), [("en", "en"), (None, "de")]
+)
+def test_a_requested_language_outranks_the_connections_saved_language(
+    private, requested_language, sent
+):
+    f = private
+    work = _work(f)
+    engine = "azure_mai_transcribe_2_5"
+    _azure_connection(
+        f, work, engine, {"stt_language": "de", "stt_transcribe_style": "verbatim"}
+    )
+    chosen = {"stt_engine": engine}
+    if requested_language is not None:
+        chosen["stt_language"] = requested_language
+    runtime = _runtime(f, work, _stored_seed(f, work, chosen))
+    assert runtime["stt_language"] == sent
+    # The connection's other settings still rank above the defaults.
+    assert runtime["stt_transcribe_style"] == "verbatim"
+    locales = cloud_stt.build_azure_definition(runtime).get("locales") or []
+    assert locales and all(
+        locale.casefold().split("-", 1)[0] == sent for locale in locales
+    )
+
+
+def test_a_connection_edited_after_admission_does_not_change_the_reserved_resources(
+    private,
+):
+    f = private
+    work = _work(f)
+    engine = "azure_mai_transcribe_2_5"
+    _azure_connection(f, work, engine)
+    seed = _stored_seed(
+        f,
+        work,
+        {
+            "stt_engine": engine,
+            "stt_language": "en",
+            "stt_compute_backend": "cpu",
+            "transcription_vocal_isolation": "bs_roformer",
+        },
+    )
+    assert "audio_cpp_backend" not in seed
+    reserved = stt_resource_keys(seed)
+    assert "gpu:default" not in reserved
+    # After admission the connection moves audio.cpp onto CUDA.
+    with f.database.immediate_session() as unit:
+        setting = unit.scalar(
+            select(m.WorkspaceSetting).where(
+                m.WorkspaceSetting.workspace_id == work.home,
+                m.WorkspaceSetting.key == "services.stt",
+            )
+        )
+        records = copy.deepcopy(setting.value_json["provider_configs"])
+        records[0]["settings"] = {"audio_cpp_backend": "cuda"}
+        setting.value_json = {"provider_configs": records}
+    runtime = _runtime(f, work, seed)
+    assert "audio_cpp_backend" not in runtime
+    assert stt_resource_keys(runtime) == reserved
+
+
+def test_every_setting_the_reservation_reads_is_frozen_for_the_run():
+    # A new key read by stt_resource_keys must join RESOURCE_SETTING_KEYS, or a
+    # connection could change it after admission.
+    from pandrator.web.stt_resources import RESOURCE_SETTING_KEYS
+
+    class Recording(dict):
+        read: set[str] = set()
+
+        def get(self, key, default=None):
+            Recording.read.add(key)
+            return super().get(key, default)
+
+        def __getitem__(self, key):
+            Recording.read.add(key)
+            return super().__getitem__(key)
+
+    for settings in (
+        {},
+        {"stt_engine": "qwen3", "transcription_vocal_isolation": "bs_roformer"},
+        {"stt_engine": "whisper", "caption_alignment_ctc_model": "qwen3_forced_aligner"},
+        {"stt_compute_backend": "cpu", "stt_language": "ja"},
+    ):
+        stt_resource_keys(Recording(settings))
+    assert Recording.read and Recording.read <= RESOURCE_SETTING_KEYS
+
+
+def test_a_seed_stored_before_the_connection_layer_keeps_its_precedence(private):
+    # A record stored by an earlier version holds only built-in, workspace and
+    # request values; they still win over the connection, as they did then.
+    f = private
+    work = _work(f)
+    engine = "azure_mai_transcribe_2_5"
+    _azure_connection(
+        f, work, engine,
+        {"transcription_vocal_isolation": "off", "stt_cloud_max_chunk_seconds": 300},
+    )
+    from pandrator.web.settings_policy import BUILTIN_DEFAULTS
+
+    seed = {
+        **copy.deepcopy(BUILTIN_DEFAULTS["stt"]),
+        "stt_engine": engine,
+        "stt_language": "en",
+        "transcription_vocal_isolation": "bs_roformer",
+    }
+    seed.pop("stt_cloud_max_chunk_seconds", None)
+    runtime = _runtime(f, work, seed)
+    assert runtime["transcription_vocal_isolation"] == "bs_roformer"
+    # The connection still fills what the record does not hold.
+    assert runtime["stt_cloud_max_chunk_seconds"] == 300
 
 
 @pytest.mark.parametrize("owner", ["original", "shared"])

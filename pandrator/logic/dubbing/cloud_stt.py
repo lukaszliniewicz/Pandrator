@@ -1,7 +1,7 @@
 """Synchronous HTTP runtime for the supported cloud STT profile.
 
 Only providers with a documented, real word-timing response belong here.  The
-current implementation contains the documented Azure Speech MAI-Transcribe-2
+current implementation contains the documented Azure Speech MAI-Transcribe-2/2.5
 and MAI-Transcribe-1.5 wire contracts; every profile uses a parser that never
 fabricates timing.
 """
@@ -27,10 +27,11 @@ import requests
 
 from .crispasr import CrispASRTranscriptionResult, _BeforeIoOptions
 from .languages import normalize_language_code
+from .stt_languages import normalize_stt_language
 from .stt_provider_profiles import (
     AZURE_MAI_TRANSCRIBE_1_5_LOCALES,
+    AZURE_MAI_TRANSCRIBE_V2_ENGINES,
     STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5,
-    STT_ENGINE_AZURE_MAI_TRANSCRIBE_2,
     get_stt_provider_profile,
     is_cloud_stt_engine,
 )
@@ -476,10 +477,7 @@ def _profile_for(settings: Mapping[str, Any]) -> dict[str, Any]:
                 f"Unsupported cloud STT engine '{engine}'. Select a supported cloud profile."
             )
         raise CloudSTTConfigurationError("A cloud STT engine must be configured.")
-    if profile["id"] not in {
-        STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5,
-        STT_ENGINE_AZURE_MAI_TRANSCRIBE_2,
-    }:
+    if profile["adapter"] != "azure_speech_fast_transcription":
         raise CloudSTTConfigurationError(
             f"Cloud STT profile '{profile['id']}' has no documented timed-word runtime."
         )
@@ -615,12 +613,20 @@ def _language_locale(
     for locale in locales:
         if lowered == locale.casefold():
             return locale
-    language_code = normalize_language_code(raw, default="").casefold()
+    language_code = normalize_language_code(raw, default="").split("-", 1)[0]
+    # The STT normaliser also resolves compact region and legacy aliases (ptBR,
+    # zhcn, iw) and tags the general table does not know (ca-ES-valencia,
+    # fil-PH), as the language options in stt_backends do.
+    requested_codes = {
+        language_code,
+        normalize_stt_language(raw).split("-", 1)[0],
+    } - _AUTO_LANGUAGE_VALUES
+    for locale in locales:
+        if locale.casefold().split("-", 1)[0] in requested_codes:
+            return locale
+    # A name neither table recognises leaves the language to detection.
     if language_code in _AUTO_LANGUAGE_VALUES:
         return None
-    for locale in locales:
-        if locale.casefold().split("-", 1)[0] == language_code:
-            return locale
     model = str((profile or {}).get("model") or "mai-transcribe-1.5").strip()
     if (
         str((profile or {}).get("id") or "")
@@ -664,10 +670,11 @@ def build_azure_definition(
         )
         profile = _profile_for({**dict(settings), "stt_engine": selected_engine})
     profile_id = str(profile.get("id") or "").strip().lower().replace("-", "_")
-    is_mai_2 = profile_id == STT_ENGINE_AZURE_MAI_TRANSCRIBE_2
+    uses_model_options = profile_id in AZURE_MAI_TRANSCRIBE_V2_ENGINES
     model = str(
         profile.get("model")
-        or ("MAI-Transcribe-2" if is_mai_2 else "mai-transcribe-1.5")
+        or (get_stt_provider_profile(profile_id) or {}).get("model")
+        or "mai-transcribe-1.5"
     )
     definition: dict[str, Any] = {
         "enhancedMode": {
@@ -684,7 +691,7 @@ def build_azure_definition(
     hotwords = _split_hotwords(_setting(settings, "stt_hotwords", default=""))
     if hotwords:
         definition["phraseList"] = {"phrases": hotwords}
-    if is_mai_2:
+    if uses_model_options:
         definition["enhancedMode"]["modelOptions"] = {
             "timestamps": "word",
         }
@@ -698,7 +705,7 @@ def build_azure_definition(
                 "stt_transcribe_style",
                 default=(
                     "clean"
-                    if is_mai_2
+                    if uses_model_options
                     else profile_settings.get("stt_transcribe_style", DEFAULT_AZURE_STYLE)
                 ),
             )
@@ -707,14 +714,14 @@ def build_azure_definition(
         .strip()
         .lower()
     )
-    if is_mai_2:
+    if uses_model_options:
         if style in {"", "readability", "clean"}:
             definition["enhancedMode"]["modelOptions"]["transcribeStyle"] = "clean"
         elif style == "verbatim":
             definition["enhancedMode"]["modelOptions"]["transcribeStyle"] = "verbatim"
         else:
             raise CloudSTTConfigurationError(
-                "stt_transcribe_style must be 'readability', 'clean', or 'verbatim' for Azure Speech MAI-Transcribe-2."
+                f"stt_transcribe_style must be 'readability', 'clean', or 'verbatim' for Azure Speech {model}."
             )
     else:
         if style == "verbatim":
@@ -733,9 +740,9 @@ def build_azure_definition(
         )
     )
     if diarization:
-        if is_mai_2:
+        if uses_model_options:
             raise CloudSTTConfigurationError(
-                "Azure Speech MAI-Transcribe-2 diarization is unavailable because the current Pandrator adapter has not implemented the documented diarization request contract yet."
+                f"Azure Speech {model} diarization is unavailable because the current Pandrator adapter has not implemented the documented diarization request contract yet."
             )
         raise CloudSTTConfigurationError(
             "Azure Speech MAI-Transcribe-1.5 cloud transcription does not support diarization."

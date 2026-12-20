@@ -763,6 +763,7 @@ export type SubtitleEvidenceRoute =
   | 'qwen3'
   | 'azure_mai_transcribe_1_5'
   | 'azure_mai_transcribe_2'
+  | 'azure_mai_transcribe_2_5'
   | 'audio_llm';
 
 export type SubtitleEvidenceRouteOption = {

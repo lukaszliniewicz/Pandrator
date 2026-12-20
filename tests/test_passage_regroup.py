@@ -14,6 +14,7 @@ from pandrator.logic.dubbing.passage_regroup import (
     normalize_regroup_settings,
     regenerated_group_fits,
     select_regroup_candidates,
+    selection_is_partial,
     validate_regroup_settings,
 )
 from pandrator.logic.dubbing.speech_blocks import create_speech_blocks
@@ -281,6 +282,21 @@ def test_regroup_settings_are_planning_only_for_audio_identity():
 
 
 # --- second-pass gating ----------------------------------------------------
+
+
+def test_selection_scope_decides_whether_a_run_is_partial():
+    ids = ["a", "b"]
+    # The recorded scope wins over the request's id list: a whole-plan
+    # automatic selection lists every block it renders.
+    assert selection_is_partial({"generation_selection_scope": "plan"}, ids) is False
+    assert selection_is_partial({"generation_selection_scope": "blocks"}, ids) is True
+    # A translation refresh's run is pinned to its plan: no optional pass.
+    assert selection_is_partial({"generation_selection_scope": "pinned"}, ids) is True
+    assert selection_is_partial({"generation_selection_scope": "pinned"}, None) is True
+    # Runs frozen before the scope was recorded keep the old inference.
+    assert selection_is_partial({}, ids) is True
+    assert selection_is_partial({}, []) is False
+    assert selection_is_partial({}, None) is False
 
 
 def test_second_pass_never_combines_repair_and_regroup():

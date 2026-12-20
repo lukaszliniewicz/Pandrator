@@ -117,13 +117,14 @@ use persisted accepted output or its verified export as the authoritative text.
 ### Check ambiguous audio with another recognizer
 
 Fragment evidence supports `whisper`, `parakeet`, `moss`, `qwen3`,
-`azure_mai_transcribe_2`, `azure_mai_transcribe_1_5`, and `audio_llm`.
+`azure_mai_transcribe_2_5`, `azure_mai_transcribe_2`, `azure_mai_transcribe_1_5`,
+and `audio_llm`.
 The claim's quality policy advertises the route catalogue, readiness, timing
 method, and language support. A registered route need not be installed or
 configured; choose a ready engine that supports the clip language. STT routes
 reuse the application's configured engines and credentials. Audio-LLM evidence
 is untimed. Evidence remains a comparison aid and never silently replaces the
-correction text. One request can compare up to seven distinct routes.
+correction text. One request can compare up to eight distinct routes.
 
 Evidence summaries retain transcript text, context and provenance; request
 `detail=full` only for raw segment and word timings. Compact claim manifests

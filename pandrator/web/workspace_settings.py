@@ -366,6 +366,14 @@ def _stt_provider_record(
     return dict(selected) if isinstance(selected, Mapping) else None
 
 
+def stt_provider_defaults(
+    connection_value: Mapping[str, Any], seed: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The defaults of the speech connection ``seed`` selects, as a session merges them."""
+
+    return _selected_service("stt", seed, connection_value)[1]
+
+
 def _selected_service(
     section: str,
     seed: Mapping[str, Any],
@@ -611,7 +619,9 @@ class WorkspaceSettingsService:
                 selection
                 for role, selection in (
                     ("translation", "translation"),
-                    ("correction", "correction"),
+                    # The corrected subtitle is the source track, not a
+                    # selection of its own.
+                    ("correction", "source"),
                     ("media_edit_subtitles", "source"),
                     ("transcription", "source"),
                 )

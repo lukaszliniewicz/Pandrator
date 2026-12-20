@@ -46,6 +46,7 @@ its internal sentence boundaries are not independently timed.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
@@ -224,6 +225,26 @@ class RegroupSelection:
     rejected: list[dict[str, Any]] = field(default_factory=list)
 
 
+def selection_is_partial(
+    snapshot: Mapping[str, Any] | None,
+    selected_ids: Collection[Any] | None,
+) -> bool:
+    """Whether a run renders only some of its plan's blocks.
+
+    A run records its selection scope when it is created: an automatic
+    missing-only or stale-only selection that kept existing takes, or a
+    caller's named block ids, render part of the plan even though the request
+    lists explicit ids (``blocks``). A translation refresh's run is pinned to
+    its plan revision (``pinned``) and counts as partial too. Only ``plan``
+    renders the whole plan. Runs created before the scope was recorded fall
+    back to whether ids were given at all.
+    """
+
+    if snapshot is not None and "generation_selection_scope" in snapshot:
+        return snapshot["generation_selection_scope"] != "plan"
+    return bool(selected_ids)
+
+
 def select_second_pass(
     settings_snapshot: Mapping[str, Any] | None,
     *,
@@ -239,6 +260,11 @@ def select_second_pass(
     two never run together, and staged child runs (marked with either parent
     id) never trigger another pass, so at most two passes exist per
     first-pass run.
+
+    ``has_selected_ids`` means the run renders only part of its plan (a
+    partial selection, see ``selection_is_partial``), not merely that the
+    request named block ids: a whole-plan automatic selection is expanded
+    into explicit ids before it runs.
 
     The web run list passes snapshots narrowed to the keys read here; a new
     key read here must join ``COMPACT_RUN_SNAPSHOT_KEYS`` in

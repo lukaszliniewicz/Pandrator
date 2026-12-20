@@ -387,6 +387,57 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             job.resource_keys_json,
         )
 
+    def test_creation_stores_a_connections_defaults_in_a_sessions_order(self):
+        # Built-in, then workspace, then the connection, then the request; the
+        # job reserves its resources from exactly these settings.
+        engine = "azure_mai_transcribe_2_5"
+        with self.extension["database"].immediate_session() as session:
+            workspace_id = initial_personal_workspace(session).id
+            session.add(
+                WorkspaceSetting(
+                    workspace_id=workspace_id,
+                    key="defaults.stt",
+                    value_json={"stt_engine": engine, "stt_cloud_max_chunk_seconds": 600},
+                    revision=1,
+                )
+            )
+            session.add(
+                WorkspaceSetting(
+                    workspace_id=workspace_id,
+                    key="services.stt",
+                    value_json={
+                        "provider_configs": [
+                            {
+                                "id": engine,
+                                "enabled": True,
+                                "api_base": "https://example.cognitiveservices.azure.com",
+                                "settings": {
+                                    "stt_transcribe_style": "verbatim",
+                                    "stt_language": "de",
+                                    "transcription_vocal_isolation": "bs_roformer",
+                                    "stt_cloud_max_chunk_seconds": 300,
+                                },
+                            }
+                        ]
+                    },
+                    revision=1,
+                )
+            )
+        chosen = self._create(
+            key="quick-chosen", language="en", transcription_vocal_isolation="off"
+        )
+        stored = self._record(chosen["id"]).settings_json
+        self.assertEqual("verbatim", stored["stt_transcribe_style"])
+        self.assertEqual(300, stored["stt_cloud_max_chunk_seconds"])
+        self.assertEqual("en", stored["stt_language"])
+        self.assertEqual("off", stored["transcription_vocal_isolation"])
+        self.assertNotIn("service:tts:audio_cpp", stt_resource_keys(stored))
+        inherited = self._create(b"other audio", key="quick-inherited")
+        stored = self._record(inherited["id"]).settings_json
+        self.assertEqual("de", stored["stt_language"])
+        self.assertEqual("bs_roformer", stored["transcription_vocal_isolation"])
+        self.assertIn("service:tts:audio_cpp", stt_resource_keys(stored))
+
     def test_txt_requests_recognizer_only_and_never_publishes_srt(self):
         started = self._create_upload_start()
         fake = _FakeQuickTranscriber(text="Filipino transcript without word timing")

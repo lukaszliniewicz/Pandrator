@@ -744,6 +744,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
             "qwen3": "qwen3_forced_aligner",
             "azure_mai_transcribe_1_5": "native",
             "azure_mai_transcribe_2": "native",
+            "azure_mai_transcribe_2_5": "native",
         }
 
         def fake_extract(_source_path, output_dir, basename, *_args, **_kwargs):
@@ -773,6 +774,8 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
                     **_kwargs,
                 ):
                     route_calls.append(str(settings["stt_engine"]))
+                    if route_id == "azure_mai_transcribe_2_5":
+                        self.assertEqual("verbatim", settings["stt_transcribe_style"])
                     output = Path(output_dir) / "transcript.json"
                     metadata = {"engine": route_id}
                     if route_id == "azure_mai_transcribe_1_5":
@@ -820,6 +823,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
                             if route_id in {
                                 "azure_mai_transcribe_1_5",
                                 "azure_mai_transcribe_2",
+                                "azure_mai_transcribe_2_5",
                             }
                             else "cpu"
                         ),
@@ -1300,7 +1304,7 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
         from pandrator.web import subtitle_evidence
 
         catalog = subtitle_evidence.evidence_route_catalog(None, language="xx")
-        self.assertEqual(7, len(catalog))
+        self.assertEqual(8, len(catalog))
         self.assertTrue(all(item["ready"] is None for item in catalog))
         self.assertEqual(
             False,
@@ -1340,6 +1344,7 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
                     "credential_configured": True,
                     "api_key": "sensitive-test-value",
                 },
+                {"id": "azure_mai_transcribe_2_5", "credential_configured": True},
             ]
         }
         with (
@@ -1365,11 +1370,25 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
                 database=object(),
                 paths=object(),
             )
+            provider_payload["services"] = [
+                {"id": "azure_mai_transcribe_2_5", "credential_configured": True}
+            ]
+            configured = subtitle_evidence.evidence_route_catalog(
+                None,
+                language="jv",
+                database=object(),
+                paths=object(),
+            )
         by_route = {item["route"]: item for item in discovered}
         self.assertTrue(by_route["whisper"]["ready"])
         self.assertFalse(by_route["parakeet"]["ready"])
         self.assertFalse(by_route["azure_mai_transcribe_1_5"]["ready"])
         self.assertTrue(by_route["azure_mai_transcribe_2"]["ready"])
+        self.assertFalse(by_route["azure_mai_transcribe_2_5"]["ready"])
+        configured_by_route = {item["route"]: item for item in configured}
+        self.assertTrue(configured_by_route["azure_mai_transcribe_2_5"]["ready"])
+        self.assertTrue(configured_by_route["azure_mai_transcribe_2_5"]["language_supported"])
+        self.assertFalse(configured_by_route["azure_mai_transcribe_2"]["language_supported"])
         self.assertNotIn("sensitive-test-value", json.dumps(discovered))
 
     def test_mai_evidence_clone_forces_literal_verbatim_style(self):

@@ -55,6 +55,8 @@ from .maintenance_threads import MaintenanceThread
 from .media_process import resolve_ffmpeg_executable
 from .models import Job, QuickTranscription, new_id, utcnow
 from .quick_transcription_execution import (
+    REQUEST_SETTINGS,
+    SELECTION_KEY,
     merged_cloud_settings,
     prepare_private_transcription_execution,
     selected_stt_provider,
@@ -74,7 +76,7 @@ MIME_TYPES = {
     "srt": "application/x-subrip",
     "json": "application/json",
 }
-_SELECTION_KEY = "_quick_transcription_selection"
+_SELECTION_KEY = SELECTION_KEY
 _STRICT_QUANTIZATION_KEY = "_strict_stt_model_quantization"
 _SAFE_PROVENANCE_TOKEN = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
 _SAFE_LANGUAGE_TOKEN = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
@@ -160,6 +162,30 @@ def _validate_requested_quantization(value: str | None, engine: str) -> None:
                 f"valid choices are: {choices}.",
                 400,
             )
+
+
+def with_connection_defaults(
+    session, workspace_id: str, settings: dict[str, Any], requested: dict[str, Any]
+) -> dict[str, Any]:
+    """Place the selected speech connection's defaults in a run's stored settings.
+
+    They rank above the built-in and workspace defaults and below the
+    request's own choices, the order a session's resolution gives them
+    (``resolve_in_session``). Resolving them at creation, not in the worker,
+    lets the job reserve the resources its run will use.
+    """
+    from .workspace_settings import stt_provider_defaults
+
+    connections = workspace_setting_in_workspace(session, workspace_id, "services.stt")
+    value = (
+        connections.value_json
+        if connections is not None and isinstance(connections.value_json, dict)
+        else {}
+    )
+    defaults = stt_provider_defaults(value, settings)
+    if not defaults:
+        return settings
+    return {**settings, **copy.deepcopy(defaults), **requested}
 
 
 def _selection_for_request(
@@ -446,17 +472,13 @@ class QuickTranscriptionService:
             )
             legacy_quantization = settings.get("stt_model_quantization")
             explicit_quantization = payload.model_quantization is not None
-            for field, setting in {
-                "language": "stt_language",
-                "engine": "stt_engine",
-                "model_quantization": "stt_model_quantization",
-                "compute_backend": "stt_compute_backend",
-                "qwen_asr_model": "qwen_asr_model",
-                "transcription_vocal_isolation": "transcription_vocal_isolation",
-            }.items():
+            requested: dict[str, Any] = {}
+            for field, setting in REQUEST_SETTINGS.items():
                 value = getattr(payload, field)
                 if value is not None:
                     settings[setting] = value
+                    requested[setting] = value
+            settings = with_connection_defaults(session, workspace_id, settings, requested)
             canonical_engine = normalize_stt_backend(
                 settings.get("stt_engine") or settings.get("stt_backend")
             )
