@@ -241,9 +241,9 @@ def select_language_check_windows(
             end = max(end, min(span_end, limit))
         if _speech_ms(spans, start, end) < LANGUAGE_CHECK_MIN_SPEECH_MS:
             continue
-        # Sparse speech can bring two target points to the same segment; a
-        # window counted twice could make one short passage look like a mix.
-        if (start, end) in windows:
+        # Sparse speech can bring two target points to the same stretch; a
+        # stretch sampled twice could make one short passage look like a mix.
+        if any(start < chosen_end and end > chosen_start for chosen_start, chosen_end in windows):
             continue
         windows.append((start, end))
     return windows

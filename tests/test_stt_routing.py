@@ -258,6 +258,16 @@ def test_language_check_windows_never_repeat_one_stretch_of_speech():
     assert windows == [(30_000, 40_000), (590_000, 600_000)]
 
 
+def test_language_check_windows_never_overlap():
+    # Two short passages, each split into two segments: the target point
+    # nearest the second segment of a passage must not sample it again.
+    windows = detection.select_language_check_windows(
+        [(25_000, 35_000), (35_000, 40_000), (145_000, 155_000), (155_000, 160_000)],
+        240_000,
+    )
+    assert windows == [(25_000, 40_000), (145_000, 160_000)]
+
+
 def test_window_detection_verifies_the_asset_once_for_several_windows(tmp_path, monkeypatch):
     acquired = []
     def ensure(*_args, **_kwargs):

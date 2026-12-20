@@ -118,6 +118,10 @@ class TranscriptionSnapshot(BaseModel):
     result_url: str
     selection: TranscriptionSelection
     available_formats: list[TranscriptFormat] = Field(default_factory=list)
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Advisories about the finished transcript, such as a recording that seems to mix languages.",
+    )
     result: TranscriptionResult | None = None
     error: dict[str, str] | None = None
 

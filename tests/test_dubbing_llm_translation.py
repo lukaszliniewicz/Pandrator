@@ -287,6 +287,10 @@ hello = czesc
                 {"original_language": "AUTO", "stt_language": "auto", "whisper_language": "auto"},
                 "English",
             ),
+            (
+                {"original_language": "auto", "stt_language": "   ", "whisper_language": "de"},
+                "de",
+            ),
         )
         for overrides, expected in cases:
             with self.subTest(expected=expected):

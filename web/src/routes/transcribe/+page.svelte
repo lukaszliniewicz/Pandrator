@@ -588,6 +588,11 @@
             ).toLocaleTimeString()}</span
           >
         </div>
+        {#if job.warnings?.length}<div
+            class="mt-5 rounded-xl border border-[var(--warning)] p-4 text-sm"
+          >
+            {#each job.warnings as warning (warning)}<p>{warning}</p>{/each}
+          </div>{/if}
         <label class="mt-5 block text-sm"
           >{truncated
             ? 'Transcript preview (download for the complete result)'

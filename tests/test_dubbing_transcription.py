@@ -924,6 +924,54 @@ class CrispASRTranscriptionTests(unittest.TestCase):
             )
             self.assertTrue(Path(result.srt_path).is_file())
 
+    @pytest.mark.usefixtures("host_model_acquisition")
+    def test_a_failure_choosing_check_windows_leaves_the_transcription_whole(self):
+        from pandrator.logic.dubbing import stt_language_detection
+
+        def fake_run(command, **_kwargs):
+            if Path(command[0]).name.lower().startswith("ffmpeg"):
+                Path(command[-1]).write_bytes(b"wav")
+                return SimpleNamespace(stderr=b"")
+            output_base = Path(command[command.index("-of") + 1])
+            Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
+            Path(f"{output_base}.json").write_text(
+                json.dumps(_long_crisp_json()), encoding="utf-8"
+            )
+            return SimpleNamespace(stdout=b"", stderr=b"")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "meeting.wav"
+            source.write_bytes(b"normalized-wav")
+            with patch.object(
+                stt_language_detection,
+                "select_language_check_windows",
+                side_effect=OverflowError("cannot convert float infinity to integer"),
+            ):
+                result = transcription.transcribe_source_file_with_metadata(
+                    temp_dir,
+                    source,
+                    {
+                        "stt_engine": "parakeet",
+                        "stt_language": "en",
+                        "stt_compute_backend": "cpu",
+                        "subtitle_merge_threshold": -1,
+                    },
+                    source_is_normalized=True,
+                    run_func=fake_run,
+                )
+
+            payload = json.loads(
+                Path(result.word_timestamps_path).read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                payload["metadata"]["language_check"],
+                {
+                    "status": "unavailable",
+                    "reason": "cannot convert float infinity to integer",
+                },
+            )
+            self.assertTrue(Path(result.srt_path).is_file())
+
     def test_transcribe_source_reports_composed_overlap_trimming(self):
         words_payload = {
             "schema": "pandrator.transcript.v1",

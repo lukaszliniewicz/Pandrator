@@ -1346,7 +1346,7 @@ def translate_srt_content(
                 settings.get("stt_language"),
                 settings.get("whisper_language"),
             )
-            if value and str(value).strip().lower() != "auto"
+            if str(value or "").strip() and str(value).strip().lower() != "auto"
         ),
         "English",
     )

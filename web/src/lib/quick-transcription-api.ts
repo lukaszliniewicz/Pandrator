@@ -10,6 +10,7 @@ export type QuickTranscription = {
   expires_at: string;
   format: TranscriptFormat;
   available_formats?: TranscriptFormat[];
+  warnings?: string[];
   result_available: boolean;
   inline_result: boolean;
   result_url: string;

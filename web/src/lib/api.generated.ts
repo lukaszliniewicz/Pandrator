@@ -12001,6 +12001,11 @@ export interface components {
             status: string;
             /** Uploaded Bytes */
             uploaded_bytes: number;
+            /**
+             * Warnings
+             * @description Advisories about the finished transcript, such as a recording that seems to mix languages.
+             */
+            warnings?: string[];
         };
         /** TranscriptionWait */
         TranscriptionWait: {

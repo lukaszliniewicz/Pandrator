@@ -380,7 +380,7 @@ def _record_isolation_provenance(
 def _milliseconds(value: Any) -> int | None:
     try:
         return max(0, int(round(float(value))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -444,14 +444,14 @@ def _language_check_metadata(
         summarize_language_check,
     )
 
-    spans = _transcript_speech_spans(payload)
-    duration_ms = _audio_duration_ms(transcribe_path) or max(
-        (end for _start, end in spans), default=0
-    )
-    windows = select_language_check_windows(spans, duration_ms)
-    if not windows:
-        return summarize_language_check([])
     try:
+        spans = _transcript_speech_spans(payload)
+        duration_ms = _audio_duration_ms(transcribe_path) or max(
+            (end for _start, end in spans), default=0
+        )
+        windows = select_language_check_windows(spans, duration_ms)
+        if not windows:
+            return summarize_language_check([])
         results = detect_window_languages(
             transcribe_path,
             windows,
