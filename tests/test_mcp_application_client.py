@@ -472,23 +472,35 @@ class ApplicationClientTests(unittest.TestCase):
 
         client: ApplicationClient
 
-        class StaleThenFreshSession(FakeSession):
+        shared_session = FakeSession([])
+
+        class StaleSession(FakeSession):
             def get(self, url: str, **kwargs: Any) -> FakeResponse:
-                if not self.calls:
-                    # Another call signs in again while this download streams
-                    # with the older cookie, which the server then rejects.
-                    with client._session_lock:
-                        client._mark_local_authenticated(origin, "csrf-newer")
+                # Another call signs in again while this download streams
+                # with the older cookie, which the server then rejects.
+                with client._session_lock:
+                    shared_session.cookies.set(
+                        "pandrator_session", "newer-cookie", domain="127.0.0.1", path="/"
+                    )
+                    client._mark_local_authenticated(origin, "csrf-newer")
                 return super().get(url, **kwargs)
 
-        stream_session = StaleThenFreshSession(
-            [FakeResponse(401, {"error": "stale"}), FakeResponse(200, body=content)]
-        )
+        # Each attempt gets a fresh stream session, as in production.
+        attempts = [
+            StaleSession([FakeResponse(401, {"error": "stale"})]),
+            FakeSession([FakeResponse(200, body=content)]),
+        ]
+        handed_out: list[FakeSession] = []
+
+        def stream_session_factory() -> FakeSession:
+            handed_out.append(attempts[len(handed_out)])
+            return handed_out[-1]
+
         client = ApplicationClient(
             local_registry(origin).bind("local"),
             CredentialResolver(()),
-            session=FakeSession([]),
-            stream_session_factory=lambda: stream_session,
+            session=shared_session,
+            stream_session_factory=stream_session_factory,
             local_bootstrap=bootstrap,
             timeout_seconds=1200.0,
         )
@@ -501,10 +513,13 @@ class ApplicationClientTests(unittest.TestCase):
                 expected_hash=hashlib.sha256(content).hexdigest(),
             )
             self.assertEqual(content, destination.read_bytes())
-        # The retry reused the newer sign-in instead of discarding it.
+        # The retry reused the newer sign-in instead of discarding it, and
+        # streamed on a fresh session carrying the renewed cookie.
         self.assertEqual(["bootstrap"], bootstraps)
         self.assertEqual("csrf-newer", client._local_csrf_tokens[origin])
         self.assertIn(origin, client._local_authenticated_origins)
+        self.assertEqual(2, len(handed_out))
+        self.assertEqual("newer-cookie", handed_out[1].cookies.get("pandrator_session"))
 
     def test_a_download_signs_in_through_the_pinned_address(self):
         origin = "http://127.0.0.1:8097"
@@ -598,7 +613,7 @@ class ApplicationClientTests(unittest.TestCase):
         )
         digest = hashlib.sha256(content).hexdigest()
         with tempfile.TemporaryDirectory() as directory:
-            destination = Path(directory) / "final.bin"
+            destination = Path(directory) / "caf\u00e9.bin"
             outcome: dict[str, Any] = {}
 
             def download() -> None:
@@ -614,8 +629,14 @@ class ApplicationClientTests(unittest.TestCase):
             try:
                 self.assertTrue(started.wait(5), "the download did not start streaming")
                 # The same path spelled differently, the same name in another
-                # case, and a destination that is the first one's partial file.
-                for name in ("./final.bin", "FINAL.bin", ".final.bin.part"):
+                # case or Unicode form, and a destination that is the first
+                # one's partial file.
+                for name in (
+                    "./caf\u00e9.bin",
+                    "CAF\u00c9.bin",
+                    "cafe\u0301.bin",
+                    ".caf\u00e9.bin.part",
+                ):
                     with self.subTest(name=name):
                         with self.assertRaises(PandratorMcpError) as captured:
                             client.download_artifact(

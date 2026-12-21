@@ -9,6 +9,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -964,13 +965,14 @@ class ApplicationClient(
         destination.parent.mkdir(parents=True, exist_ok=True)
         # The stream no longer runs under the session lock, so two callers
         # could otherwise write the same files. A download claims its
-        # destination and its partial file together, case-folded because a
-        # case-insensitive volume (macOS by default) treats Final.bin and
-        # final.bin as one file; on a case-sensitive one this only refuses
-        # names that differ by case while the first download runs.
+        # destination and its partial file together, in one Unicode form and
+        # case-folded, because macOS volumes by default treat Final.bin and
+        # final.bin, or café in composed and decomposed form, as one file; on
+        # other volumes this only refuses, while the first download runs,
+        # names that differ in case or Unicode form alone.
         parent = destination.parent.resolve()
         keys = {
-            os.path.normcase(str(parent / name)).casefold()
+            unicodedata.normalize("NFC", os.path.normcase(str(parent / name))).casefold()
             for name in (destination.name, f".{destination.name}.part")
         }
         with self._download_paths_guard:
