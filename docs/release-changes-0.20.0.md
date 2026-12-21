@@ -5,7 +5,7 @@ Changes since [0.19.1](release-notes-0.19.1.md). Artifact reads on large librari
 ## Updating
 
 - **Migration 0098** adds three indexes to the artifact table, in creation order overall, per project and per kind (about 17 MB each and 45 seconds in all on a library of 78,411 artifacts). The first start copies the databases to `backups/pre-web-<date and time>` in the data folder before it migrates; on a large library the copy takes several minutes.
-- **Pandrator 0.19 cannot open the upgraded database**, because it does not know migration 0098. To go back, restore the copy.
+- **Pandrator 0.19 cannot open the upgraded database**, because it does not know migration 0098. To go back, restore the copy; anything made in 0.20.0 after the upgrade is not in it, so keep the upgraded data folder if you may want that work later.
 - **The Manager is unchanged** (0.9.34). **MCP 0.9.6** is new.
 
 ## Speed on large libraries
@@ -36,7 +36,7 @@ Changes since [0.19.1](release-notes-0.19.1.md). Artifact reads on large librari
 
 ## MCP 0.9.6
 
-- **Tool calls from different clients run side by side.** Every call held one process-wide lock for its whole length, so in a managed install, where one MCP process serves every client, one client's `pandrator_get_work` (which waits 25 seconds by default) held up every other client's calls, reads included. Stray output from a tool still never reaches the protocol stream, Windows included.
+- **Tool calls from different clients run side by side.** Every call held one process-wide lock for its whole length, so in a managed install, where one MCP process serves every client, one client's `pandrator_get_work` waiting for work (up to 25 seconds per call when asked to wait) held up every other client's calls, reads included. Stray output from a tool still never reaches the protocol stream, Windows included.
 - **`pandrator_list_artifacts` pages.** It reached only the first 100 artifacts of a list; it now takes `offset` and returns `next_offset`. Each page reads the list as it stands, so an artifact made or removed between pages shifts the rest by one.
 - **Downloads no longer block the client.** `pandrator_download_artifact` held the client's connection for the whole file, so every other request waited until it arrived. The file now streams on a connection of its own, the local sign-in keeps its address pinning, and a request sent with an older sign-in no longer discards a newer one. A second download to the same file, including the same name in another case or Unicode form, is refused with a retryable `state_conflict` while the first is still writing.
 - **An orchestrated export of new speech is refused before the passive work.** `pandrator_plan_orchestrated_workflow` with passive stages and a final export of generated speech was refused by the application (`export_excludes_generation`) only after the passive stages had run. It is now refused up front with the same reason and advice; flat override keys count as the application counts them, and exports that keep the original soundtrack, subtitle exports and procedures ending at `generate_audio` are planned as before.

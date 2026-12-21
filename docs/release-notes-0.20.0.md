@@ -10,7 +10,7 @@
 - **Quick Transcribe** waits until it knows which languages each recognizer supports before it lets a transcription start, so a timed Qwen request in a language its aligners do not cover is caught on the page.
 - **Audiobooks.** Trailing breath removal also finds a breath followed by more than 0.4 seconds of silence.
 - **MCP 0.9.6.** Tool calls from different clients run side by side: one client waiting for work no longer holds up everyone else's calls. `pandrator_list_artifacts` pages beyond the first 100 artifacts, downloads stream without blocking the client's other requests, and an orchestrated procedure that would export new speech after its passive stages is refused before the passive work starts.
-- **Updating.** The first start copies the databases to `backups/pre-web-<date and time>` in the data folder, then adds three indexes to the artifact table (about 45 seconds on a 78,000-file library; the copy takes longer on a large library). Pandrator 0.19 cannot open the upgraded database; to go back, restore that copy. The Manager is unchanged.
+- **Updating.** The first start copies the databases to `backups/pre-web-<date and time>` in the data folder, then adds three indexes to the artifact table (about 45 seconds on a 78,000-file library; the copy takes longer on a large library). Pandrator 0.19 cannot open the upgraded database; to go back, restore that copy, which does not hold anything made in 0.20.0. The Manager is unchanged.
 
 [Detailed changes](https://github.com/lukaszliniewicz/Pandrator/blob/v.0.20.0/docs/release-changes-0.20.0.md).
 
