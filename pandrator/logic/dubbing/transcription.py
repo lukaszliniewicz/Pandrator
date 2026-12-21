@@ -266,8 +266,14 @@ def extract_audio_excerpt(
     ffmpeg_executable: str = "ffmpeg",
     run_func: Callable[..., Any] = subprocess.run,
     cancel_event: threading.Event | None = None,
+    timeout: float | None = None,
 ) -> str:
-    """Extract one bounded, normalized WAV excerpt without invoking a shell."""
+    """Extract one bounded, normalized WAV excerpt without invoking a shell.
+
+    With ``timeout`` FFmpeg is stopped after that many seconds and
+    ``subprocess.TimeoutExpired`` propagates, so a caller with a time budget
+    can tell a stalled extraction from a failed one.
+    """
 
     try:
         start = int(start_ms)
@@ -318,7 +324,10 @@ def extract_audio_excerpt(
                 cancel_event=cancel_event,
                 check=True,
                 capture_output=True,
+                timeout=timeout,
             )
+        elif timeout is not None:
+            result = run_func(command, check=True, capture_output=True, timeout=timeout)
         else:
             result = run_func(command, check=True, capture_output=True)
     except subprocess.CalledProcessError as error:
@@ -424,6 +433,19 @@ def _transcript_speech_spans(payload: Any) -> list[tuple[int, int]]:
             if start is not None and end is not None and end > start:
                 spans.append((start, end))
     return spans
+
+
+def _may_need_language_check(transcribe_path: str) -> bool:
+    """Whether the recording is long enough for a language check, if known.
+
+    Nothing is checked under two minutes, so a recording known to be shorter
+    never fetches the detector; an unreadable duration keeps the check.
+    """
+
+    from .stt_language_detection import LANGUAGE_CHECK_MIN_DURATION_MS
+
+    duration_ms = _audio_duration_ms(transcribe_path)
+    return duration_ms is None or duration_ms >= LANGUAGE_CHECK_MIN_DURATION_MS
 
 
 def _prepare_language_detector(
@@ -684,7 +706,7 @@ def transcribe_source_file_with_metadata(
     )
     detector: Any = None
     detector_unavailable: str | None = None
-    if check_language:
+    if check_language and _may_need_language_check(transcribe_path):
         if before_io is not None:
             before_io()
         detector, detector_unavailable = _prepare_language_detector(

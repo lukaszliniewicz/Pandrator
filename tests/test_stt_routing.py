@@ -2,7 +2,9 @@
 
 import json
 import subprocess
+import sys
 import threading
+import time
 import wave
 from pathlib import Path
 from types import SimpleNamespace
@@ -340,6 +342,63 @@ def test_window_detection_stops_when_its_time_budget_runs_out(tmp_path, monkeypa
     )
     assert timeouts == [60.0, 35.0, 10.0]
     assert [item.start_ms for item in results] == [0, 20_000, 40_000]
+
+
+def test_a_stalled_excerpt_ends_the_check_within_its_budget(tmp_path, monkeypatch):
+    # Each excerpt may use what is left of the budget; one that FFmpeg does
+    # not finish in time ends the check, and its window and the rest are left
+    # out, as when a detection uses up the budget.
+    monkeypatch.setattr(
+        detection.crispasr_qwen_assets, "ensure_asset",
+        lambda *_args, **_kwargs: tmp_path / "ggml-tiny.bin",
+    )
+    now = [0.0]
+    excerpt_timeouts = []
+
+    def excerpt(_audio, scratch, name, *_args, **kwargs):
+        excerpt_timeouts.append(kwargs["timeout"])
+        if name == "window-1":
+            now[0] += kwargs["timeout"]
+            raise subprocess.TimeoutExpired(["ffmpeg"], kwargs["timeout"])
+        return str(Path(scratch) / f"{name}.wav")
+
+    def run(_command, **_kwargs):
+        now[0] += 25.0
+        return SimpleNamespace(stdout=b"", stderr=b"whisper_full_with_state: auto-detected language: pl (p = 0.920000)\n")
+
+    from pandrator.logic.dubbing import qwen_asr
+    monkeypatch.setattr(qwen_asr, "_run_tool", run)
+    results = detection.detect_window_languages(
+        tmp_path / "source.wav",
+        [(0, 10_000), (20_000, 30_000), (40_000, 50_000)],
+        settings={}, excerpt_func=excerpt, runtime_status=RUNTIME,
+        budget_seconds=60.0, clock=lambda: now[0],
+    )
+    assert excerpt_timeouts == [60.0, 35.0]
+    assert [item.start_ms for item in results] == [0]
+
+
+def test_a_stalled_excerpt_is_stopped_at_its_timeout(tmp_path):
+    from pandrator.logic.cancellable_process import run_cancellable
+
+    child = [sys.executable, "-c", "import time; time.sleep(30)"]
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_cancellable(child, cancel_event=threading.Event(), timeout=0.3)
+    assert time.monotonic() - started < 10
+    # The excerpt passes its timeout to an injected runner as subprocess.run's.
+    seen = {}
+
+    def run(command, **kwargs):
+        seen.update(kwargs)
+        Path(command[-1]).write_bytes(b"wav")
+        return SimpleNamespace(stderr=b"")
+
+    transcription.extract_audio_excerpt(
+        tmp_path / "source.wav", tmp_path, "window-0", 0, 10_000,
+        run_func=run, timeout=12.5,
+    )
+    assert seen["timeout"] == 12.5
 
 
 def test_preparing_the_detector_checks_the_runtime_before_any_download(tmp_path, monkeypatch):

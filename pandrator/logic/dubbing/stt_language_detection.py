@@ -307,9 +307,10 @@ def detect_window_languages(
     call; a caller that has already fetched the model passes it as ``model``
     so nothing is downloaded here. A window whose excerpt or detection fails
     is kept without a language and does not stop the others; cancellation
-    propagates. All the windows share ``budget_seconds``: each detection may
-    use what is left (never more than its own timeout), and the windows not
-    reached when it runs out are left out of the result.
+    propagates. All the windows share ``budget_seconds``: each excerpt and
+    each detection may use what is left (a detection never more than its own
+    timeout), and the windows not reached when it runs out, or whose excerpt
+    it stops, are left out of the result.
     """
 
     _check_cancelled(cancel_event)
@@ -329,16 +330,19 @@ def detect_window_languages(
         for index, (raw_start, raw_end) in enumerate(windows):
             start, end = int(raw_start), int(raw_end)
             _check_cancelled(cancel_event)
-            if remaining() <= 0:
+            left = remaining()
+            if left <= 0:
                 break
             try:
                 excerpt = excerpt_func(
                     normalized_audio, scratch, f"window-{index}", start, end,
                     ffmpeg_executable=ffmpeg_executable, run_func=run_func,
-                    cancel_event=cancel_event,
+                    cancel_event=cancel_event, timeout=left,
                 )
             except ProcessCancelled:
                 raise
+            except subprocess.TimeoutExpired:
+                break
             except Exception:
                 results.append(WindowLanguageDetection(start, end))
                 continue

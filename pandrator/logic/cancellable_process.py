@@ -7,6 +7,7 @@ import signal
 import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Sequence
 from typing import Any
 
@@ -46,9 +47,15 @@ def run_cancellable(
     check: bool = False,
     capture_output: bool = False,
     text: bool = False,
+    timeout: float | None = None,
     **kwargs: Any,
 ) -> subprocess.CompletedProcess[Any]:
-    """Run a child in its own process group and stop it when cancellation is requested."""
+    """Run a child in its own process group and stop it when cancellation is requested.
+
+    With ``timeout`` the child is stopped once it has run that many seconds
+    and ``subprocess.TimeoutExpired`` is raised, as ``subprocess.run`` does;
+    cancellation still raises ``ProcessCancelled``.
+    """
 
     if cancel_event is None:
         return subprocess.run(
@@ -56,6 +63,7 @@ def run_cancellable(
             check=check,
             capture_output=capture_output,
             text=text,
+            timeout=timeout,
             **kwargs,
         )
     if cancel_event.is_set():
@@ -85,11 +93,15 @@ def run_cancellable(
             start_new_session=start_new_session,
             **kwargs,
         )
+        deadline = None if timeout is None else time.monotonic() + timeout
         try:
             while process.poll() is None:
                 if cancel_event.wait(0.1):
                     _stop_process(process)
                     raise ProcessCancelled("Process was canceled.")
+                if timeout is not None and deadline is not None and time.monotonic() >= deadline:
+                    _stop_process(process)
+                    raise subprocess.TimeoutExpired(normalized, timeout)
         except BaseException:
             _stop_process(process)
             raise
