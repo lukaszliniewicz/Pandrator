@@ -456,6 +456,76 @@ def _subtitle_adoption_needed(workflow: dict[str, object], session_id: str) -> T
                        next_actions=[action])
 
 
+# MCP's copy of pandrator.web.export_contract's rule (the MCP package cannot
+# import the application); tests/test_mcp_orchestration.py keeps them equal.
+_GENERATED_AUDIO_MODES = {"mixed": "mixed", "dubbing_only": "dubbing_only", "dubbed": "dubbing_only"}
+
+
+def _export_uses_generated_audio(workflow_kind: str, output: Mapping[str, Any]) -> bool:
+    """Whether an export with these output settings renders generated speech.
+
+    An unknown or missing audio mode counts as not using it, so the check
+    only refuses what the application would refuse.
+    """
+
+    if workflow_kind == "audiobook":
+        return True
+    if workflow_kind not in {"voiceover", "media_edit"}:
+        return False
+    if workflow_kind == "media_edit" and not str(output.get("generation_run_id") or "").strip():
+        return False
+    if str(output.get("export_mode") or "media").strip().lower() not in {"media", "audio"}:
+        return False
+    return str(output.get("audio_mode") or "").strip().lower() in _GENERATED_AUDIO_MODES
+
+
+def _refuse_export_after_regeneration(
+    application: Any,
+    arguments: PlanOrchestratedWorkflowInput,
+    workflow_kind: str,
+    output: Mapping[str, Any],
+) -> None:
+    """Refuse up front an export the final plan would refuse after the passive work.
+
+    Every passive stage changes the text speech is generated from, so the
+    final plan would generate again, and an export cannot contain new takes:
+    they are assembled only after review. The application refuses such a
+    plan (export_excludes_generation), but only once the passive stages have
+    run; this says so before any of them starts.
+    """
+
+    # A named generation run is refused with passive stages by the input
+    # schema, so only an export of the run the plan would produce is left.
+    if arguments.final_stage != "export" or not arguments.passive_stages:
+        return
+    effective = dict(output)
+    # Only an absent mode falls back to the saved one: the application treats
+    # an explicit blank or null as the request and refuses it itself.
+    if workflow_kind == "voiceover" and "audio_mode" not in effective:
+        saved = application.get_session_settings(arguments.session_id, "output")
+        saved_effective = saved.get("effective") if isinstance(saved, Mapping) else None
+        if isinstance(saved_effective, Mapping):
+            effective["audio_mode"] = saved_effective.get("audio_mode")
+    if not _export_uses_generated_audio(workflow_kind, effective):
+        return
+    raise PandratorMcpError(
+        "validation_error",
+        "This procedure runs passive stages that change the text speech is "
+        "generated from, so its export plan would generate speech again, and "
+        "an export cannot contain new takes: they are assembled only after "
+        "review. Run the passive stages with final_stage 'generate_audio', "
+        "review and assemble the new run, then export it with its "
+        "generation_run_id. To export audio assembled earlier, plan that "
+        "export on its own with the run's generation_run_id, or keep the "
+        "original soundtrack with audio_mode 'preserve'.",
+        details={
+            "reason": "export_excludes_generation",
+            "workflow_kind": workflow_kind,
+            "passive_stages": list(arguments.passive_stages),
+        },
+    )
+
+
 def plan_orchestrated_workflow(
     runtime: McpRuntime,
     arguments: PlanOrchestratedWorkflowInput,
@@ -516,6 +586,26 @@ def plan_orchestrated_workflow(
             merged_output["generation_run_id"] = arguments.generation_run_id
             merged_output["audio_version_side"] = arguments.audio_version_side
         safe_overrides["output"] = merged_output
+        # The application flattens an export's sections in the order output,
+        # audio, subtitles, then applies the flat override keys, and the typed
+        # arguments sit in the output section, so later layers decide here too.
+        effective_output = dict(merged_output)
+        for layer in (
+            safe_overrides.get("audio"),
+            safe_overrides.get("subtitles"),
+            safe_overrides,
+        ):
+            if isinstance(layer, dict):
+                effective_output.update(
+                    {
+                        key: layer[key]
+                        for key in ("audio_mode", "export_mode")
+                        if key in layer
+                    }
+                )
+        _refuse_export_after_regeneration(
+            application, arguments, workflow_kind, effective_output
+        )
 
     final_plan_arguments = {
         "session_id": arguments.session_id,
