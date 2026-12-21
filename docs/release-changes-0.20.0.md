@@ -1,0 +1,42 @@
+# Pandrator 0.20.0 changes
+
+Changes since [0.19.1](release-notes-0.19.1.md). Artifact reads on large libraries no longer scan every artifact, MCP tool calls from different clients run side by side, local transcription checks for recordings that mix languages, and timing repair covers workflow-made voiceovers and continues interrupted passes from the right point.
+
+## Updating
+
+- **Migration 0098** adds three indexes to the artifact table, in creation order overall, per project and per kind (about 17 MB each and 45 seconds in all on a library of 78,411 artifacts). The first start copies the databases to `backups/pre-web-<date and time>` in the data folder before it migrates; on a large library the copy takes several minutes.
+- **Pandrator 0.19 cannot open the upgraded database**, because it does not know migration 0098. To go back, restore the copy.
+- **The Manager is unchanged** (0.9.34). **MCP 0.9.6** is new.
+
+## Speed on large libraries
+
+- **An artifact's details and the artifact list read only the rows they need.** Both filtered through a list of every artifact the user may see, so SQLite checked the visibility of every artifact first, reading about 720 MB per request on a library of 78,411 artifacts: the details of one artifact took 76 to 182 seconds with a cold cache and the list 25 to 39. With the visibility test applied to the rows a request reaches, and the new indexes, the details take 0.1 to 1.1 seconds and the list 0.1 to 0.35 seconds for every filter the MCP tools use. A list filtered to subtitle files still takes 7 to 10 seconds, bound by the size of their metadata. Audio previews, waveforms and video previews had the same pattern and are fixed the same way.
+- **Run history loads in about half the time** (8.5 to 4 seconds on the largest project measured): each run's summary is read with one JSON extraction instead of seven, and takes are counted from their index.
+- **A run's cost total no longer changes in its last digits between restarts.** It was summed in an order that depended on Python's hash seed.
+- **The activity list refreshes from compact job records.** Each refresh after a job finished, and the fallback poll every 15 seconds while the event stream is down, fetched every job's full inputs and results: 4.7 MB and 0.34 seconds for 40 jobs, almost all of it spent hiding secrets in data the list never shows. It now asks for the compact view, 25 KB in 2 ms. An expanded job still loads its details, provider receipt included, and loads them again whenever its status changes, also when it was collapsed meanwhile or still loading. `GET /api/v1/jobs` takes `view=full|compact` (default `full`), as the event snapshot does.
+
+## Speech recognition
+
+- **A transcription says when a recording mixes languages.** Parakeet TDT v3 takes no language input, so a bilingual recording came out as phonetic English, and the opening language probe hears only the first 15 seconds. After a local CrispASR transcription whose language was automatic, or that used Parakeet, Pandrator detects the language of up to eight stretches of speech of up to 15 seconds each, one per full minute of audio from two minutes up, with the same detector as the probe. When two languages each appear in two or more stretches, the transcript's metadata records it in `language_check` and a warning is logged. Quick Transcribe keeps the warning with the finished transcription, returns it as `warnings` and shows it above the transcript, where screen readers announce it.
+- **The check stays within a minute.** Every excerpt and every detection shares a 60-second budget after recognition; stretches it does not reach are counted as skipped, and a failed check never fails the transcription. The detector's 77 MB model is downloaded before recognition with the other models, with a "Downloading the language check model" step, and a recording known to be shorter than two minutes does not download it.
+- **Parakeet runs when the language probe is unsure.** An explicit Parakeet engine stopped with an error when the probe failed or scored below 0.70, although the language never reaches its decoder. It now goes ahead and records why the language is unknown. Qwen3, which does take a language, still refuses.
+- **Translation takes the first concrete source language** among the original, transcription and Whisper languages, instead of telling the model the source is "auto".
+- **The settings page no longer offers "Parakeet language detection"**, which CrispASR does not have. A stored choice of it behaves as Whisper.
+- **Quick Transcribe waits for the recognizers' language coverage.** It checks the chosen language against each engine's coverage and Qwen's timed languages, but allowed a transcription to start before that information had loaded. Transcribe now stays disabled meanwhile, with "Checking which languages the recognizers support…" beside it; if the information cannot be read, the server's own checks apply.
+
+## Timing repair
+
+- **A voiceover generated by a workflow can be repaired on request.** Repair was accepted only for a voiceover generated directly, so one made by a workflow, as MCP-made voiceovers are, could be previewed but never repaired, and an interrupted pass on it was never offered for continuation. A repair is now accepted once the workflow's job has finished; while it is still running the request is refused with "This voiceover's workflow is still running. Request a timing repair once the workflow has finished."
+- **A continued repair pass starts where an uninterrupted pass would have been.** When a pass was continued, its starting point was rebuilt with the original take of any block a repair had split, while the uninterrupted pass had placed its two shorter parts. With the default 100 ms block gap the two agree; with a 3-second minimum gap the continuation entered the next block 718 ms late, judged it beyond repair and left it as it was. The continuation now places an accepted split as its parts, as the repair did.
+- **Timing previews run beside exports and subtitle evidence.** A preview only reads a finished run, but it waited in the main worker lane: one was fifth in line behind other projects' speech generation. It still waits for unfinished work in its own project, whose takes it reads.
+
+## Audiobooks
+
+- **Trailing breath removal finds a breath followed by long silence.** A take with more than 0.4 seconds of silence after its last sound was never checked, however clear the inhale. On 2,060 real audiobook takes the change found one more breath and changed nothing else. A quiet sound less than 180 ms after a breath, such as a whispered word, is still treated as part of the breath and softened with it; the guide says so.
+
+## MCP 0.9.6
+
+- **Tool calls from different clients run side by side.** Every call held one process-wide lock for its whole length, so in a managed install, where one MCP process serves every client, one client's `pandrator_get_work` (which waits 25 seconds by default) held up every other client's calls, reads included. Stray output from a tool still never reaches the protocol stream, Windows included.
+- **`pandrator_list_artifacts` pages.** It reached only the first 100 artifacts of a list; it now takes `offset` and returns `next_offset`. Each page reads the list as it stands, so an artifact made or removed between pages shifts the rest by one.
+- **Downloads no longer block the client.** `pandrator_download_artifact` held the client's connection for the whole file, so every other request waited until it arrived. The file now streams on a connection of its own, the local sign-in keeps its address pinning, and a request sent with an older sign-in no longer discards a newer one. A second download to the same file, including the same name in another case or Unicode form, is refused with a retryable `state_conflict` while the first is still writing.
+- **An orchestrated export of new speech is refused before the passive work.** `pandrator_plan_orchestrated_workflow` with passive stages and a final export of generated speech was refused by the application (`export_excludes_generation`) only after the passive stages had run. It is now refused up front with the same reason and advice; flat override keys count as the application counts them, and exports that keep the original soundtrack, subtitle exports and procedures ending at `generate_audio` are planned as before.
