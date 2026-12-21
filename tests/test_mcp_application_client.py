@@ -643,15 +643,33 @@ class ApplicationClientTests(unittest.TestCase):
                     ".caf\u00e9.bin.part",
                 ):
                     with self.subTest(name=name):
-                        with self.assertRaises(PandratorMcpError) as captured:
-                            client.download_artifact(
-                                "artifact-1",
-                                Path(directory) / name,
-                                expected_size=len(content),
-                                expected_hash=digest,
-                            )
-                        self.assertEqual("state_conflict", captured.exception.code)
-                        self.assertTrue(captured.exception.retryable)
+                        # Off the test thread, so a call that waits for the
+                        # first download fails the test instead of hanging it.
+                        refused: dict[str, Any] = {}
+
+                        def second(name: str = name, refused: dict[str, Any] = refused) -> None:
+                            try:
+                                client.download_artifact(
+                                    "artifact-1",
+                                    Path(directory) / name,
+                                    expected_size=len(content),
+                                    expected_hash=digest,
+                                )
+                            except Exception as error:
+                                refused["error"] = error
+
+                        attempt = threading.Thread(target=second, daemon=True)
+                        attempt.start()
+                        attempt.join(5)
+                        self.assertFalse(
+                            attempt.is_alive(),
+                            "waited for the first download instead of refusing",
+                        )
+                        caught = refused.get("error")
+                        self.assertIsInstance(caught, PandratorMcpError)
+                        assert isinstance(caught, PandratorMcpError)
+                        self.assertEqual("state_conflict", caught.code)
+                        self.assertTrue(caught.retryable)
             finally:
                 release.set()
                 worker.join(timeout=10)
