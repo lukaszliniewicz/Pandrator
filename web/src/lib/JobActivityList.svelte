@@ -1,6 +1,6 @@
 <script lang="ts">
   import { apiTimestamp } from './run-metrics';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { errorMessage } from './errors';
   import {
@@ -193,6 +193,20 @@
       loading[id] = false;
     }
   }
+
+  // The list holds compact records without a job's details, so an expanded
+  // job reloads its logs and provider receipt whenever its status changes:
+  // a receipt that did not exist yet when it was expanded appears once the
+  // provider has answered.
+  const seenStatus: Record<string, string> = {};
+  $effect(() => {
+    for (const job of jobs) {
+      const previous = seenStatus[job.id];
+      seenStatus[job.id] = job.status;
+      if (previous !== undefined && previous !== job.status && expanded[job.id])
+        untrack(() => void loadLogs(job.id, true));
+    }
+  });
 
   async function toggle(id: string) {
     expanded[id] = !expanded[id];
