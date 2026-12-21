@@ -395,7 +395,9 @@ class ApplicationClientTests(unittest.TestCase):
         class BlockingResponse(FakeResponse):
             def iter_content(self, chunk_size: int):
                 started.set()
-                release.wait(10)
+                # Held until the test releases it, never on a timer, so a
+                # check cannot run after the stream let itself go.
+                release.wait()
                 yield from super().iter_content(chunk_size)
 
         stream_session = FakeSession([BlockingResponse(200, body=content)])
@@ -431,17 +433,17 @@ class ApplicationClientTests(unittest.TestCase):
                 except Exception as error:
                     outcome["error"] = error
 
-            worker = threading.Thread(target=download)
-            worker.start()
-            self.assertTrue(started.wait(5), "the download did not start streaming")
             request: dict[str, Any] = {}
 
             def read_capabilities() -> None:
                 request["capabilities"] = client.capabilities()
 
-            reader = threading.Thread(target=read_capabilities)
-            reader.start()
+            worker = threading.Thread(target=download, daemon=True)
+            reader = threading.Thread(target=read_capabilities, daemon=True)
             try:
+                worker.start()
+                self.assertTrue(started.wait(5), "the download did not start streaming")
+                reader.start()
                 reader.join(timeout=5)
                 self.assertFalse(
                     reader.is_alive(),
@@ -450,7 +452,8 @@ class ApplicationClientTests(unittest.TestCase):
             finally:
                 release.set()
                 worker.join(timeout=10)
-                reader.join(timeout=10)
+                if reader.ident is not None:
+                    reader.join(timeout=10)
             self.assertEqual({"schema_version": "1"}, request.get("capabilities"))
             self.assertNotIn("error", outcome)
             self.assertFalse(worker.is_alive())
@@ -599,7 +602,9 @@ class ApplicationClientTests(unittest.TestCase):
         class BlockingResponse(FakeResponse):
             def iter_content(self, chunk_size: int):
                 started.set()
-                release.wait(10)
+                # Held until the test releases it, never on a timer, so a
+                # check cannot run after the stream let itself go.
+                release.wait()
                 yield from super().iter_content(chunk_size)
 
         stream_session = FakeSession([BlockingResponse(200, body=content)])
@@ -624,9 +629,9 @@ class ApplicationClientTests(unittest.TestCase):
                 except Exception as error:
                     outcome["error"] = error
 
-            worker = threading.Thread(target=download)
-            worker.start()
+            worker = threading.Thread(target=download, daemon=True)
             try:
+                worker.start()
                 self.assertTrue(started.wait(5), "the download did not start streaming")
                 # The same path spelled differently, the same name in another
                 # case or Unicode form, and a destination that is the first
