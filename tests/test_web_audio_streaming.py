@@ -596,6 +596,26 @@ class TrailingBreathTests(unittest.TestCase):
         stereo[:, 1] = 0
         self.assertIsNone(detect_tail(stereo.tobytes(), rate, 2))
 
+    def test_a_breath_followed_by_long_silence_is_still_found(self):
+        rate = 24000
+        t = np.arange(rate // 2) / rate
+        voice = 6000 * np.sin(2 * np.pi * 180 * t)
+        pause = np.zeros(rate // 4)
+        noise = np.random.default_rng(73).normal(size=t.size)
+        breath = np.convolve(noise, [75, 120, 75], mode="same") * np.sin(np.pi * t * 2) ** 2
+        for seconds in (0.6, 1.5):
+            with self.subTest(trailing_silence=seconds):
+                silence = np.zeros(round(rate * seconds))
+                take = np.concatenate([voice, pause, breath, silence]).astype("<i2").tobytes()
+                bounds = detect_tail(take, rate, 1)
+                assert bounds is not None
+                self.assertGreaterEqual(bounds[0], voice.size)
+                self.assertLessEqual(bounds[1], voice.size + pause.size + breath.size + rate // 25)
+                muted = np.frombuffer(apply_tail(take, rate, 1, bounds), "<i2")
+                center = voice.size + pause.size + breath.size // 2
+                np.testing.assert_array_equal(muted[center - rate // 20 : center + rate // 20], 0)
+                self.assertEqual(muted[: voice.size].tobytes(), take[: 2 * voice.size])
+
     def test_stereo_ramps_are_continuous_across_chunk_boundaries(self):
         frames = np.tile(np.array([1000, -1000], dtype="<i2"), (1000, 1))
         result = b"".join(

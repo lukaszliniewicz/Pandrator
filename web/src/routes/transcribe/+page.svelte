@@ -31,6 +31,9 @@
 
   let configuredEngine = $state('');
   let capabilities = $state<RuntimeCapabilities>({});
+  // The language checks below read the capabilities, so a request waits for
+  // them; when they cannot be read the server's own checks still apply.
+  let capabilitiesPending = $state(true);
   let mode = $state<'upload' | 'record'>('upload');
   let file = $state<File | null>(null);
   let previewUrl = $state('');
@@ -255,7 +258,10 @@
       .then((value) => {
         capabilities = value;
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        capabilitiesPending = false;
+      });
     void speechRecognitionApi
       .catalogue()
       .then((catalogue) => {
@@ -512,11 +518,21 @@
     </fieldset>
     {#if languageProblem}<p class="mt-3 text-sm text-red-600" role="alert">
         {languageProblem}
+      </p>{:else if capabilitiesPending && file}<p
+        class="muted mt-3 inline-flex items-center gap-2 text-sm"
+        role="status"
+      >
+        <LoaderCircle size={15} class="animate-spin" /> Checking which languages the
+        recognizers support…
       </p>{/if}
     <div class="mt-6 flex flex-wrap items-center gap-4">
       <button
         class="action inline-flex items-center gap-2"
-        disabled={!file || busy || recording || Boolean(languageProblem)}
+        disabled={!file ||
+          busy ||
+          recording ||
+          capabilitiesPending ||
+          Boolean(languageProblem)}
         onclick={transcribe}
       >
         {#if uploading}<LoaderCircle size={17} class="animate-spin" /> Uploading…
