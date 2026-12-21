@@ -586,16 +586,23 @@ def plan_orchestrated_workflow(
             merged_output["generation_run_id"] = arguments.generation_run_id
             merged_output["audio_version_side"] = arguments.audio_version_side
         safe_overrides["output"] = merged_output
-        # The application applies flat override keys after the output
-        # section and the typed arguments, so they decide here too.
-        effective_output = {
-            **merged_output,
-            **{
-                key: safe_overrides[key]
-                for key in ("audio_mode", "export_mode")
-                if key in safe_overrides
-            },
-        }
+        # The application flattens an export's sections in the order output,
+        # audio, subtitles, then applies the flat override keys, and the typed
+        # arguments sit in the output section, so later layers decide here too.
+        effective_output = dict(merged_output)
+        for layer in (
+            safe_overrides.get("audio"),
+            safe_overrides.get("subtitles"),
+            safe_overrides,
+        ):
+            if isinstance(layer, dict):
+                effective_output.update(
+                    {
+                        key: layer[key]
+                        for key in ("audio_mode", "export_mode")
+                        if key in layer
+                    }
+                )
         _refuse_export_after_regeneration(
             application, arguments, workflow_kind, effective_output
         )

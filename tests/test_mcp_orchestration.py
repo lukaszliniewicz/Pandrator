@@ -278,6 +278,16 @@ class OrchestrationToolTests(unittest.TestCase):
                 },
                 None,
             ),
+            # A nested audio section is flattened after the output section.
+            (
+                "voiceover",
+                {
+                    "passive_stages": ("translation",),
+                    "audio_mode": "preserve",
+                    "overrides": {"audio": {"audio_mode": "mixed"}},
+                },
+                None,
+            ),
         )
         for workflow_kind, fields, saved_audio_mode in refused:
             with self.subTest(workflow_kind=workflow_kind, fields=fields):
@@ -311,6 +321,15 @@ class OrchestrationToolTests(unittest.TestCase):
                     "passive_stages": ("translation",),
                     "audio_mode": "dubbing_only",
                     "overrides": {"audio_mode": "preserve"},
+                },
+                None,
+            ),
+            (
+                "voiceover",
+                {
+                    "passive_stages": ("translation",),
+                    "audio_mode": "mixed",
+                    "overrides": {"audio": {"audio_mode": "preserve"}},
                 },
                 None,
             ),
