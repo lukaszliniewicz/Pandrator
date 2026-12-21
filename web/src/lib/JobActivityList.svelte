@@ -172,9 +172,9 @@
   }
 
   // A load whose answer went stale while it ran (a status change, or a
-  // forced reload asked for during it). Once it settles, an expanded job
-  // loads again and a collapsed one drops what it loaded, so opening it
-  // later loads afresh.
+  // forced reload asked for during it). Once it settles, its receipt is
+  // dropped; an expanded job loads again and a collapsed one drops its logs
+  // too, so opening it later loads afresh.
   const reloadAfter: Record<string, boolean> = {};
 
   async function loadLogs(id: string, force = false) {
@@ -203,6 +203,7 @@
       loading[id] = false;
       if (reloadAfter[id]) {
         reloadAfter[id] = false;
+        delete providerEffects[id];
         if (expanded[id]) void loadLogs(id, true);
         else delete logs[id];
       }
@@ -212,9 +213,9 @@
   // The list holds compact records without a job's details, so an expanded
   // job reloads its logs and provider receipt whenever its status changes:
   // a receipt that did not exist yet when it was expanded appears once the
-  // provider has answered. A collapsed job's loaded details are dropped
-  // instead (or, while a load runs, its answer), so opening it again loads
-  // them afresh.
+  // provider has answered. A collapsed job's receipt and logs are dropped
+  // instead (or, while a load runs, its answer once it settles), so opening
+  // it again shows nothing stale and loads them afresh.
   const seenStatus: Record<string, string> = {};
   $effect(() => {
     for (const job of jobs) {
@@ -224,6 +225,7 @@
       if (expanded[job.id]) untrack(() => void loadLogs(job.id, true));
       else
         untrack(() => {
+          delete providerEffects[job.id];
           if (loading[job.id]) reloadAfter[job.id] = true;
           else delete logs[job.id];
         });
