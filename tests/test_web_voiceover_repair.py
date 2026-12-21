@@ -56,22 +56,35 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.database.dispose()
         self.temporary.cleanup()
 
-    def plan(self, *, enabled=True, previous=False, groups=1, tail=(), record=None):
+    def plan(
+        self,
+        *,
+        enabled=True,
+        previous=False,
+        groups=1,
+        tail=(),
+        record=None,
+        cue_times=((0, 3000), (5000, 8000)),
+        stride=10000,
+        audio=None,
+    ):
         """Build one voiceover fixture.
 
         ``record`` builds the same plan in another session and returns its
         ids, so one test can compare two passes over identical fixtures.
+        ``cue_times`` and ``stride`` place the two cues of each two-cue block
+        and the start of the next one; ``audio`` adds audio settings.
         """
         owner = record or self.record
         cues = []
         if previous:
             cues.append((0, 2000, "An earlier complete sentence."))
         for index in range(groups):
-            start = (3000 if previous else 0) + index * 10000
+            start = (3000 if previous else 0) + index * stride
             cues.extend(
                 [
-                    (start, start + 3000, self.first),
-                    (start + 5000, start + 8000, self.second),
+                    (start + cue_times[0][0], start + cue_times[0][1], self.first),
+                    (start + cue_times[1][0], start + cue_times[1][1], self.second),
                 ]
             )
         cues.append(
@@ -158,6 +171,7 @@ class VoiceoverRepairTests(unittest.TestCase):
                     "audio": {
                         "synchronization_speed": 1.2,
                         "synchronization_delay_ms": 0,
+                        **(audio or {}),
                     },
                     "text": {"llm_tts_optimization": False},
                 },
@@ -483,28 +497,34 @@ class VoiceoverRepairTests(unittest.TestCase):
 
         return self.after_next_acceptance(stop)
 
-    def uninterrupted_explicit_pass(self, *, groups=2):
-        """One completed explicit pass over a fixture of its own."""
+    def uninterrupted_explicit_pass(self, *, groups=2, plan_options=None, synth=None):
+        """One completed explicit pass over a fixture of its own.
+
+        ``synth`` is a factory, called once for generation and once for the
+        repair, so a counting synthesiser starts afresh in each.
+        """
 
         record = self.second_fixture()
         _revision, _segments, run_id = self.plan(
-            enabled=False, groups=groups, record=record
+            enabled=False, groups=groups, record=record, **(plan_options or {})
         )
-        self.generate(run_id=run_id)
+        self.generate(run_id=run_id, synth=synth() if synth else None)
         self.repair_service().request_timing_repair(run_id)
-        job, result = self.run_queued_repair_job()
+        job, result = self.run_queued_repair_job(synth=synth() if synth else None)
         self.complete_repair_job(job, result)
         return record, run_id, result
 
-    def interrupted_explicit_pass(self, *, groups=2):
+    def interrupted_explicit_pass(self, *, groups=2, plan_options=None, synth=None):
         """Generate a fixture and stop its explicit pass after one acceptance."""
 
-        self.plan(enabled=False, groups=groups)
-        self.generate()
+        self.plan(enabled=False, groups=groups, **(plan_options or {}))
+        self.generate(synth=synth() if synth else None)
         event = threading.Event()
         self.repair_service().request_timing_repair(self.run_id)
         with self.stop_after_next_acceptance(event):
-            job, result = self.run_queued_repair_job(event=event)
+            job, result = self.run_queued_repair_job(
+                event=event, synth=synth() if synth else None
+            )
         self.fail_as_lost_lease(job)
         return job, result
 
@@ -1180,6 +1200,75 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.assertEqual(2, batches[0]["repair_batch"]["attempt_count"])
         self.assertEqual(2, batches[0]["repair_batch"]["applied_count"])
         self.assertEqual("completed", batches[0]["repair_batch"]["status"])
+
+    def overrunning_split_synth(self):
+        """Takes for a block whose original audio ends after its slot does.
+
+        The first two-cue block's take is 9.5 s, the second's 7 s, and a
+        single-cue take (a split child) is 0.2 s.  Used with
+        ``OVERRUNNING_SPLIT_PLAN``, the 3 s block gap makes the first block's
+        original take end after the next block starts, while its two children
+        end exactly where that block starts.
+        """
+
+        two_cue_takes = iter([9500, 7000])
+
+        def synth(text, *_args, **_kwargs):
+            if self.first in text and self.second in text:
+                duration = next(two_cue_takes, 7000)
+            elif self.first in text or self.second in text:
+                duration = 200
+            else:
+                duration = 1000
+            return Sine(440).to_audio_segment(duration=duration)
+
+        return synth
+
+    OVERRUNNING_SPLIT_PLAN = {
+        "cue_times": ((0, 3000), (7000, 10000)),
+        "stride": 10200,
+        "audio": {"synchronization_min_block_gap_ms": 3000},
+    }
+
+    def test_continuation_after_a_split_that_ended_a_slot_early_repairs_the_next_block(
+        self,
+    ):
+        # The first block's original take overruns its slot, so placing it as
+        # the original would push the next block in late, and a block that
+        # enters late is never split.  The accepted split placed the first
+        # block as its two short children, so the continuation must too.
+        options = {
+            "plan_options": self.OVERRUNNING_SPLIT_PLAN,
+            "synth": self.overrunning_split_synth,
+        }
+        baseline, _run, baseline_result = self.uninterrupted_explicit_pass(**options)
+        self.assertEqual(2, baseline_result["repaired_blocks"])
+
+        job, stopped = self.interrupted_explicit_pass(**options)
+        self.assertEqual(1, stopped["repaired_blocks"])
+        self.assertFalse(stopped["repair_completed"])
+        self.repair_service().request_timing_repair(self.run_id)
+        second_job, continued_result = self.run_queued_repair_job(
+            synth=self.overrunning_split_synth()
+        )
+        self.complete_repair_job(second_job, continued_result)
+
+        self.assertTrue(continued_result["repair_completed"])
+        self.assertEqual(1, continued_result["repaired_blocks"])
+        self.assertEqual(
+            [
+                (operation.get("source_block_ordinal"), operation.get("repair_status"))
+                for operation in self.pass_revisions(baseline.id)
+            ],
+            [
+                (operation.get("source_block_ordinal"), operation.get("repair_status"))
+                for operation in self.pass_revisions()
+            ],
+        )
+        self.assertEqual(
+            self.active_state(self.active(baseline.id)),
+            self.active_state(self.active()),
+        )
 
     def test_continuation_requested_on_the_active_child_continues_the_same_pass(self):
         job, stopped = self.interrupted_explicit_pass()
@@ -3152,3 +3241,85 @@ def test_continuation_adopts_each_blocks_refreshed_take_in_a_shared_group(monkey
     )
     assert state is not None
     assert root_group.paths == [Path("new-1.wav"), Path("new-2.wav")]
+
+
+def _split_continuation(monkeypatch, *, shared_child_group):
+    """``_continuation_state`` over one accepted split, with placement faked.
+
+    The first root block (``s0``) was split into ``c0a`` and ``c0b``; the
+    continuation resumes after it.  A take lasts the number of milliseconds
+    its file name says, and each placement adds a 100 ms gap before another
+    block, as placement does.  Returns the state and the placements made.
+    """
+
+    from contextlib import nullcontext
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from pandrator.web import voiceover_repair as vr
+
+    def block(identifier):
+        return SimpleNamespace(id=identifier)
+
+    original = vr.TimingGroup([block("s0")], [Path("take-10500.wav")], 0, 10000, [0, 1])
+    following = vr.TimingGroup([block("s1")], [Path("take-1000.wav")], 10200, 12000, [2])
+    left = vr.TimingGroup([block("c0a")], [Path("take-200.wav")], 0, 3000, [0])
+    right_blocks = [block("c0b")] + ([block("other")] if shared_child_group else [])
+    right = vr.TimingGroup(
+        right_blocks,
+        [Path("take-200.wav")] * len(right_blocks),
+        7000,
+        10000,
+        [1],
+    )
+    placements = []
+
+    def advance(group, cursor, slot_end, _settings, _work, _cancel, **kwargs):
+        has_next = kwargs["has_next_block"]
+        placed = cursor + sum(int(path.stem.split("-")[1]) for path in group.paths)
+        placed += 100 if has_next else 0
+        placements.append((group.segments[0].id, slot_end, has_next))
+        return max(slot_end, max(cursor, group.start_ms) + (placed - cursor)), 0, 0
+
+    monkeypatch.setattr(vr, "advance_timing", advance)
+    monkeypatch.setattr(
+        vr,
+        "_lineage_descendants",
+        lambda *_args: {"s0": ["c0a", "c0b"], "s1": ["s1"]},
+    )
+    active = [left, right, following]
+    monkeypatch.setattr(vr, "_load_groups", lambda *_args, **_kwargs: (active, {}))
+    handler = SimpleNamespace(database=SimpleNamespace(session=nullcontext))
+    state = vr._continuation_state(
+        handler,
+        SimpleNamespace(active_run_id="active", resume_after_source_id="s0"),
+        "root",
+        [original, following],
+        {},
+        Path("."),
+        None,
+    )
+    return state, placements
+
+
+def test_continuation_places_an_accepted_split_as_its_children(monkeypatch):
+    state, placements = _split_continuation(monkeypatch, shared_child_group=False)
+
+    # Left child against the right child's start, the right against the next
+    # root block's start, as the acceptance placed them.
+    assert placements == [("c0a", 7000, True), ("c0b", 10200, True)]
+    # The original's 10.5 s take would end at 10600; the children end at the
+    # next block's start.
+    assert state is not None
+    assert state.cursor == 10200
+    assert state.entry_cursors == {0: 0}
+
+
+def test_continuation_keeps_the_original_take_when_a_child_shares_a_group(monkeypatch):
+    state, placements = _split_continuation(monkeypatch, shared_child_group=True)
+
+    # A child that shares an active group with a block of another original
+    # cannot be placed apart from it, so the original take stays in place.
+    assert placements == [("s0", 10200, True)]
+    assert state is not None
+    assert state.cursor == 10600
