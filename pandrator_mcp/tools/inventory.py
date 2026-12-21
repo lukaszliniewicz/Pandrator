@@ -11,6 +11,7 @@ from ..schemas import (
     ProviderStatusInput,
     VoiceCatalogInput,
 )
+from ..schemas.inventory import MAX_ARTIFACT_LIST_OFFSET
 
 
 def _safe_subtitle_diagnostics(value: object) -> dict[str, Any]:
@@ -111,11 +112,20 @@ def list_artifacts(
     payload = runtime.require_application().list_artifacts(
         session_id=arguments.session_id,
         limit=arguments.limit,
+        offset=arguments.offset,
         summary=True,
         **({"role": arguments.role} if arguments.role else {}),
         **({"kind": arguments.kind} if arguments.kind else {}),
     )
     source = payload.get("items")
+    next_offset = (
+        arguments.offset + len(source)
+        if isinstance(source, list) and len(source) == arguments.limit
+        else None
+    )
+    if next_offset is not None and next_offset > MAX_ARTIFACT_LIST_OFFSET:
+        # A page past the input ceiling could not be requested.
+        next_offset = None
     items: list[dict[str, Any]] = []
     if isinstance(source, list):
         for item in source:
@@ -154,7 +164,12 @@ def list_artifacts(
             )
             if len(items) >= arguments.limit:
                 break
-    return {"schema_version": "1", "items": items}
+    return {
+        "schema_version": "1",
+        "items": items,
+        "offset": arguments.offset,
+        "next_offset": next_offset,
+    }
 
 
 def provider_status(

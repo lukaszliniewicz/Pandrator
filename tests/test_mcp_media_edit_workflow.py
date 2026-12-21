@@ -151,8 +151,8 @@ class _Application:
         self.calls.append(("runs", session_id, limit))
         return {"items": self.runs}
 
-    def list_artifacts(self, *, session_id=None, limit=50):
-        self.calls.append(("artifacts", session_id, limit))
+    def list_artifacts(self, *, session_id=None, limit=50, offset=0):
+        self.calls.append(("artifacts", session_id, limit, offset))
         return {"items": self.artifacts}
 
     def list_work(self, *, session_id=None, kinds=(), states=(), limit=50):
