@@ -960,7 +960,10 @@ class WorkService:
     def event_bounds_in_session(session: Session) -> EventBounds:
         with session.no_autoflush:
             oldest, latest = session.execute(
-                select(func.min(JobEvent.id), func.max(JobEvent.id))
+                select(
+                    select(func.min(JobEvent.id)).scalar_subquery(),
+                    select(func.max(JobEvent.id)).scalar_subquery(),
+                )
             ).one()
         return EventBounds(
             oldest=int(oldest or 0),

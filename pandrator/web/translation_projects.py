@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -210,9 +211,9 @@ def _validate_new_source_checkpoint_choice(
         )
 
 
-def _composition_hash(
-    artifact: Artifact,
-    revision: DocumentRevision | None,
+def _composition_hash_from_values(
+    metadata_json: Mapping[str, Any] | None,
+    revision_settings_hash: str | None,
 ) -> str | None:
     """The composition hash a save of this artifact was made under, or None.
 
@@ -221,12 +222,34 @@ def _composition_hash(
     composition hash: reporting live settings here would change the answer
     when a settings edit did not change the revision at all.
     """
-    stored = (artifact.metadata_json or {}).get("composition_hash")
+    stored = (metadata_json or {}).get("composition_hash")
     if isinstance(stored, str) and stored:
         return stored
-    if revision is not None and revision.settings_hash:
-        return revision.settings_hash
+    if revision_settings_hash:
+        return revision_settings_hash
     return None
+
+
+def selected_translation_payload_values(
+    *,
+    artifact_id: str,
+    content_hash: str | None,
+    metadata_json: Mapping[str, Any] | None,
+    revision_number: int | None,
+    revision_settings_hash: str | None,
+) -> dict[str, Any]:
+    """The selected translation's identity, from already read row values."""
+    revision_id = str((metadata_json or {}).get("revision_id") or "") or None
+    return {
+        "artifact_id": artifact_id,
+        "revision_id": revision_id,
+        "revision": revision_number,
+        "content_hash": content_hash,
+        "composition_hash": _composition_hash_from_values(
+            metadata_json,
+            revision_settings_hash,
+        ),
+    }
 
 
 def selected_translation_payload(
@@ -237,13 +260,13 @@ def selected_translation_payload(
         return None
     revision_id = str((artifact.metadata_json or {}).get("revision_id") or "") or None
     revision = session.get(DocumentRevision, revision_id) if revision_id else None
-    return {
-        "artifact_id": artifact.id,
-        "revision_id": revision_id,
-        "revision": revision.revision_number if revision is not None else None,
-        "content_hash": artifact.content_hash,
-        "composition_hash": _composition_hash(artifact, revision),
-    }
+    return selected_translation_payload_values(
+        artifact_id=artifact.id,
+        content_hash=artifact.content_hash,
+        metadata_json=artifact.metadata_json,
+        revision_number=revision.revision_number if revision is not None else None,
+        revision_settings_hash=revision.settings_hash if revision is not None else None,
+    )
 
 
 def selected_translation_artifact(

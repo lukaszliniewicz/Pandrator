@@ -32,6 +32,7 @@ from pandrator.web.models import (
     GenerationRun,
     GenerationSegment,
     Job,
+    JobEvent,
     utcnow,
 )
 from pandrator.web.sessions import SessionService
@@ -901,6 +902,30 @@ SETTINGS = {
         "tts_concurrent_requests": 3,
     }
 }
+
+
+def test_event_bounds_in_session_reads_empty_and_nonempty_windows(case):
+    with case.database.snapshot_session() as session:
+        empty = case.work.event_bounds_in_session(session)
+    assert (empty.oldest, empty.latest, empty.retained_after) == (0, 0, 0)
+
+    with case.database.session() as session:
+        first = JobEvent(event_type="job.progress", payload_json={"n": 1})
+        session.add(first)
+        session.flush()
+        first_id = first.id
+        last = JobEvent(event_type="job.log", payload_json={"n": 2})
+        session.add(last)
+        session.flush()
+        last_id = last.id
+
+    with case.database.snapshot_session() as session:
+        bounds = case.work.event_bounds_in_session(session)
+    assert (bounds.oldest, bounds.latest, bounds.retained_after) == (
+        first_id,
+        last_id,
+        max(0, first_id - 1),
+    )
 
 
 def test_plan_estimate_says_no_history_without_a_matching_run(case):

@@ -6,7 +6,7 @@ import json
 from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from pandrator.logic.speech_performance import copy_record
 
@@ -406,13 +406,8 @@ def prepare_segment_edit_targets(
 
 
 def selected_text(services, session_id: str) -> dict[str, Any] | None:
-    workflow = services.workflows.snapshot(session_id)
-    stage = next(
-        (item for item in workflow["stages"] if item["key"] == "generate_audio"), None
-    )
-    return (
-        dict(stage["resolved_input"]) if stage and stage.get("resolved_input") else None
-    )
+    resolved = services.workflows.generation_input(session_id)
+    return dict(resolved) if resolved else None
 
 
 def planning_settings(services, session_id: str, *, final_optimization: bool = False) -> dict[str, Any]:
@@ -552,18 +547,33 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
             assert_session_idle(session, session_id, include_editing_dispatches=False)
         except RevisionConflict as error:
             generation_blocked = str(error)
-        longest = max(
-            (
-                len(row.optimized_text or row.text)
-                for row in session.scalars(
-                    select(m.GenerationSegment).where(
-                        m.GenerationSegment.plan_revision_id
-                        == (active.id if active else ""),
-                        m.GenerationSegment.removed.is_(False),
+        blocks = m.generation_blocks_table
+        longest = int(
+            session.scalar(
+                select(
+                    func.max(
+                        func.length(
+                            func.coalesce(
+                                func.nullif(blocks.c.optimized_text, ""),
+                                blocks.c.text,
+                            )
+                        )
                     )
                 )
-            ),
-            default=0,
+                .select_from(
+                    m.generation_revision_blocks_table.join(
+                        blocks,
+                        m.generation_revision_blocks_table.c.block_id
+                        == blocks.c.id,
+                    )
+                )
+                .where(
+                    m.generation_revision_blocks_table.c.revision_id
+                    == (active.id if active else ""),
+                    m.generation_revision_blocks_table.c.removed.is_(False),
+                )
+            )
+            or 0
         )
         limit = (
             int(settings.get("speech_block_max_chars") or 220)

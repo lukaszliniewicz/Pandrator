@@ -8,13 +8,15 @@ from pandrator.web.jobs import JobQueue
 from pandrator.web.media_edit import MediaEditService
 from pandrator.web.models import (
     Artifact,
+    ArtifactEdge,
     OutcomePlan,
     SessionSetting,
     SessionSource,
     SessionStageSelection,
     SourceAsset,
 )
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
+from pandrator.web.workflows import WorkflowService, _correction_output_descends_from
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -331,6 +333,139 @@ class CorrectionChainFreshnessTests(unittest.TestCase):
         resolved = self.workflow.resolve_stage(session_id, "generate_audio")
 
         self.assertEqual(edited_subtitles_id, resolved.source_artifact_id)
+
+    def test_correction_ancestry_ignores_parents_outside_the_session(self):
+        session_a = self._session()
+        session_b = self._session()
+        with self.database.session() as session:
+            owner_a = resolve_artifact_ownership(session, session_id=session_a)
+            owner_b = resolve_artifact_ownership(session, session_id=session_b)
+
+            def add(owner, session_id, name):
+                artifact = Artifact(
+                    workspace_id=owner.workspace_id,
+                    project_id=owner.project_id,
+                    session_id=session_id,
+                    kind="srt",
+                    role="correction",
+                    relative_path=f"ancestry/{session_id}/{name}.srt",
+                )
+                session.add(artifact)
+                session.flush()
+                return artifact
+
+            ancestor = add(owner_a, session_a, "ancestor")
+            mid = add(owner_a, session_a, "mid")
+            external = add(owner_b, session_b, "external")
+            output_foreign = add(owner_a, session_a, "output-foreign")
+            output_internal = add(owner_a, session_a, "output-internal")
+            session.add_all(
+                [
+                    ArtifactEdge(
+                        parent_artifact_id=ancestor.id,
+                        child_artifact_id=external.id,
+                    ),
+                    ArtifactEdge(
+                        parent_artifact_id=external.id,
+                        child_artifact_id=output_foreign.id,
+                    ),
+                    ArtifactEdge(
+                        parent_artifact_id=external.id,
+                        child_artifact_id=output_internal.id,
+                    ),
+                    ArtifactEdge(
+                        parent_artifact_id=ancestor.id,
+                        child_artifact_id=mid.id,
+                    ),
+                    ArtifactEdge(
+                        parent_artifact_id=mid.id,
+                        child_artifact_id=output_internal.id,
+                    ),
+                ]
+            )
+            session.flush()
+            self.assertFalse(
+                _correction_output_descends_from(
+                    session,
+                    ancestor=ancestor,
+                    output=output_foreign,
+                    session_id=session_a,
+                )
+            )
+            self.assertTrue(
+                _correction_output_descends_from(
+                    session,
+                    ancestor=ancestor,
+                    output=output_internal,
+                    session_id=session_a,
+                )
+            )
+
+    def test_correction_ancestry_stops_at_the_edge_limit(self):
+        session_id = self._session()
+        external_session_id = self._session()
+        with self.database.session() as session:
+            owner = resolve_artifact_ownership(session, session_id=session_id)
+            external_owner = resolve_artifact_ownership(
+                session, session_id=external_session_id
+            )
+
+            def add(artifact_owner, artifact_session_id, name):
+                artifact = Artifact(
+                    workspace_id=artifact_owner.workspace_id,
+                    project_id=artifact_owner.project_id,
+                    session_id=artifact_session_id,
+                    kind="srt",
+                    role="correction",
+                    relative_path=f"ancestry/{artifact_session_id}/{name}.srt",
+                )
+                session.add(artifact)
+                session.flush()
+                return artifact
+
+            parents = [
+                add(owner, session_id, f"parent-{index}") for index in range(513)
+            ]
+            external_parents = [
+                add(external_owner, external_session_id, f"external-{index}")
+                for index in range(8)
+            ]
+            ancestor = parents[0]
+            within = add(owner, session_id, "within-limit")
+            beyond = add(owner, session_id, "beyond-limit")
+            session.add_all(
+                [
+                    ArtifactEdge(
+                        parent_artifact_id=parent.id,
+                        child_artifact_id=within.id,
+                    )
+                    for parent in [*parents[:512], *external_parents]
+                ]
+                + [
+                    ArtifactEdge(
+                        parent_artifact_id=parent.id,
+                        child_artifact_id=beyond.id,
+                    )
+                    for parent in parents
+                ]
+            )
+            session.flush()
+            self.assertTrue(
+                _correction_output_descends_from(
+                    session,
+                    ancestor=ancestor,
+                    output=within,
+                    session_id=session_id,
+                )
+            )
+            self.assertFalse(
+                _correction_output_descends_from(
+                    session,
+                    ancestor=ancestor,
+                    output=beyond,
+                    session_id=session_id,
+                )
+            )
 
 
 if __name__ == "__main__":

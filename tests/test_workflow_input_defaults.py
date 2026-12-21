@@ -7,12 +7,19 @@ import unittest
 import uuid
 import wave
 
+from sqlalchemy import select
+
 from pandrator.web.api import create_app
 from pandrator.web.artifact_selection import choose_artifact
 from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import Artifact, OutcomePlan, SessionRecord
+from pandrator.web.models import (
+    Artifact,
+    GenerationSegment,
+    OutcomePlan,
+    SessionRecord,
+)
 from pandrator.web.outcome_plans import resolve_workflow_inputs
-from pandrator.web.speech_plan_workspace import speech_plan_status
+from pandrator.web.speech_plan_workspace import selected_text, speech_plan_status
 from pandrator.web.workflow_inputs import get_workflow_inputs
 from pandrator.web.workflow_prerequisites import WorkflowPrerequisiteService
 
@@ -186,6 +193,10 @@ class WorkflowInputDefaultsIntegrationTests(unittest.TestCase):
             manifest["consumers"]["generation"]["artifact"]["artifact_id"],
         )
         self.assertEqual(transcription.id, generation_stage["resolved_input"]["artifact_id"])
+        self.assertEqual(
+            generation_stage["resolved_input"],
+            selected_text(self.services, session_id),
+        )
         self.assertEqual(transcription.id, status["current_input"]["artifact_id"])
         self.assertEqual("transcription", status["current_input"]["role"])
         self.assertTrue(status["can_prepare"])
@@ -194,3 +205,85 @@ class WorkflowInputDefaultsIntegrationTests(unittest.TestCase):
             self.assertEqual({}, stored_plan.value_json["inputs"])
             stored_source = session.get(Artifact, source.id)
             self.assertEqual("upload", stored_source.role)
+
+    def test_selected_text_matches_the_snapshot_without_a_generation_input(self) -> None:
+        voiceover_id = self.services.sessions.create(
+            f"Empty voiceover input {uuid.uuid4().hex[:8]}",
+            workflow_kind="voiceover",
+        ).id
+        voiceover_snapshot = self.services.workflows.snapshot(voiceover_id)
+        voiceover_stage = next(
+            item
+            for item in voiceover_snapshot["stages"]
+            if item["key"] == "generate_audio"
+        )
+        self.assertIsNone(voiceover_stage["resolved_input"])
+        self.assertIsNone(selected_text(self.services, voiceover_id))
+
+        subtitles_id = self.services.sessions.create(
+            f"Subtitles input {uuid.uuid4().hex[:8]}",
+            workflow_kind="subtitles",
+        ).id
+        subtitles_snapshot = self.services.workflows.snapshot(subtitles_id)
+        self.assertNotIn(
+            "generate_audio",
+            [item["key"] for item in subtitles_snapshot["stages"]],
+        )
+        self.assertIsNone(selected_text(self.services, subtitles_id))
+
+    def test_speech_plan_longest_text_matches_python_over_mixed_blocks(self) -> None:
+        session_id = self.services.sessions.create(
+            f"Longest speech block {uuid.uuid4().hex[:8]}",
+            workflow_kind="voiceover",
+        ).id
+        polish = "Żółć gęślą jaźń. " * 15
+        japanese = "日本語の文章です。" * 40
+        cases = (
+            ("a" * 225, None, False),
+            ("b" * 300, "", False),
+            ("c" * 400, "short", False),
+            (polish, None, False),
+            (japanese, None, False),
+            ("z" * 600, None, True),
+        )
+        plan = self.services.generation.create_plan(
+            session_id,
+            source_revision_id=None,
+            settings={},
+            segments=[
+                {"text": f"Placeholder block {index}."}
+                for index in range(len(cases))
+            ],
+        )
+        with self.services.database.session() as session:
+            rows = list(
+                session.scalars(
+                    select(GenerationSegment)
+                    .where(
+                        GenerationSegment.plan_revision_id
+                        == plan["active_revision_id"]
+                    )
+                    .order_by(GenerationSegment.ordinal)
+                )
+            )
+            for row, (text, optimized_text, removed) in zip(
+                rows, cases, strict=True
+            ):
+                row.text = text
+                row.optimized_text = optimized_text
+                row.removed = removed
+            session.flush()
+        expected = max(
+            len(optimized_text or text)
+            for text, optimized_text, removed in cases
+            if not removed
+        )
+        self.assertGreater(expected, 220)
+        self.assertEqual(expected, len(japanese))
+
+        status = speech_plan_status(self.services, session_id)
+        self.assertEqual(
+            status["warning"],
+            f"A speech block has {expected} characters, exceeding the "
+            "configured 220-character limit. Review or rebuild the plan.",
+        )
