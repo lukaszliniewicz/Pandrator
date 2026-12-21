@@ -21,7 +21,8 @@ from pandrator_mcp.tools.workflow import plan_orchestrated_workflow
 
 
 class _Application:
-    def __init__(self, work_states=None):
+    def __init__(self, work_states=None, workflow_kind="voiceover"):
+        self.workflow_kind = workflow_kind
         self.calls = []
         self.work_states = list(work_states or [])
         self.settings = {
@@ -36,7 +37,7 @@ class _Application:
         return {
             "id": session_id,
             "name": "Course",
-            "workflow_kind": "voiceover",
+            "workflow_kind": self.workflow_kind,
             "revision": 4,
             "status": "ready",
             "source_language": "en",
@@ -218,7 +219,7 @@ class OrchestrationToolTests(unittest.TestCase):
             overrides={"output": {"custom": "kept"}},
             subtitle_mode="burned",
             subtitle_text_source="generation_run",
-            audio_mode="dubbing_only",
+            audio_mode="preserve",
             materialize=True,
             filename="course.mp4",
             wait_seconds=19,
@@ -237,7 +238,7 @@ class OrchestrationToolTests(unittest.TestCase):
             {
                 "custom": "kept",
                 "export_mode": "media",
-                "audio_mode": "dubbing_only",
+                "audio_mode": "preserve",
                 "subtitle_mode": "burned",
                 "subtitle_text_source": "generation_run",
                 "subtitle_format": "srt",
@@ -248,6 +249,84 @@ class OrchestrationToolTests(unittest.TestCase):
         self.assertIn(
             "not an immutable execution snapshot", outcome.result["immutability"]
         )
+
+    def test_an_export_of_new_speech_after_passive_stages_is_refused_up_front(self):
+        def plan(application, **fields):
+            return plan_orchestrated_workflow(
+                SimpleNamespace(require_application=lambda: application),
+                PlanOrchestratedWorkflowInput(
+                    session_id="session-1", goal="Produce the final course.", **fields
+                ),
+            )
+
+        refused = (
+            ("voiceover", {"passive_stages": ("translation",), "audio_mode": "dubbing_only"}, None),
+            ("voiceover", {"passive_stages": ("correction",), "audio_mode": "mixed", "export_mode": "audio"}, None),
+            # No audio mode given: the project's saved one decides.
+            ("voiceover", {"passive_stages": ("translation",)}, "dubbed"),
+            ("audiobook", {"passive_stages": ("speech_optimization",), "export_mode": "audio"}, None),
+        )
+        for workflow_kind, fields, saved_audio_mode in refused:
+            with self.subTest(workflow_kind=workflow_kind, fields=fields):
+                application = _Application(workflow_kind=workflow_kind)
+                application.settings["output"] = {"effective": {"audio_mode": saved_audio_mode}}
+                with self.assertRaises(PandratorMcpError) as captured:
+                    plan(application, **fields)
+                self.assertEqual("validation_error", captured.exception.code)
+                self.assertEqual(
+                    "export_excludes_generation", captured.exception.details["reason"]
+                )
+                self.assertIn("generation_run_id", str(captured.exception))
+                # Refused before any passive stage's packet was resolved.
+                self.assertFalse(
+                    [call for call in application.calls if call[0] == "settings" and call[2] != "output"]
+                )
+
+        allowed = (
+            ("voiceover", {"passive_stages": ("translation",), "audio_mode": "preserve"}, None),
+            ("voiceover", {"passive_stages": ("translation",)}, "source"),
+            ("voiceover", {"passive_stages": ("translation",)}, None),
+            ("voiceover", {"passive_stages": ("translation",), "audio_mode": "dubbing_only", "final_stage": "generate_audio"}, None),
+            # Without passive stages the final plan is the first step, so the
+            # application's own refusal costs nothing.
+            ("voiceover", {"audio_mode": "dubbing_only"}, None),
+            ("voiceover", {"passive_stages": ("translation",), "audio_mode": "dubbing_only", "export_mode": "subtitles"}, None),
+        )
+        for workflow_kind, fields, saved_audio_mode in allowed:
+            with self.subTest(workflow_kind=workflow_kind, fields=fields, saved=saved_audio_mode):
+                application = _Application(workflow_kind=workflow_kind)
+                application.settings["output"] = {"effective": {"audio_mode": saved_audio_mode}}
+                outcome = plan(application, **fields)
+                self.assertEqual(
+                    fields.get("final_stage", "export"),
+                    outcome.result["phases"][len(fields.get("passive_stages", ()))]["final_stage"],
+                )
+
+    def test_the_export_rule_matches_the_application(self):
+        from itertools import product
+
+        from pandrator.web.export_contract import export_uses_generated_audio
+        from pandrator_mcp.tools.workflow import _export_uses_generated_audio
+
+        for workflow_kind, export_mode, audio_mode, run_id in product(
+            ("audiobook", "voiceover", "media_edit", "subtitles"),
+            ("media", "audio", "subtitles", "text", "video_book", None),
+            ("preserve", "source", "mixed", "dubbing_only", "dubbed", "", None),
+            (None, "run-1"),
+        ):
+            settings = {
+                "export_mode": export_mode, "audio_mode": audio_mode, "generation_run_id": run_id,
+            }
+            with self.subTest(**settings, workflow_kind=workflow_kind):
+                try:
+                    expected = export_uses_generated_audio(
+                        workflow_kind=workflow_kind, settings=settings
+                    )
+                except ValueError:
+                    # The application rejects these settings itself; the
+                    # orchestrator leaves them to it.
+                    expected = False
+                self.assertEqual(expected, _export_uses_generated_audio(workflow_kind, settings))
 
     def test_omitted_audio_mode_is_not_forwarded_to_the_export_plan(self):
         runtime = SimpleNamespace(require_application=lambda: _Application())

@@ -70,6 +70,14 @@ missing-scope errors rather than broadening permissions automatically.
 or `export`. It is not an immutable transaction: accepted language work changes
 artifact revisions.
 
+Passive stages change the text speech is generated from, and new takes reach an
+export only after review and assembly. So an export that renders generated
+speech (an audiobook, or a voiceover with `audio_mode` `mixed` or
+`dubbing_only`) is refused up front after passive stages: end the procedure at
+`generate_audio`, review and assemble the run, then export it with its
+`generation_run_id`. A voiceover export that keeps the original soundtrack
+(`preserve`) or exports subtitles can follow the passive stages directly.
+
 Follow each phase's returned create/claim/submit actions and the
 [semantic contracts](semantic-dispatch.md). Wait for the artifact to finalize.
 Then obtain a fresh `pandrator_plan_workflow`, inspect its effects, reuse,
