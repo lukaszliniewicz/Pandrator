@@ -27,6 +27,7 @@ from pandrator.web.models import (
     Segment,
     generation_run_takes_table,
 )
+from pandrator.web.projects.models import Project
 from pandrator.web.sessions import SessionService
 from pandrator.web.voiceover_repair import (
     _load_groups,
@@ -400,6 +401,62 @@ class VoiceoverRepairTests(unittest.TestCase):
             result,
             lease_generation=job.lease_generation,
         )
+
+    def give_root_a_workflow_job(self, *, status="succeeded"):
+        """Link the fixture's run to a workflow continuation job, as a real one is."""
+
+        with self.database.immediate_session() as session:
+            project = session.get(Project, self.record.project_id)
+            job = Job(
+                workspace_id=project.workspace_id,
+                project_id=self.record.project_id,
+                session_id=self.record.id,
+                kind="workflow.continue",
+                status=status,
+                payload_json={"session_id": self.record.id, "target_stage": "export"},
+                result_json={
+                    "artifacts": [
+                        {
+                            "stage": "generate_audio",
+                            "generation_run_id": self.run_id,
+                        }
+                    ],
+                    "target_stage": "export",
+                },
+                progress=1.0,
+                attempts=1,
+            )
+            session.add(job)
+            session.flush()
+            session.get(GenerationRun, self.run_id).job_id = job.id
+            return job.id
+
+    def stage_repair_child(self, job_id, *, status="queued"):
+        """Stage one child of an explicit repair job, as its worker would."""
+
+        with self.database.immediate_session() as session:
+            root = session.get(GenerationRun, self.run_id)
+            sequence = int(
+                session.scalar(
+                    select(func.max(GenerationRun.sequence_number)).where(
+                        GenerationRun.session_id == root.session_id
+                    )
+                )
+                or 0
+            ) + 1
+            child = GenerationRun(
+                session_id=root.session_id,
+                plan_revision_id=root.plan_revision_id,
+                source_generation_run_id=root.id,
+                job_id=job_id,
+                sequence_number=sequence,
+                operation="generate",
+                status=status,
+                settings_snapshot_json={"early_repair_parent_run_id": root.id},
+            )
+            session.add(child)
+            session.flush()
+            return child.id
 
     def after_next_acceptance(self, callback):
         """Call ``callback`` in the acceptance path, once one has committed."""
@@ -1173,6 +1230,87 @@ class VoiceoverRepairTests(unittest.TestCase):
             ],
             [text for text, _duration in self.active_state(self.active())],
         )
+
+    def test_an_explicit_repair_runs_under_a_finished_workflow_root(self):
+        self.plan(enabled=False, groups=2)
+        workflow_job_id = self.give_root_a_workflow_job()
+        self.generate()
+
+        requested = self.repair_service().request_timing_repair(self.run_id)
+        self.assertFalse(requested["reused_job"])
+        job, result = self.run_queued_repair_job()
+        self.complete_repair_job(job, result)
+
+        self.assertTrue(result["repair_completed"])
+        self.assertEqual(2, result["repaired_blocks"])
+        child_id = result["repaired_generation_run_id"]
+        self.assertEqual("applied", self.pass_revisions()[0]["repair_status"])
+        with self.database.session() as session:
+            child = session.get(GenerationRun, child_id)
+            self.assertEqual("completed", child.status)
+            self.assertEqual(child.plan_revision_id, self.active())
+            # The workflow keeps its link and its outcome; the repair child
+            # belongs to the repair job alone.
+            root = session.get(GenerationRun, self.run_id)
+            self.assertEqual("completed", root.status)
+            self.assertEqual(workflow_job_id, root.job_id)
+            workflow_job = session.get(Job, workflow_job_id)
+            self.assertEqual("succeeded", workflow_job.status)
+            self.assertIsNone(workflow_job.lease_owner)
+
+        # The workflow view still describes the repaired voiceover: the child
+        # is on the active plan, and the generation card keeps naming the
+        # finished workflow job it named before the repair. No later stage
+        # reports a broken chain.
+        from pandrator.web.workflows import WorkflowService
+
+        snapshot = WorkflowService(self.database, self.handlers.jobs).snapshot(
+            self.record.id
+        )
+        stages = {stage["key"]: stage for stage in snapshot["stages"]}
+        self.assertEqual("completed", stages["generate_audio"]["status"])
+        self.assertEqual(workflow_job_id, stages["generate_audio"]["job_id"])
+        self.assertNotIn(stages["export"]["status"], {"failed", "stale"})
+
+    def test_pause_stops_an_explicit_repair_under_a_finished_workflow_root(self):
+        self.plan(enabled=False, groups=1)
+        workflow_job_id = self.give_root_a_workflow_job()
+        self.generate()
+        service = self.repair_service()
+        created = service.request_timing_repair(self.run_id)
+        child_id = self.stage_repair_child(created["job_id"])
+
+        paused = service.request_pause(child_id)
+        self.assertEqual("paused", paused["status"])
+        self.assertEqual(created["job_id"], paused["job_id"])
+        with self.database.session() as session:
+            root = session.get(GenerationRun, self.run_id)
+            self.assertEqual("paused", root.status)
+            self.assertTrue(root.pause_requested)
+            self.assertEqual(workflow_job_id, root.job_id)
+            self.assertEqual("canceled", session.get(Job, created["job_id"]).status)
+            self.assertEqual("canceled", session.get(GenerationRun, child_id).status)
+            self.assertEqual("succeeded", session.get(Job, workflow_job_id).status)
+
+    def test_cancel_stops_an_explicit_repair_under_a_finished_workflow_root(self):
+        self.plan(enabled=False, groups=1)
+        workflow_job_id = self.give_root_a_workflow_job()
+        self.generate()
+        service = self.repair_service()
+        created = service.request_timing_repair(self.run_id)
+        child_id = self.stage_repair_child(created["job_id"])
+
+        canceled = service.cancel(child_id)
+        self.assertEqual("canceled", canceled["status"])
+        self.assertEqual(created["job_id"], canceled["job_id"])
+        with self.database.session() as session:
+            root = session.get(GenerationRun, self.run_id)
+            self.assertEqual("completed", root.status)
+            self.assertFalse(root.cancel_requested)
+            self.assertEqual(workflow_job_id, root.job_id)
+            self.assertEqual("canceled", session.get(Job, created["job_id"]).status)
+            self.assertEqual("canceled", session.get(GenerationRun, child_id).status)
+            self.assertEqual("succeeded", session.get(Job, workflow_job_id).status)
 
     def test_continuation_inspects_a_refreshed_neighbour_with_its_new_take(self):
         self._contextual_plan(groups=2, enabled=False)

@@ -258,7 +258,12 @@ jobs:
             pandrator_mcp/pyproject.toml
       - name: Install Linux FFmpeg
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --yes ffmpeg
+        # The runner image's Microsoft package source sometimes answers 403,
+        # which fails apt-get update; nothing here installs from it.
+        run: |
+          sudo find /etc/apt/sources.list.d -type f -exec grep -q 'packages.microsoft.com' {} \; -delete
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg
       - name: Install Windows FFmpeg
         if: runner.os == 'Windows'
         # The build the Windows installer pins, not Chocolatey's newest.
@@ -358,7 +363,9 @@ jobs:
         run: npm ci --prefix web
       - name: Install Linux FFmpeg and selected browser
         if: runner.os == 'Linux'
+        # As above; playwright's --with-deps runs apt-get update again.
         run: |
+          sudo find /etc/apt/sources.list.d -type f -exec grep -q 'packages.microsoft.com' {} \; -delete
           sudo apt-get update
           sudo apt-get install --yes ffmpeg
           npx --prefix web playwright install --with-deps ${{ matrix.browser }}

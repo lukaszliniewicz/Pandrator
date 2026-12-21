@@ -283,6 +283,41 @@ def test_delivery_lane_never_overtakes_older_work_in_its_session(queue):
     assert chosen is not None and chosen.id == export.id
 
 
+def test_a_timing_preview_waits_only_for_its_own_project(queue):
+    from pandrator.web.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
+
+    jobs, database = queue
+    sessions = SessionService(database)
+    other = sessions.create("Another language generating").id
+    finished = sessions.create("Finished voiceover").id
+    busy = sessions.create("Generating again").id
+    jobs.enqueue("generation.run", session_id=other, resource_keys=[f"session:{other}"])
+    queued_generation = jobs.enqueue(
+        "generation.run", session_id=busy, resource_keys=[f"session:{busy}"]
+    )
+    behind = jobs.enqueue(
+        "generation.repair-preview", session_id=busy, resource_keys=[f"session:{busy}"]
+    )
+    preview = jobs.enqueue(
+        "generation.repair-preview", session_id=finished, resource_keys=[f"session:{finished}"]
+    )
+    running = jobs.claim("main")
+    assert running is not None and running.session_id == other
+    # Another project's speech job no longer holds the preview back.
+    chosen = jobs.claim("main.delivery", kinds=DELIVERY_LANE_JOB_KINDS)
+    assert chosen is not None and chosen.id == preview.id
+    jobs.complete(chosen.id, "main.delivery", {}, lease_generation=chosen.lease_generation)
+    # In its own project it still waits for the generation queued before it.
+    assert jobs.claim("main.delivery", kinds=DELIVERY_LANE_JOB_KINDS) is None
+    assert (jobs.get(behind.id).status, jobs.get(behind.id).attempts) == ("queued", 0)
+    generation = jobs.claim("second")
+    assert generation is not None and generation.id == queued_generation.id
+    assert jobs.claim("main.delivery", kinds=DELIVERY_LANE_JOB_KINDS) is None
+    jobs.complete(generation.id, "second", {}, lease_generation=generation.lease_generation)
+    chosen = jobs.claim("main.delivery", kinds=DELIVERY_LANE_JOB_KINDS)
+    assert chosen is not None and chosen.id == behind.id
+
+
 def test_delivery_lane_waits_for_older_work_with_a_lapsed_lease(queue):
     jobs, database = queue
     project = SessionService(database).create("Assembly lease lapsed").id
@@ -325,6 +360,7 @@ def test_worker_delivery_lane_handles_every_delivery_kind(tmp_path):
         assert lane.kinds == DELIVERY_LANE_JOB_KINDS == frozenset(lane.handlers)
         assert COMPARISON_EXPORT_JOB_KIND in DELIVERY_LANE_JOB_KINDS
         assert "subtitle.evidence" in DELIVERY_LANE_JOB_KINDS
+        assert "generation.repair-preview" in DELIVERY_LANE_JOB_KINDS
     finally:
         providers.close()
         database.dispose()

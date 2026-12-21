@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
 from ..accounts.actor_authorization import require_actor_in_session
 from ..accounts.execution_actor import UserActor
@@ -65,13 +66,28 @@ def visible_artifact_ids_statement(
     return select(Artifact.id).where(visible)
 
 
-def visible_usage_event_ids_statement(
+def visible_artifact_clause(
     session: Session,
     context: AccessContext,
-) -> Select[tuple[str]]:
-    """Build fresh usage-event IDs before callers aggregate or decode payloads."""
+) -> ColumnElement[bool]:
+    """Fresh, role-and-credential-scoped predicate on the enclosing ``Artifact``.
+
+    ``Artifact.id IN (visible ids)`` selects the same rows, because the id is
+    the primary key, but SQLite answers it by evaluating the predicate for
+    every artifact first. Used directly, it is evaluated only for the rows the
+    rest of the statement reaches.
+    """
     actor = _fresh_actor(session, context)
-    return select(UsageEvent.id).where(resource_visibility_clause(UsageEvent, actor))
+    return resource_visibility_clause(Artifact, actor)
+
+
+def visible_usage_event_clause(
+    session: Session,
+    context: AccessContext,
+) -> ColumnElement[bool]:
+    """The usage-event counterpart of :func:`visible_artifact_clause`."""
+    actor = _fresh_actor(session, context)
+    return resource_visibility_clause(UsageEvent, actor)
 
 
 def require_artifact_access(
@@ -150,6 +166,7 @@ __all__ = [
     "ArtifactNotFound",
     "require_artifact_access",
     "require_artifact_content_access",
+    "visible_artifact_clause",
     "visible_artifact_ids_statement",
-    "visible_usage_event_ids_statement",
+    "visible_usage_event_clause",
 ]

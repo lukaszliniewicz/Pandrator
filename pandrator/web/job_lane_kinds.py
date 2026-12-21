@@ -9,7 +9,14 @@ re-exports them as the domain registration's public names.
 # claims only these, so an export never queues behind a long generation in
 # another project. A subtitle-evidence request belongs here because it is a
 # few seconds of re-transcription that is useless once the answer is stale: it
-# must not wait behind the render it is meant to support.
+# must not wait behind the render it is meant to support. A timing repair
+# preview is an estimate wanted before deciding on a repair: it reads a
+# finished run and writes nothing, so it must not queue behind other
+# projects' speech jobs. Like the other non-beside kinds it keeps its session
+# key and still waits for its own project's unfinished work, which keeps what
+# it reads (active revision, takes, repair jobs) from changing under it. The
+# lane runs one job at a time, so a long book's preview, about a minute per
+# 480 blocks, delays exports in that process meanwhile.
 # PANDRATOR_DELIVERY_LANE=0 turns the lane off.
 DELIVERY_LANE_JOB_KINDS = frozenset({
     "export.create",
@@ -19,6 +26,7 @@ DELIVERY_LANE_JOB_KINDS = frozenset({
     "session.bundle.export",
     "project.exports.bundle",
     "subtitle.evidence",
+    "generation.repair-preview",
 })
 
 # Kinds that may run beside a different job in their own session. The session

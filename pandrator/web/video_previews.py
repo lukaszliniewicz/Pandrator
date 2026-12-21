@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
 from pandrator.runtime import DataPaths
 
-from .access.artifact_policy import require_artifact_access, visible_artifact_ids_statement
+from .access.artifact_policy import require_artifact_access, visible_artifact_clause
 from .access.contracts import AccessContext
 from .access.job_policy import job_visibility_clause
 from .access.media_execution_policy import MediaSourceSnapshot, require_media_execution_artifact
@@ -196,9 +196,7 @@ class VideoPreviewService:
                 Artifact.session_id == source.session_id,
                 Artifact.state == "current").order_by(Artifact.created_at.desc(), Artifact.id.desc())
         if access is not None:
-            statement = statement.where(Artifact.id.in_(
-                visible_artifact_ids_statement(session, access).correlate(None)
-            ))
+            statement = statement.where(visible_artifact_clause(session, access))
         for preview in session.scalars(statement).all():
             metadata = preview.metadata_json if isinstance(preview.metadata_json, dict) else {}
             if (metadata.get("source_artifact_id") != source.id

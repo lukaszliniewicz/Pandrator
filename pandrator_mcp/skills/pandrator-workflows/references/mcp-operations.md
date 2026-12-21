@@ -228,9 +228,10 @@ instead of substituting current settings. Returned origins make this explicit.
    Pass the run's `generation_run_id`; without it the export uses the
    assembly made from the active speech plan. Poll again.
 6. Locate outputs with `pandrator_list_artifacts` and deliver them with
-   `pandrator_download_artifact`. Supply an optional plain `filename`, not a
-   destination path. The configured output root determines the destination;
-   without one, ask the operator to set it on the MCP host.
+   `pandrator_download_artifact`. Lists return 100 rows at most; pass
+   `next_offset` back as `offset` for the next page. Supply an optional plain
+   `filename`, not a destination path. The configured output root determines
+   the destination; without one, ask the operator to set it on the MCP host.
 
 After a subtitle change that only moves timing, prepare the speech plan again
 (every take is kept), assemble with `pandrator_assemble_generation_run` without
@@ -291,7 +292,9 @@ An explicit check of a completed voiceover is available through
 read-only `generation.repair-preview` job and returns its work handle; poll it
 with `pandrator_get_work` to read the candidate blocks, the thresholds in force
 and the estimated synthesis calls. Measuring a full dub takes about a minute,
-so previews are jobs rather than synchronous replies. `preview=false` with an
+so previews are jobs rather than synchronous replies. They run in the delivery
+lane beside other projects' speech jobs, but after any unfinished work in their
+own project. `preview=false` with an
 `idempotency_key` queues the repair with the thresholds the session resolves
 now, then returns a work handle to poll with `pandrator_get_work`. The frozen
 `speech_block_early_repair_enabled` flag decides only whether the automatic

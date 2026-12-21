@@ -27,7 +27,7 @@ from pandrator.web.database import SCHEMA_HEAD, upgrade_database
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/schema-0089-cast-book.sql.gz"
-STEPS_BETWEEN_0089_AND_HEAD = 8
+STEPS_BETWEEN_0089_AND_HEAD = 9
 KILLED_STEPS = ("0090_revision_block_lists", "0092_block_content_hash", "0093_performance_plan_entries")
 COUNTED_TABLES = (
     "generation_segments",
@@ -383,8 +383,9 @@ def test_an_upgrade_reports_its_steps_and_its_log(tmp_path: Path, monkeypatch, c
         "0095_revision_attribution",
         "0096_link_submission_note",
         "0097_translation_branch_holds",
+        "0098_artifact_list_indexes",
     ]
-    assert indexes == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert indexes == [1, 2, 3, 4, 5, 6, 7, 8, 9]
     assert steps
     assert any(
         write["detail"] == "Moved the entries of 5 performance plans." for write in writes
@@ -392,7 +393,7 @@ def test_an_upgrade_reports_its_steps_and_its_log(tmp_path: Path, monkeypatch, c
     # The reference check after the last step reads the whole database and
     # says so, instead of leaving the last step standing for minutes.
     assert any(
-        write["step"] == "0097_translation_branch_holds"
+        write["step"] == "0098_artifact_list_indexes"
         and write["detail"] == "Checking every reference in the upgraded database."
         for write in writes
     )
@@ -402,6 +403,7 @@ def test_an_upgrade_reports_its_steps_and_its_log(tmp_path: Path, monkeypatch, c
     assert "Running upgrade 0094_generation_run_takes -> 0095_revision_attribution" in errors
     assert "Running upgrade 0095_revision_attribution -> 0096_link_submission_note" in errors
     assert "Running upgrade 0096_link_submission_note -> 0097_translation_branch_holds" in errors
+    assert "Running upgrade 0097_translation_branch_holds -> 0098_artifact_list_indexes" in errors
     assert "Migrating 98 plan blocks." in errors
     assert "Filling the revision block lists." in errors
     assert "Rebuilding the block indexes." in errors

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -13,7 +13,7 @@ from pandrator.web.access.artifact_policy import (
     ArtifactNotFound,
     require_artifact_access,
     visible_artifact_ids_statement,
-    visible_usage_event_ids_statement,
+    visible_usage_event_clause,
 )
 from pandrator.web.access.contracts import AccessContext, AccessDenied
 from pandrator.web.accounts.credential_resources import CredentialResources
@@ -389,11 +389,19 @@ def test_usage_event_visibility_is_sql_scoped_before_payload_aggregation(case):
 
     with case.database.snapshot_session() as session:
         editor_ids = set(
-            session.scalars(visible_usage_event_ids_statement(session, AccessContext(editor.actor)))
+            session.scalars(
+                select(UsageEvent.id).where(
+                    visible_usage_event_clause(session, AccessContext(editor.actor))
+                )
+            )
         )
         assert editor_ids == {visible_id}
         owner_ids = set(
-            session.scalars(visible_usage_event_ids_statement(session, AccessContext(owner.actor)))
+            session.scalars(
+                select(UsageEvent.id).where(
+                    visible_usage_event_clause(session, AccessContext(owner.actor))
+                )
+            )
         )
         assert owner_ids == {visible_id, hidden_project_id, hidden_rootless_id}
 

@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pymupdf as fitz
 import pytest
-from sqlalchemy import delete, text
+from sqlalchemy import delete, event, text
 
 from pandrator.web.accounts.models import Workspace
 from pandrator.web.http_lifecycle import ApiGuards
@@ -205,6 +205,86 @@ def test_context_filters_each_lineage_edge_and_preserves_visible_usage(case):
     body = response.get_data(as_text=True)
     assert hidden_parent.id not in body and hidden_child.id not in body
     assert "private parent" not in body
+
+
+def test_artifact_reads_filter_reached_rows_without_an_id_subquery(case):
+    """Visibility is applied to the rows a read reaches, never to a whole id list.
+
+    ``Artifact.id IN (SELECT artifacts.id ... WHERE <visibility>)`` makes
+    SQLite evaluate the visibility predicate for every artifact before the read
+    starts: 76-182 s for the context route and 25-39 s for the list on the live
+    database's 78,411 artifacts (20 Dec 2026 profile). The clause filters only
+    the rows the statement reaches.
+    """
+    viewer = credential(case, "viewer")
+
+    def derived(parent_id: str, role: str, *, kind: str, metadata=None):
+        path = case.services.paths.artifacts / f"{new_id()}.bin"
+        path.write_bytes(b"{}")
+        return case.services.artifacts.register(
+            path,
+            kind=kind,
+            role=role,
+            session_id=case.a.id,
+            parent_ids=[parent_id],
+            metadata=metadata,
+        )
+
+    parent, _ = artifact(case)
+    root, _ = artifact(case, parents=[parent.id])
+    artifact(case, parents=[root.id])
+    audio, _ = artifact(case)
+    preview = derived(audio.id, "source_audio_preview", kind="audio")
+    waveform_source, _ = artifact(case)
+    derived(
+        waveform_source.id,
+        "waveform_peaks",
+        kind="waveform",
+        metadata={"max_points": 1600, "start_ms": 0},
+    )
+    video, _ = artifact(case)
+
+    statements: list[str] = []
+
+    def record(_connection, _cursor, statement, _parameters, _context, _many):
+        statements.append(" ".join(statement.split()).lower())
+
+    event.listen(case.database.engine, "before_cursor_execute", record)
+    try:
+        responses = {
+            "list": viewer.client.get("/api/v1/artifacts", headers=viewer.headers),
+            "session": viewer.client.get(
+                f"/api/v1/artifacts?session_id={case.a.id}", headers=viewer.headers
+            ),
+            "role": viewer.client.get("/api/v1/artifacts?role=export", headers=viewer.headers),
+            "kind": viewer.client.get("/api/v1/artifacts?kind=text", headers=viewer.headers),
+            "summary": viewer.client.get(
+                "/api/v1/artifacts?view=summary", headers=viewer.headers
+            ),
+            "context": viewer.client.get(
+                f"/api/v1/artifacts/{root.id}/context", headers=viewer.headers
+            ),
+            "audio_preview": viewer.client.get(
+                f"/api/v1/artifacts/{audio.id}/audio-preview", headers=viewer.headers
+            ),
+            "waveform": viewer.client.get(
+                f"/api/v1/artifacts/{waveform_source.id}/waveform", headers=viewer.headers
+            ),
+            "video_preview": viewer.client.get(
+                f"/api/v1/artifacts/{video.id}/video-preview", headers=viewer.headers
+            ),
+        }
+    finally:
+        event.remove(case.database.engine, "before_cursor_execute", record)
+
+    for name in ("list", "session", "role", "kind", "summary", "context", "audio_preview", "waveform"):
+        assert responses[name].status_code == 200, (name, responses[name].get_json())
+    assert responses["video_preview"].status_code == 409
+    assert responses["audio_preview"].get_json()["artifact_id"] == preview.id
+    assert responses["waveform"].data == b"{}"
+    assert [row["id"] for row in responses["context"].get_json()["parents"]] == [parent.id]
+    # The subquery form is what made these reads scan every artifact first.
+    assert [sql for sql in statements if "artifacts.id in (select" in sql] == []
 
 
 @pytest.mark.parametrize("pointer", ["generation_run_id", "output_assembly_id"])
