@@ -17,6 +17,7 @@ from pandrator.web.models import (
     GenerationSegment,
     OutcomePlan,
     SessionRecord,
+    SessionSetting,
 )
 from pandrator.web.outcome_plans import resolve_workflow_inputs
 from pandrator.web.speech_plan_workspace import selected_text, speech_plan_status
@@ -141,19 +142,7 @@ class WorkflowInputDefaultsIntegrationTests(unittest.TestCase):
             workflow_kind="voiceover",
             included_stages=["transcribe", "generate_audio"],
         ).id
-        wav_path = self.services.paths.uploads / f"{uuid.uuid4().hex}-source.wav"
-        with wave.open(str(wav_path), "wb") as audio:
-            audio.setnchannels(1)
-            audio.setsampwidth(2)
-            audio.setframerate(8000)
-            audio.writeframes(b"\x00\x00" * 800)
-        source = self.services.artifacts.register(
-            wav_path,
-            kind="wav",
-            role="upload",
-            session_id=session_id,
-            metadata={"original_filename": wav_path.name},
-        )
+        source = self._wav_upload(session_id)
         source_asset = self.services.source_library.ensure_for_artifact(
             source.id, display_name="source.wav", kind="wav"
         )
@@ -205,6 +194,100 @@ class WorkflowInputDefaultsIntegrationTests(unittest.TestCase):
             self.assertEqual({}, stored_plan.value_json["inputs"])
             stored_source = session.get(Artifact, source.id)
             self.assertEqual("upload", stored_source.role)
+
+    def _wav_upload(self, session_id: str):
+        wav_path = self.services.paths.uploads / f"{uuid.uuid4().hex}-source.wav"
+        with wave.open(str(wav_path), "wb") as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(8000)
+            audio.writeframes(b"\x00\x00" * 800)
+        return self.services.artifacts.register(
+            wav_path,
+            kind="wav",
+            role="upload",
+            session_id=session_id,
+            metadata={"original_filename": wav_path.name},
+        )
+
+    def test_generation_input_label_ignores_a_cross_project_translation_source(
+        self,
+    ) -> None:
+        project_id = self.services.sessions.create(
+            f"Generation input label {uuid.uuid4().hex[:8]}",
+            workflow_kind="voiceover",
+            included_stages=["transcribe", "translate", "generate_audio"],
+        ).id
+        origin_id = self.services.sessions.create(
+            f"Translation source origin {uuid.uuid4().hex[:8]}",
+            workflow_kind="voiceover",
+        ).id
+
+        def subtitles(session_id: str, text: str):
+            path = self.services.paths.uploads / f"{uuid.uuid4().hex}.srt"
+            path.write_text(
+                f"1\n00:00:00,000 --> 00:00:01,000\n{text}\n", encoding="utf-8"
+            )
+            return self.services.artifacts.register(
+                path,
+                kind="srt",
+                role="transcription",
+                session_id=session_id,
+                metadata={"original_filename": path.name},
+            )
+
+        transcription = subtitles(project_id, "Own transcription.")
+        foreign = subtitles(origin_id, "Another project's transcription.")
+        library = self.services.source_library
+        # The project's own transcription was its source once, so it stays in
+        # the project's attachments after a newer primary source replaces it.
+        library.attach(
+            project_id,
+            library.ensure_for_artifact(
+                transcription.id, display_name="transcription.srt", kind="srt"
+            ).id,
+        )
+        upload = self._wav_upload(project_id)
+        library.attach(
+            project_id,
+            library.ensure_for_artifact(
+                upload.id, display_name="source.wav", kind="wav"
+            ).id,
+        )
+        with self.services.database.immediate_session() as session:
+            choose_artifact(session, project_id, "transcribe", transcription.id)
+            plan = session.get(OutcomePlan, project_id)
+            if plan is None:
+                plan = OutcomePlan(session_id=project_id, value_json={})
+                session.add(plan)
+            plan.value_json = {
+                **dict(plan.value_json or {}),
+                "inputs": {"generation": "source", "translation": "source"},
+            }
+            # A translation source from another project makes the full
+            # snapshot's translate stage load every attachment of the project.
+            session.merge(
+                SessionSetting(
+                    session_id=project_id,
+                    section="translation",
+                    value_json={"source_artifact_id": foreign.id},
+                )
+            )
+
+        # A job makes the snapshot walk its job list before the stages.
+        self.services.jobs.enqueue("workflow.continue", {}, session_id=project_id)
+
+        workflow = self.services.workflows.snapshot(project_id)
+        stage_keys = [item["key"] for item in workflow["stages"]]
+        self.assertIn("translate", stage_keys)
+        self.assertLess(stage_keys.index("translate"), stage_keys.index("generate_audio"))
+        resolved = next(
+            item for item in workflow["stages"] if item["key"] == "generate_audio"
+        )["resolved_input"]
+        self.assertEqual(transcription.id, resolved["artifact_id"])
+        self.assertEqual("stage", resolved["origin"])
+        self.assertEqual("Transcription", resolved["label"])
+        self.assertEqual(resolved, selected_text(self.services, project_id))
 
     def test_selected_text_matches_the_snapshot_without_a_generation_input(self) -> None:
         voiceover_id = self.services.sessions.create(
@@ -285,5 +368,37 @@ class WorkflowInputDefaultsIntegrationTests(unittest.TestCase):
         self.assertEqual(
             status["warning"],
             f"A speech block has {expected} characters, exceeding the "
+            "configured 220-character limit. Review or rebuild the plan.",
+        )
+
+    def test_speech_plan_longest_text_counts_past_a_nul_character(self) -> None:
+        session_id = self.services.sessions.create(
+            f"NUL speech block {uuid.uuid4().hex[:8]}",
+            workflow_kind="voiceover",
+        ).id
+        # SQLite's length() stops at the NUL: it would see one character.
+        with_nul = "a\x00" + "b" * 230
+        plan = self.services.generation.create_plan(
+            session_id,
+            source_revision_id=None,
+            settings={},
+            segments=[{"text": "Short block."}, {"text": "Placeholder."}],
+        )
+        with self.services.database.session() as session:
+            row = session.scalars(
+                select(GenerationSegment)
+                .where(
+                    GenerationSegment.plan_revision_id == plan["active_revision_id"]
+                )
+                .order_by(GenerationSegment.ordinal.desc())
+            ).first()
+            assert row is not None
+            row.text = with_nul
+            session.flush()
+
+        status = speech_plan_status(self.services, session_id)
+        self.assertEqual(
+            status["warning"],
+            f"A speech block has {len(with_nul)} characters, exceeding the "
             "configured 220-character limit. Review or rebuild the plan.",
         )

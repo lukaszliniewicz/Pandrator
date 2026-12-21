@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from typing import Any, Protocol, cast
 
@@ -154,7 +155,7 @@ def generation_resolved_input(
     *,
     histories: dict[str, dict[str, Any]],
     attached_sources: list[Artifact],
-    attached_source_ids: set[str],
+    attached_source_ids: AbstractSet[str],
 ) -> dict[str, Any]:
     """Describe the generation input a prerequisite artifact resolves to."""
 
@@ -217,9 +218,8 @@ class _CurrentInputs:
 
     primary_source: PrimarySourceResolution
     attached_sources: list[Artifact]
-    # Mutable: the full snapshot widens it when the translate stage reads a
-    # source attached from another project.
-    attached_source_ids: set[str]
+    # The attached primary source's id, if it is attached.
+    attached_source_ids: frozenset[str]
     latest_current_artifacts: list[Artifact]
     artifacts: list[Artifact]
     definitions: tuple[StageDefinition, ...]
@@ -234,10 +234,10 @@ def _current_inputs(
     primary_source = context.resolve_primary_source(session, session_id)
     attached_sources = [primary_source.artifact] if primary_source.artifact else []
     attached_source_ids = (
-        {primary_source.artifact.id}
+        frozenset({primary_source.artifact.id})
         if primary_source.resolution == "attached"
         and primary_source.artifact is not None
-        else set()
+        else frozenset()
     )
     provisional_definitions = context.definitions(record, attached_sources)
     relevant_roles = {
@@ -298,13 +298,8 @@ def _artifacts_by_role(
 def resolve_generation_input(
     context: WorkflowSnapshotContext, session_id: str
 ) -> dict[str, Any] | None:
-    """Read the generate_audio stage's resolved input alone.
-
-    It picks the same artifact as `build_workflow_snapshot`. One label can
-    differ: the full snapshot also counts other attached library sources as
-    "attached" once its translate stage has read a source from another
-    project, which this path does not look up.
-    """
+    """Read the generate_audio stage's resolved input alone, with the same
+    rules as `build_workflow_snapshot`."""
 
     with context.database.session() as session:
         record_row = session.execute(
@@ -493,14 +488,14 @@ def build_workflow_snapshot(
             ).get("source_artifact_id")
             or ""
         )
-        current = _current_inputs(context, session, session_id, record)
-        primary_source = current.primary_source
-        attached_sources = current.attached_sources
-        attached_source_ids = current.attached_source_ids
-        latest_current_artifacts = current.latest_current_artifacts
-        artifacts = current.artifacts
+        current_inputs = _current_inputs(context, session, session_id, record)
+        primary_source = current_inputs.primary_source
+        attached_sources = current_inputs.attached_sources
+        attached_source_ids = set(current_inputs.attached_source_ids)
+        latest_current_artifacts = current_inputs.latest_current_artifacts
+        artifacts = current_inputs.artifacts
         known_artifacts = {artifact.id: artifact for artifact in artifacts}
-        definitions = current.definitions
+        definitions = current_inputs.definitions
         history_stage_keys = tuple(
             definition.key
             for definition in definitions
@@ -625,7 +620,7 @@ def build_workflow_snapshot(
             for job in latest_jobs
         )
         roles = _artifacts_by_role(
-            context, current, selections, active_media_edit_revision
+            context, current_inputs, selections, active_media_edit_revision
         )
         artifact: Artifact | None
         completed_generation_run = (
@@ -1038,7 +1033,10 @@ def build_workflow_snapshot(
                     prerequisite,
                     histories=histories,
                     attached_sources=attached_sources,
-                    attached_source_ids=attached_source_ids,
+                    # The attached primary source alone, not the list the
+                    # translate stage may have widened: whether the input
+                    # reads as attached must not depend on that stage.
+                    attached_source_ids=current_inputs.attached_source_ids,
                 )
             stage = {
                 "number": index,
