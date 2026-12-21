@@ -401,6 +401,58 @@ def test_a_stalled_excerpt_is_stopped_at_its_timeout(tmp_path):
     assert seen["timeout"] == 12.5
 
 
+def test_a_child_that_finishes_at_its_deadline_is_not_timed_out(monkeypatch):
+    # The deadline passes during the last wait, but the child has finished by
+    # then: its result is returned, not a timeout.
+    from pandrator.logic import cancellable_process
+
+    polls = iter([None, 0, 0, 0])
+
+    class Child:
+        returncode = 0
+
+        def poll(self):
+            return next(polls)
+
+    clock = iter([0.0, 5.0, 5.0, 5.0])
+    monkeypatch.setattr(cancellable_process.subprocess, "Popen", lambda *_a, **_k: Child())
+    monkeypatch.setattr(cancellable_process.time, "monotonic", lambda: next(clock))
+    stopped = []
+    monkeypatch.setattr(cancellable_process, "_stop_process", lambda process: stopped.append(process))
+    completed = cancellable_process.run_cancellable(
+        ["child"], cancel_event=threading.Event(), timeout=1.0
+    )
+    assert completed.returncode == 0
+    assert stopped == []
+
+
+def test_a_cancellation_at_the_deadline_is_reported_as_cancelled(monkeypatch):
+    from pandrator.logic import cancellable_process
+
+    event = threading.Event()
+
+    class Child:
+        returncode = None
+
+        def poll(self):
+            return None
+
+        def wait(self, *_args, **_kwargs):
+            return None
+
+    def waited(_seconds):
+        # The cancellation arrives just after this wait gave up.
+        event.set()
+        return False
+
+    monkeypatch.setattr(cancellable_process.subprocess, "Popen", lambda *_a, **_k: Child())
+    monkeypatch.setattr(cancellable_process.time, "monotonic", iter([0.0, 5.0, 5.0]).__next__)
+    monkeypatch.setattr(cancellable_process, "_stop_process", lambda _process: None)
+    monkeypatch.setattr(event, "wait", waited)
+    with pytest.raises(ProcessCancelled):
+        cancellable_process.run_cancellable(["child"], cancel_event=event, timeout=1.0)
+
+
 def test_preparing_the_detector_checks_the_runtime_before_any_download(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(

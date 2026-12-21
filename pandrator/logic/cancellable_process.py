@@ -100,7 +100,13 @@ def run_cancellable(
                     _stop_process(process)
                     raise ProcessCancelled("Process was canceled.")
                 if timeout is not None and deadline is not None and time.monotonic() >= deadline:
+                    # A child that finished during the wait is not timed out,
+                    # and a cancellation that arrived meanwhile wins.
+                    if process.poll() is not None:
+                        break
                     _stop_process(process)
+                    if cancel_event.is_set():
+                        raise ProcessCancelled("Process was canceled.")
                     raise subprocess.TimeoutExpired(normalized, timeout)
         except BaseException:
             _stop_process(process)

@@ -1082,6 +1082,10 @@ class CrispASRTranscriptionTests(unittest.TestCase):
     def test_transcribe_source_survives_an_unavailable_language_check(self):
         from pandrator.logic.dubbing import stt_language_detection
 
+        # The detector is ready, so the failure comes from the detection that
+        # runs after recognition, whether or not CrispASR is installed here.
+        runtime = stt_backends.CrispASRRuntimeStatus(True, "fake-crispasr", "0.8.40", ("cpu",), "ready")
+
         def fake_run(command, **_kwargs):
             if Path(command[0]).name.lower().startswith("ffmpeg"):
                 Path(command[-1]).write_bytes(b"wav")
@@ -1096,12 +1100,18 @@ class CrispASRTranscriptionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "meeting.wav"
             source.write_bytes(b"normalized-wav")
-            with patch.object(
-                stt_language_detection,
-                "detect_window_languages",
-                side_effect=stt_language_detection.LanguageDetectionError(
-                    "language_detection_requires_crispasr_0.8.40"
+            with (
+                patch.object(
+                    stt_language_detection, "prepare_detector",
+                    return_value=(runtime, Path("prepared.bin")),
                 ),
+                patch.object(
+                    stt_language_detection,
+                    "detect_window_languages",
+                    side_effect=stt_language_detection.LanguageDetectionError(
+                        "language_detection_failed:RuntimeError"
+                    ),
+                ) as detect,
             ):
                 result = transcription.transcribe_source_file_with_metadata(
                     temp_dir,
@@ -1116,6 +1126,7 @@ class CrispASRTranscriptionTests(unittest.TestCase):
                     run_func=fake_run,
                 )
 
+            self.assertTrue(detect.called)
             payload = json.loads(
                 Path(result.word_timestamps_path).read_text(encoding="utf-8")
             )
@@ -1123,7 +1134,7 @@ class CrispASRTranscriptionTests(unittest.TestCase):
                 payload["metadata"]["language_check"],
                 {
                     "status": "unavailable",
-                    "reason": "language_detection_requires_crispasr_0.8.40",
+                    "reason": "language_detection_failed:RuntimeError",
                 },
             )
             self.assertTrue(Path(result.srt_path).is_file())
