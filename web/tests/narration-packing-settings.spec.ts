@@ -50,8 +50,13 @@ async function openPacking(page: Page) {
   if (
     (await toggle.count()) &&
     (await toggle.getAttribute('aria-expanded')) === 'false'
-  )
-    await toggle.click();
+  ) {
+    // Keyboard activation: a card can move while the page settles, and a
+    // pointer click aimed before the move can land on nothing.
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  }
   await card.getByRole('button', { name: 'Settings', exact: true }).click();
   const dialog = page.getByRole('dialog', {
     name: 'Segment narration',
