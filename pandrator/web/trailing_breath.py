@@ -6,6 +6,10 @@ import numpy as np
 def _channel_tail(samples: np.ndarray, rate: int) -> tuple[int, int] | None:
     # Inspect 20 ms windows. Require a substantial pause after audible speech,
     # and consider only the last isolated group, even if an earlier one fits.
+    # Any silence may follow it: a take padded with trailing silence still
+    # ends in that breath. A quiet sound less than 180 ms after the breath
+    # joins its group, as a second intake does, so a whispered word right
+    # after a breath is muted with it.
     width = round(rate / 50)
     frames = np.pad(samples, (0, -samples.size % width)).reshape(-1, width)
     rms = np.sqrt(np.mean(frames**2, axis=1))
@@ -16,7 +20,7 @@ def _channel_tail(samples: np.ndarray, rate: int) -> tuple[int, int] | None:
         return None
     first = int(active[gaps[-1] + 1])
     stop = int(active[-1]) + 1
-    if not 10 <= stop - first <= 35 or len(rms) - stop > 20:
+    if not 10 <= stop - first <= 35:
         return None
     levels = rms[first:stop]
     # A gentle onset and sustained quiet body. Allow a brief loud intake at

@@ -139,6 +139,20 @@ def test_queue_names_the_blocker_and_its_position(case):
     }
 
 
+def test_a_timing_preview_is_reported_in_the_delivery_lane(case):
+    other = case.sessions.create("Generating elsewhere").id
+    running_job(case, other, [f"session:{other}"], "generation.run")
+    finished = case.sessions.create("Finished voiceover").id
+    preview = case.jobs.enqueue(
+        "generation.repair-preview",
+        session_id=finished,
+        resource_keys=[f"session:{finished}"],
+    )
+    queue = views_by_id(case)[preview.id]["queue"]
+    assert queue["lane"] == "delivery"
+    assert queue["reason"] != "session_busy"
+
+
 def test_evidence_beside_a_render_is_not_reported_as_session_busy(case):
     busy_session = case.sessions.create("Rendering").id
     running_job(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -303,6 +304,10 @@ def test_hydration_clears_host_environment_without_changing_legacy_manager_path(
 ) -> None:
     case = host_case
     workspace_id = case.workspaces["original"]
+    # Emptying os.environ affects the whole process, and hydration imports
+    # tts_handler lazily, whose pydub import reads PATH. Import it first so
+    # the test passes when it runs alone, not only after another test.
+    importlib.import_module("pandrator.logic.tts_handler")
     monkeypatch.setattr(credentials.os, "environ", {})
     bridge = Mock(configured=True)
     bridge.managed_service.return_value = {
