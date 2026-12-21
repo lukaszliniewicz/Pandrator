@@ -265,6 +265,49 @@ hello = czesc
         self.assertEqual(calls[0]["llm_settings"]["reasoning_effort"], "low")
         self.assertNotIn("max_tokens", calls[0])
 
+    def test_translation_source_language_prefers_a_concrete_language(self):
+        prompts = []
+
+        def fake_completion(**kwargs):
+            prompts.append(kwargs["messages"][0]["content"])
+            return llm_handler.ChatCompletionResult(
+                content='[{"number":1,"text":"Czesc."},{"number":2,"text":"Usun to."}]'
+            )
+
+        cases = (
+            (
+                {"original_language": "auto", "stt_language": "pl", "whisper_language": "de"},
+                "pl",
+            ),
+            (
+                {"original_language": "auto", "stt_language": "auto", "whisper_language": "de"},
+                "de",
+            ),
+            # No language named: the automatic choice is passed on, as before,
+            # and English is assumed only when nothing is set.
+            (
+                {"original_language": "AUTO", "stt_language": "auto", "whisper_language": "auto"},
+                "AUTO",
+            ),
+            (
+                {"original_language": "", "stt_language": None, "whisper_language": "  "},
+                "English",
+            ),
+            (
+                {"original_language": "auto", "stt_language": "   ", "whisper_language": "de"},
+                "de",
+            ),
+        )
+        for overrides, expected in cases:
+            with self.subTest(expected=expected):
+                prompts.clear()
+                llm_translation.translate_srt_content(
+                    SAMPLE_SRT,
+                    {**_settings(), **overrides},
+                    completion_func=fake_completion,
+                )
+                self.assertIn(f"from {expected} to", prompts[0])
+
     def test_legacy_speaker_labels_stay_out_of_llm_translation_and_output(self):
         labelled = """1
 00:00:00,000 --> 00:00:01,000

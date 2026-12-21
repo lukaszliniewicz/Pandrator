@@ -266,8 +266,14 @@ def extract_audio_excerpt(
     ffmpeg_executable: str = "ffmpeg",
     run_func: Callable[..., Any] = subprocess.run,
     cancel_event: threading.Event | None = None,
+    timeout: float | None = None,
 ) -> str:
-    """Extract one bounded, normalized WAV excerpt without invoking a shell."""
+    """Extract one bounded, normalized WAV excerpt without invoking a shell.
+
+    With ``timeout`` FFmpeg is stopped after that many seconds and
+    ``subprocess.TimeoutExpired`` propagates, so a caller with a time budget
+    can tell a stalled extraction from a failed one.
+    """
 
     try:
         start = int(start_ms)
@@ -318,7 +324,10 @@ def extract_audio_excerpt(
                 cancel_event=cancel_event,
                 check=True,
                 capture_output=True,
+                timeout=timeout,
             )
+        elif timeout is not None:
+            result = run_func(command, check=True, capture_output=True, timeout=timeout)
         else:
             result = run_func(command, check=True, capture_output=True)
     except subprocess.CalledProcessError as error:
@@ -375,6 +384,178 @@ def _record_isolation_provenance(
         )
     except Exception as error:
         logger.warning("Could not record vocal-isolation provenance: %s", error)
+
+
+def _milliseconds(value: Any) -> int | None:
+    try:
+        return max(0, int(round(float(value))))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _audio_duration_ms(path: str | os.PathLike[str]) -> int | None:
+    """Read a WAV's duration, or None when the file is not readable as one."""
+
+    try:
+        import wave as _wave
+
+        with _wave.open(str(path), "rb") as source:
+            return int(source.getnframes() * 1000 / source.getframerate())
+    except Exception:
+        return None
+
+
+def _transcript_speech_spans(payload: Any) -> list[tuple[int, int]]:
+    """Read millisecond speech spans from a native or canonical transcript."""
+
+    if not isinstance(payload, dict):
+        return []
+    spans: list[tuple[int, int]] = []
+    native = payload.get("transcription")
+    if isinstance(native, list):
+        for item in native:
+            if not isinstance(item, dict) or not str(item.get("text") or "").strip():
+                continue
+            offsets = item.get("offsets")
+            if not isinstance(offsets, dict):
+                offsets = {}
+            start, end = _milliseconds(offsets.get("from")), _milliseconds(offsets.get("to"))
+            if start is not None and end is not None and end > start:
+                spans.append((start, end))
+    if spans:
+        return spans
+    segments = payload.get("segments")
+    if isinstance(segments, list):
+        for item in segments:
+            if not isinstance(item, dict) or not str(item.get("text") or "").strip():
+                continue
+            start, end = _milliseconds(item.get("start_ms")), _milliseconds(item.get("end_ms"))
+            if start is not None and end is not None and end > start:
+                spans.append((start, end))
+    return spans
+
+
+def _may_need_language_check(transcribe_path: str) -> bool:
+    """Whether the recording is long enough for a language check, if known.
+
+    Nothing is checked under two minutes, so a recording known to be shorter
+    never fetches the detector; an unreadable duration keeps the check.
+    """
+
+    from .stt_language_detection import LANGUAGE_CHECK_MIN_DURATION_MS
+
+    duration_ms = _audio_duration_ms(transcribe_path)
+    return duration_ms is None or duration_ms >= LANGUAGE_CHECK_MIN_DURATION_MS
+
+
+def _prepare_language_detector(
+    settings: dict[str, Any],
+    *,
+    crispasr_executable: str,
+    run_func: Callable[..., Any],
+    cancel_event: threading.Event | None,
+    progress_callback: Callable[..., Any] | None,
+) -> tuple[Any, str | None]:
+    """Check the detector's runtime and fetch its model before recognition.
+
+    A first run downloads 77 MB; doing that here, beside the other model
+    downloads, keeps it from holding back a finished transcript. Returns
+    the runtime and model, or None and the reason the check cannot run; a
+    failure never fails the transcription.
+    """
+
+    from .stt_language_detection import prepare_detector
+
+    def announce() -> None:
+        if progress_callback is not None:
+            progress_callback(0.21, "Downloading the language check model")
+
+    try:
+        return prepare_detector(
+            settings, run_func=run_func, crispasr_executable=crispasr_executable,
+            cancel_event=cancel_event, on_download=announce,
+        ), None
+    except ProcessCancelled:
+        raise
+    except Exception as error:
+        reason = (str(error) or type(error).__name__)[:200]
+        logger.info("Language check unavailable: %s", reason)
+        return None, reason
+
+
+def _language_check_metadata(
+    payload: Any,
+    *,
+    transcribe_path: str,
+    settings: dict[str, Any],
+    ffmpeg_executable: str,
+    crispasr_executable: str,
+    run_func: Callable[..., Any],
+    cancel_event: threading.Event | None,
+    detector: Any,
+    detector_unavailable: str | None,
+) -> dict[str, Any]:
+    """Detect the language across a finished transcript; never fails the run."""
+
+    from .stt_language_detection import (
+        detect_window_languages,
+        select_language_check_windows,
+        summarize_language_check,
+    )
+
+    try:
+        spans = _transcript_speech_spans(payload)
+        duration_ms = _audio_duration_ms(transcribe_path) or max(
+            (end for _start, end in spans), default=0
+        )
+        windows = select_language_check_windows(spans, duration_ms)
+        if not windows:
+            return summarize_language_check([])
+        if detector is None:
+            return {
+                "status": "unavailable",
+                "reason": detector_unavailable or "language_detector_unavailable",
+            }
+        runtime, model = detector
+        results = detect_window_languages(
+            transcribe_path,
+            windows,
+            settings=settings,
+            excerpt_func=extract_audio_excerpt,
+            cancel_event=cancel_event,
+            ffmpeg_executable=ffmpeg_executable,
+            crispasr_executable=crispasr_executable,
+            run_func=run_func,
+            runtime_status=runtime,
+            model=model,
+        )
+    except ProcessCancelled:
+        raise
+    except Exception as error:
+        reason = (str(error) or type(error).__name__)[:200]
+        logger.info("Language check unavailable: %s", reason)
+        return {"status": "unavailable", "reason": reason}
+    # Windows the time budget did not reach; recorded with any outcome.
+    skipped = len(windows) - len(results)
+    if skipped:
+        logger.info(
+            "Language check stopped after %d of %d windows", len(results), len(windows)
+        )
+    if not results:
+        logger.info("Language check unavailable: its time budget ran out before any window")
+        block: dict[str, Any] = {
+            "status": "unavailable", "reason": "language_check_budget_exhausted",
+        }
+    elif all(item.language is None for item in results):
+        logger.info("Language check unavailable: every window failed")
+        block = {"status": "unavailable", "reason": "language_detection_failed"}
+    else:
+        block = summarize_language_check(results)
+    if skipped:
+        block["skipped_windows"] = skipped
+    if block.get("message"):
+        logger.warning("%s", block["message"])
+    return block
 
 
 def transcribe_source_file_with_metadata(
@@ -518,6 +699,20 @@ def transcribe_source_file_with_metadata(
         qwen_asr.validate_transcription_settings(
             resolved_settings, require_word_timestamps=require_word_timestamps
         )
+    # Local recognition gets a language check afterwards (see below); its
+    # model is fetched now so the check never downloads after recognition.
+    check_language = not cloud_stt.is_cloud_stt_engine(configured_engine) and (
+        requested_language == "auto" or configured_engine == "parakeet"
+    )
+    detector: Any = None
+    detector_unavailable: str | None = None
+    if check_language and _may_need_language_check(transcribe_path):
+        if before_io is not None:
+            before_io()
+        detector, detector_unavailable = _prepare_language_detector(
+            settings, crispasr_executable=crispasr_executable, run_func=run_func,
+            cancel_event=cancel_event, progress_callback=progress_callback,
+        )
     if progress_callback is not None:
         progress_callback(0.22, "Running speech recognition")
     if cancel_event is not None and cancel_event.is_set():
@@ -591,9 +786,28 @@ def transcribe_source_file_with_metadata(
         routing["resolved_language"] = effective_language
         if effective_language != "auto":
             routing["language_source"] = "native"
+    language_check = None
+    if check_language and not (cancel_event is not None and cancel_event.is_set()):
+        if before_io is not None:
+            before_io()
+        language_check = _language_check_metadata(
+            payload,
+            transcribe_path=transcribe_path,
+            settings=settings,
+            ffmpeg_executable=ffmpeg_executable,
+            crispasr_executable=crispasr_executable,
+            run_func=run_func,
+            cancel_event=cancel_event,
+            detector=detector,
+            detector_unavailable=detector_unavailable,
+        )
     if not isinstance(payload.get("metadata"), dict):
         payload["metadata"] = {}
     payload["metadata"]["stt_routing"] = routing
+    if language_check is not None:
+        # Stored beside routing; the returned metadata carries it inside.
+        payload["metadata"]["language_check"] = language_check
+        routing = {**routing, "language_check": language_check}
     payload["language"] = effective_language
     if isinstance(payload.get("crispasr"), dict):
         payload["crispasr"]["language"] = effective_language

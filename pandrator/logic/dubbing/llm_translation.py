@@ -973,6 +973,31 @@ def _merge_completion_usage(totals: dict[str, Any], result: Any) -> None:
         totals[key] = int(totals.get(key) or 0) + int(normalized.get(key) or 0)
 
 
+def translation_source_language(settings: dict[str, Any]) -> str:
+    """Return the language the subtitles are translated from.
+
+    The first concrete language among the source settings wins, so an
+    automatic choice earlier in the list does not hide a language a later
+    setting names. When the settings name no language but one of them asks
+    for automatic detection, that choice is passed on as given, and English
+    is assumed only when nothing is set at all.
+    """
+
+    values = [
+        str(value).strip()
+        for value in (
+            settings.get("original_language"),
+            settings.get("stt_language"),
+            settings.get("whisper_language"),
+        )
+        if str(value or "").strip()
+    ]
+    return next(
+        (value for value in values if value.lower() != "auto"),
+        values[0] if values else "English",
+    )
+
+
 def translation_unit_key(
     unit: list[dict[str, Any]], *, logical_passages: bool = False
 ) -> str:
@@ -1338,12 +1363,7 @@ def translate_srt_content(
     on_unit_completed: UnitCompletedCallback | None = None,
 ) -> TranslationResult:
     logical_passages = settings.get("_logical_passages_version") == 1
-    source_language = str(
-        settings.get("original_language")
-        or settings.get("stt_language")
-        or settings.get("whisper_language")
-        or "English"
-    )
+    source_language = translation_source_language(settings)
     target_language = str(settings.get("target_language") or "en")
     char_limit = int(
         settings.get("char_limit")
@@ -2040,12 +2060,7 @@ def translate_srt_content_deepl(
     progress_callback: ProgressCallback | None = None,
 ) -> TranslationResult:
     logical_passages = settings.get("_logical_passages_version") == 1
-    source_language = str(
-        settings.get("original_language")
-        or settings.get("stt_language")
-        or settings.get("whisper_language")
-        or "English"
-    )
+    source_language = translation_source_language(settings)
     target_language = str(settings.get("target_language") or "en")
     char_limit = int(
         settings.get("char_limit")

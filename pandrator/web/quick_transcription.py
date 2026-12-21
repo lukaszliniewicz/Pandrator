@@ -77,6 +77,9 @@ MIME_TYPES = {
     "json": "application/json",
 }
 _SELECTION_KEY = SELECTION_KEY
+# Advisories a finished transcript shows with its result (the job's own log is
+# not kept for temporary transcriptions).
+_WARNINGS_KEY = "_warnings"
 _STRICT_QUANTIZATION_KEY = "_strict_stt_model_quantization"
 _SAFE_PROVENANCE_TOKEN = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
 _SAFE_LANGUAGE_TOKEN = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
@@ -233,6 +236,19 @@ def _selection_for_request(
             )
     resolved["compute_backend"] = _resolved_compute_backend(settings, engine)
     return selection
+
+
+def _transcription_warnings(metadata: Any) -> list[str]:
+    """The advisories a finished transcript should carry to its reader."""
+
+    check = metadata.get("language_check") if isinstance(metadata, dict) else None
+    message = check.get("message") if isinstance(check, dict) and check.get("mixed") else None
+    return [message] if isinstance(message, str) and message.strip() else []
+
+
+def _saved_warnings(settings: Any) -> list[str]:
+    saved = settings.get(_WARNINGS_KEY) if isinstance(settings, dict) else None
+    return [warning for warning in saved if isinstance(warning, str)] if isinstance(saved, list) else []
 
 
 def _selection_after_transcription(
@@ -647,6 +663,7 @@ class QuickTranscriptionService:
             # what it captured. The worker checks them once more.
             saved = dict(record.settings_json or {})
             saved.pop(_SELECTION_KEY, None)
+            saved.pop(_WARNINGS_KEY, None)
             require_trusted_host_fields(
                 session,
                 owner.workspace_id,
@@ -744,6 +761,7 @@ class QuickTranscriptionService:
                 and isinstance(record.settings_json.get(_SELECTION_KEY), dict)
                 else _empty_selection()
             ),
+            "warnings": _saved_warnings(record.settings_json),
             "result_available": record.state == "finished"
             and (self._directory(record.id) / f"result.{selected}").is_file(),
             "inline_result": False,
@@ -961,6 +979,7 @@ class QuickTranscriptionService:
             transcript_format = header.format
             generation = header.lease[2]
         initial_selection = settings.pop(_SELECTION_KEY, None)
+        settings.pop(_WARNINGS_KEY, None)
         require_word_timestamps = transcript_format != "txt"
         directory = self._directory(identifier)
         suffix = f"-{new_id()}" if execution is not None else ""
@@ -1102,6 +1121,7 @@ class QuickTranscriptionService:
                 initial_selection, settings, output, native_payload
             )
             canonical["selection"] = selection
+            warnings = _transcription_warnings(canonical.get("metadata"))
             if execution is not None:
                 execution.before_io()
             (scratch / "result.json").write_text(
@@ -1145,6 +1165,10 @@ class QuickTranscriptionService:
                     moved_outputs.append(destination)
                 saved_settings = copy.deepcopy(record.settings_json or {})
                 saved_settings[_SELECTION_KEY] = selection
+                if warnings:
+                    saved_settings[_WARNINGS_KEY] = warnings
+                else:
+                    saved_settings.pop(_WARNINGS_KEY, None)
                 record.settings_json = saved_settings
                 record.expires_at = utcnow() + timedelta(hours=1)
                 record.state = "finished"

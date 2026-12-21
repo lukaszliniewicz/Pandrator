@@ -44,6 +44,29 @@ def _crisp_json(words=None):
     }
 
 
+def _long_crisp_json(seconds=240):
+    segments = []
+    for start in range(0, seconds * 1000, 10_000):
+        end = start + 10_000
+        segments.append(
+            {
+                "offsets": {"from": start, "to": end},
+                "text": f"segment at {start}",
+                "words": [
+                    {"text": f"segment at {start}", "offsets": {"from": start, "to": end}}
+                ],
+            }
+        )
+    return {
+        "crispasr": {
+            "backend": "parakeet",
+            "model": "parakeet-tdt-0.6b-v3.gguf",
+            "language": "en",
+        },
+        "transcription": segments,
+    }
+
+
 class CrispASRTranscriptionTests(unittest.TestCase):
     def test_vad_export_command_passes_raw_output_as_flag_value(self):
         command = crispasr.build_vad_export_command(
@@ -531,6 +554,30 @@ class CrispASRTranscriptionTests(unittest.TestCase):
         )
         self.assertIn("ggml-large-v3-q5_0.bin", whisper)
 
+    def test_legacy_parakeet_lid_selection_behaves_as_whisper(self):
+        with tempfile.TemporaryDirectory() as cache_dir:
+            tiny = Path(cache_dir) / "ggml-tiny.bin"
+            tiny.write_bytes(b"tiny")
+            settings = {
+                "stt_engine": "whisper",
+                "stt_language": "auto",
+                "stt_lid_backend": "parakeet",
+                "crispasr_cache_dir": cache_dir,
+            }
+            legacy = crispasr.build_command(
+                "audio.wav", "output", settings, executable="crispasr-test"
+            )
+            whisper = crispasr.build_command(
+                "audio.wav",
+                "output",
+                {**settings, "stt_lid_backend": "whisper"},
+                executable="crispasr-test",
+            )
+
+        self.assertNotIn("--lid-backend", legacy)
+        self.assertEqual(legacy[legacy.index("--lid-model") + 1], str(tiny))
+        self.assertEqual(legacy, whisper)
+
     def test_vad_model_filename_alias_becomes_the_native_keyword(self):
         # Readiness reports a filename alias such as firered-vad.gguf as ready,
         # but CrispASR reads --vad-model as a path and would fail to open it.
@@ -759,6 +806,386 @@ class CrispASRTranscriptionTests(unittest.TestCase):
             )
             self.assertEqual(segments[0].text, "Hello friend.")
             self.assertGreaterEqual(segments[0].end_ms - segments[0].start_ms, 833)
+
+    @pytest.mark.usefixtures("host_model_acquisition")
+    def test_transcribe_source_records_a_mixed_language_check(self):
+        from pandrator.logic.dubbing import stt_language_detection
+
+        def fake_run(command, **_kwargs):
+            if Path(command[0]).name.lower().startswith("ffmpeg"):
+                Path(command[-1]).write_bytes(b"wav")
+                return SimpleNamespace(stderr=b"")
+            if "--detect-language" in command:
+                window = Path(command[command.index("-f") + 1]).stem
+                code = "de" if window.endswith(("2", "3")) else "pl"
+                report = f"whisper_full_with_state: auto-detected language: {code} (p = 0.900000)\n"
+                return SimpleNamespace(stdout=b"", stderr=report.encode())
+            output_base = Path(command[command.index("-of") + 1])
+            Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
+            Path(f"{output_base}.json").write_text(
+                json.dumps(_long_crisp_json()), encoding="utf-8"
+            )
+            return SimpleNamespace(stdout=b"", stderr=b"")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "meeting.wav"
+            source.write_bytes(b"normalized-wav")
+            with (
+                patch.object(
+                    stt_language_detection,
+                    "probe_crispasr_runtime",
+                    return_value=stt_backends.CrispASRRuntimeStatus(
+                        True, "fake-crispasr", "0.8.40", ("cpu",), "ready"
+                    ),
+                ),
+                patch.object(
+                    stt_language_detection.crispasr_qwen_assets,
+                    "ensure_asset",
+                    return_value=Path(temp_dir) / "ggml-tiny.bin",
+                ),
+                self.assertLogs(
+                    "pandrator.logic.dubbing.transcription", level="WARNING"
+                ) as logs,
+            ):
+                result = transcription.transcribe_source_file_with_metadata(
+                    temp_dir,
+                    source,
+                    {
+                        "stt_engine": "parakeet",
+                        "stt_language": "en",
+                        "stt_compute_backend": "cpu",
+                        "subtitle_merge_threshold": -1,
+                    },
+                    source_is_normalized=True,
+                    run_func=fake_run,
+                )
+
+            payload = json.loads(
+                Path(result.word_timestamps_path).read_text(encoding="utf-8")
+            )
+            block = payload["metadata"]["language_check"]
+            self.assertEqual(len(block["windows"]), 4)
+            self.assertEqual(block["languages"], {"pl": 2, "de": 2})
+            self.assertTrue(block["mixed"])
+            self.assertIn("Polish", block["message"])
+            self.assertIn("German", block["message"])
+            self.assertEqual(result.routing["language_check"], block)
+            self.assertTrue(
+                any("Parts of this recording" in line for line in logs.output)
+            )
+
+    @pytest.mark.usefixtures("host_model_acquisition")
+    def test_a_language_check_cut_short_by_its_budget_says_so(self):
+        from pandrator.logic.dubbing import stt_language_detection
+
+        def fake_run(command, **_kwargs):
+            if Path(command[0]).name.lower().startswith("ffmpeg"):
+                Path(command[-1]).write_bytes(b"wav")
+                return SimpleNamespace(stderr=b"")
+            output_base = Path(command[command.index("-of") + 1])
+            Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
+            Path(f"{output_base}.json").write_text(
+                json.dumps(_long_crisp_json()), encoding="utf-8"
+            )
+            return SimpleNamespace(stdout=b"", stderr=b"")
+
+        def first_two(_audio, windows, **_kwargs):
+            # As if the budget ran out after two windows.
+            return [
+                stt_language_detection.WindowLanguageDetection(start, end, "pl", 0.9)
+                for start, end in windows[:2]
+            ]
+
+        def first_failed(_audio, windows, **_kwargs):
+            # The first detection failed and used up the budget.
+            return [stt_language_detection.WindowLanguageDetection(*windows[0])]
+
+        runtime = stt_backends.CrispASRRuntimeStatus(True, "fake-crispasr", "0.8.40", ("cpu",), "ready")
+        cases = (
+            (first_two, None, 2),
+            (first_failed, "language_detection_failed", 3),
+            (lambda *_args, **_kwargs: [], "language_check_budget_exhausted", 4),
+        )
+        for detect, reason, skipped in cases:
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as temp_dir:
+                source = Path(temp_dir) / "meeting.wav"
+                source.write_bytes(b"normalized-wav")
+                with (
+                    patch.object(
+                        stt_language_detection, "prepare_detector",
+                        return_value=(runtime, Path(temp_dir) / "ggml-tiny.bin"),
+                    ),
+                    patch.object(
+                        stt_language_detection, "detect_window_languages", side_effect=detect
+                    ),
+                ):
+                    result = transcription.transcribe_source_file_with_metadata(
+                        temp_dir,
+                        source,
+                        {
+                            "stt_engine": "parakeet",
+                            "stt_language": "en",
+                            "stt_compute_backend": "cpu",
+                            "subtitle_merge_threshold": -1,
+                        },
+                        source_is_normalized=True,
+                        run_func=fake_run,
+                    )
+                block = json.loads(
+                    Path(result.word_timestamps_path).read_text(encoding="utf-8")
+                )["metadata"]["language_check"]
+                # The windows not reached are counted whatever the outcome.
+                self.assertEqual(block["skipped_windows"], skipped)
+                if reason is None:
+                    self.assertEqual(len(block["windows"]), 2)
+                    self.assertFalse(block["mixed"])
+                else:
+                    self.assertEqual(
+                        block,
+                        {"status": "unavailable", "reason": reason, "skipped_windows": skipped},
+                    )
+                self.assertTrue(Path(result.srt_path).is_file())
+
+    @pytest.mark.usefixtures("host_model_acquisition")
+    def test_the_language_check_model_is_fetched_before_recognition(self):
+        from pandrator.logic.dubbing import stt_language_detection
+
+        events = []
+        runtime = stt_backends.CrispASRRuntimeStatus(True, "fake-crispasr", "0.8.40", ("cpu",), "ready")
+
+        def fake_run(command, **_kwargs):
+            if Path(command[0]).name.lower().startswith("ffmpeg"):
+                Path(command[-1]).write_bytes(b"wav")
+                return SimpleNamespace(stderr=b"")
+            events.append("recognition")
+            output_base = Path(command[command.index("-of") + 1])
+            Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
+            Path(f"{output_base}.json").write_text(
+                json.dumps(_long_crisp_json()), encoding="utf-8"
+            )
+            return SimpleNamespace(stdout=b"", stderr=b"")
+
+        def prepared(_settings, **kwargs):
+            kwargs["on_download"]()
+            events.append("model")
+            return runtime, Path("prepared.bin")
+
+        def unavailable(_settings, **_kwargs):
+            events.append("model")
+            raise OSError("network unreachable")
+
+        def detect(_audio, windows, **kwargs):
+            events.append(("detect", kwargs["model"], kwargs["runtime_status"]))
+            return [
+                stt_language_detection.WindowLanguageDetection(start, end, "en", 0.9)
+                for start, end in windows
+            ]
+
+        for prepare in (prepared, unavailable):
+            with self.subTest(prepare=prepare.__name__), tempfile.TemporaryDirectory() as temp_dir:
+                events.clear()
+                progress = []
+                source = Path(temp_dir) / "meeting.wav"
+                source.write_bytes(b"normalized-wav")
+                with (
+                    patch.object(stt_language_detection, "prepare_detector", side_effect=prepare),
+                    patch.object(stt_language_detection, "detect_window_languages", side_effect=detect),
+                ):
+                    result = transcription.transcribe_source_file_with_metadata(
+                        temp_dir,
+                        source,
+                        {
+                            "stt_engine": "parakeet",
+                            "stt_language": "en",
+                            "stt_compute_backend": "cpu",
+                            "subtitle_merge_threshold": -1,
+                        },
+                        source_is_normalized=True,
+                        run_func=fake_run,
+                        progress_callback=lambda _value, detail=None, seen=progress: seen.append(detail),
+                    )
+                block = json.loads(
+                    Path(result.word_timestamps_path).read_text(encoding="utf-8")
+                )["metadata"]["language_check"]
+                if prepare is prepared:
+                    # Fetched before recognition, then used as it was.
+                    self.assertEqual(
+                        events, ["model", "recognition", ("detect", Path("prepared.bin"), runtime)]
+                    )
+                    self.assertIn("Downloading the language check model", progress)
+                    self.assertLess(
+                        progress.index("Downloading the language check model"),
+                        progress.index("Running speech recognition"),
+                    )
+                    self.assertFalse(block["mixed"])
+                else:
+                    # Nothing is fetched after recognition when it failed.
+                    self.assertEqual(events, ["model", "recognition"])
+                    self.assertEqual(
+                        block, {"status": "unavailable", "reason": "network unreachable"}
+                    )
+                self.assertTrue(Path(result.srt_path).is_file())
+
+    @pytest.mark.usefixtures("host_model_acquisition")
+    def test_a_recording_too_short_to_check_never_fetches_the_detector(self):
+        # Nothing is checked under two minutes, so a recording known to be
+        # shorter skips the 77 MB download; a long one still fetches it.
+        import wave
+
+        from pandrator.logic.dubbing import stt_language_detection
+
+        runtime = stt_backends.CrispASRRuntimeStatus(True, "fake-crispasr", "0.8.40", ("cpu",), "ready")
+
+        def fake_run(command, **_kwargs):
+            if Path(command[0]).name.lower().startswith("ffmpeg"):
+                Path(command[-1]).write_bytes(b"wav")
+                return SimpleNamespace(stderr=b"")
+            output_base = Path(command[command.index("-of") + 1])
+            Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
+            Path(f"{output_base}.json").write_text(
+                json.dumps(_long_crisp_json(30)), encoding="utf-8"
+            )
+            return SimpleNamespace(stdout=b"", stderr=b"")
+
+        for seconds, fetched in ((30, False), (130, True)):
+            with self.subTest(seconds=seconds), tempfile.TemporaryDirectory() as temp_dir:
+                source = Path(temp_dir) / "meeting.wav"
+                with wave.open(str(source), "wb") as target:
+                    target.setnchannels(1)
+                    target.setsampwidth(1)
+                    target.setframerate(1000)
+                    target.writeframes(b"\x80" * (seconds * 1000))
+                with patch.object(
+                    stt_language_detection, "prepare_detector",
+                    return_value=(runtime, Path("prepared.bin")),
+                ) as prepare:
+                    result = transcription.transcribe_source_file_with_metadata(
+                        temp_dir,
+                        source,
+                        {
+                            "stt_engine": "parakeet",
+                            "stt_language": "en",
+                            "stt_compute_backend": "cpu",
+                            "subtitle_merge_threshold": -1,
+                        },
+                        source_is_normalized=True,
+                        run_func=fake_run,
+                    )
+                self.assertEqual(prepare.called, fetched)
+                if not fetched:
+                    block = json.loads(
+                        Path(result.word_timestamps_path).read_text(encoding="utf-8")
+                    )["metadata"]["language_check"]
+                    self.assertEqual(block, stt_language_detection.summarize_language_check([]))
+
+    @pytest.mark.usefixtures("host_model_acquisition")
+    def test_transcribe_source_survives_an_unavailable_language_check(self):
+        from pandrator.logic.dubbing import stt_language_detection
+
+        # The detector is ready, so the failure comes from the detection that
+        # runs after recognition, whether or not CrispASR is installed here.
+        runtime = stt_backends.CrispASRRuntimeStatus(True, "fake-crispasr", "0.8.40", ("cpu",), "ready")
+
+        def fake_run(command, **_kwargs):
+            if Path(command[0]).name.lower().startswith("ffmpeg"):
+                Path(command[-1]).write_bytes(b"wav")
+                return SimpleNamespace(stderr=b"")
+            output_base = Path(command[command.index("-of") + 1])
+            Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
+            Path(f"{output_base}.json").write_text(
+                json.dumps(_long_crisp_json()), encoding="utf-8"
+            )
+            return SimpleNamespace(stdout=b"", stderr=b"")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "meeting.wav"
+            source.write_bytes(b"normalized-wav")
+            with (
+                patch.object(
+                    stt_language_detection, "prepare_detector",
+                    return_value=(runtime, Path("prepared.bin")),
+                ),
+                patch.object(
+                    stt_language_detection,
+                    "detect_window_languages",
+                    side_effect=stt_language_detection.LanguageDetectionError(
+                        "language_detection_failed:RuntimeError"
+                    ),
+                ) as detect,
+            ):
+                result = transcription.transcribe_source_file_with_metadata(
+                    temp_dir,
+                    source,
+                    {
+                        "stt_engine": "parakeet",
+                        "stt_language": "en",
+                        "stt_compute_backend": "cpu",
+                        "subtitle_merge_threshold": -1,
+                    },
+                    source_is_normalized=True,
+                    run_func=fake_run,
+                )
+
+            self.assertTrue(detect.called)
+            payload = json.loads(
+                Path(result.word_timestamps_path).read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                payload["metadata"]["language_check"],
+                {
+                    "status": "unavailable",
+                    "reason": "language_detection_failed:RuntimeError",
+                },
+            )
+            self.assertTrue(Path(result.srt_path).is_file())
+
+    @pytest.mark.usefixtures("host_model_acquisition")
+    def test_a_failure_choosing_check_windows_leaves_the_transcription_whole(self):
+        from pandrator.logic.dubbing import stt_language_detection
+
+        def fake_run(command, **_kwargs):
+            if Path(command[0]).name.lower().startswith("ffmpeg"):
+                Path(command[-1]).write_bytes(b"wav")
+                return SimpleNamespace(stderr=b"")
+            output_base = Path(command[command.index("-of") + 1])
+            Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
+            Path(f"{output_base}.json").write_text(
+                json.dumps(_long_crisp_json()), encoding="utf-8"
+            )
+            return SimpleNamespace(stdout=b"", stderr=b"")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "meeting.wav"
+            source.write_bytes(b"normalized-wav")
+            with patch.object(
+                stt_language_detection,
+                "select_language_check_windows",
+                side_effect=OverflowError("cannot convert float infinity to integer"),
+            ):
+                result = transcription.transcribe_source_file_with_metadata(
+                    temp_dir,
+                    source,
+                    {
+                        "stt_engine": "parakeet",
+                        "stt_language": "en",
+                        "stt_compute_backend": "cpu",
+                        "subtitle_merge_threshold": -1,
+                    },
+                    source_is_normalized=True,
+                    run_func=fake_run,
+                )
+
+            payload = json.loads(
+                Path(result.word_timestamps_path).read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                payload["metadata"]["language_check"],
+                {
+                    "status": "unavailable",
+                    "reason": "cannot convert float infinity to integer",
+                },
+            )
+            self.assertTrue(Path(result.srt_path).is_file())
 
     def test_transcribe_source_reports_composed_overlap_trimming(self):
         words_payload = {

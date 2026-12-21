@@ -354,6 +354,22 @@ def test_auto_language_includes_tiny_lid_only_when_whisper_lid_is_selected(
     assert not any(asset["kind"] == "lid" for asset in disabled["assets"])
 
 
+def test_stored_parakeet_lid_choice_reads_as_whisper(tmp_path, monkeypatch):
+    monkeypatch.setenv("CRISPASR_CACHE_DIR", str(tmp_path))
+    _write(tmp_path / "ggml-large-v3.bin")
+    _write(tmp_path / "ggml-tiny.bin")
+
+    legacy = diagnose_transcription_readiness(
+        _settings(stt_language="auto", stt_lid_backend="parakeet")
+    )
+    whisper = diagnose_transcription_readiness(
+        _settings(stt_language="auto", stt_lid_backend="whisper")
+    )
+
+    assert _asset(legacy, "lid", "whisper_tiny_language_detector")["status"] == "cached"
+    assert legacy["assets"] == whisper["assets"]
+
+
 def test_assessment_never_downloads_hashes_or_creates_cache_files(tmp_path, monkeypatch):
     cache = tmp_path / "absent-cache"
     monkeypatch.setenv("CRISPASR_CACHE_DIR", str(cache))
