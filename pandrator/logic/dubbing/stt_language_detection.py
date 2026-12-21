@@ -8,6 +8,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 import wave
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -30,6 +31,10 @@ DETECTOR_ASSET_KEY = "whisper_tiny_language_detector"
 LANGUAGE_CHECK_MAX_WINDOWS = 8
 LANGUAGE_CHECK_MIN_DURATION_MS = 120_000
 LANGUAGE_CHECK_MIN_SPEECH_MS = 4_000
+# The check runs after recognition has succeeded, so it holds back a finished
+# transcript: all its windows together get this long, a stalled detector
+# included, and the windows left when it runs out are skipped.
+LANGUAGE_CHECK_BUDGET_SECONDS = 60.0
 _REPORT = re.compile(
     r"^whisper_full_with_state: auto-detected language: ([a-z]+) \(p = ([0-9]+(?:\.[0-9]+)?)\)\s*$",
     re.MULTILINE,
@@ -95,6 +100,7 @@ def _run_detection(
     executable: str,
     run_func: Callable[..., Any],
     cancel_event: threading.Event | None,
+    timeout: float = DETECTOR_TIMEOUT_SECONDS,
 ) -> LanguageDetectionResult:
     """Run the pinned detection command and parse its single report."""
 
@@ -108,7 +114,7 @@ def _run_detection(
     try:
         result = _run_tool(
             command, run_func=run_func, cancel_event=cancel_event,
-            timeout=DETECTOR_TIMEOUT_SECONDS, backend="cpu",
+            timeout=timeout, backend="cpu",
         )
     except ProcessCancelled:
         raise
@@ -260,17 +266,27 @@ def detect_window_languages(
     crispasr_executable: str = "",
     run_func: Callable[..., Any] = subprocess.run,
     runtime_status: CrispASRRuntimeStatus | None = None,
+    budget_seconds: float = LANGUAGE_CHECK_BUDGET_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
 ) -> list[WindowLanguageDetection]:
     """Detect each window's language, verifying the model asset once.
 
     The runtime version and the 77 MB model are checked once for the whole
     call. A window whose excerpt or detection fails is kept without a
-    language and does not stop the others; cancellation propagates.
+    language and does not stop the others; cancellation propagates. All the
+    windows share ``budget_seconds``: each detection may use what is left
+    (never more than its own timeout), and the windows not reached when it
+    runs out are left out of the result.
     """
 
     _check_cancelled(cancel_event)
     if not windows:
         return []
+    started = clock()
+
+    def remaining() -> float:
+        return budget_seconds - (clock() - started)
+
     runtime = _require_detector_runtime(
         runtime_status, run_func=run_func, crispasr_executable=crispasr_executable,
     )
@@ -280,6 +296,8 @@ def detect_window_languages(
         for index, (raw_start, raw_end) in enumerate(windows):
             start, end = int(raw_start), int(raw_end)
             _check_cancelled(cancel_event)
+            if remaining() <= 0:
+                break
             try:
                 excerpt = excerpt_func(
                     normalized_audio, scratch, f"window-{index}", start, end,
@@ -297,11 +315,15 @@ def detect_window_languages(
                     DETECTOR_ASSET_KEY, settings, cancel_event=cancel_event,
                 )
                 _check_cancelled(cancel_event)
+            left = remaining()
+            if left <= 0:
+                break
             try:
                 detected = _run_detection(
                     excerpt, model=model,
                     executable=crispasr_executable or runtime.executable,
                     run_func=run_func, cancel_event=cancel_event,
+                    timeout=min(DETECTOR_TIMEOUT_SECONDS, left),
                 )
             except ProcessCancelled:
                 raise

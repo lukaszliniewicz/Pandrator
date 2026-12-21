@@ -472,6 +472,13 @@ test('a mixed-language warning is announced with the finished transcript', async
     'Parts of this recording seem to be in English and parts in Polish, but it was transcribed as one language, so the Polish parts may be wrong.';
   await mockTranscription(page, { warnings: [warning] });
   await signIn(page);
+  // The region is on the page, empty, before anything is transcribed, so
+  // a screen reader announces the warning when it arrives.
+  const warnings = page.getByRole('status', {
+    name: 'Transcription warnings'
+  });
+  await expect(warnings).toBeAttached();
+  await expect(warnings).toBeEmpty();
   await page.getByLabel('Audio or video file', { exact: true }).setInputFiles({
     name: 'sample.wav',
     mimeType: 'audio/wav',
@@ -481,12 +488,12 @@ test('a mixed-language warning is announced with the finished transcript', async
   await expect(page.getByLabel('Transcript', { exact: true })).toHaveValue(
     'Hello from a temporary transcription.'
   );
-  // The warning lands in a status region that was there while the job ran.
-  await expect(
-    page.getByRole('status').filter({ hasText: warning })
-  ).toBeVisible();
+  await expect(warnings).toContainText(warning);
   const scan = await new AxeBuilder({ page }).include('main').analyze();
   expect(scan.violations).toEqual([]);
+  // Reopening the finished transcription fills the same region after load.
+  await page.reload();
+  await expect(warnings).toContainText(warning);
 });
 
 test('record, preview and transcribe on a narrow screen', async ({ page }) => {

@@ -875,6 +875,62 @@ class CrispASRTranscriptionTests(unittest.TestCase):
             )
 
     @pytest.mark.usefixtures("host_model_acquisition")
+    def test_a_language_check_cut_short_by_its_budget_says_so(self):
+        from pandrator.logic.dubbing import stt_language_detection
+
+        def fake_run(command, **_kwargs):
+            if Path(command[0]).name.lower().startswith("ffmpeg"):
+                Path(command[-1]).write_bytes(b"wav")
+                return SimpleNamespace(stderr=b"")
+            output_base = Path(command[command.index("-of") + 1])
+            Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
+            Path(f"{output_base}.json").write_text(
+                json.dumps(_long_crisp_json()), encoding="utf-8"
+            )
+            return SimpleNamespace(stdout=b"", stderr=b"")
+
+        def first_two(_audio, windows, **_kwargs):
+            # As if the budget ran out after two windows.
+            return [
+                stt_language_detection.WindowLanguageDetection(start, end, "pl", 0.9)
+                for start, end in windows[:2]
+            ]
+
+        cases = (
+            (first_two, None),
+            (lambda *_args, **_kwargs: [], "language_check_budget_exhausted"),
+        )
+        for detect, reason in cases:
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as temp_dir:
+                source = Path(temp_dir) / "meeting.wav"
+                source.write_bytes(b"normalized-wav")
+                with patch.object(
+                    stt_language_detection, "detect_window_languages", side_effect=detect
+                ):
+                    result = transcription.transcribe_source_file_with_metadata(
+                        temp_dir,
+                        source,
+                        {
+                            "stt_engine": "parakeet",
+                            "stt_language": "en",
+                            "stt_compute_backend": "cpu",
+                            "subtitle_merge_threshold": -1,
+                        },
+                        source_is_normalized=True,
+                        run_func=fake_run,
+                    )
+                block = json.loads(
+                    Path(result.word_timestamps_path).read_text(encoding="utf-8")
+                )["metadata"]["language_check"]
+                if reason is None:
+                    self.assertEqual(len(block["windows"]), 2)
+                    self.assertEqual(block["skipped_windows"], 2)
+                    self.assertFalse(block["mixed"])
+                else:
+                    self.assertEqual(block, {"status": "unavailable", "reason": reason})
+                self.assertTrue(Path(result.srt_path).is_file())
+
+    @pytest.mark.usefixtures("host_model_acquisition")
     def test_transcribe_source_survives_an_unavailable_language_check(self):
         from pandrator.logic.dubbing import stt_language_detection
 

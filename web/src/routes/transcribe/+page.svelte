@@ -527,6 +527,17 @@
         hour after completion; working audio is removed after processing.</span
       >
     </div>
+    <!-- On the page from the start, so a screen reader announces a warning
+         when it arrives, whether polling brings the result or a finished
+         transcription is reopened. It sits beside the engine choice, which
+         is what a warning about the recording asks the reader to change. -->
+    <div role="status" aria-label="Transcription warnings">
+      {#if job?.result_available && job.warnings?.length}<div
+          class="mt-6 rounded-xl border border-[var(--warning)] p-4 text-sm"
+        >
+          {#each job.warnings as warning (warning)}<p>{warning}</p>{/each}
+        </div>{/if}
+    </div>
   </section>
   {#if job}
     <section
@@ -548,15 +559,6 @@
             onclick={discard}><Trash2 size={15} /> Delete now</button
           >
         </div>
-      </div>
-      <!-- Present from the start of the job, so a screen reader announces the
-           warning when polling brings the finished result. -->
-      <div role="status">
-        {#if job.result_available && job.warnings?.length}<div
-            class="mt-5 rounded-xl border border-[var(--warning)] p-4 text-sm"
-          >
-            {#each job.warnings as warning (warning)}<p>{warning}</p>{/each}
-          </div>{/if}
       </div>
       {#if running}
         <div class="mt-5" role="status">

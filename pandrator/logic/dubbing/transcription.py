@@ -468,10 +468,19 @@ def _language_check_metadata(
         reason = (str(error) or type(error).__name__)[:200]
         logger.info("Language check unavailable: %s", reason)
         return {"status": "unavailable", "reason": reason}
+    if not results:
+        logger.info("Language check unavailable: its time budget ran out before any window")
+        return {"status": "unavailable", "reason": "language_check_budget_exhausted"}
     if all(item.language is None for item in results):
         logger.info("Language check unavailable: every window failed")
         return {"status": "unavailable", "reason": "language_detection_failed"}
     block = summarize_language_check(results)
+    if len(results) < len(windows):
+        # The time budget ran out; the verdict rests on the windows checked.
+        block["skipped_windows"] = len(windows) - len(results)
+        logger.info(
+            "Language check stopped after %d of %d windows", len(results), len(windows)
+        )
     if block["message"]:
         logger.warning("%s", block["message"])
     return block

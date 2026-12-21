@@ -311,6 +311,37 @@ def test_window_detection_records_a_failed_window_and_continues(tmp_path, monkey
     assert [(item.language, item.confidence) for item in results] == [(None, None), ("de", 0.8)]
 
 
+def test_window_detection_stops_when_its_time_budget_runs_out(tmp_path, monkeypatch):
+    # Each detection takes 25 s here: with a 60 s budget the third gets only
+    # the 10 s left and the fourth window is never started, so a stalled
+    # detector cannot hold a finished transcript back for long.
+    monkeypatch.setattr(
+        detection.crispasr_qwen_assets, "ensure_asset",
+        lambda *_args, **_kwargs: tmp_path / "ggml-tiny.bin",
+    )
+    now = [0.0]
+    timeouts = []
+
+    def excerpt(_audio, scratch, name, *_args, **_kwargs):
+        return str(Path(scratch) / f"{name}.wav")
+
+    def run(_command, **kwargs):
+        timeouts.append(kwargs["timeout"])
+        now[0] += 25.0
+        return SimpleNamespace(stdout=b"", stderr=b"whisper_full_with_state: auto-detected language: pl (p = 0.920000)\n")
+
+    from pandrator.logic.dubbing import qwen_asr
+    monkeypatch.setattr(qwen_asr, "_run_tool", run)
+    results = detection.detect_window_languages(
+        tmp_path / "source.wav",
+        [(0, 10_000), (20_000, 30_000), (40_000, 50_000), (60_000, 70_000)],
+        settings={}, excerpt_func=excerpt, runtime_status=RUNTIME,
+        budget_seconds=60.0, clock=lambda: now[0],
+    )
+    assert timeouts == [60.0, 35.0, 10.0]
+    assert [item.start_ms for item in results] == [0, 20_000, 40_000]
+
+
 @pytest.mark.parametrize("during", [False, True])
 def test_window_detection_cancellation_propagates(tmp_path, during):
     event = threading.Event()
