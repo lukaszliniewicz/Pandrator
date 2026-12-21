@@ -572,15 +572,22 @@ def _place_group_run(
     *,
     overrides: dict[int, TimingGroup] | None = None,
     entries: dict[int, int] | None = None,
+    splits: dict[int, list[TimingGroup]] | None = None,
 ) -> int:
     """Forward-place groups ``first``..``last`` and return the cursor after them.
 
     Slots and next-block gaps mirror ``_inspect_group``; an override supplies
     the staged group (and therefore the refreshed take) for one index.  When
     ``entries`` is given it receives the cursor entering each placed block.
+    ``splits`` names the blocks an accepted repair split and the groups they
+    became: such a block is placed as its children, in order, the way the
+    acceptance placed them, instead of by its original take.  ``entries``
+    stays keyed by loop index; a split block's entry is the cursor entering
+    its first child.
     """
 
     overrides = overrides or {}
+    splits = splits or {}
     for index in range(first, last + 1):
         if entries is not None:
             entries[index] = cursor
@@ -588,6 +595,20 @@ def _place_group_run(
         slot_end = (
             groups[index + 1].start_ms if index + 1 < len(groups) else group.end_ms
         )
+        children = splits.get(index)
+        if children:
+            for position, child in enumerate(children):
+                last_child = position + 1 == len(children)
+                cursor, _duration, _delay = advance_timing(
+                    child,
+                    cursor,
+                    slot_end if last_child else children[position + 1].start_ms,
+                    settings,
+                    work,
+                    cancel_event,
+                    has_next_block=not last_child or index + 1 < len(groups),
+                )
+            continue
         cursor, _duration, _delay = advance_timing(
             group,
             cursor,
@@ -633,6 +654,46 @@ def _lineage_descendants(
             for original, blocks in descendants.items()
         }
     return descendants
+
+
+def _accepted_split_groups(
+    groups: list[TimingGroup],
+    descendants: dict[str, list[str]],
+    active_groups: list[TimingGroup],
+) -> dict[int, list[TimingGroup]]:
+    """The active groups each accepted split became, by root loop index.
+
+    The acceptance placed a split block as its two children and carried that
+    cursor on, so a replay must place them too: the original take can end
+    later than the children do and would start the continuation late.  A
+    child that shares an active group with a block that is not a descendant
+    of the same original cannot be placed apart from that block, so such a
+    split is left out and the replay keeps placing its original take.
+    """
+
+    active_by_block = {
+        segment.id: group for group in active_groups for segment in group.segments
+    }
+    splits: dict[int, list[TimingGroup]] = {}
+    for index, group in enumerate(groups):
+        # Only a one-block group is ever split.
+        if len(group.segments) != 1:
+            continue
+        children = descendants.get(group.segments[0].id) or []
+        if len(children) < 2:
+            continue
+        placed = [active_by_block.get(child) for child in children]
+        child_groups = [item for item in placed if item is not None]
+        if len(child_groups) != len(children):
+            continue
+        unique = list({id(item): item for item in child_groups}.values())
+        owned = set(children)
+        if any(
+            segment.id not in owned for item in unique for segment in item.segments
+        ):
+            continue
+        splits[index] = sorted(unique, key=lambda item: item.start_ms)
+    return splits
 
 
 def _resume_index(
@@ -718,7 +779,15 @@ def _continuation_state(
     entry_cursors: dict[int, int] = {}
     cursor = (
         _place_group_run(
-            groups, 0, index - 1, 0, audio_settings, work, cancel_event, entries=entry_cursors
+            groups,
+            0,
+            index - 1,
+            0,
+            audio_settings,
+            work,
+            cancel_event,
+            entries=entry_cursors,
+            splits=_accepted_split_groups(groups, descendants, active_groups),
         )
         if index > 0
         else 0

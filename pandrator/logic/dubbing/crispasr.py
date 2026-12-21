@@ -33,6 +33,9 @@ class _BeforeIoOptions(TypedDict, total=False):
     before_io: Callable[[], None]
 
 
+# Adapter identity recorded by book timing's alignment identity; kept at
+# 0.8.36 so stored alignments stay valid. The runtime the Manager installs is
+# 0.8.40, and the language detector needs at least 0.8.40.
 CRISPASR_VERSION = "0.8.36"
 CRISPASR_EXECUTABLE_ENV = "CRISPASR_EXECUTABLE"
 CRISPASR_CACHE_DIR_ENV = "CRISPASR_CACHE_DIR"
@@ -164,7 +167,7 @@ DEFAULT_LID_ARTIFACT = CrispASRArtifact(
 )
 
 #: VAD selections Pandrator recognises by name, and the keyword CrispASR's
-#: ``--vad-model`` expects. CrispASR 0.8.36 reads that option as a path, so a
+#: ``--vad-model`` expects. The runtime reads that option as a path, so a
 #: bare filename alias would be opened as a file and fail. Readiness promises a
 #: named model will be found by keyword, so command construction canonicalises
 #: the alias first.
@@ -804,6 +807,10 @@ def build_command(
     if hotwords:
         command.extend(("--hotwords", hotwords))
     lid_backend = str(settings.get("stt_lid_backend") or "whisper").strip().lower()
+    if lid_backend == "parakeet":
+        # CrispASR 0.8.40 has no Parakeet LID backend; a stored legacy choice
+        # behaves as Whisper without rewriting the saved setting.
+        lid_backend = "whisper"
     if lid_backend not in {"", "auto", "whisper"}:
         command.extend(("--lid-backend", lid_backend))
     if language == "auto" and lid_backend in {"", "auto", "whisper"}:

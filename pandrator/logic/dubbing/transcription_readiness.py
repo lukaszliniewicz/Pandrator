@@ -387,6 +387,9 @@ def _lid_asset(settings: dict[str, Any]) -> dict[str, str] | None:
     if language not in {"", "auto", "und", "unknown"}:
         return None
     backend = str(settings.get("stt_lid_backend") or "whisper").strip().lower()
+    if backend == "parakeet":
+        # A stored legacy choice; CrispASR has no Parakeet LID backend.
+        backend = "whisper"
     if backend in {"off", "none", "disabled"}:
         return None
     if backend in {"", "auto", "whisper"}:

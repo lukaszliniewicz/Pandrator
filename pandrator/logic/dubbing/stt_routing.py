@@ -126,7 +126,11 @@ def resolve_stt_route(
                 if engine == "whisper" and language in QWEN3_ASR_LANGUAGE_CODES:
                     reason += ";qwen_timing_unsupported" if require_word_timestamps and language not in timed_supported_languages() else ";qwen_runtime_unavailable"
     elif engine in {"parakeet", "qwen3"} and language == "auto":
-        raise STTRoutingError(f"{reason or 'source_language_unresolved'}: {engine} needs a validated source language; choose it explicitly or enable language detection.")
+        reason = reason or "source_language_unresolved"
+        if engine == "qwen3":
+            raise STTRoutingError(f"{reason}: qwen3 needs a validated source language; choose it explicitly or enable language detection.")
+        # Parakeet's decoder takes no language input, so an unresolved
+        # language is recorded, not refused.
     validate_stt_language(engine, language)
     if engine == "qwen3":
         from .qwen_asr import normalize_qwen_asr_model, timing_plan_for_language

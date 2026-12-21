@@ -55,9 +55,10 @@ from tests.web_test_support import prepare_web_test_data_root
 
 
 class _FakeQuickTranscriber:
-    def __init__(self, *, text="A private test transcript.", block=False):
+    def __init__(self, *, text="A private test transcript.", block=False, language_check=None):
         self.text = text
         self.block = block
+        self.language_check = language_check
         self.asr_calls = 0
         self.last_require_word_timestamps = None
 
@@ -89,7 +90,12 @@ class _FakeQuickTranscriber:
                         "stt_routing": {
                             "engine": "fake-asr",
                             "require_word_timestamps": self.last_require_word_timestamps,
-                        }
+                        },
+                        **(
+                            {"language_check": self.language_check}
+                            if self.language_check is not None
+                            else {}
+                        ),
                     },
                     "transcription": [
                         {
@@ -284,6 +290,35 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         self.assertEqual(1, len(list(directory.glob("attempt-*/in-use"))))
         self.assertFalse((directory / "result.txt").exists())
         self.assertEqual("submitted", self._record(started["id"]).state)
+
+    def test_a_mixed_language_check_reaches_the_status_as_a_warning(self):
+        message = (
+            "Parts of this recording seem to be in English and parts in Polish, "
+            "but it was transcribed as one language, so the Polish parts may be wrong. "
+            "MAI-Transcribe-2.5 detects the language of each segment."
+        )
+        checks = (
+            ({"mixed": True, "message": message, "languages": {"en": 4, "pl": 2}}, [message]),
+            ({"mixed": False, "message": None, "languages": {"en": 6}}, []),
+        )
+        for index, (check, expected) in enumerate(checks):
+            with self.subTest(mixed=check["mixed"]):
+                content = f"audio bytes {index}".encode()
+                record = self._create(
+                    content, language="en_US", format="txt", key=f"quick-warning-{index}"
+                )
+                self.assertEqual([], record["warnings"])
+                self.assertEqual(200, self._upload(record["id"], 0, content).status_code)
+                self.assertEqual(202, self._start(record["id"]).status_code)
+                fake = _FakeQuickTranscriber(language_check=check)
+                with self._fake_backend(fake):
+                    self.assertTrue(self._worker().run_once())
+                status = self.client.get(f"/api/v1/transcriptions/{record['id']}?format=txt")
+                self.assertEqual(200, status.status_code, status.get_json())
+                self.assertEqual("succeeded", status.get_json()["status"])
+                # The advisory travels with the default TXT status, not only
+                # inside the JSON transcript.
+                self.assertEqual(expected, status.get_json()["warnings"])
 
     def test_metadata_chunks_start_worker_results_and_no_domain_records(self):
         content = b"audio bytes used by the fake normalizer"

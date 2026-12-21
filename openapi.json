@@ -16153,6 +16153,14 @@
           "uploaded_bytes": {
             "title": "Uploaded Bytes",
             "type": "integer"
+          },
+          "warnings": {
+            "description": "Advisories about the finished transcript, such as a recording that seems to mix languages.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
           }
         },
         "required": [

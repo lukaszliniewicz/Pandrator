@@ -274,7 +274,10 @@ test('expanded stage survives version selection refresh', async ({ page }) => {
     transcribe.getByTestId('stage-disclosure-summary')
   ).toContainText('Selected v2');
   const toggle = transcribe.getByTestId('stage-disclosure-toggle');
-  await toggle.click();
+  // Keyboard activation: a card can move while the page settles, and a
+  // pointer click aimed before the move can land on nothing.
+  await toggle.focus();
+  await page.keyboard.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   const selectedRoute = page.waitForResponse(
     (response) =>
@@ -628,7 +631,10 @@ test('switching projects starts folded again', async ({ page }) => {
   await page.goto(`/sessions/${first}`);
   const firstCard = card(page, 'Transcribe media');
   await expect(firstCard).toBeVisible();
-  await firstCard.getByTestId('stage-disclosure-toggle').click();
+  // Keyboard activation, as above: a click aimed while the card still
+  // moved was lost on Windows Firefox.
+  await firstCard.getByTestId('stage-disclosure-toggle').focus();
+  await page.keyboard.press('Enter');
   await expect(
     firstCard.getByTestId('stage-disclosure-toggle')
   ).toHaveAttribute('aria-expanded', 'true');
