@@ -22249,11 +22249,27 @@
               "minimum": 1,
               "type": "integer"
             }
+          },
+          {
+            "description": "Compact keeps job status and errors; full includes job inputs and results.",
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "default": "full",
+              "enum": [
+                "full",
+                "compact"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Jobs"
+          },
+          "422": {
+            "description": "Unknown view"
           }
         }
       },

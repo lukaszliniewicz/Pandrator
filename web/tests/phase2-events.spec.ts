@@ -192,6 +192,15 @@ test('event cursor and batched invalidation avoid progress fan-out', async ({
   const exactPath = (path: string) =>
     countRequests(requests, (url) => url.pathname === path);
   expect(exactPath('/api/v1/jobs')).toBeLessThanOrEqual(1);
+  // The activity list refreshes without each job's inputs and results.
+  expect(
+    countRequests(
+      requests,
+      (url) =>
+        url.pathname === '/api/v1/jobs' &&
+        url.searchParams.get('view') !== 'compact'
+    )
+  ).toBe(0);
   expect(exactPath('/api/v1/sessions')).toBeLessThanOrEqual(1);
   expect(
     exactPath(`/api/v1/sessions/${session.id}/workflow`)

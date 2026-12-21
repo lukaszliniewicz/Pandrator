@@ -182,6 +182,22 @@ def test_unfiltered_shape_order_and_limit_normalization_are_preserved(job_case):
     assert len(client.get("/api/v1/jobs?limit=invalid").get_json()["items"]) == 100
 
 
+def test_compact_view_leaves_out_inputs_and_results(job_case):
+    _, _, client, _, target_id, _, ids = job_case
+    query = {"session_id": target_id, "kind": "dubbing.export"}
+    full = client.get("/api/v1/jobs", query_string=query).get_json()["items"]
+    compact = client.get("/api/v1/jobs", query_string={**query, "view": "compact"}).get_json()["items"]
+    # The same jobs in the same order, without the inputs and results.
+    assert [item["id"] for item in compact] == [item["id"] for item in full] == [ids["newer"], ids["old"]]
+    for brief, detailed in zip(compact, full, strict=True):
+        assert {"payload_json", "result_json"} <= set(detailed)
+        assert not {"payload_json", "result_json", "external_effect"} & set(brief)
+        assert {key: value for key, value in detailed.items() if key not in {"payload_json", "result_json"}} == brief
+    response = client.get("/api/v1/jobs", query_string={"view": "summary"})
+    assert response.status_code == 422
+    assert response.get_json()["error"]["code"] == "validation_error"
+
+
 def test_http_authentication_and_stable_private_owner_across_credentials(job_case):
     app, services, client, tokens, target_id, _, ids = job_case
     query = {"kind": "transcription.quick"}
@@ -223,6 +239,11 @@ def test_jobs_get_openapi_documents_optional_filters():
         "minimum": 1,
         "maximum": 500,
         "default": 100,
+    }
+    assert parameters["view"]["schema"] == {
+        "type": "string",
+        "enum": ["full", "compact"],
+        "default": "full",
     }
     assert all(
         parameter["in"] == "query" and not parameter.get("required")

@@ -1151,6 +1151,9 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @app.get("/api/v1/jobs")
     @require_auth
     def job_list():
+        view = request.args.get("view", "full")
+        if view not in {"full", "compact"}:
+            return error_response("validation_error", "Unknown job list view.", 422)
         with database.snapshot_session() as db_session:
             items = work.diagnostic_list_in_session(
                 db_session, context.guards.access_context(),
@@ -1164,7 +1167,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 {
                     "items": [
                         _job_payload(
-                            item, waiting_for_job=waiting_for_jobs.get(item.id),
+                            item, include_details=view != "compact",
+                            waiting_for_job=waiting_for_jobs.get(item.id),
                             project=projects.get(item.id),
                         )
                         for item in items
