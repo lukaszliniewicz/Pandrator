@@ -245,7 +245,13 @@ test('optimization review keeps draft and search state and protects failed and p
   // Enter through the app so Back exercises its in-app navigation guard.
   await page.goto('/');
   await page.locator(`a[href="/sessions/${session.id}"]`).first().click();
-  await page.getByTestId('stage-disclosure-toggle').click();
+  // The Voices card finishes loading about now and pushes this card down;
+  // a pointer click aimed before the shift can land on nothing (seen in
+  // Firefox). Keyboard activation does not depend on where the button is.
+  const disclosureToggle = page.getByTestId('stage-disclosure-toggle');
+  await disclosureToggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(disclosureToggle).toHaveAttribute('aria-expanded', 'true');
   await expect(
     page.getByRole('button', { name: /Preview latest: Speech-optimized text/ })
   ).toBeVisible();

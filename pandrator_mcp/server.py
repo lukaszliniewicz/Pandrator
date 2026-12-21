@@ -95,6 +95,7 @@ from .schemas.delegation import (
     native_execution_policy_json_schema,
 )
 from .schemas.e2e import AudioCppCatalogueInput, TtsCatalogRefreshInput
+from .schemas.inventory import MAX_ARTIFACT_LIST_OFFSET
 from .schemas.subtitle_evidence import EvidenceRoute, GetSubtitleEvidenceRoutesInput
 from .schemas.voice_lifecycle import VoiceCatalogField
 from .schemas.workflow_inputs import (
@@ -1360,8 +1361,16 @@ def build_server(runtime: McpRuntime):
         kind: NativeNullableString = None,
         role: NativeNullableString = None,
         limit: Annotated[int, Field(ge=1, le=100)] = 50,
+        offset: Annotated[int, Field(ge=0, le=MAX_ARTIFACT_LIST_OFFSET)] = 0,
     ) -> dict[str, Any]:
-        """List bounded artifact metadata without paths or content."""
+        """List bounded artifact metadata without paths or content.
+
+        Newest first. For the next page pass the returned ``next_offset``
+        (null on the last page). Each page reads the list as it stands, so an
+        artifact made or removed between pages shifts the rest by one: one
+        row may repeat or be missed. Narrow by ``session_id``, ``role`` or
+        ``kind`` rather than treating a walk as a complete inventory.
+        """
 
         return _call_with_input_factory(
             list_artifacts,
@@ -1371,6 +1380,7 @@ def build_server(runtime: McpRuntime):
                 kind=kind,
                 role=role,
                 limit=limit,
+                offset=offset,
             ),
         )
 

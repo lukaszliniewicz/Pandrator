@@ -76,6 +76,7 @@ class ApplicationSourceMethods(ApplicationRequests):
         *,
         session_id: str | None = None,
         limit: int = 50,
+        offset: int = 0,
         role: str | None = None,
         kind: str | None = None,
         summary: bool = False,
@@ -83,6 +84,8 @@ class ApplicationSourceMethods(ApplicationRequests):
         parameters: dict[str, Any] = {
             "limit": max(1, min(int(limit), 100)),
         }
+        if offset > 0:
+            parameters["offset"] = int(offset)
         if session_id:
             parameters["session_id"] = session_id
         if role:
