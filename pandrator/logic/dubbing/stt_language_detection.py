@@ -255,6 +255,37 @@ def select_language_check_windows(
     return windows
 
 
+def prepare_detector(
+    settings: dict[str, Any],
+    *,
+    run_func: Callable[..., Any] = subprocess.run,
+    crispasr_executable: str = "",
+    cancel_event: threading.Event | None = None,
+    runtime_status: CrispASRRuntimeStatus | None = None,
+    on_download: Callable[[], None] | None = None,
+) -> tuple[CrispASRRuntimeStatus, Path]:
+    """Check the runtime, then fetch the detector model if it is missing.
+
+    The runtime comes first so that an installation that cannot run the
+    detector never downloads its model; ``on_download`` is called only when
+    the model has to be fetched.
+    """
+
+    runtime = _require_detector_runtime(
+        runtime_status, run_func=run_func, crispasr_executable=crispasr_executable,
+    )
+    _check_cancelled(cancel_event)
+    model = crispasr_qwen_assets.cached_path(DETECTOR_ASSET_KEY, settings, cancel_event)
+    if model is None:
+        if on_download is not None:
+            on_download()
+        model = crispasr_qwen_assets.ensure_asset(
+            DETECTOR_ASSET_KEY, settings, cancel_event=cancel_event,
+        )
+    _check_cancelled(cancel_event)
+    return runtime, model
+
+
 def detect_window_languages(
     normalized_audio: str | Path,
     windows: Sequence[tuple[int, int]],
@@ -268,15 +299,17 @@ def detect_window_languages(
     runtime_status: CrispASRRuntimeStatus | None = None,
     budget_seconds: float = LANGUAGE_CHECK_BUDGET_SECONDS,
     clock: Callable[[], float] = time.monotonic,
+    model: Path | None = None,
 ) -> list[WindowLanguageDetection]:
     """Detect each window's language, verifying the model asset once.
 
     The runtime version and the 77 MB model are checked once for the whole
-    call. A window whose excerpt or detection fails is kept without a
-    language and does not stop the others; cancellation propagates. All the
-    windows share ``budget_seconds``: each detection may use what is left
-    (never more than its own timeout), and the windows not reached when it
-    runs out are left out of the result.
+    call; a caller that has already fetched the model passes it as ``model``
+    so nothing is downloaded here. A window whose excerpt or detection fails
+    is kept without a language and does not stop the others; cancellation
+    propagates. All the windows share ``budget_seconds``: each detection may
+    use what is left (never more than its own timeout), and the windows not
+    reached when it runs out are left out of the result.
     """
 
     _check_cancelled(cancel_event)
@@ -292,7 +325,7 @@ def detect_window_languages(
     )
     results: list[WindowLanguageDetection] = []
     with tempfile.TemporaryDirectory(prefix="pandrator-language-check-") as scratch:
-        model: Path | None = None
+        detector_model: Path | None = model
         for index, (raw_start, raw_end) in enumerate(windows):
             start, end = int(raw_start), int(raw_end)
             _check_cancelled(cancel_event)
@@ -310,8 +343,8 @@ def detect_window_languages(
                 results.append(WindowLanguageDetection(start, end))
                 continue
             _check_cancelled(cancel_event)
-            if model is None:
-                model = crispasr_qwen_assets.ensure_asset(
+            if detector_model is None:
+                detector_model = crispasr_qwen_assets.ensure_asset(
                     DETECTOR_ASSET_KEY, settings, cancel_event=cancel_event,
                 )
                 _check_cancelled(cancel_event)
@@ -320,7 +353,7 @@ def detect_window_languages(
                 break
             try:
                 detected = _run_detection(
-                    excerpt, model=model,
+                    excerpt, model=detector_model,
                     executable=crispasr_executable or runtime.executable,
                     run_func=run_func, cancel_event=cancel_event,
                     timeout=min(DETECTOR_TIMEOUT_SECONDS, left),

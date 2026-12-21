@@ -342,6 +342,62 @@ def test_window_detection_stops_when_its_time_budget_runs_out(tmp_path, monkeypa
     assert [item.start_ms for item in results] == [0, 20_000, 40_000]
 
 
+def test_preparing_the_detector_checks_the_runtime_before_any_download(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        detection.crispasr_qwen_assets, "cached_path",
+        lambda *_args, **_kwargs: calls.append("cached") or None,
+    )
+    monkeypatch.setattr(
+        detection.crispasr_qwen_assets, "ensure_asset",
+        lambda *_args, **_kwargs: calls.append("download") or tmp_path / "ggml-tiny.bin",
+    )
+    old = CrispASRRuntimeStatus(True, "fake", "0.8.36", (), "ready")
+    with pytest.raises(detection.LanguageDetectionError, match="0.8.40"):
+        detection.prepare_detector({}, runtime_status=old, on_download=lambda: calls.append("announce"))
+    assert calls == []
+
+    runtime, model = detection.prepare_detector(
+        {}, runtime_status=RUNTIME, on_download=lambda: calls.append("announce"),
+    )
+    assert (runtime, model) == (RUNTIME, tmp_path / "ggml-tiny.bin")
+    assert calls == ["cached", "announce", "download"]
+
+
+def test_a_cached_detector_is_used_without_a_download(tmp_path, monkeypatch):
+    cached = tmp_path / "ggml-tiny.bin"
+    monkeypatch.setattr(detection.crispasr_qwen_assets, "cached_path", lambda *_args, **_kwargs: cached)
+    monkeypatch.setattr(
+        detection.crispasr_qwen_assets, "ensure_asset",
+        Mock(side_effect=AssertionError("a cached model must not be fetched")),
+    )
+    announced = Mock()
+    assert detection.prepare_detector({}, runtime_status=RUNTIME, on_download=announced) == (RUNTIME, cached)
+    announced.assert_not_called()
+
+
+def test_window_detection_uses_the_model_it_is_given(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        detection.crispasr_qwen_assets, "ensure_asset",
+        Mock(side_effect=AssertionError("the prepared model must be used")),
+    )
+    models = []
+
+    def run(command, **_kwargs):
+        models.append(command[command.index("-m") + 1])
+        return SimpleNamespace(stdout=b"", stderr=b"whisper_full_with_state: auto-detected language: pl (p = 0.920000)\n")
+
+    from pandrator.logic.dubbing import qwen_asr
+    monkeypatch.setattr(qwen_asr, "_run_tool", run)
+    results = detection.detect_window_languages(
+        tmp_path / "source.wav", [(0, 10_000), (20_000, 30_000)], settings={},
+        excerpt_func=lambda _audio, scratch, name, *_args, **_kwargs: str(Path(scratch) / f"{name}.wav"),
+        runtime_status=RUNTIME, model=tmp_path / "prepared.bin",
+    )
+    assert [item.language for item in results] == ["pl", "pl"]
+    assert models == [str(tmp_path / "prepared.bin")] * 2
+
+
 @pytest.mark.parametrize("during", [False, True])
 def test_window_detection_cancellation_propagates(tmp_path, during):
     event = threading.Event()

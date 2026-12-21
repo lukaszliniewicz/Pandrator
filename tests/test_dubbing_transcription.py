@@ -896,16 +896,28 @@ class CrispASRTranscriptionTests(unittest.TestCase):
                 for start, end in windows[:2]
             ]
 
+        def first_failed(_audio, windows, **_kwargs):
+            # The first detection failed and used up the budget.
+            return [stt_language_detection.WindowLanguageDetection(*windows[0])]
+
+        runtime = stt_backends.CrispASRRuntimeStatus(True, "fake-crispasr", "0.8.40", ("cpu",), "ready")
         cases = (
-            (first_two, None),
-            (lambda *_args, **_kwargs: [], "language_check_budget_exhausted"),
+            (first_two, None, 2),
+            (first_failed, "language_detection_failed", 3),
+            (lambda *_args, **_kwargs: [], "language_check_budget_exhausted", 4),
         )
-        for detect, reason in cases:
+        for detect, reason, skipped in cases:
             with self.subTest(reason=reason), tempfile.TemporaryDirectory() as temp_dir:
                 source = Path(temp_dir) / "meeting.wav"
                 source.write_bytes(b"normalized-wav")
-                with patch.object(
-                    stt_language_detection, "detect_window_languages", side_effect=detect
+                with (
+                    patch.object(
+                        stt_language_detection, "prepare_detector",
+                        return_value=(runtime, Path(temp_dir) / "ggml-tiny.bin"),
+                    ),
+                    patch.object(
+                        stt_language_detection, "detect_window_languages", side_effect=detect
+                    ),
                 ):
                     result = transcription.transcribe_source_file_with_metadata(
                         temp_dir,
@@ -922,12 +934,96 @@ class CrispASRTranscriptionTests(unittest.TestCase):
                 block = json.loads(
                     Path(result.word_timestamps_path).read_text(encoding="utf-8")
                 )["metadata"]["language_check"]
+                # The windows not reached are counted whatever the outcome.
+                self.assertEqual(block["skipped_windows"], skipped)
                 if reason is None:
                     self.assertEqual(len(block["windows"]), 2)
-                    self.assertEqual(block["skipped_windows"], 2)
                     self.assertFalse(block["mixed"])
                 else:
-                    self.assertEqual(block, {"status": "unavailable", "reason": reason})
+                    self.assertEqual(
+                        block,
+                        {"status": "unavailable", "reason": reason, "skipped_windows": skipped},
+                    )
+                self.assertTrue(Path(result.srt_path).is_file())
+
+    @pytest.mark.usefixtures("host_model_acquisition")
+    def test_the_language_check_model_is_fetched_before_recognition(self):
+        from pandrator.logic.dubbing import stt_language_detection
+
+        events = []
+        runtime = stt_backends.CrispASRRuntimeStatus(True, "fake-crispasr", "0.8.40", ("cpu",), "ready")
+
+        def fake_run(command, **_kwargs):
+            if Path(command[0]).name.lower().startswith("ffmpeg"):
+                Path(command[-1]).write_bytes(b"wav")
+                return SimpleNamespace(stderr=b"")
+            events.append("recognition")
+            output_base = Path(command[command.index("-of") + 1])
+            Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
+            Path(f"{output_base}.json").write_text(
+                json.dumps(_long_crisp_json()), encoding="utf-8"
+            )
+            return SimpleNamespace(stdout=b"", stderr=b"")
+
+        def prepared(_settings, **kwargs):
+            kwargs["on_download"]()
+            events.append("model")
+            return runtime, Path("prepared.bin")
+
+        def unavailable(_settings, **_kwargs):
+            events.append("model")
+            raise OSError("network unreachable")
+
+        def detect(_audio, windows, **kwargs):
+            events.append(("detect", kwargs["model"], kwargs["runtime_status"]))
+            return [
+                stt_language_detection.WindowLanguageDetection(start, end, "en", 0.9)
+                for start, end in windows
+            ]
+
+        for prepare in (prepared, unavailable):
+            with self.subTest(prepare=prepare.__name__), tempfile.TemporaryDirectory() as temp_dir:
+                events.clear()
+                progress = []
+                source = Path(temp_dir) / "meeting.wav"
+                source.write_bytes(b"normalized-wav")
+                with (
+                    patch.object(stt_language_detection, "prepare_detector", side_effect=prepare),
+                    patch.object(stt_language_detection, "detect_window_languages", side_effect=detect),
+                ):
+                    result = transcription.transcribe_source_file_with_metadata(
+                        temp_dir,
+                        source,
+                        {
+                            "stt_engine": "parakeet",
+                            "stt_language": "en",
+                            "stt_compute_backend": "cpu",
+                            "subtitle_merge_threshold": -1,
+                        },
+                        source_is_normalized=True,
+                        run_func=fake_run,
+                        progress_callback=lambda _value, detail=None, seen=progress: seen.append(detail),
+                    )
+                block = json.loads(
+                    Path(result.word_timestamps_path).read_text(encoding="utf-8")
+                )["metadata"]["language_check"]
+                if prepare is prepared:
+                    # Fetched before recognition, then used as it was.
+                    self.assertEqual(
+                        events, ["model", "recognition", ("detect", Path("prepared.bin"), runtime)]
+                    )
+                    self.assertIn("Downloading the language check model", progress)
+                    self.assertLess(
+                        progress.index("Downloading the language check model"),
+                        progress.index("Running speech recognition"),
+                    )
+                    self.assertFalse(block["mixed"])
+                else:
+                    # Nothing is fetched after recognition when it failed.
+                    self.assertEqual(events, ["model", "recognition"])
+                    self.assertEqual(
+                        block, {"status": "unavailable", "reason": "network unreachable"}
+                    )
                 self.assertTrue(Path(result.srt_path).is_file())
 
     @pytest.mark.usefixtures("host_model_acquisition")

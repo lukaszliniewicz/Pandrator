@@ -265,7 +265,7 @@ hello = czesc
         self.assertEqual(calls[0]["llm_settings"]["reasoning_effort"], "low")
         self.assertNotIn("max_tokens", calls[0])
 
-    def test_translation_source_language_skips_auto_and_falls_back_to_english(self):
+    def test_translation_source_language_prefers_a_concrete_language(self):
         prompts = []
 
         def fake_completion(**kwargs):
@@ -283,8 +283,14 @@ hello = czesc
                 {"original_language": "auto", "stt_language": "auto", "whisper_language": "de"},
                 "de",
             ),
+            # No language named: the automatic choice is passed on, as before,
+            # and English is assumed only when nothing is set.
             (
                 {"original_language": "AUTO", "stt_language": "auto", "whisper_language": "auto"},
+                "AUTO",
+            ),
+            (
+                {"original_language": "", "stt_language": None, "whisper_language": "  "},
                 "English",
             ),
             (

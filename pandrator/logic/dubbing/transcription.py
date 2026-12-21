@@ -426,6 +426,41 @@ def _transcript_speech_spans(payload: Any) -> list[tuple[int, int]]:
     return spans
 
 
+def _prepare_language_detector(
+    settings: dict[str, Any],
+    *,
+    crispasr_executable: str,
+    run_func: Callable[..., Any],
+    cancel_event: threading.Event | None,
+    progress_callback: Callable[..., Any] | None,
+) -> tuple[Any, str | None]:
+    """Check the detector's runtime and fetch its model before recognition.
+
+    A first run downloads 77 MB; doing that here, beside the other model
+    downloads, keeps it from holding back a finished transcript. Returns
+    the runtime and model, or None and the reason the check cannot run; a
+    failure never fails the transcription.
+    """
+
+    from .stt_language_detection import prepare_detector
+
+    def announce() -> None:
+        if progress_callback is not None:
+            progress_callback(0.21, "Downloading the language check model")
+
+    try:
+        return prepare_detector(
+            settings, run_func=run_func, crispasr_executable=crispasr_executable,
+            cancel_event=cancel_event, on_download=announce,
+        ), None
+    except ProcessCancelled:
+        raise
+    except Exception as error:
+        reason = (str(error) or type(error).__name__)[:200]
+        logger.info("Language check unavailable: %s", reason)
+        return None, reason
+
+
 def _language_check_metadata(
     payload: Any,
     *,
@@ -435,6 +470,8 @@ def _language_check_metadata(
     crispasr_executable: str,
     run_func: Callable[..., Any],
     cancel_event: threading.Event | None,
+    detector: Any,
+    detector_unavailable: str | None,
 ) -> dict[str, Any]:
     """Detect the language across a finished transcript; never fails the run."""
 
@@ -452,6 +489,12 @@ def _language_check_metadata(
         windows = select_language_check_windows(spans, duration_ms)
         if not windows:
             return summarize_language_check([])
+        if detector is None:
+            return {
+                "status": "unavailable",
+                "reason": detector_unavailable or "language_detector_unavailable",
+            }
+        runtime, model = detector
         results = detect_window_languages(
             transcribe_path,
             windows,
@@ -461,6 +504,8 @@ def _language_check_metadata(
             ffmpeg_executable=ffmpeg_executable,
             crispasr_executable=crispasr_executable,
             run_func=run_func,
+            runtime_status=runtime,
+            model=model,
         )
     except ProcessCancelled:
         raise
@@ -468,20 +513,25 @@ def _language_check_metadata(
         reason = (str(error) or type(error).__name__)[:200]
         logger.info("Language check unavailable: %s", reason)
         return {"status": "unavailable", "reason": reason}
-    if not results:
-        logger.info("Language check unavailable: its time budget ran out before any window")
-        return {"status": "unavailable", "reason": "language_check_budget_exhausted"}
-    if all(item.language is None for item in results):
-        logger.info("Language check unavailable: every window failed")
-        return {"status": "unavailable", "reason": "language_detection_failed"}
-    block = summarize_language_check(results)
-    if len(results) < len(windows):
-        # The time budget ran out; the verdict rests on the windows checked.
-        block["skipped_windows"] = len(windows) - len(results)
+    # Windows the time budget did not reach; recorded with any outcome.
+    skipped = len(windows) - len(results)
+    if skipped:
         logger.info(
             "Language check stopped after %d of %d windows", len(results), len(windows)
         )
-    if block["message"]:
+    if not results:
+        logger.info("Language check unavailable: its time budget ran out before any window")
+        block: dict[str, Any] = {
+            "status": "unavailable", "reason": "language_check_budget_exhausted",
+        }
+    elif all(item.language is None for item in results):
+        logger.info("Language check unavailable: every window failed")
+        block = {"status": "unavailable", "reason": "language_detection_failed"}
+    else:
+        block = summarize_language_check(results)
+    if skipped:
+        block["skipped_windows"] = skipped
+    if block.get("message"):
         logger.warning("%s", block["message"])
     return block
 
@@ -627,6 +677,20 @@ def transcribe_source_file_with_metadata(
         qwen_asr.validate_transcription_settings(
             resolved_settings, require_word_timestamps=require_word_timestamps
         )
+    # Local recognition gets a language check afterwards (see below); its
+    # model is fetched now so the check never downloads after recognition.
+    check_language = not cloud_stt.is_cloud_stt_engine(configured_engine) and (
+        requested_language == "auto" or configured_engine == "parakeet"
+    )
+    detector: Any = None
+    detector_unavailable: str | None = None
+    if check_language:
+        if before_io is not None:
+            before_io()
+        detector, detector_unavailable = _prepare_language_detector(
+            settings, crispasr_executable=crispasr_executable, run_func=run_func,
+            cancel_event=cancel_event, progress_callback=progress_callback,
+        )
     if progress_callback is not None:
         progress_callback(0.22, "Running speech recognition")
     if cancel_event is not None and cancel_event.is_set():
@@ -701,11 +765,7 @@ def transcribe_source_file_with_metadata(
         if effective_language != "auto":
             routing["language_source"] = "native"
     language_check = None
-    if (
-        not cloud_stt.is_cloud_stt_engine(configured_engine)
-        and (requested_language == "auto" or configured_engine == "parakeet")
-        and not (cancel_event is not None and cancel_event.is_set())
-    ):
+    if check_language and not (cancel_event is not None and cancel_event.is_set()):
         if before_io is not None:
             before_io()
         language_check = _language_check_metadata(
@@ -716,6 +776,8 @@ def transcribe_source_file_with_metadata(
             crispasr_executable=crispasr_executable,
             run_func=run_func,
             cancel_event=cancel_event,
+            detector=detector,
+            detector_unavailable=detector_unavailable,
         )
     if not isinstance(payload.get("metadata"), dict):
         payload["metadata"] = {}
