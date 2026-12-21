@@ -126,6 +126,44 @@ async function chooseQwenSample(page: Page) {
   return page.getByRole('region', { name: 'Qwen3 transcription options' });
 }
 
+for (const outcome of ['arrive', 'fail'] as const) {
+  test(`Transcribe waits for the language check's capabilities to ${outcome}`, async ({
+    page
+  }) => {
+    await mockTranscription(page);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/api/v1/capabilities', async (route) => {
+      await held;
+      if (outcome === 'fail') await route.abort();
+      else await route.fallback();
+    });
+    await signIn(page);
+    await page
+      .getByLabel('Audio or video file', { exact: true })
+      .setInputFiles({
+        name: 'meeting.wav',
+        mimeType: 'audio/wav',
+        buffer: Buffer.from('fixture audio')
+      });
+    const checking = page.getByRole('status').filter({
+      hasText: 'Checking which languages the recognizers support'
+    });
+    const transcribe = page.getByRole('button', {
+      name: 'Transcribe',
+      exact: true
+    });
+    await expect(checking).toBeVisible();
+    await expect(transcribe).toBeDisabled();
+    release();
+    // Without capabilities the server's own checks still apply.
+    await expect(checking).toBeHidden();
+    await expect(transcribe).toBeEnabled();
+  });
+}
+
 test('Qwen quick transcription explains timing limits and submits local model and isolation choices', async ({
   page
 }, testInfo) => {
@@ -136,6 +174,11 @@ test('Qwen quick transcription explains timing limits and submits local model an
     mimeType: 'audio/wav',
     buffer: Buffer.from('fixture audio')
   });
+  // Transcribe waits for the recognizers' language coverage; the server's
+  // first capability probe can take a while on a loaded machine.
+  await expect(
+    page.getByText('Checking which languages the recognizers support')
+  ).toBeHidden({ timeout: 60_000 });
   await page
     .getByRole('combobox', { name: 'Transcription service', exact: true })
     .selectOption('qwen3');

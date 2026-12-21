@@ -166,8 +166,9 @@ The detector skips blocks with authored vocal events in the saved performance
 plan, such as an intentional sigh.
 Ambiguous older multi-part takes, assembly rates below 12 kHz and endings such as
 questions, exclamations and interruptions are skipped. Some breaths will remain.
-An intentional soft sigh or whispered ending can sound like an inhale.
-Leave this off for performances where that distinction matters.
+An intentional soft sigh or whispered ending can sound like an inhale, and a
+quiet sound that follows a breath almost at once, such as a whispered word, is
+muted with it. Leave this off for performances where that distinction matters.
 
 With MCP, use `pandrator_describe_parameters` to check for
 `trailing_breath_removal_enabled`. Use `pandrator_patch_session_settings` with
