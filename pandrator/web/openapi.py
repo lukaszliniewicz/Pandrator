@@ -677,8 +677,13 @@ def build_openapi_document() -> dict:
                         {"name": "session_id", "in": "query", "schema": {"type": "string"}},
                         {"name": "kind", "in": "query", "schema": {"type": "string"}},
                         {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100}},
+                        {
+                            "name": "view", "in": "query",
+                            "schema": {"type": "string", "enum": ["full", "compact"], "default": "full"},
+                            "description": "Compact keeps job status and errors; full includes job inputs and results.",
+                        },
                     ],
-                    "responses": {"200": {"description": "Jobs"}},
+                    "responses": {"200": {"description": "Jobs"}, "422": {"description": "Unknown view"}},
                 },
                 "post": {
                     "operationId": "createJob",

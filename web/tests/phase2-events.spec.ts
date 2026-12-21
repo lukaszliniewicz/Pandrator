@@ -192,6 +192,23 @@ test('event cursor and batched invalidation avoid progress fan-out', async ({
   const exactPath = (path: string) =>
     countRequests(requests, (url) => url.pathname === path);
   expect(exactPath('/api/v1/jobs')).toBeLessThanOrEqual(1);
+  // The activity list refreshes, without each job's inputs and results.
+  expect(
+    countRequests(
+      requests,
+      (url) =>
+        url.pathname === '/api/v1/jobs' &&
+        url.searchParams.get('view') === 'compact'
+    )
+  ).toBeGreaterThanOrEqual(1);
+  expect(
+    countRequests(
+      requests,
+      (url) =>
+        url.pathname === '/api/v1/jobs' &&
+        url.searchParams.get('view') !== 'compact'
+    )
+  ).toBe(0);
   expect(exactPath('/api/v1/sessions')).toBeLessThanOrEqual(1);
   expect(
     exactPath(`/api/v1/sessions/${session.id}/workflow`)
@@ -263,3 +280,160 @@ test('four live event-stream tabs leave request capacity available', async ({
   expect(responses.every((response) => response.ok())).toBeTruthy();
   await Promise.all(tabs.slice(1).map((tab) => tab.close()));
 });
+
+for (const when of [
+  'expanded',
+  'collapsed',
+  'loading',
+  'collapsed while loading',
+  'reopened over an earlier receipt',
+  'reopened while a stale receipt loads'
+] as const) {
+  test(`a voice job's provider receipt appears once the job finishes (${when})`, async ({
+    page
+  }) => {
+    await installControllableEventSource(page);
+    const job = {
+      id: 'receipt-job',
+      kind: 'voice.publish',
+      status: 'running',
+      progress: 0.5,
+      created_at: new Date().toISOString(),
+      session_id: null
+    };
+    // A receipt the provider gave before the job finished; it must not
+    // outlive the status change.
+    const earlierReceipt =
+      when === 'reopened over an earlier receipt' ||
+      when === 'reopened while a stale receipt loads';
+    let finished = false;
+    // Details requests routed so far, how many of the next ones to hold,
+    // and the held ones, released in order.
+    let detailsRequests = 0;
+    let holdCount =
+      when === 'loading' || when === 'collapsed while loading'
+        ? 1
+        : when === 'reopened while a stale receipt loads'
+          ? 2
+          : 0;
+    const held: Array<() => void> = [];
+    const releaseDetails = () => held.shift()?.();
+    const record = () => ({
+      ...job,
+      status: finished ? 'succeeded' : 'running'
+    });
+    const details = () => ({
+      ...record(),
+      ...(finished
+        ? {
+            external_effect: {
+              operation: 'voice.publish',
+              state: 'completed',
+              service_id: 'provider_b',
+              binding_state: 'ready'
+            }
+          }
+        : earlierReceipt
+          ? {
+              external_effect: {
+                operation: 'voice.publish',
+                state: 'prepared',
+                service_id: 'provider_a'
+              }
+            }
+          : {})
+    });
+    await page.route('**/api/v1/events/snapshot*', async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.jobs.items = [record(), ...body.jobs.items];
+      await route.fulfill({ response, json: body });
+    });
+    await page.route('**/api/v1/jobs?*', (route) =>
+      route.fulfill({ json: { items: [record()] } })
+    );
+    await page.route('**/api/v1/jobs/receipt-job/logs*', (route) =>
+      route.fulfill({ json: { items: [] } })
+    );
+    await page.route('**/api/v1/jobs/receipt-job', async (route) => {
+      // Answered with the details as they were when asked for.
+      const answer = details();
+      detailsRequests += 1;
+      if (holdCount > 0) {
+        holdCount -= 1;
+        await new Promise<void>((resolve) => held.push(resolve));
+      }
+      await route.fulfill({ json: answer });
+    });
+    await signIn(page);
+    await page.goto('/activity');
+    const toggle = page.getByRole('button', { name: /voice\.publish/ });
+    const receipt = page.getByRole('region', {
+      name: 'Provider operation receipt'
+    });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    // The first answer is fixed before the job finishes, so the finished
+    // receipt can only come from a later load.
+    await expect.poll(() => detailsRequests).toBe(1);
+    if (when === 'reopened over an earlier receipt')
+      await expect(receipt).toContainText('provider_a');
+    else await expect(receipt).toHaveCount(0);
+    if (when !== 'expanded' && when !== 'loading') {
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    }
+    if (when === 'reopened over an earlier receipt') holdCount = 1;
+    finished = true;
+    await page.evaluate(() =>
+      window.__emitPandratorEvent?.('job.succeeded', {
+        job_id: 'receipt-job',
+        job_kind: 'voice.publish',
+        status: 'succeeded',
+        progress: 1,
+        changed_entities: ['jobs']
+      })
+    );
+    await expect(toggle).toContainText('succeeded');
+    if (when === 'loading') releaseDetails();
+    if (when === 'collapsed') {
+      // A collapsed job stays lazy: its details load again on reopening.
+      expect(detailsRequests).toBe(1);
+      await toggle.click();
+      await expect.poll(() => detailsRequests).toBe(2);
+    }
+    if (when === 'collapsed while loading') {
+      // The held answer, from before the job finished, settles while the job
+      // is collapsed: it is dropped without loading again, and reopening the
+      // job loads its details afresh.
+      const settled = page.waitForResponse((response) =>
+        response.url().endsWith('/api/v1/jobs/receipt-job')
+      );
+      releaseDetails();
+      await settled;
+      await page.waitForTimeout(400);
+      expect(detailsRequests).toBe(1);
+      await toggle.click();
+      await expect.poll(() => detailsRequests).toBe(2);
+    }
+    if (when === 'reopened over an earlier receipt') {
+      // The earlier receipt went with the status change, so the reopened job
+      // shows none while its details load.
+      await toggle.click();
+      await expect.poll(() => detailsRequests).toBe(2);
+      await expect(receipt).toHaveCount(0);
+      releaseDetails();
+    }
+    if (when === 'reopened while a stale receipt loads') {
+      // Reopened before the stale answer settles: its receipt is dropped when
+      // it settles, and shows neither during nor after the held reload.
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      releaseDetails();
+      await expect.poll(() => detailsRequests).toBe(2);
+      await expect(receipt).toHaveCount(0);
+      releaseDetails();
+    }
+    await expect(receipt).toContainText('provider_b');
+  });
+}

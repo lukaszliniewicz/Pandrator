@@ -358,7 +358,7 @@ class AppState {
     const revision = this.authenticationRevision;
     const [sessions, jobs, capabilities] = await Promise.all([
       appApi.sessions(),
-      appApi.jobs(),
+      appApi.jobs(40, { compact: true }),
       appApi.capabilities()
     ]);
     if (revision !== this.authenticationRevision || !this.authenticated) return;
@@ -375,10 +375,13 @@ class AppState {
   }
 
   async refreshJobs() {
-    await this.jobsResource.load(async () => (await appApi.jobs()).items, {
-      force: true,
-      empty: (items) => items.length === 0
-    });
+    await this.jobsResource.load(
+      async () => (await appApi.jobs(40, { compact: true })).items,
+      {
+        force: true,
+        empty: (items) => items.length === 0
+      }
+    );
   }
 
   async refreshCapabilities() {

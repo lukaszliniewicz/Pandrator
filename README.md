@@ -29,22 +29,24 @@ opens Pandrator in your browser. Older workspace data can still be imported.
 For the retired Qt desktop interface, use an
 [older release](https://github.com/lukaszliniewicz/Pandrator/releases).
 
-[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.19.1/PandratorManager-0.9.34-windows-x86_64.exe)
-[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.19.1/PandratorManager-0.9.34-x86_64.AppImage)
+[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.20.0/PandratorManager-0.9.34-windows-x86_64.exe)
+[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.20.0/PandratorManager-0.9.34-x86_64.AppImage)
 
-Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.19.1 / Manager 0.9.34
+Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.20.0 / Manager 0.9.34
 
 [All downloads & release notes](https://github.com/lukaszliniewicz/Pandrator/releases/latest)
 · [Installation help](docs/getting-started/installation.md)
 · [User guides](docs/README.md)
 
-## New in 0.19.1
+## New in 0.20.0
 
-- **A timing repair that stopped part way can be continued** from where it stopped, with the thresholds it began with; the split / repair history offers **Continue timing repair**.
-- **Smaller fixes.** A copied take keeps its sound events protected from breath removal, a refused connection save leaves the keyring as it was, an Output page export refuses a replaced assembly, and older audiobook and dubbing outputs keep their remove button.
-- **No database changes.** 0.19.0 can open the library again if you go back.
+- **Large libraries are fast again.** An artifact's details open in about a second instead of minutes on a library of tens of thousands of files, the artifact list and run history load much sooner, and the activity list refreshes from compact job records.
+- **A transcription says when a recording mixes languages.** Local transcriptions with an automatic language, or with Parakeet, are checked across the recording and warn when two languages each appear more than once; Quick Transcribe shows the warning.
+- **Timing repair** reaches voiceovers made by workflows and MCP, continues an interrupted pass from the right place, and its previews no longer wait behind other projects.
+- **MCP 0.9.6** lets tool calls from different clients run side by side, pages artifact lists and refuses an export of new speech before the passive work.
+- **One database migration.** The first start copies the databases, then adds three indexes; 0.19 cannot open the upgraded library.
 
-See the [0.19.1 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.19.1) and [detailed changes](docs/release-changes-0.19.1.md).
+See the [0.20.0 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.0) and [detailed changes](docs/release-changes-0.20.0.md).
 
 ## Try your first workflow
 

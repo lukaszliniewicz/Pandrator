@@ -191,7 +191,12 @@ export const appApi = {
         })
       }
     ),
-  jobs: (limit = 40, scope: { sessionId?: string; kind?: string } = {}) =>
+  // compact leaves out each job's inputs and results; the activity list
+  // fetches a job's details when it is expanded.
+  jobs: (
+    limit = 40,
+    scope: { sessionId?: string; kind?: string; compact?: boolean } = {}
+  ) =>
     typedApiJson<'/api/v1/jobs', 'get', ItemPage<JobRecord>>(
       '/api/v1/jobs',
       'get',
@@ -201,7 +206,8 @@ export const appApi = {
           ...(scope.sessionId !== undefined
             ? { session_id: scope.sessionId }
             : {}),
-          ...(scope.kind !== undefined ? { kind: scope.kind } : {})
+          ...(scope.kind !== undefined ? { kind: scope.kind } : {}),
+          ...(scope.compact ? { view: 'compact' } : {})
         })
       }
     ),
