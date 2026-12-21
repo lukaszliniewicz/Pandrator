@@ -281,7 +281,12 @@ test('four live event-stream tabs leave request capacity available', async ({
   await Promise.all(tabs.slice(1).map((tab) => tab.close()));
 });
 
-for (const when of ['expanded', 'collapsed', 'loading'] as const) {
+for (const when of [
+  'expanded',
+  'collapsed',
+  'loading',
+  'collapsed while loading'
+] as const) {
   test(`a voice job's provider receipt appears once the job finishes (${when})`, async ({
     page
   }) => {
@@ -294,9 +299,14 @@ for (const when of ['expanded', 'collapsed', 'loading'] as const) {
       created_at: new Date().toISOString(),
       session_id: null
     };
+    const collapse = when === 'collapsed' || when === 'collapsed while loading';
     let finished = false;
-    let holdDetails = when === 'loading';
+    let holdDetails = when === 'loading' || when === 'collapsed while loading';
     let releaseDetails = () => {};
+    let detailsAsked = () => {};
+    const firstDetailsAsked = new Promise<void>((resolve) => {
+      detailsAsked = resolve;
+    });
     const record = () => ({
       ...job,
       status: finished ? 'succeeded' : 'running'
@@ -327,28 +337,33 @@ for (const when of ['expanded', 'collapsed', 'loading'] as const) {
       route.fulfill({ json: { items: [] } })
     );
     await page.route('**/api/v1/jobs/receipt-job', async (route) => {
+      // Answered with the details as they were when asked for.
+      const answer = details();
       if (holdDetails) {
-        // Answered with the details as they were when asked for.
         holdDetails = false;
-        const answer = details();
         await new Promise<void>((resolve) => {
           releaseDetails = resolve;
+          detailsAsked();
         });
         await route.fulfill({ json: answer });
         return;
       }
-      await route.fulfill({ json: details() });
+      detailsAsked();
+      await route.fulfill({ json: answer });
     });
     await signIn(page);
     await page.goto('/activity');
     const toggle = page.getByRole('button', { name: /voice\.publish/ });
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    // The first answer is fixed before the job finishes, so the receipt can
+    // only come from a later load.
+    await firstDetailsAsked;
     const receipt = page.getByRole('region', {
       name: 'Provider operation receipt'
     });
     await expect(receipt).toHaveCount(0);
-    if (when === 'collapsed') {
+    if (collapse) {
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     }
@@ -362,13 +377,18 @@ for (const when of ['expanded', 'collapsed', 'loading'] as const) {
         changed_entities: ['jobs']
       })
     );
-    if (when === 'collapsed') {
-      await expect(toggle).toContainText('succeeded');
-      await toggle.click();
-    }
-    if (when === 'loading') {
-      await expect(toggle).toContainText('succeeded');
+    await expect(toggle).toContainText('succeeded');
+    if (when === 'collapsed') await toggle.click();
+    if (when === 'loading') releaseDetails();
+    if (when === 'collapsed while loading') {
+      // The held answer, from before the job finished, settles while the job
+      // is collapsed; opening it again must not show that answer.
+      const settled = page.waitForResponse((response) =>
+        response.url().endsWith('/api/v1/jobs/receipt-job')
+      );
       releaseDetails();
+      await settled;
+      await toggle.click();
     }
     await expect(receipt).toContainText('provider_b');
   });
