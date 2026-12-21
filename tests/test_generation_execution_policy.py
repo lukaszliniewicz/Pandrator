@@ -623,6 +623,105 @@ def test_timing_repair_job_requires_root_marker_and_valid_parent(case: Any):
         _call(case, actor, claimed, supplied)
 
 
+def _sibling_session(case: Any) -> str:
+    """A second session in ``case.a``'s project, for a job of another session."""
+
+    with case.database.immediate_session() as session:
+        sibling = SessionRecord(
+            id=new_id(), project_id=case.a.project_id, name="Sibling session"
+        )
+        session.add(sibling)
+        session.flush()
+        return sibling.id
+
+
+def _give_the_root_a_job(
+    case: Any,
+    root_id: str,
+    *,
+    kind: str = "workflow.continue",
+    status: str = "succeeded",
+    session_id: str | None = None,
+) -> str:
+    """Attach a job of the given kind and status to a repair root."""
+
+    owning_session = session_id or case.a.id
+    with case.database.immediate_session() as session:
+        owning = session.get(SessionRecord, owning_session)
+        assert owning is not None
+        root = session.get(GenerationRun, root_id)
+        assert root is not None
+        job = Job(
+            kind=kind,
+            workspace_id=case.team,
+            project_id=owning.project_id,
+            session_id=owning_session,
+            status=status,
+            payload_json={"session_id": owning_session, "target_stage": "export"},
+            attempts=1,
+        )
+        session.add(job)
+        session.flush()
+        root.job_id = job.id
+        return job.id
+
+
+def _repair_under_a_root_job(case: Any, root_id: str) -> tuple[Any, Job, dict[str, Any], str]:
+    """Stage a repair child of ``root_id`` under a claimed repair job."""
+
+    actor = credential(case, "member").actor
+    child_id, _queued, claimed, supplied = _job(
+        case,
+        actor,
+        kind="generation.repair-existing",
+        stored={"session_id": case.a.id, "generation_run_id": root_id},
+    )
+    _change(
+        case,
+        GenerationRun,
+        child_id,
+        source_generation_run_id=root_id,
+        settings_snapshot_json={"early_repair_parent_run_id": root_id},
+    )
+    supplied["operation"] = "resume"
+    return actor, claimed, supplied, child_id
+
+
+@pytest.mark.parametrize("status", ["succeeded", "failed", "canceled", "interrupted"])
+def test_timing_repair_job_accepts_a_finished_workflow_root(case: Any, status: str):
+    # A workflow that has finished runs no further pass, so the repair job it
+    # left behind may drive the child.
+    root_id = _run(case)
+    actor, claimed, supplied, child_id = _repair_under_a_root_job(case, root_id)
+    _give_the_root_a_job(case, root_id, status=status)
+    assert _call(case, actor, claimed, supplied).run_id == child_id
+
+
+@pytest.mark.parametrize(
+    "kind,status,foreign",
+    [
+        ("workflow.continue", "queued", False),
+        ("workflow.continue", "running", False),
+        ("outputs.refresh", "succeeded", False),
+        ("workflow.continue", "succeeded", True),
+    ],
+)
+def test_timing_repair_job_refuses_other_root_jobs(
+    case: Any, kind: str, status: str, foreign: bool
+):
+    root_id = _run(case)
+    actor, claimed, supplied, _child_id = _repair_under_a_root_job(case, root_id)
+    _give_the_root_a_job(
+        case,
+        root_id,
+        kind=kind,
+        status=status,
+        session_id=_sibling_session(case) if foreign else None,
+    )
+    with pytest.raises(AccessDenied):
+        _call(case, actor, claimed, supplied)
+
+
 def test_timing_repair_job_accepts_only_current_repair_thresholds(case: Any):
     actor = credential(case, "member").actor
     parent_id = _run(case)

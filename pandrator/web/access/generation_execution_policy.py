@@ -39,6 +39,7 @@ from ..models import (
     WorkflowRun,
 )
 from ..projects.models import Project
+from ..repair_continuation import WORKFLOW_JOB_FINISHED_STATUSES
 from ..settings_policy import EARLY_REPAIR_THRESHOLD_BOUNDS
 from .contracts import AccessDenied, ProjectAction
 from .project_visibility import project_ids_for_user
@@ -512,12 +513,23 @@ def _check_payload(session: Session, payload: Mapping[str, Any], header: _JobHea
                 _deny()
             if root.job_id is not None:
                 root_job = session.execute(
-                    select(Job.kind, Job.session_id).where(Job.id == root.job_id)
+                    select(Job.kind, Job.status, Job.session_id).where(
+                        Job.id == root.job_id
+                    )
                 ).one_or_none()
+                # A root generated directly carries a generation job of the
+                # same session, whatever its status. A workflow's job may own
+                # the repair once it has finished: until then the workflow may
+                # still run its own passes, and a stop sent from the voiceover
+                # would reach that job. Admission applies the same rules.
                 if (
                     root_job is None
-                    or root_job.kind != "generation.run"
                     or root_job.session_id != header.session_id
+                    or root_job.kind not in {"generation.run", "workflow.continue"}
+                    or (
+                        root_job.kind == "workflow.continue"
+                        and root_job.status not in WORKFLOW_JOB_FINISHED_STATUSES
+                    )
                 ):
                     _deny()
             _require_repair_child_lineage(
