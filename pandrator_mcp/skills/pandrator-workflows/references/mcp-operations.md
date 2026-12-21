@@ -292,7 +292,9 @@ An explicit check of a completed voiceover is available through
 read-only `generation.repair-preview` job and returns its work handle; poll it
 with `pandrator_get_work` to read the candidate blocks, the thresholds in force
 and the estimated synthesis calls. Measuring a full dub takes about a minute,
-so previews are jobs rather than synchronous replies. `preview=false` with an
+so previews are jobs rather than synchronous replies. They run in the delivery
+lane beside other projects' speech jobs, but after any unfinished work in their
+own project. `preview=false` with an
 `idempotency_key` queues the repair with the thresholds the session resolves
 now, then returns a work handle to poll with `pandrator_get_work`. The frozen
 `speech_block_early_repair_enabled` flag decides only whether the automatic
