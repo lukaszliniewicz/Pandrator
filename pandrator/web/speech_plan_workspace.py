@@ -573,15 +573,20 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
         ).one()
         longest = int(longest_without_nul or 0)
         if texts_with_nul:
+            # Not one read snapshot with the count: an edit in between can
+            # leave this empty.
             longest = max(
                 longest,
-                *(
-                    len(text or "")
-                    for text in session.scalars(
-                        select(block_text)
-                        .select_from(block_rows)
-                        .where(*active_block, has_nul)
-                    )
+                max(
+                    (
+                        len(text or "")
+                        for text in session.scalars(
+                            select(block_text)
+                            .select_from(block_rows)
+                            .where(*active_block, has_nul)
+                        )
+                    ),
+                    default=0,
                 ),
             )
         limit = (
