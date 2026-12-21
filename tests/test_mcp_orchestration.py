@@ -265,6 +265,19 @@ class OrchestrationToolTests(unittest.TestCase):
             # No audio mode given: the project's saved one decides.
             ("voiceover", {"passive_stages": ("translation",)}, "dubbed"),
             ("audiobook", {"passive_stages": ("speech_optimization",), "export_mode": "audio"}, None),
+            # Flat override keys win over the saved mode, the output section
+            # and the typed arguments, as in the application's plan.
+            ("voiceover", {"passive_stages": ("translation",), "overrides": {"audio_mode": "mixed"}}, "preserve"),
+            (
+                "voiceover",
+                {
+                    "passive_stages": ("translation",),
+                    "audio_mode": "dubbing_only",
+                    "export_mode": "subtitles",
+                    "overrides": {"export_mode": "audio"},
+                },
+                None,
+            ),
         )
         for workflow_kind, fields, saved_audio_mode in refused:
             with self.subTest(workflow_kind=workflow_kind, fields=fields):
@@ -291,6 +304,19 @@ class OrchestrationToolTests(unittest.TestCase):
             # application's own refusal costs nothing.
             ("voiceover", {"audio_mode": "dubbing_only"}, None),
             ("voiceover", {"passive_stages": ("translation",), "audio_mode": "dubbing_only", "export_mode": "subtitles"}, None),
+            ("voiceover", {"passive_stages": ("translation",), "overrides": {"audio_mode": "preserve"}}, "mixed"),
+            (
+                "voiceover",
+                {
+                    "passive_stages": ("translation",),
+                    "audio_mode": "dubbing_only",
+                    "overrides": {"audio_mode": "preserve"},
+                },
+                None,
+            ),
+            # An explicit blank mode is the application's to refuse, not a
+            # reason to read the saved one.
+            ("voiceover", {"passive_stages": ("translation",), "overrides": {"output": {"audio_mode": ""}}}, "mixed"),
         )
         for workflow_kind, fields, saved_audio_mode in allowed:
             with self.subTest(workflow_kind=workflow_kind, fields=fields, saved=saved_audio_mode):

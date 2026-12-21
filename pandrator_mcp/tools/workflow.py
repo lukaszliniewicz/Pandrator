@@ -499,7 +499,9 @@ def _refuse_export_after_regeneration(
     if arguments.final_stage != "export" or not arguments.passive_stages:
         return
     effective = dict(output)
-    if workflow_kind == "voiceover" and not str(effective.get("audio_mode") or "").strip():
+    # Only an absent mode falls back to the saved one: the application treats
+    # an explicit blank or null as the request and refuses it itself.
+    if workflow_kind == "voiceover" and "audio_mode" not in effective:
         saved = application.get_session_settings(arguments.session_id, "output")
         saved_effective = saved.get("effective") if isinstance(saved, Mapping) else None
         if isinstance(saved_effective, Mapping):
@@ -584,7 +586,19 @@ def plan_orchestrated_workflow(
             merged_output["generation_run_id"] = arguments.generation_run_id
             merged_output["audio_version_side"] = arguments.audio_version_side
         safe_overrides["output"] = merged_output
-        _refuse_export_after_regeneration(application, arguments, workflow_kind, merged_output)
+        # The application applies flat override keys after the output
+        # section and the typed arguments, so they decide here too.
+        effective_output = {
+            **merged_output,
+            **{
+                key: safe_overrides[key]
+                for key in ("audio_mode", "export_mode")
+                if key in safe_overrides
+            },
+        }
+        _refuse_export_after_regeneration(
+            application, arguments, workflow_kind, effective_output
+        )
 
     final_plan_arguments = {
         "session_id": arguments.session_id,
