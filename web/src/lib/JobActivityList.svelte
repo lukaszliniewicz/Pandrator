@@ -171,8 +171,16 @@
     return jobProgressDetail(job);
   }
 
+  // A forced reload asked for while a load runs, made once it settles, so
+  // a status change during a load is not lost.
+  const reloadAfter: Record<string, boolean> = {};
+
   async function loadLogs(id: string, force = false) {
-    if (loading[id] || (logs[id] && !force)) return;
+    if (loading[id]) {
+      if (force) reloadAfter[id] = true;
+      return;
+    }
+    if (logs[id] && !force) return;
     loading[id] = true;
     errors[id] = '';
     try {
@@ -191,20 +199,29 @@
       errors[id] = errorMessage(caught);
     } finally {
       loading[id] = false;
+      if (reloadAfter[id]) {
+        reloadAfter[id] = false;
+        void loadLogs(id, true);
+      }
     }
   }
 
   // The list holds compact records without a job's details, so an expanded
   // job reloads its logs and provider receipt whenever its status changes:
   // a receipt that did not exist yet when it was expanded appears once the
-  // provider has answered.
+  // provider has answered. A collapsed job's loaded details are dropped
+  // instead, so opening it again loads them afresh.
   const seenStatus: Record<string, string> = {};
   $effect(() => {
     for (const job of jobs) {
       const previous = seenStatus[job.id];
       seenStatus[job.id] = job.status;
-      if (previous !== undefined && previous !== job.status && expanded[job.id])
-        untrack(() => void loadLogs(job.id, true));
+      if (previous === undefined || previous === job.status) continue;
+      if (expanded[job.id]) untrack(() => void loadLogs(job.id, true));
+      else
+        untrack(() => {
+          delete logs[job.id];
+        });
     }
   });
 

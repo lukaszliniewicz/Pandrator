@@ -192,7 +192,15 @@ test('event cursor and batched invalidation avoid progress fan-out', async ({
   const exactPath = (path: string) =>
     countRequests(requests, (url) => url.pathname === path);
   expect(exactPath('/api/v1/jobs')).toBeLessThanOrEqual(1);
-  // The activity list refreshes without each job's inputs and results.
+  // The activity list refreshes, without each job's inputs and results.
+  expect(
+    countRequests(
+      requests,
+      (url) =>
+        url.pathname === '/api/v1/jobs' &&
+        url.searchParams.get('view') === 'compact'
+    )
+  ).toBeGreaterThanOrEqual(1);
   expect(
     countRequests(
       requests,
@@ -273,67 +281,95 @@ test('four live event-stream tabs leave request capacity available', async ({
   await Promise.all(tabs.slice(1).map((tab) => tab.close()));
 });
 
-test('an expanded voice job shows its provider receipt once the job finishes', async ({
-  page
-}) => {
-  await installControllableEventSource(page);
-  const job = {
-    id: 'receipt-job',
-    kind: 'voice.publish',
-    status: 'running',
-    progress: 0.5,
-    created_at: new Date().toISOString(),
-    session_id: null
-  };
-  let finished = false;
-  const record = () => ({ ...job, status: finished ? 'succeeded' : 'running' });
-  await page.route('**/api/v1/events/snapshot*', async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    body.jobs.items = [record(), ...body.jobs.items];
-    await route.fulfill({ response, json: body });
-  });
-  await page.route('**/api/v1/jobs?*', (route) =>
-    route.fulfill({ json: { items: [record()] } })
-  );
-  await page.route('**/api/v1/jobs/receipt-job/logs*', (route) =>
-    route.fulfill({ json: { items: [] } })
-  );
-  await page.route('**/api/v1/jobs/receipt-job', (route) =>
-    route.fulfill({
-      json: {
-        ...record(),
-        ...(finished
-          ? {
-              external_effect: {
-                operation: 'voice.publish',
-                state: 'completed',
-                service_id: 'provider_b',
-                binding_state: 'ready'
-              }
+for (const when of ['expanded', 'collapsed', 'loading'] as const) {
+  test(`a voice job's provider receipt appears once the job finishes (${when})`, async ({
+    page
+  }) => {
+    await installControllableEventSource(page);
+    const job = {
+      id: 'receipt-job',
+      kind: 'voice.publish',
+      status: 'running',
+      progress: 0.5,
+      created_at: new Date().toISOString(),
+      session_id: null
+    };
+    let finished = false;
+    let holdDetails = when === 'loading';
+    let releaseDetails = () => {};
+    const record = () => ({
+      ...job,
+      status: finished ? 'succeeded' : 'running'
+    });
+    const details = () => ({
+      ...record(),
+      ...(finished
+        ? {
+            external_effect: {
+              operation: 'voice.publish',
+              state: 'completed',
+              service_id: 'provider_b',
+              binding_state: 'ready'
             }
-          : {})
+          }
+        : {})
+    });
+    await page.route('**/api/v1/events/snapshot*', async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.jobs.items = [record(), ...body.jobs.items];
+      await route.fulfill({ response, json: body });
+    });
+    await page.route('**/api/v1/jobs?*', (route) =>
+      route.fulfill({ json: { items: [record()] } })
+    );
+    await page.route('**/api/v1/jobs/receipt-job/logs*', (route) =>
+      route.fulfill({ json: { items: [] } })
+    );
+    await page.route('**/api/v1/jobs/receipt-job', async (route) => {
+      if (holdDetails) {
+        // Answered with the details as they were when asked for.
+        holdDetails = false;
+        const answer = details();
+        await new Promise<void>((resolve) => {
+          releaseDetails = resolve;
+        });
+        await route.fulfill({ json: answer });
+        return;
       }
-    })
-  );
-  await signIn(page);
-  await page.goto('/activity');
-  const toggle = page.getByRole('button', { name: /voice\.publish/ });
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  const receipt = page.getByRole('region', {
-    name: 'Provider operation receipt'
+      await route.fulfill({ json: details() });
+    });
+    await signIn(page);
+    await page.goto('/activity');
+    const toggle = page.getByRole('button', { name: /voice\.publish/ });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const receipt = page.getByRole('region', {
+      name: 'Provider operation receipt'
+    });
+    await expect(receipt).toHaveCount(0);
+    if (when === 'collapsed') {
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    }
+    finished = true;
+    await page.evaluate(() =>
+      window.__emitPandratorEvent?.('job.succeeded', {
+        job_id: 'receipt-job',
+        job_kind: 'voice.publish',
+        status: 'succeeded',
+        progress: 1,
+        changed_entities: ['jobs']
+      })
+    );
+    if (when === 'collapsed') {
+      await expect(toggle).toContainText('succeeded');
+      await toggle.click();
+    }
+    if (when === 'loading') {
+      await expect(toggle).toContainText('succeeded');
+      releaseDetails();
+    }
+    await expect(receipt).toContainText('provider_b');
   });
-  await expect(receipt).toHaveCount(0);
-  finished = true;
-  await page.evaluate(() =>
-    window.__emitPandratorEvent?.('job.succeeded', {
-      job_id: 'receipt-job',
-      job_kind: 'voice.publish',
-      status: 'succeeded',
-      progress: 1,
-      changed_entities: ['jobs']
-    })
-  );
-  await expect(receipt).toContainText('provider_b');
-});
+}
