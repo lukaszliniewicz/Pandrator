@@ -57,6 +57,7 @@
 
   function remember(value: ProjectOperation) {
     if (operation?.id !== value.id) {
+      error = '';
       manifest = null;
       bundle = null;
       bundleKey = '';
