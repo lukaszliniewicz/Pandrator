@@ -1,6 +1,7 @@
 """Projects expose independent readiness without modifying pinned language work."""
 
 from copy import deepcopy
+from datetime import date
 from unittest.mock import patch
 
 import pytest
@@ -443,6 +444,32 @@ def test_branch_reports_the_voice_route_and_its_origin(project_case):
     assert chosen_state["tts_route"]["origin"]["service"] == "session_override"
     assert chosen_state["tts_route"]["origin"]["voice"] == "session_override"
     assert not chosen_state["warnings"]
+
+
+def test_branch_names_a_models_shutdown_and_stays_ready(project_case):
+    services = project_case[0]
+    branches = _branches(project_case, voiceover=True)
+    with services.database.session() as db:
+        for branch, model in zip(branches[:2], ("tts-1", "gemini-3.8-flash-tts"), strict=True):
+            setting = db.get(SessionSetting, (branch["session_id"], "tts"))
+            setting.value_json = {
+                **setting.value_json,
+                "service": "openai" if model == "tts-1" else "gemini",
+                "model": model,
+                "voice": "alloy" if model == "tts-1" else "Kore",
+            }
+
+    with patch("pandrator.logic.tts_model_lifecycle._today", return_value=date(2027, 1, 7)):
+        state = _read(project_case)
+    retired, current = [b["readiness"] for b in state["branches"]][:2]
+
+    assert retired["voice"]["status"] == "ready"
+    assert [
+        warning
+        for warning in retired["warnings"]
+        if "OpenAI's shutdown date for tts-1 was 6 January 2027" in warning
+    ]
+    assert not [warning for warning in current["warnings"] if "shut" in warning]
 
 
 def test_stale_speech_plan_and_generation_run_identity(project_case):

@@ -1,9 +1,11 @@
 """Selected detail preserves the raw metadata lookup identity used by consumers."""
 
 from copy import deepcopy
+from datetime import date
 
 import pytest
 
+from pandrator.logic import tts_model_lifecycle
 from pandrator.logic.tts_model_lifecycle import model_lifecycle
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
@@ -223,6 +225,19 @@ def test_native_model_detail_preserves_persisted_metadata(tmp_path, voice):
         services["database"].dispose()
 
 
+@pytest.fixture(autouse=True)
+def _before_every_shutdown(monkeypatch):
+    monkeypatch.setattr(tts_model_lifecycle, "_today", lambda: date(2026, 10, 13))
+
+
+#: The date each entry was last checked against its provider page. The catalogue was checked on
+#: 13 October 2026; an entry re-checked later pins its own date here so the others keep theirs.
+REVIEWED_ON = {
+    "gpt-4o-mini-tts": "2026-12-22",
+}
+DEFAULT_REVIEWED_ON = "2026-10-13"
+
+
 @pytest.mark.parametrize(
     (
         "provider_id",
@@ -273,8 +288,8 @@ def test_native_model_detail_preserves_persisted_metadata(tmp_path, voice):
         (
             "openai",
             "gpt-4o-mini-tts",
-            "https://developers.openai.com/api/docs/models/gpt-4o-mini-tts",
-            None,
+            "https://developers.openai.com/api/docs/deprecations",
+            "2027-01-06",
             True,
             ["gpt-realtime-2.1-mini"],
             "different_api",
@@ -339,7 +354,7 @@ def test_model_lifecycle_returns_exact_pinned_metadata(
         "provider_id": provider_id,
         "model_id": model_id,
         "status": "deprecated",
-        "reviewed_on": "2026-10-13",
+        "reviewed_on": REVIEWED_ON.get(model_id, DEFAULT_REVIEWED_ON),
         "source_url": source_url,
         "replacement_model_ids": replacements,
         "migration_kind": kind,

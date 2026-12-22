@@ -86,10 +86,22 @@ test('a tab keeps its latest export through a restart and forgets a deleted one'
   );
   await page.route(
     `**/api/v1/translation-projects/${operation.project_id}/operations/preview`,
-    (route) =>
-      route.fulfill({ status: 201, json: { ...operation, id: previewed } })
+    async (route) => {
+      await previewHeld;
+      if (refusePreview)
+        return route.fulfill({
+          status: 409,
+          json: { error: { code: 'conflict', message: 'Preview refused.' } }
+        });
+      await route.fulfill({
+        status: 201,
+        json: { ...operation, id: previewed }
+      });
+    }
   );
   let previewed = operation.id;
+  let previewHeld = Promise.resolve();
+  let refusePreview = false;
   let answer: 'ready' | 'updating' | 'deleted' = 'updating';
   let release = () => {};
   let held = Promise.resolve();
@@ -142,6 +154,39 @@ test('a tab keeps its latest export through a restart and forgets a deleted one'
   previewed = operation.id;
   await page.getByRole('button', { name: 'Export selected' }).click();
   await expect.poll(remembered).toEqual([operation.id]);
+
+  // A lookup refused while a new export is being previewed leaves no message.
+  answer = 'updating';
+  let releasePreview = () => {};
+  previewHeld = new Promise((resolve) => (releasePreview = resolve));
+  held = new Promise((resolve) => (release = resolve));
+  await page.reload();
+  previewed = 'operation-2';
+  await page.getByLabel('Select German').check();
+  await page.getByRole('button', { name: 'Export selected' }).click();
+  release();
+  await expect(page.getByText('Pandrator is updating.')).toBeVisible();
+  releasePreview();
+  await expect(collect).toBeVisible();
+  await expect(page.getByText('Pandrator is updating.')).toHaveCount(0);
+
+  previewHeld = Promise.resolve();
+  previewed = operation.id;
+  await page.getByRole('button', { name: 'Export selected' }).click();
+  await expect.poll(remembered).toEqual([operation.id]);
+
+  // A preview refused while the earlier operation loads keeps its message.
+  answer = 'ready';
+  refusePreview = true;
+  held = new Promise((resolve) => (release = resolve));
+  await page.reload();
+  await page.getByLabel('Select German').check();
+  await page.getByRole('button', { name: 'Export selected' }).click();
+  await expect(page.getByText('Preview refused.')).toBeVisible();
+  release();
+  await expect(collect).toBeVisible();
+  await expect(page.getByText('Preview refused.')).toBeVisible();
+
   answer = 'deleted';
   await page.reload();
   await expect.poll(remembered).toEqual([]);

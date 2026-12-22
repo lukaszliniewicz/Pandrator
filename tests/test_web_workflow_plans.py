@@ -2,7 +2,7 @@ import hashlib
 import tempfile
 import threading
 import unittest
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1549,6 +1549,65 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             ],
             plan["warnings"],
         )
+
+    def test_generate_audio_plan_names_a_models_shutdown_without_blocking(self):
+        session_id, _artifact_id, _asset_id = self._ready_session(
+            workflow_kind="voiceover",
+            suffix="mp4",
+        )
+        self._set_global_setting(
+            "defaults.tts",
+            {"service": "openai", "model": "tts-1", "voice": "alloy", "language": "en"},
+        )
+        with patch(
+            "pandrator.logic.tts_model_lifecycle._today", return_value=date(2027, 1, 7)
+        ):
+            plan = self._plan(session_id, target_stage="generate_audio")
+
+        self.assertEqual("supported", plan["settings"]["effective"]["language_support"]["effective"])
+        self.assertEqual(
+            1,
+            sum(
+                "OpenAI's shutdown date for tts-1 was 6 January 2027" in item
+                for item in plan["warnings"]
+            ),
+            plan["warnings"],
+        )
+
+    def test_generate_audio_plan_judges_the_model_a_run_override_names(self):
+        session_id, _artifact_id, _asset_id = self._ready_session(
+            workflow_kind="voiceover",
+            suffix="mp4",
+        )
+        retired = {"service": "openai", "model": "tts-1"}
+        current = {"service": "gemini", "model": "gemini-3.8-flash-tts"}
+        # A flat override carries the model under the name synthesis reads.
+        flat_retired = {"service": "OpenAI", "xtts_model": "tts-1"}
+        flat_current = {"service": "gemini", "xtts_model": "gemini-3.8-flash-tts"}
+        for saved, overrides, warned in (
+            (current, {}, False),
+            (current, flat_retired, True),
+            (current, {"tts": retired}, True),
+            (retired, {}, True),
+            (retired, flat_current, False),
+            (retired, {"tts": current}, False),
+        ):
+            with (
+                self.subTest(saved=saved["service"], overrides=overrides),
+                patch(
+                    "pandrator.logic.tts_model_lifecycle._today",
+                    return_value=date(2027, 1, 7),
+                ),
+            ):
+                self._set_global_setting("defaults.tts", {**saved, "language": "en"})
+                plan = self._plan(
+                    session_id, target_stage="generate_audio", overrides=overrides
+                )
+                self.assertEqual(
+                    warned,
+                    any("shutdown date for tts-1" in item for item in plan["warnings"]),
+                    plan["warnings"],
+                )
 
     def test_generate_audio_plan_keeps_quiet_when_the_session_chooses_the_route(self):
         session_id, _artifact_id, _asset_id = self._ready_session(

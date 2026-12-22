@@ -1632,14 +1632,25 @@ class WorkflowExecutionPlanService:
         support: dict[str, Any] | None = None
         if "generate_audio" in stages:
             from pandrator.logic.tts_language_preflight import (
+                selected_tts_model_lifecycle,
                 tts_language_support_decision,
             )
+            from pandrator.logic.tts_model_lifecycle import lifecycle_warning
 
             resolved_tts = resolved_snapshot.get("tts")
             route = dict(fallbacks.get("tts", {}))
             if isinstance(resolved_tts, dict):
                 route.update(resolved_tts)
             support = tts_language_support_decision(route)
+            # A run override may be flat, which only the stage's own settings show.
+            stage_settings = resolved.payload.get("stage_settings")
+            if isinstance(stage_settings, dict):
+                route.update(stage_settings.get("generate_audio") or {})
+            if resolved.payload.get("target_stage") == "generate_audio":
+                route.update(resolved.payload.get("settings") or {})
+            support["lifecycle_warning"] = lifecycle_warning(
+                selected_tts_model_lifecycle(route)
+            )
             effective["language_support"] = {
                 "effective": support["decision"],
                 "origin": "derived",
@@ -1652,7 +1663,10 @@ class WorkflowExecutionPlanService:
         effective: dict[str, dict[str, Any]],
         language_support: dict[str, Any] | None,
     ) -> list[str]:
-        """Warn about an inherited engine or voice route without blocking it."""
+        """Warn about an inherited engine, a voice route or a retiring model.
+
+        None of these blocks the plan.
+        """
 
         from .settings_policy import BUILTIN_DEFAULTS
 
@@ -1672,7 +1686,11 @@ class WorkflowExecutionPlanService:
                 f"{builtin_engine}. Set stt.stt_engine on this session to choose "
                 "explicitly."
             )
-        if language_support is None or language_support.get("decision") != "unverified":
+        if language_support is None:
+            return warnings
+        if language_support.get("lifecycle_warning"):
+            warnings.append(str(language_support["lifecycle_warning"]))
+        if language_support.get("decision") != "unverified":
             return warnings
         from .workspace_settings import TTS_ROUTE_KEYS, inherited_tts_route_warning
 

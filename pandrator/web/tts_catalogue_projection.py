@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from pandrator.logic.tts_language_support import tts_language_support
-from pandrator.logic.tts_model_lifecycle import model_lifecycle
+from pandrator.logic.tts_model_lifecycle import model_lifecycle, request_address
 from pandrator.logic.tts_provider_profiles import AUDIO_CPP_MODEL_CATALOG
 from pandrator.logic.tts_service_identity import normalize_service_id as normalize_service_id
 
@@ -238,7 +238,9 @@ def _slim_model_catalog(service: Mapping[str, Any]) -> list[dict[str, Any]]:
         mode = voice_modes.get(model_id)
         if isinstance(mode, str) and mode.strip() and "voice_mode" not in summary:
             summary["voice_mode"] = mode.strip()
-        lifecycle = model_lifecycle(provider_id, model_id)
+        lifecycle = model_lifecycle(
+            provider_id, model_id, api_base=request_address(service)
+        )
         if lifecycle is not None:
             summary["model_lifecycle"] = {
                 key: lifecycle[key]
@@ -432,7 +434,9 @@ def _decorate_model_language_support(service: dict[str, Any]) -> None:
             item["language_support"] = support
             item["supported_languages"] = supported_languages
             item.pop("model_lifecycle", None)
-            lifecycle = model_lifecycle(provider_id, model_id)
+            lifecycle = model_lifecycle(
+                provider_id, model_id, api_base=request_address(service)
+            )
             if lifecycle is not None:
                 item["model_lifecycle"] = lifecycle
 

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
+from datetime import UTC, date, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 _MODEL_LIFECYCLE: dict[tuple[str, str], dict[str, Any]] = {
     ("openai", "tts-1"): {
@@ -50,9 +53,9 @@ _MODEL_LIFECYCLE: dict[tuple[str, str], dict[str, Any]] = {
         "provider_id": "openai",
         "model_id": "gpt-4o-mini-tts",
         "status": "deprecated",
-        "reviewed_on": "2026-10-13",
-        "source_url": "https://developers.openai.com/api/docs/models/gpt-4o-mini-tts",
-        "shutdown_date": None,
+        "reviewed_on": "2026-12-22",
+        "source_url": "https://developers.openai.com/api/docs/deprecations",
+        "shutdown_date": "2027-01-06",
         "replacement_model_ids": ["gpt-realtime-2.1-mini"],
         "migration_kind": "different_api",
     },
@@ -116,7 +119,92 @@ _MODEL_LIFECYCLE: dict[tuple[str, str], dict[str, Any]] = {
 }
 
 
-def model_lifecycle(provider_id: str, model_id: str) -> dict[str, Any] | None:
-    """Return pinned lifecycle evidence for one exact provider/model pair."""
-    metadata = _MODEL_LIFECYCLE.get((provider_id, model_id))
-    return deepcopy(metadata) if metadata is not None else None
+_PROVIDER_NAMES = {"openai": "OpenAI", "gemini": "Google", "elevenlabs": "ElevenLabs"}
+# Regional addresses are subdomains of these.
+_PROVIDER_HOSTS = {
+    "api.openai.com": "openai",
+    "generativelanguage.googleapis.com": "gemini",
+    "elevenlabs.io": "elevenlabs",
+}
+
+
+def _today() -> date:
+    return datetime.now(UTC).date()
+
+
+def request_address(service: Mapping[str, Any]) -> str:
+    """Return where a service's speech requests go.
+
+    A ``speech_path`` that is a whole address replaces the service's own, as it does
+    in synthesis.
+    """
+    path = str(service.get("speech_path") or "").strip()
+    if path.startswith(("http://", "https://")):
+        return path
+    return str(service.get("api_base") or service.get("base_url") or "").strip()
+
+
+def lifecycle_provider(provider_id: str, api_base: object = "") -> str | None:
+    """Return the provider whose dates apply: the one the address belongs to.
+
+    Any service can be pointed at another server that answers to the same model names,
+    and a custom one at the provider itself. The service's own identity counts only
+    while it has no address.
+    """
+    address = str(api_base or "").strip()
+    if not address:
+        return provider_id
+    try:
+        host = urlsplit(address).hostname or ""
+    except ValueError:
+        return None
+    return next(
+        (
+            provider
+            for domain, provider in _PROVIDER_HOSTS.items()
+            if host == domain or host.endswith(f".{domain}")
+        ),
+        None,
+    )
+
+
+def model_lifecycle(
+    provider_id: str, model_id: str, *, api_base: object = ""
+) -> dict[str, Any] | None:
+    """Return pinned lifecycle evidence for one exact provider/model pair.
+
+    ``status`` is ``shut_down`` from the provider's shutdown date on. It is what the
+    provider announced, not a check of the model, so callers warn and never block.
+    """
+    provider = lifecycle_provider(provider_id, api_base)
+    metadata = _MODEL_LIFECYCLE.get((provider, model_id)) if provider else None
+    if metadata is None:
+        return None
+    result = deepcopy(metadata)
+    shutdown_date = result.get("shutdown_date")
+    if shutdown_date and date.fromisoformat(shutdown_date) <= _today():
+        result["status"] = "shut_down"
+    return result
+
+
+def lifecycle_warning(lifecycle: dict[str, Any] | None) -> str | None:
+    """Say when the provider shuts the model down, once it has given a date."""
+    if lifecycle is None or not lifecycle.get("shutdown_date"):
+        return None
+    provider = _PROVIDER_NAMES[lifecycle["provider_id"]]
+    model = lifecycle["model_id"]
+    day = date.fromisoformat(lifecycle["shutdown_date"])
+    when = f"{day.day} {day:%B %Y}"
+    if lifecycle["migration_kind"] == "tts_model":
+        choice = f"{provider} suggests {' or '.join(lifecycle['replacement_model_ids'])}."
+    else:
+        choice = f"{provider} has no replacement that is certain to read the text word for word."
+    if lifecycle["status"] == "shut_down":
+        return (
+            f"{provider}'s shutdown date for {model} was {when}, so requests to it are "
+            f"expected to fail. Choose another speech model or service. {choice}"
+        )
+    return (
+        f"{provider} will shut {model} down on {when}. Choose another speech model or "
+        f"service for work that goes on after that. {choice}"
+    )

@@ -1007,6 +1007,16 @@ test('provider retirement notice follows the selected model without migrating sa
   await page.goto(`/sessions/${session.id}/voice`);
   const notice = page.getByLabel('Model lifecycle').first();
   await expect(notice).toContainText('17 November 2026');
+  await expect(notice).toContainText(
+    'The provider no longer offers this model'
+  );
+  const model = page
+    .getByRole('combobox', { name: 'Model', exact: true })
+    .first();
+  await expect(model.locator('option:checked')).toHaveText(/\(shut down\)$/);
+  await expect(
+    model.locator(`option[value="${currentModel}"]`)
+  ).not.toContainText('shut down');
   await expect(
     notice.getByRole('link', { name: 'Provider lifecycle information' })
   ).toHaveAttribute(

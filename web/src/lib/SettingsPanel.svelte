@@ -430,6 +430,13 @@
       ])
     )
   );
+  function modelLabel(id: string) {
+    const model = selectedTts?.model_catalog?.find((item) => item.id === id);
+    const label = model?.label ?? id;
+    return model?.model_lifecycle?.status === 'shut_down'
+      ? `${label} (shut down)`
+      : label;
+  }
   const showGroupedModels = $derived(
     section === 'tts' &&
       audioCpp &&
@@ -1280,9 +1287,7 @@
                   onchange={(event) => changeModel(event.currentTarget.value)}
                   ><option value="">Choose a model</option
                   >{#each modelChoices as model}<option value={model}
-                      >{selectedTts?.model_catalog?.find(
-                        (item) => item.id === model
-                      )?.label ?? model}</option
+                      >{modelLabel(model)}</option
                     >{/each}</select
                 ></label
               >

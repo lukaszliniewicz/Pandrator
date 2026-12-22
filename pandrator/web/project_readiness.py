@@ -17,8 +17,10 @@ from pandrator.logic.language_capabilities import (
 )
 from pandrator.logic.tts_language_preflight import (
     resolve_tts_language_support,
+    selected_tts_model_lifecycle,
     validate_tts_language,
 )
+from pandrator.logic.tts_model_lifecycle import lifecycle_warning
 
 from .models import (
     Artifact,
@@ -521,6 +523,7 @@ def enrich_project_payload(
             speech = _state("not_requested")
             voice = _state("not_requested")
             route_warning: str | None = None
+            model_warning: str | None = None
             tts_route: dict[str, Any] | None = None
             generation = _state("not_requested")
             run = None
@@ -657,6 +660,9 @@ def enrich_project_payload(
                     language_support=route_decision,
                     language=route_language or "",
                 )
+                model_warning = lifecycle_warning(
+                    selected_tts_model_lifecycle(resolved["tts"], {})
+                )
                 generation = _stage_state(stages.get("generate_audio"))
                 run = next(
                     (
@@ -731,7 +737,7 @@ def enrich_project_payload(
                 "generation": generation,
                 "exports": exports,
                 # Advice only: an inherited route still generates when chosen.
-                "warnings": [route_warning] if route_warning else [],
+                "warnings": [item for item in (route_warning, model_warning) if item],
                 **({"tts_route": tts_route} if tts_route else {}),
             }
     return _service(services, "redactor").redact_value(result)

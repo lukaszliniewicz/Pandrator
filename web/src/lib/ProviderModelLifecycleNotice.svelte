@@ -18,9 +18,16 @@
     aria-label="Model lifecycle"
     class="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm"
   >
-    <p class="font-semibold">Provider has deprecated this model</p>
+    <p class="font-semibold">
+      {lifecycle.status === 'shut_down'
+        ? 'The provider no longer offers this model'
+        : 'Provider has deprecated this model'}
+    </p>
     <p class="mt-1">
-      {#if lifecycle.shutdown_date}
+      {#if lifecycle.status === 'shut_down' && lifecycle.shutdown_date}
+        Its shutdown date was {dateLabel(lifecycle.shutdown_date)}, so new
+        speech is expected to fail. Finished audio is not affected.
+      {:else if lifecycle.shutdown_date}
         Scheduled shutdown: {dateLabel(lifecycle.shutdown_date)}.
       {:else}
         An exact shutdown date is not listed for this model.
@@ -31,8 +38,9 @@
       <p class="mt-2 break-words">
         Provider suggestions: {lifecycle.replacement_model_ids.join(', ')}.
         {#if lifecycle.migration_kind === 'different_api'}
-          These use a different API; narration compatibility needs verification
-          before migration.
+          They use a different API and may not read your text word for word, so
+          Pandrator does not offer them. Choose another speech service to
+          continue.
         {:else}
           Choose a replacement explicitly using the Model field.
         {/if}
