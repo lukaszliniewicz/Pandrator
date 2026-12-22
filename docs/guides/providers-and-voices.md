@@ -137,8 +137,13 @@ out the reference encoder that needs. MioTTS decodes through a separate MioCodec
 file; the Manager now installs it with the model (299 MB) and removes it with
 the last MioTTS package. Before Manager 0.9.33 MioTTS could not generate.
 
-Fish Audio S2 Pro also needs the transcript when it clones, so Pandrator asks for
-it before sending the recording, as it does for F5-TTS, GLM-TTS and ZipVoice.
+Fish Audio S2 Pro, Breeze and Drama 3 also need the transcript when they clone, so
+Pandrator asks for it before sending the recording, as it does for F5-TTS, GLM-TTS
+and ZipVoice. A project keeps its own copy of a saved voice. If that copy was made
+before the transcript was reviewed and the model needs one, the next save of the
+cast or narrator, or the next run, replaces it with the reviewed voice. Every other
+saved copy stays as it is.
+
 MagpieTTS voices keep their per-language names in the voice list, but requests
 now carry the speaker's own name (Aria, Jason, John, Leo or Sofia): audio.cpp
 0.9.6 refuses the full name, so Magpie could not speak on it before 0.16.1.

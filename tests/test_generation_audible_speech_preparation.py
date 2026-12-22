@@ -1102,8 +1102,9 @@ def test_voices_saved_before_their_transcript_was_reviewed_get_it_when_the_model
 
     g.service.cleanup_prepared_start(carried)
     if narrator == "managed":
-        # Audio from the reviewed voice stays current although the project still holds
-        # the old copies: from a start that captures nothing, then from one that does.
+        # Audio from the reviewed voice stays current: from a start that captures
+        # nothing while the project still holds the old copies, then from one that
+        # captures the voice and leaves it in the project.
         for name in ("live-voice", "captured-voice"):
             prepared = (freeze(g, retain_speech_inputs=False) if name == "live-voice"
                 else _prepare_from(g, monkeypatch, first["id"]))
@@ -1117,7 +1118,9 @@ def test_voices_saved_before_their_transcript_was_reviewed_get_it_when_the_model
             assert [item["changed_count"] for item in preview["selectors"]
                 if item["affected_count"]] == [0, 0], name
             _set_missing(g, [identifier])
-        assert references(p) == saved
+            kept = references(p)
+            assert kept == saved if name == "live-voice" else (
+                {row.pin["content_hash"] for row in kept.values()} == fresh)
     save_both("after-review")
     after = references(p)
     assert {row.pin["content_hash"] for row in after.values()} == fresh
@@ -1211,6 +1214,111 @@ def test_finished_narration_in_a_cast_project_keeps_its_saved_narrator(run_proje
     again = freeze(g, stale_only=True)
     assert list(again["requested_segment_ids"]) == ids[1:]
     g.service.cleanup_prepared_start(again)
+
+
+def test_a_start_keeps_the_reviewed_voice_in_the_project(run_project, monkeypatch):
+    """Without it, finished audio would follow every later change in the voice library."""
+    from tests.test_project_cast_retention import references
+
+    g = run_project
+    _library_transcript(g, reviewed=False)
+    ids = _saved_cast_book(g, _BREEZE)
+    refused = references(g.p)
+    _library_transcript(g, reviewed=True)
+    snapshot, _run_id = _run(g, monkeypatch, freeze(g), "reviewed-voice")
+    assert _audio_reasons(g, ids) == ["reusable", "reusable"]
+    kept = references(g.p)
+    assert kept.keys() == refused.keys()
+    spoken = {resolved[PROJECT_SPEECH_INPUT_KEY]["content_hash"]
+        for resolved in snapshot["resolved_bindings"].values()}
+    assert {row.pin["content_hash"] for row in kept.values()} == spoken
+    assert all(row.revision == refused[slot].revision + 1 for slot, row in kept.items())
+
+    _library_transcript(g, reviewed=True, text="A transcript corrected later.")
+    assert _audio_reasons(g, ids) == ["reusable", "reusable"]
+    _library_transcript(g, reviewed=False)
+    assert _audio_reasons(g, ids) == ["reusable", "reusable"]
+    with g.p.r.f.case.database.immediate_session() as session:
+        session.delete(session.get_one(m.VoiceSample, g.p.r.sid))
+        session.delete(session.get_one(m.Voice, g.p.r.voice["id"]))
+    assert _audio_reasons(g, ids) == ["reusable", "reusable"]
+    # The next start speaks with the kept copies and writes them no further.
+    _set_missing(g, ids)
+    _run(g, monkeypatch, freeze(g), "kept-voice")
+    assert references(g.p) == kept
+
+
+def test_a_queued_start_without_edit_rights_leaves_the_saved_copies(run_project, monkeypatch):
+    """The run speaks with the reviewed voice; changing the project stays an edit, in a job too."""
+    from tests.test_project_cast_retention import references
+
+    g = run_project
+    p, users = g.p, g.p.r.f.users
+    _library_transcript(g, reviewed=False)
+    ids = _saved_cast_book(g, _BREEZE)
+    refused = references(p)
+    _library_transcript(g, reviewed=True)
+    _token, run_only = scoped_token(
+        p.r.f.case, users.alice_id, {"app.read", "app.run"}, workspace=users.workspace_id)
+    queued = body(users.alice.post(f"/api/v1/sessions/{p.source['id']}/generation-admissions",
+        json={}, headers={**run_only, "Idempotency-Key": "run-only-admission"}), 202)
+    handlers = p.r.f.case.app.extensions["pandrator"]["workflow_handlers"]
+    transport(monkeypatch)
+    worker = Worker(p.r.f.services.jobs, "run-only-admission", handlers.handlers())
+    assert worker.run_once() and worker.run_once()
+    admission = p.r.f.services.jobs.get(queued["id"])
+    assert admission.status == "succeeded", admission.error_message
+    with p.r.f.case.database.snapshot_session() as session:
+        run = session.get_one(m.GenerationRun, admission.result_json["generation_run_id"])
+        assert run.status == "completed"
+    assert _audio_reasons(g, ids) == ["reusable", "reusable"]
+    assert references(p) == refused
+
+
+def test_a_start_leaves_a_blocks_own_saved_voice_to_the_plan(run_project, monkeypatch):
+    """That copy is part of the plan the run froze: replacing it would stop the run."""
+    from tests.test_project_cast_retention import references
+
+    g = run_project
+    p, users = g.p, g.p.r.f.users
+    _library_transcript(g, reviewed=False)
+    ids = _saved_cast_book(g, _BREEZE)
+    body(users.alice.patch(f"/api/v1/generation-segments/{ids[1]}",
+        json={"voice_id": p.r.voice["id"]},
+        headers={**users.ah, "Idempotency-Key": "own-block-voice", "If-Match": '"1"'}))
+    refused = references(p)
+    own = f"segment:{ids[1]}"
+    assert own in refused
+    _library_transcript(g, reviewed=True)
+    _run(g, monkeypatch, freeze(g), "own-block-voice")
+    assert _audio_reasons(g, ids) == ["reusable", "reusable"]
+    kept = references(p)
+    assert kept[own] == refused[own]
+    cast = next(slot for slot in refused if slot.startswith("cast:"))
+    assert kept[cast].revision == refused[cast].revision + 1
+
+
+def test_an_option_for_one_run_does_not_replace_a_voice_the_project_can_use(run_project, monkeypatch):
+    """VoxCPM2 needs the transcript for ultimate cloning alone, which this project does not use."""
+    from tests.test_project_cast_retention import references
+
+    model = "voxcpm2_q8_0"
+    g = run_project
+    _library_transcript(g, reviewed=False)
+    ids = _saved_cast_book(g, model)
+    transport(monkeypatch, transcript="")
+    first = publish(g, freeze(g))
+    handlers = g.p.r.f.case.app.extensions["pandrator"]["workflow_handlers"]
+    assert Worker(g.p.r.f.services.jobs, "plain-cloning", handlers.handlers()).run_once()
+    with g.p.r.f.case.database.snapshot_session() as session:
+        assert session.get_one(m.GenerationRun, first["id"]).status == "completed"
+    healthy = references(g.p)
+    _library_transcript(g, reviewed=True)
+    prepared = freeze(g, segment_ids=ids[1:], operation="regenerate", run_override={
+        "tts": {"audio_cpp_model_settings": {model: {"ultimate_clone": True}}}})
+    _run(g, monkeypatch, prepared, "ultimate-cloning-once")
+    assert references(g.p) == healthy
+    assert _audio_reasons(g, ids)[0] == "reusable"
 
 
 def _narration_book(g, monkeypatch):

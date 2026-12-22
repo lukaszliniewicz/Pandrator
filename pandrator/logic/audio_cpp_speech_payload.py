@@ -84,27 +84,45 @@ _LINKED_REFERENCE_TRANSCRIPT_FAMILIES = {
     "fish_audio": "Fish Audio S2 Pro",
     "fish_audio_s2": "Fish Audio S2 Pro",
     "breeze_tts": "Breeze",
+    "fish_drama3": "Drama 3",
 }
 
 
-def family_requires_reference_transcript(family: object) -> bool:
-    """Whether a request with a linked recording is refused without its transcript."""
-    normalized = str(family or "").strip().lower()
-    return normalized in _LINKED_REFERENCE_TRANSCRIPT_FAMILIES or normalized == "omnivoice"
-
-
-def typed_reference_text(tts_settings: Mapping[str, Any], model: str) -> str:
-    """The transcript typed into the legacy options, which counts as the recording's own.
+def _request_options(tts_settings: Mapping[str, Any], model: str) -> Mapping[str, Any]:
+    """The options a request for ``model`` starts from.
 
     Options saved for the selected model replace the legacy ones altogether.
     """
     model_settings = tts_settings.get("audio_cpp_model_settings")
     if isinstance(model_settings, dict) and model in model_settings:
+        options = model_settings[model]
+    else:
+        options = tts_settings.get("audio_cpp_options")
+        if options is None:
+            options = tts_settings.get("options")
+    return options if isinstance(options, dict) else {}
+
+
+def _ultimate_clone_selected(options: Mapping[str, Any]) -> bool:
+    return str(options.get("ultimate_clone")).strip().lower() in {"true", "1"}
+
+
+def requires_reference_transcript(
+    family: object, tts_settings: Mapping[str, Any], model: str
+) -> bool:
+    """Whether a request with a linked recording is refused without its transcript."""
+    normalized = str(family or "").strip().lower()
+    if normalized == "voxcpm2":
+        return _ultimate_clone_selected(_request_options(tts_settings, model))
+    return normalized in _LINKED_REFERENCE_TRANSCRIPT_FAMILIES or normalized == "omnivoice"
+
+
+def typed_reference_text(tts_settings: Mapping[str, Any], model: str) -> str:
+    """The transcript typed into the legacy options, which counts as the recording's own."""
+    model_settings = tts_settings.get("audio_cpp_model_settings")
+    if isinstance(model_settings, dict) and model in model_settings:
         return ""
-    options = tts_settings.get("audio_cpp_options")
-    if options is None:
-        options = tts_settings.get("options")
-    return str(options.get("reference_text") or "").strip() if isinstance(options, dict) else ""
+    return str(_request_options(tts_settings, model).get("reference_text") or "").strip()
 
 
 _AUK_GENERATOR_MODEL_IDS = frozenset(
@@ -817,13 +835,11 @@ def _build_audio_cpp_audio_payload(
         # recording, but a recording without its transcript is refused upstream.
         if not linked_reference or is_design:
             options.pop("ultimate_clone")
-        elif (
-            str(options["ultimate_clone"]).strip().lower() in {"true", "1"}
-            and not effective_reference_text
-        ):
+        elif _ultimate_clone_selected(options) and not effective_reference_text:
             raise ValueError(
                 "VoxCPM2 ultimate cloning needs the exact transcript of the linked "
                 "reference recording; add it to the voice or turn ultimate cloning off."
+                + _missing_transcript_remedy(tts_settings)
             )
     if linked_reference and family == "qwen3_tts" and not is_design:
         options["x_vector_only_mode"] = not bool(effective_reference_text)

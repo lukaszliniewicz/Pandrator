@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pandrator.logic.audio_cpp_speech_payload import (
-    family_requires_reference_transcript,
+    requires_reference_transcript,
     typed_reference_text,
 )
 from pandrator.logic.speech_markup import ParsedSpeechMarkup, parse_speech_markup
@@ -472,7 +472,7 @@ def _model_requires_transcript(settings: dict[str, Any], model: str, cache: dict
         service = str(settings.get("openai_audio_endpoint") or service)
     endpoint = tts_handler.get_service_config(settings, service, cache) or {}
     metadata = tts_handler._audio_cpp_model_metadata(model, endpoint)
-    return family_requires_reference_transcript(metadata.get("family"))
+    return requires_reference_transcript(metadata.get("family"), settings, model)
 
 
 def _library_has_transcript(

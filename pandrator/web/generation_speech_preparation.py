@@ -13,13 +13,18 @@ from sqlalchemy.orm import Session
 from pandrator.runtime import DataPaths
 
 from . import models as m
-from .access.contracts import ProjectAction
+from .access.contracts import AccessDenied, ProjectAction
 from .access.current_session_policy import require_current_session_access
 from .access.voice_policy import require_current_voice_library_read
 from .database import Database
+from .generation_cast_runtime import saved_reference_is_refused
 from .generation_rendering import is_strict_single_voice
 from .project_speech_reference_capture import _current_owner, capture_speech_selection
-from .project_speech_references import speech_reference_selector_hash
+from .project_speech_references import (
+    list_project_speech_references,
+    put_project_speech_reference,
+    speech_reference_selector_hash,
+)
 from .speech_input_contracts import (
     BASE_VOICE_SETTING_KEYS,
     PROJECT_SPEECH_BINDING_KEY,
@@ -83,6 +88,7 @@ class GenerationSpeechPreparation:
         selected_override: dict[str, Any], before_io: Callable[[], None] | None = None,
         reference_identity: Callable[[str, str, str, object, bool], dict[str, str]] | None = None,
         reference_item_hash: Callable[[Any], str] | None = None,
+        project_settings: Callable[[Session], dict[str, Any]] | None = None,
     ) -> None:
         self._database, self._paths, self._owner = database, paths, owner
         self._revision_id, self._operation = revision_id, operation
@@ -93,6 +99,7 @@ class GenerationSpeechPreparation:
         self._selections: dict[str, _Selection] = {}
         self._reference_identity = reference_identity
         self._reference_item_hash = reference_item_hash
+        self._project_settings = project_settings
         self._cast_indexes: dict[str, str] = {}
         self._frozen_surface: str | None = None
 
@@ -310,6 +317,61 @@ class GenerationSpeechPreparation:
         session.flush()
         for item in self._selections.values():
             check_speech_input(session, item.value.pin, owner=self._owner)
+        self._replace_refused_copies(session)
+
+    def _replace_refused_copies(self, session: Session) -> None:
+        """Keep the reviewed voice in the project where its saved copy is refused.
+
+        This run captured the voice because its model refuses the project's copy
+        for want of a transcript. Left there, that copy would let the finished
+        audio follow every later change in the voice library.
+
+        The project's own settings decide whether the copy is refused, not this
+        run's: an option chosen for one run says nothing about a copy the rest
+        of the book speaks with. Only the narrator and cast copies are replaced,
+        since a block's own copy is part of the plan this run has just frozen.
+        Replacing is an edit, so it needs that right even inside a job.
+        """
+        sid = self._owner.session_id
+        captured = {
+            (speech_reference_selector_hash(item.value.selector), item.value.binding["model"]): item
+            for item in self._selections.values()
+            if item.value.pin is not None
+            and json.loads(item.core.envelope_json or "{}").get("reference_text")
+        }
+        if sid is None or not captured or self._project_settings is None:
+            return
+        reference = m.ProjectSpeechReference
+        slots = session.scalars(select(reference.slot_key).where(
+            reference.session_id == sid,
+            reference.selector_hash.in_(sorted({key[0] for key in captured})),
+            reference.input_artifact_id.is_not(None),
+            or_(reference.slot_key == "tts", reference.slot_key.startswith("cast:")),
+        )).all()
+        if not slots:
+            return
+
+        def guard(current: Session) -> None:
+            require_current_session_access(current, sid, ProjectAction.EDIT)
+
+        try:
+            guard(session)
+        except AccessDenied:
+            return
+        settings = self._project_settings(session)
+        for stored in list_project_speech_references(
+            session, sid, authorization_guard=guard, slot_keys=slots,
+        ):
+            item = captured.get((stored.selector_hash, stored.binding["model"]))
+            if item is None or not saved_reference_is_refused(
+                session, self._owner, settings, stored.binding, stored.pin,
+            ):
+                continue
+            put_project_speech_reference(
+                session, sid, stored.slot_key, selector=item.value.selector,
+                binding=item.value.binding, pin=item.value.pin,
+                expected_revision=stored.revision, authorization_guard=guard,
+            )
 
     def cleanup(self) -> None:
         for material in self._materials.values():
