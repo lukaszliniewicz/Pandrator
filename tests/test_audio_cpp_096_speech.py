@@ -33,6 +33,7 @@ from pandrator.logic.audio_cpp_speech_payload import (
     _audio_cpp_language,
     _audio_cpp_selected_model_options,
     _build_audio_cpp_audio_payload,
+    requires_reference_transcript,
 )
 from pandrator.logic.preset_voice_metadata import preset_voice_info
 from pandrator.logic.tts_provider_profiles import (
@@ -96,11 +97,18 @@ def test_models_without_a_transcript_field_get_the_recording_alone(model):
 
 
 @pytest.mark.parametrize(
-    "model", ["voxmel_tts_06b_q8_0", "m5_tts_50m_voiceclone_q8_0", "fish_audio_s2_pro_q8_0"]
+    "model",
+    [
+        "voxmel_tts_06b_q8_0",
+        "m5_tts_50m_voiceclone_q8_0",
+        "fish_audio_s2_pro_q8_0",
+        "breeze_tts_2_q8_0",
+        "fish_drama3_q4_backbone",
+    ],
 )
 def test_models_that_need_the_transcript_refuse_a_recording_without_it(model):
-    with pytest.raises(ValueError, match="matching reference transcript"):
-        _payload(model, audio_cpp_voice_ref=WAV_REFERENCE)
+    with pytest.raises(ValueError, match="matching reference transcript.*'Narrator'.*[Rr]eview"):
+        _payload(model, voice="Narrator", audio_cpp_voice_ref=WAV_REFERENCE)
 
     payload = _payload(
         model, audio_cpp_voice_ref=WAV_REFERENCE, audio_cpp_reference_text=TRANSCRIPT
@@ -132,8 +140,17 @@ def test_voxcpm2_sends_the_transcript_for_ultimate_cloning_only_when_it_can():
     assert payload["reference_text"] == TRANSCRIPT
     assert payload["options"]["ultimate_clone"] is True
 
-    with pytest.raises(ValueError, match="ultimate cloning needs the exact transcript"):
-        _payload(model, audio_cpp_voice_ref=WAV_REFERENCE, **ultimate)
+    with pytest.raises(ValueError, match="ultimate cloning needs the exact transcript.*'Narrator'"):
+        _payload(model, voice="Narrator", audio_cpp_voice_ref=WAV_REFERENCE, **ultimate)
+    # The same rule decides whether a project's copy without a transcript is replaced.
+    assert requires_reference_transcript("voxcpm2", ultimate, model)
+    assert requires_reference_transcript(
+        "voxcpm2", {"audio_cpp_model_settings": {model: {"ultimate_clone": True}}}, model
+    )
+    assert not requires_reference_transcript("voxcpm2", {}, model)
+    assert not requires_reference_transcript(
+        "voxcpm2", {**ultimate, "audio_cpp_model_settings": {model: None}}, model
+    )
 
     # A transcript saved the old way, in the options, is the transcript.
     legacy = _payload(

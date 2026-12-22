@@ -632,6 +632,7 @@ def _audio_cpp_permanent_error(detail: str) -> bool:
         or re.search(r"unknown .+ request option:", detail, re.IGNORECASE)
         or "audiovae encoder sample capacity exceeded" in detail.casefold()
         or "requires speaker reference audio, not a cached voice id" in detail
+        or re.search(r"\brequires reference_text\b", detail, re.IGNORECASE)
     )
 
 

@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
+import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Collection, Mapping
 from copy import deepcopy
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
+from pandrator.logic.audio_cpp_speech_payload import (
+    requires_reference_transcript,
+    typed_reference_text,
+)
 from pandrator.logic.speech_markup import ParsedSpeechMarkup, parse_speech_markup
 from pandrator.logic.speech_performance import content_hash, resolve_capabilities
 from pandrator.logic.tts_service_identity import normalize_service_id
+from pandrator.runtime import DataPaths
 
 from . import models as m
 from .abandoned_requests import raise_if_abandoned
@@ -33,10 +41,16 @@ from .speech_input_contracts import (
     PendingSpeechProof,
     PreparedSpeechSelection,
     RootSpeechBinding,
+    SpeechInputOwner,
     apply_base_voice_settings,
     canonical_json,
     retained_speech_selection,
     validate_speech_source_reference,
+)
+from .speech_inputs import (
+    capture_speech_input,
+    speech_input_lacks_transcript,
+    verify_speech_input_source,
 )
 from .tts_providers import TtsProviderRegistry
 from .voice_identity import voice_creation_workspace, voice_workspace
@@ -343,6 +357,156 @@ def validate_retained_cast_resolution(
     return result
 
 
+def saved_reference_gained_transcript(
+    session: Session,
+    owner: SpeechInputOwner,
+    selector: dict[str, Any],
+    settings: dict[str, Any],
+    binding: dict[str, str],
+    pin: dict[str, Any] | None,
+    *,
+    paths: DataPaths | None = None,
+    source_authorization_guard: Callable[[Session], None] | None = None,
+    _service_config_cache: dict | None = None,
+    _proofs: set[tuple[Any, ...]] | None = None,
+) -> bool:
+    """Whether a saved copy its model refuses can now be captured with a transcript.
+
+    A saved copy deliberately outlives changes in the voice library, so a book
+    keeps its voice. The exception is a copy made before its transcript was
+    reviewed, for a model that refuses a recording without one: no audio can
+    exist with it. It gives way once the library has a reviewed transcript.
+    While the library cannot supply one, or cannot be read, the copy stays.
+    ``_proofs`` remembers the answer for each copy and choice within one pass.
+    """
+    if pin is None or binding["adapter"] != "audio_cpp":
+        return False
+    proofs = _proofs if _proofs is not None else set()
+    if not saved_reference_is_refused(
+        session, owner, settings, binding, pin, _service_config_cache, proofs
+    ):
+        return False
+    return _remembered(
+        proofs, ("library", owner, pin["content_hash"], binding["model"], canonical_json(selector)),
+        lambda: _library_has_transcript(
+            session, owner, selector, settings, binding["model"], paths,
+            source_authorization_guard, _service_config_cache,
+        ),
+    )
+
+
+def _remembered(proofs: set[tuple[Any, ...]], fact: tuple[Any, ...], ask: Callable[[], bool]) -> bool:
+    """Ask once per pass; both answers are remembered."""
+    for answer in (True, False):
+        if (*fact, answer) in proofs:
+            return answer
+    answer = ask()
+    proofs.add((*fact, answer))
+    return answer
+
+
+def carried_reference_gives_way(
+    session: Session, session_id: str, owner: SpeechInputOwner, slot_key: str | None,
+    selector: dict[str, Any], settings: dict[str, Any], binding: dict[str, str],
+    pin: dict[str, Any] | None, *, _service_config_cache: dict | None = None,
+    _proofs: set[tuple[Any, ...]] | None = None,
+) -> bool:
+    """Whether an earlier run's copy its model refuses has something better to replace it.
+
+    That is the reviewed library voice, or the project's own copy of the same
+    choice, which stays usable when the library no longer has the voice.
+    """
+    from .access.current_session_policy import require_current_session_access
+    from .project_speech_references import (
+        get_project_speech_reference,
+        speech_reference_selector_hash,
+    )
+
+    if saved_reference_gained_transcript(
+        session, owner, selector, settings, binding, pin,
+        _service_config_cache=_service_config_cache, _proofs=_proofs,
+    ):
+        return True
+    if slot_key is None or not saved_reference_is_refused(
+        session, owner, settings, binding, pin, _service_config_cache, _proofs
+    ):
+        return False
+    stored = get_project_speech_reference(
+        session, session_id, slot_key,
+        authorization_guard=lambda current: require_current_session_access(current, session_id),
+    )
+    return (
+        stored is not None
+        and stored.pin is not None
+        and stored.selector_hash == speech_reference_selector_hash(selector)
+        and stored.binding["model"] == binding["model"]
+        and not saved_reference_is_refused(
+            session, owner, settings, stored.binding, stored.pin, _service_config_cache, _proofs
+        )
+    )
+
+
+def saved_reference_is_refused(
+    session: Session, owner: SpeechInputOwner, settings: dict[str, Any],
+    binding: dict[str, str], pin: dict[str, Any] | None, _service_config_cache: dict | None = None,
+    _proofs: set[tuple[Any, ...]] | None = None,
+) -> bool:
+    """Whether the model refuses this copy for want of a transcript, from rows alone."""
+    if pin is None or binding["adapter"] != "audio_cpp":
+        return False
+    if typed_reference_text(settings, binding["model"]):
+        return False
+    return _remembered(
+        _proofs if _proofs is not None else set(),
+        ("refused", owner, pin["artifact_id"], pin["content_hash"], binding["model"]),
+        lambda: _model_requires_transcript(settings, binding["model"], _service_config_cache)
+        and speech_input_lacks_transcript(session, pin, binding, owner=owner),
+    )
+
+
+def _model_requires_transcript(settings: dict[str, Any], model: str, cache: dict | None) -> bool:
+    from pandrator.logic import tts_handler
+
+    service = str(settings.get("service") or settings.get("tts_service") or "")
+    if service == tts_handler.OPENAI_COMPAT_SERVICE:
+        service = str(settings.get("openai_audio_endpoint") or service)
+    endpoint = tts_handler.get_service_config(settings, service, cache) or {}
+    metadata = tts_handler._audio_cpp_model_metadata(model, endpoint)
+    return requires_reference_transcript(metadata.get("family"), settings, model)
+
+
+def _library_has_transcript(
+    session: Session, owner: SpeechInputOwner, selector: dict[str, Any],
+    settings: dict[str, Any], model: str, paths: DataPaths | None,
+    source_authorization_guard: Callable[[Session], None] | None, cache: dict | None,
+) -> bool:
+    """Whether capturing this choice now would store a reviewed transcript."""
+    if paths is None:
+        paths = DataPaths(Path(str(session.get_bind().engine.url.database)).parent)
+    selected = {**settings, "model": model, "xtts_model": model}
+    for key in ("audio_cpp_voice_ref", "audio_cpp_voice_ref_hash", "audio_cpp_reference_text"):
+        selected.pop(key, None)
+    try:
+        with session.no_autoflush:
+            if source_authorization_guard is not None:
+                source_authorization_guard(session)
+            require_current_voice_library_read(session, owner.workspace_id)
+            resolved = resolve_binding(
+                session, selector, selected, cache, workspace_id=owner.workspace_id,
+            )
+            selected["voice"] = selected["speaker"] = resolved["voice"]
+            capture = capture_speech_input(
+                session, paths, selected, owner=owner, voice_id=selector.get("voice_id"),
+            )
+        if capture.envelope_json is None or not json.loads(capture.envelope_json)["reference_text"]:
+            return False
+        # The recording must still be the one its row records, or capturing fails later.
+        verify_speech_input_source(paths, capture)
+    except (AccessDenied, WorkspaceNotFound, ValueError, OSError):
+        return False
+    return True
+
+
 def resolve_project_cast_binding(
     session,
     session_id: str,
@@ -448,6 +612,13 @@ def resolve_project_cast_binding(
         or (normalized["model"] is not None and normalized["model"] != selected_model)
         or (not normalized["voice_id"] and retained_binding["voice"] != normalized["voice"])
     ):
+        return None
+    if saved_reference_gained_transcript(
+        session, stored.owner, normalized, settings, retained_binding, stored.pin,
+        _service_config_cache=_service_config_cache, _proofs=_proofs,
+    ):
+        # Nothing can be voiced from this copy, so the choice counts as unsaved:
+        # a run captures its own, and saving the cast replaces it.
         return None
 
     resolution = {
@@ -807,6 +978,7 @@ def freeze_cast_snapshot(
         raise ValueError("The speech plan is unavailable.")
     project = session_project(session, plan.session_id)
     workspace = voice_creation_workspace(session, workspace_id=project.workspace_id)
+    speech_owner = SpeechInputOwner(workspace.id, project.id, plan.session_id)
     controls = get_generation_controls(session, plan.session_id)
     from .project_segment_speech import (
         SegmentSpeechReferenceIndex,
@@ -966,8 +1138,15 @@ def freeze_cast_snapshot(
                             _proofs=proofs,
                             _registry=registry,
                         )
-                        use_carried = True
+                        use_carried = not carried_reference_gives_way(
+                            session, plan.session_id, speech_owner, slot_key,
+                            _normalized_voice_binding(binding),
+                            part_settings, resolved[PROJECT_SPEECH_BINDING_KEY],
+                            resolved[PROJECT_SPEECH_INPUT_KEY],
+                            _service_config_cache=_service_config_cache, _proofs=proofs,
+                        )
                 if not use_carried:
+                    resolved = None
                     current = current_resolutions.get(key)
                     metadata_only = (
                         current is not None and _requested and _missing_selection is not None
@@ -987,6 +1166,7 @@ def freeze_cast_snapshot(
                                 _saved_references=(
                                     segment_references if slot_key.startswith("segment:") else None
                                 ),
+                                _proofs=proofs,
                                 _registry=registry,
                             )
                         if resolved is None and _missing_selection is not None and _requested:

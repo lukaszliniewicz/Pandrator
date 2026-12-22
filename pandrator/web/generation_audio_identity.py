@@ -30,6 +30,7 @@ from .speech_input_contracts import (
     PROJECT_SPEECH_SOURCE_KEY,
     SHA256,
     PendingSpeechProof,
+    RootSpeechBinding,
     apply_base_voice_settings,
     validate_speech_input_pin,
     validate_speech_source_reference,
@@ -487,6 +488,43 @@ class AudioIdentityContext:
         selected, error_message = self._root_narrators[session_id]
         return selected, error_message
 
+    def _live_narrator_binding(self, segment: GenerationSegment) -> RootSpeechBinding | None:
+        """Bind a cast project's narrator as a start does, without capturing anything.
+
+        A start records the project's saved narrator voice for every narrated
+        part. A freeze made only to inspect the plan has to name the same copy,
+        or finished narration reads as made with another voice. A copy that
+        cannot be used leaves the settings as they are: a start refuses it, and
+        this view has to stay readable. One binding per distinct input, as in
+        ``freeze_speech_snapshot``.
+        """
+        from .generation_performance_snapshot import performance_runtime_settings
+        from .generation_rendering import is_strict_single_voice
+        from .project_tts_settings import bind_project_tts_reference
+        from .speech_inputs import speech_input_adapter
+
+        tts = performance_runtime_settings(self.snapshot)
+        if (not tts.get("casting_enabled") or is_strict_single_voice(tts)
+                or speech_input_adapter(tts)[0] != "audio_cpp"):
+            return None
+        session_id = self._session_ids_by_revision[segment.plan_revision_id]
+        bound: dict[str, dict[str, Any]] = {}
+
+        def bind(session: Session, settings: dict[str, Any], _allow_capture: bool) -> dict[str, Any]:
+            key = _hash(settings)
+            if key not in bound:
+                local = {"tts": settings}
+                try:
+                    bind_project_tts_reference(
+                        session, session_id, local, _resolve_missing_managed=True,
+                    )
+                except (ValueError, AccessDenied, WorkspaceNotFound):
+                    local = {"tts": settings}
+                bound[key] = copy_record(local["tts"])
+            return copy_record(bound[key])
+
+        return bind
+
     def _references_for_settings(self, settings: dict[str, Any]) -> list[dict[str, Any]]:
         from .generation_speech_inputs import retained_generation_input
 
@@ -601,6 +639,7 @@ class AudioIdentityContext:
                     pinned = deepcopy(self.snapshot)
                     freeze_generation_performance_snapshot(
                         self.session, revision_id, pinned, self._service_config_cache,
+                        _root_binding=self._live_narrator_binding(segment),
                         _settings_copy=self._copy_inspection_settings,
                         _voice_reference_index=self.voices if self._voice_references_loaded else None,
                         _freeze_segment_ids=self._cast_segment_ids,
@@ -887,6 +926,7 @@ class AudioIdentityContext:
                     resolved = resolve_project_cast_binding(
                         self.session, session_id, binding, settings, slot_key,
                         self._service_config_cache,
+                        _proofs=self._retained_proofs, _registry=self._registry,
                         _saved_references=saved_references,
                     )
                     if resolved is None:

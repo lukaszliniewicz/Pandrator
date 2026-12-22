@@ -1668,6 +1668,9 @@ class GenerationService(GenerationHistoryReader):
                             operation=operation, selected_override=selected_segment_override or {},
                             before_io=before_io, reference_identity=audio_cpp_reference_identity,
                             reference_item_hash=speech_reference_item_hash,
+                            project_settings=lambda unit: self.settings.resolve_in_session(
+                                unit, session_id, ["tts"], _check_host_fields=False,
+                            )[0]["tts"],
                         )
                         prepared["_speech_preparation"] = speech_preparation
                     return speech_preparation
