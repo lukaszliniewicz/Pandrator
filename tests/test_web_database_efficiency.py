@@ -438,6 +438,33 @@ class WebDatabaseEfficiencyTests(unittest.TestCase):
                     ("artifact",),
                     "idx_artifact_edges_child_parent",
                 ),
+                "idle_jobs": (
+                    """
+                    SELECT id
+                    FROM jobs
+                    WHERE session_id = ?
+                      AND status IN ('running', 'cancel_requested', 'queued')
+                    LIMIT 1
+                    """,
+                    ("session",),
+                    "idx_jobs_session_status_id",
+                ),
+                "idle_generation_runs": (
+                    """
+                    SELECT id
+                    FROM generation_runs
+                    WHERE session_id = ?
+                      AND status IN (
+                          'running',
+                          'pausing',
+                          'cancel_requested',
+                          'queued'
+                      )
+                    LIMIT 1
+                    """,
+                    ("session",),
+                    "idx_generation_runs_session_status_id",
+                ),
             }
             with closing(sqlite3.connect(database_path)) as connection:
                 for name, (statement, parameters, index_name) in queries.items():
@@ -456,6 +483,65 @@ class WebDatabaseEfficiencyTests(unittest.TestCase):
                         any("TEMP B-TREE" in detail for detail in details),
                         f"{name} used a temporary sort: {details}",
                     )
+
+    def test_0099_indexes_migration_models_and_restart_safety(self):
+        from pandrator.web.database import create_database_engine
+        from pandrator.web.models import Base
+
+        names = (
+            "idx_generation_plan_revisions_history",
+            "idx_jobs_session_status_id",
+            "idx_generation_runs_session_status_id",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "indexes.sqlite3"
+            upgrade_database(database_path)
+            self.assertEqual(SCHEMA_HEAD, "0099_speech_plan_status_indexes")
+
+            def index_sql(path: Path) -> dict[str, str]:
+                with closing(sqlite3.connect(path)) as connection:
+                    return {
+                        name: connection.execute(
+                            "SELECT sql FROM sqlite_master "
+                            "WHERE type = 'index' AND name = ?",
+                            (name,),
+                        ).fetchone()[0]
+                        for name in names
+                    }
+
+            migrated = index_sql(database_path)
+            self.assertTrue(all(migrated.values()))
+
+            config = Config()
+            config.set_main_option(
+                "script_location",
+                str(Path(__file__).parents[1] / "pandrator" / "web" / "migrations"),
+            )
+            config.set_main_option("sqlalchemy.url", sqlite_url(database_path))
+            command.downgrade(config, "0098_artifact_list_indexes")
+            with closing(sqlite3.connect(database_path)) as connection:
+                remaining = connection.execute(
+                    "SELECT name FROM sqlite_master "
+                    f"WHERE type = 'index' AND name IN ({', '.join('?' for _ in names)})",
+                    names,
+                ).fetchall()
+                self.assertEqual(remaining, [])
+                # An index left behind by an interrupted upgrade is accepted.
+                connection.execute(
+                    "CREATE INDEX idx_jobs_session_status_id "
+                    "ON jobs (session_id, status, id)"
+                )
+                connection.commit()
+            upgrade_database(database_path)
+            self.assertEqual(index_sql(database_path), migrated)
+
+            metadata_path = Path(directory) / "metadata.sqlite3"
+            metadata_engine = create_database_engine(metadata_path)
+            try:
+                Base.metadata.create_all(metadata_engine)
+            finally:
+                metadata_engine.dispose()
+            self.assertEqual(index_sql(metadata_path), migrated)
 
     def test_index_migration_completes_on_large_existing_tables(self):
         with tempfile.TemporaryDirectory() as directory:

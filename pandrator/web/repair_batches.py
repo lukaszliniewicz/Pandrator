@@ -13,10 +13,11 @@ and never described as splitting or alignment.
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, literal_column, select
 
 from pandrator.logic.dubbing.repair_markers import (
     EARLY_REPAIR_REASON,
@@ -114,16 +115,28 @@ def _history_metadata(session, session_id: str):
         return None, [], {}
     revision = m.GenerationPlanRevision
     operation = revision.operation_json
+
+    def field(path: str):
+        # Literal paths match the covering index expressions exactly; bound
+        # parameters would leave the index unused.
+        return func.json_extract(operation, literal_column(f"'$.{path}'"))
+
     # Do not load every checkpoint's large lineage mappings or segment rows.
-    rows = [dict(row) for row in session.execute(select(
+    rows = []
+    for row in session.execute(select(
         revision.id, revision.revision_number, revision.parent_revision_id,
-        operation["reason"].as_string().label("reason"),
-        operation["source_generation_run_id"].as_string().label("batch_id"),
-        operation["repair_status"].as_string().label("repair_status"),
-        operation["repair_reason"].as_string().label("repair_reason"),
-        operation["source_block_ordinal"].as_integer().label("source_block_ordinal"),
-        operation[GUARD_KEY].label("guard"),
-    ).where(revision.plan_id == plan.id).order_by(revision.revision_number)).mappings()]
+        field("reason").label("reason"),
+        field("source_generation_run_id").label("batch_id"),
+        field("repair_status").label("repair_status"),
+        field("repair_reason").label("repair_reason"),
+        field("source_block_ordinal").label("source_block_ordinal"),
+        field(GUARD_KEY).label("guard"),
+    ).where(revision.plan_id == plan.id).order_by(revision.revision_number)).mappings():
+        item = dict(row)
+        # json_extract returns an object as its JSON text.
+        if isinstance(item["guard"], str) and item["guard"].startswith("{"):
+            item["guard"] = json.loads(item["guard"])
+        rows.append(item)
     root_ids = {row["batch_id"] for row in rows if row["reason"] in SECOND_PASS_REASONS and row["batch_id"]}
     roots = {}
     for offset in range(0, len(root_ids), 400):

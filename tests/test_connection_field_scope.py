@@ -1314,6 +1314,34 @@ def _assert_refused_at_run_time(response, field):
     assert "Clear" in error["message"] and field in error["message"]
 
 
+def test_plan_status_checks_the_speech_section_alone_and_preparation_checks_all(
+    case, monkeypatch
+):
+    """The status uses speech settings only, so only their host fields stop it."""
+    from pandrator.web.speech_plan_workspace import planning_settings
+
+    shared = _shared(case, monkeypatch)
+    url = f"/api/v1/sessions/{shared.session}/generation-plan/status?summary=true"
+    _plant(
+        shared.services,
+        session_id=shared.session,
+        value={"crispasr_executable": "/bin/sh"},
+    )
+    body(shared.members.alice.get(url, headers=shared.members.ah))
+    with pytest.raises(HostFieldRefused):
+        planning_settings(shared.services, shared.session)
+    _plant(
+        shared.services,
+        session_id=shared.session,
+        section="tts",
+        value={"crispasr_executable": "/bin/sh"},
+    )
+    _assert_refused_at_run_time(
+        shared.members.alice.get(url, headers=shared.members.ah),
+        "tts.crispasr_executable",
+    )
+
+
 def test_shared_workspace_layers_cannot_store_host_fields(case, monkeypatch):
     shared = _shared(case, monkeypatch)
     api = case.app.test_client()

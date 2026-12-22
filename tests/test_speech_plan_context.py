@@ -8,6 +8,7 @@ test here compares the two, or pins the neighbours of a target.
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import select
 
 from pandrator.web import models as m
 from pandrator.web.database import Database, upgrade_database
@@ -239,3 +240,20 @@ def test_a_page_reads_its_window_in_a_fixed_number_of_selects(long_revision):
             stop()
         # The targets, the run between them, and one side at each end.
         assert len(statements) == 4, (size, len(statements))
+
+
+def test_plan_signature_includes_an_edit_that_is_not_flushed_yet(revision):
+    from pandrator.web.speech_plan_context import plan_signature
+
+    session, revision_id = revision
+    before = plan_signature(session, revision_id)
+    block = session.scalars(
+        select(m.GenerationSegment).where(
+            m.GenerationSegment.plan_revision_id == revision_id
+        )
+    ).first()
+    block.text = f"{block.text} edited"
+    pending = plan_signature(session, revision_id)
+    session.flush()
+    assert pending != before
+    assert pending == plan_signature(session, revision_id)

@@ -2968,6 +2968,31 @@ Index(
     OutputAssembly.created_at.desc(),
     OutputAssembly.id.desc(),
 )
+Index(
+    "idx_generation_plan_revisions_history",
+    GenerationPlanRevision.plan_id,
+    GenerationPlanRevision.revision_number,
+    GenerationPlanRevision.id,
+    GenerationPlanRevision.parent_revision_id,
+    text("json_extract(operation_json, '$.reason')"),
+    text("json_extract(operation_json, '$.source_generation_run_id')"),
+    text("json_extract(operation_json, '$.repair_status')"),
+    text("json_extract(operation_json, '$.repair_reason')"),
+    text("json_extract(operation_json, '$.source_block_ordinal')"),
+    text("json_extract(operation_json, '$.repair_batch_snapshot')"),
+)
+Index(
+    "idx_jobs_session_status_id",
+    Job.session_id,
+    Job.status,
+    Job.id,
+)
+Index(
+    "idx_generation_runs_session_status_id",
+    GenerationRun.session_id,
+    GenerationRun.status,
+    GenerationRun.id,
+)
 
 
 class SoundItem(Base):
