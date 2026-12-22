@@ -9,6 +9,7 @@
   server-authoritative.
 """
 
+import sqlite3
 import wave
 
 import pytest
@@ -415,10 +416,12 @@ def test_history_metadata_uses_covering_index_and_keeps_rows_and_types(workspace
         plan_rows = connection.exec_driver_sql(
             "EXPLAIN QUERY PLAN " + statement, parameters
         ).fetchall()
-    assert any(
-        "USING COVERING INDEX idx_generation_plan_revisions_history" in row[3]
-        for row in plan_rows
-    ), [row[3] for row in plan_rows]
+    details = [row[3] for row in plan_rows]
+    assert any("INDEX idx_generation_plan_revisions_history" in row for row in details), details
+    # 3.45 and 3.46 read the rows for indexed JSON values anyway, and 3.47
+    # stops doing so without saying it. The locked runtime has 3.53.
+    if sqlite3.sqlite_version_info >= (3, 50, 4):
+        assert any("USING COVERING INDEX" in row for row in details), details
 
 
 def test_speech_plan_status_resolves_tts_only_and_honours_its_limit(workspace):
@@ -442,7 +445,7 @@ def test_speech_plan_status_resolves_tts_only_and_honours_its_limit(workspace):
         statement
         for statement in statements
         if "FROM generation_runs WHERE generation_runs.session_id = ? "
-        "AND generation_runs.status = ?" in statement
+        "AND generation_runs.status = ?" in " ".join(statement.split())
     ], statements
 
     with w["database"].immediate_session() as session:

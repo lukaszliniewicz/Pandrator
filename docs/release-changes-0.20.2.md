@@ -17,7 +17,7 @@ Measured on a copy of a 7.7 GB library, three requests each with a cold cache, 0
 | 137 plan revisions | 2.4 s | 0.9 s | 113 MB | 39 MB |
 | 94 plan revisions | 2.2 s | 1.1 s | 121 MB | 63 MB |
 
-- **Revision history.** The status totals a plan's history from six small fields of every revision. They are stored after each revision's settings, up to 65 KB, so SQLite read through the settings to reach them: 75 MB from disk for 137 revisions. A covering index now holds the six fields.
+- **Revision history.** The status totals a plan's history from six small fields of every revision. They are stored after each revision's settings, up to 65 KB, so SQLite read through the settings to reach them: 75 MB from disk for 137 revisions. A covering index now holds the six fields. The runtime that the Manager installs answers from it. In a pip installation that depends on the SQLite library Python uses: 3.45 and 3.46 still read every row, with the same answers at the old speed, while 3.47 and later use the index.
 - **Settings.** The status needs one value, the longest speech block allowed, and resolved every settings section to get it, including the output section's search for the last finished run. It now resolves the speech section alone. In a workspace that may not use files or programs of the host, such a path stored in another section, for example a transcription executable, therefore no longer stops the status from loading. Preparing a plan still refuses it.
 - **Busy checks.** Whether a project has an active job or generation run is answered from an index on the project and status, without opening the rows.
 - **Cost.** Storing a new plan revision takes under a millisecond more of processor time.
