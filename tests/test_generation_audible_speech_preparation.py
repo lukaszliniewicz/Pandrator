@@ -1142,6 +1142,77 @@ def test_voices_saved_before_their_transcript_was_reviewed_get_it_when_the_model
         g.service.cleanup_prepared_start(carried)
 
 
+def _audio_reasons(g, ids):
+    items = g.service.list_segments(g.p.source["id"])["items"]
+    reasons = {item["id"]: item["audio_reuse_reason"] for item in items}
+    return [reasons[identifier] for identifier in ids]
+
+
+def _recast_changes(g):
+    p = g.p
+    preview = body(p.r.f.users.alice.post(
+        f"/api/v1/sessions/{p.source['id']}/generation-recast/preview", json={},
+        headers=p.r.f.users.ah))
+    return [item["changed_count"] for item in preview["selectors"] if item["affected_count"]]
+
+
+def _saved_cast_book(g, model=MODEL):
+    """A character and a narrated block, with both voices saved in the project."""
+    from tests.test_project_cast_retention import save as save_cast
+    from tests.test_project_tts_retention import save as save_narrator
+    from tests.test_settings_workspace_access import put
+
+    p, users = g.p, g.p.r.f.users
+    if model != MODEL:
+        services = body(users.owner.get("/api/v1/settings/services.tts", headers=users.oh,
+            query_string={"workspace_id": users.workspace_id}))
+        services["value"]["provider_configs"][0]["models"] = [MODEL, model]
+        body(put(users.owner, users.oh, "services.tts", services["value"],
+            revision=services["revision"], workspace=users.workspace_id))
+    body(save_narrator(p, {"service": "audio_cpp", "model": model, "voice": "workshop-reference",
+        "language": "en", "casting_enabled": True, "performance_enabled": False}))
+    p.path = f"/api/v1/sessions/{p.source['id']}/generation-controls"
+    body(save_cast(p, {"characters": [{"id": "a", "display_name": "A"}],
+        "cast": {"characters": {"a": {"voice_id": p.r.voice["id"]}}}}))
+    texts = ["Alpha speaks alone.", "The narrator speaks here."]
+    plan = g.service.create_plan(p.source["id"], source_revision_id=None, settings={},
+        segments=[{"text": text, "language": "en"} for text in texts])
+    g.revision = plan["active_revision_id"]
+    ids = segment_ids(g)
+    spoken = (f'<dialogue><speaker ref="a">{texts[0]}</speaker></dialogue>', texts[1])
+    with p.r.f.case.database.immediate_session() as session:
+        for identifier, inner in zip(ids, spoken, strict=True):
+            plan_blocks.block_by_id(session, identifier).speech_plan_json = {
+                "speech_xml": f'<segment id="{identifier}">{inner}</segment>'}
+    return ids
+
+
+def _library_transcript(g, *, reviewed, text=None):
+    with g.p.r.f.case.database.immediate_session() as session:
+        sample = session.get_one(m.VoiceSample, g.p.r.sid)
+        sample.transcript_reviewed = reviewed
+        sample.transcript = text or sample.transcript
+
+
+def test_finished_narration_in_a_cast_project_keeps_its_saved_narrator(run_project, monkeypatch):
+    """The project's own narrator copy is what a cast run speaks with, and what it is judged by."""
+    g = run_project
+    ids = _saved_cast_book(g)
+    _run(g, monkeypatch, freeze(g), "saved-narrator")
+    assert _audio_reasons(g, ids) == ["reusable", "reusable"]
+    assert _recast_changes(g) == [0, 0]
+    # The library moving on changes neither voice; another narrator changes only its own.
+    _library_transcript(g, reviewed=True, text="A transcript corrected later.")
+    assert _audio_reasons(g, ids) == ["reusable", "reusable"]
+    second_reference(g.p)
+    defaults(g.p, voice="second-reference")
+    reasons = _audio_reasons(g, ids)
+    assert reasons[0] == "reusable" and reasons[1] != "reusable"
+    again = freeze(g, stale_only=True)
+    assert list(again["requested_segment_ids"]) == ids[1:]
+    g.service.cleanup_prepared_start(again)
+
+
 def _narration_book(g, monkeypatch):
     """Five narration blocks and one character alone, rendered once.
 
