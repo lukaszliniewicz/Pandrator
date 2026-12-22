@@ -29,21 +29,22 @@ opens Pandrator in your browser. Older workspace data can still be imported.
 For the retired Qt desktop interface, use an
 [older release](https://github.com/lukaszliniewicz/Pandrator/releases).
 
-[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.20.2/PandratorManager-0.9.34-windows-x86_64.exe)
-[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.20.2/PandratorManager-0.9.34-x86_64.AppImage)
+[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.20.3/PandratorManager-0.9.34-windows-x86_64.exe)
+[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.20.3/PandratorManager-0.9.34-x86_64.AppImage)
 
-Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.20.2 / Manager 0.9.34
+Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.20.3 / Manager 0.9.34
 
 [All downloads & release notes](https://github.com/lukaszliniewicz/Pandrator/releases/latest)
 · [Installation help](docs/getting-started/installation.md)
 · [User guides](docs/README.md)
 
-## New in 0.20.2
+## New in 0.20.3
 
-- **The speech plan loads faster in projects with a long history.** With a cold cache on a 7.7 GB library, the status of a voiceover with 137 plan revisions takes 0.9 seconds instead of 2.4.
-- **The first start upgrades the database.** It copies the databases first, which takes several minutes on a large library, and 0.20.1 cannot open the upgraded one.
+- **OpenAI's speech models stop on 6 January 2027.** Pandrator warns before a run, marks models that a provider has shut down, and lists [what to use instead](docs/reference/provider-lifecycle.md).
+- **Finished exports of a translation project can be collected after an update** or a change of address.
+- **A different speech model for one run**, sent through MCP or the API, is now used.
 
-See the [0.20.2 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.2) and [detailed changes](docs/release-changes-0.20.2.md). [0.20.1](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.1) made projects on a large library open faster, and [0.20.0](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.0) added a mixed-language check to transcription and extended timing repair.
+See the [0.20.3 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.3) and [detailed changes](docs/release-changes-0.20.3.md). [0.20.2](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.2) made the speech plan load faster and upgrades the database on its first start, and [0.20.1](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.1) made projects on a large library open faster.
 
 ## Try your first workflow
 
