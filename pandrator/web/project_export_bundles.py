@@ -336,14 +336,18 @@ class ProjectExportBundleService:
         )
         return redacted[:500] or None
 
-    def _target_matches(
-        self, operation: m.TranslationProjectOperation, target: dict[str, Any]
-    ) -> bool:
+    @staticmethod
+    def _captured_target(operation: m.TranslationProjectOperation) -> dict[str, Any]:
+        """The server the export was previewed on.
+
+        Bundles are identified by it, not by the server collecting them, so an update or a
+        new address neither blocks a finished export nor bundles the same files twice.
+        """
         captured = (operation.preview_json or {}).get("target") or {}
-        return all(
-            captured.get(key) == target.get(key)
+        return {
+            key: captured.get(key)
             for key in ("instance_id", "canonical_origin", "application_version")
-        )
+        }
 
     def _collect(
         self,
@@ -390,11 +394,6 @@ class ProjectExportBundleService:
                 or operation.target_instance_id != str(target_identity.get("instance_id") or "")
             ):
                 raise ProjectExportBundleError("not_found", "Project operation not found.", 404)
-            if not self._target_matches(operation, target_identity):
-                raise ProjectExportBundleError(
-                    "target_identity_mismatch",
-                    "The operation belongs to another application target.",
-                )
             if operation.action != "export":
                 raise ProjectExportBundleError(
                     "export_operation_required",
@@ -711,10 +710,7 @@ class ProjectExportBundleService:
                 "current_project_revision": project.revision,
                 "export_kind": str(operation_view.get("export_kind") or "configured"),
                 "principal_subject": operation.principal_subject,
-                "target_identity": {
-                    key: target_identity.get(key)
-                    for key in ("instance_id", "canonical_origin", "application_version")
-                },
+                "target_identity": self._captured_target(operation),
                 "source_session_id": project.source_session_id,
                 "source_checkpoint": {
                     "artifact_id": project.checkpoint_artifact_id,
@@ -1088,7 +1084,7 @@ class ProjectExportBundleService:
             or project is None
             or operation.principal_subject != payload["principal_subject"]
             or operation.target_instance_id != payload["target_identity"].get("instance_id")
-            or not self._target_matches(operation, payload["target_identity"])
+            or self._captured_target(operation) != payload["target_identity"]
             or operation.action != "export"
             or operation.project_id != project.id
             or project.revision != payload["project_revision"]

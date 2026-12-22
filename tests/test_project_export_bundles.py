@@ -34,7 +34,10 @@ from pandrator.web.project_export_bundles import (
     ProjectExportBundleError,
     ProjectExportBundleService,
 )
-from pandrator.web.project_operations import TranslationProjectOperationService
+from pandrator.web.project_operations import (
+    ProjectOperationError,
+    TranslationProjectOperationService,
+)
 from pandrator.web.route_context import RouteContext
 from pandrator.web.translation_projects import create_branches_in_session, create_project_in_session
 from tests.web_test_support import prepare_web_test_data_root
@@ -439,6 +442,87 @@ def test_manifest_and_bundle_keep_language_exports_separate_and_use_no_generatio
                 f"my-project-{row['language']}-r{document['project_revision']}-"
                 f"{artifact_row['sha256'][:12]}.srt"
             )
+
+
+SERVER_CHANGES = pytest.mark.parametrize(
+    "change",
+    [{"application_version": "99.0.0"}, {"canonical_origin": "https://moved.example"}],
+    ids=["updated", "moved"],
+)
+
+
+def _request_bundle(case, operation, manifest, target, key):
+    return case.bundles.request_bundle(
+        operation["id"],
+        manifest["manifest_digest"],
+        principal=case.principal,
+        target_identity=target,
+        idempotency_key=key,
+    )
+
+
+@SERVER_CHANGES
+def test_bundle_requested_before_the_server_changed_finishes_and_is_found_again(
+    bundle_case, change
+):
+    case = bundle_case
+    operation = _complete_exports(case)
+    before = case.bundles.manifest(operation["id"], case.principal, case.target)
+    queued, _status = _request_bundle(case, operation, before, case.target, "before-change")
+
+    changed = {**case.target, **change}
+    after = case.bundles.manifest(operation["id"], case.principal, changed)
+    assert after == before
+    replay, replay_status = _request_bundle(case, operation, after, changed, "before-change")
+    assert (replay_status, replay["job_id"]) == (202, queued["job_id"])
+
+    job_id, payload = _claim_bundle_job(case, queued["job_id"])
+    result = _generate(case, payload, lambda _progress, _detail: None, threading.Event())
+    _finish_job(case, job_id, result)
+    ready, ready_status = _request_bundle(case, operation, after, changed, "after-change")
+    assert (ready_status, ready["status"]) == (200, "ready")
+    assert ready["artifact_id"] == result["artifact_id"]
+
+
+@SERVER_CHANGES
+def test_export_finished_before_the_server_changed_is_bundled_after_it(bundle_case, change):
+    case = bundle_case
+    operation = _complete_exports(case)
+    changed = {**case.target, **change}
+    manifest = case.bundles.manifest(operation["id"], case.principal, changed)
+    assert manifest["manifest"]["complete"] is True
+    queued, status = _request_bundle(case, operation, manifest, changed, "after-change")
+    assert status == 202
+    job_id, payload = _claim_bundle_job(case, queued["job_id"])
+    result = _generate(case, payload, lambda _progress, _detail: None, threading.Event())
+    _finish_job(case, job_id, result)
+    ready, _status = _request_bundle(case, operation, manifest, changed, "after-change-again")
+    assert ready["status"] == "ready"
+
+
+@SERVER_CHANGES
+def test_export_previewed_before_the_server_changed_does_not_run(bundle_case, change):
+    case = bundle_case
+    preview, _translations = _start_export(case, [case.branches[0]], execute=False)
+    with pytest.raises(ProjectOperationError) as refused:
+        case.operations.execute(
+            preview["id"],
+            preview["preview_digest"],
+            [],
+            principal=case.principal,
+            target_identity={**case.target, **change},
+            idempotency_key="execute-after-change",
+        )
+    assert refused.value.code == "target_identity_mismatch"
+
+
+def test_another_instance_cannot_collect_an_export(bundle_case):
+    case = bundle_case
+    operation = _complete_exports(case, [case.branches[0]])
+    other = {**case.target, "instance_id": "00000000-0000-4000-8000-000000000002"}
+    with pytest.raises(ProjectOperationError) as refused:
+        case.bundles.manifest(operation["id"], case.principal, other)
+    assert refused.value.code == "target_identity_mismatch"
 
 
 def test_pending_and_failed_exports_keep_block_reasons_and_refuse_bundle(bundle_case):

@@ -5,7 +5,7 @@ Changes since [0.20.1](release-notes-0.20.1.md). The speech plan status gives th
 ## Updating
 
 - **Migration 0099** adds three indexes: one on plan revisions, one on jobs and one on generation runs. Building them took 9 seconds on a 7.7 GB library, and the check of every reference that follows a migration took 73. The first start copies the databases to `backups/pre-web-<date and time>` in the data folder before it migrates; on a large library the copy takes several minutes.
-- **Pandrator 0.20.1 cannot open the upgraded database**, because it does not know migration 0099. To go back, restore the copy; anything made in 0.20.2 after the upgrade is not in it, so keep the upgraded data folder if you may want that work later.
+- **Pandrator 0.20.1 cannot open the upgraded database**, because it does not know migration 0099. To go back, restore the copy; anything made in 0.20.2 after the upgrade is not in it, so keep the upgraded data folder if you may want that work later. The copy also brings back any API token, link or access you have withdrawn since, so withdraw those again before others can reach the server.
 - **MCP (0.9.6) and the Manager (0.9.34) are unchanged.**
 
 ## Speech plan status
