@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('a tab keeps its finished export while the server restarts and forgets a deleted one', async ({
+test('a tab keeps its latest export through a restart and forgets a deleted one', async ({
   page
 }) => {
   await page.goto('/');
@@ -86,14 +86,17 @@ test('a tab keeps its finished export while the server restarts and forgets a de
   );
   await page.route(
     `**/api/v1/translation-projects/${operation.project_id}/operations/preview`,
-    (route) => route.fulfill({ status: 201, json: operation })
+    (route) =>
+      route.fulfill({ status: 201, json: { ...operation, id: previewed } })
   );
+  let previewed = operation.id;
   let answer: 'ready' | 'updating' | 'deleted' = 'updating';
-  let reads = 0;
+  let release = () => {};
+  let held = Promise.resolve();
   await page.route(
     `**/api/v1/translation-project-operations/${operation.id}`,
-    (route) => {
-      reads += 1;
+    async (route) => {
+      await held;
       if (answer === 'ready') return route.fulfill({ json: operation });
       const [status, code, message] =
         answer === 'updating'
@@ -103,6 +106,10 @@ test('a tab keeps its finished export while the server restarts and forgets a de
     }
   );
 
+  const remembered = () =>
+    page.evaluate(() =>
+      Object.values(sessionStorage).filter((id) => id.startsWith('operation-'))
+    );
   const collect = page.getByRole('heading', { name: 'Collect outputs' });
   await page.goto(`/sessions/${session.id}/languages`);
   await page.getByLabel('Select German').check();
@@ -117,11 +124,25 @@ test('a tab keeps its finished export while the server restarts and forgets a de
   await page.reload();
   await expect(collect).toBeVisible();
 
+  // An export started while the earlier one is still loading stays.
+  held = new Promise((resolve) => (release = resolve));
+  await page.reload();
+  previewed = 'operation-2';
+  await page.getByLabel('Select German').check();
+  await page.getByRole('button', { name: 'Export selected' }).click();
+  await expect.poll(remembered).toEqual(['operation-2']);
+  const late = page.waitForResponse((response) =>
+    response.url().endsWith(`/${operation.id}`)
+  );
+  release();
+  await (await late).finished();
+  await page.waitForTimeout(250);
+  expect(await remembered()).toEqual(['operation-2']);
+
+  previewed = operation.id;
+  await page.getByRole('button', { name: 'Export selected' }).click();
+  await expect.poll(remembered).toEqual([operation.id]);
   answer = 'deleted';
-  reads = 0;
   await page.reload();
-  await expect.poll(() => reads).toBe(1);
-  await page.reload();
-  await expect(page.getByLabel('Select German')).toBeVisible();
-  expect(reads).toBe(1);
+  await expect.poll(remembered).toEqual([]);
 });
