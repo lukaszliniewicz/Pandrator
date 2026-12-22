@@ -61,7 +61,8 @@ from .provider_identity import provider_namespace
 from .work import WorkService
 from .workflow_inputs import workflow_transformations
 from .workflow_prerequisites import WorkflowPrerequisiteService
-from .workflow_stage_types import stage_key_from_input
+from .workflow_resolution import STAGE_SETTING_SECTIONS
+from .workflow_stage_types import stage_key_from_input, stage_settings_from_input
 from .workflows import (
     GenerationPreflightError,
     ResolvedWorkflowStage,
@@ -224,6 +225,31 @@ _TTS_DECISION_KEYS = (
     "language",
     "tts_concurrent_requests",
 )
+
+
+def _flat_speech_override_of(
+    overrides: dict[str, Any], payload: dict[str, Any]
+) -> dict[str, Any]:
+    """Return the speech settings this run alone changes with flat values.
+
+    They reach the stage's settings and not the resolved snapshot. Only the caller's
+    own values are taken: the stage's settings hold other sections' fields as well.
+    """
+
+    from .settings_policy import flat_speech_override
+
+    if payload.get("target_stage") == "generate_audio":
+        sections = STAGE_SETTING_SECTIONS["generate_audio"]
+        supplied: Any = {
+            key: value
+            for key, value in overrides.items()
+            if key not in sections and key not in {"stage_settings", "reuse_stages"}
+        }
+    else:
+        stages = overrides.get("stage_settings")
+        stages = stage_settings_from_input(stages) if isinstance(stages, dict) else {}
+        supplied = stages.get("generate_audio")
+    return flat_speech_override(supplied) if isinstance(supplied, dict) else {}
 
 
 def _resolved_section(
@@ -1613,6 +1639,7 @@ class WorkflowExecutionPlanService:
         resolved_snapshot = (
             resolved_snapshot if isinstance(resolved_snapshot, dict) else {}
         )
+        flat_speech = _flat_speech_override_of(overrides, resolved.payload)
         service = WorkspaceSettingsService(self.database)
         effective: dict[str, dict[str, Any]] = {}
         fallbacks: dict[str, dict[str, Any]] = {}
@@ -1621,13 +1648,16 @@ class WorkflowExecutionPlanService:
                 snapshot = service.get_in_session(db_session, session_id, section)
                 fallbacks[section] = dict(snapshot.get("effective") or {})
                 override = overrides.get(section)
+                override = override if isinstance(override, dict) else None
+                section_values = _resolved_section(resolved_snapshot, section, keys)
+                if section == "tts" and flat_speech:
+                    override = {**(override or {}), **flat_speech}
+                    section_values = {
+                        **(section_values or fallbacks[section]),
+                        **flat_speech,
+                    }
                 effective.update(
-                    settings_provenance(
-                        snapshot,
-                        keys,
-                        override if isinstance(override, dict) else None,
-                        _resolved_section(resolved_snapshot, section, keys),
-                    )
+                    settings_provenance(snapshot, keys, override, section_values)
                 )
         support: dict[str, Any] | None = None
         if "generate_audio" in stages:
@@ -1641,13 +1671,8 @@ class WorkflowExecutionPlanService:
             route = dict(fallbacks.get("tts", {}))
             if isinstance(resolved_tts, dict):
                 route.update(resolved_tts)
+            route.update(flat_speech)
             support = tts_language_support_decision(route)
-            # A run override may be flat, which only the stage's own settings show.
-            stage_settings = resolved.payload.get("stage_settings")
-            if isinstance(stage_settings, dict):
-                route.update(stage_settings.get("generate_audio") or {})
-            if resolved.payload.get("target_stage") == "generate_audio":
-                route.update(resolved.payload.get("settings") or {})
             support["lifecycle_warning"] = lifecycle_warning(
                 selected_tts_model_lifecycle(route)
             )

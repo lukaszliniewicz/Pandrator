@@ -35,6 +35,7 @@ from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.workflow_plans import (
     FINGERPRINT_EXPORT,
     WorkflowExecutionPlanService,
+    _flat_speech_override_of,
     canonical_digest,
 )
 from pandrator.web.workflow_prerequisites import WorkflowPrerequisiteService
@@ -1581,11 +1582,13 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         )
         retired = {"service": "openai", "model": "tts-1"}
         current = {"service": "gemini", "model": "gemini-3.8-flash-tts"}
-        # A flat override carries the model under the name synthesis reads.
+        # The web app also sends the model under the name synthesis reads.
         flat_retired = {"service": "OpenAI", "xtts_model": "tts-1"}
         flat_current = {"service": "gemini", "xtts_model": "gemini-3.8-flash-tts"}
         for saved, overrides, warned in (
             (current, {}, False),
+            (current, retired, True),
+            (retired, current, False),
             (current, flat_retired, True),
             (current, {"tts": retired}, True),
             (retired, {}, True),
@@ -1608,6 +1611,46 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                     any("shutdown date for tts-1" in item for item in plan["warnings"]),
                     plan["warnings"],
                 )
+
+    def test_a_flat_model_override_reaches_the_run_and_its_plan(self):
+        session_id, _artifact_id, _asset_id = self._ready_session(
+            workflow_kind="voiceover",
+            suffix="mp4",
+        )
+        self._set_global_setting(
+            "defaults.tts",
+            {"service": "gemini", "model": "gemini-3.8-flash-tts", "language": "en"},
+        )
+        override = {"service": "openai", "model": "tts-1", "language": "ja"}
+        nested = {"stage_settings": {"generate_audio": override}}
+        for target, overrides, read in (
+            ("generate_audio", override, lambda payload: payload["settings"]),
+            (
+                "export",
+                nested,
+                lambda payload: payload["stage_settings"]["generate_audio"],
+            ),
+        ):
+            with self.subTest(target=target):
+                resolved = self.extension["services"].workflows.resolve_stage(
+                    session_id, target, overrides, continuation=True
+                )
+                settings = read(resolved.payload)
+                self.assertEqual("OpenAI", settings["service"])
+                self.assertEqual("tts-1", settings["xtts_model"])
+                self.assertEqual(
+                    {**override, "xtts_model": "tts-1"},
+                    _flat_speech_override_of(overrides, resolved.payload),
+                )
+
+        effective = self._plan(
+            session_id, target_stage="generate_audio", overrides=override
+        )["settings"]["effective"]
+        self.assertEqual("ja", effective["language_support"]["language"])
+        for key, value in override.items():
+            self.assertEqual(
+                {"effective": value, "origin": "run_override"}, effective[key]
+            )
 
     def test_generate_audio_plan_keeps_quiet_when_the_session_chooses_the_route(self):
         session_id, _artifact_id, _asset_id = self._ready_session(

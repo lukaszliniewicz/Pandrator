@@ -1,6 +1,3 @@
 # Next release
 
-- **Finished exports of a translation project can be collected after an update.** **Collect outputs** refused an export made before Pandrator was updated or its address changed, and the languages had to be exported again. It now collects it, and finds a ZIP already prepared from it instead of making a second one. The browser reopens the last export of a tab that stayed open at the same address, and no longer forgets it when the page is loaded while Pandrator is restarting; MCP collects any export by its operation ID.
-- **OpenAI's speech models stop on 6 January 2027**, all of them, and OpenAI has no replacement that is certain to read the text word for word. Generation plans and language readiness now warn once a provider has given a date. From that date on, the settings and the model list mark the model as shut down, and a refused request says why instead of only `HTTP 404`. This also covers Google's three preview voices, whose date was 17 November. Settings are never changed for you, and compatible servers that use the same model names are not affected. [What to use instead](reference/provider-lifecycle.md). Thanks to @samarthputhraya for the report and @Tuhin-SnapD for the corrected date.
-
-See the [0.20.2 release notes](release-notes-0.20.2.md) for the current release.
+No unreleased changes are recorded. See the [0.20.3 release notes](release-notes-0.20.3.md).

@@ -280,7 +280,7 @@ def selected_tts_model_lifecycle(
     """Return the provider's lifecycle record for the model a run would request."""
     endpoint, selector = _selected_endpoint(settings, None, _service_config_cache)
     identity, _route = _provider_identity(endpoint, selector)
-    provider_id = lifecycle_provider(identity, request_address(endpoint))
+    provider_id = lifecycle_provider(identity, request_address(identity, endpoint))
     if provider_id is None:
         return None
     model_id = catalogue._normalize_model_for_provider(

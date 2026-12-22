@@ -175,7 +175,11 @@ def resolve_workflow_stage_in_session(
     # Resolve persisted defaults before the run is enqueued.  The resulting
     # snapshot is immutable job input: later settings edits affect only
     # future runs, and Run Now values still take highest precedence.
-    from .settings_policy import adapt_runtime_settings, normalize_subtitle_limit_override
+    from .settings_policy import (
+        adapt_runtime_settings,
+        flat_speech_override,
+        normalize_subtitle_limit_override,
+    )
     from .source_narration_settings import validate_source_narration_settings
     from .workspace_settings import WorkspaceSettingsService
 
@@ -236,6 +240,8 @@ def resolve_workflow_stage_in_session(
         for key, value in run_values.items()
         if key not in requested_sections
     }
+    if stage_key == "generate_audio":
+        flat_values = flat_speech_override(flat_values)
     # A run uses a host executable or file path only as resolved from
     # trusted layers; a flat value may repeat it but not change it.
     require_inline_host_fields_match(flat_values, flattened, where=f"stage_run.{stage_key}")
@@ -275,6 +281,8 @@ def resolve_workflow_stage_in_session(
         supplied_values = normalize_subtitle_limit_override(
             supplied if isinstance(supplied, dict) else {}, runtime=True,
         )
+        if key == "generate_audio":
+            supplied_values = flat_speech_override(supplied_values)
         require_inline_host_fields_match(
             supplied_values, stage_value, where=f"stage_settings.{key}"
         )

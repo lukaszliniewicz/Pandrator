@@ -180,6 +180,21 @@ def test_the_warning_names_the_date_and_what_the_provider_offers(on):
             },
             None,
         ),
+        # Gemini's own route does not read a speech path.
+        (
+            {
+                "service": "gemini",
+                "model": "gemini-2.5-flash-tts",
+                "provider_configs": [
+                    {
+                        "id": "gemini",
+                        "name": "Google Gemini",
+                        "speech_path": "http://127.0.0.1:8880/v1/audio/speech",
+                    }
+                ],
+            },
+            "gemini-2.5-flash-preview-tts",
+        ),
         (
             {
                 "service": "my-azure",

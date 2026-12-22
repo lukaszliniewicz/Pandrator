@@ -239,7 +239,7 @@ def _slim_model_catalog(service: Mapping[str, Any]) -> list[dict[str, Any]]:
         if isinstance(mode, str) and mode.strip() and "voice_mode" not in summary:
             summary["voice_mode"] = mode.strip()
         lifecycle = model_lifecycle(
-            provider_id, model_id, api_base=request_address(service)
+            provider_id, model_id, api_base=request_address(provider_id, service)
         )
         if lifecycle is not None:
             summary["model_lifecycle"] = {
@@ -435,7 +435,7 @@ def _decorate_model_language_support(service: dict[str, Any]) -> None:
             item["supported_languages"] = supported_languages
             item.pop("model_lifecycle", None)
             lifecycle = model_lifecycle(
-                provider_id, model_id, api_base=request_address(service)
+                provider_id, model_id, api_base=request_address(provider_id, service)
             )
             if lifecycle is not None:
                 item["model_lifecycle"] = lifecycle
