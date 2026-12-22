@@ -11,7 +11,7 @@ support.
 | Provider | Affected model IDs | Shutdown |
 | --- | --- | --- |
 | Gemini API | `gemini-2.5-flash-preview-tts`, `gemini-2.5-pro-preview-tts`, `gemini-3.1-flash-tts-preview` | 17 November 2026 |
-| OpenAI API | `tts-1`, `tts-1-hd`, `gpt-4o-mini-tts-2025-03-20`, `gpt-4o-mini-tts-2025-12-15` | 6 January 2027 |
+| OpenAI API | `tts-1`, `tts-1-hd`, `gpt-4o-mini-tts`, `gpt-4o-mini-tts-2025-03-20`, `gpt-4o-mini-tts-2025-12-15` | 6 January 2027 |
 | ElevenLabs | `eleven_turbo_v2`, `eleven_turbo_v2_5` | Deprecated; no exact shutdown date is listed |
 
 Google recommends `gemini-3.8-flash-tts` or `gemini-3.8-flash-lite-tts` for the
@@ -27,8 +27,8 @@ Speech API has a different literal-text request contract, and its accepted-model
 schema does not list the recommended Realtime model. Pandrator therefore keeps
 the existing Speech API selections while showing the migration notice; it does
 not automatically substitute a conversational response for narration. The
-unversioned `gpt-4o-mini-tts` model page marks that alias deprecated without
-assigning it a separate shutdown date in the retirement table.
+retirement table lists the unversioned `gpt-4o-mini-tts` alias in the same row
+as its two dated snapshots, so all three shut down on 6 January 2027.
 [OpenAI lifecycle information](https://developers.openai.com/api/docs/deprecations),
 [Speech API](https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create),
 [Realtime conversations](https://developers.openai.com/api/docs/guides/realtime-conversations),
