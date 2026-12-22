@@ -7,7 +7,7 @@
 - **The plan's history** is totalled from a new index instead of from every stored revision with all its settings.
 - **The status resolves only the speech settings**, the one section it uses, instead of every section of the project's settings.
 - **Checking whether a project is busy** no longer opens its past jobs and generation runs.
-- **Updating.** The first start copies the databases to `backups/pre-web-<date and time>` in the data folder, then adds three indexes, which took 9 seconds on that library, and checks the database. The copy and the check take several minutes on a large library. Pandrator 0.20.1 cannot open the upgraded database; to go back, restore that copy, which does not hold anything made in 0.20.2. MCP (0.9.6) and the Manager (0.9.34) are unchanged.
+- **Updating.** The first start copies the databases to `backups/pre-web-<date and time>` in the data folder, then adds three indexes, which took 9 seconds on that library, and checks the database. The copy and the check take several minutes on a large library. Pandrator 0.20.1 cannot open the upgraded database; to go back, restore that copy, which does not hold anything made in 0.20.2. It also brings back any API token, link or access you have withdrawn since, so withdraw those again before others can reach the server. MCP (0.9.6) and the Manager (0.9.34) are unchanged.
 
 [Detailed changes](https://github.com/lukaszliniewicz/Pandrator/blob/v.0.20.2/docs/release-changes-0.20.2.md).
 

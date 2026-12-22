@@ -284,13 +284,21 @@
   onMount(() => {
     alive = true;
     const id = sessionStorage.getItem(storageKey);
+    // A preview made while this loads replaces the stored operation.
+    const wanted = () => alive && sessionStorage.getItem(storageKey) === id;
     if (id)
       void translationProjectApi
         .operation(id)
         .then((value) => {
-          if (alive && value.project_id === project.id) remember(value);
+          if (wanted() && value.project_id === project.id) remember(value);
         })
-        .catch(() => sessionStorage.removeItem(storageKey));
+        .catch((caught) => {
+          if (!wanted()) return;
+          // A server that is restarting or updating still has the operation.
+          if (caught instanceof ApiError && caught.status === 404)
+            sessionStorage.removeItem(storageKey);
+          else error = errorMessage(caught);
+        });
     return () => {
       alive = false;
       clearTimeout(timer);
