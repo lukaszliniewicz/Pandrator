@@ -13,7 +13,11 @@ from .language_capabilities import (
     require_supported_language,
 )
 from .tts_language_support import tts_language_support
-from .tts_model_lifecycle import lifecycle_provider, model_lifecycle
+from .tts_model_lifecycle import (
+    lifecycle_provider,
+    model_lifecycle,
+    request_address,
+)
 
 _KNOWN_PROVIDER_IDS = frozenset(
     {
@@ -41,7 +45,7 @@ _ADAPTER_PROVIDER_IDS = {
     "elevenlabs_native": "elevenlabs",
 }
 _SELECTED_ENDPOINT_FIELDS = frozenset({
-    "id", "name", "adapter", "provider", "default_model", "api_base",
+    "id", "name", "adapter", "provider", "default_model", "api_base", "speech_path",
 })
 _SELECTED_MODEL_CATALOG_FIELDS = frozenset({"model_catalog"})
 
@@ -276,8 +280,7 @@ def selected_tts_model_lifecycle(
     """Return the provider's lifecycle record for the model a run would request."""
     endpoint, selector = _selected_endpoint(settings, None, _service_config_cache)
     identity, _route = _provider_identity(endpoint, selector)
-    api_base = endpoint.get("api_base") or endpoint.get("base_url")
-    provider_id = lifecycle_provider(identity, api_base)
+    provider_id = lifecycle_provider(identity, request_address(endpoint))
     if provider_id is None:
         return None
     model_id = catalogue._normalize_model_for_provider(

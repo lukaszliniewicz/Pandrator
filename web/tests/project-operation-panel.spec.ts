@@ -88,6 +88,11 @@ test('a tab keeps its latest export through a restart and forgets a deleted one'
     `**/api/v1/translation-projects/${operation.project_id}/operations/preview`,
     async (route) => {
       await previewHeld;
+      if (refusePreview)
+        return route.fulfill({
+          status: 409,
+          json: { error: { code: 'conflict', message: 'Preview refused.' } }
+        });
       await route.fulfill({
         status: 201,
         json: { ...operation, id: previewed }
@@ -96,6 +101,7 @@ test('a tab keeps its latest export through a restart and forgets a deleted one'
   );
   let previewed = operation.id;
   let previewHeld = Promise.resolve();
+  let refusePreview = false;
   let answer: 'ready' | 'updating' | 'deleted' = 'updating';
   let release = () => {};
   let held = Promise.resolve();
@@ -168,6 +174,19 @@ test('a tab keeps its latest export through a restart and forgets a deleted one'
   previewed = operation.id;
   await page.getByRole('button', { name: 'Export selected' }).click();
   await expect.poll(remembered).toEqual([operation.id]);
+
+  // A preview refused while the earlier operation loads keeps its message.
+  answer = 'ready';
+  refusePreview = true;
+  held = new Promise((resolve) => (release = resolve));
+  await page.reload();
+  await page.getByLabel('Select German').check();
+  await page.getByRole('button', { name: 'Export selected' }).click();
+  await expect(page.getByText('Preview refused.')).toBeVisible();
+  release();
+  await expect(collect).toBeVisible();
+  await expect(page.getByText('Preview refused.')).toBeVisible();
+
   answer = 'deleted';
   await page.reload();
   await expect.poll(remembered).toEqual([]);

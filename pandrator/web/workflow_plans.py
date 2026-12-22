@@ -1642,6 +1642,12 @@ class WorkflowExecutionPlanService:
             if isinstance(resolved_tts, dict):
                 route.update(resolved_tts)
             support = tts_language_support_decision(route)
+            # A run override may be flat, which only the stage's own settings show.
+            stage_settings = resolved.payload.get("stage_settings")
+            if isinstance(stage_settings, dict):
+                route.update(stage_settings.get("generate_audio") or {})
+            if resolved.payload.get("target_stage") == "generate_audio":
+                route.update(resolved.payload.get("settings") or {})
             support["lifecycle_warning"] = lifecycle_warning(
                 selected_tts_model_lifecycle(route)
             )

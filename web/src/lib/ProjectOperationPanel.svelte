@@ -57,7 +57,6 @@
 
   function remember(value: ProjectOperation) {
     if (operation?.id !== value.id) {
-      error = '';
       manifest = null;
       bundle = null;
       bundleKey = '';
@@ -205,6 +204,8 @@
           crypto.randomUUID()
         )
       );
+      // A lookup refused while this was on its way concerns the operation before.
+      error = '';
       actionKey = crypto.randomUUID();
     } catch (caught) {
       error = errorMessage(caught);

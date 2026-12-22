@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 from datetime import UTC, date, datetime
 from typing import Any
@@ -129,6 +130,18 @@ _PROVIDER_HOSTS = {
 
 def _today() -> date:
     return datetime.now(UTC).date()
+
+
+def request_address(service: Mapping[str, Any]) -> str:
+    """Return where a service's speech requests go.
+
+    A ``speech_path`` that is a whole address replaces the service's own, as it does
+    in synthesis.
+    """
+    path = str(service.get("speech_path") or "").strip()
+    if path.startswith(("http://", "https://")):
+        return path
+    return str(service.get("api_base") or service.get("base_url") or "").strip()
 
 
 def lifecycle_provider(provider_id: str, api_base: object = "") -> str | None:

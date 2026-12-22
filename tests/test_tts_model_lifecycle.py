@@ -164,6 +164,22 @@ def test_the_warning_names_the_date_and_what_the_provider_offers(on):
             },
             None,
         ),
+        # A whole address as the speech path replaces the service's own.
+        (
+            {
+                "service": "OpenAI",
+                "model": "tts-1",
+                "provider_configs": [
+                    {
+                        "id": "openai",
+                        "name": "OpenAI",
+                        "direct_http": True,
+                        "speech_path": "http://127.0.0.1:8880/v1/audio/speech",
+                    }
+                ],
+            },
+            None,
+        ),
         (
             {
                 "service": "my-azure",
