@@ -290,7 +290,12 @@
         .then((value) => {
           if (alive && value.project_id === project.id) remember(value);
         })
-        .catch(() => sessionStorage.removeItem(storageKey));
+        .catch((caught) => {
+          // A server that is restarting or updating still has the operation.
+          if (caught instanceof ApiError && caught.status === 404)
+            sessionStorage.removeItem(storageKey);
+          else if (alive) error = errorMessage(caught);
+        });
     return () => {
       alive = false;
       clearTimeout(timer);

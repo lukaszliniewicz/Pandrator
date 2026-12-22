@@ -72,7 +72,9 @@ collection stays incomplete. Changing inputs or output settings requires a fresh
 preview and export. Durable operation progress survives an application restart;
 eligible failed languages can be retried without rerunning completed children.
 Finished exports can still be collected after Pandrator is updated or its address
-changes. A preview made before either has to be made again before it can run.
+changes. The browser reopens the last operation of a tab that stayed open at the
+same address; anywhere else, collect it through MCP with its operation ID. A
+preview made before the change has to be made again before it can run.
 
 ## Audio
 
