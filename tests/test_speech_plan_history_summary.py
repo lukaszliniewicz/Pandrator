@@ -9,6 +9,7 @@
   server-authoritative.
 """
 
+import sqlite3
 import wave
 
 import pytest
@@ -20,9 +21,11 @@ from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_review import parse_summary_flag
 from pandrator.web.models import (
     AudioTake,
+    GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
     GenerationSegment,
+    SessionSetting,
 )
 from pandrator.web.repair_batches import (
     GUARD_KEY,
@@ -329,6 +332,135 @@ def test_status_summary_keeps_selection_fields_with_null_counts(workspace):
     selected = next(item for item in reviewed["items"] if item["id"] == w["base_id"])
     assert selected["reviewed"] is True
     assert selected["reviewed_at"] is not None
+
+
+def test_history_metadata_uses_covering_index_and_keeps_rows_and_types(workspace):
+    from pandrator.web.repair_batches import _history_metadata
+
+    w = workspace
+    snapshot = {
+        "schema_version": 1,
+        "base_revision_id": w["base_id"],
+        "result_state_hash": "guard-hash",
+        "extra": {"nested": [1, 2]},
+    }
+    with w["database"].immediate_session() as session:
+        plan = session.scalar(
+            select(GenerationPlan).where(GenerationPlan.session_id == w["sid"])
+        )
+        session.add_all(
+            [
+                GenerationPlanRevision(
+                    plan_id=plan.id,
+                    revision_number=2,
+                    parent_revision_id=w["base_id"],
+                    content_hash="revision-2",
+                    settings_json={},
+                    operation_json={
+                        "reason": "early_timing_repair\u0000tail",
+                        "source_generation_run_id": w["run_id"],
+                        "repair_status": "applied",
+                        "repair_reason": "why",
+                        "source_block_ordinal": 4,
+                        GUARD_KEY: snapshot,
+                    },
+                ),
+                GenerationPlanRevision(
+                    plan_id=plan.id,
+                    revision_number=3,
+                    parent_revision_id=w["base_id"],
+                    content_hash="revision-3",
+                    settings_json={},
+                    operation_json={
+                        "reason": "pass",
+                        "source_generation_run_id": None,
+                        "repair_status": "pending",
+                        "repair_reason": None,
+                        "source_block_ordinal": None,
+                        GUARD_KEY: None,
+                    },
+                ),
+            ]
+        )
+    statements = []
+
+    def recorder(_conn, _cursor, statement, parameters, _context, _executemany):
+        if "FROM generation_plan_revisions" in statement and "json_extract" in statement:
+            statements.append((statement, parameters))
+
+    event.listen(w["database"].engine, "before_cursor_execute", recorder)
+    try:
+        with w["database"].session() as session:
+            plan, rows, _roots = _history_metadata(session, w["sid"])
+    finally:
+        event.remove(w["database"].engine, "before_cursor_execute", recorder)
+    by_number = {row["revision_number"]: row for row in rows}
+    assert plan is not None
+    second = by_number[2]
+    assert second["guard"] == snapshot
+    assert second["source_block_ordinal"] == 4
+    assert type(second["source_block_ordinal"]) is int
+    assert second["reason"] == "early_timing_repair\x00tail"
+    assert type(second["reason"]) is str
+    assert second["batch_id"] == w["run_id"]
+    assert second["repair_status"] == "applied"
+    assert second["repair_reason"] == "why"
+    third = by_number[3]
+    assert third["source_block_ordinal"] is None
+    assert third["guard"] is None
+    assert third["batch_id"] is None
+    assert third["repair_reason"] is None
+    assert statements
+    statement, parameters = statements[0]
+    with w["database"].engine.connect() as connection:
+        plan_rows = connection.exec_driver_sql(
+            "EXPLAIN QUERY PLAN " + statement, parameters
+        ).fetchall()
+    details = [row[3] for row in plan_rows]
+    assert any("INDEX idx_generation_plan_revisions_history" in row for row in details), details
+    # 3.45 and 3.46 read the rows for indexed JSON values anyway, and 3.47
+    # stops doing so without saying it. The locked runtime has 3.53.
+    if sqlite3.sqlite_version_info >= (3, 50, 4):
+        assert any("USING COVERING INDEX" in row for row in details), details
+
+
+def test_speech_plan_status_resolves_tts_only_and_honours_its_limit(workspace):
+    w = workspace
+    status_url = w["url"].replace("/generation-plan", "/generation-plan/status")
+    default = w["client"].get(status_url, query_string={"summary": "true"}).get_json()
+    assert default["warning"] is None
+
+    statements = []
+
+    def recorder(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(w["database"].engine, "before_cursor_execute", recorder)
+    try:
+        response = w["client"].get(status_url, query_string={"summary": "true"})
+    finally:
+        event.remove(w["database"].engine, "before_cursor_execute", recorder)
+    assert response.status_code == 200
+    assert not [
+        statement
+        for statement in statements
+        if "FROM generation_runs WHERE generation_runs.session_id = ? "
+        "AND generation_runs.status = ?" in " ".join(statement.split())
+    ], statements
+
+    with w["database"].immediate_session() as session:
+        row = session.get(SessionSetting, (w["sid"], "tts"))
+        if row is None:
+            row = SessionSetting(session_id=w["sid"], section="tts", value_json={})
+            session.add(row)
+        row.value_json = {
+            **dict(row.value_json or {}),
+            "speech_block_max_chars": 20,
+        }
+        row.revision = int(row.revision or 0) + 1
+    overridden = w["client"].get(status_url, query_string={"summary": "true"}).get_json()
+    assert overridden["warning"] is not None
+    assert "20-character limit" in overridden["warning"]
 
 
 def test_undo_stays_server_authoritative_after_summary(workspace):

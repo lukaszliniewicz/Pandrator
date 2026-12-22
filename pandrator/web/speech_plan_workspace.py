@@ -455,7 +455,8 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
             selectable.append(item)
             seen.add(item["id"])
     history["items"] = selectable
-    settings = planning_settings(services, session_id)
+    resolved, _ = services.workspace_settings.resolve(session_id, ["tts"])
+    settings = adapt_runtime_settings("tts", dict(resolved.get("tts") or {}))
     with services.database.session() as session:
         record = session.get(m.SessionRecord, session_id)
         if record is None:

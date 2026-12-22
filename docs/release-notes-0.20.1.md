@@ -2,10 +2,10 @@
 
 # Pandrator 0.20.1
 
-**Projects open faster on a large library.** On a copy of a 7.7 GB library with a cold cache, a large audiobook project opened in 2.8 seconds instead of 4.1, and opening a project read a quarter less from disk.
+**Projects open faster on a large library.** On a copy of a 7.7 GB library with a cold cache, a large voiceover project opened in 2.8 seconds instead of 4.1, and opening a project read a quarter less from disk.
 
 - **Every page loads sooner.** The live event stream's starting point was found by scanning the whole job event index; it is now two direct lookups. The event snapshot every page loads first reads 17 MB instead of 40 and takes 0.3 seconds instead of 0.65.
-- **The workflow view** takes 0.54 seconds instead of 0.97 on a large audiobook. Its check of where a correction came from follows the correction's own links instead of starting from every file in the project, and its progress count no longer reads every speech block.
+- **The workflow view** takes 0.54 seconds instead of 0.97 on a large voiceover. Its check of where a correction came from follows the correction's own links instead of starting from every file in the project, and its progress count no longer reads every speech block.
 - **The speech plan status** no longer builds a second copy of the workflow view to find the selected text, and measures the longest block in the database, about a fifth faster.
 - **A translation project's summary** reads its language branches' translations in two queries instead of two per branch.
 - **Updating.** No database changes: 0.20.0 can open the library again if you go back. MCP (0.9.6) and the Manager (0.9.34) are unchanged.

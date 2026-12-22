@@ -410,7 +410,7 @@ def test_fresh_history_and_staged_flag_downgrade_guard(case):
     with case.database.engine.connect() as connection:
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == "0098_artifact_list_indexes"
+            == "0099_speech_plan_status_indexes"
         )
         column = next(
             item
