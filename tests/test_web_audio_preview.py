@@ -677,6 +677,81 @@ class AudioPreviewTests(unittest.TestCase):
         self.assertEqual("segments", paused_stage["progress_basis"])
         self.assertEqual("Generated 1 of 2 segments", paused_stage["detail"])
 
+    def test_generation_progress_counts_ignore_removed_segments(self):
+        with self.database.session() as session:
+            plan = GenerationPlan(session_id=self.session.id)
+            session.add(plan)
+            session.flush()
+            revision = GenerationPlanRevision(
+                plan_id=plan.id,
+                revision_number=1,
+                content_hash="mixed-plan-hash",
+                settings_json={},
+            )
+            session.add(revision)
+            session.flush()
+            plan.active_revision_id = revision.id
+            session.add_all(
+                [
+                    GenerationSegment(
+                        plan_revision_id=revision.id,
+                        ordinal=0,
+                        text="Completed active",
+                        status="completed",
+                    ),
+                    GenerationSegment(
+                        plan_revision_id=revision.id,
+                        ordinal=1,
+                        text="Ready active",
+                        status="ready",
+                    ),
+                    GenerationSegment(
+                        plan_revision_id=revision.id,
+                        ordinal=2,
+                        text="Completed removed",
+                        status="completed",
+                        removed=True,
+                    ),
+                    GenerationSegment(
+                        plan_revision_id=revision.id,
+                        ordinal=3,
+                        text="Ready removed",
+                        status="ready",
+                        removed=True,
+                    ),
+                ]
+            )
+
+        snapshot = self.app.extensions["pandrator"]["workflows"].snapshot(
+            self.session.id
+        )
+        stage = next(
+            item for item in snapshot["stages"] if item["key"] == "generate_audio"
+        )
+        self.assertEqual(0.5, stage["progress"])
+        self.assertEqual("segments", stage["progress_basis"])
+        self.assertEqual("Generated 1 of 2 segments", stage["detail"])
+
+        with self.database.session() as session:
+            rows = list(
+                session.scalars(
+                    select(GenerationSegment)
+                    .where(GenerationSegment.plan_revision_id == revision.id)
+                    .order_by(GenerationSegment.ordinal)
+                )
+            )
+            rows[1].status = "completed"
+            rows[3].status = "completed"
+
+        snapshot = self.app.extensions["pandrator"]["workflows"].snapshot(
+            self.session.id
+        )
+        stage = next(
+            item for item in snapshot["stages"] if item["key"] == "generate_audio"
+        )
+        self.assertEqual(1.0, stage["progress"])
+        self.assertEqual("Generated 2 of 2 segments", stage["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

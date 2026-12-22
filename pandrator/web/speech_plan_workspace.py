@@ -6,7 +6,8 @@ import json
 from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import LargeBinary, case, func, literal, select
+from sqlalchemy import cast as sql_cast
 
 from pandrator.logic.speech_performance import copy_record
 
@@ -406,13 +407,8 @@ def prepare_segment_edit_targets(
 
 
 def selected_text(services, session_id: str) -> dict[str, Any] | None:
-    workflow = services.workflows.snapshot(session_id)
-    stage = next(
-        (item for item in workflow["stages"] if item["key"] == "generate_audio"), None
-    )
-    return (
-        dict(stage["resolved_input"]) if stage and stage.get("resolved_input") else None
-    )
+    resolved = services.workflows.generation_input(session_id)
+    return dict(resolved) if resolved else None
 
 
 def planning_settings(services, session_id: str, *, final_optimization: bool = False) -> dict[str, Any]:
@@ -552,19 +548,47 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
             assert_session_idle(session, session_id, include_editing_dispatches=False)
         except RevisionConflict as error:
             generation_blocked = str(error)
-        longest = max(
-            (
-                len(row.optimized_text or row.text)
-                for row in session.scalars(
-                    select(m.GenerationSegment).where(
-                        m.GenerationSegment.plan_revision_id
-                        == (active.id if active else ""),
-                        m.GenerationSegment.removed.is_(False),
-                    )
-                )
-            ),
-            default=0,
+        blocks = m.generation_blocks_table
+        revision_blocks = m.generation_revision_blocks_table
+        block_text = func.coalesce(
+            func.nullif(blocks.c.optimized_text, ""), blocks.c.text
         )
+        # SQLite's length() stops at a NUL character, so a text holding one is
+        # measured in Python, as every block was before.
+        has_nul = func.instr(sql_cast(block_text, LargeBinary), literal(b"\x00")) > 0
+        block_rows = revision_blocks.join(
+            blocks, revision_blocks.c.block_id == blocks.c.id
+        )
+        active_block = (
+            revision_blocks.c.revision_id == (active.id if active else ""),
+            revision_blocks.c.removed.is_(False),
+        )
+        longest_without_nul, texts_with_nul = session.execute(
+            select(
+                func.max(case((has_nul, None), else_=func.length(block_text))),
+                func.count().filter(has_nul),
+            )
+            .select_from(block_rows)
+            .where(*active_block)
+        ).one()
+        longest = int(longest_without_nul or 0)
+        if texts_with_nul:
+            # Not one read snapshot with the count: an edit in between can
+            # leave this empty.
+            longest = max(
+                longest,
+                max(
+                    (
+                        len(text or "")
+                        for text in session.scalars(
+                            select(block_text)
+                            .select_from(block_rows)
+                            .where(*active_block, has_nul)
+                        )
+                    ),
+                    default=0,
+                ),
+            )
         limit = (
             int(settings.get("speech_block_max_chars") or 220)
             if record.workflow_kind == "voiceover"

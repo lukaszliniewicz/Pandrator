@@ -16,7 +16,7 @@ from .review_holds import hold_summary, live_holds_by_branch
 from .translation_projects import (
     TranslationProjectConflict,
     get_session_project,
-    selected_translation_payload,
+    selected_translation_payload_values,
 )
 
 
@@ -345,9 +345,74 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
         if ids
         else set()
     )
+    branch_translation_ids = sorted(
+        artifact_id
+        for artifact_id in {
+            selected_translations.get(row["session_id"])
+            or current.get(row["session_id"])
+            for row in branch_rows
+        }
+        if artifact_id
+    )
+    translation_rows = (
+        {
+            row["id"]: dict(row)
+            for row in session.execute(
+                select(
+                    m.Artifact.id,
+                    m.Artifact.content_hash,
+                    m.Artifact.metadata_json,
+                ).where(m.Artifact.id.in_(branch_translation_ids))
+            ).mappings()
+        }
+        if branch_translation_ids
+        else {}
+    )
+    revision_ids: set[str] = set()
+    for translation_row in translation_rows.values():
+        revision_id = str(
+            (translation_row["metadata_json"] or {}).get("revision_id") or ""
+        )
+        if revision_id:
+            revision_ids.add(revision_id)
+    revision_rows = (
+        {
+            row["id"]: dict(row)
+            for row in session.execute(
+                select(
+                    m.DocumentRevision.id,
+                    m.DocumentRevision.revision_number,
+                    m.DocumentRevision.settings_hash,
+                ).where(m.DocumentRevision.id.in_(sorted(revision_ids)))
+            ).mappings()
+        }
+        if revision_ids
+        else {}
+    )
+    selected_payloads: dict[str, dict[str, Any]] = {}
+    for artifact_id, translation_row in translation_rows.items():
+        revision_id = (
+            str((translation_row["metadata_json"] or {}).get("revision_id") or "")
+            or None
+        )
+        revision = revision_rows.get(revision_id) if revision_id else None
+        selected_payloads[artifact_id] = selected_translation_payload_values(
+            artifact_id=artifact_id,
+            content_hash=translation_row["content_hash"],
+            metadata_json=translation_row["metadata_json"],
+            revision_number=(
+                revision["revision_number"] if revision is not None else None
+            ),
+            revision_settings_hash=(
+                revision["settings_hash"] if revision is not None else None
+            ),
+        )
     branches = []
     for row in branch_rows:
         sid = row["session_id"]
+        translation_artifact_id = (
+            selected_translations.get(sid) or current.get(sid)
+        )
         branches.append(
             {
                 "id": row["id"],
@@ -361,12 +426,11 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
                 "source_content_hash": row["source_content_hash"],
                 "status": row["status"],
                 "trashed_at": _iso(row["trashed_at"]),
-                "translation_artifact_id": selected_translations.get(sid) or current.get(sid),
-                "selected_translation": selected_translation_payload(
-                    session,
-                    session.get(m.Artifact, selected_translations.get(sid) or current.get(sid))
-                    if (selected_translations.get(sid) or current.get(sid))
-                    else None,
+                "translation_artifact_id": translation_artifact_id,
+                "selected_translation": (
+                    selected_payloads.get(translation_artifact_id)
+                    if translation_artifact_id
+                    else None
                 ),
                 "holds": [
                     hold_summary(hold)

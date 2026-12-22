@@ -7,7 +7,7 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from .access.artifact_visibility import resource_visibility_clause
@@ -31,7 +31,6 @@ from .job_identity import job_ownership
 from .jobs import JobQueue
 from .models import (
     Artifact,
-    ArtifactEdge,
     Job,
     MediaEditPlanRevision,
     SessionRecord,
@@ -57,7 +56,11 @@ from .workflow_resolution import (
     resolve_workflow_stage_in_session,
 )
 from .workflow_resolution_types import ResolvedWorkflowStage as ResolvedWorkflowStage
-from .workflow_snapshot import WorkflowSnapshotContext, build_workflow_snapshot
+from .workflow_snapshot import (
+    WorkflowSnapshotContext,
+    build_workflow_snapshot,
+    resolve_generation_input,
+)
 from .workflow_stage_types import StageDefinition as StageDefinition
 
 WORKFLOW_HISTORY_PREVIEW_LIMIT = 10
@@ -103,15 +106,29 @@ def _correction_output_descends_from(
     while pending and examined_edges < MAX_CORRECTION_ANCESTRY_EDGES:
         child_id = pending.popleft()
         remaining_edges = MAX_CORRECTION_ANCESTRY_EDGES - examined_edges
+        # Raw SQL for SQLite's CROSS JOIN, which keeps the edge table outer so
+        # the child is found through idx_artifact_edges_child_parent. Without
+        # planner statistics SQLite otherwise starts from every artifact of the
+        # project (0.45 s against 0.03 s per walk on a 7.7 GB database). The
+        # ORDER BY keeps the old plan's order (the project's artifact index:
+        # role, then creation time), which decides which parents are walked
+        # when the edge limit cuts the walk short.
         parent_ids = list(
             session.scalars(
-                select(ArtifactEdge.parent_artifact_id)
-                .join(Artifact, Artifact.id == ArtifactEdge.parent_artifact_id)
-                .where(
-                    ArtifactEdge.child_artifact_id == child_id,
-                    Artifact.session_id == session_id,
-                )
-                .limit(remaining_edges + 1)
+                text(
+                    "SELECT artifact_edges.parent_artifact_id "
+                    "FROM artifact_edges CROSS JOIN artifacts "
+                    "ON artifacts.id = artifact_edges.parent_artifact_id "
+                    "WHERE artifact_edges.child_artifact_id = :child_id "
+                    "AND artifacts.session_id = :session_id "
+                    "ORDER BY artifacts.role, artifacts.created_at, artifacts.id "
+                    "LIMIT :limit"
+                ),
+                {
+                    "child_id": child_id,
+                    "session_id": session_id,
+                    "limit": remaining_edges + 1,
+                },
             ).all()
         )
         if len(parent_ids) > remaining_edges:
@@ -637,8 +654,8 @@ class WorkflowService:
             and self._usable_input(definition, artifact, workflow_kind)
         )
 
-    def snapshot(self, session_id: str, *, access_context: AccessContext | None = None) -> dict[str, Any]:
-        context = WorkflowSnapshotContext(
+    def _snapshot_context(self) -> WorkflowSnapshotContext:
+        return WorkflowSnapshotContext(
             database=self.database,
             definitions=lambda record, artifacts: self.definitions(record, artifacts),
             matches_active_media_edit_revision=lambda artifact, active_revision: (
@@ -682,6 +699,12 @@ class WorkflowService:
                 subtitle_source_status_in_session(session, session_id, primary=primary)
             ),
         )
+
+    def generation_input(self, session_id: str) -> dict[str, Any] | None:
+        return resolve_generation_input(self._snapshot_context(), session_id)
+
+    def snapshot(self, session_id: str, *, access_context: AccessContext | None = None) -> dict[str, Any]:
+        context = self._snapshot_context()
         if access_context is not None:
             with execution_actor_scope(access_context.actor):
                 return build_workflow_snapshot(context, session_id, access_context=access_context)

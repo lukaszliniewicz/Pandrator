@@ -503,6 +503,92 @@ def test_branch_payload_falls_back_when_selected_translation_is_deleted(summary_
     assert compact["translation_artifact_id"] == current_id
 
 
+def test_batched_translation_identity_matches_full_projection(summary_case):
+    services, _, _, project_id, _ = summary_case
+    branches = add_branches(summary_case, 4)
+    artifact_ids = []
+    revision_ids = []
+    with services.database.session() as db:
+        for index, branch in enumerate(branches):
+            branch_project = _session_project(db, branch["session_id"])
+            document = m.Document(session_id=branch["session_id"], stage="translate")
+            db.add(document)
+            db.flush()
+            revision = m.DocumentRevision(
+                document_id=document.id,
+                revision_number=index + 2,
+                content_hash=f"revision-content-{index}",
+                settings_hash=(
+                    f"revision-settings-{index}" if index % 2 == 0 else None
+                ),
+            )
+            db.add(revision)
+            db.flush()
+            metadata = {"revision_id": revision.id}
+            if index == 1:
+                metadata["composition_hash"] = "stored-composition"
+            artifact = m.Artifact(
+                workspace_id=branch_project.workspace_id,
+                project_id=branch_project.id,
+                session_id=branch["session_id"],
+                role="translation",
+                kind="srt",
+                state="stale" if index == 2 else "current",
+                relative_path=f"translation-batch-{index}.srt",
+                content_hash=f"translation-hash-{index}",
+                metadata_json=metadata,
+                created_at=datetime(2026, 1, 2 + index, tzinfo=timezone.utc),
+            )
+            db.add(artifact)
+            db.flush()
+            artifact_ids.append(artifact.id)
+            revision_ids.append(revision.id)
+            if index == 2:
+                db.add(
+                    m.SessionStageSelection(
+                        session_id=branch["session_id"],
+                        stage_key="translate",
+                        artifact_id=artifact.id,
+                    )
+                )
+    with services.database.session() as db:
+        compact = get_compact_project(db, project_id)["project"]
+        full = get_project(db, project_id)["project"]
+    assert compact["branches"] == full["branches"]
+    by_branch = {
+        row["session_id"]: row["selected_translation"]
+        for row in compact["branches"]
+    }
+    assert by_branch[branches[0]["session_id"]] == {
+        "artifact_id": artifact_ids[0],
+        "revision_id": revision_ids[0],
+        "revision": 2,
+        "content_hash": "translation-hash-0",
+        "composition_hash": "revision-settings-0",
+    }
+    assert by_branch[branches[1]["session_id"]] == {
+        "artifact_id": artifact_ids[1],
+        "revision_id": revision_ids[1],
+        "revision": 3,
+        "content_hash": "translation-hash-1",
+        "composition_hash": "stored-composition",
+    }
+    assert by_branch[branches[2]["session_id"]] == {
+        "artifact_id": artifact_ids[2],
+        "revision_id": revision_ids[2],
+        "revision": 4,
+        "content_hash": "translation-hash-2",
+        "composition_hash": "revision-settings-2",
+    }
+    assert by_branch[branches[3]["session_id"]] == {
+        "artifact_id": artifact_ids[3],
+        "revision_id": revision_ids[3],
+        "revision": 5,
+        "content_hash": "translation-hash-3",
+        "composition_hash": None,
+    }
+
+
 def test_openapi_documents_compact_get_views_only():
     paths = translation_project_paths()
     for path in (

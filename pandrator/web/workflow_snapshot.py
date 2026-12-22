@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from typing import Any, Protocol, cast
 
-from sqlalchemy import and_, case, func, literal, or_, select, union_all
+from sqlalchemy import and_, case, func, literal, or_, select, text, union_all
 from sqlalchemy.orm import Session
 
 from .access.contracts import AccessContext
@@ -18,7 +19,6 @@ from .models import (
     ArtifactEdge,
     GenerationPlan,
     GenerationRun,
-    GenerationSegment,
     Job,
     MediaEditPlan,
     MediaEditPlanRevision,
@@ -109,6 +109,283 @@ class _SnapshotStageRead:
 class _AgentRunState:
     id: str
     status: str
+
+
+def stage_prerequisite_roles(
+    definition: StageDefinition,
+    effective_definition: StageDefinition,
+    *,
+    workflow_kind: str,
+    input_choices: dict[str, Any],
+    document_optimization_enabled: bool,
+) -> tuple[str, ...]:
+    """Return the prerequisite roles a stage resolves in the workflow snapshot."""
+
+    prerequisite_roles = effective_definition.prerequisite_roles
+    if (
+        definition.key == "translate"
+        and str(input_choices.get("translation") or "source") != "correction"
+    ):
+        return (
+            ("media_edit_subtitles",)
+            if workflow_kind == "media_edit"
+            else ("transcription", "upload")
+        )
+    if definition.key == "generate_audio" or (
+        definition.key == "optimize_tts" and document_optimization_enabled
+    ):
+        if definition.key == "generate_audio" and document_optimization_enabled:
+            return ("tts_optimized",)
+        if workflow_kind == "audiobook":
+            return ("prepared_text",)
+        return {
+            "translation": ("translation",),
+            "correction": ("correction",),
+            "media_edit": ("media_edit_subtitles",),
+            "source": ("transcription", "upload"),
+        }.get(
+            str(input_choices.get("generation") or "source"),
+            prerequisite_roles,
+        )
+    return prerequisite_roles
+
+
+def generation_resolved_input(
+    prerequisite: Artifact,
+    *,
+    histories: dict[str, dict[str, Any]],
+    attached_sources: list[Artifact],
+    attached_source_ids: AbstractSet[str],
+) -> dict[str, Any]:
+    """Describe the generation input a prerequisite artifact resolves to."""
+
+    input_stage = {
+        "transcription": "transcribe",
+        "correction": "correct",
+        "translation": "translate",
+        "tts_optimized": "optimize_tts",
+    }.get(prerequisite.role, "source")
+    input_history = histories.get(input_stage)
+    input_item = next(
+        (
+            item
+            for item in (input_history or {}).get("items", [])
+            if item.get("id") == prerequisite.id
+        ),
+        None,
+    )
+    is_current_attachment = prerequisite.id in {
+        item.id for item in attached_sources
+    }
+    source_origin = (
+        "attached"
+        if prerequisite.id in attached_source_ids
+        else "current"
+        if prerequisite.role == "upload"
+        else "stage"
+    )
+    label = {
+        "transcription": "Transcription",
+        "correction": "Correction",
+        "translation": "Translation",
+        "tts_optimized": "Speech-optimized subtitles",
+    }.get(prerequisite.role, "Current source")
+    if source_origin == "attached":
+        label = (
+            "Current attached source"
+            if is_current_attachment
+            else "Attached source"
+        )
+    return {
+        "artifact_id": prerequisite.id,
+        "role": prerequisite.role,
+        "stage_key": input_stage,
+        "version": input_item.get("version") if input_item else None,
+        "label": label,
+        "origin": source_origin,
+        "selection_stage": input_stage,
+        "selected_artifact_id": (
+            input_history.get("selected_artifact_id")
+            if input_history
+            else prerequisite.id
+        ),
+    }
+
+
+@dataclass(frozen=True)
+class _CurrentInputs:
+    """The project's source and current artifacts that stage definitions read."""
+
+    primary_source: PrimarySourceResolution
+    attached_sources: list[Artifact]
+    # The attached primary source's id, if it is attached.
+    attached_source_ids: frozenset[str]
+    latest_current_artifacts: list[Artifact]
+    artifacts: list[Artifact]
+    definitions: tuple[StageDefinition, ...]
+
+
+def _current_inputs(
+    context: WorkflowSnapshotContext,
+    session: Session,
+    session_id: str,
+    record: SessionRecord,
+) -> _CurrentInputs:
+    primary_source = context.resolve_primary_source(session, session_id)
+    attached_sources = [primary_source.artifact] if primary_source.artifact else []
+    attached_source_ids = (
+        frozenset({primary_source.artifact.id})
+        if primary_source.resolution == "attached"
+        and primary_source.artifact is not None
+        else frozenset()
+    )
+    provisional_definitions = context.definitions(record, attached_sources)
+    relevant_roles = {
+        role
+        for definition in provisional_definitions
+        for role in (
+            *definition.prerequisite_roles,
+            *((definition.output_role,) if definition.output_role else ()),
+        )
+    }
+    relevant_roles.add("upload")
+    latest_current_artifacts = context.current_artifacts_by_role(
+        session,
+        session_id,
+        relevant_roles,
+    )
+    artifacts = list(
+        {
+            artifact.id: artifact
+            for artifact in [*attached_sources, *latest_current_artifacts]
+        }.values()
+    )
+    return _CurrentInputs(
+        primary_source=primary_source,
+        attached_sources=attached_sources,
+        attached_source_ids=attached_source_ids,
+        latest_current_artifacts=latest_current_artifacts,
+        artifacts=artifacts,
+        definitions=context.definitions(record, artifacts),
+    )
+
+
+def _artifacts_by_role(
+    context: WorkflowSnapshotContext,
+    current: _CurrentInputs,
+    selections: dict[str, Artifact],
+    active_media_edit_revision: MediaEditPlanRevision | None,
+) -> dict[str, Artifact]:
+    """The artifact each role resolves to: a stage selection first, then the
+    attached source as the upload, then the latest current artifact."""
+
+    roles: dict[str, Artifact] = {}
+    for artifact in selections.values():
+        if context.matches_active_media_edit_revision(
+            artifact, active_media_edit_revision
+        ):
+            roles.setdefault(artifact.role, artifact)
+    for artifact in current.attached_sources:
+        roles.setdefault("upload", artifact)
+    for artifact in current.latest_current_artifacts:
+        if context.matches_active_media_edit_revision(
+            artifact, active_media_edit_revision
+        ):
+            roles.setdefault(artifact.role, artifact)
+    return roles
+
+
+def resolve_generation_input(
+    context: WorkflowSnapshotContext, session_id: str
+) -> dict[str, Any] | None:
+    """Read the generate_audio stage's resolved input alone, with the same
+    rules as `build_workflow_snapshot`."""
+
+    with context.database.session() as session:
+        record_row = session.execute(
+            select(
+                SessionRecord,
+                OutcomePlan,
+                MediaEditPlanRevision,
+            )
+            .outerjoin(OutcomePlan, OutcomePlan.session_id == SessionRecord.id)
+            .outerjoin(
+                MediaEditPlan,
+                MediaEditPlan.session_id == SessionRecord.id,
+            )
+            .outerjoin(
+                MediaEditPlanRevision,
+                MediaEditPlanRevision.id == MediaEditPlan.active_revision_id,
+            )
+            .where(SessionRecord.id == session_id)
+        ).one_or_none()
+        if record_row is None:
+            raise KeyError(session_id)
+        record, outcome, active_media_edit_revision = record_row
+        current = _current_inputs(context, session, session_id, record)
+        definition = next(
+            (item for item in current.definitions if item.key == "generate_audio"),
+            None,
+        )
+        if definition is None:
+            return None
+        outcome_value = (
+            outcome.value_json
+            if outcome is not None and isinstance(outcome.value_json, dict)
+            else None
+        )
+        input_choices = resolve_workflow_inputs(record, outcome_value)
+        transformations = context.workflow_transformations(
+            session,
+            session_id,
+            outcome,
+            context.database,
+        )
+        document_optimization_enabled = bool(
+            transformations.get("llm_tts_document_optimization")
+        )
+        history_stage_keys = tuple(
+            item.key
+            for item in current.definitions
+            if item.key in context.stage_output_roles()
+        )
+        histories, selections = context.stage_histories(
+            session,
+            session_id,
+            history_stage_keys,
+            limit=context.history_preview_limit(),
+        )
+        roles = _artifacts_by_role(
+            context, current, selections, active_media_edit_revision
+        )
+        prerequisite_roles = stage_prerequisite_roles(
+            definition,
+            definition,
+            workflow_kind=record.workflow_kind,
+            input_choices=input_choices,
+            document_optimization_enabled=document_optimization_enabled,
+        )
+        prerequisite = next(
+            (
+                roles[role]
+                for role in prerequisite_roles
+                if role in roles
+                and context.usable_input(
+                    definition,
+                    roles[role],
+                    record.workflow_kind,
+                )
+            ),
+            None,
+        )
+        if prerequisite is None:
+            return None
+        return generation_resolved_input(
+            prerequisite,
+            histories=histories,
+            attached_sources=current.attached_sources,
+            attached_source_ids=current.attached_source_ids,
+        )
 
 
 def _latest_stage_agent_states(
@@ -211,42 +488,14 @@ def build_workflow_snapshot(
             ).get("source_artifact_id")
             or ""
         )
-        primary_source = context.resolve_primary_source(session, session_id)
-        attached_sources = (
-            [primary_source.artifact] if primary_source.artifact else []
-        )
-        attached_source_ids = (
-            {primary_source.artifact.id}
-            if primary_source.resolution == "attached"
-            and primary_source.artifact is not None
-            else set()
-        )
-        provisional_definitions = context.definitions(record, attached_sources)
-        relevant_roles = {
-            role
-            for definition in provisional_definitions
-            for role in (
-                *definition.prerequisite_roles,
-                *((definition.output_role,) if definition.output_role else ()),
-            )
-        }
-        relevant_roles.add("upload")
-        latest_current_artifacts = context.current_artifacts_by_role(
-            session,
-            session_id,
-            relevant_roles,
-        )
-        artifacts = list(
-            {
-                artifact.id: artifact
-                for artifact in [
-                    *attached_sources,
-                    *latest_current_artifacts,
-                ]
-            }.values()
-        )
+        current_inputs = _current_inputs(context, session, session_id, record)
+        primary_source = current_inputs.primary_source
+        attached_sources = current_inputs.attached_sources
+        attached_source_ids = set(current_inputs.attached_source_ids)
+        latest_current_artifacts = current_inputs.latest_current_artifacts
+        artifacts = current_inputs.artifacts
         known_artifacts = {artifact.id: artifact for artifact in artifacts}
-        definitions = context.definitions(record, artifacts)
+        definitions = current_inputs.definitions
         history_stage_keys = tuple(
             definition.key
             for definition in definitions
@@ -370,20 +619,10 @@ def build_workflow_snapshot(
             }
             for job in latest_jobs
         )
-        roles: dict[str, Artifact] = {}
+        roles = _artifacts_by_role(
+            context, current_inputs, selections, active_media_edit_revision
+        )
         artifact: Artifact | None
-        for artifact in selections.values():
-            if context.matches_active_media_edit_revision(
-                artifact, active_media_edit_revision
-            ):
-                roles.setdefault(artifact.role, artifact)
-        for artifact in attached_sources:
-            roles.setdefault("upload", artifact)
-        for artifact in latest_current_artifacts:
-            if context.matches_active_media_edit_revision(
-                artifact, active_media_edit_revision
-            ):
-                roles.setdefault(artifact.role, artifact)
         completed_generation_run = (
             generation_run
             if generation_run is not None and generation_run.status == "completed"
@@ -442,31 +681,28 @@ def build_workflow_snapshot(
         generation_total = 0
         generation_completed = 0
         if generation_plan_revision_id:
-            generation_total = int(
-                session.scalar(
-                    select(func.count())
-                    .select_from(GenerationSegment)
-                    .where(
-                        GenerationSegment.plan_revision_id
-                        == generation_plan_revision_id,
-                        GenerationSegment.removed.is_(False),
-                    )
-                )
-                or 0
-            )
-            generation_completed = int(
-                session.scalar(
-                    select(func.count())
-                    .select_from(GenerationSegment)
-                    .where(
-                        GenerationSegment.plan_revision_id
-                        == generation_plan_revision_id,
-                        GenerationSegment.removed.is_(False),
-                        GenerationSegment.status == "completed",
-                    )
-                )
-                or 0
-            )
+            # The total reads the revision listing alone. The completed count
+            # reaches each block's status without touching block pages: the
+            # id is looked up in the block primary-key index for its rowid,
+            # and the status is read from the covering status index.
+            total, completed = session.execute(
+                text(
+                    "SELECT "
+                    "(SELECT count(*) FROM generation_revision_blocks "
+                    "WHERE revision_id = :revision_id AND removed = 0), "
+                    "(SELECT count(*) FROM generation_revision_blocks AS rb "
+                    "WHERE rb.revision_id = :revision_id AND rb.removed = 0 "
+                    "AND EXISTS ("
+                    "SELECT 1 FROM generation_segments AS g "
+                    "WHERE g.rowid = ("
+                    "SELECT p.rowid FROM generation_segments AS p "
+                    "WHERE p.id = rb.block_id"
+                    ") AND g.status = 'completed'))"
+                ),
+                {"revision_id": generation_plan_revision_id},
+            ).one()
+            generation_total = int(total or 0)
+            generation_completed = int(completed or 0)
         generation_progress = (
             min(1.0, max(0.0, generation_completed / generation_total))
             if generation_total
@@ -548,37 +784,13 @@ def build_workflow_snapshot(
             known_agent_run_id = (
                 agent_run.id if agent_run is not None else artifact_agent_run_id
             ) or None
-            prerequisite_roles = effective_definition.prerequisite_roles
-            if (
-                definition.key == "translate"
-                and str(input_choices.get("translation") or "source")
-                != "correction"
-            ):
-                prerequisite_roles = (
-                    ("media_edit_subtitles",)
-                    if record.workflow_kind == "media_edit"
-                    else ("transcription", "upload")
-                )
-            elif definition.key == "generate_audio" or (
-                definition.key == "optimize_tts" and document_optimization_enabled
-            ):
-                if (
-                    definition.key == "generate_audio"
-                    and document_optimization_enabled
-                ):
-                    prerequisite_roles = ("tts_optimized",)
-                elif record.workflow_kind == "audiobook":
-                    prerequisite_roles = ("prepared_text",)
-                else:
-                    prerequisite_roles = {
-                        "translation": ("translation",),
-                        "correction": ("correction",),
-                        "media_edit": ("media_edit_subtitles",),
-                        "source": ("transcription", "upload"),
-                    }.get(
-                        str(input_choices.get("generation") or "source"),
-                        effective_definition.prerequisite_roles,
-                    )
+            prerequisite_roles = stage_prerequisite_roles(
+                definition,
+                effective_definition,
+                workflow_kind=record.workflow_kind,
+                input_choices=input_choices,
+                document_optimization_enabled=document_optimization_enabled,
+            )
             explicit_prerequisite = None
             if definition.key == "translate":
                 recorded_source_id = (
@@ -817,57 +1029,15 @@ def build_workflow_snapshot(
                 stage_detail = None
             resolved_generation_input = None
             if definition.key == "generate_audio" and prerequisite is not None:
-                input_stage = {
-                    "transcription": "transcribe",
-                    "correction": "correct",
-                    "translation": "translate",
-                    "tts_optimized": "optimize_tts",
-                }.get(prerequisite.role, "source")
-                input_history = histories.get(input_stage)
-                input_item = next(
-                    (
-                        item
-                        for item in (input_history or {}).get("items", [])
-                        if item.get("id") == prerequisite.id
-                    ),
-                    None,
+                resolved_generation_input = generation_resolved_input(
+                    prerequisite,
+                    histories=histories,
+                    attached_sources=attached_sources,
+                    # The attached primary source alone, not the list the
+                    # translate stage may have widened: whether the input
+                    # reads as attached must not depend on that stage.
+                    attached_source_ids=current_inputs.attached_source_ids,
                 )
-                is_current_attachment = prerequisite.id in {
-                    item.id for item in attached_sources
-                }
-                source_origin = (
-                    "attached"
-                    if prerequisite.id in attached_source_ids
-                    else "current"
-                    if prerequisite.role == "upload"
-                    else "stage"
-                )
-                label = {
-                    "transcription": "Transcription",
-                    "correction": "Correction",
-                    "translation": "Translation",
-                    "tts_optimized": "Speech-optimized subtitles",
-                }.get(prerequisite.role, "Current source")
-                if source_origin == "attached":
-                    label = (
-                        "Current attached source"
-                        if is_current_attachment
-                        else "Attached source"
-                    )
-                resolved_generation_input = {
-                    "artifact_id": prerequisite.id,
-                    "role": prerequisite.role,
-                    "stage_key": input_stage,
-                    "version": input_item.get("version") if input_item else None,
-                    "label": label,
-                    "origin": source_origin,
-                    "selection_stage": input_stage,
-                    "selected_artifact_id": (
-                        input_history.get("selected_artifact_id")
-                        if input_history
-                        else prerequisite.id
-                    ),
-                }
             stage = {
                 "number": index,
                 "key": definition.key,
