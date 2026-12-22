@@ -132,14 +132,14 @@ def _today() -> date:
     return datetime.now(UTC).date()
 
 
-def request_address(service: Mapping[str, Any]) -> str:
+def request_address(provider_id: str, service: Mapping[str, Any]) -> str:
     """Return where a service's speech requests go.
 
     A ``speech_path`` that is a whole address replaces the service's own, as it does
-    in synthesis.
+    in synthesis. Gemini's own route does not read that field.
     """
     path = str(service.get("speech_path") or "").strip()
-    if path.startswith(("http://", "https://")):
+    if provider_id != "gemini" and path.startswith(("http://", "https://")):
         return path
     return str(service.get("api_base") or service.get("base_url") or "").strip()
 

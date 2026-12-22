@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from copy import deepcopy
 from difflib import get_close_matches
 from typing import Any
@@ -459,6 +460,19 @@ def normalize_subtitle_limit_override(
         for key in ("max_chars_per_line", "max_cps")
     ):
         result[flag] = False
+    return result
+
+
+def flat_speech_override(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Give a run's own model both of its names.
+
+    Synthesis reads ``xtts_model``, which already holds the saved model, and
+    ``adapt_runtime_settings`` would keep that one.
+    """
+    result = dict(values)
+    for name, other in (("model", "xtts_model"), ("xtts_model", "model")):
+        if name in result:
+            result.setdefault(other, result[name])
     return result
 
 
