@@ -254,17 +254,20 @@ test('expanded stage survives version selection refresh', async ({ page }) => {
   await mockWorkflow(page, id, () => [completedTranscribe(selected)]);
   await page.route(
     `**/api/v1/sessions/${id}/stages/transcribe/selection`,
-    (route) =>
-      route.fulfill({
+    (route) => {
+      // Before the answer: the page reads the workflow again as soon as it has it.
+      selected = 'art-t1';
+      return route.fulfill({
         json: {
           session_id: id,
           workflow_kind: 'audiobook',
           workflow_preset: 'default',
           revision: 2,
           sources: [],
-          stages: [completedTranscribe('art-t1')]
+          stages: [completedTranscribe(selected)]
         }
-      })
+      });
+    }
   );
   await page.goto(`/sessions/${id}`);
   const transcribe = card(page, 'Transcribe media');
@@ -288,7 +291,6 @@ test('expanded stage survives version selection refresh', async ({ page }) => {
     .getByRole('combobox', { name: 'Selected version', exact: true })
     .selectOption('art-t1');
   await selectedRoute;
-  selected = 'art-t1';
   await expect(
     transcribe.getByTestId('stage-disclosure-summary')
   ).toContainText('Selected v1 · Transcription');
