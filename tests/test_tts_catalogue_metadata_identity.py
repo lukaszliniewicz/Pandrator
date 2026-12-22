@@ -1,9 +1,11 @@
 """Selected detail preserves the raw metadata lookup identity used by consumers."""
 
 from copy import deepcopy
+from datetime import date
 
 import pytest
 
+from pandrator.logic import tts_model_lifecycle
 from pandrator.logic.tts_model_lifecycle import model_lifecycle
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
@@ -221,6 +223,11 @@ def test_native_model_detail_preserves_persisted_metadata(tmp_path, voice):
         services["tts_providers"].close()
         catalogue.manager_bridge.session.close()
         services["database"].dispose()
+
+
+@pytest.fixture(autouse=True)
+def _before_every_shutdown(monkeypatch):
+    monkeypatch.setattr(tts_model_lifecycle, "_today", lambda: date(2026, 10, 13))
 
 
 #: The date each entry was last checked against its provider page. The catalogue was checked on

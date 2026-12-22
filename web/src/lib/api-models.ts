@@ -1120,7 +1120,7 @@ export type TtsRequestParameter = {
 export type ProviderModelLifecycle = {
   provider_id: string;
   model_id: string;
-  status: 'deprecated';
+  status: 'deprecated' | 'shut_down';
   reviewed_on: string;
   source_url: string;
   shutdown_date?: string | null;

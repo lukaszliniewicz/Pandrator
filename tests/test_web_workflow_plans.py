@@ -2,7 +2,7 @@ import hashlib
 import tempfile
 import threading
 import unittest
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1547,6 +1547,30 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 if "was inherited from the global settings and is not verified for ja"
                 in item
             ],
+            plan["warnings"],
+        )
+
+    def test_generate_audio_plan_names_a_models_shutdown_without_blocking(self):
+        session_id, _artifact_id, _asset_id = self._ready_session(
+            workflow_kind="voiceover",
+            suffix="mp4",
+        )
+        self._set_global_setting(
+            "defaults.tts",
+            {"service": "openai", "model": "tts-1", "voice": "alloy", "language": "en"},
+        )
+        with patch(
+            "pandrator.logic.tts_model_lifecycle._today", return_value=date(2027, 1, 7)
+        ):
+            plan = self._plan(session_id, target_stage="generate_audio")
+
+        self.assertEqual("supported", plan["settings"]["effective"]["language_support"]["effective"])
+        self.assertEqual(
+            1,
+            sum(
+                "OpenAI's shutdown date for tts-1 was 6 January 2027" in item
+                for item in plan["warnings"]
+            ),
             plan["warnings"],
         )
 

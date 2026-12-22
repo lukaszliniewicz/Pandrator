@@ -368,6 +368,10 @@ endpoints can be configured where supported. Native ElevenLabs uses its own API
 contract, not an OpenAI-compatible one. A third-party intermediary that exposes
 an OpenAI-compatible speech API should be added as a custom provider instead.
 
+OpenAI shuts down all its Speech API models on 6 January 2027. See
+[provider model lifecycle](../reference/provider-lifecycle.md) for what to use
+instead.
+
 ElevenLabs offers `eleven_v4` for content generation and `eleven_v4_turbo` for
 realtime speech. Pandrator uses native Text-to-Dialogue HTTP for v4 and collects
 a complete Text-to-Dialogue WebSocket turn for Turbo, saving it as a normal take.

@@ -282,7 +282,7 @@ XTTS training benefits strongly from an NVIDIA GPU.
 
 | Provider | Voice options | Speech language coverage |
 | --- | --- | --- |
-| **OpenAI** | Preset voices with `gpt-4o-mini-tts`, `tts-1`, and `tts-1-hd`. | 57 listed languages, including English, Mandarin Chinese, French, German, Japanese, Polish, and Dutch. |
+| **OpenAI** | Preset voices with `gpt-4o-mini-tts`, `tts-1`, and `tts-1-hd`. OpenAI shuts all three down on 6 January 2027 ([what to use instead](docs/reference/provider-lifecycle.md)). | 57 listed languages, including English, Mandarin Chinese, French, German, Japanese, Polish, and Dutch. |
 | **Google Gemini / Vertex AI** | Preset voices and custom voice creation on supported models. | Multilingual, including English, Mandarin Chinese, French, German, Spanish, Polish, and Dutch; the full list depends on the model and route. |
 | **ElevenLabs** | Account voices, cloning, and voice design through the native integration. | Depends on the model; Multilingual v2 lists 29 languages, while newer models offer broader coverage. |
 | **Azure Speech** | MAI Voice 2.1 and MAI Voice 2.1 Flash preset voices. | Depends on the selected model and voice; the catalogue shows the available languages and locales. |

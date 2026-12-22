@@ -800,6 +800,8 @@ def infer_kokoro_voice_language_code(voice_id: str | None) -> str:
 
 
 OPENAI_COMPAT_SERVICE = "Custom"
+# What providers answer for a model they no longer serve.
+MODEL_GONE_STATUSES = frozenset({400, 404, 410})
 LEGACY_OPENAI_COMPAT_SERVICE = "OpenAI-Compatible"
 
 
@@ -5097,6 +5099,13 @@ def text_to_audio(
         + (f", HTTP {status}" if status else "")
         + f") after {provider_attempts} attempt(s): {detail}"
     )
+    if status in MODEL_GONE_STATUSES:
+        from .tts_language_preflight import selected_tts_model_lifecycle
+        from .tts_model_lifecycle import lifecycle_warning
+
+        lifecycle = selected_tts_model_lifecycle(tts_settings)
+        if lifecycle is not None and lifecycle["status"] == "shut_down":
+            message = f"{message} {lifecycle_warning(lifecycle)}"
     raise TtsGenerationError(
         message, retryable=last_retryable, reason=tts_failure_reason(last_error)
     ) from last_error

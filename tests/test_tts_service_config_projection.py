@@ -478,7 +478,7 @@ def test_cached_language_capability_and_compiled_outputs_match_full_lookup(monke
 
     assert len(language_calls) == 2
     assert language_calls[0]["_fields"] == frozenset({
-        "id", "name", "adapter", "provider", "default_model",
+        "id", "name", "adapter", "provider", "default_model", "api_base",
     })
     assert language_calls[1]["_fields"] == frozenset({"model_catalog"})
     assert language_calls[1]["_model_catalog_id"] == "fixture_breeze"
@@ -709,7 +709,7 @@ def test_language_lookup_skips_metadata_when_selected_model_is_empty(monkeypatch
     assert support is None
     assert len(calls) == 1
     assert calls[0]["_fields"] == frozenset({
-        "id", "name", "adapter", "provider", "default_model",
+        "id", "name", "adapter", "provider", "default_model", "api_base",
     })
 
 

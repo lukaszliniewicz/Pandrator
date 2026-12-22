@@ -479,6 +479,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_tts_service_catalogue_memo.py",
         "tests/test_generation_runtime_profile_projection.py",
         "tests/test_tts_catalogue_metadata_identity.py",
+        "tests/test_tts_model_lifecycle.py",
         "tests/test_tts_expressive_projection.py",
         "tests/test_tts_catalogue_service.py",
         "tests/test_web_settings_api.py",
