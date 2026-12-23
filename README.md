@@ -40,7 +40,7 @@ Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.20.4 / Manager 0.9.34
 
 ## New in 0.20.4
 
-- **Voices that still need a reviewed transcript are marked** for every model that refuses them without one, before you start a run.
+- **Voices that still need a reviewed transcript are marked** before you start a run, for every model that always needs one. VoxCPM2 needs it only for ultimate cloning, and tells you when the run starts.
 - **Projects that kept an old copy of such a voice recover** once its transcript is reviewed.
 - **Finished narration stays finished** in projects with several voices and a saved narrator.
 
