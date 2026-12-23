@@ -59,6 +59,21 @@ class DubbingSubtitleLogicTests(unittest.TestCase):
         self.assertIn("3\n00:00:03,000 --> 00:00:04,000", renumbered)
         self.assertNotIn("[SPEAKER_", renumbered)
 
+    def test_compose_srt_skips_empty_cues_before_numbering(self):
+        segments = [
+            SubtitleSegment(7, 0, 1000, "First"),
+            SubtitleSegment(8, 1000, 2000, "[SPEAKER_03]:"),
+            SubtitleSegment(9, 2000, 2500, "  "),
+            SubtitleSegment(10, 3000, 4000, "[SPEAKER_01]: Last"),
+        ]
+        content = srt_utils.compose_srt(segments)
+        self.assertEqual(
+            content,
+            "1\n00:00:00,000 --> 00:00:01,000\nFirst\n\n"
+            "2\n00:00:03,000 --> 00:00:04,000\nLast\n",
+        )
+        self.assertEqual(srt_utils.compose_srt(segments[1:3]), "")
+
     def test_srt_converts_to_webvtt_and_concatenated_text(self):
         webvtt = srt_utils.srt_to_vtt(SAMPLE_SRT)
         transcript = srt_utils.concatenate_subtitle_text(SAMPLE_SRT)
