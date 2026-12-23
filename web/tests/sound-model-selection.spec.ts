@@ -448,6 +448,11 @@ for (const format of ['wav', 'flac']) {
       original = await readFile(flacPath);
     }
     const filename = `download-sample.${format}`;
+    // The page ignores a file while it is still opening the first take, and
+    // disables its button for that time. Wait as a person would have to.
+    await expect(
+      page.getByRole('button', { name: 'Import audio', exact: true })
+    ).toBeEnabled();
     await page.getByLabel('Import sound audio', { exact: true }).setInputFiles({
       name: filename,
       mimeType: `audio/${format}`,
