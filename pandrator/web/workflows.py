@@ -62,6 +62,7 @@ from .workflow_snapshot import (
     resolve_generation_input,
 )
 from .workflow_stage_types import StageDefinition as StageDefinition
+from .workflow_stage_types import stage_key_from_input
 
 WORKFLOW_HISTORY_PREVIEW_LIMIT = 10
 MAX_CORRECTION_ANCESTRY_EDGES = 512
@@ -503,6 +504,65 @@ class GenerationPreflightError(ValueError):
     """A generation request needs language or speech-plan preparation first."""
 
 
+# A job in one of these states still holds or awaits its run.
+_ACTIVE_JOB_STATUSES = ("queued", "running", "cancel_requested")
+# Generate audio is also running while audio is generated or repaired without
+# its continuation, for example from the review page or after a resume.
+_GENERATION_JOB_KINDS = ("generation.admit", "generation.run", "generation.repair-existing")
+
+
+class StageAlreadyRunning(ValueError):
+    """A run of the stage is queued or running; a second one would repeat it."""
+
+    code = "stage_already_running"
+
+    def __init__(self, stage_key: str, title: str, job_id: str) -> None:
+        self.stage_key = stage_key
+        self.job_id = job_id
+        super().__init__(
+            f"{title} is already queued or running. Wait for it to finish, or "
+            "cancel it in Activity & logs, then run it again."
+        )
+
+
+def _require_idle_stage(
+    session: Session, session_id: str, stage_key: str, resolved: ResolvedWorkflowStage
+) -> None:
+    """Refuse a run of a stage that has a queued or running job in the session.
+
+    Call it in the writer that enqueues, so two requests cannot both find the
+    stage idle. A workflow continuation counts as a run of its target stage
+    only: a stage that it may prepare on the way can still be queued behind it.
+    """
+    stage_key = stage_key_from_input(stage_key)
+    if stage_key == "export":
+        # Exports of other formats or versions are queued side by side.
+        return
+    stages = {
+        "audiobook": AUDIOBOOK_STAGES,
+        "subtitles": SUBTITLE_STAGES,
+        "media_edit": MEDIA_EDIT_STAGES,
+    }.get(resolved.workflow_kind, DUBBING_STAGES)
+    definition = next(item for item in stages if item.key == stage_key)
+    kinds = {"workflow.continue", definition.job_kind}
+    if stage_key == "generate_audio":
+        kinds.update(_GENERATION_JOB_KINDS)
+    for job_id, kind, payload in session.execute(
+        select(Job.id, Job.kind, Job.payload_json)
+        .where(
+            Job.session_id == session_id,
+            Job.kind.in_(kinds),
+            Job.status.in_(_ACTIVE_JOB_STATUSES),
+        )
+        .order_by(Job.created_at, Job.id)
+    ):
+        if kind == "workflow.continue":
+            target = str((payload or {}).get("target_stage") or "generate_audio")
+            if stage_key_from_input(target) != stage_key:
+                continue
+        raise StageAlreadyRunning(stage_key, definition.title, str(job_id))
+
+
 class WorkflowService:
     def __init__(self, database: Database, jobs: JobQueue):
         self.database = database
@@ -881,12 +941,12 @@ class WorkflowService:
             stage_key,
             settings,
         )
-        return self.jobs.enqueue(
-            resolved.job_kind,
-            resolved.payload,
-            session_id=session_id,
-            resource_keys=list(resolved.resource_keys),
-        )
+        with self.database.immediate_session() as session:
+            _require_idle_stage(session, session_id, stage_key, resolved)
+            return self.jobs.enqueue_in_session(
+                session, resolved.job_kind, resolved.payload, session_id=session_id,
+                resource_keys=list(resolved.resource_keys),
+            )
 
     def run_stage_for_user(
         self, context: AccessContext, session_id: str, stage_key: str,
@@ -910,6 +970,7 @@ class WorkflowService:
                         str(resolved.payload.get("source_artifact_id") or ""),
                         payload=resolved.payload,
                     )
+                _require_idle_stage(session, session_id, stage_key, resolved)
                 return self.jobs.enqueue_in_session(
                     session, resolved.job_kind, resolved.payload, session_id=session_id,
                     resource_keys=list(resolved.resource_keys),

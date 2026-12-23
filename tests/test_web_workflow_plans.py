@@ -380,6 +380,11 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         payload = response.get_json()["payload_json"]
         self.assertEqual(original_source, payload["source_artifact_id"])
         self.assertEqual(200, payload["settings"]["max_sentence_length"])
+        # A queued stage is not run twice, so the first run is cancelled.
+        cancelled = self.client.post(
+            f"/api/v1/jobs/{response.get_json()['id']}/cancel", headers=self.headers,
+        )
+        self.assertIn(cancelled.status_code, {200, 202}, cancelled.get_json())
         # The concurrent edit committed; a subsequent run must see all of it.
         following = self.client.post(
             f"/api/v1/sessions/{session_id}/stages/{stage_key}/run",

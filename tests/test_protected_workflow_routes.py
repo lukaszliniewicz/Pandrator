@@ -294,3 +294,46 @@ def test_plans_require_actual_principal_actor(protected_case, malformed):
         with pytest.raises(AccessDenied):
             call()
         assert _counts(case) == before
+
+
+def test_a_stage_that_is_queued_or_running_is_not_run_again(protected_case):
+    case = protected_case
+    headers = _headers(case.principal)
+
+    def run(stage, body):
+        return case.client.post(
+            f"/api/v1/sessions/{case.sid}/stages/{stage}/run", json=body, headers=headers
+        )
+
+    def job_count():
+        return _counts(case)[0][0]
+
+    first = run("translate", {})
+    assert first.status_code == 202, first.get_json()
+    job_id = first.get_json()["id"]
+    before = job_count()
+    for status in ("queued", "running", "cancel_requested"):
+        with case.database.immediate_session() as db:
+            db.get(m.Job, job_id).status = status
+        second = run("translate", {})
+        assert second.status_code == 409, second.get_json()
+        error = second.get_json()["error"]
+        assert error["code"] == "stage_already_running"
+        assert error["details"] == {"job_id": job_id, "stage_key": "translate"}
+        assert error["message"] == (
+            "Translate is already queued or running. Wait for it to finish, or "
+            "cancel it in Activity & logs, then run it again."
+        )
+        assert job_count() == before
+
+    # Exports are queued behind it, side by side.
+    assert run("export", EXPORT).status_code == 202
+    assert run("export", EXPORT).status_code == 202
+
+    # Cancelling it, as the message says, lets the stage run again.
+    with case.database.immediate_session() as db:
+        db.get(m.Job, job_id).status = "queued"
+    cancelled = case.client.post(f"/api/v1/jobs/{job_id}/cancel", headers=headers)
+    assert cancelled.status_code in {200, 202}, cancelled.get_json()
+    again = run("translate", {})
+    assert again.status_code == 202, again.get_json()

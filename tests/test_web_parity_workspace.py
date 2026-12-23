@@ -1185,6 +1185,31 @@ class WebParityWorkspaceTests(unittest.TestCase):
             "Kokoro", payload["stage_settings"]["generate_audio"]["tts_service"]
         )
 
+        # The queued continuation is a run of Generate audio, not of the
+        # stages that it may prepare on the way.
+        for stage, expected in (("generate_audio", 409), ("clean_source", 202)):
+            response = self.client.post(
+                f"/api/v1/sessions/{record['id']}/stages/{stage}/run",
+                json={},
+                headers=self.headers,
+            )
+            self.assertEqual(expected, response.status_code, response.get_json())
+            if expected == 409:
+                error = response.get_json()["error"]
+                self.assertEqual("stage_already_running", error["code"])
+                self.assertEqual(queued.get_json()["id"], error["details"]["job_id"])
+
+        # Audio generated without a continuation, for example after a resume,
+        # is a run of Generate audio too.
+        with self.app.extensions["pandrator"]["database"].session() as session:
+            session.get_one(Job, queued.get_json()["id"]).kind = "generation.run"
+        response = self.client.post(
+            f"/api/v1/sessions/{record['id']}/stages/generate_audio/run",
+            json={},
+            headers=self.headers,
+        )
+        self.assertEqual(409, response.status_code, response.get_json())
+
     def test_web_setting_names_are_adapted_to_runtime_handler_contracts(self):
         tts = adapt_runtime_settings(
             "tts",
