@@ -756,3 +756,184 @@ def test_history_names_a_preparation_and_keeps_its_origin(case):
     entry = next(item for item in history["items"] if item["id"] == new_revision)
     assert entry["summary"] == "Prepare speech plan again"
     assert entry["origin"] == "automatic"
+
+
+# A block edited by hand keeps its edits and its take while the source still has
+# the text it was prepared from.
+
+SPOKEN = "The request was turned down."
+EDITED_TEXT = "The request was refused outright."
+
+
+def _block(case, block_id):
+    with case["services"]["database"].session() as session:
+        block = plan_blocks.block_by_id(session, block_id)
+        session.expunge(block)
+        return block
+
+
+def _edit(case, block_id, **changes):
+    """Edit one block through the segment edit service; return its ID after."""
+    revision = _block(case, block_id).revision
+    return case["services"]["generation"].update_segment(block_id, revision, changes)["id"]
+
+
+def _voiced(case, block_id):
+    """Give the block a completed take, as generation leaves it."""
+    with case["services"]["database"].session() as session:
+        plan_blocks.block_by_id(session, block_id).status = "completed"
+        take = m.AudioTake(
+            generation_segment_id=block_id, kind="tts", status="completed", is_active=True
+        )
+        session.add(take)
+        session.flush()
+        return take.id
+
+
+def _take(case, take_id):
+    with case["services"]["database"].session() as session:
+        take = session.get(m.AudioTake, take_id)
+        return take.generation_segment_id, take.status
+
+
+def test_a_reviewed_spoken_form_keeps_its_block_and_take(case):
+    _, ids = _rebuild(case, SENTENCES)
+    edited = _edit(case, ids[0], optimized_text=SPOKEN)
+    # What an LLM optimization and an earlier merge leave beside the spoken form.
+    evidence = {"model": "a-model", "decisions": [{"source": "rejected"}]}
+    merged = {"parent_segment_ids": ["old-1", "old-2"], "removed_boundary_before": None}
+    plan = {**_block(case, edited).speech_plan_json, **evidence, **merged}
+    _set_block(case, edited, speech_plan_json=plan)
+    take = _voiced(case, edited)
+
+    revision, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    assert new_ids == [edited, *ids[1:]]
+    assert _lineage(case, revision) == {block_id: [block_id] for block_id in new_ids}
+    kept = _block(case, edited)
+    assert (kept.optimized_text, kept.optimization_status) == (SPOKEN, "reviewed")
+    assert kept.speech_plan_json == plan
+    assert _take(case, take) == (edited, "completed")
+
+    # With another speaker it is a new block, which still has the spoken form
+    # but names no block it was not made from.
+    other_speaker = [{"text": SENTENCES[0], "speaker": "B"}, *SENTENCES[1:]]
+    _, new_ids = _rebuild(case, other_speaker, force_new=True)
+    assert new_ids[0] != edited and new_ids[1:] == ids[1:]
+    new = _block(case, new_ids[0])
+    assert (new.speaker, new.optimized_text) == ("B", SPOKEN)
+    assert (new.optimization_status, new.optimization_reviewed) == ("reviewed", True)
+    assert new.speech_plan_json.items() >= {**evidence, "compiled_text": SPOKEN}.items()
+    assert not new.speech_plan_json.keys() & merged.keys()
+
+
+def test_a_hand_edited_text_survives_every_later_preparation(case):
+    _, ids = _rebuild(case, SENTENCES)
+    edited = _edit(case, ids[0], text=EDITED_TEXT)
+    take = _voiced(case, edited)
+    # The block after it is cut again in the same preparation.
+    joined = [SENTENCES[0], f"{SENTENCES[1]} {SENTENCES[2]}"]
+    revision, new_ids = _rebuild(case, joined, force_new=True)
+    assert new_ids[0] == edited
+    assert _lineage(case, revision)[edited] == [edited]
+    assert _parent_links(case, new_ids[1]) == {ids[1], ids[2]}
+    assert _take(case, take) == (edited, "completed")
+
+    # Two revisions list the block now, so a second edit writes a successor
+    # whose own history starts at the first edit.
+    again = _edit(case, edited, text="The request was refused at once.")
+    assert again != edited
+    again = _edit(case, again, optimized_text=SPOKEN)
+    _, new_ids = _rebuild(case, joined, force_new=True)
+    assert new_ids[0] == again
+
+    # A new block made for another speaker has no history of its own at all.
+    other_speaker = [{"text": SENTENCES[0], "speaker": "B"}, joined[1]]
+    _, new_ids = _rebuild(case, other_speaker, force_new=True)
+    assert new_ids[0] != again
+    _, after = _rebuild(case, other_speaker, force_new=True)
+    assert after == new_ids
+    block = _block(case, after[0])
+    assert (block.text, block.optimized_text) == ("The request was refused at once.", SPOKEN)
+
+
+def test_a_source_that_has_the_edited_text_keeps_the_block(case):
+    _, ids = _rebuild(case, SENTENCES)
+    edited = _edit(case, ids[0], text=EDITED_TEXT)
+    take = _voiced(case, edited)
+    # A sentence added before it, so the block is not the first one any more.
+    _, new_ids = _rebuild(case, ["A new opening.", EDITED_TEXT, *SENTENCES[1:]], force_new=True)
+    assert new_ids[1:] == [edited, *ids[1:]]
+    assert _take(case, take) == (edited, "completed")
+
+    # Also when the text before the edit takes the place of the next sentence:
+    # the edit is not written over that line of the source.
+    _rebuild(case, ["Something else entirely."], force_new=True)
+    _, ids = _rebuild(case, SENTENCES, force_new=True)
+    edited = _edit(case, ids[0], text=EDITED_TEXT)
+    source = [EDITED_TEXT, SENTENCES[0], SENTENCES[2]]
+    _, new_ids = _rebuild(case, source, force_new=True)
+    assert (new_ids[0], new_ids[2]) == (edited, ids[2])
+    assert [_block(case, block_id).text for block_id in new_ids] == source
+
+
+def test_blocks_edited_to_read_as_the_next_one_keep_their_places(case):
+    _, ids = _rebuild(case, SENTENCES)
+    edited = [_edit(case, ids[at], text=SENTENCES[at + 1]) for at in (0, 1)]
+    takes = {block_id: _voiced(case, block_id) for block_id in (*edited, ids[2])}
+    _, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    assert new_ids == [*edited, ids[2]]
+    assert all(_take(case, take)[0] == block_id for block_id, take in takes.items())
+
+
+def test_what_the_source_says_now_wins_over_an_edit(case):
+    changed = SENTENCES[0].replace("rejected", "declined")
+    spoken = {"text": SENTENCES[0], "tts_optimized_sentence": "Its own words."}
+    markup = _record(0, "<em>cross</em>")
+    for record, text, optimized in (
+        (changed, changed, None),
+        (spoken, SENTENCES[0], "Its own words."),
+        (markup, SENTENCES[0], None),
+    ):
+        for edit in ({"text": EDITED_TEXT}, {"optimized_text": SPOKEN}):
+            _, ids = _rebuild(case, SENTENCES, force_new=True)
+            edited = _edit(case, ids[0], **edit)
+            revision, new_ids = _rebuild(case, [record, *SENTENCES[1:]], force_new=True)
+            assert new_ids[0] != edited and new_ids[1:] == ids[1:]
+            assert _lineage(case, revision)[edited] == [new_ids[0]]
+            block = _block(case, new_ids[0])
+            assert (block.text, block.optimized_text) == (text, optimized)
+            assert "compiled_text" not in block.speech_plan_json
+            # The next round starts from blocks without edits.
+            _rebuild(case, ["Something else entirely."], force_new=True)
+
+
+def test_a_stale_spoken_form_and_a_manual_pause_are_not_carried(case):
+    _, ids = _rebuild(case, SENTENCES)
+    prepared = [_block(case, block_id) for block_id in ids]
+    stale = _edit(case, ids[0], optimized_text=SPOKEN)
+    _set_block(case, stale, optimization_source_hash="0" * 64)
+    paused = _edit(case, ids[1], text=EDITED_TEXT, silence_after_ms=2000)
+    both = _edit(case, ids[2], optimized_text=SPOKEN, silence_after_ms=2000)
+
+    _, new_ids = _rebuild(case, SENTENCES, force_new=True)
+    assert not {stale, paused, both} & set(new_ids)
+    first, second, third = (_block(case, block_id) for block_id in new_ids)
+    assert (first.optimized_text, first.optimization_status) == (None, "not_requested")
+    assert first.speech_plan_json == prepared[0].speech_plan_json
+    # The pause is the prepared one again; the edit beside it stays.
+    assert (second.text, third.optimized_text) == (EDITED_TEXT, SPOKEN)
+    for block, before in ((second, prepared[1]), (third, prepared[2])):
+        assert block.silence_after_ms == before.silence_after_ms
+        assert "silence_override_ms" not in block.speech_plan_json
+        assert block.speech_plan_json.get("pause_kind") == before.speech_plan_json.get("pause_kind")
+
+    # Neither is a spoken form nobody reviewed, or one that comes with markup.
+    markup = {**third.speech_plan_json, "speech_xml": "<speak>Before.</speak>"}
+    for changes in ({"optimization_status": "optimized"}, {"speech_plan_json": markup}):
+        _, ids = _rebuild(case, ["Something else entirely."], force_new=True)
+        _, ids = _rebuild(case, SENTENCES, force_new=True)
+        block_id = _edit(case, ids[0], optimized_text=SPOKEN)
+        _set_block(case, block_id, **changes)
+        _, new_ids = _rebuild(case, SENTENCES, force_new=True)
+        assert new_ids[0] != block_id and new_ids[1:] == ids[1:]
+        assert _block(case, new_ids[0]).optimized_text is None

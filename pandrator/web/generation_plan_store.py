@@ -21,6 +21,10 @@ from .models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationSegment,
+    GenerationSegmentRevision,
+    generation_block_parents_table,
+    generation_blocks_table,
+    generation_revision_blocks_table,
     utcnow,
 )
 from .plan_revision_operations import PREPARE_ACTION
@@ -255,9 +259,10 @@ def store_generation_plan(
     A revision written over an active one keeps the blocks that did not change:
     a record whose block is the same is listed under the old block's own ID,
     with everything attached to it, and only changed and new blocks are
-    written. The revision's operation records where each block came from, so
-    per-block voice selections and the speaker plan follow as they follow an
-    edit.
+    written. Reviewed spoken forms and hand-edited text stay on blocks whose
+    source text did not change. The revision's operation records where each
+    block came from, so per-block voice selections and the speaker plan follow
+    as they follow an edit.
     """
     clean = _clean_records(records)
     if prepared_rows is not None and (
@@ -424,6 +429,129 @@ def store_generation_plan(
         ]
 
 
+_EDIT_READ_CHUNK = 500
+_SPOKEN_FORM_FIELDS = (
+    "optimized_text",
+    "optimization_status",
+    "optimization_source_hash",
+    "optimization_reviewed",
+    "optimization_model",
+)
+# What a block's speech plan holds beside its spoken form.
+_NOT_SPOKEN_FORM_KEYS = frozenset({"pause_kind", "silence_override_ms", "speech_xml"})
+# What it says about the blocks it was cut from or joined out of. A new block
+# made in its place was not made from those.
+_EARLIER_BLOCK_KEYS = frozenset(
+    {
+        "parent_segment_id",
+        "parent_segment_ids",
+        "parent_revision_ids",
+        "parent_speech_plan_ids",
+        "removed_boundary_before",
+    }
+)
+
+
+def _texts_before_edits(session: Session, texts: dict[str, str]) -> dict[str, str]:
+    """The text each hand-edited block was prepared with, by block ID.
+
+    ``texts`` holds the current text of the blocks asked about; a block whose
+    text was not edited is not in the result. A block's history starts at its
+    first edit. A block written in the place of another one starts with that
+    block's text (and no history when a preparation wrote it), so its single
+    parent is asked in turn while the texts agree.
+    """
+
+    history = GenerationSegmentRevision
+    parents = generation_block_parents_table
+    blocks = generation_blocks_table
+    first = dict(texts)
+    # The block to ask next about each block still followed.
+    pending = {block_id: block_id for block_id in texts}
+    while pending:
+        asked = list(dict.fromkeys(pending.values()))
+        made_with: dict[str, str] = {}
+        parent_of: dict[str, tuple[str, str]] = {}
+        for start in range(0, len(asked), _EDIT_READ_CHUNK):
+            chunk = asked[start : start + _EDIT_READ_CHUNK]
+            lowest = (
+                select(func.min(history.id))
+                .where(history.generation_segment_id.in_(chunk))
+                .group_by(history.generation_segment_id)
+            )
+            for block_id, text in session.execute(
+                select(history.generation_segment_id, history.text).where(
+                    history.id.in_(lowest)
+                )
+            ):
+                made_with[block_id] = text
+            for block_id, count, parent_id, text in session.execute(
+                select(parents.c.block_id, func.count(), blocks.c.id, blocks.c.text)
+                .join(blocks, blocks.c.id == parents.c.parent_id)
+                .where(parents.c.block_id.in_(chunk))
+                .group_by(parents.c.block_id)
+            ):
+                if count == 1:
+                    parent_of[block_id] = (parent_id, text)
+        following: dict[str, str] = {}
+        for block_id, at in pending.items():
+            first[block_id] = made_with.get(at, first[block_id])
+            parent = parent_of.get(at)
+            if parent is not None and parent[1] == first[block_id]:
+                following[block_id] = parent[0]
+        pending = following
+    return {
+        block_id: text for block_id, text in first.items() if text != texts[block_id]
+    }
+
+
+def _with_carried_edits(
+    row: dict[str, Any], block: Any, *, text_edited: bool
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The prepared ``row`` with the edits of the block it stands for.
+
+    The source has not changed the block's text since it was prepared.
+    Returns the row to compare with the block, and the row to write when it is
+    another block after all. What the row brings itself wins over the edits:
+
+    - an edited text goes onto a row without a spoken form or markup, which
+      were made for the text before the edit;
+    - a reviewed spoken form goes onto a row without either when it was made
+      for the text the row now has. One in markup belongs to the speaker plan.
+
+    A pause is not carried: nothing tells one set by hand from one the source
+    supplied.
+    """
+
+    speech_plan = dict(row["speech_plan_json"] or {})
+    if row["optimized_text"] or speech_plan.get("speech_xml"):
+        return row, row
+    text = block.text if text_edited else row["text"]
+    carried: dict[str, Any] = {"text": text}
+    earlier_plan = block.speech_plan_json or {}
+    if (
+        block.optimized_text
+        and block.optimization_status == "reviewed"
+        and block.optimization_source_hash == hashlib.sha256(text.encode("utf-8")).hexdigest()
+        and not earlier_plan.get("speech_xml")
+    ):
+        carried.update({field: getattr(block, field) for field in _SPOKEN_FORM_FIELDS})
+        speech_plan.update(
+            {
+                key: value
+                for key, value in earlier_plan.items()
+                if key not in _NOT_SPOKEN_FORM_KEYS
+            }
+        )
+    new_plan = {
+        key: value for key, value in speech_plan.items() if key not in _EARLIER_BLOCK_KEYS
+    }
+    return (
+        {**row, **carried, "speech_plan_json": speech_plan},
+        {**row, **carried, "speech_plan_json": new_plan},
+    )
+
+
 def _kept_rows_and_lineage(
     session: Session,
     previous_revision_id: str,
@@ -438,6 +566,11 @@ def _kept_rows_and_lineage(
     old block's ID, its voice and its mark agree; such a row is not written and
     the new revision lists the old block under its own ID.
 
+    A hand-edited block whose text the source does not have is matched by the
+    text it was prepared with. A row matched unchanged takes the block's edits
+    before the comparison (see ``_with_carried_edits``) and, when it is written
+    after all, keeps them: ``rows`` is updated in place.
+
     The lineage maps every old block to the blocks of the new revision that it
     became, in this revision's order: a kept block to itself; a changed block,
     or one whose content differs in more than its text, to the block that holds
@@ -448,7 +581,6 @@ def _kept_rows_and_lineage(
 
     from .block_content import block_content_hash
     from .generation_cast_runtime import moved_markup
-    from .models import generation_blocks_table, generation_revision_blocks_table
 
     listing = generation_revision_blocks_table
     blocks = generation_blocks_table
@@ -460,6 +592,8 @@ def _kept_rows_and_lineage(
             blocks.c.voice,
             blocks.c.voice_id,
             blocks.c.marked,
+            blocks.c.speech_plan_json,
+            *(blocks.c[field] for field in _SPOKEN_FORM_FIELDS),
         )
         .select_from(listing.join(blocks, blocks.c.id == listing.c.block_id))
         .where(listing.c.revision_id == previous_revision_id)
@@ -474,12 +608,33 @@ def _kept_rows_and_lineage(
             hashes[content["id"]] = block_content_hash(content)
     kept: dict[int, str] = {}
     lineage: dict[str, list[str]] = {row.id: [] for row in old}
-    for match in match_blocks(
-        [row.text for row in old], [row["text"] for row in rows]
-    ):
+    texts: dict[str, str] = {row.id: row.text for row in old}
+    new_texts = [row["text"] for row in rows]
+    prepared_with: dict[str, str] = {}
+    matches = match_blocks(list(texts.values()), new_texts)
+    in_source = {old[match.parents[0]].id for match in matches if match.kind == SAME}
+    if len(in_source) < len(rows):
+        before = _texts_before_edits(session, texts)
+        prepared_with = {
+            block_id: text for block_id, text in before.items() if block_id not in in_source
+        }
+        if prepared_with:
+            matches = match_blocks(list((texts | prepared_with).values()), new_texts)
+        if len(prepared_with) < len(before):
+            # A block edited to read as the one after it can be found in that
+            # one's place. Its own text counts when more blocks stay that way.
+            by_first_text = match_blocks(list((texts | before).values()), new_texts)
+            if sum(match.kind == SAME for match in by_first_text) > sum(
+                match.kind == SAME for match in matches
+            ):
+                matches, prepared_with = by_first_text, before
+    for match in matches:
         row = rows[match.new]
         if match.kind == SAME:
             block = old[match.parents[0]]
+            row, rows[match.new] = _with_carried_edits(
+                row, block, text_edited=block.id in prepared_with
+            )
             speech_plan = row["speech_plan_json"]
             xml = speech_plan.get("speech_xml")
             if isinstance(xml, str) and xml:
