@@ -223,7 +223,9 @@ test('running Segment narration again says which edits stay behind', async ({
   );
   await page.goto(`/sessions/${id}`);
   const dialog = page.getByRole('dialog');
-  const warning = dialog.getByText('are not carried into the new version');
+  const warning = dialog.getByText(
+    'Manual pauses are not carried into the new version'
+  );
 
   // A finished step is folded; its button is among the details.
   const runAgain = async (title: string) => {
@@ -238,6 +240,9 @@ test('running Segment narration again says which edits stay behind', async ({
     dialog.getByRole('heading', { name: 'Run segment narration again?' })
   ).toBeVisible();
   await expect(warning).toBeVisible();
+  await expect(warning).toContainText(
+    'reviewed spoken forms are kept where the source text has not changed'
+  );
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 
   await runAgain('Clean source');
