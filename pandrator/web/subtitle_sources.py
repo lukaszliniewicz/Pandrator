@@ -61,6 +61,10 @@ def _publish_subtitle_derivative(destination: Path, content: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
+class SubtitleValidationError(ValueError):
+    """The uploaded file is complete but does not contain valid timed cues."""
+
+
 def parse_subtitle_source(content: str, kind: str) -> list:
     """Use the shared SRT parser, also accepting ordinary timed WebVTT cues.
 
@@ -78,13 +82,13 @@ def parse_subtitle_source(content: str, kind: str) -> list:
             if timing_index is None:
                 if block.strip().startswith("WEBVTT") or not block.strip():
                     continue
-                raise ValueError("WebVTT contains a cue without readable timing.")
+                raise SubtitleValidationError("WebVTT contains a cue without readable timing.")
             left, right = lines[timing_index].split("-->", 1)
             timestamps = []
             for value in (left.strip(), right.strip().split()[0]):
                 match = _VTT_TIMESTAMP.fullmatch(value)
                 if match is None:
-                    raise ValueError("WebVTT contains an invalid cue timestamp.")
+                    raise SubtitleValidationError("WebVTT contains an invalid cue timestamp.")
                 hours, minutes, seconds, milliseconds = match.groups()
                 timestamps.append(f"{hours or '00'}:{minutes}:{seconds},{milliseconds}")
             body = "\n".join(lines[timing_index + 1:]).strip()
@@ -99,9 +103,9 @@ def parse_subtitle_source(content: str, kind: str) -> list:
     if not cues or len(cues) != timed_count or any(
         not split_speaker_label(cue.text)[1] for cue in cues
     ):
-        raise ValueError("The subtitle source contains empty or invalid timed cues; correct it before importing.")
+        raise SubtitleValidationError("The subtitle source contains empty or invalid timed cues; correct it before importing.")
     if len(cues) > 100_000:
-        raise ValueError("Subtitle sources are limited to 100,000 cues.")
+        raise SubtitleValidationError("Subtitle sources are limited to 100,000 cues.")
     return cues
 
 

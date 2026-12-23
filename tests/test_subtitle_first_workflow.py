@@ -41,6 +41,12 @@ CORRECTED_SRT = "1\n00:00:01,000 --> 00:00:03,000\nFirst corrected cue.\n\n2\n00
 TRANSLATED_SRT = "1\n00:00:01,000 --> 00:00:03,000\nErster korrigierter Satz.\n\n2\n00:00:04,000 --> 00:00:06,000\nZweiter korrigierter Satz.\n"
 
 
+EMPTY_LABEL_SRT = (
+    "1\n00:00:01,000 --> 00:00:02,000\n[SPEAKER_00]: [SPEAKER_01]:\n\n"
+    "2\n00:00:03,000 --> 00:00:04,000\n[SPEAKER_02]: Keep this.\n"
+)
+
+
 class SubtitleFirstWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -331,10 +337,7 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
 
     def test_rejects_cue_that_would_disappear_from_the_imported_srt(self):
-        content = (
-            "1\n00:00:01,000 --> 00:00:02,000\n[SPEAKER_00]: [SPEAKER_01]:\n\n"
-            "2\n00:00:03,000 --> 00:00:04,000\n[SPEAKER_02]: Keep this.\n"
-        )
+        content = EMPTY_LABEL_SRT
         session_id = self.create_session("subtitles")
         uploaded = self.upload_legacy_subtitles(session_id, content, "labels.srt")
         adoption = self.client.post(
@@ -346,6 +349,52 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         self.assertIn("empty or invalid", adoption.get_json()["error"]["message"])
         digest = hashlib.sha256(content.encode()).hexdigest()
         self.assertEqual(list(self.services["paths"].sessions.rglob(f"{digest}.srt")), [])
+
+    def test_staged_subtitle_attachment_reports_invalid_cue(self):
+        session_id = self.create_session("subtitles")
+        staged = self.client.post(
+            "/api/v1/uploads",
+            data={
+                "session_id": session_id,
+                "attach_to_session": "false",
+                "file": (io.BytesIO(EMPTY_LABEL_SRT.encode()), "labels.srt"),
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(staged.status_code, 201, staged.get_json())
+        attached = self.client.post(
+            f"/api/v1/sessions/{session_id}/sources",
+            json={"source_asset_id": staged.get_json()["source_asset_id"], "role": "primary"},
+            headers=self.headers,
+        )
+        self.assertEqual(attached.status_code, 422, attached.get_json())
+        self.assertIn("empty or invalid", attached.get_json()["error"]["message"])
+
+    def test_complete_distinguishes_invalid_subtitles_from_missing_chunks(self):
+        data = EMPTY_LABEL_SRT.encode()
+        initialized = self.client.post(
+            "/api/v1/uploads/init",
+            json={
+                "filename": "labels.srt",
+                "size_bytes": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "session_id": self.create_session("subtitles"),
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(initialized.status_code, 201, initialized.get_json())
+        url = f"/api/v1/uploads/{initialized.get_json()['id']}"
+        missing = self.client.post(f"{url}/complete", headers=self.headers)
+        self.assertEqual(missing.status_code, 409, missing.get_json())
+        self.assertEqual(missing.get_json()["error"]["code"], "upload_incomplete")
+        written = self.client.put(
+            f"{url}/chunks/0", data=data, content_type="application/octet-stream", headers=self.headers
+        )
+        self.assertEqual(written.status_code, 200, written.get_json())
+        invalid = self.client.post(f"{url}/complete", headers=self.headers)
+        self.assertEqual(invalid.status_code, 422, invalid.get_json())
+        self.assertEqual(invalid.get_json()["error"]["code"], "validation_error")
+        self.assertIn("empty or invalid", invalid.get_json()["error"]["message"])
 
     def test_vtt_short_timestamps_and_cue_settings_are_supported(self):
         cues = parse_subtitle_source("WEBVTT\n\ncue-one\n00:01.000 --> 00:03.000 align:start\nHello, world!\n", "vtt")
