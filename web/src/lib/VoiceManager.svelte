@@ -1806,9 +1806,10 @@
                     provider needs an accurate reviewed transcript for the
                     newest sample. Transcribe or enter it below, then save the
                     review.{:else if providerUsesLinkedReferences && samples.some((sample) => sample.available !== false)}Links
-                    this voice to its newest normalized local sample. A reviewed
-                    transcript improves Qwen cloning and is required when you
-                    synthesize with OmniVoice.{:else if samples.some((sample) => sample.available !== false)}Uploads
+                    this voice to its newest normalized local sample. Save a
+                    reviewed transcript too: some models, such as Breeze, F5-TTS
+                    and OmniVoice, refuse a voice without one, and it helps
+                    others match the voice.{:else if samples.some((sample) => sample.available !== false)}Uploads
                     the newest normalized sample and stores the exact provider
                     voice ID returned by the API.{:else}Add, replace, or record
                     a readable sample first; local library names are not sent to

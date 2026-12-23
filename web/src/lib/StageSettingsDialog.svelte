@@ -1349,14 +1349,13 @@
         'This designed voice is not available for the selected Google project and model. Refresh the catalogue and check the provider credentials.';
       return;
     }
-    if (registration?.status === 'ready' && registration.voice_id) {
+    if (registration?.voice_id && ttsSelection.voiceIsReady(voice)) {
       draft.voiceName = String(registration.voice_id);
       return;
     }
     if (
       Number(voice.available_sample_count ?? 0) < 1 ||
-      (ttsSelection.selectedModelNeedsReviewedTranscript &&
-        !voice.preferred_sample_transcript_reviewed)
+      ttsSelection.voiceNeedsTranscript(voice)
     ) {
       await openVoiceLibrary(
         'references',

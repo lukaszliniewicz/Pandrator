@@ -208,6 +208,25 @@ def model_modes(service: dict[str, Any], model: dict[str, Any]) -> dict[str, Any
     }
 
 
+def _lacks_transcript(
+    service: dict[str, Any],
+    model: dict[str, Any],
+    voice: dict[str, Any],
+    registration: dict[str, Any],
+) -> bool:
+    """Whether this voice is refused until its newest sample's transcript is reviewed."""
+    if voice.get("preferred_sample_transcript_reviewed"):
+        return False
+    if normalize_service_id(service.get("adapter")) == "audio_cpp":
+        # The link is shared by every audio.cpp model, and each has its own rule.
+        return model.get("reference_text") == "required_with_reference"
+    # An uploaded copy already carries the transcript it was uploaded with.
+    return (
+        service.get("voice_reference_text") == "required"
+        and registration.get("status") != "ready"
+    )
+
+
 def supported_languages(service: dict[str, Any], model: dict[str, Any]) -> list[str]:
     values = (
         model.get("languages")
@@ -391,6 +410,8 @@ def catalog_entries(
                 status = (
                     "needs_reference"
                     if not voice.get("available_sample_count")
+                    else "needs_transcript"
+                    if _lacks_transcript(service, model, voice, registration)
                     else "needs_link"
                     if registration.get("status") != "ready"
                     else "unavailable"
@@ -420,7 +441,7 @@ def catalog_entries(
                         model_id=model["id"],
                         status=status,
                         ready=status == "ready",
-                        prepared=status not in {"needs_reference", "needs_link"},
+                        prepared=status not in {"needs_reference", "needs_link", "needs_transcript"},
                         voice=registration.get("voice_id"),
                         modes=modes,
                         languages=supported_languages(service, model),

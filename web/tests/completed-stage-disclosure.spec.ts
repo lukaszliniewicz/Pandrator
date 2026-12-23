@@ -194,6 +194,59 @@ test('selected artifact summaries do not display an undefined version', async ({
   await expect(segment).not.toContainText('undefined');
 });
 
+test('running Segment narration again says which edits stay behind', async ({
+  page
+}) => {
+  await login(page);
+  const id = await createSession(page, 'Rerun warning');
+  const completed = (key: string, title: string, number: number) => {
+    const selected = artifact(`art-${key}`, 1, { is_selected: true });
+    return stage(key, title, number, 'completed', {
+      artifacts: [selected],
+      artifact: selected,
+      selected_artifact_id: selected.id
+    });
+  };
+  await mockWorkflow(page, id, () => [
+    completed('clean_source', 'Clean source', 1),
+    completed('prepare_text', 'Segment narration', 2)
+  ]);
+  await page.route('**/stages/*/impact{,?*}', (route) =>
+    route.fulfill({
+      json: {
+        selected_artifact: null,
+        dependent_selections: [],
+        descendant_counts: {},
+        descendant_total: 0
+      }
+    })
+  );
+  await page.goto(`/sessions/${id}`);
+  const dialog = page.getByRole('dialog');
+  const warning = dialog.getByText('are not carried into the new version');
+
+  // A finished step is folded; its button is among the details.
+  const runAgain = async (title: string) => {
+    await card(page, title).getByTestId('stage-disclosure-toggle').click();
+    await card(page, title)
+      .getByRole('button', { name: 'Run again', exact: true })
+      .click();
+  };
+
+  await runAgain('Segment narration');
+  await expect(
+    dialog.getByRole('heading', { name: 'Run segment narration again?' })
+  ).toBeVisible();
+  await expect(warning).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  await runAgain('Clean source');
+  await expect(
+    dialog.getByRole('heading', { name: 'Run clean source again?' })
+  ).toBeVisible();
+  await expect(warning).toHaveCount(0);
+});
+
 test('completed preprocessing stage starts folded and expands with keyboard', async ({
   page
 }) => {

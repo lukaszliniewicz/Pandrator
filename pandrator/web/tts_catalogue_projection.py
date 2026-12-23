@@ -127,6 +127,7 @@ SLIM_MODEL_CATALOG_FIELDS = (
     "label",
     "family",
     "voice_mode",
+    "reference_text",
     "supported_languages",
     "language_support",
 )

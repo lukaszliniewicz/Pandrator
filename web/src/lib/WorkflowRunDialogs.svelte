@@ -129,6 +129,13 @@
         succeeds. The current version and all work based on it remain saved in
         history.
       </p>
+      {#if pendingRun.stage.key === 'prepare_text'}
+        <p class="mt-3 text-sm leading-relaxed">
+          Corrections you made to speech blocks, reviewed spoken forms and
+          manual pauses are not carried into the new version. Those blocks go
+          back to the source text and need new audio.
+        </p>
+      {/if}
       {#if pendingRun.impact.dependent_selections?.length}
         <div
           class="mt-4 rounded-xl border border-amber-400/40 bg-amber-500/10 p-4 text-sm"
@@ -206,6 +213,11 @@
         how that text was prepared. Generate with it using the current speech
         settings, or refresh the earlier steps first to apply their current
         settings.
+      </p>
+      <p class="mt-3 text-sm leading-relaxed">
+        Refreshing starts the speech blocks again from the new text. Corrections
+        you made to them, reviewed spoken forms and manual pauses stay in the
+        current version, in history.
       </p>
       <div class="mt-4 space-y-2">
         {#each pendingMismatch.mismatches as mismatch}

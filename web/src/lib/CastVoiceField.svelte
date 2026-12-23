@@ -15,6 +15,7 @@
   let checking = $state(false);
   let checkFailed = $state(false);
   let playing = $state(false);
+  let librarySetups = $state(0);
   let {
     label,
     sessionId,
@@ -103,6 +104,8 @@
   const lookupModel = $derived(effective?.model || model);
   $effect(() => {
     void contentKey;
+    // A sample or transcript may have been added while the library was open.
+    void librarySetups;
     const scope = { sessionId: lookupSession };
     const voiceId = lookupVoiceId,
       voice = lookupVoice,
@@ -321,6 +324,9 @@
     initialVoice={libraryInitialVoice}
     castingLabel={label}
     onselect={selectCatalogVoice}
-    onclose={() => (libraryOpen = false)}
+    onclose={() => {
+      libraryOpen = false;
+      librarySetups += 1;
+    }}
   />
 {/if}

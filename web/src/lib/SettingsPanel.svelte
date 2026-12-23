@@ -16,7 +16,10 @@
   import type { SettingsPayload, TtsService, VoiceRecord } from './api-models';
   import { onMount } from 'svelte';
   import { voiceApi } from './admin-api';
-  import { serviceMatches } from './tts-provider-policy';
+  import {
+    needsReviewedTranscript,
+    serviceMatches
+  } from './tts-provider-policy';
   import {
     languagesForService,
     describeVoice,
@@ -456,6 +459,9 @@
       (audioCpp && usesReferences ? [] : (selectedTts?.voices ?? []));
     const provider = selectedTts?.id ?? '';
     const names = new Map<string, string>();
+    const needsTranscript =
+      audioCpp && needsReviewedTranscript(selectedTts, selectedModel);
+    const unreviewed = new Set<string>();
     for (const voice of localVoices) {
       const registration = voice.metadata_json?.providers?.[provider];
       const id = String(
@@ -466,8 +472,11 @@
         voiceMode !== 'prebuilt' &&
         voiceMode !== 'design' &&
         (voice.available_sample_count ?? voice.sample_count ?? 0) > 0
-      )
+      ) {
         names.set(id, voice.name);
+        if (needsTranscript && !voice.preferred_sample_transcript_reviewed)
+          unreviewed.add(id);
+      }
     }
     return Array.from(new Set([...catalog, ...names.keys()]))
       .filter(
@@ -484,6 +493,7 @@
       )
       .map((id) => ({
         value: id,
+        needsTranscript: unreviewed.has(id),
         label:
           names.get(id) ??
           describeVoice(
@@ -1305,10 +1315,20 @@
                       value={String(effectiveTts.voice)}
                       >{String(effectiveTts.voice)}</option
                     >{/if}{#each voiceChoices as voice}<option
-                      value={voice.value}>{voice.label}</option
+                      value={voice.value}
+                      >{voice.label}{voice.needsTranscript
+                        ? ' · transcript needed'
+                        : ''}</option
                     >{/each}</select
                 ></label
               >
+              {#if voiceChoices.some((voice) => voice.needsTranscript && voice.value === effectiveTts.voice)}<p
+                  class="mt-1 text-xs text-[var(--warning)]"
+                  role="status"
+                >
+                  This voice has no reviewed transcript, so this model will
+                  refuse to speak with it. Review it in the Voice Library.
+                </p>{/if}
               <a
                 class="mt-2 inline-block text-xs font-semibold text-[var(--accent)]"
                 href="/voices">Manage Voice Library</a

@@ -54,7 +54,6 @@ test('generation and voice controls expose resolved selection semantics', () => 
   expect(ttsSettings).toContain('audioCppLinkedReferences');
   expect(ttsSelection).toContain('pandrator-ordered-serial-v1');
   expect(ttsSelection).toContain("selectedTtsService?.adapter === 'audio_cpp'");
-  expect(ttsSettings).toContain('Qwen benefits from a reviewed transcript');
   expect(voiceManager).toContain("resource_kind === 'linked_reference'");
   expect(voiceManager).toContain('Link to ${providerTarget.name}');
   expect(voiceManager).toContain('Provider links and copies');

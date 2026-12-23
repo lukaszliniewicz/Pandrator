@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 VoiceCompatibilityStatus = Literal[
     "needs_reference",
     "needs_link",
+    "needs_transcript",
     "scope_mismatch",
     "unavailable",
     "ready",
@@ -235,6 +236,7 @@ class VoiceCompatibility(_StrictModel):
         expected_prepared = self.status not in {
             "needs_reference",
             "needs_link",
+            "needs_transcript",
             "scope_mismatch",
         }
         if self.prepared != expected_prepared:

@@ -2,6 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from pandrator.logic.tts_provider_profiles import AUDIO_CPP_MODEL_CATALOG
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
@@ -275,6 +276,49 @@ def test_unprepared_reference_states_remain_unprepared(
     compatibility = entry["compatibility"][0]
     assert compatibility["status"] == status
     assert compatibility["prepared"] is False
+
+
+@pytest.mark.parametrize(
+    ("model", "reviewed", "registration", "status"),
+    [
+        ("breeze_tts_2_q8_0", False, "ready", "needs_transcript"),
+        ("breeze_tts_2_q8_0", False, None, "needs_transcript"),
+        ("breeze_tts_2_q8_0", True, "ready", "ready"),
+        ("qwen3_tts_1_7b_base_q8_0", False, "ready", "ready"),
+    ],
+)
+def test_a_linked_voice_follows_each_models_transcript_rule(model, reviewed, registration, status):
+    row = next(item for item in AUDIO_CPP_MODEL_CATALOG if item["id"] == model)
+    service = {
+        **_clone_service(available=True),
+        "adapter": "audio_cpp",
+        "models": [model],
+        "model_catalog": [row],
+    }
+    voice = _managed_voice(
+        "managed-voice",
+        sample_count=1,
+        registration={"status": registration, "voice_id": "linked"} if registration else None,
+    )
+    voice["preferred_sample_transcript_reviewed"] = reviewed
+
+    compatibility = catalog_entries([voice], {"services": [service]}, [])[0]["compatibility"][0]
+    assert compatibility["status"] == status
+    assert compatibility["prepared"] is (status == "ready")
+
+
+@pytest.mark.parametrize(
+    ("registration", "status"), [(None, "needs_transcript"), ("ready", "ready")]
+)
+def test_an_uploaded_copy_keeps_the_transcript_it_was_uploaded_with(registration, status):
+    service = {**_clone_service(available=True), "voice_reference_text": "required"}
+    voice = _managed_voice(
+        "managed-voice",
+        sample_count=1,
+        registration={"status": registration, "voice_id": "uploaded"} if registration else None,
+    )
+    entry = catalog_entries([voice], {"services": [service]}, [])[0]
+    assert entry["compatibility"][0]["status"] == status
 
 
 def test_missing_local_model_does_not_undo_reference_preparation():

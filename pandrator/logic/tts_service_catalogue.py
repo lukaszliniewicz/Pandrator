@@ -1255,6 +1255,25 @@ def _public_service_record(record: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+def _apply_current_transcript_rules(service: Mapping[str, object]) -> None:
+    """Give stored audio.cpp model rows this version's transcript rule.
+
+    Saving the service in its editor stores the whole model catalogue, so a
+    stored row keeps the rule of the version that saved it. The rule is a fact
+    about the model, not a setting.
+    """
+    catalog = service.get("model_catalog")
+    if _normalize_service_id(str(service.get("adapter") or "")) != "audio_cpp" or not isinstance(
+        catalog, list
+    ):
+        return
+    rules = {item["id"]: item.get("reference_text") for item in AUDIO_CPP_MODEL_CATALOG}
+    for row in catalog:
+        rule = rules.get(row.get("id")) if isinstance(row, dict) else None
+        if rule:
+            row["reference_text"] = rule
+
+
 def _shared_service_configs(
     tts_settings,
     _cache=None,
@@ -1362,6 +1381,7 @@ def _shared_service_configs(
     from .speech_capabilities import decorate_service_capabilities
 
     for service in first_class:
+        _apply_current_transcript_rules(service)
         decorate_service_capabilities(service)
         decorate_preset_voices(service)
     finished = _share_read_only_fields(first_class)

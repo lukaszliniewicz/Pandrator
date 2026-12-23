@@ -12,6 +12,7 @@ from pandrator.logic.speech_performance import compile_performance, resolve_capa
 from pandrator.logic.tts_language_preflight import resolve_tts_language_support
 from pandrator.web.generation_audio_identity import _material_settings
 from pandrator.web.settings_policy import adapt_runtime_settings
+from pandrator.web.tts_catalogue_projection import _slim_model_catalog
 
 
 def native_settings(
@@ -1051,3 +1052,24 @@ def test_native_model_catalogue_override_skips_discarded_static_body_and_is_owne
     assert owned_catalogue[0]["nested"]["values"] == ["override", "caller mutation"]
     assert settings == source_before
     assert catalogue.AUDIO_CPP_MODEL_CATALOG[0]["payload"] is poison
+
+
+def test_a_stored_model_row_follows_this_versions_transcript_rule():
+    # The service editor stores the whole catalogue, old wording included.
+    settings = native_settings(model_catalog=[
+        {"id": "breeze_tts_2_q8_0", "label": "My Breeze", "reference_text": "required_for_cloning"},
+        {"id": "cosyvoice3_q8_0", "reference_text": "required_for_cloning"},
+        {"id": "fixture_breeze", "reference_text": "my own note"},
+    ])
+    selected = catalogue.get_service_config(settings, "audio_cpp")
+    assert selected is not None
+    full = {row["id"]: row for row in cast(list[dict[str, Any]], selected["model_catalog"])}
+    slim = {row["id"]: row for row in _slim_model_catalog(selected)}
+
+    for rows in (full, slim):
+        assert rows["breeze_tts_2_q8_0"]["reference_text"] == "required_with_reference"
+        assert rows["cosyvoice3_q8_0"]["reference_text"] == "recommended"
+        assert rows["fixture_breeze"]["reference_text"] == "my own note"
+        assert rows["breeze_tts_2_q8_0"]["label"] == "My Breeze"
+    stored = settings["provider_configs"][0]["model_catalog"]
+    assert stored[0]["reference_text"] == "required_for_cloning"
