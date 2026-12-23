@@ -92,8 +92,7 @@ export const featureLabels: Record<string, string> = {
 export function readable(value?: string): string {
   const labels: Record<string, string> = {
     not_used: 'Not used',
-    required_for_cloning: 'Required when cloning',
-    required_for_linked_reference: 'Required for linked recordings',
+    required_with_reference: 'Required with a recording',
     not_implemented: 'Not implemented',
     not_tested: 'Not yet tested',
     request_supported: 'Request supported',

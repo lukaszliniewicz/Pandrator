@@ -139,7 +139,8 @@ the last MioTTS package. Before Manager 0.9.33 MioTTS could not generate.
 
 Fish Audio S2 Pro, Breeze and Drama 3 also need the transcript when they clone, so
 Pandrator asks for it before sending the recording, as it does for F5-TTS, GLM-TTS
-and ZipVoice. A project keeps its own copy of a saved voice. If that copy was made
+and ZipVoice. The voice lists mark a voice whose transcript the chosen model still
+needs. A project keeps its own copy of a saved voice. If that copy was made
 before the transcript was reviewed and the model needs one, the next save of the
 cast or narrator, or the next run, replaces it with the reviewed voice. Every other
 saved copy stays as it is.

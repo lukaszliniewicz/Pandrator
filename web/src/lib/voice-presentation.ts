@@ -22,6 +22,7 @@ export function readinessLabel(binding?: VoiceCompatibility): string {
     {
       needs_reference: 'Add a reference sample',
       needs_link: 'Prepare reference for this service',
+      needs_transcript: 'Reviewed transcript needed',
       scope_mismatch:
         'Check the original Google credentials and voice availability',
       unavailable: 'Service unavailable',

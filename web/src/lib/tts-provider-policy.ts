@@ -50,6 +50,23 @@ export function preferredTtsService(
   );
 }
 
+/**
+ * Whether this model refuses a saved voice until its newest sample has a
+ * reviewed transcript. All audio.cpp models share one link to the voice and
+ * each has its own rule; elsewhere the rule belongs to the service.
+ */
+export function needsReviewedTranscript(
+  service: TtsService | undefined,
+  model: string
+): boolean {
+  if (service?.adapter !== 'audio_cpp')
+    return service?.voice_reference_text === 'required';
+  return (
+    service.model_catalog?.find((item) => item.id === model)?.reference_text ===
+    'required_with_reference'
+  );
+}
+
 export function hasPrebuiltVoices(service: TtsService | undefined): boolean {
   if (!service) return false;
   return Boolean(

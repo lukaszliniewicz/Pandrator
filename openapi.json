@@ -16954,6 +16954,7 @@
             "enum": [
               "needs_reference",
               "needs_link",
+              "needs_transcript",
               "scope_mismatch",
               "unavailable",
               "ready",

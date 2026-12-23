@@ -14,7 +14,10 @@
   import { untrack } from 'svelte';
   import LanguageSelect from './LanguageSelect.svelte';
   import { languageSupportProblem } from './language-registry';
-  import { selectableTtsServices } from './tts-provider-policy';
+  import {
+    needsReviewedTranscript,
+    selectableTtsServices
+  } from './tts-provider-policy';
   import { modalFocus } from './modal-focus';
   import { errorMessage } from './errors';
   import type { TtsCatalogue } from './api-models';
@@ -186,11 +189,18 @@
     const language = String(
       alternateTts.language ?? alternateTts.target_language ?? ''
     );
+    const needsTranscript =
+      service.adapter === 'audio_cpp' &&
+      needsReviewedTranscript(service, model);
     const managed = alternateUsesManagedReferences(service, model)
       ? speechOptions.voices.flatMap((voice) => {
           const registration = voice.metadata_json?.providers?.[serviceId];
+          const name =
+            needsTranscript && !voice.preferred_sample_transcript_reviewed
+              ? `${voice.name} · transcript needed`
+              : voice.name;
           return registration?.status === 'ready' && registration?.voice_id
-            ? [[String(registration.voice_id), voice.name] as const]
+            ? [[String(registration.voice_id), name] as const]
             : [];
         })
       : [];

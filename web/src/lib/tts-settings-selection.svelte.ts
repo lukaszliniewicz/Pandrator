@@ -3,12 +3,13 @@ import { elevenLabsVoiceSettingsError } from './elevenlabs-settings';
 import { languageSupportProblem } from './language-registry';
 import {
   hasPrebuiltVoices,
+  needsReviewedTranscript,
   selectableTtsServices,
   serviceMatches,
   ttsServiceUsable
 } from './tts-provider-policy';
 import { type TtsCatalogueState } from './tts-catalogue-state.svelte';
-import type { TtsService, XttsModel } from './api-models';
+import type { TtsService, VoiceRecord, XttsModel } from './api-models';
 import { LANGUAGE_OPTIONS } from './settings-fields';
 import {
   defaultVoiceForLanguage,
@@ -71,11 +72,13 @@ export class TtsSettingsSelection {
       .sort(this.compareServices)
   );
   ttsModels = $derived.by(() => this.selectedTtsService?.models ?? []);
+  selectedTtsModel = $derived.by(() =>
+    this.selectedTtsService?.model_catalog?.find(
+      (item) => item.id === this.draft.ttsModel
+    )
+  );
   selectedTtsLanguageSupport = $derived.by(
-    () =>
-      this.selectedTtsService?.model_catalog?.find(
-        (item) => item.id === this.draft.ttsModel
-      )?.language_support
+    () => this.selectedTtsModel?.language_support
   );
   ttsLanguageIssue = $derived.by(() =>
     languageSupportProblem(
@@ -100,12 +103,32 @@ export class TtsSettingsSelection {
   audioCppLinkedReferences = $derived.by(
     () => this.selectedTtsService?.adapter === 'audio_cpp'
   );
-  selectedModelNeedsReviewedTranscript = $derived.by(
-    () =>
-      this.selectedTtsService?.voice_reference_text === 'required' ||
-      (this.audioCppLinkedReferences &&
-        this.draft.ttsModel.toLowerCase().includes('omnivoice'))
+  selectedModelNeedsReviewedTranscript = $derived.by(() =>
+    needsReviewedTranscript(this.selectedTtsService, this.draft.ttsModel)
   );
+  selectedModelTranscriptNote = $derived.by(() =>
+    this.selectedModelNeedsReviewedTranscript
+      ? 'This model only accepts a voice with a reviewed transcript.'
+      : String(this.selectedTtsModel?.reference_text ?? '').startsWith(
+            'recommended'
+          )
+        ? 'A reviewed transcript helps this model match the voice.'
+        : ''
+  );
+  voiceNeedsTranscript = (voice: VoiceRecord) =>
+    this.selectedModelNeedsReviewedTranscript &&
+    !voice.preferred_sample_transcript_reviewed;
+  /** Whether this voice can be used as it is, without preparing it first. */
+  voiceIsReady = (voice: VoiceRecord) => {
+    const registration =
+      voice.metadata_json?.providers?.[this.selectedTtsServiceId];
+    return (
+      registration?.status === 'ready' &&
+      Boolean(registration.voice_id) &&
+      // An uploaded copy already carries the transcript it was uploaded with.
+      !(this.audioCppLinkedReferences && this.voiceNeedsTranscript(voice))
+    );
+  };
   supportsXttsModelUpload = $derived.by(
     () =>
       this.selectedTtsServiceId === 'xtts' &&
@@ -469,12 +492,13 @@ export class TtsSettingsSelection {
       .map((voice) => {
         const registration =
           voice.metadata_json?.providers?.[this.selectedTtsServiceId];
-        const hasSample = Number(voice.available_sample_count ?? 0) > 0;
-        const needsTranscript = Boolean(
-          this.selectedModelNeedsReviewedTranscript &&
-          !voice.preferred_sample_transcript_reviewed
-        );
-        return { voice, registration, hasSample, needsTranscript };
+        return {
+          voice,
+          registration,
+          ready: this.voiceIsReady(voice),
+          hasSample: Number(voice.available_sample_count ?? 0) > 0,
+          needsTranscript: this.voiceNeedsTranscript(voice)
+        };
       })
       .sort((left, right) => {
         const leftLanguage =
@@ -486,6 +510,17 @@ export class TtsSettingsSelection {
           left.voice.name.localeCompare(right.voice.name)
         );
       })
+  );
+  selectedVoiceWithoutTranscript = $derived.by(() =>
+    this.audioCppLinkedReferences && this.showClonedVoices
+      ? this.localVoiceChoices.find(
+          (choice) =>
+            choice.needsTranscript &&
+            choice.hasSample &&
+            String(choice.registration?.voice_id ?? '').toLowerCase() ===
+              this.draft.voiceName.toLowerCase()
+        )?.voice
+      : undefined
   );
 }
 

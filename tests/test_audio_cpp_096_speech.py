@@ -37,6 +37,7 @@ from pandrator.logic.audio_cpp_speech_payload import (
 )
 from pandrator.logic.preset_voice_metadata import preset_voice_info
 from pandrator.logic.tts_provider_profiles import (
+    AUDIO_CPP_MODEL_CATALOG,
     AUDIO_CPP_MODEL_DEFAULT_VOICES,
     AUDIO_CPP_MODEL_PRESETS,
 )
@@ -357,8 +358,22 @@ def test_transcript_labels_follow_the_spec():
     assert "unverified" not in set().union(*labels.values())
     for family in ("f5_tts", "glm_tts", "zipvoice"):
         assert _spec_option(family, "reference_text")["required"] is True
-        assert labels[family] == {"required_for_cloning"}, family
-    assert labels["fish_audio"] == {"required_with_reference"}
+        assert labels[family] == {"required_with_reference"}, family
+
+
+def test_the_catalogue_says_which_models_refuse_a_recording_without_its_transcript():
+    # The voice pickers warn from this label, so it has to match what a run refuses.
+    rows = [
+        row
+        for row in AUDIO_CPP_MODEL_CATALOG
+        if row["voice_mode"] in {"cloning", "optional_cloning", "hybrid"}
+    ]
+    refused = {row["id"] for row in rows if requires_reference_transcript(row["family"], {}, row["id"])}
+    labelled = {row["id"] for row in rows if row["reference_text"] == "required_with_reference"}
+    assert labelled == refused
+    assert {"breeze_tts_2_q8_0", "omnivoice_q8_0", "fish_drama3_q4_backbone"} <= labelled
+    # CosyVoice3 accepts a recording alone, and VoxCPM2 needs the text for one option only.
+    assert not {"cosyvoice3_q8_0", "voxcpm2_q8_0"} & labelled
 
 
 def test_streaming_only_options_are_not_offered_and_old_values_are_dropped():
