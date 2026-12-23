@@ -904,6 +904,18 @@ def test_blocks_edited_to_read_as_the_next_one_keep_their_places(case):
     _, new_ids = _rebuild(case, [SENTENCES[1], EDITED_TEXT], force_new=True)
     assert new_ids == [ids[1], adopted]
 
+    # Two blocks have the same edit and the source takes over one of them. The
+    # other one keeps its place, its edit and its take.
+    _rebuild(case, ["Something else entirely."], force_new=True)
+    _, ids = _rebuild(case, SENTENCES, force_new=True)
+    edited = _edit(case, ids[0], text=EDITED_TEXT)
+    take = _voiced(case, edited)
+    adopted = _edit(case, ids[2], text=EDITED_TEXT)
+    _, new_ids = _rebuild(case, [*SENTENCES[:2], EDITED_TEXT], force_new=True)
+    assert new_ids == [edited, ids[1], adopted]
+    assert _block(case, edited).text == EDITED_TEXT
+    assert _take(case, take) == (edited, "completed")
+
 
 def test_what_the_source_says_now_wins_over_an_edit(case):
     changed = SENTENCES[0].replace("rejected", "declined")

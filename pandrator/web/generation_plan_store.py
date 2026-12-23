@@ -618,15 +618,25 @@ def _kept_rows_and_lineage(
         before = _texts_before_edits(session, texts)
         in_source = Counter(new_texts)
         prepared = Counter((texts | before).values())
-        # The source has taken over an edit when it has more lines with that
-        # text than blocks were prepared with it. Any other edited block is
-        # looked for by the text it was prepared with, so one edited to read as
-        # its neighbour does not take the neighbour's place.
-        by_first_text = {
-            block_id: text
-            for block_id, text in before.items()
-            if in_source[texts[block_id]] <= prepared[texts[block_id]]
-        }
+        in_place = {old[match.parents[0]].id for match in matches if match.kind == SAME}
+        # The source has taken over as many edits to one text as it has more
+        # lines with it than blocks were prepared with it: first those whose
+        # own line is gone, then those found by their edit. Any other edited
+        # block is looked for by the text it was prepared with, so one edited to
+        # read as its neighbour does not take the neighbour's place.
+        taken_over = in_source - prepared
+        by_first_text: dict[str, str] = {}
+        for block_id in sorted(
+            before,
+            key=lambda block_id: (
+                in_source[before[block_id]] >= prepared[before[block_id]],
+                block_id not in in_place,
+            ),
+        ):
+            if taken_over[texts[block_id]] > 0:
+                taken_over[texts[block_id]] -= 1
+            else:
+                by_first_text[block_id] = before[block_id]
         if by_first_text:
             found = match_blocks(list((texts | by_first_text).values()), new_texts)
             if sum(match.kind == SAME for match in found) >= unchanged:
