@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt
+from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt, split_speaker_label
 
 from .accounts.execution_actor import current_execution_actor
 from .artifacts import ArtifactService, sha256_file
@@ -94,7 +94,11 @@ def parse_subtitle_source(content: str, kind: str) -> list:
         content = "\n\n".join(blocks)
     cues = parse_srt(content, infer_speakers=False)
     timed_count = sum("-->" in line for line in content.splitlines())
-    if not cues or len(cues) != timed_count:
+    # Reject a second label with no caption before compose_srt can drop the
+    # cue and shift the numbers relative to the stored revision.
+    if not cues or len(cues) != timed_count or any(
+        not split_speaker_label(cue.text)[1] for cue in cues
+    ):
         raise ValueError("The subtitle source contains empty or invalid timed cues; correct it before importing.")
     if len(cues) > 100_000:
         raise ValueError("Subtitle sources are limited to 100,000 cues.")

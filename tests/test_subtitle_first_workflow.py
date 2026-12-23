@@ -330,6 +330,23 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         response = self.client.post(f"/api/v1/sessions/{other}/sources/adopt-subtitles", json={"source_asset_id": uploaded["source_asset_id"]}, headers=self.headers)
         self.assertEqual(response.status_code, 404)
 
+    def test_rejects_cue_that_would_disappear_from_the_imported_srt(self):
+        content = (
+            "1\n00:00:01,000 --> 00:00:02,000\n[SPEAKER_00]: [SPEAKER_01]:\n\n"
+            "2\n00:00:03,000 --> 00:00:04,000\n[SPEAKER_02]: Keep this.\n"
+        )
+        session_id = self.create_session("subtitles")
+        uploaded = self.upload_legacy_subtitles(session_id, content, "labels.srt")
+        adoption = self.client.post(
+            f"/api/v1/sessions/{session_id}/sources/adopt-subtitles",
+            json={"source_asset_id": uploaded["source_asset_id"]},
+            headers=self.headers,
+        )
+        self.assertEqual(adoption.status_code, 422, adoption.get_json())
+        self.assertIn("empty or invalid", adoption.get_json()["error"]["message"])
+        digest = hashlib.sha256(content.encode()).hexdigest()
+        self.assertEqual(list(self.services["paths"].sessions.rglob(f"{digest}.srt")), [])
+
     def test_vtt_short_timestamps_and_cue_settings_are_supported(self):
         cues = parse_subtitle_source("WEBVTT\n\ncue-one\n00:01.000 --> 00:03.000 align:start\nHello, world!\n", "vtt")
         self.assertEqual([(cue.start_ms, cue.end_ms, cue.text) for cue in cues], [(1000, 3000, "Hello, world!")])
