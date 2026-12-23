@@ -876,6 +876,62 @@ def test_a_source_that_has_the_edited_text_keeps_the_block(case):
     assert [_block(case, block_id).text for block_id in new_ids] == source
 
 
+def test_an_edit_the_source_has_taken_over_is_no_edit_any_more(case):
+    def topology(revision, **operation):
+        return case["services"]["generation"].revise_topology(
+            case["session_id"], revision, operation
+        )
+
+    first, ids = _rebuild(case, SENTENCES)
+    edited = _edit(case, ids[1], text=EDITED_TEXT)
+    taken_over, new_ids = _rebuild(
+        case, [SENTENCES[0], EDITED_TEXT, *SENTENCES[1:]], force_new=True
+    )
+    assert new_ids == [ids[0], edited, new_ids[2], ids[2]]
+
+    # The line the block was once made from is a block of its own now, and the
+    # old edit is not written over it.
+    revision, after = _rebuild(case, SENTENCES, force_new=True)
+    assert after == [ids[0], new_ids[2], ids[2]]
+    topology(revision, action="restore", target_revision_id=taken_over)
+    source = [*SENTENCES[:2], "An entirely new ending."]
+    revision, after = _rebuild(case, source, force_new=True)
+    assert [_block(case, block_id).text for block_id in after] == source
+    assert "prepared_from" not in _revision(case, revision).operation_json
+
+    # An edit made after that is one of the text the source has now, also when
+    # another block was cut in two since.
+    restored = topology(revision, action="restore", target_revision_id=taken_over)
+    cut = topology(
+        restored["plan_revision_id"],
+        action="split",
+        segment_id=restored["segment_ids"][0],
+        cursor=len("The request"),
+    )
+    again = _edit(case, cut["segment_ids"][2], text="It was refused outright.")
+    take = _voiced(case, again)
+    source = [SENTENCES[0], EDITED_TEXT, *SENTENCES[1:]]
+    for _ in range(2):
+        revision, after = _rebuild(case, source, force_new=True)
+        assert after[1:] == [again, new_ids[2], ids[2]]
+        assert _revision(case, revision).operation_json["prepared_from"] == {again: EDITED_TEXT}
+    assert _take(case, take) == (again, "completed")
+
+    # The same when the block is written anew with the source's text, here for
+    # another speaker.
+    topology(revision, action="restore", target_revision_id=first)
+    speaker_b = {"text": EDITED_TEXT, "speaker": "B"}
+    _rebuild(case, [SENTENCES[0], speaker_b, *SENTENCES[1:]], force_new=True)
+    revision, after = _rebuild(case, SENTENCES, force_new=True)
+    assert [_block(case, block_id).text for block_id in after] == SENTENCES
+
+    # The revision from before the source took the edit over still has it as an
+    # edit of the line it was made on.
+    topology(revision, action="restore", target_revision_id=first)
+    _, after = _rebuild(case, SENTENCES, force_new=True)
+    assert after == [ids[0], edited, ids[2]]
+
+
 def test_blocks_edited_to_read_as_the_next_one_keep_their_places(case):
     _, ids = _rebuild(case, SENTENCES)
     edited = [_edit(case, ids[at], text=SENTENCES[at + 1]) for at in (0, 1)]
