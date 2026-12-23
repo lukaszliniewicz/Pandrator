@@ -884,6 +884,26 @@ def test_blocks_edited_to_read_as_the_next_one_keep_their_places(case):
     assert new_ids == [*edited, ids[2]]
     assert all(_take(case, take)[0] == block_id for block_id, take in takes.items())
 
+    # The edited block's sentence is gone from the source. The next block keeps
+    # its own place and spoken form, though both read the same now.
+    _rebuild(case, ["Something else entirely."], force_new=True)
+    _, ids = _rebuild(case, SENTENCES, force_new=True)
+    _voiced(case, _edit(case, ids[0], text=SENTENCES[1]))
+    reviewed = _edit(case, ids[1], optimized_text=SPOKEN)
+    take = _voiced(case, reviewed)
+    _, new_ids = _rebuild(case, SENTENCES[1:], force_new=True)
+    assert new_ids == [reviewed, ids[2]]
+    assert _block(case, new_ids[0]).optimized_text == SPOKEN
+    assert _take(case, take) == (reviewed, "completed")
+
+    # So does a block further on whose edit the source has taken over.
+    _rebuild(case, ["Something else entirely."], force_new=True)
+    _, ids = _rebuild(case, SENTENCES, force_new=True)
+    _edit(case, ids[0], text=SENTENCES[1])
+    adopted = _edit(case, ids[2], text=EDITED_TEXT)
+    _, new_ids = _rebuild(case, [SENTENCES[1], EDITED_TEXT], force_new=True)
+    assert new_ids == [ids[1], adopted]
+
 
 def test_what_the_source_says_now_wins_over_an_edit(case):
     changed = SENTENCES[0].replace("rejected", "declined")

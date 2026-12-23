@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -612,22 +613,24 @@ def _kept_rows_and_lineage(
     new_texts = [row["text"] for row in rows]
     prepared_with: dict[str, str] = {}
     matches = match_blocks(list(texts.values()), new_texts)
-    in_source = {old[match.parents[0]].id for match in matches if match.kind == SAME}
-    if len(in_source) < len(rows):
+    unchanged = sum(match.kind == SAME for match in matches)
+    if unchanged < max(len(rows), len(old)):
         before = _texts_before_edits(session, texts)
-        prepared_with = {
-            block_id: text for block_id, text in before.items() if block_id not in in_source
+        in_source = Counter(new_texts)
+        prepared = Counter((texts | before).values())
+        # The source has taken over an edit when it has more lines with that
+        # text than blocks were prepared with it. Any other edited block is
+        # looked for by the text it was prepared with, so one edited to read as
+        # its neighbour does not take the neighbour's place.
+        by_first_text = {
+            block_id: text
+            for block_id, text in before.items()
+            if in_source[texts[block_id]] <= prepared[texts[block_id]]
         }
-        if prepared_with:
-            matches = match_blocks(list((texts | prepared_with).values()), new_texts)
-        if len(prepared_with) < len(before):
-            # A block edited to read as the one after it can be found in that
-            # one's place. Its own text counts when more blocks stay that way.
-            by_first_text = match_blocks(list((texts | before).values()), new_texts)
-            if sum(match.kind == SAME for match in by_first_text) > sum(
-                match.kind == SAME for match in matches
-            ):
-                matches, prepared_with = by_first_text, before
+        if by_first_text:
+            found = match_blocks(list((texts | by_first_text).values()), new_texts)
+            if sum(match.kind == SAME for match in found) >= unchanged:
+                matches, prepared_with = found, by_first_text
     for match in matches:
         row = rows[match.new]
         if match.kind == SAME:
