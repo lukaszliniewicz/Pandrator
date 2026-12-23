@@ -59,6 +59,24 @@ async function fixture(page: Page, chosen: string = VOICE.registration) {
         })
       : route.continue()
   );
+  // The cast reads the project's voice here. Left alone it would follow the
+  // workspace default, which other tests on this server may have changed.
+  await page.route(`**/api/v1/sessions/${id}/voice-setup`, async (route) => {
+    const response = await route.fetch();
+    const setup = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...setup,
+        tts: {
+          ...setup.tts,
+          service: selected.service,
+          model: selected.model,
+          voice: selected.voice
+        }
+      }
+    });
+  });
   await page.route('**/api/v1/services/tts?*', (route) =>
     route.fulfill({
       json: {
