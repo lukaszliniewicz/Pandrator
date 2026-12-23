@@ -25,7 +25,6 @@ HEAVY_MODEL_KEYS = frozenset({
     "repository_license",
     "package_availability",
     "reference_audio",
-    "reference_text",
     "tasks",
     "verified_runtime",
     "expressive_capabilities",
@@ -240,6 +239,12 @@ class TtsCataloguePass2Tests(unittest.TestCase):
             expected_mode = full_audio["model_voice_modes"].get(entry["id"])
             if expected_mode:
                 self.assertEqual(expected_mode, entry.get("voice_mode"))
+        # The voice pickers warn from this one: which models refuse a recording
+        # without its transcript.
+        self.assertEqual(
+            {item["id"]: item.get("reference_text") for item in full_audio["model_catalog"]},
+            {item["id"]: item.get("reference_text") for item in slim_catalog},
+        )
         # Substantial payload reduction on the realistic default catalogue.
         full_bytes = len(json.dumps(full).encode())
         compact_bytes = len(json.dumps(compact).encode())

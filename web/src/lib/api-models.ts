@@ -1133,6 +1133,7 @@ type TtsModel = {
   language_support?: LanguageSupport;
   catalogue_info?: AudioCppModelInfo;
   family?: string;
+  reference_text?: string;
   supported_languages?: string[];
   request_parameters?: Record<string, TtsRequestParameter>;
   id: string;

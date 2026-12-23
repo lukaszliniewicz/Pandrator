@@ -6305,7 +6305,7 @@
       "precision": "bf16",
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -6598,7 +6598,7 @@
       "precision": "q4_0",
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -6891,7 +6891,7 @@
       "precision": "q8_0",
       "recommended_for": "Directed English or Mandarin speech",
       "reference_audio": "optional",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -12743,7 +12743,7 @@
       "precision": "f32",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "required_for_cloning",
+      "reference_text": "recommended",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -13021,7 +13021,7 @@
       "precision": "q8_0",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "required_for_cloning",
+      "reference_text": "recommended",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -23506,7 +23506,7 @@
       "precision": "q2_k",
       "recommended_for": "Expressive narration and per-part cast voices. Large checkpoints need a compatible memory configuration; disk-backed experts trade speed for lower memory use.",
       "reference_audio": "optional",
-      "reference_text": "recommended",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/Jmica/Drama-3-GGUF",
@@ -23741,7 +23741,7 @@
       "precision": "q3_k_s",
       "recommended_for": "Expressive narration and per-part cast voices. Large checkpoints need a compatible memory configuration; disk-backed experts trade speed for lower memory use.",
       "reference_audio": "optional",
-      "reference_text": "recommended",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/Jmica/Drama-3-GGUF",
@@ -23976,7 +23976,7 @@
       "precision": "q4_k",
       "recommended_for": "Expressive narration and per-part cast voices. Large checkpoints need a compatible memory configuration; disk-backed experts trade speed for lower memory use.",
       "reference_audio": "optional",
-      "reference_text": "recommended",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/Jmica/Drama-3-GGUF",
@@ -24211,7 +24211,7 @@
       "precision": "q4_k",
       "recommended_for": "Expressive narration and per-part cast voices. Large checkpoints need a compatible memory configuration; disk-backed experts trade speed for lower memory use.",
       "reference_audio": "optional",
-      "reference_text": "recommended",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/Jmica/Drama-3-GGUF",
@@ -24446,7 +24446,7 @@
       "precision": "iq3_xxs",
       "recommended_for": "Expressive narration and per-part cast voices. Large checkpoints need a compatible memory configuration; disk-backed experts trade speed for lower memory use.",
       "reference_audio": "optional",
-      "reference_text": "recommended",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/pentacoxian-dev/drama3-small-GGUF",
@@ -27626,7 +27626,7 @@
       "precision": "q8_0",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/mirek190/audio.cpp",
@@ -29934,7 +29934,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -30145,7 +30145,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -30356,7 +30356,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -30567,7 +30567,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -30778,7 +30778,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -30989,7 +30989,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -31200,7 +31200,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -31411,7 +31411,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": null,
       "request_parameters": {
         "dialect": {
@@ -41440,7 +41440,7 @@
       "precision": "q4_0",
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -41744,7 +41744,7 @@
       "precision": "q8_0",
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -42074,7 +42074,7 @@
       ],
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/dignome/kitten_tts2",
@@ -42398,7 +42398,7 @@
       ],
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/dignome/kitten_tts2",
@@ -42722,7 +42722,7 @@
       ],
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/dignome/kitten_tts2",
@@ -43046,7 +43046,7 @@
       ],
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/dignome/kitten_tts2",
@@ -72129,7 +72129,7 @@
       "precision": "bf16",
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "required_for_linked_reference",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -76990,7 +76990,7 @@
       "precision": "f16",
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "required_for_linked_reference",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -81991,7 +81991,7 @@
       "precision": "q8_0",
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "required_for_linked_reference",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/audio-cpp/audio.cpp-gguf",
@@ -86852,7 +86852,7 @@
       "precision": "native",
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "required_for_linked_reference",
+      "reference_text": "required_with_reference",
       "repository_license": null,
       "request_parameters": {
         "audio_chunk_duration": {
@@ -136119,7 +136119,7 @@
       "precision": "f16",
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "required_for_linked_reference",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/mohammedaly22/VoiceTut-TTS-GGUF",
@@ -136502,7 +136502,7 @@
       "precision": "q8_0",
       "recommended_for": "",
       "reference_audio": "optional",
-      "reference_text": "required_for_linked_reference",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/mohammedaly22/VoiceTut-TTS-GGUF",
@@ -142751,7 +142751,7 @@
       "precision": "orig",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/davidxifeng/zipvoice-gguf",
@@ -142973,7 +142973,7 @@
       "precision": "q8_0",
       "recommended_for": "",
       "reference_audio": "required",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "repository_license": {
         "note": "Repository card metadata only; individual model and component licensing remains unreviewed.",
         "url": "https://huggingface.co/davidxifeng/zipvoice-gguf",

@@ -35,7 +35,7 @@
       ],
       "voice_mode": "optional_cloning",
       "reference_audio": "optional",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "upstream_features": {
         "voice_design": true,
         "instructions": true,
@@ -152,7 +152,7 @@
         "commercial_use": "noncommercial"
       },
       "reference_audio": "optional",
-      "reference_text": "required_for_linked_reference",
+      "reference_text": "required_with_reference",
       "upstream_features": {
         "voice_design": true,
         "instructions": true,
@@ -220,7 +220,7 @@
         "url": "https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512",
         "commercial_use": "permitted"
       },
-      "reference_text": "required_for_cloning",
+      "reference_text": "recommended",
       "language_note": "Language is inferred from text by this audio.cpp route. Instructions select the instruct template."
     },
     "kugelaudio": {
@@ -242,7 +242,7 @@
     "kitten_tts2": {
       "voice_mode": "hybrid",
       "reference_audio": "optional",
-      "reference_text": "required_for_cloning",
+      "reference_text": "required_with_reference",
       "upstream_features": {
         "voice_cloning": true,
         "voice_design": false,
@@ -415,7 +415,7 @@
       },
       "voice_mode": "optional_cloning",
       "reference_audio": "optional",
-      "reference_text": "recommended",
+      "reference_text": "required_with_reference",
       "upstream_features": {
         "voice_cloning": true,
         "instructions": true,
@@ -651,7 +651,7 @@
         "url": "https://huggingface.co/zai-org/GLM-TTS",
         "commercial_use": "permitted"
       },
-      "reference_text": "required_for_cloning"
+      "reference_text": "required_with_reference"
     },
     "higgs_audio_tts": {
       "license": {
@@ -754,10 +754,10 @@
         "url": "https://huggingface.co/k2-fsa/ZipVoice",
         "commercial_use": "noncommercial"
       },
-      "reference_text": "required_for_cloning"
+      "reference_text": "required_with_reference"
     },
     "f5_tts": {
-      "reference_text": "required_for_cloning"
+      "reference_text": "required_with_reference"
     }
   },
   "models": {

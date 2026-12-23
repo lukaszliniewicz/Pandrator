@@ -453,9 +453,7 @@
         {ttsSelection.showClonedVoices
           ? ttsSelection.selectedModelAllowsReferenceFree
             ? 'Leave “Design from instructions” selected to follow the speech direction, or choose a linked local voice to clone it.'
-            : ttsSelection.audioCppLinkedReferences
-              ? 'Linked local voices can be selected above. Qwen benefits from a reviewed transcript; OmniVoice requires one.'
-              : 'Provider-ready voices can be selected above. Local voices can be prepared in one click below.'
+            : 'Provider-ready voices can be selected above. Local voices can be prepared in one click below.'
           : 'Only voices supported by the selected model are shown.'}
       </p>
       {#if ttsSelection.showClonedVoices}<button
@@ -473,6 +471,20 @@
           class="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)]"
           ><Library size={14} /> Browse pre-built voices</button
         >{/if}
+    </div>
+  {/if}
+  {#if ttsSelection.selectedVoiceWithoutTranscript}
+    {@const voice = ttsSelection.selectedVoiceWithoutTranscript}
+    <div class="flex flex-wrap items-center justify-between gap-3" role="alert">
+      <p class="min-w-0 flex-1 text-sm text-[var(--warning)]">
+        “{voice.name}” has no reviewed transcript, so this model will refuse to
+        speak with it.
+      </p>
+      <button
+        type="button"
+        class="btn btn-sm"
+        onclick={() => actions.useLibraryVoice(voice)}>Review transcript</button
+      >
     </div>
   {/if}
   {#if ttsSelection.showClonedVoices}
@@ -506,6 +518,7 @@
             {ttsSelection.audioCppLinkedReferences
               ? 'Choose a local voice; Pandrator links its newest sample without making a provider-side copy, then selects it automatically.'
               : 'Choose a local voice; Pandrator uploads or refreshes only that voice, then selects it automatically.'}
+            {ttsSelection.selectedModelTranscriptNote}
           </p>
         </div>
         <button
@@ -543,9 +556,7 @@
       {#if ttsSelection.localVoiceChoices.length}
         <div class="mt-3 space-y-2">
           {#each ttsSelection.localVoiceChoices as choice}
-            {@const ready =
-              choice.registration?.status === 'ready' &&
-              Boolean(choice.registration.voice_id)}
+            {@const ready = choice.ready}
             {@const preparing =
               activity.publishingLibraryVoiceId === choice.voice.id}
             <article
@@ -560,14 +571,14 @@
                     ? ttsSelection.audioCppLinkedReferences
                       ? 'linked to newest sample'
                       : 'ready in provider'
-                    : choice.registration?.status === 'stale'
-                      ? ttsSelection.audioCppLinkedReferences
-                        ? 'link needs refresh'
-                        : 'provider copy needs update'
-                      : !choice.hasSample
-                        ? 'sample needed'
-                        : choice.needsTranscript
-                          ? 'reviewed transcript needed'
+                    : !choice.hasSample
+                      ? 'sample needed'
+                      : choice.needsTranscript
+                        ? 'reviewed transcript needed'
+                        : choice.registration?.status === 'stale'
+                          ? ttsSelection.audioCppLinkedReferences
+                            ? 'link needs refresh'
+                            : 'provider copy needs update'
                           : ttsSelection.audioCppLinkedReferences
                             ? 'ready to link'
                             : 'ready to upload'}
@@ -605,7 +616,7 @@
                     : !choice.hasSample
                       ? 'Add sample'
                       : choice.needsTranscript
-                        ? 'Review text'
+                        ? 'Review transcript'
                         : choice.registration?.status === 'stale'
                           ? ttsSelection.audioCppLinkedReferences
                             ? 'Refresh & use'
