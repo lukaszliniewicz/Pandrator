@@ -158,6 +158,7 @@ from .source_routes import (
 from .speech_optimization_dispatch_routes import (
     register_speech_optimization_dispatch_routes,
 )
+from .subtitle_sources import SubtitleValidationError
 from .training_routes import register_training_routes
 from .transcription_readiness_routes import register_transcription_readiness_routes
 from .upload_publication import publish_multipart_upload
@@ -2069,6 +2070,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return jsonify(chunk_uploads.complete(upload_id)), 201
         except KeyError:
             return error_response("not_found", "Upload not found.", 404)
+        except SubtitleValidationError as error:
+            return error_response("validation_error", str(error), 422)
         except ValueError as error:
             return error_response("upload_incomplete", str(error), 409)
 

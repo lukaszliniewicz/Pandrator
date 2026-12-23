@@ -23,6 +23,7 @@ from .schemas import SourceAttachRequest, SourceReuseRequest, SourceUpdateReques
 from .settings_policy import RevisionConflict as WorkspaceRevisionConflict
 from .source_document_reads import list_revision_words, list_session_documents
 from .source_urls import parse_source_url
+from .subtitle_sources import SubtitleValidationError
 
 
 def register_source_library_routes(
@@ -319,6 +320,8 @@ def register_source_library_routes(
             return error_response("not_found", "Session or source asset not found.", 404)
         except WorkspaceRevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
+        except SubtitleValidationError as error:
+            return error_response("validation_error", str(error), 422)
         response = jsonify(result)
         response.headers["ETag"] = f'"{result["session_revision"]}"'
         return response, 201

@@ -203,12 +203,14 @@ def parse_srt(srt_content: str, *, infer_speakers: bool = True) -> list[Subtitle
 def compose_srt(segments: list[SubtitleSegment]) -> str:
     """Compose clean viewer-facing subtitle text without metadata labels."""
     blocks: list[str] = []
-    for output_index, segment in enumerate(segments, start=1):
+    for segment in segments:
         _speaker, plain_text = split_speaker_label(str(segment.text or ""))
+        if not plain_text:
+            continue
         blocks.append(
             "\n".join(
                 [
-                    str(output_index),
+                    str(len(blocks) + 1),
                     f"{format_srt_timestamp(segment.start_ms)} --> {format_srt_timestamp(segment.end_ms)}",
                     plain_text,
                 ]
