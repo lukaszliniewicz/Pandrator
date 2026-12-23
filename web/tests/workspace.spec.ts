@@ -2614,6 +2614,13 @@ test('voice recording can be previewed, normalized, saved, and played', async ({
     page.getByRole('button', { name: 'Play recording' })
   ).toBeVisible();
 
+  // The clip lasts a second. Loop it, so that only Stop ends the playback and a
+  // slow machine cannot reach the end of the clip first.
+  await page
+    .locator('audio')
+    .evaluateAll((players) =>
+      players.forEach((player) => ((player as HTMLAudioElement).loop = true))
+    );
   await page.getByRole('button', { name: 'Play recording' }).click();
   await expect(
     page.getByRole('button', { name: 'Stop recording playback' })
