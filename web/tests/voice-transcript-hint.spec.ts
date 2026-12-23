@@ -13,7 +13,7 @@ const VOICE = {
   registration: 'maren-linked'
 };
 
-async function fixture(page: Page) {
+async function fixture(page: Page, chosen: string = VOICE.registration) {
   await page.goto('/');
   await page.getByLabel('Owner password').fill('pandrator-e2e');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -45,8 +45,8 @@ async function fixture(page: Page) {
     tts_service: 'audio_cpp',
     model: BREEZE,
     xtts_model: BREEZE,
-    voice: VOICE.registration,
-    speaker: VOICE.registration
+    voice: chosen,
+    speaker: chosen
   };
   await page.route(`**${settingsUrl}`, (route) =>
     route.request().method() === 'GET'
@@ -89,13 +89,15 @@ async function fixture(page: Page) {
             available_sample_count: 1,
             preferred_sample_transcript_reviewed: state.reviewed,
             metadata_json: {
-              providers: {
-                audio_cpp: {
-                  status: 'ready',
-                  voice_id: VOICE.registration,
-                  resource_kind: 'linked_reference'
-                }
-              }
+              providers: chosen
+                ? {
+                    audio_cpp: {
+                      status: 'ready',
+                      voice_id: VOICE.registration,
+                      resource_kind: 'linked_reference'
+                    }
+                  }
+                : {}
             }
           }
         ]
@@ -192,6 +194,15 @@ test('speech settings warn about the chosen voice until its transcript is review
   await library.getByRole('button', { name: 'Close Voice Library' }).click();
   await expect(row).toContainText('linked to newest sample');
   await expect(row.getByRole('button')).toHaveText('Selected');
+  await expect(warning).toHaveCount(0);
+});
+
+test('speech settings do not warn about a voice nobody chose', async ({
+  page
+}) => {
+  const { id } = await fixture(page, '');
+  const { warning, row } = await openSpeechSettings(page, id);
+  await expect(row).toContainText('reviewed transcript needed');
   await expect(warning).toHaveCount(0);
 });
 

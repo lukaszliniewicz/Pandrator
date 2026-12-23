@@ -512,7 +512,9 @@ export class TtsSettingsSelection {
       })
   );
   selectedVoiceWithoutTranscript = $derived.by(() =>
-    this.audioCppLinkedReferences && this.showClonedVoices
+    this.draft.voiceName &&
+    this.audioCppLinkedReferences &&
+    this.showClonedVoices
       ? this.localVoiceChoices.find(
           (choice) =>
             choice.needsTranscript &&
