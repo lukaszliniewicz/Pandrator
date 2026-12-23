@@ -122,6 +122,11 @@ For cloud providers, distinguish a slow request from provider authentication,
 quota, timeout, and rate-limit failures. For local models, inspect service
 readiness and resource use.
 
+A stage that is already queued or running is not run a second time. Wait for its
+job to finish, or cancel it in **Activity & logs** or with
+`pandrator job cancel`, then run the stage again. The API answers
+`stage_already_running` and gives the job's ID. Exports are not limited this way.
+
 ## Document extraction or cleanup looks wrong
 
 - Confirm that the selected source is the intended original or derived file.

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import re
 import tempfile
@@ -6,6 +8,7 @@ import unittest
 from unittest import mock
 
 from pandrator.logic import sentence_segmenter as sentence_segmenter_module
+from pandrator.web import cli
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
 from pandrator.web.global_settings import GlobalSettingsService
@@ -131,6 +134,17 @@ class AudiobookChunkingIntegrationTests(unittest.TestCase):
         self.assertEqual(350, effective["max_sentence_length"])
         self.assertEqual("qwen3_tts", result["segmentation_budget"]["profile"])
         self.assertEqual(350, result["segmentation_budget"]["target_chars"])
+
+        # The command line refuses a second run of the queued stage too.
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            status = cli.main([
+                "--data-dir", self.temporary.name,
+                "workflow", "run", self.session.id, "prepare_text",
+            ])
+        self.assertEqual(2, status)
+        self.assertIn("Segment narration is already queued or running.", errors.getvalue())
+        self.assertEqual([queued.id], [job.id for job in self.jobs.list()])
 
     def test_prepare_text_uses_captured_sentence_packing_settings(self):
         self._register_clean_text("The captured packing policy must win.")

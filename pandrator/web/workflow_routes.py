@@ -20,7 +20,7 @@ from .subtitle_selection import SubtitleSelectionUnavailable
 from .workflow_handlers import WorkflowHandlers
 from .workflow_resolution import stage_requested_sections
 from .workflow_stage_types import stage_key_from_input
-from .workflows import WorkflowService
+from .workflows import StageAlreadyRunning, WorkflowService
 
 RouteResponse = Response | tuple[Response, int]
 
@@ -43,6 +43,12 @@ def workflow_summary(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+class ErrorResponder(Protocol):
+    def __call__(
+        self, code: str, message: str, status: int, details: Any = None,
+    ) -> RouteResponse: ...
+
+
 class StageHistoryReader(Protocol):
     def __call__(
         self, session: Session, session_id: str, stage_key: str, *,
@@ -57,7 +63,7 @@ class WorkflowRouteContext:
     workflows: WorkflowService
     workflow_handlers: WorkflowHandlers
     require_auth: Callable[[Callable[..., Any]], Callable[..., Any]]
-    error_response: Callable[[str, str, int], RouteResponse]
+    error_response: ErrorResponder
     inline_credential_error: Callable[[dict[str, Any]], RouteResponse | None]
     connection_scope_error: Callable[..., RouteResponse | None]
     jsonify: Callable[[Any], Response]
@@ -240,6 +246,10 @@ def register_workflow_session_routes(
             return error_response("not_found", "Session not found.", 404)
         except SubtitleSelectionUnavailable as error:
             return error_response(error.code, str(error), 409)
+        except StageAlreadyRunning as error:
+            return error_response(
+                error.code, str(error), 409, {"job_id": error.job_id, "stage_key": error.stage_key},
+            )
         except ValueError as error:
             return error_response("stage_unavailable", str(error), 409)
         return context.jsonify(context.job_payload(job)), 202
