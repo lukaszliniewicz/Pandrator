@@ -131,7 +131,8 @@ def stage_audio_impact(
     ``None`` for a stage that cuts no blocks. ``blocks_losing_audio`` of the
     ``blocks_with_audio`` would be written again; ``blocks_same_words`` of those
     would be written again with the same words, one block for one, and may keep
-    their recording. Without audio to lose the text is not segmented. When the
+    their recording. Voice-converted audio is never taken over, so its blocks are
+    not among those. Without audio to lose the text is not segmented. When the
     count cannot be made, ``available`` is false and ``reason`` says why: that
     must not stop the run it describes.
 

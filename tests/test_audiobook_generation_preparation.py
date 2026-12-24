@@ -417,10 +417,16 @@ def test_the_count_before_a_rerun_covers_the_audio_the_run_loses(case):
     # The last block has no audio to lose.
     _stamp_blocks(case, active_blocks()[:3])
     assert count() == counted(3, 1, 1)
-    # Voice-converted audio is lost as well, and is not taken over afterwards.
+    # Voice-converted audio is lost as well, and is not taken over afterwards,
+    # also when it replaced a plain take that is still there.
+    with case.database.session() as unit:
+        unit.execute(update(m.AudioTake).values(is_active=False))
+        unit.commit()
+    assert count() == counted(0, 0, 0)
+    _stamp_blocks(case, active_blocks()[:3])
     for kind, same_words in (("rvc", 0), ("tts_rvc", 0), ("tts", 1)):
         with case.database.session() as unit:
-            unit.execute(update(m.AudioTake).values(kind=kind))
+            unit.execute(update(m.AudioTake).where(m.AudioTake.is_active).values(kind=kind))
             unit.commit()
         assert count() == counted(3, 1, same_words)
 
