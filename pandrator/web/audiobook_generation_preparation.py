@@ -17,6 +17,7 @@ from .settings_policy import RevisionConflict, stable_hash
 from .sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from .source_management import assert_session_idle
 from .speech_plan_context import plan_signature, signature_matches
+from .speech_plan_source import prepared_text_copies
 from .speech_plan_workspace import preparation_guard, selected_text
 
 GUARD_KEY = "_automatic_narration_refresh"
@@ -106,6 +107,17 @@ def _settings_fingerprint(settings: dict) -> str:
     return stable_hash({key: settings.get(key, {}) for key in _SECTIONS})
 
 
+def _source_texts(session, prepared_ids) -> set[str]:
+    """The texts that identical copies of one prepared text were cut from."""
+    return set(
+        session.scalars(
+            select(m.ArtifactEdge.parent_artifact_id).where(
+                m.ArtifactEdge.child_artifact_id.in_(prepared_ids)
+            )
+        )
+    )
+
+
 def _capture_guard(services, session, record, revision, source) -> dict:
     resolved, _ = services.workspace_settings.resolve_in_session(session, record.id, _SECTIONS)
     return {
@@ -159,7 +171,7 @@ def validate_automatic_narration_refresh(
         clean is None
         or clean.state == "deleted"
         or clean.content_hash != guard.get("source_content_hash")
-        or not session.get(m.ArtifactEdge, (clean_id, source.id))
+        or clean_id not in _source_texts(session, prepared_text_copies(session, source))
     ):
         raise RevisionConflict("The source text changed during narration preparation.")
 
@@ -222,16 +234,11 @@ def prepare_audiobook_generation(
                 or "The original block-length setting is unavailable. This plan’s existing blocks have been kept.",
             }
         guard = _capture_guard(services, session, record, revision, source)
-        parent_ids = set(
-            session.scalars(
-                select(m.ArtifactEdge.parent_artifact_id).where(
-                    m.ArtifactEdge.child_artifact_id == source.id
-                )
-            )
-        )
+        copies = prepared_text_copies(session, source)
+        parent_ids = _source_texts(session, copies)
 
     selected = selected_text(services, session_id)
-    if not selected or selected.get("artifact_id") != source_id:
+    if not selected or selected.get("artifact_id") not in copies:
         return {
             **response,
             "status": "preserved",

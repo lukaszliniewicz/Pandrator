@@ -119,7 +119,7 @@ def source_plan_settings(session: Session, artifact: Artifact | None) -> dict[st
     return settings
 
 
-def _prepared_text_copies(session: Session, artifact: Artifact | None) -> frozenset[str]:
+def prepared_text_copies(session: Session, artifact: Artifact | None) -> frozenset[str]:
     """The session's prepared texts with the content of this one, itself included."""
     stored = session.get(Artifact, artifact.id) if artifact is not None else None
     if (
@@ -153,7 +153,7 @@ def signature_reader(
 
     def read() -> dict[str, Any] | None:
         if not cache:
-            copies = _prepared_text_copies(session, artifact)
+            copies = prepared_text_copies(session, artifact)
             cache.append(
                 {"copies": copies} if copies else source_signatures(session, artifact)
             )

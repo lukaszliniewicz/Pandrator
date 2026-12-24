@@ -558,6 +558,12 @@ def test_an_identical_copy_of_the_prepared_text_keeps_the_plan(case):
     choose(first)
     status = speech_plan_status(case.services, case.record.id, summary=True)
     assert status["items"][0]["compatible"] is True
+    # Another block length still cuts the text again before generating.
+    case.revision_id = state(case)["active"]
+    switch(case, BREEZE)
+    queued = prepare(case)
+    assert (queued["status"], queued["target_chars"]) == ("queued", 450)
+    assert execute(case, queued)["generation_plan_revision_id"] != case.revision_id
 
     case.source_path.write_text("Another narrator describes the village.", encoding="utf-8")
     run()
