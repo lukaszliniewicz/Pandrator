@@ -19,6 +19,7 @@ from pandrator.web import plan_blocks
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.accounts.execution_actor import UserActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
+from pandrator.web.artifact_selection import choose_artifact
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.audiobook_generation_preparation import (
     GUARD_KEY,
@@ -36,7 +37,7 @@ from pandrator.web.sessions import SessionService
 from pandrator.web.settings_policy import RevisionConflict
 from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from pandrator.web.speech_plan_context import plan_signature
-from pandrator.web.speech_plan_workspace import selected_text
+from pandrator.web.speech_plan_workspace import selected_text, speech_plan_status
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from pandrator.web.workflows import WorkflowService
 from pandrator.web.workspace import GenerationService
@@ -539,6 +540,29 @@ def test_a_prepared_text_is_compared_by_the_settings_it_was_cut_with(case, monke
     # A plan that was not made with the text's own settings proves nothing.
     rewrite(settings_hash="another run")
     assert freshness()[0] == ["settings_unverifiable"]
+
+
+def test_an_identical_copy_of_the_prepared_text_keeps_the_plan(case):
+    def choose(artifact_id):
+        with case.database.immediate_session() as unit:
+            choose_artifact(unit, case.record.id, "prepare_text", artifact_id)
+        return case.handlers.refresh_generation_plan(case.record.id, {})
+
+    def run():
+        payload = case.services.workflows.resolve_stage(case.record.id, "prepare_text").payload
+        return case.handlers.prepare_text(payload, lambda *_: None, threading.Event())
+
+    first = case.initial_result["artifact_id"]
+    second = run()["artifact_id"]
+    assert first != second
+    choose(first)
+    status = speech_plan_status(case.services, case.record.id, summary=True)
+    assert status["items"][0]["compatible"] is True
+
+    case.source_path.write_text("Another narrator describes the village.", encoding="utf-8")
+    run()
+    with pytest.raises(RevisionConflict, match="differs from the speech plan"):
+        choose(first)
 
 
 def test_the_first_preparation_has_no_audio_reuse_key(case):

@@ -16,6 +16,7 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .logical_passages import source_passages
@@ -118,15 +119,44 @@ def source_plan_settings(session: Session, artifact: Artifact | None) -> dict[st
     return settings
 
 
+def _prepared_text_copies(session: Session, artifact: Artifact | None) -> frozenset[str]:
+    """The session's prepared texts with the content of this one, itself included."""
+    stored = session.get(Artifact, artifact.id) if artifact is not None else None
+    if (
+        stored is None
+        or stored.role != "prepared_text"
+        or stored.state == "deleted"
+        or not (stored.session_id and stored.content_hash)
+    ):
+        return frozenset()
+    return frozenset(
+        session.scalars(
+            select(Artifact.id).where(
+                Artifact.session_id == stored.session_id,
+                Artifact.role == "prepared_text",
+                Artifact.content_hash == stored.content_hash,
+                Artifact.state != "deleted",
+            )
+        )
+    )
+
+
 def signature_reader(
     session: Session, artifact: Artifact | None
 ) -> Callable[[], dict[str, Any] | None]:
-    """A callable that reads the current signatures once, when a comparison needs them."""
+    """A callable that reads the current signatures once, when a comparison needs them.
+
+    A prepared narration text has no signatures. Its ``copies`` are read instead:
+    preparing an unchanged text again stores the same content as another artifact.
+    """
     cache: list[dict[str, Any] | None] = []
 
     def read() -> dict[str, Any] | None:
         if not cache:
-            cache.append(source_signatures(session, artifact))
+            copies = _prepared_text_copies(session, artifact)
+            cache.append(
+                {"copies": copies} if copies else source_signatures(session, artifact)
+            )
         return cache[0]
 
     return read
@@ -156,10 +186,10 @@ def plan_source_compatibility(
     """How a plan revision's source relates to the current one.
 
     ``exact``: the same artifact and content hash, or the same text and timing
-    in another artifact. ``timing_only``: the same text with different cue
-    windows. ``incompatible``: anything else. A revision without a recorded
-    source artifact keeps the old "compatible" reading; a revision without
-    signatures can only reach ``exact`` or ``incompatible``.
+    in another artifact, or a copy of the same prepared text. ``timing_only``:
+    the same text with different cue windows. ``incompatible``: anything else. A
+    revision without a recorded source artifact keeps the old "compatible"
+    reading; a revision without signatures can only reach ``exact`` or ``incompatible``.
 
     ``current_signatures`` may be a callable, which is read only when the exact
     identity does not already settle the answer.
@@ -178,6 +208,8 @@ def plan_source_compatibility(
     ):
         return "exact"
     signatures = current_signatures() if callable(current_signatures) else current_signatures
+    if stored_id in (_field(signatures, "copies") or ()):
+        return "exact"
     stored_text = settings.get("_source_text_signature")
     stored_timing = settings.get("_source_timing_signature")
     current_text = _field(signatures, "text")
