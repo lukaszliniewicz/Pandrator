@@ -74,8 +74,8 @@ def _shared_cut(
 
 def _spoken_blocks_with_audio(
     session: Session, session_id: str
-) -> tuple[str | None, dict[str, str]]:
-    """The active revision, and the words of each of its blocks that has audio."""
+) -> tuple[str | None, dict[str, tuple[str, str]]]:
+    """The active revision, and the words and kind of take of its blocks with audio."""
     active_id = session.scalar(
         select(GenerationPlan.active_revision_id).where(GenerationPlan.session_id == session_id)
     )
@@ -84,20 +84,19 @@ def _spoken_blocks_with_audio(
     listing = generation_revision_blocks_table
     blocks = generation_blocks_table
     rows = session.execute(
-        select(blocks.c.id, blocks.c.optimized_text, blocks.c.text)
+        select(blocks.c.id, blocks.c.optimized_text, blocks.c.text, AudioTake.kind)
         .join(listing, listing.c.block_id == blocks.c.id)
         .join(AudioTake, AudioTake.generation_segment_id == blocks.c.id)
         .join(Artifact, Artifact.id == AudioTake.artifact_id)
         .where(
             listing.c.revision_id == active_id,
             listing.c.removed.is_(False),
-            AudioTake.kind == "tts",
             AudioTake.is_active.is_(True),
             AudioTake.status == "completed",
             Artifact.state != "deleted",
         )
     )
-    return str(active_id), {row.id: row.optimized_text or row.text for row in rows}
+    return str(active_id), {row.id: (row.optimized_text or row.text, row.kind) for row in rows}
 
 
 def _counted(with_audio: int, losing: int, same_words: int) -> dict[str, Any]:
@@ -228,6 +227,7 @@ def _count(
         for block_id in losing
         if len(lineage[block_id]) == 1
         and parents[lineage[block_id][0]] == 1
-        and words.get(lineage[block_id][0]) == voiced[block_id]
+        # Only a plain TTS take is taken over; voice-converted audio is not.
+        and voiced[block_id] == (words.get(lineage[block_id][0]), "tts")
     )
     return _counted(len(voiced), len(losing), same_words)

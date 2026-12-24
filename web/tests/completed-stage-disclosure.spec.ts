@@ -274,21 +274,26 @@ test('running Segment narration again says which edits and audio stay behind', a
   // The answer to the first confirmation is not shown in the second.
   await runAgain('Segment narration');
   await expect.poll(() => counts.length).toBe(2);
-  await counts[0]({
-    available: true,
-    blocks_with_audio: 9,
-    blocks_losing_audio: 9,
-    blocks_same_words: 0
-  });
   await counts[1]({
     available: true,
     blocks_with_audio: 40,
     blocks_losing_audio: 5,
     blocks_same_words: 2
   });
-  await expect(audio).toHaveText(
-    'Up to 5 of the 40 blocks with audio would be written again and need new audio. 2 of them will have the same words, and the audio is kept where it still fits.'
-  );
+  const counted =
+    'Up to 5 of the 40 blocks with audio would be written again and need new audio. 2 of them will have the same words, and the audio is kept where it still fits.';
+  await expect(audio).toHaveText(counted);
+  const late = page.waitForResponse('**/stages/*/impact?audio=1');
+  await counts[0]({
+    available: true,
+    blocks_with_audio: 9,
+    blocks_losing_audio: 9,
+    blocks_same_words: 0
+  });
+  await (await late).finished();
+  // Give the page time to show the late answer, if it would.
+  await page.waitForTimeout(250);
+  await expect(audio).toHaveText(counted);
   await expect(run).toHaveText('Run and switch when ready');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 

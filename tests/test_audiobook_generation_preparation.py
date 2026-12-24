@@ -12,7 +12,7 @@ from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from pandrator.web import models as m
 from pandrator.web import plan_blocks
@@ -417,6 +417,12 @@ def test_the_count_before_a_rerun_covers_the_audio_the_run_loses(case):
     # The last block has no audio to lose.
     _stamp_blocks(case, active_blocks()[:3])
     assert count() == counted(3, 1, 1)
+    # Voice-converted audio is lost as well, and is not taken over afterwards.
+    for kind, same_words in (("rvc", 0), ("tts_rvc", 0), ("tts", 1)):
+        with case.database.session() as unit:
+            unit.execute(update(m.AudioTake).values(kind=kind))
+            unit.commit()
+        assert count() == counted(3, 1, same_words)
 
     lines[2] = "The third passage now follows a stranger across the bridge."
     lines[3] = "The fourth passage closes with the village awake all night."
