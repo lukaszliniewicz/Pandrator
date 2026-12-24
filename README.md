@@ -40,7 +40,7 @@ Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.20.5 / Manager 0.9.34
 
 ## New in 0.20.5
 
-- **Preparing narration again keeps your corrections.** Blocks you edited by hand and spoken forms you reviewed stay, with their audio, where the source text has not changed.
+- **Preparing narration again keeps your corrections.** Blocks you edited by hand and spoken forms you reviewed stay, with their audio, where the source text has not changed and brings no spoken form or speech markup of its own.
 - **A stage that is already queued or running is not started twice**, for example from a second browser tab.
 - **Captions without text are left out of SRT files**, and the rest are numbered without gaps.
 
