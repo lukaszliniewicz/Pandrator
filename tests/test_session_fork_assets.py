@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, func, select
 
 from pandrator.web.jobs import JobQueue
 from pandrator.web.logical_passages import attach_passages, stored_passages
@@ -16,9 +16,11 @@ from pandrator.web.models import (
     MediaEditPlan,
     MediaEditPlanRevision,
     Segment,
+    SegmentLineage,
     SessionRecord,
     SessionSetting,
     SubtitleEvidence,
+    TimedWord,
 )
 from pandrator.web.session_forks import SessionForkService
 from pandrator.web.subtitle_review import SubtitleReviewService
@@ -573,3 +575,115 @@ def test_language_project_branches_keep_the_pinned_edited_media(fork_case):
             assert branch["translation_status"] == "ready"
             media_ids.add(media.id)
     assert len(media_ids) == 2
+
+
+def _spoken_words(case):
+    """Give the transcription and the correction words, and tie their captions together."""
+    with case.database.session() as session:
+        revisions = [
+            session.get(Artifact, artifact.id).metadata_json["revision_id"]
+            for artifact in (case.transcription, case.correction)
+        ]
+        captions = [
+            session.scalars(
+                select(Segment).where(Segment.revision_id == revision).order_by(Segment.ordinal)
+            ).first()
+            for revision in revisions
+        ]
+        for revision, caption in zip(revisions, captions, strict=True):
+            session.add_all(
+                TimedWord(
+                    revision_id=revision,
+                    # A word between two captions belongs to none.
+                    segment_id=caption.id if ordinal % 3 else None,
+                    ordinal=ordinal,
+                    text=f"słowo {ordinal}",
+                    start_ms=ordinal * 10,
+                    end_ms=ordinal * 10 + 9,
+                    speaker="Ada" if ordinal % 2 else None,
+                    confidence=0.5 if ordinal % 2 else None,
+                    metadata_json={"source": "dźwięk", "rank": ordinal},
+                )
+                for ordinal in range(300)
+            )
+        if session.get(SegmentLineage, (captions[0].id, captions[1].id)) is None:
+            session.add(
+                SegmentLineage(
+                    parent_segment_id=captions[0].id, child_segment_id=captions[1].id, sequence=3
+                )
+            )
+    return revisions
+
+
+def _words(session, revision_id):
+    captions = {
+        row.id: row.ordinal
+        for row in session.scalars(select(Segment).where(Segment.revision_id == revision_id))
+    }
+    return [
+        (
+            word.ordinal,
+            captions[word.segment_id] if word.segment_id else None,
+            word.text,
+            word.start_ms,
+            word.end_ms,
+            word.speaker,
+            word.confidence,
+            word.metadata_json,
+        )
+        for word in session.scalars(
+            select(TimedWord)
+            .where(TimedWord.revision_id == revision_id)
+            .order_by(TimedWord.ordinal)
+        )
+    ]
+
+
+def test_a_branch_gets_every_word_tied_to_its_own_captions(fork_case):
+    case = fork_case
+    _edited_fixture(case)
+    revisions = _spoken_words(case)
+    statements = []
+
+    def record(_connection, _cursor, statement, _parameters, _context, _many):
+        statements.append(statement.strip())
+
+    event.listen(case.database.engine, "before_cursor_execute", record)
+    try:
+        result = _fork(case, target_language="de")
+    finally:
+        event.remove(case.database.engine, "before_cursor_execute", record)
+    with case.database.session() as session:
+        copies = [
+            session.get(Artifact, result.artifact_id_map[artifact.id]).metadata_json["revision_id"]
+            for artifact in (case.transcription, case.correction)
+        ]
+        assert not set(copies) & set(revisions)
+        for original, copy in zip(revisions, copies, strict=True):
+            words = _words(session, copy)
+            assert len(words) == 300
+            assert words == _words(session, original)
+            ids = session.scalars(
+                select(TimedWord.id)
+                .where(TimedWord.revision_id == copy)
+                .order_by(TimedWord.ordinal)
+            ).all()
+            # Neighbours in the transcript are neighbours in the index.
+            assert ids == sorted(ids)
+        original_links, copied_links = (
+            session.scalars(
+                select(SegmentLineage.sequence)
+                .join(Segment, Segment.id == SegmentLineage.parent_segment_id)
+                .where(Segment.revision_id == parent)
+            ).all()
+            for parent in (revisions[0], copies[0])
+        )
+        assert copied_links == original_links != []
+        copied_revisions = session.scalar(
+            select(func.count(DocumentRevision.id))
+            .join(Document, Document.id == DocumentRevision.document_id)
+            .where(Document.session_id == result.record.id)
+        )
+    # One statement for each copied revision, however long the recording is.
+    word_inserts = [s for s in statements if s.startswith("INSERT INTO timed_words")]
+    assert len(word_inserts) == copied_revisions
