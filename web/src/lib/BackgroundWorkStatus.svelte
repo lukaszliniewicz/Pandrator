@@ -30,9 +30,11 @@
         ? 'stopped'
         : worker.process?.pid && worker.health?.state === 'healthy'
           ? 'healthy'
-          : worker.process?.pid && worker.health?.state === 'unhealthy'
-            ? 'unhealthy'
-            : 'unknown'
+          : worker.process?.pid && worker.health?.state === 'degraded'
+            ? 'slow'
+            : worker.process?.pid && worker.health?.state === 'unhealthy'
+              ? 'unhealthy'
+              : 'unknown'
   );
 
   $effect(() => {
@@ -77,6 +79,8 @@
         indicate free capacity.
       {:else if workerState === 'stopped'}Worker is stopped. Queued jobs need a
         running worker.
+      {:else if workerState === 'slow'}Worker is running but slow to answer. The
+        computer may be busy.
       {:else if workerState === 'unhealthy'}Worker is not healthy. Check setup
         and activity logs.
       {:else}Worker health is unknown. Check setup if queued work does not

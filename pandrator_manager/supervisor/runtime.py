@@ -13,9 +13,11 @@ import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from http.client import HTTPException
 from pathlib import Path
 from typing import BinaryIO
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 import psutil
@@ -37,6 +39,28 @@ from ..processes.identity import (
 from ..processes.runner import CommandRunner
 from ..state import ManagerStore
 
+# A live process that does not answer in time is slow, not dead: a busy disk or
+# swapped-out memory can stall it for longer than several probes. It is
+# restarted only after this long without a good answer.
+UNRESPONSIVE_RESTART_SECONDS = 120.0
+# A probe holds the supervisor's lock until it times out, so a silent service is
+# asked less often.
+DEGRADED_PROBE_SECONDS = 5.0
+# The most that one gap between two probes adds to a silence. Starting another
+# service can hold the lock for minutes in which nobody asked this one.
+SILENCE_GAP_SECONDS = 15.0
+
+
+def _failure_kind(error: BaseException) -> str:
+    """Name a failed probe: no answer in time, nobody listening, or a wrong answer."""
+
+    if isinstance(error, HTTPError):
+        return "invalid"
+    reason = error.reason if isinstance(error, URLError) else error
+    if isinstance(reason, TimeoutError):
+        return "timeout"
+    return "refused" if isinstance(reason, OSError) else "invalid"
+
 
 @dataclass(slots=True)
 class _RuntimeProcess:
@@ -49,6 +73,14 @@ class _RuntimeProcess:
     health_failures: int = 0
     last_persisted_service: ManagedService | None = None
     last_persisted_monotonic: float | None = None
+    # The first failed probe since the last good answer, and how long the service
+    # has been silent since then.
+    silent_since_at: str = ""
+    silent_seconds: float = 0.0
+    # When the last failed probe returned.
+    probed_monotonic: float = 0.0
+    # Set while the service is degraded; readers get this instead of a probe.
+    degraded_health: HealthResult | None = None
 
 
 @dataclass(slots=True)
@@ -341,10 +373,14 @@ class ProcessSupervisor:
                     (probe.host, int(probe.port)),
                     timeout=probe.timeout_seconds,
                 ):
-                    state = HealthState.HEALTHY
-            except OSError:
-                state = HealthState.UNHEALTHY
-            return HealthResult(state=state, service_id=spec.service_id)
+                    pass
+            except OSError as error:
+                return HealthResult(
+                    state=HealthState.UNHEALTHY,
+                    service_id=spec.service_id,
+                    details={"failure": _failure_kind(error)},
+                )
+            return HealthResult(state=HealthState.HEALTHY, service_id=spec.service_id)
 
         assert probe.url is not None
         try:
@@ -388,11 +424,19 @@ class ProcessSupervisor:
                     if key in payload
                 },
             )
-        except (URLError, OSError, ValueError, TypeError, json.JSONDecodeError) as error:
+        except (
+            URLError,
+            OSError,
+            HTTPException,
+            ValueError,
+            TypeError,
+            json.JSONDecodeError,
+        ) as error:
             return HealthResult(
                 state=HealthState.UNHEALTHY,
                 service_id=spec.service_id,
                 message=str(error),
+                details={"failure": _failure_kind(error)},
             )
 
     def _service_snapshot(
@@ -880,9 +924,14 @@ class ProcessSupervisor:
                         service
                     )
                 else:
-                    snapshots.append(
-                        self._service_snapshot(runtime, self._health(spec))
+                    # Probing a silent service again would hold the lock for
+                    # its whole timeout; the monitor's last answer will do.
+                    health = (
+                        runtime.degraded_health.model_copy(deep=True)
+                        if runtime.degraded_health is not None
+                        else self._health(spec)
                     )
+                    snapshots.append(self._service_snapshot(runtime, health))
         return snapshots
 
     def _component_slot_removal_safe_locked(self, component_id: str) -> bool:
@@ -973,6 +1022,13 @@ class ProcessSupervisor:
                     )
                     continue
                 exited = process is None
+                if (
+                    not exited
+                    and runtime.degraded_health is not None
+                    and time.monotonic() - runtime.probed_monotonic
+                    < DEGRADED_PROBE_SECONDS
+                ):
+                    continue
                 health = (
                     HealthResult(
                         state=HealthState.UNHEALTHY,
@@ -982,8 +1038,11 @@ class ProcessSupervisor:
                     if exited
                     else self._health(runtime.spec)
                 )
+                returned = time.monotonic()
+                runtime.degraded_health = None
                 if not exited and health.state == HealthState.HEALTHY:
                     runtime.health_failures = 0
+                    runtime.silent_since_at = ""
                     if (
                         now - runtime.started_monotonic
                         >= runtime.spec.restart.stable_after_seconds
@@ -995,7 +1054,36 @@ class ProcessSupervisor:
                     )
                     continue
                 runtime.health_failures += 1
-                if (
+                if not runtime.silent_since_at:
+                    runtime.silent_since_at = datetime.now(timezone.utc).isoformat()
+                    runtime.silent_seconds = 0.0
+                else:
+                    runtime.silent_seconds += min(
+                        returned - runtime.probed_monotonic, SILENCE_GAP_SECONDS
+                    )
+                runtime.probed_monotonic = returned
+                reason = health.message
+                if not exited and health.details.get("failure") == "timeout":
+                    if runtime.silent_seconds < UNRESPONSIVE_RESTART_SECONDS:
+                        # Only refused or wrong answers in a row count towards
+                        # the threshold; the silence keeps its first moment.
+                        runtime.health_failures = 0
+                        runtime.degraded_health = HealthResult(
+                            state=HealthState.DEGRADED,
+                            service_id=service_id,
+                            message="No answer yet; the process is running.",
+                            details={
+                                "failure": "timeout",
+                                "since": runtime.silent_since_at,
+                            },
+                        )
+                        self._save_runtime_service(
+                            runtime,
+                            self._service_snapshot(runtime, runtime.degraded_health),
+                        )
+                        continue
+                    reason = f"No answer for {int(runtime.silent_seconds)} seconds."
+                elif (
                     not exited
                     and runtime.health_failures
                     < runtime.spec.restart.health_failure_threshold
@@ -1018,7 +1106,7 @@ class ProcessSupervisor:
                 self._schedule_restart(
                     runtime.spec,
                     runtime.restart_count,
-                    reason=health.message,
+                    reason=reason,
                     health_failures=runtime.health_failures,
                 )
 

@@ -1869,7 +1869,9 @@ def hydrate_tts_settings(
             health = str((managed.get("health") or {}).get("state") or "stopped")
             if not endpoint:
                 raise RuntimeError(f"The managed local {selected_value} service has no endpoint.")
-            if health != "healthy":
+            # A degraded service is running but slow to answer; the request
+            # that follows has its own timeout.
+            if health not in {"healthy", "degraded"}:
                 raise RuntimeError(
                     f"The managed local {selected_value} service is {health}. "
                     "Start it in Providers & Services before generating audio."

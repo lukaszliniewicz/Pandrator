@@ -86,7 +86,7 @@ def _runtime_state(
         if health_state == "starting":
             return "starting", "Starting", True
         if health_state == "degraded":
-            return "degraded", "Running with warnings", True
+            return "degraded", "Slow to answer", True
         if health_state == "unhealthy":
             return "unhealthy", "Not responding", True
         if health_state == "failed":

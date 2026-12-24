@@ -762,7 +762,8 @@ def main(argv: list[str] | None = None) -> int:
                         service
                         for service in client.services()
                         if service["id"] == "pandrator.api"
-                        and (service.get("health") or {}).get("state") == "healthy"
+                        and (service.get("health") or {}).get("state")
+                        in {"healthy", "degraded"}
                     ),
                     None,
                 )

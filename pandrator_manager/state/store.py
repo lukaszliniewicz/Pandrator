@@ -972,6 +972,37 @@ class ManagerStore:
             for row in rows
         ]
 
+    def latest_service_events(
+        self, event_type: str, *, since: datetime
+    ) -> dict[str, ManagerEvent]:
+        """Return each service's newest event of one type from a recent period."""
+
+        with self.transaction() as connection:
+            rows = connection.execute(
+                """
+                SELECT cursor, event_type, operation_id, component_id,
+                       service_id, payload_json, created_at
+                FROM events WHERE cursor IN (
+                    SELECT MAX(cursor) FROM events
+                    WHERE event_type=? AND created_at>=? AND service_id IS NOT NULL
+                    GROUP BY service_id
+                )
+                """,
+                (event_type, _timestamp(since)),
+            ).fetchall()
+        return {
+            row["service_id"]: ManagerEvent(
+                cursor=int(row["cursor"]),
+                event_type=row["event_type"],
+                operation_id=row["operation_id"],
+                component_id=row["component_id"],
+                service_id=row["service_id"],
+                payload=json.loads(row["payload_json"]),
+                created_at=datetime.fromtimestamp(row["created_at"], timezone.utc),
+            )
+            for row in rows
+        }
+
     def event_bounds(self) -> tuple[int | None, int | None]:
         with self.transaction() as connection:
             row = connection.execute(

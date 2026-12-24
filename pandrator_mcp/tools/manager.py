@@ -424,6 +424,15 @@ def manager_plan_projection(
     }
 
 
+def _restart_projection(value: object) -> dict[str, str] | None:
+    if not isinstance(value, dict):
+        return None
+    return {
+        "at": _text(value.get("at"), 80),
+        "reason": _text(value.get("reason")),
+    }
+
+
 def _runtime_projection(
     payload: dict[str, Any],
     *,
@@ -467,6 +476,9 @@ def _runtime_projection(
                     "restart_count": max(
                         0,
                         int(item.get("restart_count") or 0),
+                    ),
+                    "last_unrequested_restart": _restart_projection(
+                        item.get("last_unrequested_restart")
                     ),
                 }
             )

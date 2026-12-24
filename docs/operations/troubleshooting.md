@@ -101,6 +101,12 @@ not silently rewritten by repairing a parent directory.
 - Include the component ID, compute backend, quantization, and diagnostics in a
   support request.
 
+**Slow to answer** means that the service is running but has not answered
+Manager's checks in time, usually because the disk is busy or memory is short.
+Manager waits two minutes for an answer before it restarts the service. One that
+has stopped, or refuses connections, is restarted within seconds. For a week
+after such a restart, the service's card shows when it happened and why.
+
 Do not hand-edit a managed virtual environment or active runtime slot unless
 you are debugging source code and are prepared to discard it.
 
