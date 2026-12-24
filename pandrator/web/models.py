@@ -51,7 +51,7 @@ from .accounts.resource_grant_models import (
 from .accounts.resource_grant_models import BrowserAuthProjectGrant as BrowserAuthProjectGrant
 from .accounts.resource_grant_models import BrowserAuthWorkspaceGrant as BrowserAuthWorkspaceGrant
 from .accounts.workspace_models import WorkspaceInvitation as WorkspaceInvitation
-from .model_base import Base, new_id, utcnow
+from .model_base import Base, new_id, new_ordered_id, utcnow
 from .projects.models import Project as Project
 from .projects.models import ProjectMembership as ProjectMembership
 from .projects.speech_reference_models import ProjectSpeechReference as ProjectSpeechReference
@@ -988,7 +988,7 @@ class DocumentRevision(Base):
 class Segment(Base):
     __tablename__ = "segments"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_ordered_id)
     revision_id: Mapped[str] = mapped_column(
         ForeignKey("document_revisions.id", ondelete="CASCADE"),
         nullable=False,
@@ -1027,7 +1027,7 @@ class SegmentLineage(Base):
 class TimedWord(Base):
     __tablename__ = "timed_words"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_ordered_id)
     revision_id: Mapped[str] = mapped_column(
         ForeignKey("document_revisions.id", ondelete="CASCADE"),
         nullable=False,

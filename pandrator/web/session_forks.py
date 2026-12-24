@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from collections import deque
-from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
+from sqlalchemy import insert, select, text
 from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.srt_utils import parse_srt
@@ -38,6 +38,7 @@ from .models import (
     SubtitleEvidence,
     TimedWord,
     new_id,
+    new_ordered_id,
 )
 from .projects.artifact_identity import resolve_artifact_ownership
 from .projects.source_identity import validate_source_attachment
@@ -49,6 +50,52 @@ if TYPE_CHECKING:
 
 CHECKPOINT_STAGES = ("transcription", "correction", "translation")
 CHECKPOINT_RANK = {stage: index for index, stage in enumerate(CHECKPOINT_STAGES)}
+
+
+def _copy_json(value: Any) -> Any:
+    """Copy the value of a JSON column.
+
+    A subtitle's metadata holds its whole text in passages, and each language copies
+    it more than once; ``deepcopy`` took several times as long.
+    """
+    return json.loads(json.dumps(value))
+
+
+def _copy_timed_words(
+    session: Session, source_revision_id: str, revision_id: str, segment_ids: dict[str, str]
+) -> None:
+    """Copy a revision's words, tied to the copied captions, inside the database.
+
+    A long transcript has tens of thousands of words, copied for every language
+    while the database is locked: as objects they took most of that time.
+    """
+    replaced = {
+        "id": "new_ordered_id()",
+        "revision_id": ":revision_id",
+        "segment_id": "copied.new_id",
+    }
+    names = [column.name for column in TimedWord.__table__.columns]
+    session.flush()
+    session.execute(
+        text(
+            f"""
+            INSERT INTO timed_words ({", ".join(names)})
+            WITH copied(old_id, new_id) AS MATERIALIZED (
+                SELECT key, value FROM json_each(:segment_ids)
+            )
+            SELECT {", ".join(replaced.get(name, f"word.{name}") for name in names)}
+            FROM timed_words AS word
+            LEFT JOIN copied ON copied.old_id = word.segment_id
+            WHERE word.revision_id = :source_revision_id
+            ORDER BY word.ordinal
+            """
+        ),
+        {
+            "segment_ids": json.dumps(segment_ids),
+            "revision_id": revision_id,
+            "source_revision_id": source_revision_id,
+        },
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,8 +203,9 @@ class SessionForkService:
         str,
         str | None,
         list[dict[str, Any]],
-        list[TimedWord],
+        str | None,
     ]:
+        """What the copied checkpoint is made of; last, the revision to copy its words from."""
         metadata = dict(artifact.metadata_json or {})
         revision_id = str(metadata.get("revision_id") or "")
         if revision_id and session is not None:
@@ -176,13 +224,6 @@ class SessionForkService:
                         .order_by(Segment.ordinal)
                     ).all()
                 )
-                words = list(
-                    session.scalars(
-                        select(TimedWord)
-                        .where(TimedWord.revision_id == revision.id)
-                        .order_by(TimedWord.ordinal)
-                    ).all()
-                )
                 return (
                     document.language,
                     revision.reviewed,
@@ -197,11 +238,11 @@ class SessionForkService:
                             "end_ms": item.end_ms,
                             "text": item.text,
                             "speaker": item.speaker,
-                            "metadata_json": deepcopy(item.metadata_json or {}),
+                            "metadata_json": _copy_json(item.metadata_json or {}),
                         }
                         for item in segments
                     ],
-                    words,
+                    revision.id,
                 )
 
         if source_path.suffix.lower() != ".srt":
@@ -227,7 +268,7 @@ class SessionForkService:
                 }
                 for index, item in enumerate(parsed)
             ],
-            [],
+            None,
         )
 
     @staticmethod
@@ -436,7 +477,7 @@ class SessionForkService:
                 copied_setting = SessionSetting(
                     session_id=record.id,
                     section=setting.section,
-                    value_json=deepcopy(setting.value_json or {}),
+                    value_json=_copy_json(setting.value_json or {}),
                 )
                 session.add(copied_setting)
                 if copied_setting.section == "translation":
@@ -450,7 +491,7 @@ class SessionForkService:
                 session.add(
                     OutcomePlan(
                         session_id=record.id,
-                        value_json=deepcopy(outcome.value_json or {}),
+                        value_json=_copy_json(outcome.value_json or {}),
                     )
                 )
 
@@ -500,7 +541,7 @@ class SessionForkService:
                     revision_content_hash,
                     revision_settings_hash,
                     segments,
-                    words,
+                    words_revision_id,
                 ) = (
                     prepared_files.revision_records[artifact.id]
                     if prepared_files is not None
@@ -540,7 +581,7 @@ class SessionForkService:
                         and original_document.session_id == source_session_id
                         and original_document.stage == artifact.role
                     ):
-                        revision.attribution_json = deepcopy(
+                        revision.attribution_json = _copy_json(
                             original_revision.attribution_json
                         )
                 new_segments: list[Segment] = []
@@ -553,7 +594,7 @@ class SessionForkService:
                         end_ms=item["end_ms"],
                         text=str(item["text"]),
                         speaker=item["speaker"],
-                        metadata_json=deepcopy(item["metadata_json"]),
+                        metadata_json=_copy_json(item["metadata_json"]),
                     )
                     session.add(segment)
                     new_segments.append(segment)
@@ -561,23 +602,9 @@ class SessionForkService:
                 for item, segment in zip(segments, new_segments, strict=True):
                     if item["source_id"]:
                         old_to_new_segments[str(item["source_id"])] = segment.id
-                for word in words:
-                    session.add(
-                        TimedWord(
-                            revision_id=revision.id,
-                            segment_id=(
-                                old_to_new_segments.get(str(word.segment_id))
-                                if word.segment_id
-                                else None
-                            ),
-                            ordinal=word.ordinal,
-                            text=word.text,
-                            start_ms=word.start_ms,
-                            end_ms=word.end_ms,
-                            speaker=word.speaker,
-                            confidence=word.confidence,
-                            metadata_json=deepcopy(word.metadata_json or {}),
-                        )
+                if words_revision_id is not None:
+                    _copy_timed_words(
+                        session, words_revision_id, revision.id, old_to_new_segments
                     )
                 document.active_revision_id = revision.id
 
@@ -593,7 +620,7 @@ class SessionForkService:
                     )
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     link_or_copy(source_path, destination)
-                metadata = deepcopy(artifact.metadata_json or {})
+                metadata = _copy_json(artifact.metadata_json or {})
                 metadata.update(
                     {
                         "document_id": document.id,
@@ -608,7 +635,7 @@ class SessionForkService:
                     metadata["source_artifact_id"] = previous_artifact_id
                 passage_rows = stored_passages(artifact)
                 if passage_rows is not None:
-                    packet = deepcopy((artifact.metadata_json or {})["logical_passages"])
+                    packet = _copy_json((artifact.metadata_json or {})["logical_passages"])
                     packet["display_revision_id"] = revision.id
                     packet["copied_from_artifact_id"] = artifact.id
                     packet.pop("speech_source_revision_id", None)
@@ -681,7 +708,7 @@ class SessionForkService:
                     content_hash=original.content_hash,
                     reviewed=original.reviewed,
                     settings_hash=original.settings_hash,
-                    attribution_json=deepcopy(original.attribution_json),
+                    attribution_json=_copy_json(original.attribution_json),
                     created_at=original.created_at,
                 )
                 session.add(revision)
@@ -693,6 +720,7 @@ class SessionForkService:
                     .order_by(Segment.ordinal)
                 ).all():
                     clone = Segment(
+                        id=new_ordered_id(),
                         revision_id=revision.id,
                         ordinal=segment.ordinal,
                         node_kind=segment.node_kind,
@@ -700,31 +728,11 @@ class SessionForkService:
                         end_ms=segment.end_ms,
                         text=segment.text,
                         speaker=segment.speaker,
-                        metadata_json=deepcopy(segment.metadata_json or {}),
+                        metadata_json=_copy_json(segment.metadata_json or {}),
                     )
                     session.add(clone)
-                    session.flush()
                     old_to_new_segments[segment.id] = clone.id
-                for word in session.scalars(
-                    select(TimedWord)
-                    .where(TimedWord.revision_id == original.id)
-                    .order_by(TimedWord.ordinal)
-                ).all():
-                    session.add(
-                        TimedWord(
-                            revision_id=revision.id,
-                            segment_id=old_to_new_segments.get(word.segment_id)
-                            if word.segment_id
-                            else None,
-                            ordinal=word.ordinal,
-                            text=word.text,
-                            start_ms=word.start_ms,
-                            end_ms=word.end_ms,
-                            speaker=word.speaker,
-                            confidence=word.confidence,
-                            metadata_json=deepcopy(word.metadata_json or {}),
-                        )
-                    )
+                _copy_timed_words(session, original.id, revision.id, old_to_new_segments)
                 if not auxiliary:
                     document.active_revision_id = revision.id
                 return revision.id
@@ -789,7 +797,7 @@ class SessionForkService:
                     )
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     link_or_copy(original_path, destination)
-                metadata = deepcopy(original.metadata_json or {})
+                metadata = _copy_json(original.metadata_json or {})
                 old_revision_id = str(metadata.get("revision_id") or "")
                 if old_revision_id:
                     linked_revision = session.get(DocumentRevision, old_revision_id)
@@ -895,10 +903,10 @@ class SessionForkService:
                     ),
                     duration_ms=active_edit.duration_ms,
                     instructions=active_edit.instructions,
-                    keep_ranges_json=deepcopy(active_edit.keep_ranges_json or []),
-                    cues_json=deepcopy(active_edit.cues_json or []),
-                    evidence_json=deepcopy(active_edit.evidence_json or {}),
-                    operation_json=deepcopy(active_edit.operation_json or {}),
+                    keep_ranges_json=_copy_json(active_edit.keep_ranges_json or []),
+                    cues_json=_copy_json(active_edit.cues_json or []),
+                    evidence_json=_copy_json(active_edit.evidence_json or {}),
+                    operation_json=_copy_json(active_edit.operation_json or {}),
                     reviewed=active_edit.reviewed,
                     content_hash="pending",
                     created_at=active_edit.created_at,
@@ -971,7 +979,7 @@ class SessionForkService:
                 clip_id = (
                     copy_artifact(evidence.clip_artifact_id) if evidence.clip_artifact_id else None
                 )
-                candidates = deepcopy(evidence.candidates_json or [])
+                candidates = _copy_json(evidence.candidates_json or [])
                 for candidate in candidates:
                     if not isinstance(candidate, dict):
                         continue
@@ -990,14 +998,14 @@ class SessionForkService:
                     clip_start_ms=evidence.clip_start_ms,
                     clip_end_ms=evidence.clip_end_ms,
                     reason=evidence.reason,
-                    routes_json=deepcopy(evidence.routes_json or []),
-                    audio_model_ids_json=deepcopy(evidence.audio_model_ids_json or []),
+                    routes_json=_copy_json(evidence.routes_json or []),
+                    audio_model_ids_json=_copy_json(evidence.audio_model_ids_json or []),
                     status=evidence.status,
                     job_id=None,
                     clip_artifact_id=clip_id,
                     candidates_json=candidates,
                     resolution_json={
-                        **deepcopy(evidence.resolution_json or {}),
+                        **_copy_json(evidence.resolution_json or {}),
                         "forked_from_evidence_id": evidence.id,
                     },
                     error_message=evidence.error_message,
@@ -1014,13 +1022,16 @@ class SessionForkService:
                         evidence_id_map[str(item)] for item in value["evidence_ids"]
                     ]
 
+            cue_keys = ("source_cue_ids", "uncertain_source_cue_ids", "source_segment_ids")
             for new_revision_id in old_to_new_revisions.values():
                 for segment in session.scalars(
                     select(Segment).where(Segment.revision_id == new_revision_id)
                 ).all():
-                    metadata = deepcopy(segment.metadata_json or {})
+                    if not {"evidence_ids", *cue_keys}.intersection(segment.metadata_json or {}):
+                        continue
+                    metadata = _copy_json(segment.metadata_json)
                     remap_evidence_ids(metadata)
-                    for key in ("source_cue_ids", "uncertain_source_cue_ids", "source_segment_ids"):
+                    for key in cue_keys:
                         if key in metadata:
                             metadata[key] = [
                                 old_to_new_segments.get(str(item), item) for item in metadata[key]
@@ -1033,7 +1044,7 @@ class SessionForkService:
                 cloned = session.get(Artifact, new_id_value)
                 if cloned is None:
                     raise ValueError("The copied fork artifact is unavailable.")
-                metadata = deepcopy(cloned.metadata_json or {})
+                metadata = _copy_json(cloned.metadata_json or {})
                 for key in (
                     "source_artifact_id",
                     "source_media_artifact_id",
@@ -1059,7 +1070,7 @@ class SessionForkService:
                     ]
                 packet = metadata.get("logical_passages")
                 if isinstance(packet, dict):
-                    packet = deepcopy(packet)
+                    packet = _copy_json(packet)
                     for key in ("display_revision_id", "source_revision_id"):
                         if packet.get(key) in old_to_new_revisions:
                             packet[key] = old_to_new_revisions[packet[key]]
@@ -1086,21 +1097,25 @@ class SessionForkService:
             )
 
             if old_to_new_segments:
-                old_ids = tuple(old_to_new_segments)
-                for lineage in session.scalars(
+                # Asked for by parent alone: with both lists SQLite tried every pair,
+                # seconds for a long transcript.
+                lineages = session.scalars(
                     select(SegmentLineage).where(
-                        SegmentLineage.parent_segment_id.in_(old_ids),
-                        SegmentLineage.child_segment_id.in_(old_ids),
+                        SegmentLineage.parent_segment_id.in_(tuple(old_to_new_segments))
                     )
-                ).all():
-                    session.add(
-                        SegmentLineage(
-                            parent_segment_id=old_to_new_segments[lineage.parent_segment_id],
-                            child_segment_id=old_to_new_segments[lineage.child_segment_id],
-                            relation=lineage.relation,
-                            sequence=lineage.sequence,
-                        )
-                    )
+                ).all()
+                copies = [
+                    {
+                        "parent_segment_id": old_to_new_segments[lineage.parent_segment_id],
+                        "child_segment_id": old_to_new_segments[lineage.child_segment_id],
+                        "relation": lineage.relation,
+                        "sequence": lineage.sequence,
+                    }
+                    for lineage in lineages
+                    if lineage.child_segment_id in old_to_new_segments
+                ]
+                if copies:
+                    session.execute(insert(SegmentLineage), copies)
             from .sound_project_revisions import clone_sound_plan
 
             clone_sound_plan(

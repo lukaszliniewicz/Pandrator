@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from pandrator.runtime import startup_status
 
 from .maintenance_threads import MaintenanceThread
+from .model_base import new_ordered_id
 
 logger = logging.getLogger(__name__)
 
@@ -219,6 +220,8 @@ def create_database_engine(path: Path, *, autocheckpoint_pages: int | None = Non
         try:
             cursor = dbapi_connection.cursor()
             try:
+                # For rows copied inside the database (INSERT ... SELECT).
+                dbapi_connection.create_function("new_ordered_id", 0, new_ordered_id)
                 cursor.execute("PRAGMA foreign_keys = ON")
                 cursor.execute("PRAGMA journal_mode = WAL")
                 cursor.execute(f"PRAGMA journal_size_limit = {int(WAL_SIZE_LIMIT_BYTES)}")

@@ -612,6 +612,7 @@ TEST_LANES: dict[str, tuple[str, ...]] = {
         "tests/test_passage_markers.py",
         "tests/test_source_passage_sentence_policy.py",
         "tests/test_passage_marker_routes.py",
+        "tests/test_ordered_ids.py",
         "tests/test_session_fork_assets.py",
         "tests/test_subtitle_diagnostics.py",
         "tests/test_translation_projects.py",

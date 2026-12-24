@@ -1555,10 +1555,9 @@ class SubtitleReviewService:
         lineage = (
             list(
                 session.scalars(
-                    select(SegmentLineage).where(
-                        SegmentLineage.parent_segment_id.in_(ids),
-                        SegmentLineage.child_segment_id.in_(ids),
-                    )
+                    # By parent alone: naming both lists makes SQLite try every
+                    # pair. An edge that leaves these stages is passed over below.
+                    select(SegmentLineage).where(SegmentLineage.parent_segment_id.in_(ids))
                 ).all()
             )
             if ids
