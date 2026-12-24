@@ -38,6 +38,15 @@ the voice and settings it would use now. Blocks whose words changed, and blocks
 cut from or joined out of others, need new audio. Version history names the
 revision "Prepare speech plan again".
 
+A block keeps its reviewed spoken form and its hand-edited text for as long as
+the source has the text the block was prepared from. When the source text of the
+block changes, or the source brings its own spoken form or speech markup for it,
+the source wins. When the source now says the same as an edit, the block counts
+as unedited from then on: a later change of the source is followed.
+A pause set on a block by hand goes back to the prepared one.
+A copied project does not have the edit history, so text edited before the copy
+goes back to the source text when the copy is prepared again.
+
 Custom limits can exceed automatic targets. Actual model input and output limits
 still apply. Irodori requests that cannot be shown to fit its text window fail
 locally. Changing an output-token limit is not the same as changing a text limit.

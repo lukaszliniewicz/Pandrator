@@ -131,9 +131,10 @@
       </p>
       {#if pendingRun.stage.key === 'prepare_text'}
         <p class="mt-3 text-sm leading-relaxed">
-          Corrections you made to speech blocks, reviewed spoken forms and
-          manual pauses are not carried into the new version. Those blocks go
-          back to the source text and need new audio.
+          Corrections you made to speech blocks and reviewed spoken forms are
+          kept where the source text has not changed, unless the source supplies
+          its own spoken form or speech markup. Manual pauses are not carried
+          into the new version, and those blocks need new audio.
         </p>
       {/if}
       {#if pendingRun.impact.dependent_selections?.length}
@@ -215,9 +216,10 @@
         settings.
       </p>
       <p class="mt-3 text-sm leading-relaxed">
-        Refreshing starts the speech blocks again from the new text. Corrections
-        you made to them, reviewed spoken forms and manual pauses stay in the
-        current version, in history.
+        Refreshing prepares the speech blocks again from the new text.
+        Corrections you made to them and reviewed spoken forms are kept where
+        that text is the same, unless it supplies its own spoken form or speech
+        markup. Manual pauses stay in the current version, in history.
       </p>
       <div class="mt-4 space-y-2">
         {#each pendingMismatch.mismatches as mismatch}
