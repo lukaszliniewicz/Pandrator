@@ -26,6 +26,7 @@ import requests
 from sqlalchemy import select
 
 from pandrator.runtime import DataPaths, startup_status
+from pandrator.runtime.service_logging import configure_service_logging
 from pandrator.runtime.windows_paths import warn_if_data_root_too_long
 
 from .api import create_app, static_directory
@@ -40,11 +41,11 @@ from .auth import (
 )
 from .automation_enrollment import AutomationEnrollmentService
 from .bundles import SessionBundleService
-from .database import BACKGROUND_CHECKPOINT_SECONDS, Database
+from .database import BACKGROUND_CHECKPOINT_SECONDS, WRITE_WAIT_MS, Database
 from .job_handler_domains import DELIVERY_LANE_JOB_KINDS
 from .job_inputs import artifact_job_ownership
 from .job_registry import JobHandlerRegistry
-from .jobs import JobQueue, Worker, noop_handler
+from .jobs import JOB_WRITE_WAIT_MS, JobQueue, Worker, noop_handler
 from .legacy_migration import import_legacy_data
 from .models import (
     Artifact,
@@ -100,12 +101,16 @@ def _warn_before_creating_data_root(args) -> None:
 
 
 def _database(
-    args, *, checkpoint_interval: float | None = None
+    args,
+    *,
+    checkpoint_interval: float | None = None,
+    write_wait_ms: int = WRITE_WAIT_MS,
 ) -> tuple[DataPaths, Database]:
     """Open this data root's database for one command.
 
     ``checkpoint_interval`` copies committed WAL pages on a background thread
-    instead of inside a commit; only the long-lived worker asks for it.
+    instead of inside a commit, and ``write_wait_ms`` is how long a write waits
+    for the lock; only the long-lived worker sets them.
     """
     paths = _paths(args)
     lock_path = paths.instance_lock
@@ -143,7 +148,11 @@ def _database(
             else:
                 raise RuntimeError(message)
     import_legacy_data(paths)
-    return paths, Database(paths.database, checkpoint_interval=checkpoint_interval)
+    return paths, Database(
+        paths.database,
+        checkpoint_interval=checkpoint_interval,
+        write_wait_ms=write_wait_ms,
+    )
 
 
 @contextmanager
@@ -643,6 +652,7 @@ def _delivery_lane(
 
 
 def command_worker(args) -> int:
+    configure_service_logging()
     _warn_before_creating_data_root(args)
     # A server preparing this folder is upgrading the same database, so going
     # on would run that upgrade again and queue on its write lock.
@@ -650,7 +660,9 @@ def command_worker(args) -> int:
     # Its commits would otherwise run SQLite's inline WAL checkpoint while the
     # worker holds the single writer, stalling every lease renewal.
     paths, database = _database(
-        args, checkpoint_interval=BACKGROUND_CHECKPOINT_SECONDS
+        args,
+        checkpoint_interval=BACKGROUND_CHECKPOINT_SECONDS,
+        write_wait_ms=JOB_WRITE_WAIT_MS,
     )
     tts_providers: TtsProviderRegistry | None = None
     exit_code = 0

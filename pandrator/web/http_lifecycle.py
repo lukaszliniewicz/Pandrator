@@ -17,6 +17,7 @@ from typing import Any, Callable, TypeVar
 
 from flask import Flask, g, jsonify, request, session
 from pydantic import ValidationError
+from sqlalchemy.exc import OperationalError
 from werkzeug.datastructures import ImmutableMultiDict
 from werkzeug.exceptions import HTTPException
 
@@ -39,7 +40,7 @@ from .application_services import ApplicationServices
 from .auth import NetworkZone, Principal
 from .connection_fields import ConnectionScopeDenied
 from .credentials import contains_inline_secret
-from .database import current_write_scope
+from .database import current_write_scope, is_sqlite_busy
 from .inline_settings_reach import require_inline_session_reach
 from .public_links.contracts import ProjectLinkContext, PublicLinkError
 from .review_holds import ReviewHoldActive
@@ -928,6 +929,22 @@ class ApiGuards:
                 error.description,
                 error.code or 500,
             )
+
+        @app.errorhandler(OperationalError)
+        def _database_error(error):
+            if not is_sqlite_busy(error):
+                return _unexpected_error(error)
+            app.logger.warning(
+                "Database busy timestamp=%s request_id=%s method=%s route=%s",
+                *_request_log_context(),
+            )
+            response, status = self.error_response(
+                "database_busy",
+                "The database is busy. Check whether your change was saved, then try again.",
+                503,
+            )
+            response.headers["Retry-After"] = "5"
+            return response, status
 
         @app.errorhandler(Exception)
         def _unexpected_error(error):

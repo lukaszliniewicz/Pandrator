@@ -67,6 +67,23 @@ Do not start another generation or delete referenced source/take files to recove
 from a storage wait. Review expendable outputs through the normal project tools;
 removal refuses outputs still used by sources, takes or active work.
 
+## Pandrator says that the database is busy
+
+Only one change at a time can be written to Pandrator's database. A change waits
+up to 30 seconds for its turn, and a job's change up to two minutes. After that:
+
+- A page or the MCP answers `database_busy`. Check whether the change was saved
+  before you repeat it.
+- A job fails with `database_busy`. What it had already saved is kept, so run it
+  again to continue.
+
+This is usually a sign of a slow or overloaded disk. The server's and the
+worker's logs name the cause: `Slow database write` is a change that kept others
+waiting, with its duration and the work it belonged to. `Slow disk` is a saved
+change that waited for the disk and held up nobody else. Let other heavy disk
+work, such as backups and large copies, finish before a long run, or move the
+data folder to a faster disk.
+
 ## Windows permission errors during Manager setup
 
 Manager 0.9.23 and earlier can select the wrong Windows account when shell tools

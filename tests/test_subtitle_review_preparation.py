@@ -55,6 +55,10 @@ from tests import test_web_subtitle_review as legacy
 from tests.test_subtitle_passage_review import _source as _canonical_source
 from tests.test_subtitle_review_turns import _source
 
+# Replacing ``os.fsync`` replaces it everywhere: leave out the one that stores a
+# commit after its transaction, so that a test sees the subtitle's own.
+NO_LOG_SYNC = patch("pandrator.web.database._LogSync._sync")
+
 
 @pytest.fixture
 def review_case():
@@ -168,7 +172,7 @@ def test_preparation_detaches_primitives_and_does_no_database_writes(review_case
             "pandrator.web.subtitle_review.subtitle_export_diagnostics", side_effect=AssertionError("diagnostics in writer")
         ), patch("pandrator.web.subtitle_review.sha256_file", side_effect=AssertionError("source hash in writer")), patch.object(
             review_case.artifacts, "prepare_registration", side_effect=AssertionError("file read in writer")
-        ), patch("pandrator.web.subtitle_review.os.fsync", side_effect=directory_sync):
+        ), patch("pandrator.web.subtitle_review.os.fsync", side_effect=directory_sync), NO_LOG_SYNC:
             result = _publish(review_case, prepared)
         if os.name != "nt":
             assert directory_syncs
@@ -677,7 +681,7 @@ def test_publication_directory_sync_failure_is_portable_best_effort(review_case)
 
     with patch("pandrator.web.subtitle_review.os.fsync", side_effect=unsupported), patch(
         "pandrator.web.subtitle_review.os.close", side_effect=close
-    ):
+    ), NO_LOG_SYNC:
         result = _publish(review_case, prepared)
     assert result["revision"] == 2
     if os.name != "nt":

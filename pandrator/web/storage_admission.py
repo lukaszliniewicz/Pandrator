@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -13,10 +14,12 @@ from sqlalchemy import and_, case, delete, func, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from .database import Database
+from .database import Database, is_sqlite_busy
 from .models import Job, StorageReservation
 
 _MIN_HEADROOM_BYTES = 16 * 1024 * 1024
+# Free space measured longer ago than this is measured again before it is trusted.
+_MEASUREMENT_MAX_AGE_MS = 10_000
 
 
 @dataclass(frozen=True)
@@ -113,6 +116,21 @@ def _fact(group: _DeviceRequirement, free: int, reserved: int) -> dict[str, int 
     }
 
 
+def _measure(groups: Sequence[_DeviceRequirement]) -> list[tuple[_DeviceRequirement, int]]:
+    return [(group, shutil.disk_usage(group.ancestor).free) for group in groups]
+
+
+def _require_lease(unit: Session, lease: StorageJobLease, now: datetime) -> None:
+    if unit.scalar(select(Job.id).where(
+        Job.id == lease.job_id,
+        Job.status == "running",
+        Job.lease_owner == lease.owner_id,
+        Job.lease_generation == lease.generation,
+        Job.lease_expires_at > now,
+    )) is None:
+        raise StorageLeaseLost()
+
+
 class StorageAdmission:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -127,63 +145,76 @@ class StorageAdmission:
         if not groups:
             return []
         # All stat/disk probes precede the writer, including retries of its SQL unit.
-        measured = [(group, shutil.disk_usage(group.ancestor).free) for group in groups]
         if lease is None:
-            return [_fact(group, free, 0) for group, free in measured]
+            return [_fact(group, free, 0) for group, free in _measure(groups)]
+        deadline = time.monotonic() + self._database.write_wait_ms / 1000
+        while True:
+            # A busy database can hold this up for minutes, while other jobs fill
+            # the disk, so each round measures again.
+            measured = _measure(groups)
+            remaining_ms = max(0, int((deadline - time.monotonic()) * 1000))
+            try:
+                with self._database.immediate_session(
+                    busy_timeout_ms=min(_MEASUREMENT_MAX_AGE_MS, remaining_ms)
+                ) as unit:
+                    return self._acquire(unit, lease, measured, preserve_existing)
+            except Exception as error:
+                if not is_sqlite_busy(error) or time.monotonic() >= deadline:
+                    raise
+            with self._database.session() as reader:
+                # Reading needs no lock: a cancelled job does not wait to the end.
+                _require_lease(reader, lease, datetime.now(UTC))
 
-        def acquire(unit: Session) -> list[dict[str, int | str]]:
-            now = datetime.now(UTC)  # BEGIN IMMEDIATE has already succeeded.
-            if unit.scalar(select(Job.id).where(
-                Job.id == lease.job_id,
-                Job.status == "running",
-                Job.lease_owner == lease.owner_id,
-                Job.lease_generation == lease.generation,
-                Job.lease_expires_at > now,
-            )) is None:
-                raise StorageLeaseLost()
-            facts = []
-            for group, free in measured:
-                reserved = int(unit.scalar(
-                    select(func.coalesce(func.sum(StorageReservation.reserved_bytes), 0))
-                    .join(Job, Job.id == StorageReservation.job_id)
-                    .where(
-                        StorageReservation.filesystem_key == group.filesystem_key,
-                        StorageReservation.job_id != lease.job_id,
-                        Job.status.in_(("running", "cancel_requested")),
-                        Job.lease_owner == StorageReservation.lease_owner,
-                        Job.lease_generation == StorageReservation.lease_generation,
-                        Job.lease_expires_at > now,
-                    )
-                ) or 0)
-                facts.append(_fact(group, free, reserved))
-                statement = insert(StorageReservation).values(
-                    job_id=lease.job_id, filesystem_key=group.filesystem_key,
-                    lease_owner=lease.owner_id, lease_generation=lease.generation,
-                    reserved_bytes=group.estimated_bytes, created_at=now, updated_at=now,
+    @staticmethod
+    def _acquire(
+        unit: Session,
+        lease: StorageJobLease,
+        measured: Sequence[tuple[_DeviceRequirement, int]],
+        preserve_existing: bool,
+    ) -> list[dict[str, int | str]]:
+        now = datetime.now(UTC)  # BEGIN IMMEDIATE has already succeeded.
+        _require_lease(unit, lease, now)
+        facts = []
+        for group, free in measured:
+            reserved = int(unit.scalar(
+                select(func.coalesce(func.sum(StorageReservation.reserved_bytes), 0))
+                .join(Job, Job.id == StorageReservation.job_id)
+                .where(
+                    StorageReservation.filesystem_key == group.filesystem_key,
+                    StorageReservation.job_id != lease.job_id,
+                    Job.status.in_(("running", "cancel_requested")),
+                    Job.lease_owner == StorageReservation.lease_owner,
+                    Job.lease_generation == StorageReservation.lease_generation,
+                    Job.lease_expires_at > now,
                 )
-                unit.execute(statement.on_conflict_do_update(
-                    index_elements=["job_id", "filesystem_key"],
-                    set_={
-                        "lease_owner": lease.owner_id,
-                        "lease_generation": lease.generation,
-                        # Nested output work must not release its parent's envelope.
-                        # Admission still checks only the newly requested work above:
-                        # some of the parent estimate may already be materialized.
-                        "reserved_bytes": case(
-                            (and_(
-                                StorageReservation.lease_owner == lease.owner_id,
-                                StorageReservation.lease_generation == lease.generation,
-                            ), func.max(
-                                StorageReservation.reserved_bytes, group.estimated_bytes,
-                            )),
-                            else_=group.estimated_bytes,
-                        ) if preserve_existing else group.estimated_bytes,
-                        "updated_at": now,
-                    },
-                ))
-            return facts
-
-        return self._database.run_immediate(acquire)
+            ) or 0)
+            facts.append(_fact(group, free, reserved))
+            statement = insert(StorageReservation).values(
+                job_id=lease.job_id, filesystem_key=group.filesystem_key,
+                lease_owner=lease.owner_id, lease_generation=lease.generation,
+                reserved_bytes=group.estimated_bytes, created_at=now, updated_at=now,
+            )
+            unit.execute(statement.on_conflict_do_update(
+                index_elements=["job_id", "filesystem_key"],
+                set_={
+                    "lease_owner": lease.owner_id,
+                    "lease_generation": lease.generation,
+                    # Nested output work must not release its parent's envelope.
+                    # Admission still checks only the newly requested work above:
+                    # some of the parent estimate may already be materialized.
+                    "reserved_bytes": case(
+                        (and_(
+                            StorageReservation.lease_owner == lease.owner_id,
+                            StorageReservation.lease_generation == lease.generation,
+                        ), func.max(
+                            StorageReservation.reserved_bytes, group.estimated_bytes,
+                        )),
+                        else_=group.estimated_bytes,
+                    ) if preserve_existing else group.estimated_bytes,
+                    "updated_at": now,
+                },
+            ))
+        return facts
 
     def release(self, lease: StorageJobLease) -> None:
         def remove(unit: Session) -> None:

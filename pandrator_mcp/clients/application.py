@@ -53,6 +53,9 @@ LocalBootstrap = Callable[
 
 _IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
 _DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS = 120.0
+# Longer than the application waits for its database (30 s), so that a blocked
+# change gets the application's own answer in place of an unknown outcome.
+_WRITE_REQUEST_TIMEOUT_SECONDS = 45.0
 _PASSTHROUGH_ERROR_CODES = frozenset(
     {
         "batch_completed",
@@ -397,7 +400,11 @@ class ApplicationClient(
             raise ValueError(
                 "Application request timeout limits must be finite numbers between 1 and 1200 seconds."
             )
-        request_timeout = self.timeout_seconds
+        request_timeout = (
+            self.timeout_seconds
+            if is_read
+            else max(self.timeout_seconds, _WRITE_REQUEST_TIMEOUT_SECONDS)
+        )
         if request_timeout_seconds is not None:
             try:
                 request_timeout = float(request_timeout_seconds)
@@ -642,6 +649,13 @@ class ApplicationClient(
                 APPLICATION_STARTING_MESSAGE,
                 details={"status": status_code},
                 retryable=True,
+            )
+        if status_code == 503 and downstream_code == "database_busy":
+            raise PandratorMcpError(
+                "application_unavailable",
+                str(downstream_error.get("message") or "Pandrator's database is busy.")[:2_000],
+                details={"status": status_code, "reason": downstream_code, **retry_details},
+                retryable=retry_policy != "inspect_state",
             )
         if status_code >= 400:
             raise PandratorMcpError(

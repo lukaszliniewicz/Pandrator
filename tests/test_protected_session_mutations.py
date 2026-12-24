@@ -976,6 +976,7 @@ def test_writer_wait_rechecks_workspace_membership_or_token_revocation(
         def controlled_immediate_session(
             *,
             busy_timeout_ms: int | None = None,
+            durable: bool = True,
         ) -> Iterator[Session]:
             if (
                 current_thread().name == request_thread_name
@@ -993,7 +994,9 @@ def test_writer_wait_rechecks_workspace_membership_or_token_revocation(
                     route_begin_expected.set()
                     if busy_timeout_ms is None:
                         busy_timeout_ms = 15_000
-            with original_immediate_session(busy_timeout_ms=busy_timeout_ms) as session:
+            with original_immediate_session(
+                busy_timeout_ms=busy_timeout_ms, durable=durable
+            ) as session:
                 yield session
 
         scoped_patch.setattr(

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import signal
 import threading
 from collections.abc import Callable
@@ -14,6 +13,8 @@ from waitress import wasyncore
 from waitress.channel import HTTPChannel
 from waitress.proxy_headers import PROXY_HEADERS, clear_untrusted_headers
 from waitress.server import BaseWSGIServer, create_server
+
+from pandrator.runtime.service_logging import configure_service_logging
 
 from .abandoned_requests import watches_disconnect
 from .manager_credential import is_loopback_address
@@ -130,7 +131,7 @@ def serve_api(
 ) -> None:
     """Disconnect clients and wait for active native tasks to finish on shutdown."""
 
-    logging.basicConfig()
+    configure_service_logging()
     # Waitress stores heterogeneous dispatchers despite its socket-only map annotations.
     socket_map: dict[int, Any] = {}
     server = create_api_server(
