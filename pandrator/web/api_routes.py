@@ -115,6 +115,7 @@ from .parameter_definitions import describe_parameters
 from .parity_registry import build_registry
 from .provider_routes import register_provider_routes
 from .quick_transcription_routes import register_quick_transcription_routes
+from .rerun_audio_impact import stage_audio_impact
 from .route_context import RouteContext
 from .schemas import (
     AgentRunCreateRequest,
@@ -1428,6 +1429,9 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         ),
         rerun_impact=lambda session, session_id, stage_key: rerun_impact(
             session, session_id, stage_key
+        ),
+        audio_impact=lambda session_id, stage_key: stage_audio_impact(
+            workflows, workflow_handlers, session_id, stage_key
         ),
         choose_artifact=lambda session, session_id, stage_key, artifact_id: (
             choose_artifact(session, session_id, stage_key, artifact_id)

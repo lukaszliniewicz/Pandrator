@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Play, RefreshCw, X } from '@lucide/svelte';
   import type {
+    StageAudioImpact,
     StageRerunImpact,
     StageSettingsMismatch,
     WorkflowStage
@@ -11,6 +12,8 @@
   type PendingRun = {
     stage: WorkflowStage;
     impact: StageRerunImpact;
+    // The blocks a run would leave without audio are still being counted.
+    countingAudio: boolean;
   };
 
   type PendingMismatch = {
@@ -68,6 +71,27 @@
       source_lineage_changed:
         'This text was produced from a different source or earlier selected text.'
     })[reason] ?? reason.replaceAll('_', ' ');
+
+  const plural = (count: number, word: string) =>
+    `${count} ${word}${count === 1 ? '' : 's'}`;
+
+  function audioImpactText(impact: StageAudioImpact) {
+    if (!impact.available)
+      return `The blocks that would lose their audio could not be counted: ${impact.reason.replace(/[.!?]?$/, '.')} You can still run it.`;
+    const withAudio = impact.blocks_with_audio;
+    const losing = impact.blocks_losing_audio;
+    const sameWords = impact.blocks_same_words;
+    if (!withAudio) return 'No block has audio yet, so none would lose it.';
+    if (!losing) return `Every block with audio (${withAudio}) would keep it.`;
+    const written = `of the ${plural(withAudio, 'block')} with audio would be written again`;
+    if (sameWords === losing)
+      return `${losing} ${written} with the same words. The audio is kept where it still fits.`;
+    return `Up to ${losing} ${written} and ${losing === 1 ? 'needs' : 'need'} new audio.${
+      sameWords
+        ? ` ${sameWords} of them will have the same words, and the audio is kept where it still fits.`
+        : ''
+    }`;
+  }
 
   function changedSetting(
     mismatch: StageSettingsMismatch['mismatches'][number],
@@ -162,6 +186,17 @@
           remain available on the earlier path.
         </p>
       {/if}
+      {#if pendingRun.countingAudio || pendingRun.impact.audio_impact}
+        <p
+          class="muted mt-4 text-sm"
+          data-testid="rerun-audio-impact"
+          aria-live="polite"
+        >
+          {pendingRun.impact.audio_impact
+            ? audioImpactText(pendingRun.impact.audio_impact)
+            : 'Counting the blocks that would lose their audio…'}
+        </p>
+      {/if}
       <div class="mt-6 flex justify-end gap-2">
         <button
           onclick={onclose}
@@ -172,7 +207,10 @@
           onclick={() => onrerun(pendingRun.stage)}
           class="flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white"
         >
-          <Play size={16} /> Run and switch when ready
+          <Play size={16} />
+          {pendingRun.countingAudio
+            ? 'Run without waiting for the count'
+            : 'Run and switch when ready'}
         </button>
       </div>
     </section>

@@ -194,7 +194,7 @@ test('selected artifact summaries do not display an undefined version', async ({
   await expect(segment).not.toContainText('undefined');
 });
 
-test('running Segment narration again says which edits stay behind', async ({
+test('running Segment narration again says which edits and audio stay behind', async ({
   page
 }) => {
   await login(page);
@@ -211,16 +211,28 @@ test('running Segment narration again says which edits stay behind', async ({
     completed('clean_source', 'Clean source', 1),
     completed('prepare_text', 'Segment narration', 2)
   ]);
-  await page.route('**/stages/*/impact{,?*}', (route) =>
-    route.fulfill({
-      json: {
-        selected_artifact: null,
-        dependent_selections: [],
-        descendant_counts: {},
-        descendant_total: 0
-      }
-    })
+  const impact = {
+    selected_artifact: null,
+    dependent_selections: [],
+    descendant_counts: {},
+    descendant_total: 0
+  };
+  await page.route('**/stages/*/impact', (route) =>
+    route.fulfill({ json: impact })
   );
+  // Each count waits until the test answers it.
+  const counts: ((audioImpact: Record<string, unknown>) => Promise<void>)[] =
+    [];
+  await page.route('**/stages/*/impact?audio=1', (route) => {
+    counts.push((audioImpact) =>
+      route.fulfill({ json: { ...impact, audio_impact: audioImpact } })
+    );
+  });
+  const runs: unknown[] = [];
+  await page.route('**/stages/prepare_text/run', (route) => {
+    runs.push(route.request().postDataJSON());
+    return route.fulfill({ status: 202, json: { id: 'job-1' } });
+  });
   await page.goto(`/sessions/${id}`);
   const dialog = page.getByRole('dialog');
   const warning = dialog.getByText(
@@ -251,13 +263,56 @@ test('running Segment narration again says which edits stay behind', async ({
   await expect(warning).toContainText(
     'reviewed spoken forms are kept where the source text has not changed'
   );
+  const audio = dialog.getByTestId('rerun-audio-impact');
+  const run = dialog.getByRole('button', { name: /^Run / });
+  await expect(audio).toHaveText(
+    'Counting the blocks that would lose their audio…'
+  );
+  await expect(run).toHaveText('Run without waiting for the count');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  // The answer to the first confirmation is not shown in the second.
+  await runAgain('Segment narration');
+  await expect.poll(() => counts.length).toBe(2);
+  await counts[0]({
+    available: true,
+    blocks_with_audio: 9,
+    blocks_losing_audio: 9,
+    blocks_same_words: 0
+  });
+  await counts[1]({
+    available: true,
+    blocks_with_audio: 40,
+    blocks_losing_audio: 5,
+    blocks_same_words: 2
+  });
+  await expect(audio).toHaveText(
+    'Up to 5 of the 40 blocks with audio would be written again and need new audio. 2 of them will have the same words, and the audio is kept where it still fits.'
+  );
+  await expect(run).toHaveText('Run and switch when ready');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  // Without a count the run can still be started.
+  await runAgain('Segment narration');
+  await expect.poll(() => counts.length).toBe(3);
+  await counts[2]({
+    available: false,
+    reason: 'The cleaned text was not found.'
+  });
+  await expect(audio).toHaveText(
+    'The blocks that would lose their audio could not be counted: The cleaned text was not found. You can still run it.'
+  );
+  await run.click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => runs).toEqual([{}]);
 
   await runAgain('Clean source');
   await expect(
     dialog.getByRole('heading', { name: 'Run clean source again?' })
   ).toBeVisible();
   await expect(warning).toHaveCount(0);
+  await expect(audio).toHaveCount(0);
+  expect(counts).toHaveLength(3);
 });
 
 test('completed preprocessing stage starts folded and expands with keyboard', async ({

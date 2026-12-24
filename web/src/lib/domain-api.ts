@@ -591,13 +591,18 @@ export const sessionApi = {
         body: { value }
       }
     ),
-  stageImpact: (sessionId: string, stageKey: string) =>
+  stageImpact: (
+    sessionId: string,
+    stageKey: string,
+    options: { audio?: boolean } = {}
+  ) =>
     typedApiJson<
       '/api/v1/sessions/{sessionId}/stages/{stageKey}/impact',
       'get',
       StageRerunImpact
     >('/api/v1/sessions/{sessionId}/stages/{stageKey}/impact', 'get', {
-      path: { sessionId, stageKey }
+      path: { sessionId, stageKey },
+      query: options.audio ? new URLSearchParams({ audio: '1' }) : undefined
     }),
   stageSettingsMismatches: (sessionId: string, stageKey: string) =>
     typedApiJson<
