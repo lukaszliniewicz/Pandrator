@@ -14,10 +14,13 @@ from sqlalchemy.orm import Session
 from pandrator.runtime import DataPaths
 
 from .artifact_selection import selected_artifacts
+from .connection_fields import ConnectionScopeDenied
 from .database import Database
 from .models import (
     Artifact,
     ArtifactEdge,
+    GenerationPlan,
+    GenerationPlanRevision,
     OutcomePlan,
     SessionRecord,
     SessionSetting,
@@ -34,6 +37,19 @@ from .workflow_inputs import workflow_transformations
 
 # Saved reviews of one stage form a chain; a longer one is not plausible.
 _REVISION_CHAIN_LIMIT = 50
+
+
+def _settings_hash(settings: dict[str, Any]) -> str:
+    """The hash an artifact registered with ``settings`` has."""
+    return hashlib.sha256(
+        json.dumps(
+            settings,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")
+    ).hexdigest()
 
 
 def _derives_from(session: Session, source_id: str, artifact_id: str, role: str) -> bool:
@@ -298,15 +314,7 @@ class WorkflowPrerequisiteService:
                 "current": None,
                 "settings_evidence": None,
             }
-        expected_settings_hash = hashlib.sha256(
-            json.dumps(
-                settings,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-                default=str,
-            ).encode("utf-8")
-        ).hexdigest()
+        expected_settings_hash = _settings_hash(settings)
         metadata = existing.metadata_json if isinstance(existing.metadata_json, dict) else {}
         expected_hashes = {expected_settings_hash}
         raw_settings_match = bool(
@@ -322,17 +330,7 @@ class WorkflowPrerequisiteService:
             except ValueError:
                 hydrated = None
             if hydrated is not None:
-                expected_hashes.add(
-                    hashlib.sha256(
-                        json.dumps(
-                            hydrated,
-                            ensure_ascii=False,
-                            sort_keys=True,
-                            separators=(",", ":"),
-                            default=str,
-                        ).encode("utf-8")
-                    ).hexdigest()
-                )
+                expected_hashes.add(_settings_hash(hydrated))
         fallback = bool(
             existing.settings_hash in expected_hashes
             or str(metadata.get("requested_settings_hash") or "") == expected_settings_hash
@@ -431,6 +429,24 @@ class WorkflowPrerequisiteService:
                             for key in set(stored_fingerprint) | set(current)
                             if stored_fingerprint.get(key) != current.get(key)
                         )
+        if stage_key == "prepare_text" and not fallback:
+            # The artifact's hash covers settings that only a run has, so it
+            # never equals today's. The settings that decide the blocks do.
+            preparation = self._preparation_settings(session_id, settings, existing)
+            if preparation is not None:
+                stored, current = preparation
+                changed_fields = sorted(
+                    key
+                    for key in set(stored) | set(current)
+                    if stored.get(key) != current.get(key)
+                )
+                if changed_fields:
+                    settings_reason = "settings_changed"
+                    stored = {key: stored.get(key) for key in changed_fields}
+                    current = {key: current.get(key) for key in changed_fields}
+                else:
+                    settings_match = True
+                    settings_evidence = "preparation_settings"
         if (
             not settings_match
             and settings_reason is None
@@ -491,6 +507,81 @@ class WorkflowPrerequisiteService:
             "settings_evidence": settings_evidence,
         }
 
+    def _preparation_settings(
+        self, session_id: str, settings: dict[str, Any], existing: Artifact
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """What a prepared text was cut with, and what a run would use today.
+
+        ``None`` when the text has no record and no plan revision to recover it
+        from, or when today's settings cannot be run.
+        """
+        from pandrator.logic.audiobook_chunking import audiobook_chunk_budget
+
+        from .workflow_source import PREPARATION_SETTINGS_KEY, narration_preparation_settings
+        from .workspace_settings import WorkspaceSettingsService
+
+        record = self._session_record(session_id)
+        language = str(record.source_language or "auto")
+        try:
+            stored = (existing.metadata_json or {}).get(PREPARATION_SETTINGS_KEY)
+            if not isinstance(stored, dict):
+                run_settings = self._recovered_run_settings(session_id, existing)
+                if run_settings is None:
+                    return None
+                stored = narration_preparation_settings(
+                    run_settings,
+                    run_settings["_audiobook_tts_settings"],
+                    run_settings["_audiobook_chunk_budget"],
+                    language,
+                    record.workflow_kind,
+                )
+            captured_tts = settings.get("_audiobook_tts_settings")
+            if not isinstance(captured_tts, dict):
+                resolved, _ = WorkspaceSettingsService(self.database).resolve(session_id, ["tts"])
+                captured_tts = resolved["tts"]
+            # A run keeps the speech section apart from the text settings.
+            settings = {key: value for key, value in settings.items() if key not in captured_tts}
+            current = narration_preparation_settings(
+                settings,
+                captured_tts,
+                audiobook_chunk_budget(settings, captured_tts, language),
+                language,
+                record.workflow_kind,
+            )
+        except (ConnectionScopeDenied, KeyError, TypeError, ValueError):
+            return None
+        return stored, current
+
+    def _recovered_run_settings(
+        self, session_id: str, existing: Artifact
+    ) -> dict[str, Any] | None:
+        """The run settings of a text prepared before they were recorded.
+
+        The plan revision stored from the text has them. The text's own hash
+        proves that they are complete.
+        """
+        from .performance_plans import SPEAKER_PLAN_WAIVER_KEY
+
+        with self.database.session() as session:
+            for candidate in session.scalars(
+                select(GenerationPlanRevision.settings_json)
+                .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
+                .where(
+                    GenerationPlan.session_id == session_id,
+                    GenerationPlanRevision.settings_json["_source_artifact_id"].as_string()
+                    == existing.id,
+                )
+                .order_by(GenerationPlanRevision.revision_number)
+            ):
+                run_settings = {
+                    key: value
+                    for key, value in candidate.items()
+                    if key != SPEAKER_PLAN_WAIVER_KEY and not key.startswith("_source_")
+                }
+                if _settings_hash(run_settings) == existing.settings_hash:
+                    return run_settings
+        return None
+
     def _current_target_language(
         self, session_id: str, settings: dict[str, Any]
     ) -> str:
@@ -534,7 +625,8 @@ class WorkflowPrerequisiteService:
         One entry per prerequisite stage that has a selected artifact, in
         workflow order.  ``settings_evidence`` states what a reuse rests on:
         ``settings_hash``, ``settings_fingerprint``, ``dispatch_result``,
-        ``current_settings_unavailable``, or ``None`` when nothing matched.
+        ``preparation_settings``, ``current_settings_unavailable``, or ``None``
+        when nothing matched.
         """
         from .settings_policy import adapt_runtime_settings
         from .workflows import AUDIOBOOK_STAGES, DUBBING_STAGES, MEDIA_EDIT_STAGES
