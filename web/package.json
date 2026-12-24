@@ -1,7 +1,7 @@
 {
   "name": "pandrator-web",
   "private": true,
-  "version": "0.20.4",
+  "version": "0.20.5",
   "type": "module",
   "scripts": {
     "dev": "vite",
