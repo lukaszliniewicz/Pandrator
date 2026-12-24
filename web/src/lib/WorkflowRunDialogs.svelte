@@ -134,7 +134,7 @@
           Corrections you made to speech blocks and reviewed spoken forms are
           kept where the source text has not changed, unless the source supplies
           its own spoken form or speech markup. Manual pauses are not carried
-          into the new version, and those blocks need new audio.
+          into the new version.
         </p>
       {/if}
       {#if pendingRun.impact.dependent_selections?.length}

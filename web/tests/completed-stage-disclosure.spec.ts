@@ -229,7 +229,15 @@ test('running Segment narration again says which edits stay behind', async ({
 
   // A finished step is folded; its button is among the details.
   const runAgain = async (title: string) => {
-    await card(page, title).getByTestId('stage-disclosure-toggle').click();
+    const toggle = card(page, title).getByTestId('stage-disclosure-toggle');
+    // A click on a card that is still being drawn can be lost.
+    await expect(async () => {
+      if ((await toggle.getAttribute('aria-expanded')) !== 'true')
+        await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true', {
+        timeout: 1_000
+      });
+    }).toPass({ timeout: 20_000 });
     await card(page, title)
       .getByRole('button', { name: 'Run again', exact: true })
       .click();
