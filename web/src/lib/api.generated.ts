@@ -24604,7 +24604,10 @@ export interface operations {
     };
     getStageRerunImpact: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 1 also counts the blocks a new prepare_text run would leave without their audio (audio_impact). It segments the text, stores nothing, and needs permission to run the project. */
+                audio?: "0" | "1";
+            };
             header?: never;
             path: {
                 sessionId: string;

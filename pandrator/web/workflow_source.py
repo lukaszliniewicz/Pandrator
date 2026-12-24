@@ -565,6 +565,137 @@ def prepare_source_cleaning_dispatch(
     )
 
 
+def narration_speech_settings(
+    payload: Mapping[str, Any], settings: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The speech settings a Segment narration run takes its chunk budget from."""
+    captured = settings.get("_audiobook_tts_settings")
+    if isinstance(captured, dict):
+        return captured
+    snapshot = payload.get("resolved_settings_snapshot")
+    if isinstance(snapshot, dict) and isinstance(snapshot.get("tts"), dict):
+        return snapshot["tts"]
+    return {"service": "XTTS"}
+
+
+def segment_narration(
+    *,
+    text: str,
+    source_path: Path,
+    settings: Mapping[str, Any],
+    captured_tts: Mapping[str, Any],
+    budget: Mapping[str, Any],
+    source_language: str,
+    workflow_kind: str | None,
+    supplied_markup: Mapping[str, Any],
+    characters: Any,
+    text_pipeline_cache_path: Path,
+    progress_callback: Progress | None = None,
+) -> list[dict[str, Any]]:
+    """Cut a cleaned text into the records Segment narration stores.
+
+    The job and the count of the blocks a run would leave without audio both
+    cut the text here. ``characters`` is the cast supplied markup is read with.
+    """
+    if supplied_markup:
+        from pandrator.logic.speech_markup import parse_speech_markup
+
+        structures = [
+            parse_speech_markup(xml, expected_segment_id=str(key), characters=characters)
+            for key, xml in sorted(supplied_markup.items(), key=lambda item: int(item[0]))
+        ]
+        if " ".join(text.split()) != " ".join(
+            " ".join(item.transcript for item in structures).split()
+        ):
+            raise ValueError("Annotated text changed. Reannotate it before preparing narration.")
+        return [
+            {
+                "original_sentence": item.transcript,
+                "speech_plan": {"speech_xml": item.xml},
+                "paragraph_break_after": item.boundary_after in {"paragraph", "scene", "chapter"},
+                "speech_boundary_after": item.boundary_after,
+            }
+            for item in structures
+        ]
+
+    from pandrator.logic import text_pipeline_cache
+    from pandrator.logic.text_preprocessor import preprocess_text
+
+    from .settings_policy import BUILTIN_DEFAULTS
+
+    text_defaults = BUILTIN_DEFAULTS["text"]
+    text_cache = text_pipeline_cache.TextPipelineCache(text_pipeline_cache_path)
+    try:
+        with text_pipeline_cache.using(text_cache):
+            return preprocess_text(
+                text,
+                {
+                    "source_file": str(source_path),
+                    "language": source_language,
+                    # Segmentation is intentionally provider-independent.  This
+                    # selects the shared multilingual sentence tokenizer only.
+                    "tts_service": "XTTS",
+                    "audiobook_preparation": workflow_kind == "audiobook",
+                    "audiobook_dialogue_flow": settings.get(
+                        "audiobook_dialogue_flow", text_defaults["audiobook_dialogue_flow"]
+                    ),
+                    "audiobook_sentence_packing": settings.get(
+                        "audiobook_sentence_packing",
+                        text_defaults["audiobook_sentence_packing"],
+                    ),
+                    "audiobook_sentence_packing_threshold": settings.get(
+                        "audiobook_sentence_packing_threshold",
+                        text_defaults["audiobook_sentence_packing_threshold"],
+                    ),
+                    "audiobook_dialogue_merge_allowed": not bool(captured_tts.get("casting_enabled")),
+                    # XTTS remains the tokenizer choice for language-aware
+                    # splitting; the captured provider budget controls only
+                    # the target length.
+                    "max_sentence_length": budget["target_chars"],
+                    "max_segment_words": budget.get("target_words"),
+                    "max_segment_tokenizer_bytes": budget.get("target_tokenizer_bytes"),
+                    "enable_sentence_splitting": bool(
+                        settings.get(
+                            "enable_sentence_splitting",
+                            text_defaults["enable_sentence_splitting"],
+                        )
+                    ),
+                    "enable_sentence_appending": bool(
+                        settings.get(
+                            "enable_sentence_appending",
+                            text_defaults["enable_sentence_appending"],
+                        )
+                    ),
+                    "enable_nemo_normalization": bool(
+                        settings.get(
+                            "enable_nemo_normalization",
+                            text_defaults["enable_nemo_normalization"],
+                        )
+                    ),
+                    "remove_diacritics": bool(
+                        settings.get("remove_diacritics", text_defaults["remove_diacritics"])
+                    ),
+                    "remove_quotation_marks": bool(
+                        settings.get(
+                            "remove_quotation_marks",
+                            text_defaults["remove_quotation_marks"],
+                        )
+                    ),
+                    "normalize_all_caps": bool(
+                        settings.get("normalize_all_caps", text_defaults["normalize_all_caps"])
+                    ),
+                },
+                progress_callback=progress_callback,
+            )
+    finally:
+        text_cache.close()
+        logger.info(
+            "Text pipeline cache: %d answers reused, %d computed.",
+            text_cache.hits,
+            text_cache.misses,
+        )
+
+
 def prepare_text(
     context: SourceWorkflowContext,
     payload: dict[str, Any],
@@ -605,11 +736,7 @@ def prepare_text(
         require_metadata=requires_source_metadata,
     )
 
-    from pandrator.logic import text_pipeline_cache
     from pandrator.logic.audiobook_chunking import audiobook_chunk_budget
-    from pandrator.logic.text_preprocessor import preprocess_text
-
-    from .settings_policy import BUILTIN_DEFAULTS
 
     settings = dict(payload.get("settings") or {})
     if source_path.suffix.lower() not in {".txt", ".md"}:
@@ -630,15 +757,7 @@ def prepare_text(
     )
     record = context._session_record(session_id)
     source_language = str(record.source_language or "auto")
-    text_defaults = BUILTIN_DEFAULTS["text"]
-    captured_tts = settings.get("_audiobook_tts_settings")
-    if not isinstance(captured_tts, dict):
-        snapshot = payload.get("resolved_settings_snapshot")
-        captured_tts = (
-            snapshot.get("tts")
-            if isinstance(snapshot, dict) and isinstance(snapshot.get("tts"), dict)
-            else {"service": "XTTS"}
-        )
+    captured_tts = narration_speech_settings(payload, settings)
     budget = audiobook_chunk_budget(settings, captured_tts, source_language)
     _forward_text_preparation_progress(
         context,
@@ -652,9 +771,9 @@ def prepare_text(
     if cancel_event.is_set():
         return {}
 
+    characters = None
+    scaled_progress = None
     if supplied_markup:
-        from pandrator.logic.speech_markup import parse_speech_markup
-
         from .generation_controls import get_generation_controls
 
         with context.database.session() as db:
@@ -665,23 +784,6 @@ def prepare_text(
                 require_metadata=requires_source_metadata,
             )
             characters = get_generation_controls(db, session_id)["characters"]
-        structures = [
-            parse_speech_markup(xml, expected_segment_id=str(key), characters=characters)
-            for key, xml in sorted(supplied_markup.items(), key=lambda item: int(item[0]))
-        ]
-        if " ".join(text.split()) != " ".join(
-            " ".join(item.transcript for item in structures).split()
-        ):
-            raise ValueError("Annotated text changed. Reannotate it before preparing narration.")
-        prepared = [
-            {
-                "original_sentence": item.transcript,
-                "speech_plan": {"speech_xml": item.xml},
-                "paragraph_break_after": item.boundary_after in {"paragraph", "scene", "chapter"},
-                "speech_boundary_after": item.boundary_after,
-            }
-            for item in structures
-        ]
     else:
         preprocessor_progress = _text_preparation_progress_callback(
             context,
@@ -709,76 +811,19 @@ def prepare_text(
                 source_artifact_id,
                 require_metadata=requires_source_metadata,
             )
-        text_cache = text_pipeline_cache.TextPipelineCache(context.paths.text_pipeline_cache)
-        try:
-            with text_pipeline_cache.using(text_cache):
-                prepared = preprocess_text(
-                    text,
-                    {
-                        "source_file": str(source_path),
-                        "language": source_language,
-                        # Segmentation is intentionally provider-independent.  This
-                        # selects the shared multilingual sentence tokenizer only.
-                        "tts_service": "XTTS",
-                        "audiobook_preparation": record.workflow_kind == "audiobook",
-                        "audiobook_dialogue_flow": settings.get(
-                            "audiobook_dialogue_flow", text_defaults["audiobook_dialogue_flow"]
-                        ),
-                        "audiobook_sentence_packing": settings.get(
-                            "audiobook_sentence_packing",
-                            text_defaults["audiobook_sentence_packing"],
-                        ),
-                        "audiobook_sentence_packing_threshold": settings.get(
-                            "audiobook_sentence_packing_threshold",
-                            text_defaults["audiobook_sentence_packing_threshold"],
-                        ),
-                        "audiobook_dialogue_merge_allowed": not bool((captured_tts or {}).get("casting_enabled")),
-                        # XTTS remains the tokenizer choice for language-aware
-                        # splitting; the captured provider budget controls only
-                        # the target length.
-                        "max_sentence_length": budget["target_chars"],
-                        "max_segment_words": budget.get("target_words"),
-                        "max_segment_tokenizer_bytes": budget.get("target_tokenizer_bytes"),
-                        "enable_sentence_splitting": bool(
-                            settings.get(
-                                "enable_sentence_splitting",
-                                text_defaults["enable_sentence_splitting"],
-                            )
-                        ),
-                        "enable_sentence_appending": bool(
-                            settings.get(
-                                "enable_sentence_appending",
-                                text_defaults["enable_sentence_appending"],
-                            )
-                        ),
-                        "enable_nemo_normalization": bool(
-                            settings.get(
-                                "enable_nemo_normalization",
-                                text_defaults["enable_nemo_normalization"],
-                            )
-                        ),
-                        "remove_diacritics": bool(
-                            settings.get("remove_diacritics", text_defaults["remove_diacritics"])
-                        ),
-                        "remove_quotation_marks": bool(
-                            settings.get(
-                                "remove_quotation_marks",
-                                text_defaults["remove_quotation_marks"],
-                            )
-                        ),
-                        "normalize_all_caps": bool(
-                            settings.get("normalize_all_caps", text_defaults["normalize_all_caps"])
-                        ),
-                    },
-                    progress_callback=scaled_progress,
-                )
-        finally:
-            text_cache.close()
-            logger.info(
-                "Text pipeline cache: %d answers reused, %d computed.",
-                text_cache.hits,
-                text_cache.misses,
-            )
+    prepared = segment_narration(
+        text=text,
+        source_path=source_path,
+        settings=settings,
+        captured_tts=captured_tts,
+        budget=budget,
+        source_language=source_language,
+        workflow_kind=record.workflow_kind,
+        supplied_markup=supplied_markup,
+        characters=characters,
+        text_pipeline_cache_path=context.paths.text_pipeline_cache,
+        progress_callback=scaled_progress,
+    )
     if cancel_event.is_set():
         return {}
     segment_lengths = [

@@ -120,6 +120,8 @@ def _mutations(case, principal, plan):
             base + f"/stages/translate/artifacts/{case.translation.id}", headers=headers
         ),
         lambda: case.client.post(base + "/stages/export/run", json=EXPORT, headers=headers),
+        # Stores nothing, but does a run's work on the text.
+        lambda: case.client.get(base + "/stages/prepare_text/impact?audio=1", headers=headers),
         lambda: case.client.post(
             base + "/workflow-plans",
             json={"target_stage": "export", "overrides": EXPORT, "continuation": False},
@@ -149,6 +151,10 @@ def test_member_without_project_memberships_can_read_select_and_queue_export(pro
     for url in _read_urls(case):
         response = case.client.get(url, headers=headers)
         assert response.status_code == 200, response.get_json()
+    counted = case.client.get(
+        f"/api/v1/sessions/{case.sid}/stages/prepare_text/impact?audio=1", headers=headers
+    )
+    assert counted.get_json()["audio_impact"]["available"] is True, counted.get_json()
     history = case.client.get(_read_urls(case)[1], headers=headers).get_json()
     selected = case.client.put(
         f"/api/v1/sessions/{case.sid}/stages/translate/selection",

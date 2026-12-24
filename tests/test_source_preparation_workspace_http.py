@@ -191,7 +191,52 @@ def test_remaining_member_prepares_through_normal_stage_with_read_run_credential
     )
     assert u.bob.get(f"/api/v1/sessions/{record['id']}/generation/summary").status_code == 200
     assert u.alice.get(f"/api/v1/artifacts/{result['artifact_id']}/content").status_code == 404
-    assert path.read_text() == TEXT and len(calls) == 2
+
+    # The count before another run reads the source with the member's own access.
+    recording = path.with_name("take.wav")
+    recording.write_bytes(b"fixture audio bytes")
+    with execution_actor_scope(HostActor("pandrator-cli")):
+        audio = f.services.artifacts.register(
+            recording, kind="audio", role="tts", session_id=record["id"]
+        )
+    with f.case.database.immediate_session() as unit:
+        block_id = unit.scalar(
+            select(m.GenerationSegment.id).where(
+                m.GenerationSegment.plan_revision_id == active_revision(f, record["id"])
+            )
+        )
+        unit.add(
+            m.AudioTake(
+                generation_segment_id=block_id,
+                artifact_id=audio.id,
+                kind="tts",
+                status="completed",
+                is_active=True,
+            )
+        )
+    unchecked = Mock(side_effect=AssertionError("The count read the source without a check"))
+    with monkeypatch.context() as patched:
+        patched.setattr(f.services.workflow_handlers, "_resolve_input", unchecked)
+        counted = u.bob.get(f"/api/v1/sessions/{record['id']}/stages/prepare_text/impact?audio=1")
+    assert body(counted)["audio_impact"] == {
+        "available": True,
+        "blocks_with_audio": 1,
+        "blocks_losing_audio": 0,
+        "blocks_same_words": 0,
+    }
+
+    def cut_then_revoke(text, settings, progress_callback=None):
+        with f.case.database.immediate_session() as unit:
+            unit.delete(unit.get_one(m.WorkspaceMembership, (u.workspace_id, u.bob_id)))
+        return [dict(record) for record in RECORDS]
+
+    monkeypatch.setattr("pandrator.logic.text_preprocessor.preprocess_text", cut_then_revoke)
+    revoked = u.bob.get(f"/api/v1/sessions/{record['id']}/stages/prepare_text/impact?audio=1")
+    assert body(revoked)["audio_impact"] == {
+        "available": False,
+        "reason": "The cleaned text was not found.",
+    }
+    assert path.read_text() == TEXT and len(calls) == 3
 
 
 @pytest.mark.parametrize("loss", ["membership", "run_scope"])

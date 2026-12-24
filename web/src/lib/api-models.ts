@@ -1419,7 +1419,19 @@ export type ProviderModelRecord = {
   [key: string]: unknown;
 };
 
+export type StageAudioImpact =
+  | {
+      available: true;
+      blocks_with_audio: number;
+      /** At most this many of them would be written again and need new audio. */
+      blocks_losing_audio: number;
+      /** This many of those keep their words and may keep their recording. */
+      blocks_same_words: number;
+    }
+  | { available: false; reason: string };
+
 export type StageRerunImpact = {
+  audio_impact?: StageAudioImpact;
   dependent_selections?: {
     role: string;
     [key: string]: unknown;

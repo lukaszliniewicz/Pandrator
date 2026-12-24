@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import threading
 import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from pandrator.web import models as m
 from pandrator.web import plan_blocks
@@ -27,6 +30,7 @@ from pandrator.web.database import Database
 from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.jobs import JobQueue
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
+from pandrator.web.rerun_audio_impact import stage_audio_impact
 from pandrator.web.sessions import SessionService
 from pandrator.web.settings_policy import RevisionConflict
 from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
@@ -34,6 +38,7 @@ from pandrator.web.speech_plan_context import plan_signature
 from pandrator.web.speech_plan_workspace import selected_text
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from pandrator.web.workflows import WorkflowService
+from pandrator.web.workspace import GenerationService
 from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -356,6 +361,126 @@ def test_preparing_narration_again_with_another_pause_keeps_the_audio(case):
             )
             assert len(takes) == 1
             assert takes[0].parent_take_id == take_ids[old_block.id]
+
+
+def test_the_count_before_a_rerun_covers_the_audio_the_run_loses(case):
+    def count():
+        with closing(sqlite3.connect(case.handlers.paths.database)) as connection:
+            before = list(connection.iterdump())
+            impact = stage_audio_impact(
+                case.services.workflows, case.handlers, case.record.id, "prepare_text"
+            )
+            assert list(connection.iterdump()) == before
+        return impact
+
+    def run():
+        payload = case.services.workflows.resolve_stage(case.record.id, "prepare_text").payload
+        return case.handlers.prepare_text(payload, lambda *_: None, threading.Event())
+
+    def active_blocks():
+        return _plan_blocks(case, state(case)["active"])
+
+    def counted(with_audio, losing, same_words):
+        return {
+            "available": True,
+            "blocks_with_audio": with_audio,
+            "blocks_losing_audio": losing,
+            "blocks_same_words": same_words,
+        }
+
+    current = case.settings.get(case.record.id, "text")
+    case.settings.patch(
+        case.record.id,
+        "text",
+        current["revision"],
+        {"audiobook_chunking": "manual", "max_sentence_length": 74},
+    )
+    lines = [
+        "The first passage describes the quiet river beside the old mill.",
+        "The second passage turns to the miller and his long working day.",
+        "The third passage goes back to the bridge that crosses the river.",
+        "The fourth passage closes with the village asleep under the stars.",
+    ]
+    case.source_path.write_text("\n\n".join(lines), encoding="utf-8")
+    run()
+    assert [block.text for block in active_blocks()] == lines
+    assert count() == counted(0, 0, 0)
+
+    # A reviewed spoken form stays with its block; a manual pause is dropped,
+    # and its block is written again with the words it had.
+    generation = GenerationService(case.database, case.jobs, case.settings)
+    spoken, paused, *_ = active_blocks()
+    generation.update_segment(
+        spoken.id, spoken.revision, {"optimized_text": "The first passage, spoken."}
+    )
+    generation.update_segment(paused.id, paused.revision, {"silence_after_ms": 2000})
+    # The last block has no audio to lose.
+    _stamp_blocks(case, active_blocks()[:3])
+    assert count() == counted(3, 1, 1)
+    # Voice-converted audio is lost as well, and is not taken over afterwards,
+    # also when it replaced a plain take that is still there.
+    with case.database.session() as unit:
+        unit.execute(update(m.AudioTake).values(is_active=False))
+        unit.commit()
+    assert count() == counted(0, 0, 0)
+    _stamp_blocks(case, active_blocks()[:3])
+    for kind, same_words in (("rvc", 0), ("tts_rvc", 0), ("tts", 1)):
+        with case.database.session() as unit:
+            unit.execute(update(m.AudioTake).where(m.AudioTake.is_active).values(kind=kind))
+            unit.commit()
+        assert count() == counted(3, 1, same_words)
+
+    lines[2] = "The third passage now follows a stranger across the bridge."
+    lines[3] = "The fourth passage closes with the village awake all night."
+    case.source_path.write_text("\n\n".join(lines), encoding="utf-8")
+    assert count() == counted(3, 2, 1)
+    run()
+    assert [block.status for block in active_blocks()] == [
+        "completed",
+        "completed",
+        "ready",
+        "ready",
+    ]
+
+    case.source_path.write_bytes(b"\xff\xfe\x00\x80")
+    assert count() == {
+        "available": False,
+        "reason": "The cleaned text file could not be read.",
+    }
+
+
+def test_overlapping_audio_counts_cut_the_text_once(case, monkeypatch):
+    joined = threading.Event()
+    cuts = []
+
+    class WatchedFuture(Future):
+        def result(self, timeout=None):
+            if not self.done():
+                joined.set()
+            return super().result(timeout)
+
+    def split(text):
+        # The first count goes on once the second one waits for it.
+        cuts.append(joined.wait(30))
+        return re.split(r"(?<=[.!?])\s+", text)
+
+    monkeypatch.setattr("pandrator.web.rerun_audio_impact.Future", WatchedFuture)
+    _stamp_blocks(case, _plan_blocks(case, case.revision_id))
+    # A changed text, so that no cached answer replaces the cut.
+    case.source_path.write_text("Another narrator describes the village. " * 3, encoding="utf-8")
+    monkeypatch.setattr("pandrator.logic.sentence_segmenter.split_text", split)
+
+    def count():
+        return stage_audio_impact(
+            case.services.workflows, case.handlers, case.record.id, "prepare_text"
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        first, second = [task.result(60) for task in (pool.submit(count), pool.submit(count))]
+    assert first == second
+    assert first["available"] is True
+    assert first["blocks_losing_audio"] == first["blocks_with_audio"] > 0
+    assert cuts == [True]
 
 
 def test_the_first_preparation_has_no_audio_reuse_key(case):

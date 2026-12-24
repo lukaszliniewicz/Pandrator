@@ -279,9 +279,11 @@
 
   let sourceMessage = $state('');
 
-  let pendingRun = $state<{ stage: Stage; impact: StageRerunImpact } | null>(
-    null
-  );
+  let pendingRun = $state<{
+    stage: Stage;
+    impact: StageRerunImpact;
+    countingAudio: boolean;
+  } | null>(null);
 
   let pendingSettingsMismatch = $state<{
     stage: Stage;
@@ -395,6 +397,26 @@
     return '';
   }
 
+  /** Add the blocks a run would leave without audio to the open confirmation. */
+  async function countAudioImpact(stage: Stage) {
+    const confirmation = pendingRun;
+    let audioImpact: StageRerunImpact['audio_impact'];
+    try {
+      audioImpact = (
+        await sessionApi.stageImpact(session.id, stage.key, { audio: true })
+      ).audio_impact;
+    } catch (caught) {
+      audioImpact = { available: false, reason: errorMessage(caught) };
+    }
+    // Closed, or opened again since, for this stage or another.
+    if (!pendingRun || pendingRun !== confirmation) return;
+    pendingRun = {
+      stage,
+      impact: { ...pendingRun.impact, audio_impact: audioImpact },
+      countingAudio: false
+    };
+  }
+
   async function run(
     stage: Stage,
     confirmed = false,
@@ -427,7 +449,9 @@
     if (!confirmed && stage.artifact && (stage.artifacts?.length ?? 0) > 0) {
       try {
         const impact = await sessionApi.stageImpact(session.id, stage.key);
-        pendingRun = { stage, impact };
+        const countingAudio = stage.key === 'prepare_text';
+        pendingRun = { stage, impact, countingAudio };
+        if (countingAudio) void countAudioImpact(stage);
       } catch (caught) {
         error = errorMessage(caught);
       }
@@ -456,7 +480,10 @@
               stage_settings: stageSettings,
               ...(reuseStages?.length ? { reuse_stages: reuseStages } : {})
             }
-          : (stageSettings[stage.key] ?? {});
+          : confirmed && stage.key === 'prepare_text'
+            ? // The saved settings, which the audio count was made with.
+              {}
+            : (stageSettings[stage.key] ?? {});
       await sessionApi.runStage(session.id, stage.key, body);
       await load();
     } catch (caught) {
