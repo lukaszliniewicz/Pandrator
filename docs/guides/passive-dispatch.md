@@ -93,8 +93,14 @@ replacement text than boundary IDs. Source gaps and word ownership are retained;
 the server rejects foreign or stale anchors. If no safe boundary is available,
 leave the passage intact and flag the uncertainty. Do not estimate a split time.
 
-For an existing passage boundary, submit an `edit` with `starts_new_turn: true`;
-the text may be unchanged. This preserves a turn independently of speaker names.
+A split alone keeps its parts in one turn, so it can also shorten a long
+passage. Where another person starts speaking, list that boundary in
+`new_turn_boundary_ids` as well. Parts with different `speakers` are separate
+turns too.
+
+For a passage that itself starts with another person, submit an `edit`, `merge`
+or `split` with `starts_new_turn: true`; the text may be unchanged. This
+preserves a turn independently of speaker names.
 Claimed `turn_id` values are durable boundaries, and correction or translation
 must not merge across them. Word evidence is inspected on demand rather than
 included in every claim.

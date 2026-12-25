@@ -3185,6 +3185,17 @@
             "title": "Cue Ids",
             "type": "array"
           },
+          "new_turn_boundary_ids": {
+            "description": "Those of split_boundary_ids after which another person speaks. A split alone keeps one turn.",
+            "items": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 499,
+            "title": "New Turn Boundary Ids",
+            "type": "array"
+          },
           "speakers": {
             "items": {
               "maxLength": 500,

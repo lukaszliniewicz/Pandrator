@@ -456,7 +456,7 @@ def _native_submit_result(result: Any) -> dict[str, Any] | None:
                 uncertainty.model_dump(mode="json") for uncertainty in result.uncertainties
             ],
         }
-        return (
+        submission = (
             type(result)
             .model_validate(native)
             .model_dump(
@@ -464,6 +464,11 @@ def _native_submit_result(result: Any) -> dict[str, Any] | None:
                 include={"kind", "operations", "uncertainties"},
             )
         )
+        for operation in submission["operations"]:
+            # A Pandrator older than this field refuses it.
+            if not operation["new_turn_boundary_ids"]:
+                del operation["new_turn_boundary_ids"]
+        return submission
     if result.kind == "translation":
         translations = (
             [item.model_dump(mode="json") for item in result.translations]

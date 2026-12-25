@@ -125,9 +125,9 @@ def test_anchored_split_survives_translation_and_speech_without_speaker(app_case
     assert anchors["boundaries"][0]["right_start_ms"] == 1000
     assert case.client.post(inspect_url, json={**request, "lease_token": "wrong"}, headers=case._headers("inspect-wrong")).status_code == 409
     assert case.client.post(inspect_url, json={**request, "cue_id": 999}, headers=case._headers("inspect-outside")).status_code == 422
-    operation = {"action": "split", "cue_ids": [1], "texts": ["Luke?", "Yes, thank you."], "split_boundary_ids": [anchors["boundaries"][0]["id"]]}
+    operation = {"action": "split", "cue_ids": [1], "texts": ["Luke?", "Yes, thank you."], "split_boundary_ids": [anchors["boundaries"][0]["id"]], "new_turn_boundary_ids": [anchors["boundaries"][0]["id"]]}
     submit_url = f"/api/v1/dispatch-batches/{claim['batch_id']}/submit"
-    invalid = case.client.post(submit_url, json={"lease_token": claim["lease_token"], "result": {"kind": "correction", "operations": [{**operation, "split_boundary_ids": ["stale"]}]}}, headers=case._headers("bad-split-submit"))
+    invalid = case.client.post(submit_url, json={"lease_token": claim["lease_token"], "result": {"kind": "correction", "operations": [{**operation, "split_boundary_ids": ["stale"], "new_turn_boundary_ids": ["stale"]}]}}, headers=case._headers("bad-split-submit"))
     assert invalid.status_code == 422
     corrected, _ = submit(case, claim, {"kind": "correction", "operations": [operation]})
     rows = stored_passages(corrected)
@@ -158,6 +158,61 @@ def test_existing_passage_can_start_unnamed_turn_without_word_evidence(app_case)
     rows = stored_passages(corrected)
     assert rows[0]["turn_id"] != rows[1]["turn_id"] == rows[2]["turn_id"]
     assert all(row["speaker"] == "SPEAKER_00" for row in rows)
+
+
+@pytest.mark.parametrize("speakers", ((), ("SPEAKER_00", "SPEAKER_00"), ("SPEAKER_00", "SPEAKER_01")))
+def test_a_split_starts_a_turn_only_where_the_speaker_changes(app_case, speakers):
+    case = app_case
+    record = case.extension["sessions"].create(
+        "Long caption", workflow_kind="voiceover", source_language="en", target_language="de"
+    )
+    artifact, _ = register_rows(case, record.id, [
+        {"id": "a", "start_ms": 0, "end_ms": 4000, "text": "the man who came to dinner stayed", "speaker": "SPEAKER_00"},
+        {"id": "b", "start_ms": 4100, "end_ms": 6000, "text": "for a week", "speaker": "SPEAKER_01"},
+    ])
+    with case.extension["database"].session() as session:
+        for ordinal, word in enumerate("the man who came to dinner stayed".split()):
+            start = ordinal * 550
+            session.add(TimedWord(revision_id=artifact.metadata_json["revision_id"], ordinal=ordinal, text=word, start_ms=start, end_ms=start + 500 if ordinal < 6 else 4000))
+    run = case._create(record.id, source_artifact_id=artifact.id)
+    claim = case._claim(run["id"], "long-caption-claim")
+    anchors = case.client.post(
+        f"/api/v1/dispatch-batches/{claim['batch_id']}/split-boundaries",
+        json={"lease_token": claim["lease_token"], "cue_id": 1},
+        headers=case._headers("inspect-long-caption"),
+    ).get_json()
+    operation = {
+        "action": "split",
+        "cue_ids": [1],
+        "texts": ["The man who came", "to dinner stayed"],
+        "split_boundary_ids": [anchors["boundaries"][3]["id"]],
+        "speakers": list(speakers),
+    }
+    corrected, path = submit(case, claim, {"kind": "correction", "operations": [operation]})
+
+    first, second, _other = stored_passages(corrected)
+    changes = len(set(speakers)) > 1
+    assert (first.get("turn_id") != second.get("turn_id")) is changes
+    records, _, _ = case.extension["workflow_handlers"]._subtitle_generation_records(
+        corrected, path, {"min_speech_block_chars": 10, "max_speech_block_chars": 500}, "en"
+    )
+    spoken_together = [row["subtitles"] for row in records]
+    assert spoken_together == ([[1], [2, 3]] if changes else [[1, 2], [3]])
+
+
+def test_a_merge_can_start_a_turn(app_case):
+    case = app_case
+    session_id, artifact, _ = source(case)
+    run = case._create(session_id, source_artifact_id=artifact.id)
+    claim = case._claim(run["id"], "merge-turn-claim")
+    corrected, _ = submit(case, claim, {"kind": "correction", "operations": [{
+        "action": "merge",
+        "cue_ids": [2, 3],
+        "texts": ["Followed by another clause and a separate final thought."],
+        "starts_new_turn": True,
+    }]})
+    first, merged = stored_passages(corrected)
+    assert first["turn_id"] != merged["turn_id"]
 
 
 def submit(case, claim, result):

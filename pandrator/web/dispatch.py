@@ -1310,6 +1310,7 @@ class DispatchRunService:
                 result_contract["operations"]["split_evidence_tool"] = "pandrator_inspect_dispatch_split_boundaries"
                 result_contract["operations"]["split_boundary_field"] = "split_boundary_ids"
                 result_contract["operations"]["turn_boundary_field"] = "starts_new_turn"
+                result_contract["operations"]["split_turn_field"] = "new_turn_boundary_ids"
             else:
                 result_contract["items"] = {
                     "identity_field": "cue_id or cue_ids",
