@@ -7,7 +7,7 @@ This page is for people who change Pandrator's code. The commands use
 | --- | --- |
 | `pixi run quality` | Style, types and unused code |
 | `pixi run python -m pytest -q tests/test_<name>.py` | One test file |
-| `pixi run test-fast` | Every file that takes less than about two seconds, three at a time |
+| `pixi run test-fast` | Every file with less than two seconds on record, and new files, three at a time |
 | `pixi run test-full` | All of them, one at a time; this takes hours |
 
 Run the files your change touches and leave the rest to the checks of the pull
@@ -18,9 +18,10 @@ request. For a change in `web/`, run `npm ci`, `npm run quality`,
 ## What a pull request runs
 
 `.github/workflows/web-preview.yml` runs all Python tests on Windows and Linux,
-the browser tests in Chromium and Firefox, and a check of the installed packages. The
-Python tests are split into parts of about equal length by
-`scripts/test_shards.py`. A new test file needs no entry anywhere.
+the browser tests in Chromium and Firefox, and builds the wheels. The tests run
+on an installation from the source tree, not from those wheels. The Python tests
+are split into parts of about equal length by `scripts/test_shards.py`. A new
+test file needs no entry anywhere.
 
 A test file always runs in one process, but other files run beside it, and
 their order changes when the times are renewed. A test must therefore not
