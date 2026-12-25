@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -227,7 +228,10 @@ def _replace_launcher(staged: Path, destination: Path) -> None:
     try:
         os.replace(staged, destination)
     except BaseException:
-        os.replace(aside, destination)
+        # Unlike replace, rename refuses on Windows when another setup has put
+        # its launcher there meanwhile. That one stays.
+        with contextlib.suppress(FileExistsError):
+            os.rename(aside, destination)
         raise
 
 

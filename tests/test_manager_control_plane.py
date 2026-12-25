@@ -48,6 +48,7 @@ from pandrator_manager.models import (
 )
 from pandrator_manager.network import EndpointExposure
 from pandrator_manager.supervisor import ProcessSupervisor
+from pandrator_manager.supervisor import runtime as supervisor_runtime
 from pandrator_manager.supervisor.runtime import _RuntimeProcess
 from pandrator_manager.tray import (
     TrayApplication,
@@ -392,17 +393,36 @@ class SupervisorIntegrationTests(unittest.TestCase):
                 application.store,
                 manager_instance_id="manager-test",
             )
+            # It ends once it has been identified, never before.
+            identified = Path(directory) / "identified"
+            wait_then_end = (
+                "import pathlib, time\n"
+                f"while not pathlib.Path({str(identified)!r}).exists(): time.sleep(0.01)\n"
+                "raise SystemExit(3)"
+            )
             spec = fake_http_spec(directory, port=free_port()).model_copy(
                 update={
                     "executable": sys.executable,
-                    "arguments": ("-c", "raise SystemExit(3)"),
+                    "arguments": ("-c", wait_then_end),
                     "startup_timeout_seconds": 30,
                 }
             )
             supervisor.register(spec)
-            with self.assertRaisesRegex(
-                RuntimeError, r"stopped while .* \(exit code 3\).*\.log"
-            ) as raised:
+            capture = supervisor_runtime.capture_identity
+
+            def capture_then_release(*args, **kwargs):
+                identity = capture(*args, **kwargs)
+                identified.touch()
+                return identity
+
+            with (
+                mock.patch.object(
+                    supervisor_runtime, "capture_identity", capture_then_release
+                ),
+                self.assertRaisesRegex(
+                    RuntimeError, r"stopped while .* \(exit code 3\).*\.log"
+                ) as raised,
+            ):
                 supervisor.start(spec.service_id)
             self.assertNotIn("timeout", str(raised.exception))
 

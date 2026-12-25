@@ -55,6 +55,28 @@ def test_success_inspects_catalogue_passively_and_distinguishes_loaded_from_sele
     assert _safe_tts_service(service, model_ids=["design"])["model_states"] == [states[1]]
 
 
+def test_an_installation_without_a_failed_extra_says_what_is_missing():
+    runtime = SimpleNamespace(
+        application=None, require_application=Mock(), manager=Mock()
+    )
+    runtime.manager.operation.return_value = {
+        "id": "operation",
+        "state": "succeeded",
+        "recovery": {
+            "private": "C:/secret",
+            "left_out": {"kokoro": {"message": "nmake was not found", "trace": "C:/secret"}},
+        },
+    }
+    outcome = get_work(
+        runtime, GetWorkInput(work_type="manager_operation", work_id="operation")
+    )
+    assert outcome.work.detail == "Not installed: kokoro"
+    assert outcome.result["left_out"] == [
+        {"component_id": "kokoro", "reason": "nmake was not found"}
+    ]
+    assert "secret" not in str(outcome.result)
+
+
 def test_restart_during_catalogue_inspection_does_not_hide_completed_operation():
     application = Mock()
     application.tts_catalog.side_effect = PandratorMcpError("application_unavailable", "Restarting")
