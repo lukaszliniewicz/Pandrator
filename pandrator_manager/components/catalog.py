@@ -131,8 +131,9 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
         guidance=(
             "Select the model packages you want to download below. Then choose "
             "an installed model in Pandrator's Generate audio settings; you can "
-            "switch models there or add more packages later. CustomVoice and "
-            "Magpie offer ready-made voices. VoiceDesign creates a voice from a "
+            "switch models there or add more packages later. CustomVoice, "
+            "Kokoro and Magpie offer ready-made voices; Kokoro is quick "
+            "without a graphics card. VoiceDesign creates a voice from a "
             "description. Base and cloning models need a "
             "voice reference recording. Leave the compute choice on Automatic "
             "unless you need a specific backend. CPU, Vulkan, and CUDA are "
@@ -326,8 +327,10 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
             "catalogue."
         ),
         guidance=(
-            "A good first local engine when speed, CPU support, and ready-made "
-            "voices matter more than cloning a particular speaker."
+            "For a new installation, choose the Kokoro package of audio.cpp "
+            "instead: the same voices in a much smaller download, on more "
+            "graphics cards. This separate engine stays for projects that use "
+            "it, and its English follows the original model's own dictionary."
         ),
         languages=(
             "English (US)",

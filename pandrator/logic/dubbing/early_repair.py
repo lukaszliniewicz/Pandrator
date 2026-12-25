@@ -43,6 +43,13 @@ class _SourceCue:
     speech_span: tuple[int, int]
 
 
+# Words this far ahead of their subtitle pass unnoticed: among places that keep
+# every subtitle within it, the most natural one wins, not the best timed.
+UNNOTICED_LEAD_MS = 1500
+# What a less natural place must gain over a better one, per step between a
+# finished sentence, a clause, a comma and a conjunction without a mark.
+NATURAL_PAUSE_WORTH_MS = 1000
+
 _BOUNDARY_PUNCTUATION = set(".!?;:,。！？；：，—")
 
 
@@ -219,8 +226,21 @@ def find_repair_boundary(
     min_advance_ms: int = 1000,
     min_child_span_ms: int = 1000,
     language_code: str = "en",
+    fastest_audio_ms: int | None = None,
+    latest_end_ms: int | None = None,
 ) -> RepairBoundary | None:
-    """Find the strongest complete-cue boundary for early repair.
+    """Find the complete-cue boundary that best repairs early speech.
+
+    Every usable boundary is judged by where it would put the words, taking
+    the audio as spread evenly over the text: how far the worst subtitle would
+    still trail its words, with the second half starting at its own cue. The
+    smallest figure wins, and places that all stay within
+    ``UNNOTICED_LEAD_MS`` are ranked by how natural the pause is.
+
+    A block that starts late (``incoming_delay_ms``) has that much less to
+    gain. ``fastest_audio_ms`` is the take at the highest speed the fitter may
+    use and ``latest_end_ms`` the latest end that delays nothing after the
+    block; a second half that could not end by then is not proposed.
 
     The returned boundary is deliberately conservative.  Any malformed or
     stale provenance invalidates the complete block, since guessing a cursor
@@ -251,7 +271,7 @@ def find_repair_boundary(
         or not 250 <= min_child_span_ms <= 60000
     ):
         return None
-    if incoming_delay_ms > 0:
+    if (fastest_audio_ms is None) != (latest_end_ms is None):
         return None
     if not isinstance(language_code, str):
         return None
@@ -264,15 +284,28 @@ def find_repair_boundary(
     first = cues[0]
     last = cues[-1]
     source_span = last.end_ms - first.start_ms
-    shortfall = source_span - audio_duration_ms - start_delay_ms
+    shortfall = source_span - incoming_delay_ms - audio_duration_ms - start_delay_ms
     if (
         shortfall < min_shortfall_ms
         or shortfall * 100 < source_span * min_shortfall_percent
     ):
         return None
 
-    best: tuple[int, float, int, int, RepairBoundary] | None = None
-    for left, right in zip(cues, cues[1:], strict=False):
+    speech_start = first.start_ms + incoming_delay_ms + start_delay_ms
+    spoken_total = len(spoken_text.strip())
+    # The spoken text before each cue, as a share of the whole take.
+    offsets = [
+        len(spoken_text[: cue.speech_span[0]].strip()) / max(1, spoken_total)
+        for cue in cues
+    ]
+    leads = [
+        cue.start_ms - speech_start - audio_duration_ms * offset
+        for cue, offset in zip(cues, offsets, strict=True)
+    ]
+    worst_lead = max(leads)
+
+    best: tuple[float, int, float, int, int, RepairBoundary] | None = None
+    for position, (left, right) in enumerate(zip(cues, cues[1:], strict=False), start=1):
         display_left = text[: left.display_span[1]]
         display_right = text[right.display_span[0] :]
         speech_left = spoken_text[: left.speech_span[1]]
@@ -314,9 +347,25 @@ def find_repair_boundary(
             audio_duration_ms * spoken_left_length / total_spoken_length
         )
         estimated_advance = (
-            right.start_ms - first.start_ms - start_delay_ms - approximate_left_audio
+            right.start_ms - speech_start - approximate_left_audio
         )
         if estimated_advance < min_advance_ms:
+            continue
+        right_share = spoken_right_length / total_spoken_length
+        if (
+            fastest_audio_ms is not None
+            and latest_end_ms is not None
+            and right.start_ms + fastest_audio_ms * right_share > latest_end_ms
+        ):
+            continue
+        # The second half starts at its own cue, so everything in it moves
+        # later by what the words of that cue were ahead.
+        remaining_lead = max(
+            max(leads[:position]),
+            max(leads[position:]) - leads[position],
+        )
+        if worst_lead - remaining_lead < min_advance_ms:
+            # The subtitle that trails the most would still trail about as much.
             continue
 
         boundary = RepairBoundary(
@@ -327,9 +376,9 @@ def find_repair_boundary(
             end_ms=last.end_ms,
             estimated_advance_ms=round(estimated_advance),
         )
-        # Prefer a finished sentence over a clause pause, a clause pause over
-        # a bare comma, and any punctuation over a safe-conjunction seam,
-        # regardless of which anchor saves more time.  A safe-conjunction
+        # Among places that time equally well, prefer a finished sentence over
+        # a clause pause, a clause pause over a bare comma, and any punctuation
+        # over a safe-conjunction seam.  A safe-conjunction
         # continuation ("…, because …") is a natural discourse seam and wins
         # ties without ever rewriting the authored text.
         rank = max(display_rank, speech_rank)
@@ -338,6 +387,7 @@ def find_repair_boundary(
             or starts_with_safe_conjunction(speech_following, language_code=language_code)
         )
         candidate = (
+            max(remaining_lead, UNNOTICED_LEAD_MS) + rank * NATURAL_PAUSE_WORTH_MS,
             rank,
             -estimated_advance,
             0 if conjunction_led else 1,
@@ -347,4 +397,4 @@ def find_repair_boundary(
         if best is None or candidate[:-1] < best[:-1]:
             best = candidate
 
-    return best[4] if best is not None else None
+    return best[-1] if best is not None else None

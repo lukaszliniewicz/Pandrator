@@ -225,6 +225,14 @@ class RegroupSelection:
     rejected: list[dict[str, Any]] = field(default_factory=list)
 
 
+# What a run records about which of its plan's blocks it renders.
+SELECTION_SCOPE_KEY = "generation_selection_scope"
+# The interrupted run that a run with the scope ``completion`` finishes.
+COMPLETES_RUN_KEY = "completes_generation_run_id"
+# A run with one of these scopes leaves the whole plan voiced.
+WHOLE_PLAN_SCOPES = frozenset({"plan", "completion"})
+
+
 def selection_is_partial(
     snapshot: Mapping[str, Any] | None,
     selected_ids: Collection[Any] | None,
@@ -235,13 +243,14 @@ def selection_is_partial(
     missing-only or stale-only selection that kept existing takes, or a
     caller's named block ids, render part of the plan even though the request
     lists explicit ids (``blocks``). A translation refresh's run is pinned to
-    its plan revision (``pinned``) and counts as partial too. Only ``plan``
-    renders the whole plan. Runs created before the scope was recorded fall
-    back to whether ids were given at all.
+    its plan revision (``pinned``) and counts as partial too. ``plan`` renders
+    the whole plan, and ``completion`` renders what an interrupted run of the
+    whole plan left, so neither is partial. Runs created before the scope was
+    recorded fall back to whether ids were given at all.
     """
 
-    if snapshot is not None and "generation_selection_scope" in snapshot:
-        return snapshot["generation_selection_scope"] != "plan"
+    if snapshot is not None and SELECTION_SCOPE_KEY in snapshot:
+        return snapshot[SELECTION_SCOPE_KEY] not in WHOLE_PLAN_SCOPES
     return bool(selected_ids)
 
 
@@ -271,26 +280,90 @@ def select_second_pass(
     ``pandrator.web.generation_history_reads``.
     """
 
+    wanted, skipped = _second_pass_decision(
+        settings_snapshot,
+        operation=operation,
+        has_selected_ids=has_selected_ids,
+        workflow_kind=workflow_kind,
+    )
+    return wanted if skipped is None else None
+
+
+_SKIPPED_PASS_TEXT = {
+    "repair": "Timing repair was skipped",
+    "regroup": "Passages were not combined",
+}
+_SKIP_REASON_TEXT = {
+    "partial_selection": (
+        "this run voiced only some passages of a voiceover that had been "
+        "finished before."
+    ),
+    "pinned_plan": "a translation refresh keeps its speech plan.",
+    "speaker_plan": (
+        "that is not available with casting or performance directions."
+    ),
+    "context": (
+        "that is not available while neighbouring text is sent as context."
+    ),
+}
+
+
+def second_pass_skip_text(kind: str, reason: str) -> str:
+    """One sentence naming the pass that did not run, and why."""
+
+    return f"{_SKIPPED_PASS_TEXT[kind]}: {_SKIP_REASON_TEXT[reason]}"
+
+
+def second_pass_skip(
+    settings_snapshot: Mapping[str, Any] | None,
+    *,
+    operation: str,
+    has_selected_ids: bool,
+    workflow_kind: str,
+) -> tuple[str, str] | None:
+    """The second pass a run's settings switch on and it goes without, and why.
+
+    The pass is ``repair`` or ``regroup``; the reason is one of these.
+    ``partial_selection``: it voices only some passages. ``pinned_plan``: it
+    belongs to a translation refresh, whose plan must not change.
+    ``speaker_plan``: casting or performance directions are reviewed block by
+    block. ``context``: regrouping is not available with semantic context.
+    None when the pass runs, is switched off, or the run is not one of those
+    that may have it.
+    """
+
+    wanted, reason = _second_pass_decision(
+        settings_snapshot,
+        operation=operation,
+        has_selected_ids=has_selected_ids,
+        workflow_kind=workflow_kind,
+    )
+    return (wanted, reason) if wanted is not None and reason is not None else None
+
+
+def _second_pass_decision(
+    settings_snapshot: Mapping[str, Any] | None,
+    *,
+    operation: str,
+    has_selected_ids: bool,
+    workflow_kind: str,
+) -> tuple[str | None, str | None]:
+    """The pass a run's settings ask for, and why it is skipped if it is."""
+
     snapshot = dict(settings_snapshot or {})
     if (
         operation not in {"generate", "resume"}
-        or has_selected_ids
         or workflow_kind != "voiceover"
         or snapshot.get(EARLY_REPAIR_MARKER_KEY)
         or snapshot.get(REGROUP_MARKER_KEY)
     ):
-        return None
+        return None, None
     tts = snapshot.get("tts") or {}
     directed = {
         **dict(snapshot.get("audio") or {}),
         **dict(tts),
         **dict((snapshot.get("selected_segment_override") or {}).get("tts") or {}),
     }
-    # Per-block performance and casting plans are pinned to the original IDs.
-    # Plain semantic text context is different: the repair workflow freezes a
-    # fresh context snapshot from the staged split revision before synthesis.
-    if directed.get("performance_enabled") or directed.get("casting_enabled"):
-        return None
     try:
         mode = normalize_generation_mode(tts.get("speech_block_generation_mode"))
     except ValueError:
@@ -298,12 +371,24 @@ def select_second_pass(
     # An early-finish repair has priority when explicitly enabled, even with
     # passage-first blocks. Never run repair and regroup on the same root run.
     if tts.get("speech_block_early_repair_enabled") is True:
-        return "repair"
-    if mode == "passage" and tts.get("speech_block_regroup_enabled") is True:
+        wanted = "repair"
+    elif mode == "passage" and tts.get("speech_block_regroup_enabled") is True:
+        wanted = "regroup"
+    else:
+        return None, None
+    if has_selected_ids:
+        pinned = snapshot.get(SELECTION_SCOPE_KEY) == "pinned"
+        return wanted, "pinned_plan" if pinned else "partial_selection"
+    # Per-block performance and casting plans are pinned to the original IDs.
+    # Plain semantic text context is different: the repair workflow freezes a
+    # fresh context snapshot from the staged split revision before synthesis.
+    if directed.get("performance_enabled") or directed.get("casting_enabled"):
+        return wanted, "speaker_plan"
+    if wanted == "regroup" and directed.get("tts_context_mode", "off") != "off":
         # Regrouping is not yet safe with existing semantic-context identities;
         # it needs its own neighbour-context revalidation before activation.
-        return "regroup" if directed.get("tts_context_mode", "off") == "off" else None
-    return None
+        return wanted, "context"
+    return wanted, None
 
 
 def _int_source_refs(passage: RegroupPassage) -> list[int] | None:

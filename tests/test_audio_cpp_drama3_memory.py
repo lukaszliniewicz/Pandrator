@@ -183,6 +183,9 @@ def test_legacy_stage_task_defaults_to_native_memory_profile(tmp_path):
             return_value=package.sha256[0],
         ),
         mock.patch(
+            "pandrator_manager.operations.staging_tasks.prepare_espeak", return_value={}
+        ),
+        mock.patch(
             "pandrator_manager.operations.staging_tasks.server_config",
             wraps=server_config,
         ) as config_call,

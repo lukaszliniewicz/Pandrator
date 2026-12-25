@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path
 
 from .components.audiocpp import AUDIO_CPP_PORT
+from .components.audiocpp_espeak import espeak_environment
 from .components.audiocpp_kokoro import kokoro_japanese_environment
 from .components.runtime_bootstrap import (
     KOKORO_MANIFEST_NAME,
@@ -14,6 +16,7 @@ from .components.runtime_bootstrap import (
 )
 from .components.slots import active_component_path
 from .context import WorkspaceLayout
+from .errors import ManagerError
 from .models import (
     ComputeVariant,
     HealthProbeSpec,
@@ -86,6 +89,45 @@ def runtime_python(layout: WorkspaceLayout) -> Path:
         layout.environments / "pandrator" / ".pixi" / "envs" / "default"
     )
     return next((candidate for candidate in candidates if candidate.is_file()), fallback)
+
+
+def _pixi_python(layout: WorkspaceLayout, root: Path) -> tuple[str, ...]:
+    # `pixi run` creates/synchronizes the private environment from the
+    # checked-in lock file. A frozen manager executable is not a Python
+    # interpreter and must never receive `-m pandrator`.
+    return (
+        str(layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")),
+        "run",
+        "--manifest-path",
+        str(root / "pixi.toml"),
+        "--locked",
+        "python",
+    )
+
+
+def python_command(layout: WorkspaceLayout) -> tuple[str, ...]:
+    """How to run a script with Python: Pandrator's, if it is installed.
+
+    Pandrator's environment is made at its first start, which comes after the
+    engines are installed or updated with it. Pixi makes it here in that case.
+    """
+    python = runtime_python(layout)
+    if python.is_file():
+        return (str(python),)
+    active = active_component_path(layout, "pandrator")
+    if active is not None and (active / "pixi.toml").is_file():
+        command = _pixi_python(layout, active)
+        if Path(command[0]).is_file():
+            return command
+    for name in ("python3", "python"):
+        found = shutil.which(name)
+        # Windows puts a program there that only opens the Microsoft Store.
+        if found and "windowsapps" not in found.casefold():
+            return (found,)
+    raise ManagerError(
+        "python_missing",
+        "Speech models are downloaded with Pandrator's Python. Install Pandrator first.",
+    )
 
 
 def application_root(layout: WorkspaceLayout) -> Path:
@@ -164,22 +206,12 @@ def pandrator_runtime_specs(
     modern_serve_contract = _supports_serve_option(root, "--public-url")
     active = active_component_path(layout, "pandrator")
     manifest = root / "pixi.toml"
-    pixi = layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")
     if release is not None:
         executable = str(release.python)
         command_prefix: tuple[str, ...] = ()
     elif active is not None and manifest.is_file():
-        # `pixi run` creates/synchronizes the private environment from the
-        # checked-in lock file. A frozen manager executable is not a Python
-        # interpreter and must never receive `-m pandrator`.
-        executable = str(pixi)
-        command_prefix = (
-            "run",
-            "--manifest-path",
-            str(manifest),
-            "--locked",
-            "python",
-        )
+        executable, *prefix = _pixi_python(layout, root)
+        command_prefix = tuple(prefix)
     else:
         executable = str(runtime_python(layout))
         command_prefix = ()
@@ -465,6 +497,7 @@ def component_runtime_spec(
         )
     if component_id == "audio_cpp":
         executable = root / ("audiocpp_server.exe" if os.name == "nt" else "audiocpp_server")
+        system = "windows" if os.name == "nt" else "linux"
         return ManagedProcessSpec(
             service_id="tts.audio_cpp",
             component_id="audio_cpp",
@@ -474,7 +507,8 @@ def component_runtime_spec(
             cwd=str(root),
             environment={
                 **common_environment,
-                **kokoro_japanese_environment(root, "windows" if os.name == "nt" else "linux"),
+                **espeak_environment(root, system),
+                **kokoro_japanese_environment(root, system),
             },
             ports=(AUDIO_CPP_PORT,),
             readiness=HealthProbeSpec(

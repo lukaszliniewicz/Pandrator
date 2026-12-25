@@ -16,6 +16,7 @@ from typing import Any
 
 from . import audio_cpp_yue2_adapter as yue2_adapter
 from .audio_cpp_generation_parameters import parameters_for_model
+from .audio_cpp_inventory_data import CATALOGUE_ONLY_PACKAGES
 
 DEFAULT_MODEL_ID = "stable_audio_3_small_sfx_q8_0"
 MINIMUM_RUNTIME_VERSION = "0.9.1"
@@ -400,7 +401,7 @@ def build_registry(
         if row.get("entry_role") == "component":
             # The VAE rows describe a shared component, not standalone models.
             continue
-        if family not in _SUPPORTED_FAMILIES:
+        if family not in _SUPPORTED_FAMILIES or package_id in CATALOGUE_ONLY_PACKAGES:
             continue
         if row.get("format") != "gguf":
             continue

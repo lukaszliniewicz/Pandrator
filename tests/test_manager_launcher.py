@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from pandrator_manager import __version__
 from pandrator_manager.autostart import LinuxSystemdAutostart, WindowsAutostart
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.errors import ManagerError
@@ -93,6 +94,98 @@ class StableLauncherTests(unittest.TestCase):
             self.assertEqual(second, installed_launcher(self.layout, strict=True))
             metadata = json.loads(launcher_metadata_path(self.layout).read_text(encoding="utf-8"))
             self.assertEqual(second.sha256, metadata["sha256"])
+
+    @staticmethod
+    def _windows_replace(running: set[Path]):
+        """``os.replace`` as Windows does it: a running program can be moved,
+        never overwritten."""
+
+        real = os.replace
+
+        def replace(source, target):
+            if Path(target) in running:
+                raise PermissionError(13, "Access is denied", str(source), 5)
+            real(source, target)
+            if Path(source) in running:
+                running.discard(Path(source))
+                running.add(Path(target))
+
+        return replace
+
+    def test_opening_the_same_download_again_leaves_the_running_launcher(self):
+        first = install_stable_launcher(self.layout, source=self.source)
+        running = {first.executable}
+        with mock.patch.object(os, "replace", self._windows_replace(running)):
+            before = first.executable.stat().st_mtime_ns
+            again = install_stable_launcher(self.layout, source=self.source)
+        self.assertEqual(first.sha256, again.sha256)
+        self.assertEqual(before, again.executable.stat().st_mtime_ns)
+        self.assertEqual({again.executable}, running)
+
+    def test_a_newer_launcher_replaces_the_one_that_is_running(self):
+        first = install_stable_launcher(self.layout, source=self.source)
+        self.source.write_bytes(b"pandrator native bootstrap, next version")
+        running = {first.executable}
+        with mock.patch.object(os, "replace", self._windows_replace(running)):
+            second = install_stable_launcher(self.layout, source=self.source)
+        self.assertEqual(self.source.read_bytes(), second.executable.read_bytes())
+        self.assertNotEqual(first.sha256, second.sha256)
+        self.assertEqual(second, installed_launcher(self.layout, strict=True))
+        aside = next(iter(running))
+        self.assertEqual(b"pandrator native bootstrap fixture", aside.read_bytes())
+        # The next install finds it no longer running and removes it.
+        install_stable_launcher(self.layout, source=self.source)
+        self.assertFalse(aside.exists())
+
+    def test_a_replacement_that_fails_leaves_the_old_launcher_in_place(self):
+        first = install_stable_launcher(self.layout, source=self.source)
+        self.source.write_bytes(b"pandrator native bootstrap, next version")
+        real = os.replace
+
+        def replace(source, target):
+            if str(source).endswith(".tmp") and Path(target) == first.executable:
+                raise PermissionError(13, "Access is denied", str(source), 5)
+            real(source, target)
+
+        with mock.patch.object(os, "replace", replace), self.assertRaises(PermissionError):
+            install_stable_launcher(self.layout, source=self.source)
+        self.assertEqual(first, installed_launcher(self.layout, strict=True))
+        self.assertEqual(
+            {first.executable.name, launcher_metadata_path(self.layout).name},
+            {path.name for path in first.executable.parent.iterdir()},
+        )
+
+    def test_a_failed_replacement_leaves_what_another_setup_installed(self):
+        first = install_stable_launcher(self.layout, source=self.source)
+        self.source.write_bytes(b"pandrator native bootstrap, next version")
+        real = os.replace
+
+        def replace(source, target):
+            if str(source).endswith(".tmp") and Path(target) == first.executable:
+                raise PermissionError(13, "Access is denied", str(source), 5)
+            real(source, target)
+
+        def rename(source, target):
+            # What Windows does when the name is taken.
+            Path(target).write_bytes(b"from the other setup")
+            raise FileExistsError(17, "File exists", str(source), 183, str(target))
+
+        with (
+            mock.patch.object(os, "replace", replace),
+            mock.patch.object(os, "rename", rename),
+            self.assertRaises(PermissionError),
+        ):
+            install_stable_launcher(self.layout, source=self.source)
+        self.assertEqual(b"from the other setup", first.executable.read_bytes())
+
+    def test_what_the_packaged_launcher_starts_unpacks_its_own_files(self):
+        with (
+            mock.patch.dict(os.environ),
+            mock.patch.object(sys, "frozen", True, create=True),
+            mock.patch("pandrator_manager.daemon.run_daemon", return_value=0),
+        ):
+            main(["daemon", "--workspace", str(self.layout.workspace)])
+            self.assertEqual("1", os.environ.get("PYINSTALLER_RESET_ENVIRONMENT"))
 
     def test_help_lists_only_public_launcher_commands(self):
         help_text = _parser().format_help()
@@ -271,6 +364,10 @@ class StableLauncherTests(unittest.TestCase):
                 return_value=client,
             ),
             mock.patch(
+                "pandrator_manager.client.ManagerClient.stop_older",
+                return_value=None,
+            ) as stop_older,
+            mock.patch(
                 "pandrator_manager.launcher.remember_workspace",
                 return_value=Path(self.temporary.name) / "manager-launcher.json",
             ) as remember,
@@ -293,6 +390,7 @@ class StableLauncherTests(unittest.TestCase):
             )
 
         self.assertEqual(0, result)
+        stop_older.assert_called_once_with(self.layout.workspace, than=__version__)
         client.recovery_url.assert_called_once_with()
         browser.assert_not_called()
         remember.assert_called_once_with(self.layout.workspace)

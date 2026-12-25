@@ -499,6 +499,11 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if getattr(sys, "frozen", False):
+        # The Manager, its tray and its helpers are started from this same file
+        # and outlive the process that starts them. Without this, they would use
+        # its unpacked files, which are deleted when it ends.
+        os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     arguments = list(sys.argv[1:] if argv is None else argv)
     if not arguments:
         arguments = ["setup"]
@@ -630,6 +635,9 @@ def main(argv: list[str] | None = None) -> int:
                 warnings.append(
                     f"The desktop tray could not be registered for login: {error}"
                 )
+        left_running = ManagerClient.stop_older(layout.workspace, than=__version__)
+        if left_running:
+            warnings.append(left_running)
     client = ManagerClient.ensure_running(layout.workspace)
     should_prepare_recovery = (
         args.command == "setup" or bool(args.open_recovery)

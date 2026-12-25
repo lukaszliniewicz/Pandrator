@@ -355,11 +355,17 @@ class Planner:
                 raise PlannerValidationError(
                     f"{component_id}: {error}"
                 ) from error
+        # Pandrator comes first: an engine may need its Python to be installed.
         ordered_components = list(
             self.registry.resolve_dependencies(
-                component_id
-                for component_id, state in normalized.items()
-                if state.present
+                sorted(
+                    (
+                        component_id
+                        for component_id, state in normalized.items()
+                        if state.present
+                    ),
+                    key=lambda component_id: component_id != "pandrator",
+                )
             )
         )
         ordered_components.extend(

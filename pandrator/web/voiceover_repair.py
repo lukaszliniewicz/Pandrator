@@ -260,6 +260,13 @@ def _load_groups(
         return groups, takes
 
 
+def _maximum_speed(settings: dict[str, Any]) -> float:
+    """The highest tempo the fitter may use, however the setting is written."""
+
+    speed = float(settings.get("synchronization_speed") or 1.0)
+    return min(4.0, max(1.0, round(speed * 100 if speed <= 10 else speed) / 100))
+
+
 def advance_timing(
     group: TimingGroup,
     cursor: int,
@@ -307,8 +314,7 @@ def advance_timing(
     cursor = max(cursor, start)
     slot_end = max(start + 1, slot_end)
     effective_gap = min_block_gap_ms_from_settings(settings) if has_next_block else 0
-    speed = float(settings.get("synchronization_speed") or 1.0)
-    maximum = min(4.0, max(1.0, round(speed * 100 if speed <= 10 else speed) / 100))
+    maximum = _maximum_speed(settings)
     adjustment = alignment_adjustment(
         duration,
         slot_end - start,
@@ -920,6 +926,7 @@ def _inspect_group(
             "shared_passage_timing",
         }.intersection(provenance.get("risk_flags") or [])
     ):
+        gap = min_block_gap_ms_from_settings(audio_settings) if index + 1 < len(groups) else 0
         boundary = find_repair_boundary(
             segment.text,
             segment.optimized_text or segment.text,
@@ -930,6 +937,8 @@ def _inspect_group(
             incoming_delay_ms=max(0, cursor - group.start_ms),
             start_delay_ms=start_delay,
             language_code=str(segment.language or tts_settings.get("language") or "en"),
+            fastest_audio_ms=round(duration / _maximum_speed(audio_settings)),
+            latest_end_ms=baseline_cursor - gap,
             **thresholds,
         )
     if boundary is not None and (boundary.start_ms, boundary.end_ms) != (
@@ -944,6 +953,18 @@ def _inspect_group(
         speech_end_ms=placed_start + start_delay + processed_ms,
         original_audio_ms=processed_ms,
         start_delay_ms=start_delay,
+    )
+
+
+def _inspected_late_cues(
+    inspection: GroupInspection, group: TimingGroup
+) -> dict[str, int]:
+    return late_cue_metrics(
+        [
+            PlacedSpeechBlock(
+                inspection.speech_start_ms, inspection.speech_end_ms, group.cues
+            )
+        ]
     )
 
 
@@ -1135,6 +1156,9 @@ def repair_early_blocks(
         # Source blocks an applied repair split into two; each now places as
         # two blocks, so no single child stands in for its loop slot.
         split_originals: set[str] = set()
+        # The late cues of each block as the pass leaves it; None once the
+        # audio of a block already counted can no longer be placed.
+        left: dict[int, dict[str, int]] | None = {}
         start_index = 0
         if continuation is not None:
             rebuilt = _continuation_state(
@@ -1199,6 +1223,9 @@ def repair_early_blocks(
             )
             baseline_cursor = inspection.baseline_cursor
             boundary = inspection.boundary
+            before_effect = _inspected_late_cues(inspection, group)
+            if left is not None:
+                left[index] = before_effect
             if boundary is None:
                 cursor = baseline_cursor
                 continue
@@ -1213,15 +1240,6 @@ def repair_early_blocks(
                 rejection_reasons[precheck] += 1
                 cursor = baseline_cursor
                 continue
-            before_effect = late_cue_metrics(
-                [
-                    PlacedSpeechBlock(
-                        inspection.speech_start_ms,
-                        inspection.speech_end_ms,
-                        group.cues,
-                    )
-                ]
-            )
             staged_run_id = None
             staged_revision_id = None
             source_signature: str | None = None
@@ -1511,6 +1529,10 @@ def repair_early_blocks(
                     )
                 staged_neighbours: dict[int, TimingGroup] = {}
                 following_growth: list[int] = []
+                located: dict[str, tuple[int, TimingGroup]] = {}
+                preceding: list[int] = []
+                replayed_entries: dict[int, int] = {}
+                split_cursor = cursor
                 if refreshed_context_parents:
                     located = _refreshed_neighbour_groups(
                         groups,
@@ -1538,57 +1560,55 @@ def repair_early_blocks(
                         # list. Its entry cursor is no longer trustworthy, so
                         # growth is rejected exactly as it was before.
                         raise _RepairNotApplied("context_neighbour_added_delay")
-                    if grown:
-                        grown_blocks = {
-                            block_index
-                            for old_id, (block_index, _group) in located.items()
-                            if old_id in grown
+                    grown_blocks = {
+                        block_index
+                        for old_id, (block_index, _group) in located.items()
+                        if old_id in grown
+                    }
+                    following_growth = sorted(
+                        block_index for block_index in grown_blocks if block_index > index
+                    )
+                    preceding = sorted(
+                        block_index
+                        for block_index in staged_neighbours
+                        if block_index < index
+                    )
+                    if preceding:
+                        # The recorded entry cursor was measured with the old
+                        # takes. It stays trustworthy only while no earlier
+                        # repair has replaced or split a block in this range.
+                        refreshed_range = {
+                            segment.id
+                            for block_index in range(preceding[0], index)
+                            for segment in groups[block_index].segments
                         }
-                        preceding_blocks = sorted(
-                            block_index
-                            for block_index in grown_blocks
-                            if block_index < index
-                        )
-                        if preceding_blocks:
-                            # The recorded entry cursor was measured with the
-                            # old takes. It stays trustworthy only while no
-                            # earlier repair has replaced a take in this
-                            # range; otherwise reject exactly as before.
-                            refreshed_range = {
-                                segment.id
-                                for block_index in range(preceding_blocks[0], index)
-                                for segment in groups[block_index].segments
-                            }
-                            if refreshed_range & refreshed_by_earlier_repairs:
-                                raise _RepairNotApplied(
-                                    "context_neighbour_added_delay"
-                                )
-                            replayed_entries: dict[int, int] = {}
-                            new_cursor = _place_group_run(
+                        if not refreshed_range & (
+                            refreshed_by_earlier_repairs | split_originals
+                        ):
+                            # A shorter take counts too: the split may start
+                            # as soon as the speech before it really ends.
+                            split_cursor = _place_group_run(
                                 groups,
-                                preceding_blocks[0],
+                                preceding[0],
                                 index - 1,
-                                entry_cursors[preceding_blocks[0]],
+                                entry_cursors[preceding[0]],
                                 audio_settings,
                                 work,
                                 stop,
                                 overrides=staged_neighbours,
                                 entries=replayed_entries,
                             )
-                            replayed_entries[index] = new_cursor
+                            replayed_entries[index] = split_cursor
                             if _starts_later(groups, replayed_entries, entry_cursors):
                                 raise _RepairNotApplied(
                                     "context_neighbour_added_delay"
                                 )
-                        following_growth = sorted(
-                            block_index
-                            for block_index in grown_blocks
-                            if block_index > index
-                        )
+                        elif grown_blocks & set(preceding):
+                            raise _RepairNotApplied("context_neighbour_added_delay")
                 first_diagnostics: dict[str, int] = {}
                 child_cursor, first_duration, first_delay = advance_timing(
                     replacement[0],
-                    cursor,
+                    split_cursor,
                     replacement[1].start_ms,
                     audio_settings,
                     work,
@@ -1694,9 +1714,9 @@ def repair_early_blocks(
                 after_effect = late_cue_metrics(
                     [
                         PlacedSpeechBlock(
-                            max(cursor, max(0, replacement[0].start_ms))
+                            max(split_cursor, max(0, replacement[0].start_ms))
                             + first_delay,
-                            max(cursor, max(0, replacement[0].start_ms))
+                            max(split_cursor, max(0, replacement[0].start_ms))
                             + first_delay
                             + first_diagnostics.get("processed_audio_ms", first_duration),
                             replacement[0].cues,
@@ -1713,6 +1733,8 @@ def repair_early_blocks(
                         ),
                     ]
                 )
+                if left is not None:
+                    left[index] = after_effect
                 effect["late_cues_before"] += before_effect["late_cues"]
                 effect["late_cues_after"] += after_effect["late_cues"]
                 effect["worst_lag_ms_before"] = max(
@@ -1736,6 +1758,41 @@ def repair_early_blocks(
                     if old_id in original_by_current
                 )
                 _adopt_refreshed_takes(groups, staged_neighbours)
+                entry_cursors.update(replayed_entries)
+                if set(refreshed_context_parents.values()) - set(located) or (
+                    preceding and not replayed_entries
+                ):
+                    # Half of an earlier split was voiced again, or a block
+                    # whose start is no longer known.
+                    left = None
+                # A block between them was not voiced again, but may have moved.
+                for earlier in replayed_entries:
+                    if left is None:
+                        break
+                    if earlier == index:
+                        continue
+                    try:
+                        left[earlier] = _inspected_late_cues(
+                            _inspect_group(
+                                groups[earlier],
+                                earlier,
+                                groups,
+                                entry_cursors[earlier],
+                                audio_settings,
+                                tts_settings,
+                                thresholds,
+                                work,
+                                stop,
+                            ),
+                            groups[earlier],
+                        )
+                    except Exception:
+                        # The repair is accepted; only the summary is lost.
+                        logger.warning(
+                            "An earlier block could not be measured again.",
+                            exc_info=True,
+                        )
+                        left = None
                 split_originals.update(
                     original
                     for original, current in current_ids.items()
@@ -1811,6 +1868,13 @@ def repair_early_blocks(
                     rejection_reasons[repair_reason or repair_status] += 1
         else:
             pass_completed = not stop.is_set() and not decision_invalidated
+    if pass_completed and left is not None and len(left) == len(groups):
+        # The whole voiceover as it now stands. A pass that stopped, or that
+        # continued one, has not placed every block and says nothing.
+        effect["remaining_late_cues"] = sum(item["late_cues"] for item in left.values())
+        effect["remaining_worst_lag_ms"] = max(
+            item["worst_lag_ms"] for item in left.values()
+        )
     result: dict[str, Any] = {
         "repair_checked_blocks": checked,
         "repair_candidate_blocks": repair_candidates,
@@ -2022,6 +2086,7 @@ def preview_early_blocks(
                     if context_mode != "off"
                     else 0
                 )
+                entry_delay = max(0, cursor - group.start_ms)
                 calls = 0 if skipped else 2 + neighbours
                 estimated_calls += calls
                 candidates.append(
@@ -2032,7 +2097,8 @@ def preview_early_blocks(
                             0,
                             (group.end_ms - group.start_ms)
                             - inspection.original_audio_ms
-                            - inspection.start_delay_ms,
+                            - inspection.start_delay_ms
+                            - entry_delay,
                         ),
                         "proposed_split": {
                             "start_ms": boundary.start_ms,

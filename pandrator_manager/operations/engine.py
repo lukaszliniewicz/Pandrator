@@ -7,7 +7,7 @@ import queue
 import sqlite3
 import threading
 from _thread import RLock as RLockType
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -21,9 +21,11 @@ from ..model_maintenance import (
 )
 from ..models import (
     TERMINAL_OPERATION_STATES,
+    ComponentState,
     OperationRecord,
     OperationState,
     OperationTaskRecord,
+    TaskSpec,
     TaskState,
 )
 from ..releases.authority import ReleaseAuthority
@@ -31,6 +33,8 @@ from ..state import ManagerStore
 from ..supervisor import ProcessSupervisor
 from .contracts import OperationTaskContext
 from .handlers import FilesystemTaskHandler
+
+PRODUCT_COMPONENT = "pandrator"
 
 
 class _StoreCancellation:
@@ -255,11 +259,25 @@ class OperationEngine:
                     for record in current_records
                     if record.task.id == original_record.task.id
                 )
+                left_out = self._left_out(operation)
+                if task_record.task.component_id in left_out:
+                    # Undoing it was interrupted, or this task never ran.
+                    self._undo_left_out(execution, left_out)
+                    continue
                 if task_record.state == TaskState.SUCCEEDED:
                     continue
                 cancellation.raise_if_requested()
-                self._assert_dependencies(task_record, current_records)
-                self._run_task(execution, task_record)
+                self._assert_dependencies(task_record, current_records, left_out)
+                try:
+                    self._run_task(execution, task_record)
+                except CancellationRequested:
+                    raise
+                except Exception as error:
+                    cancellation.raise_if_requested()
+                    if not self._leave_out(execution, task_record.task, error):
+                        raise
+                    self._update_progress(operation, task_records)
+                    continue
                 completed_record = next(
                     record
                     for record in self.store.operation_tasks(operation.id)
@@ -325,7 +343,10 @@ class OperationEngine:
                     operation.id,
                 )
                 cleanup_warnings.append(self._error_payload(cleanup_error))
-                operation.recovery = {"cleanup_warnings": cleanup_warnings}
+                operation.recovery = {
+                    **operation.recovery,
+                    "cleanup_warnings": cleanup_warnings,
+                }
                 try:
                     self.store.update_operation(operation)
                 except Exception:
@@ -360,15 +381,117 @@ class OperationEngine:
                 )
 
     @staticmethod
+    def _left_out(operation: OperationRecord) -> dict[str, dict[str, Any]]:
+        """The optional components a first installation goes on without."""
+
+        recorded = operation.recovery.get("left_out")
+        return dict(recorded) if isinstance(recorded, dict) else {}
+
+    def _leave_out(
+        self,
+        execution: OperationTaskContext,
+        task: TaskSpec,
+        error: Exception,
+    ) -> bool:
+        """Let a first installation finish without an extra that failed.
+
+        Undoing everything would leave a new user with no Pandrator because a
+        speech engine could not be built. Only an operation that installs
+        Pandrator itself does this; a later change of one engine is undone
+        whole, as is a failure of Pandrator or of something it needs.
+        """
+
+        plan = execution.plan
+        inspection = plan.inspections.get(PRODUCT_COMPONENT)
+        desired = plan.desired.get(PRODUCT_COMPONENT)
+        if (
+            task.component_id is None
+            or desired is None
+            or not desired.present
+            or inspection is None
+            or inspection.state
+            not in {ComponentState.ABSENT, ComponentState.UNKNOWN}
+        ):
+            return False
+        failed = {task.component_id}
+        while True:
+            dependents = {
+                component_id
+                for component_id in plan.desired
+                if component_id not in failed
+                and failed.intersection(
+                    self.registry.definition(component_id).dependencies
+                )
+            }
+            if not dependents:
+                break
+            failed |= dependents
+        if PRODUCT_COMPONENT in failed:
+            return False
+        operation = execution.operation
+        payload = self._error_payload(error)
+        left_out = {
+            **self._left_out(operation),
+            **{component_id: payload for component_id in sorted(failed)},
+        }
+        # Recorded first, so an interrupted undo is picked up on restart.
+        operation.recovery = {**operation.recovery, "left_out": left_out}
+        operation.updated_at = self._now()
+        self.store.update_operation(operation)
+        for component_id in sorted(failed):
+            self._event(
+                operation,
+                "operation.component_left_out",
+                {"error": payload},
+                component_id=component_id,
+            )
+        self._undo_left_out(execution, left_out)
+        return True
+
+    def _undo_left_out(
+        self,
+        execution: OperationTaskContext,
+        left_out: dict[str, dict[str, Any]],
+    ) -> None:
+        operation = execution.operation
+        for record in reversed(self.store.operation_tasks(operation.id)):
+            if record.task.component_id not in left_out or record.state in {
+                TaskState.ROLLED_BACK,
+                TaskState.SKIPPED,
+            }:
+                continue
+            untouched = record.state == TaskState.PENDING and not record.attempt
+            if not untouched:
+                self.task_handler.rollback(execution, record.task, record.result)
+            self.store.update_operation_task(
+                operation.id,
+                record.task.id,
+                state=TaskState.SKIPPED if untouched else TaskState.ROLLED_BACK,
+                attempt=record.attempt,
+                result=record.result,
+                error=record.error,
+                started_at=record.started_at,
+                finished_at=record.finished_at or self._now(),
+            )
+            execution.prior_results.pop(record.task.id, None)
+
+    @staticmethod
     def _assert_dependencies(
         selected: OperationTaskRecord,
         records: list[OperationTaskRecord],
+        left_out: Collection[str] = (),
     ) -> None:
         states = {record.task.id: record.state for record in records}
+        waived = {
+            record.task.id
+            for record in records
+            if record.task.component_id in left_out
+        }
         incomplete = [
             dependency
             for dependency in selected.task.dependencies
             if states.get(dependency) != TaskState.SUCCEEDED
+            and dependency not in waived
         ]
         if incomplete:
             raise RuntimeError(
@@ -463,10 +586,12 @@ class OperationEngine:
             for record in original_records
         }
         total = sum(weights.values()) or 1
+        left_out = self._left_out(operation)
         completed = sum(
             weights[record.task.id]
             for record in current
             if record.state == TaskState.SUCCEEDED
+            or record.task.component_id in left_out
         )
         operation.progress = min(1.0, completed / total)
         operation.updated_at = self._now()
@@ -483,7 +608,13 @@ class OperationEngine:
         operation: OperationRecord,
     ) -> None:
         inspections = {}
-        for component_id, desired in execution.plan.desired.items():
+        left_out = self._left_out(operation)
+        selected = {
+            component_id: desired
+            for component_id, desired in execution.plan.desired.items()
+            if component_id not in left_out
+        }
+        for component_id, desired in selected.items():
             inspection = self.registry.driver(component_id).inspect(
                 self.context,
                 self.registry.definition(component_id),
@@ -522,7 +653,7 @@ class OperationEngine:
         self.store.commit_operation_success(
             operation,
             inspections=inspections,
-            desired=execution.plan.desired,
+            desired=selected,
             expected_revision=execution.plan.expected_revision,
             claimed_owned_paths=claimed_owned_paths,
             released_owned_paths=released_owned_paths,

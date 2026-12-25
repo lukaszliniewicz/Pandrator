@@ -240,6 +240,19 @@ export function historyHelper(run: GenerationRun): string {
   return `${attempted} second-pass ${plural(attempted, 'attempt')} : ${applied} accepted, ${rejected} rejected.`;
 }
 
+// How far subtitles still trail their words once the pass has ended; empty
+// while that is unknown.
+export function historyRemainingLag(run: GenerationRun): string {
+  const effect = run.timing_repair?.effect;
+  const late = effect?.remaining_late_cues;
+  if (late == null) return '';
+  if (!late) return 'No subtitle appears after its words have been spoken.';
+  const worst = ((effect?.remaining_worst_lag_ms ?? 0) / 1000).toFixed(1);
+  return late === 1
+    ? `1 subtitle still appears after its words, by ${worst} s.`
+    : `${late} subtitles still appear after their words, the worst by ${worst} s.`;
+}
+
 export function historyAriaLabel(run: GenerationRun): string {
   const kind = secondPassKind(run);
   if (kind === 'regroup') return 'Passage regroup history';
@@ -339,6 +352,21 @@ export function generationHistoryVersion(
   return runs.find((run) => run.id === requested) ?? root;
 }
 
+// Why a run goes without the second pass its settings ask for; empty when the
+// pass ran or was never asked for.
+export function secondPassSkipExplanation(run?: GenerationRun | null): string {
+  const why = {
+    partial_selection: 'this run voiced only some passages',
+    pinned_plan: 'a translation refresh keeps its speech plan',
+    speaker_plan: 'it is not available with casting or performance directions',
+    context: 'neighbouring text is sent as context'
+  }[run?.second_pass_skip_reason ?? ''];
+  if (!why) return '';
+  return run?.second_pass_skipped === 'regroup'
+    ? `Passages were not combined because ${why}.`
+    : `Timing repair was skipped because ${why}.`;
+}
+
 export function generationHistoryStatus(run: GenerationRun) {
   const repair = run.timing_repair;
   const status =
@@ -352,6 +380,11 @@ export function generationHistoryStatus(run: GenerationRun) {
     if (kind === 'repair') return 'Repairing timing';
     if (repair) return 'Running second pass';
     return status;
+  }
+  if (!repair && run.status === 'completed' && run.second_pass_skip_reason) {
+    return run.second_pass_skipped === 'regroup'
+      ? `${status} · passages not combined`
+      : `${status} · timing not repaired`;
   }
   if (!repair?.applied_count) return status;
   if (kind === 'regroup')

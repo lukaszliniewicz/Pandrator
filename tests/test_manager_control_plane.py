@@ -15,6 +15,7 @@ import uuid
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -36,6 +37,7 @@ from pandrator_manager.auth import (
 from pandrator_manager.autostart import LinuxSystemdAutostart, WindowsAutostart
 from pandrator_manager.client import ManagerClient
 from pandrator_manager.daemon import ManagerAlreadyRunning, ManagerInstanceLock
+from pandrator_manager.launcher_runtime import LauncherRuntime
 from pandrator_manager.models import (
     API_VERSION,
     DesiredComponentState,
@@ -48,6 +50,7 @@ from pandrator_manager.models import (
 )
 from pandrator_manager.network import EndpointExposure
 from pandrator_manager.supervisor import ProcessSupervisor
+from pandrator_manager.supervisor import runtime as supervisor_runtime
 from pandrator_manager.supervisor.runtime import _RuntimeProcess
 from pandrator_manager.tray import (
     TrayApplication,
@@ -383,6 +386,47 @@ class SupervisorIntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "did not become healthy"):
                 supervisor.start(spec.service_id)
             self.assertIsNone(supervisor.snapshot()[0].process)
+
+    def test_a_service_that_ends_during_startup_is_not_called_slow(self):
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            supervisor = ProcessSupervisor(
+                application.context,
+                application.store,
+                manager_instance_id="manager-test",
+            )
+            # It ends once it has been identified, never before.
+            identified = Path(directory) / "identified"
+            wait_then_end = (
+                "import pathlib, time\n"
+                f"while not pathlib.Path({str(identified)!r}).exists(): time.sleep(0.01)\n"
+                "raise SystemExit(3)"
+            )
+            spec = fake_http_spec(directory, port=free_port()).model_copy(
+                update={
+                    "executable": sys.executable,
+                    "arguments": ("-c", wait_then_end),
+                    "startup_timeout_seconds": 30,
+                }
+            )
+            supervisor.register(spec)
+            capture = supervisor_runtime.capture_identity
+
+            def capture_then_release(*args, **kwargs):
+                identity = capture(*args, **kwargs)
+                identified.touch()
+                return identity
+
+            with (
+                mock.patch.object(
+                    supervisor_runtime, "capture_identity", capture_then_release
+                ),
+                self.assertRaisesRegex(
+                    RuntimeError, r"stopped while .* \(exit code 3\).*\.log"
+                ) as raised,
+            ):
+                supervisor.start(spec.service_id)
+            self.assertNotIn("timeout", str(raised.exception))
 
     def test_live_unhealthy_service_restarts_with_backoff_policy(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1921,6 +1965,61 @@ class DaemonClientIntegrationTests(unittest.TestCase):
                 if client.layout.descriptor.exists():
                     client.stop_manager()
                 owner.wait(timeout=10)
+
+    def test_a_newer_download_takes_over_from_a_running_manager(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            client = ManagerClient.ensure_running(directory, timeout_seconds=20)
+            owner = psutil.Process(client.descriptor.pid)
+            try:
+                self.assertIsNone(ManagerClient.stop_older(directory, than=__version__))
+                self.assertTrue(owner.is_running())
+                working = mock.Mock()
+                working.json.return_value = {
+                    "items": [{"state": "succeeded"}, {"state": "running"}]
+                }
+                with mock.patch.object(ManagerClient, "request", return_value=working):
+                    self.assertIn(
+                        "still working", ManagerClient.stop_older(directory, than="999") or ""
+                    )
+                self.assertTrue(owner.is_running())
+                with (
+                    mock.patch.object(
+                        ManagerClient, "stop_manager", side_effect=requests.ConnectionError
+                    ),
+                    mock.patch.object(
+                        ManagerClient, "_wait_for_shutdown_confirmation", return_value=False
+                    ),
+                ):
+                    self.assertIn(
+                        "did not stop", ManagerClient.stop_older(directory, than="999") or ""
+                    )
+                self.assertIsNone(ManagerClient.stop_older(directory, than="999"))
+                owner.wait(timeout=10)
+                self.assertIsNone(ManagerClient.stop_older(directory, than="999"))
+            finally:
+                if client.layout.descriptor.exists():
+                    client.stop_manager()
+
+    def test_the_newest_of_download_and_update_starts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            updated = SimpleNamespace(
+                application_root=root,
+                python=root / "updated",
+                metadata=SimpleNamespace(runtime_kind="native_launcher", version="0.9.37"),
+            )
+            for version, starts in (("0.9.36", "updated"), ("0.9.37", "updated"), ("0.9.38", "opened")):
+                opened = LauncherRuntime(
+                    mode="native_launcher", executable=root / "opened", version=version
+                )
+                with (
+                    self.subTest(version),
+                    mock.patch("pandrator_manager.client.active_manager_bundle", return_value=updated),
+                    mock.patch("pandrator_manager.client.installed_launcher", return_value=opened),
+                    mock.patch("pandrator_manager.client.subprocess.Popen") as popen,
+                ):
+                    ManagerClient.start_daemon(directory)
+                    self.assertEqual(str(root / starts), popen.call_args.args[0][0])
 
     def test_client_bootstraps_and_stops_manager_without_tray(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:

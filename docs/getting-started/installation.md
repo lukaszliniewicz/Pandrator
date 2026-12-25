@@ -118,7 +118,9 @@ changing bind addresses or public origins.
 
 You do not need every engine:
 
-- **Kokoro** is a lightweight first choice for ready-made voices.
+- **audio.cpp** with its **Kokoro** package is a lightweight first choice for
+  ready-made voices. With a graphics card, **Qwen3 TTS CustomVoice** adds directed
+  delivery.
 - **Qwen3 TTS Base** or **XTTS v2** is a practical starting point for voice
   cloning. XTTS's model licence restricts use to non-commercial purposes.
 - **CrispASR** supplies local transcription engines, timestamps, and optional
@@ -131,9 +133,11 @@ larger local model or compute backend.
 
 ## Update an existing installation
 
-Download and run the newer Manager for your operating system. It reuses the
-remembered workspace when possible; if asked, choose the same parent directory
-as before. In Manager, use **Review updates** to prepare one reviewable plan for
+Download and run the newer Manager for your operating system. It takes over from
+an older one that is still running, while Pandrator keeps running. If the older
+one is installing something, let it finish, then open the new one again. It
+reuses the remembered workspace when possible; if asked, choose the same parent
+directory as before. In Manager, use **Review updates** to prepare one reviewable plan for
 available components, or review an individual component.
 
 Projects and generated media are not runtime slots and are preserved through

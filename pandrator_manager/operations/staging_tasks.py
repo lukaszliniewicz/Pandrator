@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import shutil
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +19,11 @@ from ..components.audiocpp import (
     model_package,
     server_config,
 )
+from ..components.audiocpp_espeak import (
+    espeak_ready,
+    espeak_session_options,
+    prepare_espeak,
+)
 from ..components.audiocpp_kokoro import (
     kokoro_japanese_ready,
     prepare_kokoro_japanese,
@@ -27,10 +31,9 @@ from ..components.audiocpp_kokoro import (
 from ..components.audiocpp_reuse import reuse_verified_package
 from ..components.crispasr import CRISPASR_VERSION
 from ..components.slots import active_component_path
-from ..context import WorkspaceLayout
 from ..models import TaskSpec
 from ..processes.runner import CommandRunner, CommandSpec
-from ..runtime_specs import runtime_python
+from ..runtime_specs import python_command
 from ..tls import select_ca_bundle
 from .contracts import OperationTaskContext, UnsupportedTask
 from .source_tasks import ComponentSourceTasks
@@ -39,10 +42,6 @@ from .task_files import _atomic_json
 
 class ComponentStagingTasks(ComponentSourceTasks):
     """Component archive and model tasks without per-instance state."""
-
-    @staticmethod
-    def _runtime_python(layout: WorkspaceLayout) -> Path:
-        return runtime_python(layout)
 
     def _execute_stage_crispasr(
         self,
@@ -360,7 +359,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                     )
                 )
                 for package in installed
-            ) and (
+            ) and espeak_ready(target, execution.context.system) and (
                 not task.inputs.get("kokoro_japanese")
                 or kokoro_japanese_ready(
                     target, packages, execution.context.system, execution.check_cancelled
@@ -441,13 +440,6 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 staged_cli.chmod(staged_cli.stat().st_mode | 0o755)
 
         models_root = target / "models"
-        python_candidate = self._runtime_python(execution.context.layout)
-        if python_candidate.is_file():
-            python_executable = str(python_candidate)
-        elif not getattr(sys, "frozen", False):
-            python_executable = sys.executable
-        else:
-            python_executable = shutil.which("python3") or shutil.which("python") or sys.executable
         invocations: list[list[str]] = []
         active_slot = active_component_path(execution.context.layout, definition.id)
         reused_models: dict[str, str] = {}
@@ -467,7 +459,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 )
                 continue
             invocation = [
-                python_executable,
+                *python_command(execution.context.layout),
                 str(target / "tools" / "model_manager_v2.py"),
                 "install",
                 package.id,
@@ -510,6 +502,16 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 package,
             )
 
+        espeak = prepare_espeak(
+            target,
+            system=execution.context.system,
+            cache_root=execution.context.layout.cache / "artifacts" / "audio_cpp",
+            downloader=ArtifactDownloader(
+                cancellation=execution.cancellation,
+                environment=execution.context.environment,
+            ),
+            check_cancelled=execution.check_cancelled,
+        )
         japanese = {}
         if task.inputs.get("kokoro_japanese"):
             japanese = prepare_kokoro_japanese(
@@ -532,6 +534,8 @@ class ComponentStagingTasks(ComponentSourceTasks):
             prepared = japanese.get("models", {}).get(entry["id"])
             if prepared:
                 entry["path"] = prepared["path"]
+            if options := espeak_session_options(entry["family"], execution.context.system):
+                entry["session_options"] = {**options, **entry.get("session_options", {})}
         _atomic_json(target / "server.json", config)
         _atomic_json(
             target / "install.json",
@@ -556,6 +560,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 "model_revision": AUDIO_CPP_MODEL_REVISION,
                 "model_digest_verification": "sha256",
                 "model_reuse": reused_models,
+                "espeak_ng": espeak,
                 "kokoro_japanese": japanese,
             },
         )

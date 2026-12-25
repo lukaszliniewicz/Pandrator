@@ -2302,7 +2302,9 @@ class GenerationService(GenerationHistoryReader):
             scheduling_run = running_edit_ancestor(session, plan_revision_id) or source_run
         if scheduling_run is not None:
             auto_resume_source_id = interrupt_generation(session, scheduling_run, operation)
+        # What the source run was for says nothing about this one.
         snapshot.pop("interrupted_generation_run_id", None)
+        snapshot.pop("completes_generation_run_id", None)
         if auto_resume_source_id and (source_run is None or source_run.id != auto_resume_source_id):
             snapshot["interrupted_generation_run_id"] = auto_resume_source_id
         snapshot["speech_plan_revision_id"] = plan_revision_id
@@ -2325,9 +2327,18 @@ class GenerationService(GenerationHistoryReader):
             # An optional pass that activates a repaired or regrouped revision
             # would break both, so none runs, as before 0.19.
             snapshot["generation_selection_scope"] = "pinned"
+        elif prepared.get("missing_only") and prepared.get("preserved_take_ids"):
+            # Voicing what an interrupted run left makes one whole voiceover,
+            # which gets the timing repair that run never reached. Voicing
+            # what was changed afterwards does not.
+            from .generation_completion import interrupted_run_to_complete
+
+            completes = interrupted_run_to_complete(session, session_id, plan_revision_id)
+            snapshot["generation_selection_scope"] = "completion" if completes else "blocks"
+            if completes:
+                snapshot["completes_generation_run_id"] = completes
         elif (
             prepared.get("explicit_segment_ids")
-            or (prepared.get("missing_only") and prepared.get("preserved_take_ids"))
             or (prepared.get("stale_only") and prepared.get("reusable_take_ids"))
         ):
             snapshot["generation_selection_scope"] = "blocks"

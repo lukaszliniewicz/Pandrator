@@ -27,8 +27,8 @@ from pandrator_manager.models import ComputeVariant, DesiredComponentState
 from pandrator_manager.preflight import HostPreflight
 
 
-def test_reviewed_runtime_is_0_9_7():
-    assert REVIEWED_RUNTIME == "0.9.7"
+def test_reviewed_runtime_is_the_pinned_one():
+    assert REVIEWED_RUNTIME == "0.9.9"
 
 
 def _stage_checks(tmp_path: Path, system: str, detected_glibc, compute=ComputeVariant.CPU):
@@ -125,10 +125,19 @@ def test_glibc_floor_script_reports_none_for_an_archive_without_elf(tmp_path, ca
 
 
 EXCLUDED_PACKAGES = (
-    "gradium_phonon_40m_fr_q8_0",
-    "gradium_phonon_40m_multilingual_q8_0",
+    "chotu_tts_v0_3_f32",
+    *(
+        f"gradium_phonon_40m_{language}_q8_0"
+        for language in (
+            "ar", "fi", "fr", "hi", "it", "ja", "ko", "multilingual", "nl", "no", "pl", "sv",
+        )
+    ),
     "qwen3_tts_0_6b_customvoice_bf16",
     "qwen3_tts_0_6b_customvoice_q8_0",
+    "yue2_rs_ftw_4_6b_bf16",
+    "yue2_rs_ftw_4_6b_q8_0",
+    "yue2_rs_ftw_4_6b_v2_bf16",
+    "yue2_rs_ftw_4_6b_v2_q8_0",
 )
 
 
@@ -179,6 +188,8 @@ def test_phonon_40m_checkpoints_carry_their_own_licence_and_languages():
     expected = {
         "gradium_phonon_40m_fr_q8_0": ["fr"],
         "gradium_phonon_40m_multilingual_q8_0": ["de", "en", "es", "fr", "pt"],
+        "gradium_phonon_40m_pl_q8_0": ["pl"],
+        "gradium_phonon_40m_ja_q8_0": ["ja"],
     }
     for package_id, languages in expected.items():
         metadata = package_metadata(package_id)
@@ -197,7 +208,10 @@ def test_phonon_40m_checkpoints_carry_their_own_licence_and_languages():
 
     assert not set(expected) & ids(commercial_use="permitted")
     assert set(expected) <= ids(commercial_use="noncommercial")
-    assert set(expected) <= ids(language="fr")
+    assert set(expected) & ids(language="fr") == {
+        "gradium_phonon_40m_fr_q8_0",
+        "gradium_phonon_40m_multilingual_q8_0",
+    }
     assert ids(language="de") & set(expected) == {"gradium_phonon_40m_multilingual_q8_0"}
 
 

@@ -1318,6 +1318,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
 
     @app.get("/api/v1/generation-runs/<run_id>/coverage")
     @require_auth
+    @require_session_action(context, ProjectAction.READ, resource="run")
     def generation_run_coverage_get(run_id: str):
         from .generation_operations import get_generation_run_coverage
 

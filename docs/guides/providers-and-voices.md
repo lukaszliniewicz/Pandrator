@@ -30,8 +30,8 @@ separate checks. A Manager-installed package may not be in a service's current
 model roster. Unknown health is reported as unknown, not as a stopped service.
 For audio.cpp, a required reference belongs to the selected model's request;
 Pocket's optional reference and hybrid voice mode do not mean cloning is always
-required. Keep standalone `kokoro` separate from audio.cpp `kokoro_82m_*` package
-IDs when comparing auditions and project settings.
+required. The separate `kokoro` engine and audio.cpp's `kokoro_82m_*` packages are
+different choices; see [Kokoro in two engines](#kokoro-in-two-engines).
 
 The model chooser shows dated provider deprecation information without changing
 saved settings. See [provider model lifecycle](../reference/provider-lifecycle.md)
@@ -45,14 +45,14 @@ before changing the installation.
 **audio.cpp** is the main local TTS provider and the default in a fresh
 workspace. Its model packages include Qwen3 TTS, Fish Audio S2 Pro, VoxCPM2,
 Chatterbox, MagpieTTS, OmniVoice, PocketTTS, Voxtral TTS, FireRedTTS3, BreezeTTS 2,
-Drama 3, Kitten TTS 2, Phonon, Ming and XTTS v2.
+Drama 3, Kitten TTS 2, Phonon, Ming, XTTS v2, Kokoro, Libra and Reverb.
 Select packages in the Manager and select an installed model in generation
 settings. XTTS, Silero, Kokoro, and Voxtral retain their dedicated providers.
 
 | Component | Best suited to | Typical compute |
 | --- | --- | --- |
 | audio.cpp | Multiple speech model families in one runtime | CPU, Vulkan, or CUDA; model requirements vary |
-| Kokoro 82M | Lightweight built-in voices | CPU, CUDA, and supported modern AMD GPUs |
+| Kokoro 82M (separate engine) | Projects that already use it; new installations get Kokoro through audio.cpp | CPU, CUDA, and supported modern AMD GPUs |
 | XTTS v2 | Multilingual voice cloning and fine-tuned models | CPU or CUDA |
 | Voxtral 4B | Preset voices | audio.cpp, or the dedicated WGPU backend |
 | Silero | Efficient regional language packs | CPU |
@@ -91,11 +91,11 @@ starting generation.
 
 ## audio.cpp runtime versions
 
-The Manager pins audio.cpp **0.9.7** for Linux CPU/Vulkan/CUDA and Windows
+The Manager pins audio.cpp **0.9.9** for Linux CPU/Vulkan/CUDA and Windows
 CPU/Vulkan/CUDA, with SHA-256-verified upstream archives. Linux CPU and Vulkan
 use the portable builds. Windows CUDA uses the 12.4 binary plus its bundled
 cudart runtime archive. Linux CUDA uses the upstream
-`audio-v0.9.7-bin-ubuntu-x64-cuda12.8-colab.tar.gz` binary best-effort: the
+`audio-v0.9.9-bin-ubuntu-x64-cuda12.8-colab.tar.gz` binary best-effort: the
 colab tag means it was built for Colab (CUDA 12.8), it ships without a bundled
 runtime. It needs a compatible NVIDIA driver and system CUDA 12 libraries
 (including cuBLAS and cuFFT), NCCL 2, and OpenSSL 3. It has not been tested on
@@ -107,14 +107,18 @@ from their symbol versions. Before it downloads anything the Manager compares
 that floor with the system's C library and stops the plan when the system is
 older, naming both versions; Ubuntu 24.04, Debian 13 and Fedora 39 or newer pass,
 Ubuntu 22.04 and Debian 12 do not. On a system whose version it cannot read it
-warns and continues. 0.16.1's 0.9.6 archives needed 2.43, which is why local
-speech would not install on those newer systems.
+warns and continues.
+
+Kokoro, Piper, KittenTTS, Kale, Inflect, sanoTTS and ZipVoice turn text into
+phonemes with eSpeak NG, which audio.cpp's builds leave out. The Manager adds
+eSpeak NG 1.52 (GPL-3.0, a separate library with its notice) to every audio.cpp
+installation on Windows and Linux, so nothing has to be installed on the system.
 
 Saved model IDs, voices and generation settings stay selected. Download manifests
 are independently pinned; a catalogue refresh can advance weight revisions and
 require replacement downloads even when a model's name stays the same.
 
-The catalogue contains 158 families and 501 packages, including the retained
+The catalogue contains 181 families and 576 packages, including the retained
 legacy Kitten TTS 2 package. audio.cpp 0.9.6 added seven speech families.
 ZONOS3-Mini (1.2 GB) and ZONOS2 (8.8 GB) clone a voice from a reference
 recording in nine languages and need no transcript. VoxMel clones English and
@@ -132,7 +136,7 @@ reads one; Sopro, Irodori, KugelAudio, Confucius4 and the ZONOS and PocketTTS
 models refuse it, and Chatterbox, IndexTTS2 and MioTTS clone from the recording
 alone. VoxCPM2 uses the transcript only with its new ultimate cloning setting
 on, which continues from the reference recording itself. KugelAudio keeps its
-built-in voices: 0.9.7 can clone with it, but the published model files leave
+built-in voices: audio.cpp can clone with it, but the published model files leave
 out the reference encoder that needs. MioTTS decodes through a separate MioCodec
 file; the Manager now installs it with the model (299 MB) and removes it with
 the last MioTTS package. Before Manager 0.9.33 MioTTS could not generate.
@@ -156,9 +160,11 @@ goes as one such line. VibeVoice has no built-in voices, so it is now a cloning
 model: Pandrator asks for a reference recording (10 to 20 seconds is plenty) and
 no transcript, and that recording keeps one voice through a book.
 
-Moving to 0.9.7 keeps installed speech models: every speech package keeps its
-files. Only a model whose receipt is missing or does not confirm its files is
-downloaded again, and the Manager asks first. Drama 3's repository has since replaced its files with a new checkpoint
+Moving to 0.9.9 keeps installed speech models, with one exception: Supertonic 3
+Q8_0 is downloaded again. Its old file was mislabelled and not quantised (454 MB);
+the corrected one is 193 MB and needs 0.9.9. Any other model is downloaded again
+only if its receipt is missing or does not confirm its files, and the Manager asks
+first. Drama 3's repository has since replaced its files with a new checkpoint
 (16 to 23 GB each); Pandrator stays on the weights it was reviewed with.
 
 Speech routes added in 0.9.3 include English Phonon, seven-language
@@ -189,7 +195,28 @@ new enums, text controls and defaults. Load/session controls remain part of the
 managed package configuration. The catalogue also lists new recognition,
 restoration and other audio models; catalogue membership does not imply a
 corresponding Pandrator workflow or acoustic verification. See the
-[release](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.7).
+[release](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.9).
+
+audio.cpp 0.9.8 and 0.9.9 add five speech families that Pandrator offers:
+
+| Family | Languages | Voices | Licence |
+| --- | --- | --- | --- |
+| Libra-TTS | Sixteen, among them English, German, Russian, Arabic, Hindi and Japanese | Eight, each speaking every language | Apache-2.0 |
+| Reverb-TTS | English, German, French, Spanish, Italian, Polish, Portuguese | Ready-made ones for each language, and cloning with an exact transcript | CC-BY-NC-4.0, non-commercial |
+| GigaEdge | Russian | One female, one male | MIT |
+| Irodori-TTS v5 | Japanese | Its own, or cloning without a transcript | MIT with ethical restrictions |
+| LongCat-AudioDiT2 | English, Mandarin | Cloning only, with an exact transcript | MIT |
+
+Reverb reads digits wrongly ("1984" came out as "YN84"), so Pandrator writes the
+numbers, times and years of a request out as words in its seven languages. The
+saved text and the captions keep their digits. Libra slows down as a passage grows,
+so its passages are kept to about 180 characters. Chatterbox gained Mandarin; its
+Japanese is left out because kanji need a dictionary the published package lacks.
+
+Some new packages are listed but not offered. Chotu-TTS runs on audio.cpp's CPU
+backend only, and the backend is one setting for all models of a server. The other
+languages of Phonon 40M are gated and non-commercial like the French one, and the
+licence of the community retrains of YuE 2 is not established.
 
 audio.cpp 0.9.7 adds six families, one of them a speech one. kale-tts-1 Nano and
 Tiny are small English models with ten designed voices, eight American and two
@@ -295,6 +322,23 @@ Before a large run:
 CrispASR offers Whisper for broad transcription coverage and other engines for
 different speed, timestamp, and diarization trade-offs. A known language is
 usually safer than automatic detection for long, consistent media.
+
+### Kokoro in two engines
+
+Kokoro 82M can run through **audio.cpp** or in its **separate engine**. They have
+the same voices, and a project keeps the one it uses.
+
+- **Through audio.cpp** is the choice for a new installation. The download is much
+  smaller, it needs no Python environment of its own, and it runs on Vulkan too, so
+  on older AMD cards. On a computer without a graphics card the Manager's first
+  setup proposes it for ready-made voices.
+- **The separate engine** prepares English with Misaki, the library made for
+  Kokoro, so rare words and homographs can come out better.
+
+audio.cpp uses eSpeak NG for English, which reads "Mr. Darcy" with a pause and
+"$4.50" as "dollar four, fifty". Pandrator therefore writes out titles, initials,
+money, years and Roman numerals before it sends English text to audio.cpp's Kokoro.
+Only the request changes; the text and the captions stay as written.
 
 ### Japanese with Kokoro
 

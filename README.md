@@ -29,22 +29,22 @@ opens Pandrator in your browser. Older workspace data can still be imported.
 For the retired Qt desktop interface, use an
 [older release](https://github.com/lukaszliniewicz/Pandrator/releases).
 
-[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.20.7/PandratorManager-0.9.36-windows-x86_64.exe)
-[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.20.7/PandratorManager-0.9.36-x86_64.AppImage)
+[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.20.8/PandratorManager-0.9.37-windows-x86_64.exe)
+[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.20.8/PandratorManager-0.9.37-x86_64.AppImage)
 
-Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.20.7 / Manager 0.9.36
+Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.20.8 / Manager 0.9.37
 
 [All downloads & release notes](https://github.com/lukaszliniewicz/Pandrator/releases/latest)
 · [Installation help](docs/getting-started/installation.md)
 · [User guides](docs/README.md)
 
-## New in 0.20.7
+## New in 0.20.8
 
-- **Corrections by an assistant come back right.** Spaces before words like `’t` stay, a caption split for its length keeps its speaker, and text that does not fit is refused at once with the captions named.
-- **Listening to a caption again starts in seconds**, even near the end of a long video.
-- **On Windows**, language models start without an internet connection. **Download Manager 0.9.36** from the links above: it leaves no folder of its own behind when you uninstall, and starts RVC from a path with a space in it.
+- **Subtitles of a voiceover trail far less.** Timing repair now reaches passages that start late and splits each one where it helps most. An export planned with the voiceover from before the repair says so.
+- **New voices with audio.cpp 0.9.9**, among them Libra-TTS in sixteen languages and Reverb-TTS in seven. Kokoro now works through audio.cpp on Windows, and needs no graphics card.
+- **Installing on Windows works again** where it ended in "Access is denied" or asked for a C++ compiler. **Download Manager 0.9.37** from the links above: it does not update itself.
 
-See the [0.20.7 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.7) and [detailed changes](docs/release-changes-0.20.7.md). [0.20.6](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.6) keeps working when the disk is busy. [0.20.5](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.5) keeps your corrections when narration is prepared again. [0.20.4](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.4) marks voices that still need a reviewed transcript before you start a run. [0.20.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.3) warns about speech models a provider shuts down: **OpenAI's stop on 6 January 2027**, and [this page](docs/reference/provider-lifecycle.md) lists what to use instead. [0.20.2](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.2) made the speech plan load faster and upgrades the database on its first start.
+See the [0.20.8 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.8) and [detailed changes](docs/release-changes-0.20.8.md). [0.20.7](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.7) keeps an assistant's corrections and translations as they were written. [0.20.6](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.6) keeps working when the disk is busy. [0.20.5](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.5) keeps your corrections when narration is prepared again. [0.20.4](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.4) marks voices that still need a reviewed transcript before you start a run. [0.20.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.3) warns about speech models a provider shuts down: **OpenAI's stop on 6 January 2027**, and [this page](docs/reference/provider-lifecycle.md) lists what to use instead. [0.20.2](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.2) made the speech plan load faster and upgrades the database on its first start.
 
 ## Try your first workflow
 
@@ -71,7 +71,7 @@ hardware you need. These are useful starting points:
 
 | Model | Recommended for | Documented speech languages |
 | --- | --- | --- |
-| [Kokoro 82M](https://huggingface.co/hexgrad/Kokoro-82M) | Fast generation and modest computers. CPU-friendly, with ready-made voices. | English (American and British), Mandarin Chinese, Japanese, Spanish, French, Hindi, Italian, Brazilian Portuguese |
+| [Kokoro 82M](https://huggingface.co/hexgrad/Kokoro-82M) through audio.cpp | Fast generation and modest computers. CPU-friendly, with ready-made voices. | English (American and British), Mandarin Chinese, Japanese, Spanish, French, Hindi, Italian, Brazilian Portuguese |
 | [Qwen3 TTS](https://github.com/QwenLM/Qwen3-TTS) through audio.cpp | Voice cloning with **Base**, or creating a voice from a description with **VoiceDesign**. A useful next step on modest hardware. | Mandarin Chinese, English, Japanese, Korean, German, French, Russian, Portuguese, Spanish, Italian |
 | [BreezeTTS 2](https://huggingface.co/BreezeBlue/Breeze-TTS-2) through audio.cpp | Voice design, expressive generation, and cloning from reference recordings for non-commercial projects. | English, Mandarin Chinese |
 
@@ -232,7 +232,7 @@ settings. You can switch models or add more later. Available families include:
 | **Qwen3 TTS** | Base for cloning; CustomVoice for built-in speakers; VoiceDesign for a described voice. | Ten languages; see the quick guide above. Choose the appropriate Base, CustomVoice, or VoiceDesign package. |
 | **Fish Audio S2 Pro** | Expressive reference-voice cloning. | 83 languages reported by the model, including English, Mandarin Chinese, French, German, Spanish, Polish, and Dutch. |
 | **VoxCPM2** | Reference-voice cloning and described voices on supported packages. | 30 listed languages, including English, Mandarin Chinese, Japanese, Korean, French, German, Polish, and Dutch. |
-| **Chatterbox** | Reference-voice cloning; Turbo has its own voice and vocal-event controls. | 19 listed languages in the multilingual package; Turbo is English-only. |
+| **Chatterbox** | Reference-voice cloning; Turbo has its own voice and vocal-event controls. | 20 listed languages in the multilingual package, Mandarin Chinese included; Turbo is English-only. |
 | **MagpieTTS** | Preset multilingual voices. | English, Arabic, Mandarin Chinese, French, German, Spanish, Hindi, Italian, Korean, Brazilian Portuguese, and Vietnamese; choices depend on the voice. |
 | **OmniVoice** | Reference-voice cloning and described voices on supported packages. | Hundreds of languages; the main package lists 646 language entries. Related checkpoints can have narrower coverage. |
 | **PocketTTS** | Preset voices and reference-voice cloning. | Separate English, French, German, Italian, Portuguese, and Spanish checkpoints; choose the one for your text. |
@@ -240,6 +240,8 @@ settings. You can switch models or add more later. Available families include:
 | **BreezeTTS 2** | Voice design, generation from saved designs, and reference-voice cloning. | English and Mandarin Chinese; open weights and self-hosted outputs are for non-commercial use. |
 | **Phonon** | Preset voices; no reference cloning. | English. |
 | **Ming 3.0 TTS** | Presets, directions and model-specific delivery controls. | Seven languages; the separate experimental Ming Audio route covers English and Chinese. |
+| **Libra-TTS** | Eight ready-made voices, each speaking every language. | English, German, French, Spanish, Italian, Portuguese, Russian, Arabic, Hindi, Punjabi, Bengali, Urdu, Indonesian, Mandarin Chinese, Japanese, Korean. |
+| **Reverb-TTS** | Very fast ready-made voices, and cloning with a matching transcript, for non-commercial projects. | English, German, French, Spanish, Italian, Polish, Portuguese. |
 | **XTTS v2** | Reference-voice cloning through audio.cpp; a WAV sample is required. | Multilingual; model use is restricted to non-commercial purposes. |
 | **Kitten TTS 2** | Presets and optional reference cloning. | New checkpoints list sixteen languages and 124 presets; older checkpoints retain ten languages and 48 presets. |
 | **Drama 3** | Reference voices, delivery directions and vocal events. | Coverage and quality depend on the checkpoint. Even the small package is large; check its memory requirements and licence. |
@@ -253,7 +255,7 @@ These dedicated providers also remain available:
 
 | Provider | Voice options and capabilities | Speech language coverage |
 | --- | --- | --- |
-| **Kokoro-82M v1.0** | Lightweight, CPU-friendly preset voices; a useful first narration engine. | Eight documented languages; see the quick guide above. |
+| **Kokoro-82M v1.0** | The separate Kokoro engine, for projects that use it. For a new installation, choose the Kokoro package of audio.cpp. | Eight documented languages; see the quick guide above. |
 | **Silero** | CPU-friendly language-specific voice packs; licence terms differ by pack. | Choose a pack for the required language or accent. |
 | **XTTS v2** | Multilingual and cross-language voice cloning; optional fine-tuned model imports and training. | 17 languages, including English, Mandarin Chinese, Japanese, French, German, Spanish, Polish, and Dutch. |
 | **Voxtral** | Preset voices; requires a supported GPU/WGPU backend. | Arabic, English, French, German, Hindi, Italian, Dutch, Portuguese, and Spanish. |

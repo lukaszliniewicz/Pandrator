@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +22,9 @@ from .context import WorkspaceLayout
 from .errors import ManagerError
 
 LAUNCHER_METADATA_NAME = "launcher.json"
+
+# A launcher moved aside because it was still running when it was replaced.
+_REPLACED_SUFFIX = ".old"
 
 LAUNCHER_SCHEMA_VERSION = 1
 
@@ -33,6 +38,7 @@ class LauncherRuntime:
     mode: Literal["native_launcher", "python"]
     executable: Path
     sha256: str | None = None
+    version: str | None = None
 
 
 def current_runtime_executable() -> Path:
@@ -177,6 +183,7 @@ def installed_launcher(
             mode="native_launcher",
             executable=executable.resolve(strict=True),
             sha256=digest,
+            version=str(raw.get("manager_version") or "") or None,
         )
     except (OSError, TypeError, ValueError, json.JSONDecodeError) as error:
         if strict:
@@ -190,6 +197,50 @@ def installed_launcher(
                 409,
             ) from error
         return None
+
+
+def _discard_replaced_launchers(destination: Path) -> None:
+    """Delete launchers set aside earlier; one that still runs stays."""
+
+    for leftover in destination.parent.glob(f".{destination.name}.*{_REPLACED_SUFFIX}"):
+        try:
+            leftover.unlink()
+        except OSError:
+            continue
+
+
+def _replace_launcher(staged: Path, destination: Path) -> None:
+    """Put ``staged`` in place of the launcher, even while that one runs.
+
+    Windows refuses to overwrite a program that is running, and the tray and a
+    newly installed Manager run from this very file. It lets the file be
+    renamed, so the running one moves aside and is deleted by a later install.
+    """
+
+    try:
+        os.replace(staged, destination)
+        return
+    except PermissionError:
+        if not destination.exists():
+            raise
+    aside = destination.with_name(
+        f".{destination.name}.{uuid.uuid4().hex}{_REPLACED_SUFFIX}"
+    )
+    os.replace(destination, aside)
+    try:
+        os.replace(staged, destination)
+    except BaseException:
+        # Unlike replace, rename refuses on Windows when another setup has put
+        # its launcher there meanwhile. That one stays.
+        with contextlib.suppress(FileExistsError):
+            os.rename(aside, destination)
+        raise
+
+
+def _is_same_launcher(destination: Path, *, size: int, digest: str) -> bool:
+    if destination.is_symlink() or not destination.is_file():
+        return False
+    return destination.stat().st_size == size and _sha256(destination) == digest
 
 
 def install_stable_launcher(
@@ -232,7 +283,10 @@ def install_stable_launcher(
     _require_real_directory(layout.bin)
     protect_path(layout.bin, directory=True)
     destination = stable_launcher_path(layout)
-    if destination.resolve(strict=False) != selected_source:
+    _discard_replaced_launchers(destination)
+    if destination.resolve(strict=False) != selected_source and not _is_same_launcher(
+        destination, size=size, digest=source_digest
+    ):
         descriptor, temporary_name = tempfile.mkstemp(
             prefix=f".{destination.name}.",
             suffix=".tmp",
@@ -248,7 +302,7 @@ def install_stable_launcher(
             _protect_executable(temporary)
             if temporary.stat().st_size != size or _sha256(temporary) != source_digest:
                 raise RuntimeError("The staged launcher copy failed digest verification.")
-            os.replace(temporary, destination)
+            _replace_launcher(temporary, destination)
         finally:
             try:
                 temporary.unlink()

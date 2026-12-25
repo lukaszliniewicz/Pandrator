@@ -713,6 +713,24 @@ const setupChoices = {
   transcribe: { component: "crispasr", model: "parakeet-tdt-0.6b-v3" },
 };
 
+function setupChoice(goal) {
+  if (!setupChoices[goal]) return null;
+  const choice = { ...setupChoices[goal] };
+  if (goal === "transcribe")
+    choice.model = byId("setup-transcription-model").value;
+  if (goal === "narrate") {
+    // Without a graphics card Qwen3 takes far longer than the speech lasts.
+    const target = snapshot.components.find(
+      (item) => item.definition.id === choice.component,
+    );
+    const automatic = target?.compute_choices?.find(
+      (item) => item.value === "auto",
+    );
+    if (automatic?.resolved === "cpu") choice.model = "kokoro_82m_q8_0";
+  }
+  return choice;
+}
+
 function modelPurpose(model) {
   const capabilities = new Set(model.capabilities || []);
   if (capabilities.has("voice_design"))
@@ -746,9 +764,7 @@ function selectedModelPackages(component, options) {
 
 function chooseSetup(goal) {
   if (activeOperation) return;
-  const choice = setupChoices[goal] ? { ...setupChoices[goal] } : null;
-  if (goal === "transcribe")
-    choice.model = byId("setup-transcription-model").value;
+  const choice = setupChoice(goal);
   const target = snapshot.components.find(
     (item) => item.definition.id === choice?.component,
   );
@@ -802,7 +818,7 @@ function renderGuidedSetup() {
   const visible = snapshot.application && !snapshot.application.installed;
   byId("guided-setup").classList.toggle("hidden", !visible);
   for (const button of byId("setup-goals").querySelectorAll("button")) {
-    const choice = setupChoices[button.dataset.goal];
+    const choice = setupChoice(button.dataset.goal);
     const target = snapshot.components.find(
       (item) => item.definition.id === choice?.component,
     );
@@ -2140,6 +2156,18 @@ function activityLabel(event) {
   return labels[event.event_type] || stateLabel(event.event_type);
 }
 
+// What a first installation went on without, and why; empty otherwise.
+function leftOutMessage(operation) {
+  return Object.entries(operation.recovery?.left_out || {})
+    .map(([id, error]) => {
+      const label =
+        snapshot.components.find((item) => item.definition?.id === id)
+          ?.definition.label || stateLabel(id);
+      return `${label} was not installed: ${error?.message || "no reason was given"}`;
+    })
+    .join(" ");
+}
+
 function renderActivity() {
   const root = byId("activity");
   clear(root);
@@ -2157,7 +2185,7 @@ function renderActivity() {
   const operations = snapshot.operations.map((operation) => ({
     label: `${stateLabel(operation.kind)} · ${stateLabel(operation.state)} · ${Math.round(operation.progress * 100)}%`,
     created_at: operation.created_at,
-    error: operation.error_message || "",
+    error: operation.error_message || leftOutMessage(operation),
   }));
   const combined = [...events, ...operations]
     .sort(
@@ -2397,6 +2425,15 @@ async function finishPendingInstall() {
       method: "POST",
       body: JSON.stringify({}),
     });
+    const missing = leftOutMessage(operation);
+    if (missing) {
+      // Stay here: this page is where it can be tried again.
+      showMessage(
+        `Pandrator is installed and running. ${missing}${accessWarning}`,
+        true,
+      );
+      return;
+    }
     if (result.launch_url) {
       window.location.assign(result.launch_url);
       return;

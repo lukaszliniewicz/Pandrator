@@ -201,7 +201,7 @@ def _audio_cpp_model_preset(model: dict) -> list[str] | None:
         return ["alba"]
     if family in {
         "kitten_tts2", "kugelaudio", "m5_tts", "neutts", "plapre", "tiny_voca",
-        "voxtral_tts", "ming3_tts", "ming3_audio",
+        "voxtral_tts", "ming3_tts", "ming3_audio", "libra_tts", "reverb", "gigaedge_tts",
     }:
         options = family_metadata(family).get("options", {}).get("request", [])
         return next(

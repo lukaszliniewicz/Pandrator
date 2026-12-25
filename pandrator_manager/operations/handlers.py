@@ -109,7 +109,6 @@ from ..runtime_specs import (
 )
 from ..runtime_specs import (
     pandrator_runtime_specs,
-    runtime_python,
 )
 from ..state import ManagerStore
 from ..tls import CABundleSelection as CABundleSelection
@@ -224,10 +223,6 @@ class FilesystemTaskHandler(
             repo_url=repo_url,
             ca_bundle=ca_bundle,
         )
-
-    @staticmethod
-    def _runtime_python(layout: WorkspaceLayout) -> Path:
-        return runtime_python(layout)
 
     supported_kinds = frozenset(
         {

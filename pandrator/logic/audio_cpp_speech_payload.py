@@ -16,12 +16,14 @@ from .audio_cpp_parameters import (
     request_parameters_for_model,
 )
 from .audio_cpp_segmentation import single_segment_options, validate_segment_text_window
+from .espeak_english import prepare_english_for_espeak
 from .preset_voice_metadata import (
     _LANGUAGES,
     kokoro_voice_language,
     language_default_voice,
     preferred_preset_voice,
 )
+from .spoken_numbers import spell_out_numbers
 from .tts_provider_profiles import AUDIO_CPP_MODEL_DEFAULT_VOICES
 
 ModelMetadataReader: TypeAlias = Callable[[str, dict], dict[str, object]]
@@ -63,6 +65,10 @@ _UNSUPPORTED_SPEED_FAMILIES = {
     "xtts_v2": "XTTS v2",
     "gradium_phonon": "Gradium Phonon",
     "ming3_audio": "Ming3 Audio",
+    # Their specs have no speed option.
+    "libra_tts": "Libra-TTS",
+    "irodori_tts_v5": "Irodori-TTS v5",
+    "longcat_audiodit2": "LongCat-AudioDiT2",
 }
 _MING3_TTS_VOICES = frozenset({"US_Emma", "US_James", "UK_George", "UK_Charlotte"})
 _MANAGED_REFERENCE_PATH_OPTIONS = {
@@ -85,6 +91,8 @@ _LINKED_REFERENCE_TRANSCRIPT_FAMILIES = {
     "fish_audio_s2": "Fish Audio S2 Pro",
     "breeze_tts": "Breeze",
     "fish_drama3": "Drama 3",
+    "reverb": "Reverb-TTS",
+    "longcat_audiodit2": "LongCat-AudioDiT2",
 }
 
 
@@ -793,7 +801,7 @@ def _build_audio_cpp_audio_payload(
         # Pocket's reviewed clone transcript is a request option.  It must win
         # over any stale value in a legacy raw option bag.
         options["voice_clone_text"] = reference_text
-    if family in {"irodori_tts", "moss_voicegen", "ming3_audio"} and language:
+    if family in {"irodori_tts", "irodori_tts_v5", "moss_voicegen", "ming3_audio"} and language:
         options["language"] = payload.pop("language")
     if family == "moss_voicegen":
         native_seed = options.get("seed", payload.pop("seed", None))
@@ -903,6 +911,12 @@ def _build_audio_cpp_audio_payload(
         payload["voice"] = selected
         if "voice_id" in options:
             options["voice_id"] = selected
+        if str(native_language or language or "en").startswith("en"):
+            payload["input"] = prepare_english_for_espeak(str(payload["input"]))
+    if family == "reverb":
+        payload["input"] = spell_out_numbers(
+            str(payload["input"]), str(language or voice or "en")[:2]
+        )
     if model.casefold() == "kitten_tts_2_mini_f32":
         # Every TTS2 Mini voice speaks one language, and upstream refuses a
         # mismatched pair (500, "Kitten voice en.eleanor does not belong to

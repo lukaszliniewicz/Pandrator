@@ -8,10 +8,15 @@ from unittest.mock import patch
 
 from sqlalchemy import func, select
 
+from pandrator.logic.dubbing.repair_markers import (
+    EARLY_REPAIR_MARKER_KEY,
+    EARLY_REPAIR_REASON,
+)
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.auth import BootstrapTokenStore
+from pandrator.web.generation_history_reads import GenerationHistoryReader
 from pandrator.web.jobs import Worker
 from pandrator.web.models import (
     Artifact,
@@ -2557,6 +2562,135 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertEqual(run_id, chosen["generation_run_id"])
         self.assertIsNone(chosen["assembly_id"])
         self.assertIsNone(chosen["assembled_at"])
+
+    def test_export_plan_warns_when_the_named_run_was_repaired_afterwards(self):
+        session_id, _artifact_id, _asset_id = self._ready_session(
+            workflow_kind="voiceover",
+            suffix="mp4",
+        )
+        output = {"export_mode": "media", "audio_mode": "mixed"}
+        run_id = self._assembly_for_plan(session_id, output)
+        with self.extension["database"].session() as db_session:
+            root = db_session.get(GenerationRun, run_id)
+            before = db_session.get(GenerationPlanRevision, root.plan_revision_id)
+            revision = GenerationPlanRevision(
+                plan_id=before.plan_id,
+                revision_number=before.revision_number + 1,
+                parent_revision_id=before.id,
+                content_hash="repaired",
+                operation_json={
+                    "reason": EARLY_REPAIR_REASON,
+                    "source_generation_run_id": run_id,
+                    "repair_status": "applied",
+                },
+            )
+            db_session.add(revision)
+            db_session.flush()
+            repaired = GenerationRun(
+                session_id=session_id,
+                plan_revision_id=revision.id,
+                sequence_number=root.sequence_number + 2,
+                source_generation_run_id=run_id,
+                status="completed",
+                settings_snapshot_json={
+                    **root.settings_snapshot_json, EARLY_REPAIR_MARKER_KEY: run_id,
+                },
+            )
+            db_session.add(repaired)
+            db_session.flush()
+            repaired_id = repaired.id
+
+        # A run that voiced passages again into the first one, before the repair.
+        before_id = self._extra_run(
+            run_id, sequence_number=2, operation="regenerate",
+            output_generation_run_id=run_id,
+        )
+        for chosen_id, successor in (
+            (run_id, repaired_id), (repaired_id, None), (before_id, repaired_id),
+        ):
+            with self.subTest(chosen=chosen_id):
+                plan = self._plan(
+                    session_id,
+                    target_stage="export",
+                    overrides={"output": {**output, "generation_run_id": chosen_id}},
+                    continuation=False,
+                )
+                chosen = plan["export_audio"]["chosen_run"]
+                self.assertEqual(chosen_id, chosen["generation_run_id"])
+                self.assertEqual(successor, chosen["repaired_generation_run_id"])
+                warned = [text for text in plan["warnings"] if "repaired" in text]
+                self.assertEqual(1 if successor else 0, len(warned))
+                if successor:
+                    self.assertIn(repaired_id, warned[0])
+
+        with self.subTest(chosen="none"):
+            plan = self._plan(
+                session_id,
+                target_stage="export",
+                overrides={"output": output},
+                continuation=False,
+            )
+            version = plan["export_audio"]["version"]
+            self.assertEqual(run_id, version["generation_run_id"])
+            self.assertEqual(repaired_id, version["repaired_generation_run_id"])
+            self.assertEqual(
+                1, len([text for text in plan["warnings"] if repaired_id in text])
+            )
+
+            with patch.object(
+                GenerationHistoryReader, "repair_result", side_effect=RuntimeError
+            ):
+                unread = self._plan(
+                    session_id,
+                    target_stage="export",
+                    overrides={"output": output},
+                    continuation=False,
+                )
+            self.assertEqual(
+                {**version, "repaired_generation_run_id": None},
+                unread["export_audio"]["version"],
+            )
+
+        # Voiced again after the repair, which is without those passages. What
+        # a run voiced before it failed counts too.
+        after_id = self._extra_run(
+            run_id, sequence_number=4, operation="regenerate", status="failed",
+            output_generation_run_id=run_id,
+        )
+        for chosen_id in (run_id, before_id):
+            with self.subTest(outdated=chosen_id):
+                plan = self._plan(
+                    session_id,
+                    target_stage="export",
+                    overrides={"output": {**output, "generation_run_id": chosen_id}},
+                    continuation=False,
+                )
+                self.assertIsNone(
+                    plan["export_audio"]["chosen_run"]["repaired_generation_run_id"]
+                )
+        with self.extension["database"].session() as db_session:
+            db_session.delete(db_session.get(GenerationRun, after_id))
+
+        # A repair that was tried and not taken over leads nowhere.
+        with self.extension["database"].session() as db_session:
+            revision = db_session.get(
+                GenerationPlanRevision,
+                db_session.get(GenerationRun, repaired_id).plan_revision_id,
+            )
+            revision.operation_json = {
+                **revision.operation_json, "repair_status": "not_applied",
+            }
+        for chosen_id in (run_id, repaired_id):
+            with self.subTest(rejected=chosen_id):
+                plan = self._plan(
+                    session_id,
+                    target_stage="export",
+                    overrides={"output": {**output, "generation_run_id": chosen_id}},
+                    continuation=False,
+                )
+                self.assertIsNone(
+                    plan["export_audio"]["chosen_run"]["repaired_generation_run_id"]
+                )
 
     def _extra_run(self, run_id, **fields):
         """A second run on the revision of ``run_id``."""

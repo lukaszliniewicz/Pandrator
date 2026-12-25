@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pandrator"
-version = "0.20.7"
+version = "0.20.8"
 description = "Browser-based audiobook, subtitle, and voiceover production workspace"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
@@ -72,6 +72,10 @@ Issues = "https://github.com/lukaszliniewicz/Pandrator/issues"
 Releases = "https://github.com/lukaszliniewicz/Pandrator/releases"
 
 [tool.hatch.build.targets.wheel]
+# An editable installation, which is what the Manager makes, otherwise gets its
+# folder in a .pth file. Python on Windows reads those in the system's code page
+# and does not start from C:\Users\Łukasz.
+dev-mode-exact = true
 packages = ["pandrator"]
 include = [
   "pandrator/web/static/**",

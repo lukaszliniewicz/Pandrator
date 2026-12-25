@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -8,8 +9,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import pytest
+
+from pandrator_manager import runtime_specs
 from pandrator_manager.application import create_application
-from pandrator_manager.components import builtin_registry
+from pandrator_manager.components import builtin_registry, host
 from pandrator_manager.components.audiocpp import (
     AUDIO_CPP_MODEL_REVISION,
     AUDIO_CPP_PORT,
@@ -41,6 +45,7 @@ from pandrator_manager.operations.handlers import (
     OperationTaskContext,
 )
 from pandrator_manager.planning import _approximate_size
+from pandrator_manager.preflight import long_for_windows
 from pandrator_manager.tls import select_ca_bundle
 
 
@@ -141,6 +146,14 @@ class AudioCppManagerTests(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        # eSpeak NG comes with every slot; tests/test_manager_audiocpp_espeak.py
+        # covers it. The archives here stand in for the runtime only.
+        for name, result in (("prepare_espeak", {}), ("espeak_ready", True)):
+            patcher = mock.patch(
+                f"pandrator_manager.operations.staging_tasks.{name}", return_value=result
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_qwen_voicedesign_package_is_pinned_as_vdes(self):
         package = MODEL_PACKAGES["qwen3_tts_1_7b_voicedesign_q8_0"]
@@ -247,7 +260,7 @@ class AudioCppManagerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "requires the CUDA backend"):
                     server_config(backend, [cuda_only_id])
 
-    def test_linux_cuda_resolves_to_the_upstream_0_9_3_colab_asset_best_effort(self):
+    def test_linux_cuda_resolves_to_the_upstream_colab_asset_best_effort(self):
         with tempfile.TemporaryDirectory() as directory:
             context = ManagerContext(
                 layout=WorkspaceLayout.from_value(directory),
@@ -262,14 +275,14 @@ class AudioCppManagerTests(unittest.TestCase):
         self.assertEqual(1, len(assets))
         self.assertEqual("cuda_binary", assets[0].kind)
         self.assertEqual(
-            "audio-v0.9.7-bin-ubuntu-x64-cuda12.8-colab.tar.gz",
+            "audio-v0.9.9-bin-ubuntu-x64-cuda12.8-colab.tar.gz",
             assets[0].name,
         )
         self.assertEqual(
-            "c4f4467c43f1b08c946eb9b9fa51bbe89b10e86f91df1fe44c662ff200b6b7d0",
+            "75d16b23bbfa6deca87ce5c9ca3933cf97831f0bbd7b6ea8738feb8b5e078312",
             assets[0].sha256,
         )
-        self.assertEqual("0.9.7", assets[0].version)
+        self.assertEqual("0.9.9", assets[0].version)
         self.assertEqual(AUDIO_CPP_RELEASE_BASE, assets[0].release_base)
         self.assertEqual(
             f"{assets[0].release_base}/{assets[0].name}", assets[0].url
@@ -1366,7 +1379,7 @@ class AudioCppManagerTests(unittest.TestCase):
                     create=True,
                 ),
                 mock.patch(
-                    "pandrator_manager.operations.handlers.runtime_python",
+                    "pandrator_manager.runtime_specs.runtime_python",
                     return_value=fake_runtime_python,
                 ),
             ):
@@ -1375,6 +1388,67 @@ class AudioCppManagerTests(unittest.TestCase):
             self.assertEqual(1, len(executed_commands))
             self.assertEqual(str(fake_runtime_python), executed_commands[0][0])
             self.assertNotEqual(fake_launcher, executed_commands[0][0])
+
+
+def test_pandrator_is_installed_before_the_engines_that_need_its_python(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(host, "host_glibc_version", lambda *_args, **_kwargs: (2, 43))
+    application = create_application(tmp_path / "workspace")
+    wanted = {
+        "audio_cpp": DesiredComponentState(
+            compute=ComputeVariant.CPU, options={"models": ["kokoro_82m_q8_0"]}
+        ),
+        "kokoro": DesiredComponentState(compute=ComputeVariant.CPU),
+        "pandrator": DesiredComponentState(),
+    }
+    plan = application.plan(kind=OperationKind.INSTALL, desired=wanted, persist=False)
+    order = list(dict.fromkeys(task.component_id for task in plan.tasks if task.component_id))
+    assert order == ["pandrator", "audio_cpp", "kokoro"]
+
+
+def test_models_are_downloaded_before_pandrator_ever_started(tmp_path, monkeypatch):
+    """A first installation, or an update of both: its Python is not there yet."""
+
+    layout = create_application(tmp_path / "workspace").context.layout
+    slot = tmp_path / "slot"
+    slot.mkdir()
+    store = r"C:\Users\jan\AppData\Local\Microsoft\WindowsApps\python3.EXE"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(runtime_specs.shutil, "which", lambda _name: store)
+
+    monkeypatch.setattr(runtime_specs, "active_component_path", lambda *_args: None)
+    with pytest.raises(ManagerError, match="Install Pandrator first"):
+        runtime_specs.python_command(layout)
+
+    monkeypatch.setattr(runtime_specs, "active_component_path", lambda *_args: slot)
+    (slot / "pixi.toml").touch()
+    pixi = layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")
+    pixi.parent.mkdir(parents=True, exist_ok=True)
+    pixi.touch()
+    command = runtime_specs.python_command(layout)
+    assert command[:2] == (str(pixi), "run")
+    assert str(slot / "pixi.toml") in command
+    assert command[-1] == "python"
+
+    python = runtime_specs._environment_python(slot / ".pixi" / "envs" / "default")
+    python.parent.mkdir(parents=True)
+    python.touch()
+    assert runtime_specs.python_command(layout) == (str(python),)
+
+
+@pytest.mark.parametrize(
+    ("folder", "long"),
+    [
+        (r"C:\Users\user\AppData\Local\Temp\pnd-0208\New folder\Pandrator", True),
+        (r"D:\Installed Programs\New folder\Pandrator", False),
+    ],
+)
+def test_a_folder_too_long_for_kokoro_on_windows_is_named(folder, long):
+    # In the first one Windows did not load a library of Kokoro's.
+    versions = folder + r"\services\kokoro\versions"
+    assert long_for_windows(versions, own_python=True) is long
+    assert not long_for_windows(versions, own_python=False)
 
 
 class ManagerPlanSizeFormattingTests(unittest.TestCase):

@@ -12,7 +12,7 @@ from typing import Any
 
 from .audio_cpp_inventory_data import family_metadata
 
-REVIEWED_RUNTIME = "0.9.7"
+REVIEWED_RUNTIME = "0.9.9"
 NATIVE_SPLIT_ONLY_FAMILIES = frozenset({"f5_tts", "outetts"})
 NATIVE_SPLIT_NOTE = (
     "audio.cpp may split each Pandrator segment again inside this model. "
@@ -28,7 +28,7 @@ CHARACTER_CHUNK_FAMILIES = frozenset({
     "audio8_tts", "breeze_tts", "chatterbox", "chatterbox_turbo", "cosyvoice3",
     "dots_tts", "echo_tts", "fireredtts3", "fish_audio", "fish_drama3", "gradium_phonon", "higgs_audio_tts",
     "inflect_v2", "kale_tts", "kitten_tts", "kitten_tts2", "kokoro_tts", "kugelaudio",
-    "lfm2_audio", "lfm3_audio", "m5_tts", "magpie_tts", "maya1", "ming3_audio", "ming3_tts",
+    "lfm2_audio", "lfm3_audio", "longcat_audiodit2", "m5_tts", "magpie_tts", "maya1", "ming3_audio", "ming3_tts",
     "moss_tts_local", "moss_tts_nano",
     "moss_tts_v15", "moss_voicegen", "neutts", "outetts", "piper_tts",
     "plapre", "qwen3_tts", "sanotts", "soprano_tts", "tiny_voca", "voxcpm1", "voxcpm2",
@@ -87,6 +87,16 @@ def narration_character_policy(family: str, language: str = "en") -> tuple[int, 
         # per sentence. Its 400-character native chunk is a splitting default,
         # not a guarantee; 300 characters of English stay well inside it.
         "kale_tts": 300,
+        # audio.cpp 0.9.9. Libra speaks at most 96 s, but slows down with length:
+        # on an RX 480, 157 characters took 0.7 of their duration and 280 took
+        # 1.6. Reverb splits its text after 30 s; 300 characters are about 20.
+        "libra_tts": 200,
+        "reverb": 300,
+        "gigaedge_tts": 300,
+        # The reference recording and the speech share a 60-second window.
+        "longcat_audiodit2": 60 if cjk else 200,
+        # 60 seconds and 1024 tokens per pass, four times what v4 takes.
+        "irodori_tts_v5": 160,
         "ming3_tts": 50 if cjk else 300,
         "ming3_audio": 50 if cjk else 100,
         # Mistral recommends fewer than 300 words. The additional word budget
@@ -124,6 +134,7 @@ def narration_character_policy(family: str, language: str = "en") -> tuple[int, 
             "m5_tts": 120,
             "lfm3_audio": 120,
             "zonos2": 70,
+            "libra_tts": 120,
         }
         if family in cjk_limits:
             return cjk_limits[family], f"audio.cpp {family} CJK output-budget policy"
@@ -143,9 +154,11 @@ def irodori_tokenizer_byte_bound(model: str, text: str) -> int:
 
 
 def validate_segment_text_window(model: str, text: str) -> None:
-    if model.startswith("irodori_tts_") and irodori_tokenizer_byte_bound(model, text) > 256:
+    # v5 reads four times the text of the earlier models.
+    window = 1024 if model.startswith("irodori_tts_v5_") else 256
+    if model.startswith("irodori_tts_") and irodori_tokenizer_byte_bound(model, text) > window:
         raise ValueError(
-            "Irodori speech text may exceed its 256-token text window after normalization; "
+            f"Irodori speech text may exceed its {window}-token text window after normalization; "
             "split this segment in Pandrator before generation."
         )
 

@@ -88,6 +88,12 @@ class NativeModelStagingTests(unittest.TestCase):
             ArtifactDownloader, "_open_https", side_effect=AssertionError("Unexpected network")
         )
         network = network_patch.start()
+        for name, result in (("prepare_espeak", {}), ("espeak_ready", True)):
+            patcher = mock.patch(
+                f"pandrator_manager.operations.staging_tasks.{name}", return_value=result
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.addCleanup(network_patch.stop)
         plan = application.plan(
             kind=OperationKind.INSTALL,

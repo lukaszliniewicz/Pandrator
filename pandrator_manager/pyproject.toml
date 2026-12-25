@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pandrator-manager"
-version = "0.9.36"
+version = "0.9.37"
 description = "Per-user installation, update, repair, and runtime manager for Pandrator"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
@@ -88,6 +88,7 @@ pandrator_manager = "."
   "audio_cpp_model_metadata.json",
   "provider_policy.json",
   "mecab-BSD.txt",
+  "espeak-ng-NOTICE.txt",
 ]
 "pandrator_manager.recovery_ui" = [
   "static/**",

@@ -14,6 +14,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from .audio_cpp_inventory_data import CATALOGUE_ONLY_PACKAGES as CATALOGUE_ONLY_PACKAGES
 from .audio_cpp_inventory_data import family_metadata as family_metadata
 from .audio_cpp_inventory_data import family_takes_reference_text
 from .audio_cpp_inventory_data import inventory as inventory
@@ -26,22 +27,6 @@ from .language_capabilities import (
 )
 
 _LANGUAGE_CODE_PATTERN = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
-# Mirrors the Manager's admission rule for packages the inventory lists but
-# Pandrator must not offer; keep the two mappings in step.
-CATALOGUE_ONLY_PACKAGES = {
-    "gradium_phonon_40m_fr_q8_0": (
-        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
-    ),
-    "gradium_phonon_40m_multilingual_q8_0": (
-        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
-    ),
-    "qwen3_tts_0_6b_customvoice_bf16": (
-        "its weights live in a third party's repository"
-    ),
-    "qwen3_tts_0_6b_customvoice_q8_0": (
-        "its weights live in a third party's repository"
-    ),
-}
 _OPERATION_BY_TASK = {
     "asr": "asr",
     "align": "alignment",

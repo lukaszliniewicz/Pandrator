@@ -24,7 +24,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
-RUNTIME_VERSION = "0.9.7"
+RUNTIME_VERSION = "0.9.9"
 SCHEMA_VERSION = 1
 SOURCE_URL = f"https://github.com/0xShug0/audio.cpp/tree/v{RUNTIME_VERSION}/model_specs"
 GITHUB_DOCS_BASE = f"https://github.com/0xShug0/audio.cpp/blob/v{RUNTIME_VERSION}/"
