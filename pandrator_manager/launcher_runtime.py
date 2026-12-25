@@ -38,6 +38,7 @@ class LauncherRuntime:
     mode: Literal["native_launcher", "python"]
     executable: Path
     sha256: str | None = None
+    version: str | None = None
 
 
 def current_runtime_executable() -> Path:
@@ -182,6 +183,7 @@ def installed_launcher(
             mode="native_launcher",
             executable=executable.resolve(strict=True),
             sha256=digest,
+            version=str(raw.get("manager_version") or "") or None,
         )
     except (OSError, TypeError, ValueError, json.JSONDecodeError) as error:
         if strict:

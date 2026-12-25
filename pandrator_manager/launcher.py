@@ -630,6 +630,9 @@ def main(argv: list[str] | None = None) -> int:
                 warnings.append(
                     f"The desktop tray could not be registered for login: {error}"
                 )
+        left_running = ManagerClient.stop_older(layout.workspace, than=__version__)
+        if left_running:
+            warnings.append(left_running)
     client = ManagerClient.ensure_running(layout.workspace)
     should_prepare_recovery = (
         args.command == "setup" or bool(args.open_recovery)

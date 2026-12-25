@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from pandrator_manager import __version__
 from pandrator_manager.autostart import LinuxSystemdAutostart, WindowsAutostart
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.errors import ManagerError
@@ -354,6 +355,10 @@ class StableLauncherTests(unittest.TestCase):
                 return_value=client,
             ),
             mock.patch(
+                "pandrator_manager.client.ManagerClient.stop_older",
+                return_value=None,
+            ) as stop_older,
+            mock.patch(
                 "pandrator_manager.launcher.remember_workspace",
                 return_value=Path(self.temporary.name) / "manager-launcher.json",
             ) as remember,
@@ -376,6 +381,7 @@ class StableLauncherTests(unittest.TestCase):
             )
 
         self.assertEqual(0, result)
+        stop_older.assert_called_once_with(self.layout.workspace, than=__version__)
         client.recovery_url.assert_called_once_with()
         browser.assert_not_called()
         remember.assert_called_once_with(self.layout.workspace)

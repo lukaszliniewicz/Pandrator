@@ -51076,7 +51076,7 @@
         },
         "duration_scale": {
           "default": 1.0,
-          "minimum": 0.0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "duration_sec": {
@@ -51108,7 +51108,7 @@
         },
         "min_duration_sec": {
           "default": 0.5,
-          "minimum": 0.0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "num_inference_steps": {
@@ -51416,7 +51416,7 @@
         },
         "duration_scale": {
           "default": 1.0,
-          "minimum": 0.0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "duration_sec": {
@@ -51448,7 +51448,7 @@
         },
         "min_duration_sec": {
           "default": 0.5,
-          "minimum": 0.0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "num_inference_steps": {
@@ -51756,7 +51756,7 @@
         },
         "duration_scale": {
           "default": 1.0,
-          "minimum": 0.0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "duration_sec": {
@@ -51788,7 +51788,7 @@
         },
         "min_duration_sec": {
           "default": 0.5,
-          "minimum": 0.0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "num_inference_steps": {
@@ -52096,7 +52096,7 @@
         },
         "duration_scale": {
           "default": 1.0,
-          "minimum": 0.0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "duration_sec": {
@@ -52128,7 +52128,7 @@
         },
         "min_duration_sec": {
           "default": 0.5,
-          "minimum": 0.0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "num_inference_steps": {
@@ -61899,7 +61899,7 @@
         },
         "repetition_penalty": {
           "default": 1.05,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "seed": {
@@ -61913,7 +61913,7 @@
         },
         "subtalker_temperature": {
           "default": 0.5,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "subtalker_top_k": {
@@ -61923,7 +61923,7 @@
         },
         "temperature": {
           "default": 0.5,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_mode": {
@@ -62206,7 +62206,7 @@
         },
         "repetition_penalty": {
           "default": 1.05,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "seed": {
@@ -62220,7 +62220,7 @@
         },
         "subtalker_temperature": {
           "default": 0.5,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "subtalker_top_k": {
@@ -62230,7 +62230,7 @@
         },
         "temperature": {
           "default": 0.5,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_mode": {
@@ -62513,7 +62513,7 @@
         },
         "repetition_penalty": {
           "default": 1.05,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "seed": {
@@ -62527,7 +62527,7 @@
         },
         "subtalker_temperature": {
           "default": 0.5,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "subtalker_top_k": {
@@ -62537,7 +62537,7 @@
         },
         "temperature": {
           "default": 0.5,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "text_chunk_mode": {
@@ -128797,7 +128797,7 @@
           "type": "number"
         },
         "duration_sec": {
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "end_cut": {
@@ -128854,7 +128854,7 @@
         },
         "speed": {
           "default": 1.0,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "trim": {
@@ -129070,7 +129070,7 @@
           "type": "number"
         },
         "duration_sec": {
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "end_cut": {
@@ -129127,7 +129127,7 @@
         },
         "speed": {
           "default": 1.0,
-          "minimum": 0,
+          "exclusive_minimum": 0,
           "type": "number"
         },
         "trim": {

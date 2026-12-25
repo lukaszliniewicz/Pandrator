@@ -15,6 +15,7 @@ from typing import TypedDict
 from urllib.parse import urlsplit
 
 import requests
+from packaging.version import InvalidVersion, Version
 
 from .auth import read_client_secret
 from .context import WorkspaceLayout
@@ -26,6 +27,7 @@ from .launcher_runtime import (
     runtime_command,
 )
 from .models import (
+    TERMINAL_OPERATION_STATES,
     ConnectionDescriptor,
     DesiredComponentState,
     DoctorReport,
@@ -62,6 +64,13 @@ def _detached_process_options() -> _DetachedProcessOptions:
             "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
         }
     return {"start_new_session": True}
+
+
+def _is_newer(version: str | None, than: str | None) -> bool:
+    try:
+        return Version(version or "") > Version(than or "")
+    except InvalidVersion:
+        return False
 
 
 class ManagerUnavailable(RuntimeError):
@@ -210,6 +219,32 @@ class ManagerClient:
         )
 
     @classmethod
+    def stop_older(cls, workspace: str | Path, *, than: str) -> str | None:
+        """Stop a running Manager older than ``than``, so that the new one starts.
+
+        Pandrator and the other services keep running, and the next Manager
+        takes them over. Returns why an older one was left alone.
+        """
+        try:
+            client = cls.discover(workspace)
+            running = client.descriptor.manager_version
+            if not _is_newer(than, running):
+                return None
+            finished = {state.value for state in TERMINAL_OPERATION_STATES}
+            operations = client.request("GET", "/v1/operations").json()["items"]
+            if any(operation.get("state") not in finished for operation in operations):
+                return (
+                    f"Manager {running} is still working. "
+                    f"Open Manager {than} again when it has finished."
+                )
+            client.stop_manager()
+            if client._wait_for_shutdown_confirmation(timeout_seconds=30):
+                return None
+            return f"Manager {running} did not stop. Restart the computer to use {than}."
+        except (ManagerUnavailable, ManagerApiError, requests.RequestException):
+            return None
+
+    @classmethod
     def _resume_pending_uninstall(
         cls,
         layout: WorkspaceLayout,
@@ -287,7 +322,13 @@ class ManagerClient:
             log_path = layout.logs / "manager-launch.log"
         log = log_path.open("ab", buffering=0)
         pending = manager_pending
+        stable = installed_launcher(layout)
         active = active_manager_bundle(layout)
+        if active is not None and stable is not None and _is_newer(
+            stable.version, active.metadata.version
+        ):
+            # A newer download was opened after an update made in the Manager.
+            active = None
         cwd = (
             str(active.application_root)
             if active is not None
@@ -295,7 +336,6 @@ class ManagerClient:
         )
         if uninstall_pending:
             cwd = str(uninstall_control_root(layout))
-        stable = installed_launcher(layout)
         fallback = LauncherRuntime(
             mode=(
                 "native_launcher"

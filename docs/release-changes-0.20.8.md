@@ -47,5 +47,6 @@ Changes since [0.20.7](release-notes-0.20.7.md).
 ## The Manager on Windows
 
 - **Opening the downloaded file** leaves a launcher with the same content alone. A different one takes the place of the running one, which is deleted later.
+- **A newer Manager takes over at once,** on Linux too. Until now the old one kept running until the next login. Pandrator and the speech engines keep running meanwhile. If the old Manager is installing something, it finishes first; open the new one again afterwards.
 - **A first installation** goes on without an optional component that fails, undoes only that component's steps, and says which one is missing and why. MCP's `pandrator_get_work` lists it in `left_out`. A failure of Pandrator or of something it needs still undoes everything.
 - **An engine that ends while it is being set up** is reported as stopped, with its exit code and the log to read.
