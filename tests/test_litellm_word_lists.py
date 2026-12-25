@@ -50,6 +50,10 @@ def test_a_list_in_use_is_left_and_tried_again_later(lists, monkeypatch, caplog)
     changed = LIST.replace(b"\n", b"\r\n")
     for name in (NAME, other):
         (lists / name).write_bytes(changed)
+    # The one in use comes first, so that stopping there would show.
+    monkeypatch.setattr(
+        litellm_word_lists, "_word_lists", lambda: [lists / NAME, lists / other]
+    )
     replace = litellm_word_lists.os.replace
 
     def refuse_one(source, target):
