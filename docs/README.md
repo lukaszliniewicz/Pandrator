@@ -51,6 +51,7 @@ covers assistant connections, access permissions, and workflow operations.
 - [Local models, transcription, and audio preprocessing](reference/local-audio-tools.md)
 - [Qwen forced alignment](guides/qwen-forced-alignment.md)
 - [Contextual performance planning](speech-performance.md)
+- [Running the tests](reference/running-the-tests.md), for changes to the code
 
 For comparison, tools panes and draft handling, see [Reviewing and previewing work](guides/review-and-preview.md).
 
