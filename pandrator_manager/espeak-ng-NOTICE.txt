@@ -1,0 +1,11 @@
+This folder holds eSpeak NG 1.52.0, a separate program library that audio.cpp
+loads to turn text into phonemes. Pandrator's Manager downloads it unchanged
+from PyPI (espeakng-loader 0.2.4).
+
+eSpeak NG is free software under the GNU General Public License, version 3 or
+later. Its source code and the licence text are at
+https://github.com/espeak-ng/espeak-ng/tree/1.52.0
+The library was built by https://github.com/thewh1teagle/espeakng-loader
+
+You may delete this folder or put another build of eSpeak NG in its place.
+Without it, the audio.cpp models that need phonemes stop working.

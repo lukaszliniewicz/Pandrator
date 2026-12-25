@@ -266,6 +266,8 @@ def test_real_staging_wires_addon_config_and_retries(assets, tmp_path, monkeypat
     with (
         mock.patch("pandrator_manager.operations.staging_tasks.ArtifactDownloader.download", side_effect=acquire),
         mock.patch("pandrator_manager.operations.staging_tasks.CommandRunner.run", side_effect=install_model),
+        mock.patch("pandrator_manager.operations.staging_tasks.prepare_espeak", return_value={}),
+        mock.patch("pandrator_manager.operations.staging_tasks.espeak_ready", return_value=True),
     ):
         result = handler.execute(execution, stage)
         slot = Path(result["staged_path"])

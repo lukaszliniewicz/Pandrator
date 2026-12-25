@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "verified_on": "2026-11-29",
+  "verified_on": "2026-12-25",
   "families": {
     "qwen3_tts": {
       "license": {
@@ -66,7 +66,29 @@
         "commercial_use": "permitted"
       },
       "reference_text": "not_used",
-      "language_note": "Languages advertised by the pinned audio.cpp route; newer upstream Chatterbox variants may differ."
+      "language_note": "Languages advertised by the pinned audio.cpp route; newer upstream Chatterbox variants may differ. Japanese is left out: its kanji need a dictionary that the published package does not contain.",
+      "supported_languages": [
+        "ar",
+        "da",
+        "de",
+        "el",
+        "en",
+        "es",
+        "fi",
+        "fr",
+        "hi",
+        "it",
+        "ko",
+        "ms",
+        "nl",
+        "no",
+        "pl",
+        "pt",
+        "sv",
+        "sw",
+        "tr",
+        "zh"
+      ]
     },
     "chatterbox_turbo": {
       "license": {
@@ -758,6 +780,92 @@
     },
     "f5_tts": {
       "reference_text": "required_for_cloning"
+    },
+    "libra_tts": {
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/Ekam/Libra-TTS",
+        "commercial_use": "permitted"
+      },
+      "voice_mode": "prebuilt",
+      "reference_audio": "not_used",
+      "reference_text": "not_used",
+      "upstream_features": {
+        "voice_cloning": false,
+        "voice_design": false,
+        "instructions": false
+      },
+      "language_note": "The same eight voices speak all sixteen languages. Numbers, dates and money are read out in each of them."
+    },
+    "reverb": {
+      "license": {
+        "name": "CC-BY-NC-4.0 (model); Boson Higgs Audio 2 Community License (codec)",
+        "url": "https://huggingface.co/software-mansion/Reverb-TTS",
+        "commercial_use": "noncommercial"
+      },
+      "voice_mode": "hybrid",
+      "reference_audio": "optional",
+      "reference_text": "required_for_cloning",
+      "upstream_features": {
+        "voice_cloning": true,
+        "voice_design": false,
+        "instructions": false
+      },
+      "language_note": "English, German, French, Spanish, Italian, Polish and Portuguese. Each ready-made voice belongs to one language and can speak the others. Cloning needs 3 to 10 seconds of clean speech and its exact transcript. Pandrator writes numbers out as words, because the model misreads digits."
+    },
+    "gigaedge_tts": {
+      "license": {
+        "name": "MIT",
+        "url": "https://huggingface.co/ai-sage/GigaEdge-Models",
+        "commercial_use": "permitted"
+      },
+      "voice_mode": "prebuilt",
+      "reference_audio": "not_used",
+      "reference_text": "not_used",
+      "upstream_features": {
+        "voice_cloning": false,
+        "voice_design": false,
+        "instructions": false
+      },
+      "language_note": "Russian only, with one female and one male voice. A plus sign before a vowel marks the stress."
+    },
+    "chotu_tts": {
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/KingNish/Chotu-TTS-v0.3",
+        "commercial_use": "permitted"
+      },
+      "voice_mode": "prebuilt",
+      "reference_audio": "not_used",
+      "reference_text": "not_used",
+      "upstream_features": {
+        "voice_cloning": false,
+        "voice_design": false,
+        "instructions": false
+      },
+      "language_note": "English only, with eight of Kokoro's voices. Not offered for installation: audio.cpp runs it on the CPU backend only."
+    },
+    "irodori_tts_v5": {
+      "license": {
+        "name": "MIT, with ethical restrictions",
+        "url": "https://huggingface.co/Aratako/Irodori-TTS-v5-Small",
+        "commercial_use": "conditional"
+      },
+      "voice_mode": "optional_cloning",
+      "reference_audio": "optional",
+      "reference_text": "not_used",
+      "language_note": "Japanese only. Without a reference recording it speaks with a voice of its own; with one it takes over that voice and needs no transcript. It reads up to about 60 seconds at a time, four times what the earlier Irodori models take."
+    },
+    "longcat_audiodit2": {
+      "license": {
+        "name": "MIT",
+        "url": "https://huggingface.co/meituan-longcat/LongCat-AudioDiT2-NAR-3.5B",
+        "commercial_use": "permitted"
+      },
+      "voice_mode": "cloning",
+      "reference_audio": "required",
+      "reference_text": "required_for_cloning",
+      "language_note": "English and Mandarin. It always needs a reference recording and its exact transcript; the recording and the speech share a window of 60 seconds."
     }
   },
   "models": {
@@ -1619,6 +1727,18 @@
         "commercial_use": "permitted"
       },
       "language_note": "A community Greek fine-tune with one voice, Eleni. English voices and reference clones from other PocketTTS packages do not carry over."
+    },
+    "libra_tts_q8_0": {
+      "recommended_for": "Ready-made voices in sixteen languages, Russian, Arabic and Hindi included"
+    },
+    "reverb_tts_q8_0": {
+      "recommended_for": "Very fast voices and cloning in seven languages, Polish included; non-commercial use"
+    },
+    "gigaedge_tts_f16": {
+      "recommended_for": "Small, fast Russian voices"
+    },
+    "irodori_tts_v5_small_mf_q8_0": {
+      "recommended_for": "Fast Japanese speech, with or without a reference recording"
     }
   },
   "language_support": {

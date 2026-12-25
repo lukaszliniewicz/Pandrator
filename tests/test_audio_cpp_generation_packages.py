@@ -246,20 +246,20 @@ def test_yue2_and_minimax_h3_retain_exact_pinned_manifest_layouts():
         "video_vae.gguf",
     }
     expected = {
+        # Both repositories moved on for other files; these digests did not change.
         **{
             package_id: (
-                "cca74d8980c00f30ab8d52248a367c01ad633ec2",
+                "d4cc8d8747278ddc5fc702d54ceb577c6a36e0cb",
                 yue2_fixed_files | {f"yue2-3b-{package_id.removeprefix('yue2_main_')}.gguf"},
             )
             for package_id in EXPECTED_GENERATION_IDS["yue2"]
         },
-        # The repository moved on for other files; these digests did not change.
         "minimax_h3_q4_k": (
-            "6ce7ba8b319aa35d385a9481d69fc03de14ac72f",
+            "b0cc520b36ebcf0434a97184224a670677379895",
             h3_fixed_files | {"dit.gguf"},
         ),
         "minimax_h3_q4_k_int8_dit": (
-            "6ce7ba8b319aa35d385a9481d69fc03de14ac72f",
+            "b0cc520b36ebcf0434a97184224a670677379895",
             h3_fixed_files | {"dit_int8.gguf"},
         ),
     }

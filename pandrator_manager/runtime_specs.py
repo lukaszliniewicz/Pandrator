@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from .components.audiocpp import AUDIO_CPP_PORT
+from .components.audiocpp_espeak import espeak_environment
 from .components.audiocpp_kokoro import kokoro_japanese_environment
 from .components.runtime_bootstrap import (
     KOKORO_MANIFEST_NAME,
@@ -465,6 +466,7 @@ def component_runtime_spec(
         )
     if component_id == "audio_cpp":
         executable = root / ("audiocpp_server.exe" if os.name == "nt" else "audiocpp_server")
+        system = "windows" if os.name == "nt" else "linux"
         return ManagedProcessSpec(
             service_id="tts.audio_cpp",
             component_id="audio_cpp",
@@ -474,7 +476,8 @@ def component_runtime_spec(
             cwd=str(root),
             environment={
                 **common_environment,
-                **kokoro_japanese_environment(root, "windows" if os.name == "nt" else "linux"),
+                **espeak_environment(root, system),
+                **kokoro_japanese_environment(root, system),
             },
             ports=(AUDIO_CPP_PORT,),
             readiness=HealthProbeSpec(

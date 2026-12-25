@@ -159,6 +159,8 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
                 expected = "Bruno"
             elif family == "neutts":
                 expected = "emily"
+            elif family == "reverb":
+                expected = "en_female_narrator"
             elif model == "kitten_tts_2_mini_f32":
                 # Upstream's own example voice, not the first spec entry.
                 expected = "en.eleanor"

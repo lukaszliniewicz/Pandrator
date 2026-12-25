@@ -118,7 +118,9 @@ changing bind addresses or public origins.
 
 You do not need every engine:
 
-- **Kokoro** is a lightweight first choice for ready-made voices.
+- **audio.cpp** with its **Kokoro** package is a lightweight first choice for
+  ready-made voices. With a graphics card, **Qwen3 TTS CustomVoice** adds directed
+  delivery.
 - **Qwen3 TTS Base** or **XTTS v2** is a practical starting point for voice
   cloning. XTTS's model licence restricts use to non-commercial purposes.
 - **CrispASR** supplies local transcription engines, timestamps, and optional

@@ -20,6 +20,11 @@ from ..components.audiocpp import (
     model_package,
     server_config,
 )
+from ..components.audiocpp_espeak import (
+    espeak_ready,
+    espeak_session_options,
+    prepare_espeak,
+)
 from ..components.audiocpp_kokoro import (
     kokoro_japanese_ready,
     prepare_kokoro_japanese,
@@ -360,7 +365,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                     )
                 )
                 for package in installed
-            ) and (
+            ) and espeak_ready(target, execution.context.system) and (
                 not task.inputs.get("kokoro_japanese")
                 or kokoro_japanese_ready(
                     target, packages, execution.context.system, execution.check_cancelled
@@ -510,6 +515,16 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 package,
             )
 
+        espeak = prepare_espeak(
+            target,
+            system=execution.context.system,
+            cache_root=execution.context.layout.cache / "artifacts" / "audio_cpp",
+            downloader=ArtifactDownloader(
+                cancellation=execution.cancellation,
+                environment=execution.context.environment,
+            ),
+            check_cancelled=execution.check_cancelled,
+        )
         japanese = {}
         if task.inputs.get("kokoro_japanese"):
             japanese = prepare_kokoro_japanese(
@@ -532,6 +547,8 @@ class ComponentStagingTasks(ComponentSourceTasks):
             prepared = japanese.get("models", {}).get(entry["id"])
             if prepared:
                 entry["path"] = prepared["path"]
+            if options := espeak_session_options(entry["family"], execution.context.system):
+                entry["session_options"] = {**options, **entry.get("session_options", {})}
         _atomic_json(target / "server.json", config)
         _atomic_json(
             target / "install.json",
@@ -556,6 +573,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 "model_revision": AUDIO_CPP_MODEL_REVISION,
                 "model_digest_verification": "sha256",
                 "model_reuse": reused_models,
+                "espeak_ng": espeak,
                 "kokoro_japanese": japanese,
             },
         )

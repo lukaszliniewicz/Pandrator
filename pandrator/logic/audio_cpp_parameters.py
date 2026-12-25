@@ -129,6 +129,8 @@ _TTS_UNSUPPORTED_NATIVE_OPTIONS = {
         "context_text",
         "same_speaker",
     },
+    # Continuing an earlier recording is not part of Pandrator's request.
+    "irodori_tts_v5": {"continuation_text"},
     # Best-of-N ranks candidates with a Qwen3-ASR model beside the MioTTS
     # files, which the Manager does not install, and the session never
     # enables it.
@@ -145,8 +147,11 @@ _POSITIVE_NATIVE_OPTIONS: dict[str, frozenset[str]] = {
     "index_tts2": frozenset({"temperature", "duration_scale", "text_chunk_size"}),
     "kitten_tts": frozenset({"speed"}),
     "kokoro_tts": frozenset({"speed"}),
+    "irodori_tts_v5": frozenset({"duration_scale", "min_duration_sec"}),
+    "libra_tts": frozenset({"temperature", "subtalker_temperature", "repetition_penalty"}),
     "moss_tts_nano": frozenset({"temperature", "repetition_penalty", "text_temperature"}),
     "pocket_tts_small": frozenset({"temperature"}),
+    "reverb": frozenset({"speed", "duration_sec"}),
     "soprano_tts": frozenset({"repetition_penalty"}),
     "sopro_tts": frozenset({"max_duration_sec", "reference_duration_sec"}),
     "vevo2": frozenset({"temperature", "repetition_penalty"}),
@@ -165,11 +170,13 @@ _AUK_FLASH_BASE_ONLY_OPTIONS = frozenset(
 )
 _IRODORI_MF_MODEL_IDS = frozenset({
     "irodori_tts_v4_1_small_mf_q8_0", "irodori_tts_v4_1_small_mf_f16",
+    "irodori_tts_v5_small_mf_q8_0", "irodori_tts_v5_small_mf_f16",
 })
 _IRODORI_RF_MODEL_IDS = frozenset({
     "irodori_tts_500m_v3_f16", "irodori_tts_500m_v3_q8_0",
     "irodori_tts_600m_v3_voicedesign_f16", "irodori_tts_600m_v3_voicedesign_q8_0",
     "irodori_tts_v4_small_f16", "irodori_tts_v4_small_q8_0",
+    "irodori_tts_v5_small_q8_0", "irodori_tts_v5_small_f16",
 })
 
 
@@ -650,7 +657,7 @@ def request_parameters_for_model(
         if guidance is not None:
             guidance.pop("default", None)
             guidance["default_note"] = "1.2 for voice design, 2 when cloning."
-    if normalized_family == "irodori_tts" and "num_inference_steps" in parameters:
+    if normalized_family in {"irodori_tts", "irodori_tts_v5"} and "num_inference_steps" in parameters:
         steps = parameters["num_inference_steps"]
         if normalized_model_id in _IRODORI_MF_MODEL_IDS:
             steps["default"] = 4

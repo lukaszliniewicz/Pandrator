@@ -88,6 +88,7 @@ pandrator_manager = "."
   "audio_cpp_model_metadata.json",
   "provider_policy.json",
   "mecab-BSD.txt",
+  "espeak-ng-NOTICE.txt",
 ]
 "pandrator_manager.recovery_ui" = [
   "static/**",

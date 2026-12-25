@@ -26,7 +26,7 @@ EXPANDED_PACKAGES = {
         "family": "supertonic",
         "target_directory": "Supertonic-3-GGUF",
         "file": "supertonic-3-q8_0.gguf",
-        "sha256": "af814486a0bc9513fb36afabd9b1155ad14fb2c36a107ac6ffe62ea9adafb662",
+        "sha256": "9afe45ae82a5ffa0a4f0ec4d375ad280a7a2c126e8e1d0699d90514eabc7b918",
         "task": "tts",
     },
     "fireredtts3_instruct_q8_0": {
@@ -205,7 +205,7 @@ def test_expanded_packages_are_single_file_offline_configs():
 
 
 def test_existing_packages_remain_unchanged_across_runtime_pin():
-    assert AUDIO_CPP_VERSION == "0.9.7"
+    assert AUDIO_CPP_VERSION == "0.9.9"
     assert AUDIO_CPP_MODEL_REVISION == "dc6fecccc2b0c6bdda0a8b2f38fa61394fee0b9c"
     assert tuple(MODEL_PACKAGES)[:15] == (*LEGACY_PACKAGE_IDS, *EXPANDED_PACKAGES)
     assert tuple(SUPPORTED_MODEL_IDS)[:15] == (*LEGACY_PACKAGE_IDS, *EXPANDED_PACKAGES)

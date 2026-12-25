@@ -21,7 +21,7 @@ from .audio_cpp_inventory_data import family_metadata, inventory
 
 _AUDIO_CPP_SOURCE = (
     "https://github.com/0xShug0/audio.cpp/blob/"
-    "b913f2e4cfc731eb97712af5545d80f3dbd68cad/docs/models/"
+    "488cdc6f4b2e16ce01f000c5d93e717e70c0ff76/docs/"
 )
 _LANGUAGES = {
     "ar": "Arabic",
@@ -37,6 +37,7 @@ _LANGUAGES = {
     "ja": "Japanese",
     "ko": "Korean",
     "nl": "Dutch",
+    "pl": "Polish",
     "pt": "Portuguese",
     "sv": "Swedish",
     "sw": "Swahili",
@@ -256,6 +257,22 @@ def preset_voice_info(family: str, model: str, voice: str) -> dict[str, Any]:
             return _info("Cosette", language="fr")
         if key == "eleni" and "greek" in model:
             return _info("Eleni", language="el")
+    if family == "libra_tts":
+        return _info(voice.title(), multilingual=True)
+    if family == "reverb":
+        match = re.fullmatch(r"(de|en|es|fr|it|pl|pt)_(female|male)_(.+)", key)
+        if match:
+            language, gender, style = match.groups()
+            return _info(
+                f"{style.replace('_', ' ').capitalize()} · {gender.title()}",
+                gender,
+                language,
+                multilingual=True,
+                label=f"{_LANGUAGES[language]} preset · Multilingual",
+            )
+    if family == "gigaedge_tts" and key in {"voice_1", "voice_2"}:
+        gender = "female" if key == "voice_1" else "male"
+        return _info(f"Voice {key[-1]} · {gender.title()}", gender, "ru")
     if family == "kale_tts":
         # Ten English designed voices; upstream publishes no gender for them.
         return _info(
@@ -429,6 +446,17 @@ def _preferred(family: str) -> dict[str, str]:
         return {language: f"{region}_female" for region, (_, language) in _LFM3_LANGUAGES.items()}
     if family == "tiny_voca":
         return {"en": "M2"}
+    if family == "reverb":
+        # A voice speaks all seven languages, most naturally its own.
+        return {
+            "en": "en_female_narrator",
+            "de": "de_female_standard",
+            "es": "es_male_standard_1",
+            "fr": "fr_female_standard",
+            "it": "it_male_standard",
+            "pl": "pl_male_standard",
+            "pt": "pt_female_standard",
+        }
     if family == "kale_tts":
         return {"en": "kenzie", "en-us": "kenzie", "en-gb": "amy"}
     if family == "kitten_tts":
@@ -492,7 +520,8 @@ def decorate_preset_voices(service: dict[str, Any], *, include_defaults: bool = 
                 info = {"display_name": voice.title()}
             if not info:
                 continue
-            source = _AUDIO_CPP_SOURCE + family + ".md"
+            folder = "community_models/" if family == "libra_tts" else "models/"
+            source = _AUDIO_CPP_SOURCE + folder + family + ".md"
             info.update(id=voice, model=model)
             if info.get("pandrator_preset"):
                 info["source_url"] = source
@@ -541,6 +570,7 @@ def decorate_preset_voices(service: dict[str, Any], *, include_defaults: bool = 
             "kale_tts": "kenzie",
             "kitten_tts": "en.eleanor",
             "pocket_tts": "eleni",
+            "reverb": "en_female_narrator",
         }.get(family, "")
         selected = str((service.get("default_voices") or {}).get(model) or "")
         if not selected and model == service.get("default_model"):

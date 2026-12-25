@@ -176,7 +176,7 @@ For sentence packing, patch `audiobook_sentence_packing` with `auto`, `sentences
 or `clauses`, and `audiobook_sentence_packing_threshold` with an integer from 1
 through 8,192. These settings apply to newly prepared audiobook narration.
 
-## audio.cpp 0.9.7 defaults
+## audio.cpp 0.9.9 defaults
 
 The following are automatic audiobook targets in characters for ordinary Latin
 script text. Language-specific targets are listed below. Quantizations of the
@@ -201,11 +201,13 @@ preference, not necessarily a hard model input limit.
 | `fish_audio` | 270 | 200 |
 | `fish_drama3` | 540 | 128 |
 | `gradium_phonon` | 180 | Token-based unless a character override is supplied |
+| `gigaedge_tts` | 270 | Not a fixed request character default |
 | `glm_tts` | 270 | Not a fixed request character default |
 | `higgs_audio_tts` | 921 | 1024 |
 | `index_tts2` | 270 | Not a fixed request character default |
 | `inflect_v2` | 252 | 280 |
 | `irodori_tts` | 72 | Not a fixed request character default |
+| `irodori_tts_v5` | 144 | Not a fixed request character default |
 | `kale_tts` | 270 | 400 |
 | `kitten_tts` | 360 | 400 |
 | `kitten_tts2` | 540 | 380 |
@@ -213,6 +215,8 @@ preference, not necessarily a hard model input limit.
 | `kugelaudio` | 270 | 300 |
 | `lfm2_audio` | 180 | 200 |
 | `lfm3_audio` | 270 | 200 |
+| `libra_tts` | 180 | Not a fixed request character default |
+| `longcat_audiodit2` | 180 | 200 |
 | `m5_tts` | 270 | 200 |
 | `plapre` | 270 | 300 |
 | `magpie_tts` | 270 | 300 |
@@ -232,6 +236,7 @@ preference, not necessarily a hard model input limit.
 | `pocket_tts` | 180 | Not a fixed request character default |
 | `pocket_tts_small` | 180 | Not a fixed request character default |
 | `qwen3_tts` | 350 | 8192 |
+| `reverb` | 270 | Not a fixed request character default |
 | `sanotts` | 252 | 280 |
 | `soprano_tts` | 180 | 200 |
 | `sopro_tts` | 270 | Not a fixed request character default |
@@ -274,6 +279,10 @@ segment is one request: VoxMel stops at 30 seconds, ZONOS2 at about 23, M5-TTS
 and LFM3-Audio at about 40. VoxMel uses 90 characters for Chinese, M5-TTS and
 LFM3-Audio 108 for Chinese, Japanese and Korean, and ZONOS2 63. Cantonese
 (`yue`) counts as Chinese wherever a family has a Chinese target.
+Of the families added in 0.9.9, Libra could speak 96 seconds at once but slows down
+with length, so it stays at 180 characters (108 for Chinese, Japanese and Korean).
+LongCat's recording and speech share a 60-second window: 180 characters, 54 for
+Chinese. Irodori v5 reads 1,024 tokens, four times what the earlier models take.
 Irodori uses 72 characters and a 225-byte normalized-tokenizer budget: spaces
 expand to a three-byte metaspace marker, and the request guard reserves BOS and
 the v3 prefix within the 256-token checkpoint window. This conservative bound

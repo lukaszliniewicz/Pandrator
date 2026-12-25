@@ -18,7 +18,7 @@ from ..context import ManagerContext
 from ..models import ComputeVariant
 from .host import compute_choices, normalized_architecture, resolve_auto_compute
 
-AUDIO_CPP_VERSION = "0.9.7"
+AUDIO_CPP_VERSION = "0.9.9"
 AUDIO_CPP_RELEASE_BASE = (
     f"https://github.com/0xShug0/audio.cpp/releases/download/v{AUDIO_CPP_VERSION}"
 )
@@ -185,8 +185,12 @@ MODEL_PACKAGES: dict[str, AudioCppModelPackage] = {
         family="supertonic",
         target_directory="Supertonic-3-GGUF",
         files=("supertonic-3-q8_0.gguf",),
-        sha256=("af814486a0bc9513fb36afabd9b1155ad14fb2c36a107ac6ffe62ea9adafb662",),
+        # The September file was not quantised (454 MB); this one is, and only
+        # 0.9.9 reads it. Everything else above keeps its weights: upstream has
+        # refreshed no more than the specification stored inside those files.
+        sha256=("9afe45ae82a5ffa0a4f0ec4d375ad280a7a2c126e8e1d0699d90514eabc7b918",),
         task="tts",
+        revision="b0cc520b36ebcf0434a97184224a670677379895",
     ),
     "fireredtts3_instruct_q8_0": AudioCppModelPackage(
         id="fireredtts3_instruct_q8_0",
@@ -218,23 +222,23 @@ SUPPORTED_MODEL_IDS = MANUAL_MODEL_IDS + tuple(
 )
 
 # Public alias matching the naming used by the other native driver.
-# Digests: upstream v0.9.7 release assets, published 2026-11-30 from commit
-# b913f2e4cfc731eb97712af5545d80f3dbd68cad. Portable CPU
+# Digests: upstream v0.9.9 release assets, published 2026-12-21 from commit
+# 488cdc6f4b2e16ce01f000c5d93e717e70c0ff76. Portable CPU
 # and Vulkan builds avoid the release runner's CPU instruction set. Windows CUDA
 # stays on the 12.4 binary/runtime pair for driver compatibility.
 ASSETS: dict[tuple[str, str, ComputeVariant], tuple[AudioCppAsset, ...]] = {
     ("linux", "x86_64", ComputeVariant.CPU): (
         AudioCppAsset(
-            "audio-v0.9.7-bin-ubuntu-x64-cpu-portable.tar.gz",
-            "32b0e038296de3ebc4aff83d8b24d8cea4f620c9a7420cfacf1914895d7027f5",
+            "audio-v0.9.9-bin-ubuntu-x64-cpu-portable.tar.gz",
+            "a5bd44b4b24f59fd2ad04f9ae9910c53ed6212cfda90ccdf045bad4fc2ad388f",
             ComputeVariant.CPU,
             minimum_glibc="2.38",
         ),
     ),
     ("linux", "x86_64", ComputeVariant.VULKAN): (
         AudioCppAsset(
-            "audio-v0.9.7-bin-ubuntu-x64-vulkan-portable.tar.gz",
-            "31b238ae41289fd72829fd0bf83c0813eef9e4ba99dcb407baf64161875eb91a",
+            "audio-v0.9.9-bin-ubuntu-x64-vulkan-portable.tar.gz",
+            "6c01ed5f6a6a6add1d15978ed91f4e229f0f10bbaa7f4a7eb1dd98f7ad8a4564",
             ComputeVariant.VULKAN,
             minimum_glibc="2.38",
         ),
@@ -246,8 +250,8 @@ ASSETS: dict[tuple[str, str, ComputeVariant], tuple[AudioCppAsset, ...]] = {
     # archive layout differs from the expected archive-root files.
     ("linux", "x86_64", ComputeVariant.CUDA): (
         AudioCppAsset(
-            "audio-v0.9.7-bin-ubuntu-x64-cuda12.8-colab.tar.gz",
-            "c4f4467c43f1b08c946eb9b9fa51bbe89b10e86f91df1fe44c662ff200b6b7d0",
+            "audio-v0.9.9-bin-ubuntu-x64-cuda12.8-colab.tar.gz",
+            "75d16b23bbfa6deca87ce5c9ca3933cf97831f0bbd7b6ea8738feb8b5e078312",
             ComputeVariant.CUDA,
             kind="cuda_binary",
             minimum_glibc="2.35",
@@ -255,28 +259,28 @@ ASSETS: dict[tuple[str, str, ComputeVariant], tuple[AudioCppAsset, ...]] = {
     ),
     ("windows", "x86_64", ComputeVariant.CPU): (
         AudioCppAsset(
-            "audio-v0.9.7-bin-windows-x64-cpu-portable.zip",
-            "d6eb194ad9e009d962ac0274825bb042e12d9db82976ca992d6c27cbc6bd078f",
+            "audio-v0.9.9-bin-windows-x64-cpu-portable.zip",
+            "ff5bd6f59d5ab11b765f0b1253df74da63b4edf153845d68064ddfa2decc410f",
             ComputeVariant.CPU,
         ),
     ),
     ("windows", "x86_64", ComputeVariant.VULKAN): (
         AudioCppAsset(
-            "audio-v0.9.7-bin-windows-x64-vulkan-portable.zip",
-            "8adbafdc9156f6ed5b5e2d15c9e4ece773f5b21a532ff3e28f106b5e5222ae36",
+            "audio-v0.9.9-bin-windows-x64-vulkan-portable.zip",
+            "99e8a05111441e504b9c3df7a4f8c4a3d79abc3fd2c4ea14e50d09e11718295f",
             ComputeVariant.VULKAN,
         ),
     ),
     ("windows", "x86_64", ComputeVariant.CUDA): (
         AudioCppAsset(
-            "audio-v0.9.7-bin-windows-x64-cuda12.4.zip",
-            "441597172ea58ce1ff8d0b78e30e65dbc71897cb8d2abd6df0bc717e64120cce",
+            "audio-v0.9.9-bin-windows-x64-cuda12.4.zip",
+            "76410953f6097e766d4d2c7898839da9de444da4ce47e0853f9caeca9c512645",
             ComputeVariant.CUDA,
             kind="cuda_binary",
         ),
         AudioCppAsset(
-            "audio-v0.9.7-cudart-windows-x64-cuda12.4.zip",
-            "4a4118d416c211671709c2237cd0ea3b8be4783f02ad894dff8571fabf4cc99a",
+            "audio-v0.9.9-cudart-windows-x64-cuda12.4.zip",
+            "e395a4bbbb25222abc8af420d5cc29f8dedd0795a23ee3bd675c737572338dc4",
             ComputeVariant.CUDA,
             kind="cuda_runtime",
         ),

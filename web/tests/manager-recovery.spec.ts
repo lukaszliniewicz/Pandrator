@@ -82,6 +82,7 @@ type ManagerComponent = {
     value: string;
     label: string;
     available: boolean;
+    resolved?: string;
   }>;
 };
 
@@ -315,6 +316,50 @@ test('manager shows and controls a running optional engine', async ({
     serviceRow.getByRole('button', { name: 'Start Kokoro' })
   ).toBeVisible();
 });
+
+for (const [resolved, model] of [
+  ['cpu', 'kokoro_82m_q8_0'],
+  ['vulkan', 'qwen3_tts_1_7b_customvoice_q8_0']
+]) {
+  test(`first setup narrates with a model that keeps up on ${resolved}`, async ({
+    page
+  }) => {
+    await installManagerFixture(page);
+    const audio = component('audio_cpp', 'audio.cpp', 'tts.audio_cpp');
+    audio.desired = { present: false, compute: 'auto', options: {} };
+    audio.inspection.state = 'absent';
+    audio.definition.models = [
+      'qwen3_tts_1_7b_customvoice_q8_0',
+      'kokoro_82m_q8_0'
+    ].map((id) => ({ id, label: id }));
+    audio.compute_choices = [
+      { value: 'auto', label: 'Automatic', available: true, resolved }
+    ];
+    await page.route('**/v1/components', (route) =>
+      fulfillJson(route, {
+        items: [component('pandrator', 'Pandrator', null), audio]
+      })
+    );
+    await page.route('**/v1/application', (route) =>
+      fulfillJson(route, {
+        installed: false,
+        component_state: 'absent',
+        running: false,
+        healthy: false
+      })
+    );
+    await page.goto('/recovery');
+    const narrate = page.locator('.setup-goal[data-goal="narrate"]');
+    await expect(narrate).toContainText(model);
+    await narrate.click();
+    await expect(narrate).toHaveAttribute('aria-pressed', 'true');
+    expect(
+      await page.evaluate(
+        `controlsFor(snapshot.components.find((item) => item.definition.id === 'audio_cpp')).options.models`
+      )
+    ).toEqual([model]);
+  });
+}
 
 test('a first installation says which extra it went on without', async ({
   page

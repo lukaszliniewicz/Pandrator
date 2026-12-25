@@ -141,6 +141,14 @@ class AudioCppManagerTests(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        # eSpeak NG comes with every slot; tests/test_manager_audiocpp_espeak.py
+        # covers it. The archives here stand in for the runtime only.
+        for name, result in (("prepare_espeak", {}), ("espeak_ready", True)):
+            patcher = mock.patch(
+                f"pandrator_manager.operations.staging_tasks.{name}", return_value=result
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_qwen_voicedesign_package_is_pinned_as_vdes(self):
         package = MODEL_PACKAGES["qwen3_tts_1_7b_voicedesign_q8_0"]
@@ -247,7 +255,7 @@ class AudioCppManagerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "requires the CUDA backend"):
                     server_config(backend, [cuda_only_id])
 
-    def test_linux_cuda_resolves_to_the_upstream_0_9_3_colab_asset_best_effort(self):
+    def test_linux_cuda_resolves_to_the_upstream_colab_asset_best_effort(self):
         with tempfile.TemporaryDirectory() as directory:
             context = ManagerContext(
                 layout=WorkspaceLayout.from_value(directory),
@@ -262,14 +270,14 @@ class AudioCppManagerTests(unittest.TestCase):
         self.assertEqual(1, len(assets))
         self.assertEqual("cuda_binary", assets[0].kind)
         self.assertEqual(
-            "audio-v0.9.7-bin-ubuntu-x64-cuda12.8-colab.tar.gz",
+            "audio-v0.9.9-bin-ubuntu-x64-cuda12.8-colab.tar.gz",
             assets[0].name,
         )
         self.assertEqual(
-            "c4f4467c43f1b08c946eb9b9fa51bbe89b10e86f91df1fe44c662ff200b6b7d0",
+            "75d16b23bbfa6deca87ce5c9ca3933cf97831f0bbd7b6ea8738feb8b5e078312",
             assets[0].sha256,
         )
-        self.assertEqual("0.9.7", assets[0].version)
+        self.assertEqual("0.9.9", assets[0].version)
         self.assertEqual(AUDIO_CPP_RELEASE_BASE, assets[0].release_base)
         self.assertEqual(
             f"{assets[0].release_base}/{assets[0].name}", assets[0].url

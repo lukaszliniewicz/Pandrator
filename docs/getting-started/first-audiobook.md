@@ -11,8 +11,8 @@ segmentation defaults, keep the
 
 ## Before you begin
 
-Install or configure one TTS provider. **Kokoro** is a lightweight local first
-choice; a cloning engine such as **Qwen3 TTS Base** or **XTTS v2** needs a
+Install or configure one TTS provider. **Kokoro** through audio.cpp is a lightweight
+local first choice; a cloning engine such as **Qwen3 TTS Base** or **XTTS v2** needs a
 usable reference voice. Preview a built-in voice or prepare a reference sample
 before generating a large book.
 
