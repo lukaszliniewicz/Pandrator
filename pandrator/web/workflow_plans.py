@@ -1261,10 +1261,10 @@ class WorkflowExecutionPlanService:
             with self.database.snapshot_session() as db_session:
                 if not run_id:
                     described = describe_export_audio(db_session, session_id)
-                    version = described.get("version")
+                    version = described["version"] or {}
                     run = (
                         db_session.get(GenerationRun, version["generation_run_id"])
-                        if version and version.get("generation_run_id")
+                        if version.get("generation_run_id")
                         else None
                     )
                     if run is not None:

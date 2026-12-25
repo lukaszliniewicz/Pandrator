@@ -49,10 +49,10 @@ def interrupted_run_to_complete(
 ) -> str | None:
     """The interrupted whole-plan run that voicing the missing blocks completes.
 
-    The newest run decides. One that finished means the plan was voiced, and
-    what is missing now was changed since. An interrupted run counts when it
-    was to voice the whole plan, or was itself completing one that was; a
-    partial run that stopped says nothing, so the search goes on behind it.
+    The newest run of the whole plan decides, and so does one that was itself
+    completing such a run. If it finished, the plan was voiced, and what is
+    missing now was changed since. A run of some of the blocks says nothing,
+    whether it finished or stopped, so the search goes on behind it.
     Edits made between the two runs do not matter: a passage is often changed
     exactly because it made the first run fail.
     """
@@ -73,8 +73,6 @@ def interrupted_run_to_complete(
     for run_id, run_revision_id, status in rows:
         if run_revision_id not in history:
             continue
-        if status not in _INTERRUPTED:
-            return None
         # A snapshot is large, so its keys are read only for a run that asks.
         scope, completes = session.execute(
             select(
@@ -83,5 +81,8 @@ def interrupted_run_to_complete(
             ).where(GenerationRun.id == run_id)
         ).one()
         if scope in WHOLE_PLAN_SCOPES:
-            return completes or run_id
+            return (completes or run_id) if status in _INTERRUPTED else None
+        if scope is None and status not in _INTERRUPTED:
+            # From before runs recorded what they were to voice.
+            return None
     return None

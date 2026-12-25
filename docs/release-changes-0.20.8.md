@@ -6,7 +6,7 @@ Changes since [0.20.7](release-notes-0.20.7.md).
 
 - **There is no database change after 0.20.2**, so 0.20.2 to 0.20.7 can open the data folder again. Coming from 0.20.1 or earlier, the first start runs the upgrade described in the [0.20.2 changes](release-changes-0.20.2.md).
 - **The Manager is new (0.9.37)**, and so is MCP (0.9.9). An older Manager can run Pandrator 0.20.8, but installs audio.cpp 0.9.7, which has none of the new voices.
-- **audio.cpp 0.9.9** comes with the next update of audio.cpp in the Manager. Installed speech models are kept. Two are downloaded again if you have them: Supertonic 3 Q8_0, whose old file was labelled wrongly and not reduced in size (454 MB, now 193), and Confucius4-R2T2 Q4_K_M, which has a new file (1.3 GB). A new model is downloaded once you select it.
+- **audio.cpp 0.9.9** comes with the next update of audio.cpp in the Manager. Installed speech models are kept. Only Supertonic 3 Q8_0 is downloaded again: its old file was labelled wrongly and not reduced in size (454 MB, now 193). A new model is downloaded once you select it.
 - **The C library on Linux** needs the same version as before: glibc 2.38, or 2.35 for CUDA.
 
 ## Timing repair

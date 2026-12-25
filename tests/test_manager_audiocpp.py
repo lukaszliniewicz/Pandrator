@@ -1390,6 +1390,20 @@ class AudioCppManagerTests(unittest.TestCase):
             self.assertNotEqual(fake_launcher, executed_commands[0][0])
 
 
+def test_pandrator_is_installed_before_the_engines_that_need_its_python(tmp_path):
+    application = create_application(tmp_path / "workspace")
+    wanted = {
+        "audio_cpp": DesiredComponentState(
+            compute=ComputeVariant.CPU, options={"models": ["kokoro_82m_q8_0"]}
+        ),
+        "kokoro": DesiredComponentState(compute=ComputeVariant.CPU),
+        "pandrator": DesiredComponentState(),
+    }
+    plan = application.plan(kind=OperationKind.INSTALL, desired=wanted, persist=False)
+    order = list(dict.fromkeys(task.component_id for task in plan.tasks if task.component_id))
+    assert order == ["pandrator", "audio_cpp", "kokoro"]
+
+
 def test_models_are_downloaded_before_pandrator_ever_started(tmp_path, monkeypatch):
     """A first installation, or an update of both: its Python is not there yet."""
 

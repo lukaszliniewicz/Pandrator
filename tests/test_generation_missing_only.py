@@ -631,6 +631,21 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 interrupted_run_to_complete(session, session_id, unrelated.id)
             )
 
+    def test_a_chosen_block_voiced_in_between_leaves_the_rest_to_complete(self):
+        session_id, _revision, segment_ids = self._create_case()
+        first = self.generation.start(session_id, run_override=self._override())
+        self._end_run(first["id"], "failed")
+        self._seed_completed(session_id, segment_ids[:1], self._override())
+        self._back_to_ready(segment_ids[1:])
+        chosen = self.generation.start(
+            session_id, run_override=self._override(), segment_ids=[segment_ids[1]]
+        )
+        self._end_run(chosen["id"], "completed")
+        self._seed_completed(session_id, [segment_ids[1]], self._override())
+        self._back_to_ready(segment_ids[2:])
+        _second, scope, completes = self._start_missing_only(session_id)
+        self.assertEqual(("completion", first["id"]), (scope, completes))
+
     def test_an_interrupted_partial_run_is_nothing_to_complete(self):
         session_id, _revision, segment_ids = self._create_case()
         self._seed_completed(session_id, segment_ids[:2], self._override())
