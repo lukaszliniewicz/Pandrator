@@ -256,6 +256,11 @@ def extract_audio(
     return str(audio_path)
 
 
+# FFmpeg starts reading this long before an excerpt, so that the decoder and the
+# loudness filter have settled when the excerpt begins.
+_EXCERPT_LEAD_MS = 10_000
+
+
 def extract_audio_excerpt(
     source_path: str | os.PathLike[str],
     session_dir: str | os.PathLike[str],
@@ -296,13 +301,19 @@ def extract_audio_excerpt(
     )
     def seconds(value: int) -> str:
         return f"{value / 1000:.3f}".rstrip("0").rstrip(".")
+
+    # Seeking before the input skips to the excerpt. Without it FFmpeg reads,
+    # decodes and filters everything before the excerpt as well.
+    lead = min(start, _EXCERPT_LEAD_MS)
     command = [
         ffmpeg_executable,
+        "-ss",
+        seconds(start - lead),
         *LOCAL_MEDIA_INPUT_OPTIONS,
         "-i",
         str(source_path),
         "-ss",
-        seconds(start),
+        seconds(lead),
         "-t",
         seconds(duration),
         "-vn",

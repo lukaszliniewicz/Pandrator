@@ -22,6 +22,7 @@ from .access.current_session_policy import require_current_session_access
 from .accounts.execution_actor import UserActor, current_execution_actor
 from .artifact_selection import activate_registered_artifact
 from .database import Database
+from .model_base import as_utc
 from .models import (
     Artifact,
     ArtifactEdge,
@@ -91,6 +92,23 @@ def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
         while chunk := handle.read(chunk_size):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def registered_content_hash(artifact: Artifact, path: Path) -> str | None:
+    """Return the stored checksum if the file has not changed since registration.
+
+    Artifact files are never rewritten in place, so the same size and no later
+    modification settle it without reading a video of several gigabytes. Use
+    it to identify content, not where a changed file must be refused.
+    """
+    if not artifact.content_hash or artifact.size_bytes is None:
+        return None
+    stat = path.stat()
+    if stat.st_size != artifact.size_bytes:
+        return None
+    if stat.st_mtime > as_utc(artifact.created_at).timestamp():
+        return None
+    return artifact.content_hash
 
 
 def link_or_copy(source: Path, destination: Path) -> bool:
