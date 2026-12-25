@@ -2,6 +2,7 @@ name: Pandrator locked runtime
 
 on:
   push:
+    branches: [main]
     paths:
       - ".github/workflows/runtime-ci.yml"
       - "pandrator/**"

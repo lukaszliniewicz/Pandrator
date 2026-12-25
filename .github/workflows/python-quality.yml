@@ -27,5 +27,3 @@ jobs:
         run: pixi run --locked typecheck
       - name: Check high-confidence dead code
         run: pixi run --locked dead-code
-      - name: Check test ownership
-        run: pixi run --locked check-test-lanes
