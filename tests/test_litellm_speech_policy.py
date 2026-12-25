@@ -394,10 +394,12 @@ def run_isolated(script: str, *arguments: str) -> subprocess.CompletedProcess[st
 
 @pytest.fixture(scope="module")
 def litellm_word_lists() -> None:
-    # LiteLLM's Windows package has its word lists with CRLF line ends, so the
-    # first import deletes and downloads them. The wire script has no network.
-    first_import = run_isolated("import litellm")
-    assert first_import.returncode == 0, first_import.stderr
+    # LiteLLM's Windows package has its word lists with CRLF line ends, so its
+    # first import would download them. The wire script has no network.
+    repair = run_isolated(
+        "from pandrator.logic.litellm_word_lists import restore_litellm_word_lists as run; run()"
+    )
+    assert repair.returncode == 0, repair.stderr
 
 
 @pytest.mark.usefixtures("litellm_word_lists")

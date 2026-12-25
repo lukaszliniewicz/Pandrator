@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field
 from threading import Lock
 from typing import Any, Callable
 
+from .litellm_word_lists import restore_litellm_word_lists
 from .retry_utils import (
     retry_after_seconds,
     retry_delay_seconds,
@@ -191,6 +192,7 @@ class ModelDiscoveryResult:
 
 
 def _import_litellm_clients() -> tuple[Any, Any, Any]:
+    restore_litellm_word_lists()
     import litellm
     from litellm import completion as litellm_completion
 
