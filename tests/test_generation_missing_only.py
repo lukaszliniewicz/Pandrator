@@ -24,6 +24,7 @@ from pandrator.web.generation_run_selection import resolve_generation_run_take_i
 from pandrator.web.models import (
     Artifact,
     AudioTake,
+    GenerationPlanRevision,
     GenerationRun,
     GenerationSegment,
     Job,
@@ -537,6 +538,109 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             snapshot = session.get(GenerationRun, fresh["id"]).settings_snapshot_json
         self.assertEqual("plan", snapshot["generation_selection_scope"])
 
+    def _start_missing_only(self, session_id):
+        """Start a missing-only run; its id, scope and the run it completes."""
+        started = self.generation.start(
+            session_id, run_override=self._override(), missing_only=True
+        )
+        with self.database.session() as session:
+            snapshot = session.get(GenerationRun, started["id"]).settings_snapshot_json
+        return (
+            started["id"],
+            snapshot["generation_selection_scope"],
+            snapshot.get("completes_generation_run_id"),
+        )
+
+    def _end_run(self, run_id, status):
+        with self.database.session() as session:
+            run = session.get(GenerationRun, run_id)
+            run.status = status
+            job = session.get(Job, run.job_id)
+            job.status = "succeeded"
+
+    def test_a_run_started_from_a_completion_is_not_one_itself(self):
+        session_id, _revision, segment_ids = self._create_case(name="again")
+        first = self.generation.start(session_id, run_override=self._override())
+        self._end_run(first["id"], "paused")
+        self._seed_completed(session_id, segment_ids[:2], self._override())
+        self._back_to_ready(segment_ids[2:])
+        second, _scope, completes = self._start_missing_only(session_id)
+        self.assertEqual(first["id"], completes)
+        self._end_run(second, "completed")
+        again = self.generation.start(
+            session_id,
+            segment_ids=[segment_ids[0]],
+            operation="regenerate",
+            generation_run_id=second,
+        )
+        with self.database.session() as session:
+            snapshot = session.get(GenerationRun, again["id"]).settings_snapshot_json
+        self.assertEqual("blocks", snapshot["generation_selection_scope"])
+        self.assertNotIn("completes_generation_run_id", snapshot)
+
+    def test_a_missing_only_start_records_the_interrupted_run_it_completes(self):
+        for status in ("paused", "canceled", "failed", "partial"):
+            with self.subTest(status=status):
+                session_id, _revision, segment_ids = self._create_case(name=status)
+                first = self.generation.start(session_id, run_override=self._override())
+                self._end_run(first["id"], status)
+                self._seed_completed(session_id, segment_ids[:2], self._override())
+                self._back_to_ready(segment_ids[2:])
+                second, scope, completes = self._start_missing_only(session_id)
+                self.assertEqual(("completion", first["id"]), (scope, completes))
+
+                # Stopped again, the next one still completes the first run.
+                self._end_run(second, "failed")
+                self._seed_completed(session_id, [segment_ids[2]], self._override())
+                self._back_to_ready([segment_ids[3]])
+                third, scope, completes = self._start_missing_only(session_id)
+                self.assertEqual(("completion", first["id"]), (scope, completes))
+
+                # Once it is complete, a missing block was changed since.
+                self._end_run(third, "completed")
+                _fourth, scope, completes = self._start_missing_only(session_id)
+                self.assertEqual(("blocks", None), (scope, completes))
+
+    def test_an_edit_between_the_two_runs_still_completes_the_interrupted_one(self):
+        session_id, revision_id, segment_ids = self._create_case()
+        first = self.generation.start(session_id, run_override=self._override())
+        self._end_run(first["id"], "failed")
+        self._seed_completed(session_id, segment_ids[:2], self._override())
+        self._back_to_ready(segment_ids[2:])
+        with self.database.session() as session:
+            from pandrator.web.generation_completion import interrupted_run_to_complete
+
+            before = session.get(GenerationPlanRevision, revision_id)
+            edited = GenerationPlanRevision(
+                plan_id=before.plan_id,
+                revision_number=before.revision_number + 1,
+                parent_revision_id=before.id,
+                content_hash="edited",
+            )
+            unrelated = GenerationPlanRevision(
+                plan_id=before.plan_id,
+                revision_number=before.revision_number + 2,
+                content_hash="unrelated",
+            )
+            session.add_all([edited, unrelated])
+            session.flush()
+            self.assertEqual(
+                first["id"], interrupted_run_to_complete(session, session_id, edited.id)
+            )
+            self.assertIsNone(
+                interrupted_run_to_complete(session, session_id, unrelated.id)
+            )
+
+    def test_an_interrupted_partial_run_is_nothing_to_complete(self):
+        session_id, _revision, segment_ids = self._create_case()
+        self._seed_completed(session_id, segment_ids[:2], self._override())
+        first, scope, _completes = self._start_missing_only(session_id)
+        self.assertEqual("blocks", scope)
+        self._end_run(first, "failed")
+        self._back_to_ready(segment_ids[2:])
+        _second, scope, completes = self._start_missing_only(session_id)
+        self.assertEqual(("blocks", None), (scope, completes))
+
     def test_a_translation_refresh_start_is_pinned_to_its_plan(self):
         # The refresh prepares a stale-only start over every block, as the
         # Generate button does, but the run must not change the plan it pins.
@@ -556,7 +660,9 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             snapshot = session.get(GenerationRun, run["id"]).settings_snapshot_json
         self.assertEqual("pinned", snapshot["generation_selection_scope"])
         with_repair = {**snapshot, "tts": {"speech_block_early_repair_enabled": True}}
-        for scope, expected in (("plan", "repair"), ("pinned", None)):
+        for scope, expected in (
+            ("plan", "repair"), ("completion", "repair"), ("blocks", None), ("pinned", None),
+        ):
             with self.subTest(scope=scope):
                 frozen = {**with_repair, "generation_selection_scope": scope}
                 self.assertEqual(

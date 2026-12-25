@@ -39,6 +39,7 @@ RUN_REQUEST_KEYS = (
     "generation_selection_guards",
     "generation_request_segment_ids",
     "generation_selection_scope",
+    "completes_generation_run_id",
     "generation_selection_hash",
     "generation_selection_mode",
     "selection_hash",

@@ -7,6 +7,7 @@
     historyHeading,
     historyHelper,
     historyInspectLabel,
+    historyRemainingLag,
     historyVersionOutcome,
     historyVersionReason,
     historyVersionTitle,
@@ -34,6 +35,7 @@
   const counts = $derived(repair ? historyCounts(repair) : null);
   const heading = $derived(historyHeading(run));
   const helper = $derived(historyHelper(run));
+  const remainingLag = $derived(historyRemainingLag(run));
   const ariaLabel = $derived(historyAriaLabel(run));
   const detailsSummary = $derived(historyDetailsSummary(run));
   const selected = $derived(
@@ -61,6 +63,7 @@
         </p>
         <p class="mt-1 text-[var(--muted)]">
           {helper}
+          {remainingLag}
         </p>
         {#if repair.continuable && onContinueRepair}
           <p class="repair-continue mt-2">

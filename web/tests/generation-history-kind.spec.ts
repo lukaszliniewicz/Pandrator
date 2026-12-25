@@ -8,10 +8,12 @@ import {
   historyHeading,
   historyHelper,
   historyInspectLabel,
+  historyRemainingLag,
   historyVersionOutcome,
   historyVersionReason,
   historyVersionTitle,
-  secondPassKind
+  secondPassKind,
+  secondPassSkipExplanation
 } from '../src/lib/generation-history';
 
 function baseRun(overrides: Partial<GenerationRun> = {}): GenerationRun {
@@ -718,4 +720,65 @@ test('interrupted regroup after one group reads as partial, not rejected', () =>
   expect(historyHelper(run)).toContain(
     'stopped before every group was checked'
   );
+});
+
+test('a finished run says that the repair its settings ask for was skipped', () => {
+  const skipped = baseRun({ second_pass_skip_reason: 'partial_selection' });
+  expect(generationHistoryStatus(skipped)).toBe(
+    'completed · timing not repaired'
+  );
+  expect(secondPassSkipExplanation(skipped)).toContain('only some passages');
+
+  // The pass that was skipped is named, whatever the reason.
+  const regroup = baseRun({
+    second_pass_skipped: 'regroup',
+    second_pass_skip_reason: 'partial_selection'
+  });
+  expect(generationHistoryStatus(regroup)).toBe(
+    'completed · passages not combined'
+  );
+  expect(secondPassSkipExplanation(regroup)).toMatch(
+    /^Passages were not combined because .*only some passages/
+  );
+
+  // Nothing to say while it runs, or when no pass was asked for.
+  expect(
+    generationHistoryStatus(
+      baseRun({
+        status: 'running',
+        second_pass_skip_reason: 'partial_selection'
+      })
+    )
+  ).toBe('running');
+  expect(generationHistoryStatus(baseRun())).toBe('completed');
+  expect(secondPassSkipExplanation(baseRun())).toBe('');
+});
+
+test('an ended repair says how far subtitles still trail their words', () => {
+  const ended = (effect: Record<string, number> | null) =>
+    baseRun({
+      timing_repair: {
+        result_generation_run_id: 'root',
+        result_plan_revision_id: 'plan-1',
+        result_sequence_number: 1,
+        applied_count: 0,
+        attempt_count: 0,
+        status: 'completed',
+        effect,
+        versions: []
+      }
+    });
+  expect(
+    historyRemainingLag(
+      ended({ remaining_late_cues: 3, remaining_worst_lag_ms: 5100 })
+    )
+  ).toBe('3 subtitles still appear after their words, the worst by 5.1 s.');
+  expect(
+    historyRemainingLag(
+      ended({ remaining_late_cues: 0, remaining_worst_lag_ms: 0 })
+    )
+  ).toBe('No subtitle appears after its words have been spoken.');
+  // Older receipts, and passes that stopped early, do not know.
+  expect(historyRemainingLag(ended(null))).toBe('');
+  expect(historyRemainingLag(ended({}))).toBe('');
 });

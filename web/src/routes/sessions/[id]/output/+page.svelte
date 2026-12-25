@@ -770,7 +770,7 @@
             class="mt-1 block max-w-sm rounded-xl border border-[var(--line)] bg-[var(--paper-strong)] px-3 py-2 text-sm font-normal"
             ><option value="">Do not select generated audio</option
             >{#each selectableRuns as item}<option value={item.id}
-                >{item.label}{item.timing_repair
+                >{item.label}{item.timing_repair || item.second_pass_skip_reason
                   ? ` · ${generationHistoryStatus(item)}`
                   : ''}</option
               >{/each}</select

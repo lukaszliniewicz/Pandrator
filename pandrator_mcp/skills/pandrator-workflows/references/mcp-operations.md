@@ -223,7 +223,10 @@ instead of substituting current settings. Returned origins make this explicit.
    `status: "chosen_run"` and that run under `chosen_run`; when its
    `output_generation_run_id` is set, that run holds the audio: choose it only
    when `output_run_exportable` is true, and otherwise treat it as a
-   non-exportable run by its `output_run_status`. Read `speech_timing`: `timing_drift` gives the worst block
+   non-exportable run by its `output_run_status`. When
+   `repaired_generation_run_id` is set, the chosen run was given timing repairs
+   afterwards and its own audio is without them: plan with that ID unless the
+   user wants the original. Read `speech_timing`: `timing_drift` gives the worst block
    and cue lag and the late cues, `tail` says whether speech outruns the
    video. `synchronization_speed` defaults to 1.15 and the plan warns above
    1.2; for a language that runs long, condense the text rather than raise the
@@ -267,7 +270,8 @@ Use the returned artifact IDs with the checked downloader for delivery.
 ## Automatic timing repair and history (0.14.2)
 
 For voiceovers, an enabled early-finish check may run **one** automatic pass after
-synthesis. It can split an early speech block at a whole-cue boundary while
+synthesis. It can split an early speech block at the whole-cue boundary that
+brings its subtitles closest to their words, while
 reusing unaffected takes; changed semantic-context neighbours may be refreshed.
 A candidate whose split gain cannot cover the pause between the new halves is
 skipped as `neighbour_growth_precheck` before any call. A refreshed
@@ -293,7 +297,19 @@ attempted, applied and rejected counts, plus `pass_completed` and skip reason;
 a successful synthesis job alone does not establish repair completion.
 `timing_repair.usage` is the second pass's own spending and `usage_total` is the
 whole run; `effect` reports late cues and worst lag before and after for the
-blocks the pass touched.
+blocks the pass touched, and as `remaining_late_cues` and
+`remaining_worst_lag_ms` for the whole voiceover once a pass has checked it all.
+The finished generation operation repeats those two: when a subtitle still
+trails by several seconds, split that passage in the speech plan.
+
+A finished `pandrator_get_generation_operation` names the run to export as
+`result_generation_run_id`; `generation_run_id` stays the original. `coverage`
+belongs to the original and `result_coverage` to a repaired run. Its
+`timing_repair` is null when the settings ask for no second pass; `failed` leaves
+the generated speech as it is; `skipped` with
+`partial_selection` means that the run voiced only some passages of a voiceover
+finished before. A `missing_only` run that completes an interrupted voiceover
+gets the repair by itself.
 
 An explicit check of a completed voiceover is available through
 `pandrator_repair_generation_timing`. `preview=true` (the default) queues a

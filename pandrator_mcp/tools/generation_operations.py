@@ -105,6 +105,24 @@ def _coverage_summary(value: object) -> dict[str, Any] | None:
     return result
 
 
+def _timing_repair_summary(value: object) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    status = _bounded_text(value.get("status"), 40)
+    if status is None:
+        return None
+    return {
+        "status": status,
+        "kind": _bounded_text(value.get("kind"), 40),
+        "applied_count": _nonnegative_int(value.get("applied_count")) or 0,
+        "attempt_count": _nonnegative_int(value.get("attempt_count")) or 0,
+        "reason": _bounded_text(value.get("reason"), 160),
+        "detail": _bounded_text(value.get("detail"), 300),
+        "remaining_late_cues": _nonnegative_int(value.get("remaining_late_cues")),
+        "remaining_worst_lag_ms": _nonnegative_int(value.get("remaining_worst_lag_ms")),
+    }
+
+
 def _operation_summary(value: object, requested_id: str) -> dict[str, Any]:
     payload = value if isinstance(value, dict) else {}
     operation_id = _bounded_text(payload.get("id"), 120) or requested_id
@@ -145,7 +163,6 @@ def _operation_summary(value: object, requested_id: str) -> dict[str, Any]:
                 ),
             }
 
-    coverage = _coverage_summary(payload.get("coverage"))
     return {
         "schema_version": 1,
         "id": operation_id,
@@ -157,11 +174,19 @@ def _operation_summary(value: object, requested_id: str) -> dict[str, Any]:
         "preparation_work_id": _bounded_text(payload.get("preparation_work_id"), 120),
         "synthesis_work_id": _bounded_text(payload.get("synthesis_work_id"), 120),
         "generation_run_id": _bounded_text(payload.get("generation_run_id"), 80),
+        # Null until the operation ends; an older application never sends it.
+        "result_generation_run_id": _bounded_text(
+            payload.get("result_generation_run_id"), 80
+        ),
+        "timing_repair": _timing_repair_summary(payload.get("timing_repair")),
         "work": current_work,
         "preparation_error": _error_summary(payload.get("preparation_error")),
         "linkage_pending": payload.get("linkage_pending") is True,
         "linkage_diagnostic": _bounded_text(payload.get("linkage_diagnostic"), 300),
-        "coverage": coverage,
+        # Each beside the run it describes: ``generation_run_id`` and, when a
+        # repair made another one, ``result_generation_run_id``.
+        "coverage": _coverage_summary(payload.get("coverage")),
+        "result_coverage": _coverage_summary(payload.get("result_coverage")),
     }
 
 
@@ -194,13 +219,22 @@ def _next_actions(
             )
         ]
 
-    coverage = summary.get("coverage")
-    run_id = summary.get("generation_run_id")
+    original_id = summary.get("generation_run_id")
+    run_id = summary.get("result_generation_run_id") or original_id
+    coverage = summary.get("coverage" if run_id == original_id else "result_coverage")
     session_id = summary.get("session_id")
     if not include_coverage or not isinstance(coverage, dict) or not run_id or not session_id:
         return []
     side = coverage["audio_version_side"]
     if coverage["export_ready"]:
+        repaired = (
+            ""
+            if run_id == original_id
+            else (
+                " It includes the passages split or combined to fit the timing; "
+                f"the original audio is run {original_id}."
+            )
+        )
         return [
             NextAction(
                 tool="pandrator_plan_export_variant",
@@ -209,7 +243,10 @@ def _next_actions(
                     "generation_run_id": run_id,
                     "audio_version_side": side,
                 },
-                reason="The selected run has current audio artifacts with stored files for every included segment; plan the desired export variant.",
+                reason=(
+                    "The selected run has current audio artifacts with stored files for every "
+                    f"included segment; plan the desired export variant.{repaired}"
+                ),
             )
         ]
     return [
