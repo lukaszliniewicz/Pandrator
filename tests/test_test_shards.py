@@ -41,6 +41,13 @@ def test_a_part_that_does_not_exist_is_refused():
         test_shards.main(["run", "9", "8"])
 
 
+def test_a_part_without_files_does_not_run_all_of_them(monkeypatch):
+    monkeypatch.setattr(subprocess, "run", lambda *_args, **_options: pytest.fail("pytest started"))
+    parts_asked_for = str(len(FILES) + 1)
+    with pytest.raises(SystemExit):
+        test_shards.main(["run", parts_asked_for, parts_asked_for])
+
+
 def test_the_workflow_runs_every_part_of_each_system():
     for system, count in (("windows-latest", 10), ("ubuntu-latest", 8)):
         listed = re.findall(rf"\{{os: {system}, shard: (\d+), count: (\d+)\}}", WORKFLOW)

@@ -58,7 +58,8 @@ jobs:
         # A green run leaves an artifact named after everything in the tree but
         # docs/, which no test reads. Runs of forks do not count: their
         # workflow could have been changed. After three days it is gone, as the
-        # tests also check new releases of the dependencies.
+        # tests also check new releases of the dependencies. If GitHub does not
+        # answer, the tests run.
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
@@ -68,7 +69,7 @@ jobs:
           if [ "$EVENT" = workflow_dispatch ]; then exit 0; fi
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=passed-$content" --jq '
             [.artifacts[] | select(.expired | not) | .workflow_run
-             | select(.head_repository_id == .repository_id) | .id][0] // empty')
+             | select(.head_repository_id == .repository_id) | .id][0] // empty') || run=
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [ -n "$run" ]; then
             echo "This content passed in [run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run)." >> "$GITHUB_STEP_SUMMARY"

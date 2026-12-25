@@ -19,7 +19,7 @@ WORKERS = 3
 
 
 class TestShardError(ValueError):
-    """The requested part does not exist."""
+    """The requested part does not exist or has no files."""
 
 
 def discover_test_files(root: Path = REPO_ROOT) -> list[str]:
@@ -71,6 +71,9 @@ def pytest_command(files: Sequence[str], junitxml: Path | None = None) -> list[s
 
 
 def run(files: Sequence[str], junitxml: Path | None = None) -> int:
+    if not files:
+        # Without a file pytest would run all of them.
+        raise TestShardError("There are no test files in this selection.")
     if junitxml is not None:
         junitxml.parent.mkdir(parents=True, exist_ok=True)
     return subprocess.run(pytest_command(files, junitxml), check=False).returncode
@@ -116,13 +119,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         DURATIONS.write_text(json.dumps(times, indent=1) + "\n", encoding="utf-8")
         return 0
     files, seconds = discover_test_files(), recorded_seconds()
-    if arguments.command == "fast":
-        return run(short_files(files, seconds))
     try:
+        if arguments.command == "fast":
+            return run(short_files(files, seconds))
         part = shard_files(arguments.index, arguments.count, files, seconds)
+        return run(part, arguments.junitxml)
     except TestShardError as error:
         parser.error(str(error))
-    return run(part, arguments.junitxml)
 
 
 if __name__ == "__main__":
