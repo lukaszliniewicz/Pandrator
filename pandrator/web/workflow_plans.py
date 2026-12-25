@@ -1234,6 +1234,25 @@ class WorkflowExecutionPlanService:
             ),
         }
 
+    def _repaired_since(self, db_session: Session, run: GenerationRun) -> str | None:
+        """The run with the timing repairs made since ``run`` to the audio it uses."""
+
+        owner = (
+            db_session.get(GenerationRun, run.output_generation_run_id)
+            if run.output_generation_run_id
+            else None
+        ) or run
+        repaired_id = GenerationHistoryReader(self.database).repair_result(
+            db_session, owner
+        )
+        if repaired_id == owner.id:
+            return None
+        sequence_number = db_session.scalar(
+            select(GenerationRun.sequence_number).where(GenerationRun.id == repaired_id)
+        )
+        # An earlier repair is without what this run voiced again.
+        return repaired_id if (sequence_number or 0) > run.sequence_number else None
+
     def _export_audio_version(
         self,
         session_id: str,
@@ -1268,14 +1287,12 @@ class WorkflowExecutionPlanService:
                         else None
                     )
                     if run is not None:
-                        repaired_run_id = GenerationHistoryReader(
-                            self.database
-                        ).repair_result(db_session, run)
-                        if repaired_run_id != run.id:
-                            described["version"] = {
-                                **version,
-                                "repaired_generation_run_id": repaired_run_id,
-                            }
+                        described["version"] = {
+                            **version,
+                            "repaired_generation_run_id": self._repaired_since(
+                                db_session, run
+                            ),
+                        }
                     return described
                 run = db_session.get(GenerationRun, run_id)
                 if run is None or run.session_id != session_id:
@@ -1301,9 +1318,6 @@ class WorkflowExecutionPlanService:
                     select(GenerationPlanRevision.revision_number).where(
                         GenerationPlanRevision.id == run.plan_revision_id
                     )
-                )
-                repaired_run_id = GenerationHistoryReader(self.database).repair_result(
-                    db_session, run
                 )
                 return {
                     "status": "chosen_run",
@@ -1335,8 +1349,8 @@ class WorkflowExecutionPlanService:
                         ),
                         # The run with the passages split or combined since to
                         # fit the timing; this one's own audio is without them.
-                        "repaired_generation_run_id": (
-                            repaired_run_id if repaired_run_id != run.id else None
+                        "repaired_generation_run_id": self._repaired_since(
+                            db_session, run
                         ),
                         "assembly_id": assembly.id if assembly is not None else None,
                         "assembled_at": (

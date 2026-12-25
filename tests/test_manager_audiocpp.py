@@ -13,7 +13,7 @@ import pytest
 
 from pandrator_manager import runtime_specs
 from pandrator_manager.application import create_application
-from pandrator_manager.components import builtin_registry
+from pandrator_manager.components import builtin_registry, host
 from pandrator_manager.components.audiocpp import (
     AUDIO_CPP_MODEL_REVISION,
     AUDIO_CPP_PORT,
@@ -1390,7 +1390,10 @@ class AudioCppManagerTests(unittest.TestCase):
             self.assertNotEqual(fake_launcher, executed_commands[0][0])
 
 
-def test_pandrator_is_installed_before_the_engines_that_need_its_python(tmp_path):
+def test_pandrator_is_installed_before_the_engines_that_need_its_python(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(host, "host_glibc_version", lambda *_args, **_kwargs: (2, 43))
     application = create_application(tmp_path / "workspace")
     wanted = {
         "audio_cpp": DesiredComponentState(

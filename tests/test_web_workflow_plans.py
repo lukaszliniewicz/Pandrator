@@ -2588,7 +2588,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             repaired = GenerationRun(
                 session_id=session_id,
                 plan_revision_id=revision.id,
-                sequence_number=root.sequence_number + 1,
+                sequence_number=root.sequence_number + 2,
                 source_generation_run_id=run_id,
                 status="completed",
                 settings_snapshot_json={
@@ -2599,7 +2599,18 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             db_session.flush()
             repaired_id = repaired.id
 
-        for chosen_id, successor in ((run_id, repaired_id), (repaired_id, None)):
+        # Two runs that voiced passages again into the first one.
+        before_id, after_id = (
+            self._extra_run(
+                run_id, sequence_number=number, operation="regenerate",
+                output_generation_run_id=run_id,
+            )
+            for number in (2, 4)
+        )
+        for chosen_id, successor in (
+            (run_id, repaired_id), (repaired_id, None),
+            (before_id, repaired_id), (after_id, None),
+        ):
             with self.subTest(chosen=chosen_id):
                 plan = self._plan(
                     session_id,
