@@ -357,8 +357,34 @@ def test_a_change_waits_for_a_reader_before_it_counts_as_not_stored(database, di
         reader.close()
 
 
+def test_only_the_commit_that_met_the_error_waits_for_a_reader(
+    database, disk, monkeypatch, caplog
+):
+    monkeypatch.setattr(database_module, "STORE_WAIT_SECONDS", 1.0)
+    reader = sqlite3.connect(database.path, isolation_level=None)
+    reader.execute("BEGIN")
+    reader.execute("SELECT count(*) FROM notes").fetchone()
+    disk.during = broken_disk
+    try:
+        with database.immediate_session() as session:
+            insert(session, "waited a second")
+        assert "could not be stored on disk" in caplog.text
+        started = time.monotonic()
+        for body in ("refused", "refused as well"):
+            with pytest.raises(OperationalError, match="not on disk yet"):
+                with database.immediate_session() as session:
+                    insert(session, body)
+        # They hold the write lock while they try, so others would wait too.
+        assert time.monotonic() - started < 0.8
+    finally:
+        reader.close()
+    with database.immediate_session() as session:
+        insert(session, "after the reader")
+    assert rows(database) == 2
+
+
 def test_a_failing_disk_refuses_the_next_change(database, disk, monkeypatch, caplog):
-    def fail():
+    def fail(_wait):
         raise sqlite3.OperationalError("disk I/O error")
 
     disk.during = broken_disk
@@ -388,7 +414,7 @@ def test_a_commit_that_waited_behind_a_failed_sync_does_not_trust_its_own(
     sync = log_sync(database)
     before = sync._committed
 
-    def fail():
+    def fail(_wait):
         raise sqlite3.OperationalError("disk I/O error")
 
     def write(body):

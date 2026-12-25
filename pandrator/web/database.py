@@ -183,22 +183,26 @@ class _LogSync:
                 self._synced = covered
 
     def _put_on_disk(self) -> None:
+        # Only the commit that met the error waits for readers. Those behind it,
+        # and a change that still holds the write lock, try once.
+        wait = 0.0
         if not self._failed:
             try:
                 self._sync()
                 return
             except OSError:
                 self._failed = True
+                wait = STORE_WAIT_SECONDS
                 logger.warning(
                     "The database log could not be synced; storing the changes in the database",
                     exc_info=True,
                 )
-        self._store()
+        self._store(wait)
         self._failed = False
 
-    def _store(self) -> None:
+    def _store(self, wait: float) -> None:
         """Copy every committed change into the database file and sync that."""
-        deadline = time.monotonic() + STORE_WAIT_SECONDS
+        deadline = time.monotonic() + wait
         with closing(sqlite3.connect(self.database, timeout=0, isolation_level=None)) as connection:
             while True:
                 busy, in_log, copied = connection.execute(
