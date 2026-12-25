@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, load_only
 
 from .access.contracts import AccessContext, AccessDenied, ProjectAction
@@ -1235,7 +1235,11 @@ class WorkflowExecutionPlanService:
         }
 
     def _repaired_since(self, db_session: Session, run: GenerationRun) -> str | None:
-        """The run with the timing repairs made since ``run`` to the audio it uses."""
+        """The run with the timing repairs made to the audio ``run`` uses.
+
+        None once passages were voiced again into that audio after the repair,
+        since the repaired run is without them.
+        """
 
         owner = (
             db_session.get(GenerationRun, run.output_generation_run_id)
@@ -1247,11 +1251,22 @@ class WorkflowExecutionPlanService:
         )
         if repaired_id == owner.id:
             return None
-        sequence_number = db_session.scalar(
-            select(GenerationRun.sequence_number).where(GenerationRun.id == repaired_id)
+        newest_id = db_session.scalar(
+            select(GenerationRun.id)
+            .where(
+                GenerationRun.session_id == run.session_id,
+                or_(
+                    GenerationRun.id == repaired_id,
+                    and_(
+                        GenerationRun.output_generation_run_id == owner.id,
+                        GenerationRun.status == "completed",
+                    ),
+                ),
+            )
+            .order_by(GenerationRun.sequence_number.desc())
+            .limit(1)
         )
-        # An earlier repair is without what this run voiced again.
-        return repaired_id if (sequence_number or 0) > run.sequence_number else None
+        return repaired_id if newest_id == repaired_id else None
 
     def _export_audio_version(
         self,

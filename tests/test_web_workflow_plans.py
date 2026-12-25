@@ -2599,17 +2599,13 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             db_session.flush()
             repaired_id = repaired.id
 
-        # Two runs that voiced passages again into the first one.
-        before_id, after_id = (
-            self._extra_run(
-                run_id, sequence_number=number, operation="regenerate",
-                output_generation_run_id=run_id,
-            )
-            for number in (2, 4)
+        # A run that voiced passages again into the first one, before the repair.
+        before_id = self._extra_run(
+            run_id, sequence_number=2, operation="regenerate",
+            output_generation_run_id=run_id,
         )
         for chosen_id, successor in (
-            (run_id, repaired_id), (repaired_id, None),
-            (before_id, repaired_id), (after_id, None),
+            (run_id, repaired_id), (repaired_id, None), (before_id, repaired_id),
         ):
             with self.subTest(chosen=chosen_id):
                 plan = self._plan(
@@ -2639,6 +2635,25 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             self.assertEqual(
                 1, len([text for text in plan["warnings"] if repaired_id in text])
             )
+
+        # Voiced again after the repair, which is without those passages.
+        after_id = self._extra_run(
+            run_id, sequence_number=4, operation="regenerate",
+            output_generation_run_id=run_id,
+        )
+        for chosen_id in (run_id, before_id, after_id):
+            with self.subTest(outdated=chosen_id):
+                plan = self._plan(
+                    session_id,
+                    target_stage="export",
+                    overrides={"output": {**output, "generation_run_id": chosen_id}},
+                    continuation=False,
+                )
+                self.assertIsNone(
+                    plan["export_audio"]["chosen_run"]["repaired_generation_run_id"]
+                )
+        with self.extension["database"].session() as db_session:
+            db_session.delete(db_session.get(GenerationRun, after_id))
 
         # A repair that was tried and not taken over leads nowhere.
         with self.extension["database"].session() as db_session:
