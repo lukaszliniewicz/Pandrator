@@ -41,7 +41,10 @@ from pandrator.logic.dubbing.srt_utils import (
     subtitle_boundary_cue,
     subtitle_task_cue,
 )
-from pandrator.logic.dubbing.subtitle_integrity import subtitle_text_integrity
+from pandrator.logic.dubbing.subtitle_integrity import (
+    first_differing_cue,
+    subtitle_text_integrity,
+)
 from pandrator.logic.dubbing.subtitle_projection import project_subtitle_display
 
 from .access.contracts import ProjectAction
@@ -161,20 +164,134 @@ def _segment_hash(items: list[dict[str, Any]]) -> str:
     )
 
 
+class _TextRefused(ValueError):
+    """Text that cannot become subtitles, and the rows it is in."""
+
+    def __init__(self, code: str, message: str, rows: list[int]) -> None:
+        super().__init__(message)
+        self.code = code
+        self.rows = rows
+
+
+class _BatchReopened(DispatchError):
+    """The last step refused text of these batches, so they are open again."""
+
+    def __init__(self, code: str, message: str, batches: list[DispatchBatch]) -> None:
+        super().__init__(code, message, 422)
+        self.outputs = {batch.id: batch.output_hash for batch in batches}
+
+
+def _values_srt(values: list[dict[str, Any]]) -> str:
+    return compose_srt(
+        [
+            SubtitleSegment(
+                index=ordinal + 1,
+                start_ms=int(item["start_ms"]),
+                end_ms=int(item["end_ms"]),
+                text=str(item["text"]),
+                speaker=str(item.get("speaker") or ""),
+            )
+            for ordinal, item in enumerate(values)
+        ]
+    )
+
+
+def _display_integrity(
+    rows: list[dict[str, Any]], shown: list[dict[str, Any]]
+) -> dict[str, bool | str]:
+    """Compare the text of accepted rows with the subtitles made from them.
+
+    A long row is split around what another person says meanwhile, which changes
+    the order of the subtitles and not the text. So the text may also match per
+    speaker, or, where speakers are unknown, per row. ``_row`` names the row of
+    each subtitle; only rows of a known speaker exchange words.
+    """
+
+    def speaker(item: dict[str, Any]) -> tuple[str, str, int]:
+        return str(item.get("turn_id") or ""), str(item.get("speaker") or ""), int(item["start_ms"])
+
+    by_row = sorted(shown, key=lambda item: int(item["_row"]))
+    results = (
+        subtitle_text_integrity(passage_srt(source), _values_srt(final))
+        for source, final in (
+            (rows, shown),
+            (sorted(rows, key=speaker), sorted(shown, key=speaker)),
+            (rows, by_row),
+        )
+    )
+    first = next(results)
+    return first if first["matches"] else next((one for one in results if one["matches"]), first)
+
+
 def _finalize_dispatch_values(
     values: list[dict[str, Any]], settings: dict[str, Any],
     *, timing_words: list[dict[str, Any]] | None = None,
     match_source_words: bool = False,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], dict[str, bool | str]]:
+    """Fit the text into subtitles without changing it, or name what does not fit."""
+
+    def fit(
+        rows: list[dict[str, Any]], **timing: Any
+    ) -> tuple[list[dict[str, Any]], dict[str, bool | str]]:
+        tagged = [{**row, "_row": index} for index, row in enumerate(rows)]
+        shown = project_subtitle_display(tagged, settings, **timing)
+        integrity = _display_integrity(rows, shown)
+        if not integrity["matches"]:
+            by_row = sorted(shown, key=lambda item: int(item["_row"]))
+            cue = first_differing_cue(passage_srt(rows), _values_srt(by_row))
+            raise _TextRefused(
+                "subtitle_text_changed",
+                "The text changes when it is laid out as subtitles.",
+                [] if cue is None else list(range(max(0, cue - 1), cue + 1)),
+            )
+        for row in shown:
+            del row["_row"]
+        return shown, integrity
+
+    def refused(row: dict[str, Any]) -> bool:
+        try:
+            fit([row])
+        except ValueError:
+            return True
+        return False
+
     try:
-        return project_subtitle_display(
-            values,
-            settings,
-            timing_words=timing_words,
-            match_source_words=match_source_words,
-        )
+        return fit(values, timing_words=timing_words, match_source_words=match_source_words)
     except ValueError as error:
-        raise DispatchError("subtitle_timing_capacity", str(error), 422) from error
+        # Without a row that fails alone, it is the seam at the first difference.
+        rows = [index for index, row in enumerate(values) if refused(row)]
+        if isinstance(error, _TextRefused):
+            raise _TextRefused(error.code, str(error), rows or error.rows) from error
+        raise _TextRefused("subtitle_timing_capacity", str(error), rows) from error
+
+
+def _with_turns(
+    values: list[dict[str, Any]], block: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Give one batch's rows the turns that the finished text will have."""
+    passages = {int(item["index"]): item.get("_passage") or {} for item in block}
+    turn = previous = ""
+    result = []
+    for ordinal, item in enumerate(values):
+        ids = item.get("source_cue_ids") or []
+        source_turn = str(passages.get(int(ids[0]), {}).get("turn_id") or "") if ids else ""
+        if source_turn and source_turn != previous:
+            turn = source_turn
+        previous = source_turn
+        if item.get("starts_new_turn"):
+            turn = f"new-{ordinal}"
+        result.append({**item, "turn_id": turn} if turn else item)
+    return result
+
+
+def _name_rows(values: list[dict[str, Any]], rows: list[int]) -> str:
+    named = []
+    for row in rows[:5]:
+        ids = values[row].get("source_cue_ids") or []
+        cue = f"cue {'+'.join(str(value) for value in ids)}" if ids else "a cue"
+        named.append(f"{cue} {str(values[row]['text'])[:80]!r}")
+    more = len(rows) - len(named)
+    return ", ".join(named) + (f" and {more} more" if more > 0 else "")
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -1310,6 +1427,7 @@ class DispatchRunService:
                 result_contract["operations"]["split_evidence_tool"] = "pandrator_inspect_dispatch_split_boundaries"
                 result_contract["operations"]["split_boundary_field"] = "split_boundary_ids"
                 result_contract["operations"]["turn_boundary_field"] = "starts_new_turn"
+                result_contract["operations"]["split_turn_field"] = "new_turn_boundary_ids"
             else:
                 result_contract["items"] = {
                     "identity_field": "cue_id or cue_ids",
@@ -2053,6 +2171,83 @@ class DispatchRunService:
             if (text := str(item.get("text") or "").strip())
         )
 
+    @staticmethod
+    def _require_response_size(result: dict[str, Any] | None, response_text: str | None) -> None:
+        submission = (
+            json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            if result is not None
+            else str(response_text or "")
+        )
+        if len(submission.encode("utf-8")) > 512 * 1024:
+            raise DispatchError(
+                "response_too_large", "Model response exceeds the 512 KiB limit.", 413
+            )
+
+    def check_submission(
+        self,
+        *,
+        batch_id: str,
+        lease_token: str,
+        result: dict[str, Any] | None = None,
+        response_text: str | None = None,
+        context_delta: dict[str, Any] | None = None,
+    ) -> None:
+        """Refuse text that the last step could not use while its batch is open.
+
+        It lays the batch out as subtitles, which takes up to a second, so it
+        reads a snapshot and never runs inside the write transaction. Anything
+        else that is wrong is left to :meth:`submit_in_session` to report.
+        """
+        del context_delta
+        with self.database.snapshot_session() as session:
+            batch = session.get(DispatchBatch, batch_id)
+            run = session.get(DispatchRun, batch.dispatch_run_id) if batch else None
+            if (
+                batch is None
+                or run is None
+                or batch.status != "leased"
+                or batch.lease_token != lease_token
+            ):
+                return
+            self._require_run_access(session, run)
+            settings = (run.settings_json or {}).get("subtitle_finalization")
+            if not isinstance(settings, dict):
+                return
+            try:
+                self._require_response_size(result, response_text)
+                values, _glossary = self._normalize_response(
+                    session, run, batch, result=result, response_text=response_text
+                )
+            except DispatchError:
+                return
+            language = run.target_language if run.kind == "translation" else run.source_language
+            block = deepcopy(list(batch.input_json or []))
+        values = [item for item in values if item["text"].upper() != "[REMOVE]"]
+        if not values:
+            return
+        try:
+            _finalize_dispatch_values(
+                _with_turns(values, block), {**settings, "subtitle_language": language}
+            )
+        except _TextRefused as error:
+            named = _name_rows(values, error.rows)
+            raise DispatchError(
+                "invalid_model_response",
+                f"{error} Change {named} and submit the batch again." if named else str(error),
+                422,
+                details={
+                    "reason": error.code,
+                    "cue_ids": sorted(
+                        {
+                            int(cue_id)
+                            for row in error.rows
+                            for cue_id in values[row].get("source_cue_ids") or []
+                        }
+                    ),
+                    "batch_accepted": False,
+                },
+            ) from error
+
     def submit_in_session(
         self,
         session: Session,
@@ -2123,20 +2318,7 @@ class DispatchRunService:
             raise DispatchError(
                 "lease_expired", "The dispatch lease has expired.", 409, retryable=True
             )
-        normalized_submission = (
-            json.dumps(
-                result,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            )
-            if result is not None
-            else str(response_text or "")
-        )
-        if len(normalized_submission.encode("utf-8")) > 512 * 1024:
-            raise DispatchError(
-                "response_too_large", "Model response exceeds the 512 KiB limit.", 413
-            )
+        self._require_response_size(result, response_text)
         normalized, glossary = self._normalize_response(
             session,
             run,
@@ -2225,12 +2407,55 @@ class DispatchRunService:
             session, run, self._submit_payload(run, batch)
         ), status
 
+    @staticmethod
+    def _reopen_batches(session: Session, run: DispatchRun, error: _BatchReopened) -> None:
+        """Let refused batches be claimed and submitted again; the others stay accepted.
+
+        Another request may have finished the same step before this one, and the
+        batch may have been submitted again since: then the refusal is out of date.
+        """
+        batches = [session.get(DispatchBatch, batch_id) for batch_id in error.outputs]
+        refused = [
+            batch
+            for batch in batches
+            if batch is not None
+            and batch.status == "completed"
+            and batch.output_hash == error.outputs[batch.id]
+        ]
+        if len(refused) != len(batches):
+            return
+        now = utcnow()
+        for batch in refused:
+            batch.status = "ready"
+            batch.normalized_output_json = None
+            batch.output_hash = None
+            batch.submission_key = None
+            batch.accepted_at = None
+            batch.updated_at = now
+        session.flush()
+        run.completed_batch_count = int(
+            session.scalar(
+                select(func.count(DispatchBatch.id)).where(
+                    DispatchBatch.dispatch_run_id == run.id,
+                    DispatchBatch.status == "completed",
+                )
+            )
+            or 0
+        )
+        run.status = "running"
+        run.error_code = error.code
+        run.error_message = str(error)[:2000]
+        run.updated_at = now
+        session.flush()
+
     def _retry_finalize(self, session: Session, run: DispatchRun) -> None:
         if run.status in TERMINAL_DISPATCH_RUN_STATUSES:
             return
         try:
             with session.begin_nested():
                 self._materialize(session, run)
+        except _BatchReopened as error:
+            self._reopen_batches(session, run, error)
         except DispatchError as error:
             run.status = "failed"
             run.error_code = error.code
@@ -2248,11 +2473,23 @@ class DispatchRunService:
             run.updated_at = utcnow()
             session.flush()
 
+    @staticmethod
+    def _receipt_batch(session: Session, run: DispatchRun, batch_id: str | None) -> DispatchBatch:
+        """The batch a receipt is about: the one submitted, or else the run's last."""
+        statement = select(DispatchBatch).where(DispatchBatch.dispatch_run_id == run.id)
+        if batch_id is not None:
+            statement = statement.where(DispatchBatch.id == batch_id)
+        batch = session.scalar(statement.order_by(DispatchBatch.ordinal.desc()))
+        if batch is None:
+            raise DispatchError("not_found", "Dispatch batch not found.", 404)
+        return batch
+
     def retry_finalization_in_session(
         self,
         session: Session,
         *,
         run_id: str,
+        batch_id: str | None = None,
         defer_finalization: bool = False,
     ) -> tuple[dict[str, Any], int]:
         run = session.get(DispatchRun, run_id)
@@ -2261,13 +2498,7 @@ class DispatchRunService:
         require_no_live_review_holds(session, run.session_id)
         if run.status == "finalizing" and not defer_finalization:
             self._retry_finalize(session, run)
-        batch = session.scalar(
-            select(DispatchBatch)
-            .where(DispatchBatch.dispatch_run_id == run.id)
-            .order_by(DispatchBatch.ordinal.desc())
-        )
-        if batch is None:
-            raise DispatchError("not_found", "Dispatch batch not found.", 404)
+        batch = self._receipt_batch(session, run, batch_id)
         return (
             self._with_filler_check(session, run, self._submit_payload(run, batch)),
             200 if run.status == "completed" else 202,
@@ -2468,6 +2699,14 @@ class DispatchRunService:
                 "A dispatch run cannot remove every subtitle.",
                 422,
             )
+        # The rows below stay one for one with these.
+        owners = [
+            batch
+            for batch in batches
+            for item in (batch.normalized_output_json or [])
+            if str(item.get("text") or "").strip().upper() != "[REMOVE]"
+        ]
+        accepted_values = values
         logical_values = None
         if (run.settings_json or {}).get("_logical_passages_version") == 1:
             split_ids = {
@@ -2507,6 +2746,7 @@ class DispatchRunService:
             values = logical_values
         finalization_settings = (run.settings_json or {}).get("subtitle_finalization")
         accepted_srt = passage_srt(values)
+        integrity = subtitle_text_integrity(accepted_srt, _values_srt(values))
         output_language = run.target_language if run.kind == "translation" else run.source_language
         timing_reference: dict[str, Any] | None = None
         # Existing durable runs keep their original publication contract.
@@ -2519,29 +2759,26 @@ class DispatchRunService:
                 output_language,
                 (timing_reference or {}).get("language"),
             )
-            values = _finalize_dispatch_values(
-                values,
-                {**finalization_settings, "subtitle_language": output_language},
-                timing_words=timing_words,
-                match_source_words=match_words,
-            )
+            try:
+                values, integrity = _finalize_dispatch_values(
+                    values,
+                    {**finalization_settings, "subtitle_language": output_language},
+                    timing_words=timing_words,
+                    match_source_words=match_words,
+                )
+            except _TextRefused as error:
+                refused = {owners[row].ordinal + 1: owners[row] for row in error.rows}
+                if not refused:
+                    raise RuntimeError(str(error)) from error
+                raise _BatchReopened(
+                    error.code,
+                    f"{error} Change {_name_rows(accepted_values, error.rows)}: batch "
+                    f"{', '.join(str(number) for number in refused)} is open again.",
+                    list(refused.values()),
+                ) from error
             if timing_reference:
                 timing_reference = {**timing_reference, "word_matching_enabled": match_words}
-        srt = compose_srt(
-            [
-                SubtitleSegment(
-                    index=ordinal + 1,
-                    start_ms=int(item["start_ms"]),
-                    end_ms=int(item["end_ms"]),
-                    text=str(item["text"]),
-                    speaker=str(item.get("speaker") or ""),
-                )
-                for ordinal, item in enumerate(values)
-            ]
-        )
-        integrity = subtitle_text_integrity(accepted_srt, srt)
-        if not integrity["matches"]:
-            raise RuntimeError("Subtitle finalization changed accepted text.")
+        srt = _values_srt(values)
         try:
             source_path = self.artifacts.paths.managed_path(source.relative_path)
             source_stat = _stat_witness(source_path)
@@ -2592,14 +2829,17 @@ class DispatchRunService:
                 {
                     **logical_metadata,
                     "subtitle_finalization": finalization_settings,
-                    "subtitle_diagnostics": subtitle_export_diagnostics(
-                        accepted_srt,
-                        srt,
-                        finalization_settings or {},
-                        None,
-                        language=output_language or "",
-                        language_origin="dispatch_language",
-                    ),
+                    "subtitle_diagnostics": {
+                        **subtitle_export_diagnostics(
+                            accepted_srt,
+                            srt,
+                            finalization_settings or {},
+                            None,
+                            language=output_language or "",
+                            language_origin="dispatch_language",
+                        ),
+                        "text_integrity": integrity,
+                    },
                     "subtitle_text_integrity": integrity,
                     "subtitle_boundary_timing_reference": timing_reference,
                     "uncertain_segment_count": sum(
@@ -2782,17 +3022,11 @@ class DispatchRunService:
             prepared.destination.unlink(missing_ok=True)
             raise
 
-    def _pending_receipt(self, session: Session, run: DispatchRun) -> tuple[dict[str, Any], int]:
+    def _pending_receipt(
+        self, session: Session, run: DispatchRun, batch_id: str | None
+    ) -> tuple[dict[str, Any], int]:
         self._require_run_access(session, run)
-        batch = session.scalar(
-            select(DispatchBatch)
-            .where(
-                DispatchBatch.dispatch_run_id == run.id,
-            )
-            .order_by(DispatchBatch.ordinal.desc())
-        )
-        if batch is None:
-            raise DispatchError("not_found", "Dispatch batch not found.", 404)
+        batch = self._receipt_batch(session, run, batch_id)
         return (
             self._with_filler_check(session, run, self._submit_payload(run, batch)),
             200 if run.status == "completed" else 202,
@@ -2802,6 +3036,7 @@ class DispatchRunService:
         self,
         run_id: str,
         *,
+        batch_id: str | None = None,
         complete: Callable[[Session, dict[str, Any], int], None] | None = None,
         error_payload: Callable[[DispatchError], dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], int]:
@@ -2813,7 +3048,7 @@ class DispatchRunService:
                 if run is None:
                     raise DispatchError("not_found", "Dispatch run not found.", 404)
                 require_no_live_review_holds(session, run.session_id)
-                receipt = self._pending_receipt(session, run)
+                receipt = self._pending_receipt(session, run, batch_id)
                 snapshot = (
                     self._capture_materialization(session, run)
                     if run.status == "finalizing"
@@ -2827,7 +3062,7 @@ class DispatchRunService:
                     run = session.get(DispatchRun, run_id)
                     if run is None:
                         raise DispatchError("not_found", "Dispatch run not found.", 404)
-                    result, status = self._pending_receipt(session, run)
+                    result, status = self._pending_receipt(session, run, batch_id)
                     complete(session, result, status)
                     return result, status
 
@@ -2843,7 +3078,7 @@ class DispatchRunService:
                     raise DispatchError("not_found", "Dispatch run not found.", 404)
                 require_no_live_review_holds(session, run.session_id)
                 self._publish_materialization(session, run, prepared)
-                result, status = self._pending_receipt(session, run)
+                result, status = self._pending_receipt(session, run, batch_id)
                 if complete is not None:
                     complete(session, result, status)
                 return result, status
@@ -2862,7 +3097,7 @@ class DispatchRunService:
                     run = session.get(DispatchRun, run_id)
                     if run is None:
                         raise DispatchError("not_found", "Dispatch run not found.", 404) from error
-                    return self._pending_receipt(session, run)
+                    return self._pending_receipt(session, run, batch_id)
 
             failure_error = error
             failure_payload = None
@@ -2881,7 +3116,13 @@ class DispatchRunService:
                     raise DispatchError("not_found", "Dispatch run not found.", 404)
                 self._require_run_access(session, run)
                 if run.status != "finalizing":
-                    result, status = self._pending_receipt(session, run)
+                    result, status = self._pending_receipt(session, run, batch_id)
+                    if complete is not None:
+                        complete(session, result, status)
+                    return result, status
+                if isinstance(failure_error, _BatchReopened):
+                    self._reopen_batches(session, run, failure_error)
+                    result, status = self._pending_receipt(session, run, batch_id)
                     if complete is not None:
                         complete(session, result, status)
                     return result, status
@@ -2893,7 +3134,7 @@ class DispatchRunService:
                 )
                 run.error_message = str(failure_error)[:2000]
                 run.updated_at = utcnow()
-                result, status = self._pending_receipt(session, run)
+                result, status = self._pending_receipt(session, run, batch_id)
                 if complete is not None:
                     if isinstance(failure_error, DispatchError):
                         if failure_payload is not None:
@@ -2913,7 +3154,7 @@ class DispatchRunService:
                         raise DispatchError(
                             "not_found", "Dispatch run not found.", 404
                         ) from failure
-                    return self._pending_receipt(session, run)
+                    return self._pending_receipt(session, run, batch_id)
             if isinstance(error, DispatchError) and result[0]["status"] == "failed":
                 raise
             return result

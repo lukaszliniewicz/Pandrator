@@ -32,6 +32,13 @@ NO_LINE_END = frozenset("([{（［｛「『【〈《〔〖〘〚")
 _CJK_PUNCTUATION = frozenset("、。，．！？：；（）［］｛｝「」『』【】〈〉《》〔〕")
 _NO_SPACE_BEFORE = frozenset(",.!?:;%)]}…、。，．！？：；％）］｝」』】〉》〕\u201d\u2019")
 _NO_SPACE_AFTER = NO_LINE_END | frozenset("£€$")
+_APOSTROPHES = frozenset("'\u2019")
+# Endings a speech recogniser may report as a word of their own: it + 's.
+_WORD_ENDING = re.compile(r"['\u2019](?:s|t|re|ve|ll|d|m)(?!\w)", re.IGNORECASE)
+# 'I, 't, '¿Qué: a word follows at once, unlike in a closing quote with a dash.
+_APOSTROPHE_WORD = re.compile(r"['\u2019][¿¡(\[{“„«\"‘]*\w")
+# These write such words apart: in 's avonds, op 't moment, dis 'n boom.
+_APOSTROPHE_WORD_LANGUAGES = frozenset({"nl", "dutch", "af", "afrikaans", "fy"})
 
 
 def contains_cjk(text: str) -> bool:
@@ -48,11 +55,18 @@ def infer_cjk_language(text: str) -> str:
     return "zh" if regex.search(r"\p{Han}", value) else ""
 
 
+def _starts_with_apostrophe_word(left: str, right: str) -> bool:
+    """Whether ``right`` opens with a word like 'I or 't, not with a closing quote."""
+    return bool(_APOSTROPHE_WORD.match(right)) and not _UNSPACED.search(left[-1] + right[1:2])
+
+
 def fragment_separator(left: str, right: str) -> str:
     """Join transcript/cue fragments without manufacturing Japanese spaces.
 
-    Korean remains word-spaced. Existing whitespace inside each fragment is
-    preserved, including the meaningful Japanese ideographic space (U+3000).
+    The fragments are cues, lines or words that were apart in their source; for
+    the words of a speech recogniser see :func:`word_separator`. Korean remains
+    word-spaced. Existing whitespace inside each fragment is preserved,
+    including the meaningful Japanese ideographic space (U+3000).
     """
     if not left or not right or left[-1].isspace() or right[0].isspace():
         return ""
@@ -70,7 +84,11 @@ def fragment_separator(left: str, right: str) -> str:
         return ""
     if b == "“" and left.rfind("„") > left.rfind("“"):
         return ""
-    if b in _NO_SPACE_BEFORE or a in _NO_SPACE_AFTER or right.startswith(("'", "’")):
+    if a in _NO_SPACE_AFTER:
+        return ""
+    if _starts_with_apostrophe_word(left, right):
+        return " "
+    if b in _NO_SPACE_BEFORE or b in _APOSTROPHES:
         return ""
     if not (_HANGUL.search(a) or _HANGUL.search(b)) and (
         _UNSPACED.search(a) or _UNSPACED.search(b)
@@ -78,6 +96,17 @@ def fragment_separator(left: str, right: str) -> str:
     ):
         return ""
     return " "
+
+
+def word_separator(left: str, word: str, language: str = "") -> str:
+    """Join a recogniser's word, which may be only the ending of the last one."""
+    if (
+        left[-1:].isalnum()
+        and _WORD_ENDING.match(word)
+        and re.split(r"[-_]", language.casefold())[0] not in _APOSTROPHE_WORD_LANGUAGES
+    ):
+        return ""
+    return fragment_separator(left, word)
 
 
 def clean_text(value: object) -> str:
@@ -98,6 +127,16 @@ def join_fragments(values: Iterable[object]) -> str:
         text = clean_text(value)
         if text:
             result += fragment_separator(result, text) + text
+    return result.strip(" \t\r\n")
+
+
+def join_words(words: Iterable[object], language: str = "") -> str:
+    """Join the words of a speech recogniser."""
+    result = ""
+    for word in words:
+        text = clean_text(word)
+        if text:
+            result += word_separator(result, text, language) + text
     return result.strip(" \t\r\n")
 
 

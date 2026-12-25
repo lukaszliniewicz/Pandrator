@@ -353,6 +353,11 @@ def test_incomplete_word_coverage_rejects_interior_edges(words, ranges):
     ("Hello, world!", ("Hello,", "world!")),
     ('He said: "Hello world".', ("He", "said:", '"', "Hello", "world", '".')),
     ("日本語。次の言葉", ("日本語。", "次の", "言葉")),
+    # Whether a space stands before such a word depends on language and version.
+    ("dis'n boom", ("dis", "'n", "boom")),
+    ("dis 'n boom", ("dis", "'n", "boom")),
+    ("in\n's avonds", ("in", "'s", "avonds")),
+    ("it's fine", ("it", "'s", "fine")),
 ])
 def test_word_coverage_uses_subtitle_layout_and_punctuation_semantics(text, words):
     cue = MediaCue("layout", 0, 1000, text, words=tuple(

@@ -185,8 +185,9 @@ values:
   evidence cannot be replaced with estimated timing. Legacy display-cue
   correction retains its proportional split behavior.
 
-An `edit` or `split` can set `starts_new_turn: true` without assigning a speaker.
-Logical splits start a new turn for each subsequent part. Durable `turn_id`
+An `edit`, `merge` or `split` can set `starts_new_turn: true` without assigning a
+speaker. The parts of a logical split stay in one turn, except after a boundary
+listed in `new_turn_boundary_ids` or where the given speaker changes. Durable `turn_id`
 values preserve utterance separation through translation, subtitle projection,
 speech preparation, and regrouping; matching or unknown speaker labels do not
 authorize merging across these boundaries.

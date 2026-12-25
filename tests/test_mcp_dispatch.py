@@ -1,6 +1,7 @@
 import unittest
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 from pydantic import ValidationError
 
@@ -347,6 +348,35 @@ class DispatchHandlerTests(unittest.TestCase):
             "pandrator_claim_dispatch_batch",
             submitted.next_actions[0].tool,
         )
+
+    def test_a_batch_opened_again_can_be_claimed_each_time(self):
+        keys = set()
+        for lease_token in ("lease-1", "lease-2"):
+            with patch.object(
+                self.application,
+                "submit_dispatch_batch",
+                return_value={
+                    "batch_id": "batch-1",
+                    "run_id": "run-1",
+                    "status": "running",
+                    "run_status": "running",
+                    "accepted": False,
+                    "error_message": "Change cue 1: batch 1 is open again.",
+                },
+            ):
+                refused = submit_dispatch_batch(
+                    self.runtime,
+                    SubmitDispatchBatchInput(
+                        batch_id="batch-1",
+                        lease_token=lease_token,
+                        result={"kind": "correction", "operations": []},
+                        idempotency_key=f"submit:{lease_token}",
+                    ),
+                )
+            (action,) = refused.next_actions
+            self.assertEqual("pandrator_claim_dispatch_batch", action.tool)
+            keys.add(action.arguments["idempotency_key"])
+        self.assertEqual(2, len(keys))
 
     def test_submit_dispatch_uses_a_bounded_per_request_timeout(self):
         for configured_timeout, expected_timeout in ((15.0, 120.0), (180.0, 180.0)):

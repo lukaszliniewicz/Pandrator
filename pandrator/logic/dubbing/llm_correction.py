@@ -11,6 +11,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -219,7 +220,7 @@ def parse_correction_operations(response_text: str) -> list[dict[str, Any]]:
             ),
             "texts": list(texts),
         }
-        for field_name in ("split_boundary_ids", "starts_new_turn"):
+        for field_name in ("split_boundary_ids", "new_turn_boundary_ids", "starts_new_turn"):
             if field_name in operation:
                 normalized_operation[field_name] = operation[field_name]
         if speakers:
@@ -324,12 +325,22 @@ def validate_correction_operations(
                 f"Correction operation {operation_index} has an invalid "
                 f"{action} ids/texts shape."
             )
+        for field_name in ("split_boundary_ids", "new_turn_boundary_ids"):
+            boundary_ids = operation.get(field_name) or []
+            if not isinstance(boundary_ids, list) or any(
+                not isinstance(value, str) for value in boundary_ids
+            ):
+                raise ValueError(f"{field_name} must be a list of boundary IDs.")
         if operation.get("split_boundary_ids") and action != "split":
             raise ValueError("split_boundary_ids are only valid for a split.")
         if "starts_new_turn" in operation and type(operation["starts_new_turn"]) is not bool:
             raise ValueError("starts_new_turn must be a boolean.")
-        if operation.get("starts_new_turn") and action not in {"edit", "split"}:
-            raise ValueError("starts_new_turn requires an edit or split.")
+        if operation.get("starts_new_turn") and action == "delete":
+            raise ValueError("starts_new_turn requires an edit, merge or split.")
+        if set(operation.get("new_turn_boundary_ids") or []) - set(
+            operation.get("split_boundary_ids") or []
+        ):
+            raise ValueError("new_turn_boundary_ids must be among split_boundary_ids.")
         if logical_passages and action == "split":
             anchored_split_windows(
                 block[positions[0]].get("_passage") or {},
@@ -441,6 +452,7 @@ def _logical_passage_rows(
                 "text": text,
                 "speaker": str(subtitle.get("speaker") or "").strip(),
                 "source_cue_ids": source_cue_ids,
+                **({"starts_new_turn": True} if subtitle.get("starts_new_turn") else {}),
             }
         )
     return rows
@@ -607,11 +619,22 @@ def apply_correction_operations(
                 valid_subtitles[0].get("_passage") or {},
                 operation.get("split_boundary_ids", []), len(texts),
             )
+            new_turns = set(operation.get("new_turn_boundary_ids") or [])
+            # A split alone says nothing about speakers: it may only shorten a cue.
+            starts_turn = [
+                bool(operation.get("starts_new_turn")),
+                *(
+                    boundary in new_turns or before.casefold() != after.casefold()
+                    for boundary, (before, after) in zip(
+                        operation["split_boundary_ids"], pairwise(output_speakers), strict=True
+                    )
+                ),
+            ]
             split_parts = [
                 {"start": start / 1000, "end": end / 1000, "text": text,
                  "split_boundary_ids": operation["split_boundary_ids"],
                  "split_part_index": index, "split_part_count": len(texts),
-                 "starts_new_turn": index > 0 or bool(operation.get("starts_new_turn"))}
+                 "starts_new_turn": starts_turn[index]}
                 for index, ((start, end), text) in enumerate(zip(windows, texts, strict=True))
             ]
         elif logical_passages and operation.get("starts_new_turn"):
@@ -722,7 +745,7 @@ def build_correction_task_instructions(
         split_policy=(
             '   - Do not use "split" without verified internal source timing. Internal timings cannot be inferred after wording changes.'
             if logical_passages and not dispatch_result else
-            '   - "split": one cue_id, two or more corrected texts, and ordered split_boundary_ids from pandrator_inspect_dispatch_split_boundaries. Each boundary must be a verified source-word anchor; never invent timestamps or IDs. Splits preserve separate utterance turns, not inferred speaker identities. For an existing passage boundary, use an edit with starts_new_turn=true, even if its text is unchanged. Never merge across preserved turn_id boundaries.'
+            '   - "split": one cue_id, two or more corrected texts, and ordered split_boundary_ids from pandrator_inspect_dispatch_split_boundaries. Each boundary must be a verified source-word anchor; never invent timestamps or IDs. A split alone keeps the parts in one turn, so use it freely to shorten a passage. Where another person starts speaking, also list that boundary in new_turn_boundary_ids; this needs no speaker name. If the passage itself starts with another person, set starts_new_turn=true on its edit, merge or split, even if its text is unchanged. Never merge across preserved turn_id boundaries.'
             if logical_passages
             else '   - "split": one `cue_id` and two or more replacement texts, only when semantic correction genuinely requires separate cues.'
         ),
@@ -1015,6 +1038,10 @@ def _restore_correction_unit(
                     f"Correction checkpoint {key} contains invalid logical passage provenance."
                 )
             subtitle["source_cue_ids"] = source_ids
+            if type(item.get("starts_new_turn", False)) is not bool:
+                raise ValueError(f"Correction checkpoint {key} contains an invalid turn marker.")
+            if item.get("starts_new_turn"):
+                subtitle["starts_new_turn"] = True
         corrected.append(subtitle)
     context = str(raw.get("context") or "")
     if not context:

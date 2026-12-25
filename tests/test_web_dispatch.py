@@ -6,10 +6,15 @@ from unittest.mock import patch
 
 from sqlalchemy import select
 
+from pandrator.web import dispatch as dispatch_module
 from pandrator.web.api import create_app
 from pandrator.web.artifact_selection import choose_artifact
 from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.dispatch import DispatchRunService, _finalize_dispatch_values
+from pandrator.web.dispatch import (
+    DispatchError,
+    DispatchRunService,
+    _finalize_dispatch_values,
+)
 from pandrator.web.models import (
     Artifact,
     ArtifactEdge,
@@ -96,7 +101,7 @@ class DispatchWebTests(unittest.TestCase):
             {"start_ms": 6080, "end_ms": 6439, "text": "it.", "speaker": "A"},
             {"start_ms": 6200, "end_ms": 9400, "text": "That is our shared task.", "speaker": "A"},
         ]
-        result = _finalize_dispatch_values(values, {
+        result, _ = _finalize_dispatch_values(values, {
             "subtitle_max_chars_per_line": 60, "subtitle_max_lines": 2,
             "subtitle_max_duration_ms": 12000,
         })
@@ -117,7 +122,7 @@ class DispatchWebTests(unittest.TestCase):
              "evidence_ids": ["e1"], "uncertain_source_cue_ids": [3]},
             {"start_ms": 3000, "end_ms": 4000, "text": "Later.", "speaker": "B"},
         ]
-        result = _finalize_dispatch_values(values, {})
+        result, _ = _finalize_dispatch_values(values, {})
         self.assertEqual(["Yes.", "No.", "Name?", "Later."], [v["text"] for v in result])
         self.assertEqual([0, 320, 640, 3000], [v["start_ms"] for v in result])
         self.assertEqual(["e1"], result[2]["evidence_ids"])
@@ -190,7 +195,7 @@ class DispatchWebTests(unittest.TestCase):
              "uncertain_source_cue_ids": [1]},
             {"start_ms": 1000, "end_ms": 2200, "text": "Yes.", "speaker": "B"},
         ]
-        result = _finalize_dispatch_values(values, {
+        result, _ = _finalize_dispatch_values(values, {
             "subtitle_max_chars_per_line": 30, "subtitle_max_lines": 2,
         })
         speaker_a = [item for item in result if item["speaker"] == "A"]
@@ -1151,6 +1156,179 @@ class DispatchWebTests(unittest.TestCase):
             ["translate"],
             response.get_json()["error"]["details"]["changed_stage_keys"],
         )
+
+    def _submit_translation(self, claim, text, key):
+        return self.client.post(
+            f"/api/v1/dispatch-batches/{claim['batch_id']}/submit",
+            json={
+                "lease_token": claim["lease_token"],
+                "result": {
+                    "kind": "translation",
+                    "translations": [
+                        {"cue_id": cue["cue_id"], "text": text}
+                        for cue in claim["batch"]["cues"]
+                    ],
+                },
+            },
+            headers=self._headers(key),
+        )
+
+    @staticmethod
+    def _display_that_refuses(project, *, first_calls_pass=0):
+        """Lay subtitles out as usual, but lose a space or find no room on demand."""
+        calls = 0
+
+        def display(rows, settings, **timing):
+            nonlocal calls
+            calls += 1
+            if calls > first_calls_pass and any("no room" in row["text"] for row in rows):
+                raise ValueError("Edited text cannot fit within its subtitle interval.")
+            shown = project(rows, settings, **timing)
+            if calls <= first_calls_pass:
+                return shown
+            return [{**row, "text": row["text"].replace(" 't", "'t")} for row in shown]
+
+        return display
+
+    def test_a_batch_whose_text_cannot_be_used_is_refused_while_it_is_open(self):
+        for text, reason in (
+            ("op 't moment", "subtitle_text_changed"),
+            ("no room for this", "subtitle_timing_capacity"),
+        ):
+            with self.subTest(reason=reason):
+                session_id, source_id = self._source(target_language="nl")
+                run = self._create(
+                    session_id, kind="translation", source_artifact_id=source_id, char_limit=1
+                )
+                claim = self._claim(run["id"], f"open-claim-{reason}")
+                display = self._display_that_refuses(dispatch_module.project_subtitle_display)
+                with patch.object(dispatch_module, "project_subtitle_display", display):
+                    refused = self._submit_translation(claim, text, f"open-bad-{reason}")
+                self.assertEqual(422, refused.status_code, refused.get_json())
+                error = refused.get_json()["error"]
+                self.assertIn(f"cue 1 {text!r}", error["message"])
+                self.assertEqual(reason, error["details"]["reason"])
+                self.assertEqual([1], error["details"]["cue_ids"])
+
+                accepted = self._submit_translation(claim, "Dat is goed.", f"open-good-{reason}")
+                self.assertEqual(200, accepted.status_code, accepted.get_json())
+                self.assertTrue(accepted.get_json()["accepted"])
+
+    def test_a_receipt_is_about_the_batch_that_was_submitted(self):
+        session_id, source_id = self._source(target_language="nl")
+        run = self._create(
+            session_id, kind="translation", source_artifact_id=source_id, char_limit=1
+        )
+        project = dispatch_module.project_subtitle_display
+        first = self._claim(run["id"], "receipt-claim-1")
+        self._submit_translation(first, "op 't moment", "receipt-1")
+        second = self._claim(run["id"], "receipt-claim-2")
+        for claim, text, key, accepted in (
+            (second, "Dag.", "receipt-2", True),
+            (None, "op 't moment", "receipt-3", False),
+        ):
+            claim = claim or self._claim(run["id"], "receipt-claim-3")
+            display = self._display_that_refuses(project, first_calls_pass=1)
+            with patch.object(dispatch_module, "project_subtitle_display", display):
+                receipt = self._submit_translation(claim, text, key).get_json()
+            self.assertEqual(claim["batch_id"], receipt["batch_id"])
+            self.assertEqual(accepted, receipt["accepted"])
+            self.assertEqual("running", receipt["run_status"])
+            self.assertIn("batch 1 is open again", receipt["error_message"])
+        self.assertEqual(first["batch_id"], claim["batch_id"])
+
+    def test_an_outdated_refusal_leaves_the_corrected_batch_alone(self):
+        session_id, source_id = self._source(target_language="nl", texts=("Hello.",))
+        run = self._create(session_id, kind="translation", source_artifact_id=source_id)
+        claim = self._claim(run["id"], "outdated-claim-1")
+        dispatch = self.extension["services"].dispatch
+        prepare = dispatch._prepare_materialization
+        refusing = self._display_that_refuses(dispatch_module.project_subtitle_display)
+        attempts = 0
+
+        def prepare_late(snapshot):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                # A replay finishes the same step first, and the batch is corrected.
+                replay = self._submit_translation(claim, "op 't moment", "outdated-1")
+                self.assertEqual("running", replay.get_json()["run_status"])
+                again = self._claim(run["id"], "outdated-claim-2")
+                corrected = self._submit_translation(again, "op dit moment", "outdated-2")
+                self.assertEqual("finalizing", corrected.get_json()["run_status"])
+            elif attempts == 3:
+                raise RuntimeError("The disk is full.")
+            with patch.object(dispatch_module, "project_subtitle_display", refusing):
+                return prepare(snapshot)
+
+        with patch.object(dispatch, "_prepare_materialization", prepare_late):
+            late = self._submit_translation(claim, "op 't moment", "outdated-1").get_json()
+        self.assertEqual(3, attempts)
+        self.assertEqual("finalizing", late["run_status"])
+        self.assertTrue(late["accepted"])
+        with self.extension["database"].session() as session:
+            batch = session.get(DispatchBatch, claim["batch_id"])
+            self.assertEqual("op dit moment", batch.normalized_output_json[0]["text"])
+
+    def test_an_oversized_answer_is_not_laid_out_first(self):
+        session_id, source_id = self._source(target_language="nl", texts=("Hello.",))
+        run = self._create(session_id, kind="translation", source_artifact_id=source_id)
+        claim = self._claim(run["id"], "oversized-claim")
+        with self.assertRaises(DispatchError) as refused:
+            DispatchRunService._require_response_size({"text": "a" * 512 * 1024}, None)
+        self.assertEqual("response_too_large", refused.exception.code)
+        with (
+            patch.object(DispatchRunService, "_normalize_response") as normalize,
+            patch.object(
+                DispatchRunService, "_require_response_size", side_effect=refused.exception
+            ),
+        ):
+            response = self._submit_translation(claim, "Hallo.", "oversized-submit")
+        self.assertEqual(413, response.status_code, response.get_json())
+        normalize.assert_not_called()
+
+    def test_an_interjection_during_a_long_passage_does_not_count_as_changed_text(self):
+        text = " ".join(["This long contribution must become several readable cues."] * 4)
+        for speakers in (("A", "B"), (None, None)):
+            with self.subTest(speakers=speakers):
+                values = [
+                    {"start_ms": 0, "end_ms": 12000, "text": text, "speaker": speakers[0]},
+                    {"start_ms": 1000, "end_ms": 2200, "text": "Yes.", "speaker": speakers[1]},
+                    {"start_ms": 12100, "end_ms": 14000, "text": "And so on.", "speaker": speakers[0]},
+                ]
+                shown, integrity = _finalize_dispatch_values(values, {"subtitle_language": "en"})
+                self.assertGreater(len(shown), len(values))
+                self.assertEqual("Yes.", shown[1]["text"])
+                self.assertTrue(integrity["matches"])
+                self.assertNotIn("_row", shown[0])
+
+    def test_the_last_step_opens_only_the_batch_it_refuses(self):
+        session_id, source_id = self._source(target_language="nl")
+        run = self._create(
+            session_id, kind="translation", source_artifact_id=source_id, char_limit=1
+        )
+        self.assertEqual(2, run["batch_count"])
+        first = self._claim(run["id"], "reopen-claim-1")
+        self.assertEqual(200, self._submit_translation(first, "Hallo.", "reopen-1").status_code)
+        second = self._claim(run["id"], "reopen-claim-2")
+        # The batch passes its own check, and the finished text does not.
+        display = self._display_that_refuses(
+            dispatch_module.project_subtitle_display, first_calls_pass=1
+        )
+        with patch.object(dispatch_module, "project_subtitle_display", display):
+            response = self._submit_translation(second, "op 't moment", "reopen-2")
+        payload = response.get_json()
+        self.assertEqual(202, response.status_code, payload)
+        self.assertEqual("running", payload["run_status"])
+        self.assertEqual(1, payload["remaining_batches"])
+        self.assertIn("batch 2 is open again", payload["error_message"])
+
+        again = self._claim(run["id"], "reopen-claim-3")
+        self.assertEqual(second["batch_id"], again["batch_id"])
+        finished = self._submit_translation(again, "op dit moment", "reopen-3")
+        self.assertEqual(200, finished.status_code, finished.get_json())
+        self.assertEqual("completed", finished.get_json()["run_status"])
+        self.assertIsNone(finished.get_json()["error_code"])
 
     def test_translation_and_strict_sequential_claiming(self):
         session_id, source_id = self._source(target_language="pl")

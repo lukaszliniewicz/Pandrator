@@ -29,10 +29,11 @@ from .text_units import (
     clean_text,
     contains_cjk,
     display_length,
-    fragment_separator,
     infer_cjk_language,
     join_fragments,
+    join_words,
     subtitle_units,
+    word_separator,
 )
 from .transcript_normalization import (
     NormalizedTranscript,
@@ -185,10 +186,6 @@ class _BoundaryEvidence:
 
 def _clean_text(text: str) -> str:
     return clean_text(text)
-
-
-def _join_tokens(tokens: list[str]) -> str:
-    return join_fragments(tokens)
 
 
 def _line_break_score(words: list[str], index: int) -> tuple[float, int]:
@@ -1125,14 +1122,16 @@ def subtitle_timing_words(transcript: NormalizedTranscript) -> tuple[TimedWord, 
     )
 
 
-def _source_text_and_spans(words: list[_TimedWord]) -> tuple[str, list[_TimedWord]]:
+def _source_text_and_spans(
+    words: list[_TimedWord], language: str = ""
+) -> tuple[str, list[_TimedWord]]:
     text = ""
     output: list[_TimedWord] = []
     for word in words:
         token = _clean_text(word.text)
         if not token:
             continue
-        separator = fragment_separator(text, token)
+        separator = word_separator(text, token, language)
         text += separator
         start = len(text)
         text += token
@@ -1152,12 +1151,12 @@ def _source_text_and_spans(words: list[_TimedWord]) -> tuple[str, list[_TimedWor
     return text, output
 
 
-def _cue_plain_text(words: list[_TimedWord]) -> str:
-    return _join_tokens([item.text for item in words])
+def _cue_plain_text(words: list[_TimedWord], language: str = "") -> str:
+    return join_words((item.text for item in words), language)
 
 
 def _cue_text(words: list[_TimedWord], config: SubtitleFinalizationConfig) -> str:
-    return wrap_subtitle_text(_cue_plain_text(words), config)
+    return wrap_subtitle_text(_cue_plain_text(words, config.language), config)
 
 
 def _last_syntactic_char(text: str) -> str:
@@ -1397,7 +1396,7 @@ def _compose_semantic_cues(
                     break
 
             duration = words[end - 1].end_ms - words[start].start_ms
-            text = _cue_plain_text(words[start:end])
+            text = _cue_plain_text(words[start:end], config.language)
             pathological_single_word = end == start + 1
             if duration > config.max_duration_ms and not pathological_single_word:
                 break
@@ -1448,7 +1447,7 @@ def _compose_semantic_cues(
                 index=index,
                 start_ms=words[start].start_ms,
                 end_ms=words[end - 1].end_ms,
-                text=_cue_plain_text(words[start:end]),
+                text=_cue_plain_text(words[start:end], config.language),
                 speaker=words[start].speaker,
             ),
             tuple(
@@ -1480,7 +1479,7 @@ def _coalesce_semantic_cues(
             continue
         previous = coalesced[-1]
         gap_ms = cue.cue.start_ms - previous.cue.end_ms
-        combined_text = _join_tokens([previous.cue.text, cue.cue.text])
+        combined_text = join_words((previous.cue.text, cue.cue.text), config.language)
         combined_duration = cue.cue.end_ms - previous.cue.start_ms
         combined_cps = config.character_count(combined_text) / max(
             0.1, combined_duration / 1000.0
@@ -1567,7 +1566,7 @@ def compose_transcript_segments_with_ownership(
             canonical_ordinals=run_word_ordinals,
         )
         if words:
-            source_text, words = _source_text_and_spans(words)
+            source_text, words = _source_text_and_spans(words, config.language)
             semantic_cues = _compose_semantic_cues(words, source_text, config)
             for item in _coalesce_semantic_cues(semantic_cues, config):
                 if contains_cjk(item.cue.text) and (

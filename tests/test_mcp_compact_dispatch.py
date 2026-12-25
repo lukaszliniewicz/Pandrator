@@ -383,7 +383,14 @@ class CompactDispatchTests(unittest.TestCase):
             },
             {
                 "kind": "correction",
-                "merges": [{"cue_ids": [1, 2], "texts": ["Merged."], "starts_new_turn": True}],
+                "splits": [
+                    {
+                        "cue_id": 1,
+                        "texts": ["One.", "Two."],
+                        "split_boundary_ids": ["anchor:1"],
+                        "new_turn_boundary_ids": ["anchor:2"],
+                    }
+                ],
             },
             {
                 "kind": "translation",
@@ -415,6 +422,7 @@ class CompactDispatchTests(unittest.TestCase):
                     {
                         "cue_ids": [3, 4],
                         "texts": ["One explicit merge."],
+                        "starts_new_turn": True,
                     }
                 ],
                 "splits": [
@@ -422,8 +430,13 @@ class CompactDispatchTests(unittest.TestCase):
                         "cue_id": 5,
                         "texts": ["First part.", "Second part."],
                         "split_boundary_ids": ["anchor:verified-1"],
-                        "starts_new_turn": True,
-                    }
+                        "new_turn_boundary_ids": ["anchor:verified-1"],
+                    },
+                    {
+                        "cue_id": 7,
+                        "texts": ["A long", "sentence."],
+                        "split_boundary_ids": ["anchor:verified-2"],
+                    },
                 ],
                 "uncertainties": [
                     {
@@ -440,11 +453,11 @@ class CompactDispatchTests(unittest.TestCase):
         self.assertEqual("correction", native_correction["kind"])
         operations = native_correction["operations"]
         self.assertEqual(
-            ["edit", "delete", "merge", "split"],
+            ["edit", "delete", "merge", "split", "split"],
             [operation["action"] for operation in operations],
         )
         self.assertEqual(
-            [[1], [2], [3, 4], [5]], [operation["cue_ids"] for operation in operations]
+            [[1], [2], [3, 4], [5], [7]], [operation["cue_ids"] for operation in operations]
         )
         self.assertEqual(
             [
@@ -452,13 +465,18 @@ class CompactDispatchTests(unittest.TestCase):
                 [],
                 ["One explicit merge."],
                 ["First part.", "Second part."],
+                ["A long", "sentence."],
             ],
             [operation["texts"] for operation in operations],
         )
         self.assertEqual(
-            [True, False, False, True], [operation["starts_new_turn"] for operation in operations]
+            [True, False, True, False, False],
+            [operation["starts_new_turn"] for operation in operations],
         )
         self.assertEqual(["anchor:verified-1"], operations[3]["split_boundary_ids"])
+        self.assertEqual(["anchor:verified-1"], operations[3]["new_turn_boundary_ids"])
+        # A Pandrator older than the field refuses it, so it is sent only when used.
+        self.assertNotIn("new_turn_boundary_ids", operations[4])
         self.assertEqual(
             [{"cue_id": 6, "reason": "Unclear source word.", "evidence_ids": ["evidence-6"]}],
             native_correction["uncertainties"],

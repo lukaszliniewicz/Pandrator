@@ -7002,6 +7002,11 @@ export interface components {
             action: "edit" | "delete" | "merge" | "split";
             /** Cue Ids */
             cue_ids: number[];
+            /**
+             * New Turn Boundary Ids
+             * @description Those of split_boundary_ids after which another person speaks. A split alone keeps one turn.
+             */
+            new_turn_boundary_ids?: string[];
             /** Speakers */
             speakers?: string[];
             /** Split Boundary Ids */

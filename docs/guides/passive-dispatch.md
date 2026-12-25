@@ -93,8 +93,14 @@ replacement text than boundary IDs. Source gaps and word ownership are retained;
 the server rejects foreign or stale anchors. If no safe boundary is available,
 leave the passage intact and flag the uncertainty. Do not estimate a split time.
 
-For an existing passage boundary, submit an `edit` with `starts_new_turn: true`;
-the text may be unchanged. This preserves a turn independently of speaker names.
+A split alone keeps its parts in one turn, so it can also shorten a long
+passage. Where another person starts speaking, list that boundary in
+`new_turn_boundary_ids` as well. Parts with different `speakers` are separate
+turns too.
+
+For a passage that itself starts with another person, submit an `edit`, `merge`
+or `split` with `starts_new_turn: true`; the text may be unchanged. This
+preserves a turn independently of speaker names.
 Claimed `turn_id` values are durable boundaries, and correction or translation
 must not merge across them. Word evidence is inspected on demand rather than
 included in every claim.
@@ -303,6 +309,12 @@ those paths and their batching settings.
 - `finalizing` means all batches were accepted but durable materialization did
   not finish. Retry the same final submission and idempotency key after a
   transient failure.
+- A correction or translation batch is laid out as subtitles when you submit it.
+  Text that does not fit its time, or would change, is refused with the cue IDs
+  in `details.cue_ids`, and the lease stays valid.
+- If the finished text is refused after the last batch, only the batch
+  concerned opens again: the run goes back to `running` and `error_message`
+  names the cues. Claim it and submit it with that text changed.
 
 A validation rejection is not permission to skip a packet or mutate the
 source. Repair the typed result while its lease remains valid and resubmit it.

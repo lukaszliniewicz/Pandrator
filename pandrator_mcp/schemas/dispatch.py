@@ -128,6 +128,11 @@ class DispatchCorrectionOperationInput(ToolInput):
     split_boundary_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
         default_factory=list, max_length=499
     )
+    new_turn_boundary_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
+        default_factory=list,
+        max_length=499,
+        description="Those of split_boundary_ids after which another person speaks. A split alone keeps one turn.",
+    )
     starts_new_turn: bool = Field(default=False, strict=True)
     action: Literal["edit", "delete", "merge", "split"]
     cue_ids: list[Annotated[int, Field(ge=1)]] = Field(
@@ -149,8 +154,10 @@ class DispatchCorrectionOperationInput(ToolInput):
             self.action != "split" or len(self.split_boundary_ids) != len(self.texts) - 1
         ):
             raise ValueError("split_boundary_ids must match the boundaries between split texts.")
-        if self.starts_new_turn and self.action not in {"edit", "split"}:
-            raise ValueError("starts_new_turn requires edit or split.")
+        if set(self.new_turn_boundary_ids) - set(self.split_boundary_ids):
+            raise ValueError("new_turn_boundary_ids must be among split_boundary_ids.")
+        if self.starts_new_turn and self.action == "delete":
+            raise ValueError("starts_new_turn requires edit, merge or split.")
         ids = self.cue_ids
         texts = self.texts
         valid = (
@@ -208,6 +215,7 @@ class DispatchCompactCorrectionMergeInput(ToolInput):
         default_factory=list,
         max_length=500,
     )
+    starts_new_turn: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def validate_merge_shape(self) -> "DispatchCompactCorrectionMergeInput":
@@ -233,12 +241,19 @@ class DispatchCompactCorrectionSplitInput(ToolInput):
     split_boundary_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
         default_factory=list, max_length=499
     )
+    new_turn_boundary_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
+        default_factory=list,
+        max_length=499,
+        description="Those of split_boundary_ids after which another person speaks. A split alone keeps one turn.",
+    )
     starts_new_turn: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def validate_split_shape(self) -> "DispatchCompactCorrectionSplitInput":
         if self.split_boundary_ids and len(self.split_boundary_ids) != len(self.texts) - 1:
             raise ValueError("split_boundary_ids must match the boundaries between split texts.")
+        if set(self.new_turn_boundary_ids) - set(self.split_boundary_ids):
+            raise ValueError("new_turn_boundary_ids must be among split_boundary_ids.")
         if self.speakers and len(self.speakers) != len(self.texts):
             raise ValueError("speakers must be empty or match texts one-for-one.")
         return self

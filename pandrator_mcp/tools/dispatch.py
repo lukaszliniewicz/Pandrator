@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any
@@ -456,7 +457,7 @@ def _native_submit_result(result: Any) -> dict[str, Any] | None:
                 uncertainty.model_dump(mode="json") for uncertainty in result.uncertainties
             ],
         }
-        return (
+        submission = (
             type(result)
             .model_validate(native)
             .model_dump(
@@ -464,6 +465,11 @@ def _native_submit_result(result: Any) -> dict[str, Any] | None:
                 include={"kind", "operations", "uncertainties"},
             )
         )
+        for operation in submission["operations"]:
+            # A Pandrator older than this field refuses it.
+            if not operation["new_turn_boundary_ids"]:
+                del operation["new_turn_boundary_ids"]
+        return submission
     if result.kind == "translation":
         translations = (
             [item.model_dump(mode="json") for item in result.translations]
@@ -724,11 +730,11 @@ def submit_dispatch_batch(
         next_actions.append(filler)
     if _is_completed(result) and run_id:
         next_actions.append(_get_next_action(run_id))
-    elif _is_accepted(result) and run_id:
+    # A running run has a batch to claim, be it the next one or this one again.
+    elif run_id and (_is_accepted(result) or result.get("run_status") == "running"):
+        # A refused batch comes back, so its ID alone would repeat an old claim.
+        lease = hashlib.sha256(arguments.lease_token.encode()).hexdigest()[:12]
         next_actions.append(
-            _claim_next_action(
-                run_id,
-                sequence=arguments.batch_id,
-            )
+            _claim_next_action(run_id, sequence=f"{arguments.batch_id}:{lease}")
         )
     return ToolOutcome(result=projected, next_actions=next_actions)

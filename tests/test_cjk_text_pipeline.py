@@ -261,7 +261,7 @@ def test_native_and_passive_subtitle_projection_match_for_japanese():
     text = "私たちは信教の自由について考えます。世界の人々と共に学ぶことが大切です。"
     values = [{"start_ms": 0, "end_ms": 14000, "text": text, "speaker": "A"}]
     settings = {"subtitle_language": "ja", "subtitle_language_defaults": True}
-    assert _finalize_dispatch_values(values, settings) == project_subtitle_display(values, settings)
+    assert _finalize_dispatch_values(values, settings)[0] == project_subtitle_display(values, settings)
 
 
 def test_audio_cpp_and_kokoro_cjk_language_aliases():

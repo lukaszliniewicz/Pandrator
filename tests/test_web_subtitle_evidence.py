@@ -1,8 +1,13 @@
 import json
+import math
+import shutil
 import subprocess
 import tempfile
 import threading
 import unittest
+import wave
+from array import array
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -1491,27 +1496,60 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
                 "/managed/source.mp4",
                 directory,
                 "excerpt",
-                1_500,
-                6_500,
+                61_500,
+                66_500,
                 ffmpeg_executable="ffmpeg-test",
                 run_func=run,
             )
         command = calls[0][0]
         self.assertEqual(output, str(Path(directory) / "excerpt.wav"))
-        self.assertEqual(command[:3], ["ffmpeg-test", "-protocol_whitelist", "file,pipe"])
-        self.assertEqual(command[3], "-format_whitelist")
-        formats = set(command[4].split(","))
+        self.assertEqual(
+            command[:5], ["ffmpeg-test", "-ss", "51.5", "-protocol_whitelist", "file,pipe"]
+        )
+        self.assertEqual(command[5], "-format_whitelist")
+        formats = set(command[6].split(","))
         self.assertIn("mov", formats)
         self.assertFalse(formats.intersection({"hls", "concat", "dash", "sdp", "rtsp"}))
         input_index = command.index("-i")
         self.assertEqual(
             command[input_index:input_index + 6],
-            ["-i", "/managed/source.mp4", "-ss", "1.5", "-t", "5"],
+            ["-i", "/managed/source.mp4", "-ss", "10", "-t", "5"],
         )
         self.assertIn("-acodec", command)
         self.assertIn("pcm_s16le", command)
         self.assertIn("aresample,loudnorm", command)
         self.assertNotIn("shell", calls[0][1])
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs FFmpeg")
+    def test_excerpt_starts_at_the_requested_moment(self):
+        # Twenty seconds of one tone, then another: the excerpt spans the change.
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.wav"
+            with wave.open(str(source), "wb") as audio:
+                audio.setnchannels(1)
+                audio.setsampwidth(2)
+                audio.setframerate(16_000)
+                for hertz in (200, 2_000):
+                    audio.writeframes(
+                        array(
+                            "h",
+                            (
+                                int(8_000 * math.sin(2 * math.pi * hertz * n / 16_000))
+                                for n in range(20 * 16_000)
+                            ),
+                        ).tobytes()
+                    )
+            excerpt = extract_audio_excerpt(source, directory, "excerpt", 18_000, 22_000)
+            with wave.open(excerpt, "rb") as audio:
+                samples = array("h", audio.readframes(audio.getnframes()))
+        self.assertEqual(4 * 16_000, len(samples))
+        # Zero crossings in each tenth of a second tell the two tones apart.
+        crossings = [
+            sum(a < 0 <= b for a, b in pairwise(samples[at : at + 1_600]))
+            for at in range(0, len(samples), 1_600)
+        ]
+        self.assertTrue(all(count < 40 for count in crossings[:20]), crossings)
+        self.assertTrue(all(count > 150 for count in crossings[20:]), crossings)
 
     def test_excerpt_reports_ffmpeg_failure_and_rejects_long_span(self):
         def run(command, **kwargs):

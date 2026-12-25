@@ -48,7 +48,7 @@ from pandrator.logic.dubbing.transcription import (
 
 from .access.contracts import AccessDenied
 from .accounts.actor_authorization import ActorAuthorizationDenied
-from .artifacts import ArtifactService, sha256_file
+from .artifacts import ArtifactService, registered_content_hash, sha256_file
 from .credentials import hydrate_stt_settings
 from .database import Database
 from .evidence_execution import EvidenceExecution
@@ -1227,7 +1227,11 @@ class SubtitleEvidenceService:
         return hashlib.sha256(encoded).hexdigest()
 
     @staticmethod
-    def _sha256_media(path: Path, cancel_event: threading.Event) -> str:
+    def _media_sha256(media: Artifact, path: Path, cancel_event: threading.Event) -> str:
+        """Identify the media, reading the whole file only if it may have changed."""
+        stored = registered_content_hash(media, path)
+        if stored is not None:
+            return stored
         digest = hashlib.sha256()
         with path.open("rb") as handle:
             while chunk := handle.read(1024 * 1024):
@@ -1557,7 +1561,7 @@ class SubtitleEvidenceService:
                             continue
                         if (
                             media.id != current_media_artifact_id
-                            and self._sha256_media(media_path, cancel_event)
+                            and self._media_sha256(media, media_path, cancel_event)
                             != expected_cache["media_sha256"]
                         ):
                             continue
@@ -1813,7 +1817,7 @@ class SubtitleEvidenceService:
                 _execution.check()
             if not source_path.is_file():
                 raise FileNotFoundError(source_path)
-            media_sha256 = self._sha256_media(source_path, cancel_event)
+            media_sha256 = self._media_sha256(media, source_path, cancel_event)
             root = Path(self.session_dir_resolver(session_id)) / "subtitle-evidence" / evidence_id
             if _execution is not None:
                 root = _execution.create_attempt(root, self.paths)

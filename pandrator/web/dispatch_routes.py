@@ -419,6 +419,7 @@ def register_dispatch_routes(app: DomainBlueprints, context: RouteContext) -> No
                     result, status_code = dispatch.retry_finalization_in_session(
                         db_session,
                         run_id=run.id,
+                        batch_id=batch_id,
                         defer_finalization=True,
                     )
                     services.idempotency.complete(
@@ -453,6 +454,7 @@ def register_dispatch_routes(app: DomainBlueprints, context: RouteContext) -> No
             return result, status_code, False, None
 
         try:
+            dispatch.check_submission(batch_id=batch_id, **body)
             result, status_code, replayed, error = database.run_immediate(accept)
             if error is not None:
                 return dispatch_error(error)
@@ -460,6 +462,7 @@ def register_dispatch_routes(app: DomainBlueprints, context: RouteContext) -> No
             if result.get("status") == "finalizing":
                 result, status_code = dispatch.finalize_pending(
                     result["run_id"],
+                    batch_id=batch_id,
                     complete=complete,
                     error_payload=error_body,
                 )

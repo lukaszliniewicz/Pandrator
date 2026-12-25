@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import re
 import tempfile
 import threading
@@ -410,6 +411,26 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
             changed_language = self._request()
             self._run(changed_language)
             self.assertEqual(5, len(self.transcription_calls))
+
+    def test_media_is_read_only_when_it_may_have_changed(self):
+        def identify() -> str:
+            return SubtitleEvidenceService._media_sha256(
+                self.media, self.media_path, threading.Event()
+            )
+
+        original = self.media_path.read_bytes()
+        with patch.object(Path, "open", side_effect=AssertionError("The media was read.")):
+            self.assertEqual(self.media.content_hash, identify())
+
+        changed = original[::-1]
+        self.media_path.write_bytes(changed)
+        later = self.media_path.stat().st_mtime + 5
+        os.utime(self.media_path, (later, later))
+        self.assertEqual(hashlib.sha256(changed).hexdigest(), identify())
+
+        self.media_path.write_bytes(original + b"more")
+        os.utime(self.media_path, (0, 0))
+        self.assertEqual(hashlib.sha256(original + b"more").hexdigest(), identify())
 
     def test_failed_candidate_is_not_reused_and_force_refresh_bypasses_cache(self):
         with self._stt_mocks()[0], self._stt_mocks()[1], self._stt_mocks()[2], self._stt_mocks()[3]:

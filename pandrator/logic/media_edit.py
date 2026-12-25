@@ -17,7 +17,7 @@ from difflib import SequenceMatcher
 from typing import Literal, TypedDict
 
 from .dubbing.subtitle_integrity import subtitle_text_integrity
-from .dubbing.text_units import join_fragments
+from .dubbing.text_units import join_words
 from .speaker_labels import normalize_speaker_label, speaker_label_candidate
 
 
@@ -620,12 +620,14 @@ class MediaCueWordCoverage(TypedDict):
 
 def media_cue_word_coverage(cue: MediaCue) -> MediaCueWordCoverage:
     """Check whether word surfaces preserve the full cue under export semantics."""
-    word_text = join_fragments(word.text for word in cue.words)
-    matches = bool(cue.words) and subtitle_text_integrity(
-        caption_to_srt((cue,)),
-        caption_to_srt((replace(cue, text=word_text),)),
-    )["matches"]
-    if matches:
+    word_text = join_words(word.text for word in cue.words)
+
+    def comparable(text: str) -> str:
+        # English joins 's to the word before it and Dutch does not, and older
+        # cues have every such word joined: none of that is missing text.
+        return caption_to_srt((replace(cue, text=re.sub(r"\s+(?=['’]\w)", "", text)),))
+
+    if cue.words and subtitle_text_integrity(comparable(cue.text), comparable(word_text))["matches"]:
         return {"status": "complete", "missing_text": "", "missing_text_truncated": False}
     # Detail is diagnostic only; the independent integrity guard above decides
     # coverage. Bound both comparison work and the returned excerpt.
