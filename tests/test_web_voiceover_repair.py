@@ -1900,9 +1900,14 @@ class VoiceoverRepairTests(unittest.TestCase):
             self.assertEqual([take.id], [item.id for item in active_takes])
 
     def _contextual_plan(
-        self, *, previous: bool = False, groups: int = 1, enabled: bool = True
+        self,
+        *,
+        previous: bool = False,
+        groups: int = 1,
+        enabled: bool = True,
+        after: int = 1,
     ) -> None:
-        """Frozen 1/1 semantic context, so a split refreshes its neighbours."""
+        """Frozen semantic context, so a split refreshes its neighbours."""
 
         self.plan(previous=previous, groups=groups, enabled=enabled)
         with self.database.session() as session:
@@ -1914,7 +1919,7 @@ class VoiceoverRepairTests(unittest.TestCase):
                     "speech_block_generation_mode": "passage",
                     "tts_context_mode": "both",
                     "performance_context_before": 1,
-                    "performance_context_after": 1,
+                    "performance_context_after": after,
                 },
             }
 
@@ -1996,8 +2001,31 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.assertEqual(3, len(passages))
         effect = result["repair_effect"]
         self.assertEqual(1, effect["remaining_late_cues"], effect)
-        # 5000 ms, less the new take and the 200 ms before it starts.
+        # 5000 ms, less the new take, about 2220 ms with the audio settings.
         self.assertEqual(2800, round(effect["remaining_worst_lag_ms"], -2))
+
+    def test_a_neighbour_is_measured_where_the_new_audio_before_it_puts_it(self):
+        """The first passage ran into the second; its new take ends in time."""
+
+        self._contextual_plan(groups=3, after=2)
+        passages = []
+
+        def synth(text, *_args, **_kwargs):
+            if not (text.startswith(self.first) and self.second in text):
+                return Sine(440).to_audio_segment(duration=1000)
+            passages.append(text)
+            # At first the second passage starts late enough to reach its cue
+            # at 15000 ms. The same length no longer does from its own start.
+            durations = (14400, 4300, 2000, 6700, 4300)
+            return Sine(440).to_audio_segment(duration=durations[len(passages) - 1])
+
+        result, _calls = self.generate(synth=synth)
+        self.assertEqual(1, result.get("repaired_blocks"), result)
+        self.assertEqual(5, len(passages))
+        effect = result["repair_effect"]
+        self.assertEqual(1, effect["remaining_late_cues"], effect)
+        # It starts at 10000 ms and lasts about 4780 with the audio settings.
+        self.assertEqual(200, round(effect["remaining_worst_lag_ms"], -2))
 
     def test_preceding_neighbour_growth_that_pushes_the_candidate_is_rejected(self):
         self._contextual_plan(previous=True)

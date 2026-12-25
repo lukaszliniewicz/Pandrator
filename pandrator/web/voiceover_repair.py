@@ -1760,16 +1760,30 @@ def repair_early_blocks(
                 if set(refreshed_context_parents.values()) - set(located):
                     # Half of an earlier split was voiced again.
                     left = None
-                for earlier in sorted(staged_neighbours):
-                    if left is None or earlier >= index:
+                preceding = sorted(item for item in staged_neighbours if item < index)
+                entries: dict[int, int] = {}
+                for earlier in preceding:
+                    if left is None:
                         break
                     try:
+                        if not entries:
+                            # The new take of one moves the start of the next.
+                            _place_group_run(
+                                groups,
+                                earlier,
+                                preceding[-1],
+                                entry_cursors[earlier],
+                                audio_settings,
+                                work,
+                                stop,
+                                entries=entries,
+                            )
                         left[earlier] = _inspected_late_cues(
                             _inspect_group(
                                 groups[earlier],
                                 earlier,
                                 groups,
-                                entry_cursors[earlier],
+                                entries[earlier],
                                 audio_settings,
                                 tts_settings,
                                 thresholds,

@@ -10,6 +10,7 @@ from sqlalchemy.orm import load_only
 from pandrator.runtime import DataPaths, PathBoundaryError
 
 from .access.contracts import AccessContext
+from .access.job_policy import job_visibility_clause
 from .database import Database
 from .generation_audio_versions import audio_version_take_ids
 from .generation_history_reads import GenerationHistoryReader
@@ -462,8 +463,8 @@ def get_generation_operation(
     ``coverage`` describes that run, and ``timing_repair`` says what the repair
     did or why it was skipped.
 
-    ``context`` is the caller's, so a queued job names only blockers that
-    caller may see.
+    ``context`` is the caller's: an operation they may not read is not found,
+    and a queued job names only blockers they may see.
     """
 
     normalized_id = _valid_id(operation_id)
@@ -472,9 +473,10 @@ def get_generation_operation(
 
     database = work.queue.database
     with database.snapshot_session() as session:
-        identity = session.execute(
-            select(Job.id, Job.kind).where(Job.id == normalized_id)
-        ).one_or_none()
+        lookup = select(Job.id, Job.kind).where(Job.id == normalized_id)
+        if context is not None:
+            lookup = lookup.where(job_visibility_clause(session, context))
+        identity = session.execute(lookup).one_or_none()
         if identity is None or identity.kind not in {
             "generation.admit",
             "generation.run",

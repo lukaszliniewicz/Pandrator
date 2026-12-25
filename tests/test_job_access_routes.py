@@ -17,7 +17,15 @@ from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
 from pandrator.web.api import create_app
-from pandrator.web.models import ApiIdempotency, Job, ResourceClaim, new_id, utcnow
+from pandrator.web.generation_topology import GenerationTopologyService
+from pandrator.web.models import (
+    ApiIdempotency,
+    GenerationRun,
+    Job,
+    ResourceClaim,
+    new_id,
+    utcnow,
+)
 from pandrator.web.projects.models import ProjectMembership
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -148,7 +156,7 @@ def job(case, *, project="a", author="editor", created_at=None, **values):
     with case.database.immediate_session() as session:
         row = Job(
             id=identifier,
-            kind="future.synthetic",
+            kind=values.pop("kind", "future.synthetic"),
             workspace_id=case.team if root else case.personal[case.users[author]],
             project_id=root.project_id if root else None,
             session_id=root.id if root else None,
@@ -169,6 +177,23 @@ def job(case, *, project="a", author="editor", created_at=None, **values):
     return identifier
 
 
+def generation_run(case, root):
+    plan = GenerationTopologyService(case.database, case.services.jobs).create_plan(
+        root.id, source_revision_id=None, settings={}, segments=[{"text": "One sentence."}]
+    )
+    with case.database.immediate_session() as session:
+        run = GenerationRun(
+            session_id=root.id,
+            sequence_number=1,
+            plan_revision_id=plan["active_revision_id"],
+            status="completed",
+            settings_snapshot_json={},
+        )
+        session.add(run)
+        session.flush()
+        return run.id
+
+
 def error(response):
     data = response.get_json()["error"]
     assert data.pop("request_id")
@@ -187,6 +212,27 @@ def test_generic_http_detail_and_events_match_hidden_with_missing(case, suffix):
     missing = editor.client.get("/api/v1/" + suffix.format(id=new_id()), headers=editor.headers)
     assert error(denied) == error(missing)
     assert denied.status_code == 404
+
+
+def test_generation_operation_and_coverage_match_hidden_with_missing(case):
+    editor = credential(case, "editor")
+
+    def ask(path):
+        return editor.client.get(f"/api/v1/{path}", headers=editor.headers)
+
+    own, hidden = (
+        job(case, project=project, kind="generation.admit") for project in ("a", "b")
+    )
+    assert ask(f"generation-operations/{own}").status_code == 200
+    denied = ask(f"generation-operations/{hidden}")
+    assert denied.status_code == 404
+    assert error(denied) == error(ask(f"generation-operations/{new_id()}"))
+
+    own_run, hidden_run = (generation_run(case, root) for root in (case.a, case.b))
+    assert ask(f"generation-runs/{own_run}/coverage").status_code == 200
+    denied = ask(f"generation-runs/{hidden_run}/coverage")
+    assert denied.status_code == 404
+    assert error(denied) == error(ask(f"generation-runs/{new_id()}/coverage"))
 
 
 def test_lists_and_snapshot_scope_before_limit_even_with_broader_workspace_grant(case):
