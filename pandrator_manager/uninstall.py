@@ -1090,8 +1090,8 @@ def _retire_cleanup_runtime(
                 "ping 127.0.0.1 -n 2 >nul",
                 "goto retry",
                 ":done",
-                'del /f /q "%~f0" >nul 2>&1',
-                'rmdir "%PANDRATOR_CLEANUP_DIRECTORY%" >nul 2>&1',
+                # One line: cmd cannot read another once the script is gone.
+                '(del /f /q "%~f0" & rmdir "%PANDRATOR_CLEANUP_DIRECTORY%") >nul 2>&1',
                 "",
             )
         )
@@ -1123,15 +1123,12 @@ def _retire_cleanup_runtime(
         environment = dict(os.environ)
         environment["PANDRATOR_CLEANUP_EXECUTABLE"] = str(executable)
         environment["PANDRATOR_CLEANUP_DIRECTORY"] = str(script.parent)
+        # A string, not a list: Python would escape the inner quotes with
+        # backslashes, which cmd does not understand.
         subprocess.Popen(
-            [
-                environment.get("COMSPEC", "cmd.exe"),
-                "/d",
-                "/s",
-                "/c",
-                f'call "{script}"',
-            ],
-            cwd=str(script.parent),
+            f'"{environment.get("COMSPEC", "cmd.exe")}" /d /s /c "call "{script}""',
+            # Windows does not remove a folder that a process works in.
+            cwd=os.environ.get("SystemRoot") or layout.workspace.anchor,
             env=environment,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -1548,16 +1545,13 @@ def clear_uninstall_status(
         uninstall_status_path(layout, operation_id).unlink()
     except FileNotFoundError:
         pass
-    for path in (
-        _cleanup_launcher_path(layout, operation_id),
-        _cleanup_script_path(layout, operation_id),
-    ):
-        try:
-            path.unlink()
-        except OSError:
-            # A running Windows cleanup image remains locked briefly. Its
-            # bounded self-delete script removes it after this process exits.
-            pass
+    try:
+        _cleanup_launcher_path(layout, operation_id).unlink(missing_ok=True)
+        _cleanup_script_path(layout, operation_id).unlink(missing_ok=True)
+    except OSError:
+        # A running Windows cleanup image remains locked briefly. Its script
+        # waits for it, then removes it, itself and the folder.
+        pass
     try:
         root.rmdir()
     except OSError:

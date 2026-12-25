@@ -589,16 +589,16 @@ def component_runtime_spec(
             ),
         )
     if component_id == "rvc":
-        script = root / ("run.bat" if os.name == "nt" else "run.sh")
         executable = (
             Path(os.environ.get("ComSpec", r"C:\Windows\System32\cmd.exe"))
             if os.name == "nt"
             else Path("/bin/bash")
         )
         prefix = (
-            ("/d", "/s", "/c", str(script))
+            # Relative to cwd: cmd would drop the quotes of a path with spaces.
+            ("/d", "/s", "/c", r".\run.bat")
             if os.name == "nt"
-            else (str(script),)
+            else (str(root / "run.sh"),)
         )
         return ManagedProcessSpec(
             service_id="audio.rvc",
