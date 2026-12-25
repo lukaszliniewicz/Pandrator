@@ -120,6 +120,11 @@ def _statement_head(statement: str) -> str:
     return statement.lstrip()[:16].upper()
 
 
+# After a failed sync, how long a commit waits for readers that keep its changes
+# from being stored in the database file.
+STORE_WAIT_SECONDS = 5.0
+
+
 class _LogSync:
     """Put committed transactions on disk after the write lock is free.
 
@@ -193,10 +198,20 @@ class _LogSync:
 
     def _store(self) -> None:
         """Copy every committed change into the database file and sync that."""
+        deadline = time.monotonic() + STORE_WAIT_SECONDS
         with closing(sqlite3.connect(self.database, timeout=0, isolation_level=None)) as connection:
-            busy, in_log, copied = connection.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
-        if busy or copied != in_log:
-            raise sqlite3.OperationalError("disk I/O error: earlier changes are not on disk yet")
+            while True:
+                busy, in_log, copied = connection.execute(
+                    "PRAGMA wal_checkpoint(PASSIVE)"
+                ).fetchone()
+                if not busy and copied == in_log:
+                    return
+                # A longer read or another checkpoint is in the way.
+                if time.monotonic() >= deadline:
+                    raise sqlite3.OperationalError(
+                        "disk I/O error: earlier changes are not on disk yet"
+                    )
+                time.sleep(0.05)
 
     def _sync(self) -> None:
         try:

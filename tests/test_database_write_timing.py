@@ -336,6 +336,27 @@ def test_a_failed_sync_stores_the_change_in_the_database(database, disk, caplog)
     assert (disk.syncs, rows(database)) == (2, 2)
 
 
+def test_a_change_waits_for_a_reader_before_it_counts_as_not_stored(database, disk, caplog):
+    reader = sqlite3.connect(database.path, isolation_level=None, check_same_thread=False)
+    reader.execute("BEGIN")
+    reader.execute("SELECT count(*) FROM notes").fetchone()
+    done = threading.Timer(0.3, reader.rollback)
+
+    def fail_beside_a_reader():
+        done.start()
+        broken_disk()
+
+    disk.during = fail_beside_a_reader
+    try:
+        with database.immediate_session() as session:
+            insert(session, "committed")
+        assert stored_rows(database) == 1
+        assert "could not be stored on disk" not in caplog.text
+    finally:
+        done.join(5)
+        reader.close()
+
+
 def test_a_failing_disk_refuses_the_next_change(database, disk, monkeypatch, caplog):
     def fail():
         raise sqlite3.OperationalError("disk I/O error")
