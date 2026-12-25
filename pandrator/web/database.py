@@ -133,14 +133,30 @@ class _LogSync:
     A sync covers every commit made before it began, so threads that wait for
     the same disk share one. Checkpoints keep their own order: SQLite syncs the
     log before it copies pages out of it, and the database before it reuses it.
+
+    A sync that fails is not repeated: Linux may report the next one as done
+    although the data never arrived. The changes are written afresh instead,
+    into the database (``_store``). If that fails as well, further changes are
+    refused until it works (``require_working_disk``).
     """
 
-    def __init__(self, database: Path) -> None:
-        self._log = f"{database}-wal"
+    def __init__(self) -> None:
+        # The file as SQLite names it: a linked database has its log beside the
+        # target. Set by the connection that opens it.
+        self.database = ""
         self._count_lock = threading.Lock()
         self._sync_lock = threading.Lock()
         self._committed = 0
         self._synced = 0
+        self._failed = False
+
+    def require_working_disk(self) -> None:
+        """Refuse a change that is not committed yet while an earlier one is not stored."""
+        if not self._failed:
+            return
+        with self._sync_lock:
+            if self._failed:
+                self._put_on_disk()
 
     def __call__(self) -> None:
         with self._count_lock:
@@ -152,18 +168,41 @@ class _LogSync:
             with self._count_lock:
                 covered = self._committed
             try:
-                self._sync()
-            except OSError:
+                self._put_on_disk()
+            except sqlite3.Error:
                 # The transaction is committed and others can see it, so an error
-                # here would have callers undo files that belong to it. SQLite's
-                # own next checkpoint fails on the same disk.
+                # here would have callers undo files that belong to it. The next
+                # change gets the error, before it is committed.
                 logger.exception("A commit could not be stored on disk")
             else:
                 self._synced = covered
 
+    def _put_on_disk(self) -> None:
+        if not self._failed:
+            try:
+                self._sync()
+                return
+            except OSError:
+                self._failed = True
+                logger.warning(
+                    "The database log could not be synced; storing the changes in the database",
+                    exc_info=True,
+                )
+        self._store()
+        self._failed = False
+
+    def _store(self) -> None:
+        """Copy every committed change into the database file and sync that."""
+        with closing(sqlite3.connect(self.database, timeout=0, isolation_level=None)) as connection:
+            busy, in_log, copied = connection.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+        if busy or copied != in_log:
+            raise sqlite3.OperationalError("disk I/O error: earlier changes are not on disk yet")
+
     def _sync(self) -> None:
         try:
-            descriptor = os.open(self._log, os.O_RDWR | getattr(os, "O_BINARY", 0))
+            descriptor = os.open(
+                f"{self.database}-wal", os.O_RDWR | getattr(os, "O_BINARY", 0)
+            )
         except FileNotFoundError:
             # The last connection to close moved the log into the database.
             return
@@ -190,20 +229,23 @@ class _TimedConnection(sqlite3.Connection):
     _synced_changes: int = 0
 
     def commit(self) -> None:
+        changes = self.total_changes
+        log_sync = self.log_sync if self.durable and changes != self._synced_changes else None
+        if log_sync is not None:
+            log_sync.require_working_disk()
         super().commit()
         _close_write_measurement(self, "commit")
-        changes = self.total_changes
-        if changes == self._synced_changes:
-            return
         self._synced_changes = changes
-        if self.log_sync is not None and self.durable:
+        if log_sync is not None:
             started = time.perf_counter()
-            self.log_sync()
+            log_sync()
             _log_slow_disk((time.perf_counter() - started) * 1000.0)
 
     def rollback(self) -> None:
         try:
             super().rollback()
+            # The counter keeps undone changes, and there is nothing to store.
+            self._synced_changes = self.total_changes
         finally:
             _close_write_measurement(self, "rollback")
 
@@ -292,7 +334,7 @@ def create_database_engine(
     write_wait_ms: int = WRITE_WAIT_MS,
 ) -> Engine:
     path.parent.mkdir(parents=True, exist_ok=True)
-    log_sync = _LogSync(path)
+    log_sync = _LogSync()
     engine = create_engine(
         sqlite_url(path),
         future=True,
@@ -315,6 +357,7 @@ def create_database_engine(
                 if str(journal_mode).lower() == "wal":
                     # Only with a log: a rollback journal needs the default, FULL.
                     cursor.execute("PRAGMA synchronous = NORMAL")
+                    log_sync.database = cursor.execute("PRAGMA database_list").fetchone()[2]
                     dbapi_connection.log_sync = log_sync
                 cursor.execute(f"PRAGMA journal_size_limit = {int(WAL_SIZE_LIMIT_BYTES)}")
                 cursor.execute(f"PRAGMA busy_timeout = {int(write_wait_ms)}")

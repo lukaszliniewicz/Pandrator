@@ -11,6 +11,7 @@ import time
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from pandrator.web import database as database_module
 from pandrator.web.api import create_app
@@ -222,6 +223,21 @@ def disk(database, monkeypatch):
     return disk
 
 
+def log_sync(database):
+    with database.engine.connect() as connection:
+        return connection.connection.driver_connection.log_sync
+
+
+def wait_for_commits(sync, count: int) -> bool:
+    """Until this many commits have joined the queue for the disk."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if sync._committed >= count:
+            return True
+        time.sleep(0.01)
+    return False
+
+
 def rows(database) -> int:
     with contextlib.closing(sqlite3.connect(database.path)) as reader:
         return reader.execute("SELECT count(*) FROM notes").fetchone()[0]
@@ -270,20 +286,109 @@ def test_a_commit_returns_only_after_its_data_is_on_disk(database, disk):
     assert disk.syncs == 3
 
 
-def test_a_failed_sync_does_not_make_a_commit_look_undone(database, disk, caplog):
-    def broken():
-        raise OSError("the disk is gone")
+def test_a_linked_database_syncs_the_log_beside_its_target(tmp_path, monkeypatch):
+    target = tmp_path / "elsewhere" / "real.sqlite3"
+    target.parent.mkdir()
+    link = tmp_path / "pandrator.sqlite3"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("this account may not create links")
+    synced = []
+    monkeypatch.setattr(
+        database_module.os, "fsync", lambda descriptor: synced.append(os.fstat(descriptor))
+    )
+    linked = Database(link)
+    try:
+        with linked.session() as session:
+            session.execute(text("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)"))
+        with linked.immediate_session() as session:
+            insert(session, "kept")
+        log = max((link, target), key=lambda file: os.path.exists(f"{file}-wal"))
+        assert synced and os.path.samestat(synced[-1], os.stat(f"{log}-wal"))
+    finally:
+        linked.dispose()
 
-    disk.during = broken
+
+def broken_disk():
+    raise OSError("the disk is gone")
+
+
+def stored_rows(database) -> int:
+    """What the database file holds on its own, without the log."""
+    uri = f"{database.path.as_uri()}?immutable=1"
+    with contextlib.closing(sqlite3.connect(uri, uri=True)) as reader:
+        return reader.execute("SELECT count(*) FROM notes").fetchone()[0]
+
+
+def test_a_failed_sync_stores_the_change_in_the_database(database, disk, caplog):
+    disk.during = broken_disk
     with database.immediate_session() as session:
         insert(session, "committed")
-    assert "could not be stored on disk" in caplog.text
-    assert rows(database) == 1
-    # The next commit tries again, for both.
+    # Another sync could claim success for data that never arrived.
+    assert disk.syncs == 1
+    assert stored_rows(database) == 1
+    assert "could not be stored on disk" not in caplog.text
+    # The log is trusted again afterwards.
     disk.during = lambda: None
     with database.immediate_session() as session:
         insert(session, "next")
-    assert disk.syncs == 2
+    assert (disk.syncs, rows(database)) == (2, 2)
+
+
+def test_a_failing_disk_refuses_the_next_change(database, disk, monkeypatch, caplog):
+    def fail():
+        raise sqlite3.OperationalError("disk I/O error")
+
+    disk.during = broken_disk
+    with monkeypatch.context() as failing:
+        failing.setattr(log_sync(database), "_store", fail)
+        # Already committed and visible: an error now would look like an undo.
+        with database.immediate_session() as session:
+            insert(session, "committed")
+        assert "could not be stored on disk" in caplog.text
+        for transaction in (database.immediate_session, database.session):
+            with pytest.raises(OperationalError, match="disk I/O error"):
+                with transaction() as session:
+                    insert(session, "refused")
+        assert rows(database) == 1
+        # Reading still works.
+        with database.session() as session:
+            assert session.scalar(text("SELECT count(*) FROM notes")) == 1
+    disk.during = lambda: None
+    with database.immediate_session() as session:
+        insert(session, "after the repair")
+    assert rows(database) == 2
+
+
+def test_a_commit_that_waited_behind_a_failed_sync_does_not_trust_its_own(
+    database, disk, monkeypatch, caplog
+):
+    sync = log_sync(database)
+    before = sync._committed
+
+    def fail():
+        raise sqlite3.OperationalError("disk I/O error")
+
+    def write(body):
+        with database.immediate_session() as session:
+            insert(session, body)
+
+    second = threading.Thread(target=write, args=("second",))
+
+    def fail_once_both_wait():
+        disk.during = lambda: None
+        second.start()
+        assert wait_for_commits(sync, before + 2)
+        broken_disk()
+
+    disk.during = fail_once_both_wait
+    monkeypatch.setattr(sync, "_store", fail)
+    write("first")
+    second.join(20)
+    assert not second.is_alive()
+    assert disk.syncs == 1
+    assert caplog.text.count("A commit could not be stored on disk") == 2
 
 
 def test_only_a_durable_change_waits_for_the_disk(database, disk):
@@ -305,6 +410,8 @@ def test_only_a_durable_change_waits_for_the_disk(database, disk):
 
 def test_commits_that_wait_together_share_one_sync(database, disk):
     first_sync, disk_is_free = threading.Event(), threading.Event()
+    sync = log_sync(database)
+    before = sync._committed
 
     def busy_disk():
         first_sync.set()
@@ -322,15 +429,13 @@ def test_commits_that_wait_together_share_one_sync(database, disk):
     followers = [threading.Thread(target=write, args=(index,)) for index in range(6)]
     for thread in followers:
         thread.start()
-    # All six are committed while the disk still works on the first.
-    assert wait_for_rows(database, 7)
+    # All six wait for the disk while it still works on the first.
+    assert wait_for_commits(sync, before + 7)
     disk_is_free.set()
     for thread in (leader, *followers):
         thread.join(20)
         assert not thread.is_alive()
-    # A follower counts its commit just after others can see it, so one of them
-    # may miss the shared sync; six syncs of their own would be the old cost.
-    assert 2 <= disk.syncs <= 3
+    assert disk.syncs == 2
 
 
 def test_a_slow_disk_is_logged_apart_from_the_lock(database, disk, monkeypatch, caplog):

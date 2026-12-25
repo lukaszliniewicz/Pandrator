@@ -18,8 +18,10 @@ from .database import Database, is_sqlite_busy
 from .models import Job, StorageReservation
 
 _MIN_HEADROOM_BYTES = 16 * 1024 * 1024
+# How long one try waits for the lock before it looks at the job and the disk again.
+_LOCK_TRY_MS = 10_000
 # Free space measured longer ago than this is measured again before it is trusted.
-_MEASUREMENT_MAX_AGE_MS = 10_000
+_MEASUREMENT_MAX_AGE_SECONDS = 1.0
 
 
 @dataclass(frozen=True)
@@ -152,12 +154,19 @@ class StorageAdmission:
             # A busy database can hold this up for minutes, while other jobs fill
             # the disk, so each round measures again.
             measured = _measure(groups)
-            remaining_ms = max(0, int((deadline - time.monotonic()) * 1000))
+            measured_at = time.monotonic()
+            remaining_ms = max(0, int((deadline - measured_at) * 1000))
             try:
                 with self._database.immediate_session(
-                    busy_timeout_ms=min(_MEASUREMENT_MAX_AGE_MS, remaining_ms)
+                    busy_timeout_ms=min(_LOCK_TRY_MS, remaining_ms)
                 ) as unit:
-                    return self._acquire(unit, lease, measured, preserve_existing)
+                    age = time.monotonic() - measured_at
+                    # The last round does not wait for the lock, so it always counts.
+                    if age <= _MEASUREMENT_MAX_AGE_SECONDS or remaining_ms == 0:
+                        return self._acquire(unit, lease, measured, preserve_existing)
+                # The lock came after a wait. Let it go, measure, and take it again:
+                # it is free now, and nobody waits for the disk behind it.
+                continue
             except Exception as error:
                 if not is_sqlite_busy(error) or time.monotonic() >= deadline:
                     raise

@@ -271,7 +271,7 @@ def disk(monkeypatch):
 
     disk = Disk()
     monkeypatch.setattr(storage_admission, "shutil", disk)
-    monkeypatch.setattr(storage_admission, "_MEASUREMENT_MAX_AGE_MS", 50)
+    monkeypatch.setattr(storage_admission, "_LOCK_TRY_MS", 50)
     return disk
 
 
@@ -306,6 +306,21 @@ def test_a_reservation_measures_the_disk_again_after_a_wait(database, disk):
     )
     holders[0].join(10)
     # Held until there is space, not started on the figure from before the wait.
+    assert (job.status, job.error_code) == ("queued", "storage_pressure")
+
+
+def test_a_reservation_measures_again_when_one_long_wait_gets_the_lock(
+    database, disk, monkeypatch
+):
+    monkeypatch.setattr(storage_admission, "_LOCK_TRY_MS", 10_000)
+    monkeypatch.setattr(storage_admission, "_MEASUREMENT_MAX_AGE_SECONDS", 0.1)
+    database.write_wait_ms = 10_000
+    holders = []
+    _worker, job = run_job(
+        database,
+        reserving(database, lambda _blocker: setattr(disk, "free", FULL_DISK), holders),
+    )
+    holders[0].join(5)
     assert (job.status, job.error_code) == ("queued", "storage_pressure")
 
 
