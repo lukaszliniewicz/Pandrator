@@ -316,6 +316,52 @@ test('manager shows and controls a running optional engine', async ({
   ).toBeVisible();
 });
 
+test('a first installation says which extra it went on without', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  const operation = {
+    id: 'op-first-install',
+    kind: 'install',
+    state: 'succeeded',
+    progress: 1,
+    error_message: null,
+    created_at: '2026-12-25T12:00:00Z',
+    recovery: {
+      left_out: {
+        kokoro: {
+          code: 'runtimeerror',
+          message: 'Kokoro stopped while it was being set up (exit code 1).'
+        }
+      }
+    }
+  };
+  await page.route('**/v1/operations', (route) =>
+    fulfillJson(route, { items: [operation] })
+  );
+  await page.route('**/v1/application/launch', (route) =>
+    fulfillJson(route, { launch_url: 'http://127.0.0.1:9/launched' })
+  );
+  await page.goto('/recovery');
+  await expect(page.locator('[data-component-id="kokoro"]')).toBeAttached();
+
+  // As if this page had started that installation.
+  await page.evaluate(
+    `pendingInstallOperationId = '${operation.id}'; finishPendingInstall()`
+  );
+  const message = page.locator('#message');
+  await expect(message).toContainText('Pandrator is installed and running.');
+  await expect(message).toContainText(
+    'Kokoro was not installed: Kokoro stopped while it was being set up'
+  );
+  expect(new URL(page.url()).pathname).toBe('/recovery');
+
+  await page.getByRole('tab', { name: 'Activity' }).click();
+  await expect(page.locator('#activity')).toContainText(
+    'Kokoro was not installed'
+  );
+});
+
 test('Pandrator refreshes and controls the same engine state', async ({
   page
 }) => {

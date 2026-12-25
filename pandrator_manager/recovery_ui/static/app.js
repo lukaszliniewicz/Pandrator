@@ -2140,6 +2140,18 @@ function activityLabel(event) {
   return labels[event.event_type] || stateLabel(event.event_type);
 }
 
+// What a first installation went on without, and why; empty otherwise.
+function leftOutMessage(operation) {
+  return Object.entries(operation.recovery?.left_out || {})
+    .map(([id, error]) => {
+      const label =
+        snapshot.components.find((item) => item.definition?.id === id)
+          ?.definition.label || stateLabel(id);
+      return `${label} was not installed: ${error?.message || "no reason was given"}`;
+    })
+    .join(" ");
+}
+
 function renderActivity() {
   const root = byId("activity");
   clear(root);
@@ -2157,7 +2169,7 @@ function renderActivity() {
   const operations = snapshot.operations.map((operation) => ({
     label: `${stateLabel(operation.kind)} · ${stateLabel(operation.state)} · ${Math.round(operation.progress * 100)}%`,
     created_at: operation.created_at,
-    error: operation.error_message || "",
+    error: operation.error_message || leftOutMessage(operation),
   }));
   const combined = [...events, ...operations]
     .sort(
@@ -2397,6 +2409,15 @@ async function finishPendingInstall() {
       method: "POST",
       body: JSON.stringify({}),
     });
+    const missing = leftOutMessage(operation);
+    if (missing) {
+      // Stay here: this page is where it can be tried again.
+      showMessage(
+        `Pandrator is installed and running. ${missing}${accessWarning}`,
+        true,
+      );
+      return;
+    }
     if (result.launch_url) {
       window.location.assign(result.launch_url);
       return;

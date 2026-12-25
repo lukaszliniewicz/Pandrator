@@ -53,6 +53,14 @@ TORCH_INDEXES = {
     "cuda-aarch64": "https://download.pytorch.org/whl/cu129",
     "rocm": "https://download.pytorch.org/whl/rocm6.4",
 }
+# Kokoro's Japanese needs pyopenjtalk, which PyPI has only as source; building
+# it takes a C++ compiler that an ordinary Windows computer does not have.
+WINDOWS_PYOPENJTALK = (
+    "pyopenjtalk @ https://raw.githubusercontent.com/lukaszliniewicz/Pandrator/"
+    "addf6b91d51eb5bbb0b46a11601ff76a57442bf9/vendor/wheels/"
+    "pyopenjtalk-0.4.1-cp311-cp311-win_amd64.whl"
+    "#sha256=e8bf8d7feb382a58fcc5cd18ab00246b1e1964737373872eda82ea1c2254beee"
+)
 
 
 def _run(command: list[str]) -> None:
@@ -106,6 +114,12 @@ def _install(backend: str, fingerprint: str) -> None:
         index = None if backend == "metal" else TORCH_INDEXES["cpu"]
 
     _run([sys.executable, "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"])
+    if (
+        sys.platform == "win32"
+        and machine in {"amd64", "x86_64"}
+        and sys.version_info[:2] == (3, 11)
+    ):
+        _run([sys.executable, "-m", "pip", "install", WINDOWS_PYOPENJTALK])
     command = [
         sys.executable,
         "-m",

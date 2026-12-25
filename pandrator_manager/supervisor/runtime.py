@@ -575,8 +575,10 @@ class ProcessSupervisor:
             service_id=spec.service_id,
         )
         deadline = time.monotonic() + spec.startup_timeout_seconds
+        exit_code: int | None = None
         while time.monotonic() < deadline:
-            if process.poll() is not None:
+            exit_code = process.poll()
+            if exit_code is not None:
                 break
             health = self._health(spec)
             if health.state == HealthState.HEALTHY:
@@ -607,6 +609,9 @@ class ProcessSupervisor:
         raise RuntimeError(
             f"{spec.label} did not become healthy before its startup timeout. "
             f"See {log_path}."
+            if exit_code is None
+            else f"{spec.label} stopped while it was being set up or started "
+            f"(exit code {exit_code}). The reason is at the end of {log_path}."
         )
 
     def start(self, service_id: str) -> ManagedService:

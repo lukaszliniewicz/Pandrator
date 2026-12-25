@@ -384,6 +384,28 @@ class SupervisorIntegrationTests(unittest.TestCase):
                 supervisor.start(spec.service_id)
             self.assertIsNone(supervisor.snapshot()[0].process)
 
+    def test_a_service_that_ends_during_startup_is_not_called_slow(self):
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            supervisor = ProcessSupervisor(
+                application.context,
+                application.store,
+                manager_instance_id="manager-test",
+            )
+            spec = fake_http_spec(directory, port=free_port()).model_copy(
+                update={
+                    "executable": sys.executable,
+                    "arguments": ("-c", "raise SystemExit(3)"),
+                    "startup_timeout_seconds": 30,
+                }
+            )
+            supervisor.register(spec)
+            with self.assertRaisesRegex(
+                RuntimeError, r"stopped while .* \(exit code 3\).*\.log"
+            ) as raised:
+                supervisor.start(spec.service_id)
+            self.assertNotIn("timeout", str(raised.exception))
+
     def test_live_unhealthy_service_restarts_with_backoff_policy(self):
         with tempfile.TemporaryDirectory() as directory:
             application = create_application(directory)
