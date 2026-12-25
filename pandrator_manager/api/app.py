@@ -10,7 +10,8 @@ import sqlite3
 import subprocess
 import threading
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
+from datetime import datetime, timezone
 from functools import wraps
 from io import BytesIO
 from pathlib import Path
@@ -44,7 +45,7 @@ from ..auth import (
 )
 from ..diagnostics import build_diagnostic_bundle
 from ..errors import ManagerError, NotFoundError
-from ..models import API_VERSION, ManagedProcessSpec
+from ..models import API_VERSION, HealthState, ManagedProcessSpec, ManagedService
 from ..network import (
     EndpointExposure,
     NetworkConfiguration,
@@ -60,6 +61,7 @@ from ..runtime_specs import (
     PANDRATOR_WORKER_SERVICES,
     pandrator_runtime_specs,
 )
+from ..state.store import RESTART_MEMORY, SERVICE_RESTARTED
 from ..supervisor import ProcessSupervisor
 from .openapi import build_openapi
 from .schemas import (
@@ -940,6 +942,33 @@ def create_api(
     def status():
         return jsonify(application.status().model_dump(mode="json"))
 
+    def service_entries(services: Iterable[ManagedService]) -> list[dict]:
+        """Serialise services, saying which were last restarted unasked, and why."""
+
+        restarts = application.store.latest_service_events(
+            SERVICE_RESTARTED,
+            since=datetime.now(timezone.utc) - RESTART_MEMORY,
+        )
+        entries = []
+        for service in services:
+            event = restarts.get(service.id)
+            entries.append(
+                {
+                    **service.model_dump(mode="json"),
+                    # Added to the response only: an older Manager could not
+                    # read a stored record with a field it does not know.
+                    "last_unrequested_restart": (
+                        {
+                            "at": event.created_at.isoformat(),
+                            "reason": str(event.payload.get("reason") or ""),
+                        }
+                        if event is not None
+                        else None
+                    ),
+                }
+            )
+        return entries
+
     @api.get("/v1/inventory")
     def inventory():
         return jsonify(
@@ -952,10 +981,7 @@ def create_api(
             },
             status=application.status().model_dump(mode="json"),
             components=application.list_components(),
-            services=[
-                service.model_dump(mode="json")
-                for service in supervisor.snapshot()
-            ],
+            services=service_entries(supervisor.snapshot()),
         )
 
     @api.get("/v1/capabilities")
@@ -1040,12 +1066,7 @@ def create_api(
 
     @api.get("/v1/services")
     def services():
-        return jsonify(
-            items=[
-                service.model_dump(mode="json")
-                for service in supervisor.snapshot()
-            ]
-        )
+        return jsonify(items=service_entries(supervisor.snapshot()))
 
     @api.get("/v1/services/<service_id>")
     def service(service_id: str):
@@ -1062,7 +1083,7 @@ def create_api(
                 "Managed service was not found.",
                 {"service_id": service_id},
             )
-        return jsonify(item.model_dump(mode="json"))
+        return jsonify(service_entries([item])[0])
 
     def application_snapshot() -> dict:
         component = next(
@@ -1132,11 +1153,11 @@ def create_api(
                 else None
             ),
             "browser_url": application_exposure_state["value"].browser_base_url,
-            "services": [
-                service.model_dump(mode="json")
+            "services": service_entries(
+                service
                 for service in (api_service, mcp_service, *worker_services)
                 if service is not None
-            ],
+            ),
         }
 
     def emit_application_event(
@@ -1378,7 +1399,13 @@ def create_api(
     @lifecycle_guard("launch")
     def launch_url() -> str:
         current = application_snapshot()
-        if not current["running"] or not current["healthy"]:
+        # A slow API is still there to be opened; there is nothing to start.
+        slow = current["worker_capacity"]["ready"] and any(
+            item.get("id") == PANDRATOR_API_SERVICE
+            and (item.get("health") or {}).get("state") == HealthState.DEGRADED
+            for item in current["services"]
+        )
+        if not current["running"] or not (current["healthy"] or slow):
             current = start_application()
         endpoint = str(current.get("endpoint") or "").rstrip("/")
         if not endpoint:
@@ -2059,14 +2086,14 @@ def create_api(
                     details,
                     409,
                 ) from error
-            results.append(service.model_dump(mode="json"))
+            results.append(service)
             application.context.event_sink.emit(
                 "runtime.action_completed",
                 {"action": service_action, "service_id": service_id},
                 component_id=service.component_id,
                 service_id=service_id,
             )
-        return jsonify(items=results)
+        return jsonify(items=service_entries(results))
 
     @api.post("/v1/runtime/start")
     @idempotent

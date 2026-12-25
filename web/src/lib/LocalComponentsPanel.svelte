@@ -101,7 +101,12 @@
     desired_running: boolean;
     endpoint?: string | null;
     process?: { pid: number } | null;
-    health?: { state: string; message?: string } | null;
+    health?: {
+      state: string;
+      message?: string;
+      details?: { since?: string };
+    } | null;
+    last_unrequested_restart?: { at: string; reason: string } | null;
   };
   type DoctorCheck = {
     id: string;
@@ -504,6 +509,13 @@
         service.component_id === component.definition.id
     );
 
+  const slowLabel = (service: Service) => {
+    const since = service.health?.details?.since;
+    return since
+      ? `Slow to answer since ${new Date(since).toLocaleTimeString([], { timeStyle: 'short' })}`
+      : 'Slow to answer';
+  };
+
   const runtimeStateFor = (component: Component, service?: Service) => {
     const health = service?.health?.state ?? 'unknown';
     let state: string = component.inspection.state;
@@ -512,7 +524,7 @@
       const runningStates: Record<string, { state: string; label: string }> = {
         healthy: { state: 'running', label: 'Running' },
         starting: { state: 'starting', label: 'Starting' },
-        degraded: { state: 'degraded', label: 'Running with warnings' },
+        degraded: { state: 'degraded', label: slowLabel(service) },
         unhealthy: { state: 'unhealthy', label: 'Not responding' },
         failed: { state: 'failed', label: 'Failed' }
       };
@@ -1127,6 +1139,18 @@
                             ? ` · port ${component.definition.default_port}`
                             : ''}
                         </div>
+                        {#if service?.last_unrequested_restart}
+                          <div class="muted mt-1 text-xs">
+                            Restarted automatically on {new Date(
+                              service.last_unrequested_restart.at
+                            ).toLocaleString([], {
+                              dateStyle: 'medium',
+                              timeStyle: 'short'
+                            })}{service.last_unrequested_restart.reason
+                              ? `: ${service.last_unrequested_restart.reason}`
+                              : ''}
+                          </div>
+                        {/if}
                         {#if installedVersion || installedRevision}
                           <div class="muted mt-1 text-xs">
                             {#if installedVersion}<span

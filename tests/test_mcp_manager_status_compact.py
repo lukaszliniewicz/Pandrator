@@ -19,7 +19,7 @@ from pandrator_mcp.schemas import TOOL_INPUT_MODELS
 from pandrator_mcp.schemas.manager import ManagerStatusInput
 from pandrator_mcp.server import build_server
 from pandrator_mcp.settings import McpSettings
-from pandrator_mcp.tools.manager import manager_status
+from pandrator_mcp.tools.manager import _runtime_projection, manager_status
 
 
 def _component_inventory() -> list[dict]:
@@ -65,6 +65,23 @@ def _status_payload() -> dict:
         },
         "health": {"status": "healthy", "protocol_version": "1"},
     }
+
+
+class RuntimeProjectionTests(unittest.TestCase):
+    def test_runtime_services_say_when_and_why_they_were_restarted(self):
+        restart = {"at": "2026-12-24T10:00:00+00:00", "reason": "No answer for 120 seconds."}
+        projected = _runtime_projection(
+            {
+                "items": [
+                    {"id": "pandrator.api", "last_unrequested_restart": restart},
+                    {"id": "pandrator.worker", "last_unrequested_restart": None},
+                ]
+            },
+            action="start",
+            runtime_target="services",
+        )["services"]
+        self.assertEqual(restart, projected[0]["last_unrequested_restart"])
+        self.assertIsNone(projected[1]["last_unrequested_restart"])
 
 
 class ManagerStatusCompactTests(unittest.TestCase):

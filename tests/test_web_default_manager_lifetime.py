@@ -273,3 +273,41 @@ def test_catalogue_owned_retirement_failure_retries_without_retiring_borrowers(
             borrowed.assert_live()
     finally:
         native_close()
+
+
+@pytest.mark.parametrize("state", ["degraded", "stopped", "unhealthy"])
+def test_managed_hydration_accepts_a_slow_service_only(
+    borrowed: BorrowedResources, manager_http: LocalHttp, state: str
+) -> None:
+    manager_http.body = (
+        '{"id":"tts.xtts","endpoint":"http://127.0.0.1:9123","health":{"state":"%s"}}' % state
+    ).encode()
+    settings = {
+        "service": "XTTS",
+        "preview_service_id": "xtts",
+        "provider_configs": [
+            {"id": "xtts", "connection_mode": "managed_local", "managed_service_id": "tts.xtts"}
+        ],
+    }
+    proxy = LocalManagerProxy()
+    try:
+        with (
+            mock.patch("pandrator.web.manager_proxy.LocalManagerProxy", return_value=proxy),
+            mock.patch.object(
+                proxy,
+                "discover",
+                return_value=ManagerConnection(manager_http.url, "fixture", "fixture-secret"),
+            ),
+        ):
+            if state == "degraded":
+                result = hydrate_tts_settings(borrowed.database, borrowed.paths, settings)
+                assert result["xtts_base_url"] == "http://127.0.0.1:9123"
+            else:
+                with pytest.raises(RuntimeError) as caught:
+                    hydrate_tts_settings(borrowed.database, borrowed.paths, settings)
+                assert str(caught.value) == (
+                    f"The managed local XTTS service is {state}. "
+                    "Start it in Providers & Services before generating audio."
+                )
+    finally:
+        proxy.session.close()

@@ -303,11 +303,11 @@ def test_due_writer_revalidates_authority_after_closing_snapshot(
             _invalidate(session, case, issued, change)
 
     @contextmanager
-    def checked_writer() -> Iterator[Session]:
+    def checked_writer(**options: Any) -> Iterator[Session]:
         nonlocal writer_entries
         assert not snapshot_open
         writer_entries += 1
-        with immediate() as session:
+        with immediate(**options) as session:
             yield session
 
     with (
@@ -351,12 +351,12 @@ def test_concurrent_due_resolves_release_snapshots_and_touch_only_once(
         snapshots_closed.wait(timeout=10)
 
     @contextmanager
-    def checked_writer() -> Iterator[Session]:
+    def checked_writer(**options: Any) -> Iterator[Session]:
         nonlocal writer_entries
         with lock:
             assert active_snapshots == 0
             writer_entries += 1
-        with immediate() as session:
+        with immediate(**options) as session:
             yield session
 
     with (

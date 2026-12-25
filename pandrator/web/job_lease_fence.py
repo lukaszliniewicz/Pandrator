@@ -17,6 +17,13 @@ from .models import Job, utcnow
 OWNED_JOB_STATUSES = frozenset({"running", "cancel_requested"})
 
 
+class JobLeaseLost(RuntimeError):
+    code = "worker_lease_lost"
+
+    def __init__(self) -> None:
+        super().__init__("The worker no longer holds this job.")
+
+
 def job_lease_held(
     session: Session, *, statuses: frozenset[str] = frozenset({"running"})
 ) -> bool:
@@ -40,4 +47,15 @@ def job_lease_held(
     )
 
 
-__all__ = ["OWNED_JOB_STATUSES", "job_lease_held"]
+def require_job_lease(session: Session) -> None:
+    """Stop before a write that belongs to whoever runs the job now.
+
+    A write can wait for the database longer than the lease lasts. By the time it
+    gets the lock, the job may be closed or in another worker's hands.
+    """
+
+    if not job_lease_held(session, statuses=OWNED_JOB_STATUSES):
+        raise JobLeaseLost()
+
+
+__all__ = ["OWNED_JOB_STATUSES", "JobLeaseLost", "job_lease_held", "require_job_lease"]

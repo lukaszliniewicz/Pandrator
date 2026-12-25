@@ -7,7 +7,7 @@ import json
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator, Mapping
 
@@ -26,6 +26,11 @@ from ..models import (
     TaskState,
 )
 from .migrations import migrate
+
+# An automatic restart that worked. These events stay for this long, however many
+# others follow: the service's card shows them.
+SERVICE_RESTARTED = "service.restarted"
+RESTART_MEMORY = timedelta(days=7)
 
 
 def _timestamp(value: datetime | None = None) -> float:
@@ -911,8 +916,15 @@ class ManagerStore:
             ).fetchone()
             if cutoff is not None:
                 connection.execute(
-                    "DELETE FROM events WHERE cursor <= ?",
-                    (int(cutoff["cursor"]),),
+                    """
+                    DELETE FROM events
+                    WHERE cursor <= ? AND (event_type <> ? OR created_at < ?)
+                    """,
+                    (
+                        int(cutoff["cursor"]),
+                        SERVICE_RESTARTED,
+                        now - RESTART_MEMORY.total_seconds(),
+                    ),
                 )
         return ManagerEvent(
             cursor=int(cursor),
@@ -972,15 +984,50 @@ class ManagerStore:
             for row in rows
         ]
 
+    def latest_service_events(
+        self, event_type: str, *, since: datetime
+    ) -> dict[str, ManagerEvent]:
+        """Return each service's newest event of one type from a recent period."""
+
+        with self.transaction() as connection:
+            rows = connection.execute(
+                """
+                SELECT cursor, event_type, operation_id, component_id,
+                       service_id, payload_json, created_at
+                FROM events WHERE cursor IN (
+                    SELECT MAX(cursor) FROM events
+                    WHERE event_type=? AND created_at>=? AND service_id IS NOT NULL
+                    GROUP BY service_id
+                )
+                """,
+                (event_type, _timestamp(since)),
+            ).fetchall()
+        return {
+            row["service_id"]: ManagerEvent(
+                cursor=int(row["cursor"]),
+                event_type=row["event_type"],
+                operation_id=row["operation_id"],
+                component_id=row["component_id"],
+                service_id=row["service_id"],
+                payload=json.loads(row["payload_json"]),
+                created_at=datetime.fromtimestamp(row["created_at"], timezone.utc),
+            )
+            for row in rows
+        }
+
     def event_bounds(self) -> tuple[int | None, int | None]:
+        """The first and last cursor of the stretch without gaps.
+
+        Restarts kept beyond the retention lie before it, among deleted events.
+        """
         with self.transaction() as connection:
             row = connection.execute(
                 "SELECT MIN(cursor) AS first, MAX(cursor) AS last FROM events"
             ).fetchone()
-        return (
-            int(row["first"]) if row["first"] is not None else None,
-            int(row["last"]) if row["last"] is not None else None,
-        )
+        if row["last"] is None:
+            return None, None
+        last = int(row["last"])
+        return max(int(row["first"]), last - self.event_retention + 1), last
 
     def api_idempotency_result(
         self,

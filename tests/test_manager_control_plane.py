@@ -13,6 +13,7 @@ import time
 import unittest
 import uuid
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
@@ -47,6 +48,7 @@ from pandrator_manager.models import (
 )
 from pandrator_manager.network import EndpointExposure
 from pandrator_manager.supervisor import ProcessSupervisor
+from pandrator_manager.supervisor.runtime import _RuntimeProcess
 from pandrator_manager.tray import (
     TrayApplication,
     configure_tray_autostart,
@@ -1324,6 +1326,167 @@ class ApiContractTests(unittest.TestCase):
             headers={"Authorization": f"Bearer {self.secret}"},
             timeout=(3, 10),
         )
+
+    def test_launch_does_not_start_an_application_that_is_only_slow(self):
+        def service(service_id, state):
+            item = mock.Mock(
+                id=service_id, process=mock.Mock(), endpoint="http://127.0.0.1:8097"
+            )
+            item.health.state.value = state
+            item.model_dump.return_value = {"id": service_id, "health": {"state": state}}
+            return item
+
+        handoff = mock.Mock(status_code=200)
+        handoff.json.return_value = {"token": "browser-token"}
+        with (
+            mock.patch.object(
+                self.application,
+                "list_components",
+                return_value=[
+                    {"definition": {"id": "pandrator"}, "inspection": {"state": "present"}}
+                ],
+            ),
+            mock.patch.object(
+                self.supervisor,
+                "snapshot",
+                return_value=[
+                    service("pandrator.api", "degraded"),
+                    service("pandrator.worker", "healthy"),
+                ],
+            ),
+            # Known services: a start would reach the supervisor.
+            mock.patch.object(self.supervisor, "spec", return_value=mock.Mock()),
+            mock.patch.object(self.supervisor, "start") as start,
+            mock.patch("pandrator_manager.api.app.requests.Session") as session_factory,
+        ):
+            session_factory.return_value.__enter__.return_value.post.return_value = handoff
+            response = self.client.post(
+                "/v1/application/launch",
+                headers={**self.auth, "Idempotency-Key": "launch-slow"},
+                json={},
+            )
+
+        self.assertEqual(200, response.status_code)
+        start.assert_not_called()
+
+    def test_services_report_the_last_restart_nobody_asked_for(self):
+        spec = ManagedProcessSpec(
+            service_id="fake.service",
+            component_id="fake",
+            label="Fake service",
+            executable="fake",
+            restart=RestartPolicy(base_backoff_seconds=0, maximum_backoff_seconds=0),
+        )
+        self.supervisor.register(spec)
+        identity = ProcessIdentity(
+            pid=12345,
+            create_time=1.0,
+            executable="/usr/bin/fake",
+            manager_instance_id="api-test",
+        )
+
+        def running():
+            self.supervisor._runtime[spec.service_id] = _RuntimeProcess(
+                spec=spec,
+                identity=identity,
+                process=None,
+                log_handle=None,
+                started_monotonic=time.monotonic(),
+            )
+
+        def entries():
+            listed = self.client.get("/v1/services", headers=self.auth).get_json()
+            one = self.client.get(
+                "/v1/services/fake.service", headers=self.auth
+            ).get_json()
+            inventory = self.client.get("/v1/inventory", headers=self.auth).get_json()
+            self.assertEqual(listed["items"][0], one)
+            self.assertEqual(
+                inventory["services"][0]["last_unrequested_restart"],
+                one["last_unrequested_restart"],
+            )
+            return one["last_unrequested_restart"]
+
+        with mock.patch.object(self.supervisor, "_terminate"):
+            running()
+            self.supervisor.stop(spec.service_id)
+            self.assertIsNone(entries())
+
+            # A restart from more than a week ago is no longer news.
+            with mock.patch(
+                "pandrator_manager.state.store._timestamp",
+                return_value=time.time() - 8 * 86400,
+            ):
+                self.application.context.event_sink.emit(
+                    "service.restarted",
+                    {"reason": "long ago"},
+                    service_id=spec.service_id,
+                )
+            self.assertIsNone(entries())
+
+            with (
+                mock.patch(
+                    "pandrator_manager.supervisor.runtime.validate_identity",
+                    return_value=None,
+                ),
+                mock.patch.object(self.supervisor, "_cleanup_owned_family"),
+                mock.patch.object(self.supervisor, "_start_one") as start,
+            ):
+                # Stopped by hand before the restart was due: there was none.
+                running()
+                self.supervisor.monitor_once()
+                self.assertIsNone(entries())
+                self.supervisor.stop(spec.service_id)
+                self.supervisor.monitor_once()
+                start.assert_not_called()
+                self.assertIsNone(entries())
+
+                running()
+                self.supervisor.monitor_once()
+                start.side_effect = [RuntimeError("port in use"), None]
+                with self.assertLogs(level="ERROR"):
+                    self.supervisor.monitor_once()
+                self.assertIsNone(entries())
+                self.supervisor.monitor_once()
+
+        restart = entries()
+        # Why it ended, not why the first attempt to start it failed.
+        self.assertEqual("Managed process exited.", restart["reason"])
+        with mock.patch.object(self.supervisor, "stop") as stop:
+            stop.return_value = self.supervisor.snapshot()[0]
+            acted = self.client.post(
+                "/v1/runtime/stop",
+                headers={**self.auth, "Idempotency-Key": "stop-after-restart"},
+                json={"service_ids": [spec.service_id]},
+            ).get_json()
+        self.assertEqual(restart, acted["items"][0]["last_unrequested_restart"])
+        at = datetime.fromisoformat(restart["at"])
+        self.assertLess(abs(datetime.now(timezone.utc) - at), timedelta(minutes=1))
+        for service in self.application.store.list_services():
+            self.assertNotIn("last_unrequested_restart", service.model_dump())
+
+    def test_a_restart_outlives_the_events_that_follow_it(self):
+        store = self.application.store
+        store.event_retention = 100
+        with mock.patch(
+            "pandrator_manager.state.store._timestamp",
+            return_value=time.time() - 8 * 86400,
+        ):
+            store.append_event("service.restarted", {}, service_id="old.service")
+        kept = store.append_event("service.restarted", {}, service_id="fake.service")
+        for index in range(105):
+            store.append_event("test.event", {"index": index})
+        since = datetime.now(timezone.utc) - timedelta(days=30)
+        restarts = store.latest_service_events("service.restarted", since=since)
+        self.assertEqual({"fake.service"}, set(restarts))
+        self.assertEqual(kept.cursor, restarts["fake.service"].cursor)
+        # A client that stopped reading there has missed deleted events.
+        first, last = store.event_bounds()
+        self.assertEqual(100, last - first + 1)
+        response = self.client.get(
+            f"/v1/events?after={kept.cursor}", headers=self.auth
+        )
+        self.assertEqual(409, response.status_code)
 
     def test_event_retention_reports_when_a_snapshot_is_required(self):
         self.application.store.event_retention = 100

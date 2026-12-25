@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import json
+import socket
 import tempfile
 import unittest
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from http.client import BadStatusLine, RemoteDisconnected
+from pathlib import Path
 from unittest import mock
+from urllib.error import HTTPError, URLError
 
 from pandrator_manager.context import ManagerContext, WorkspaceLayout
 from pandrator_manager.models import (
@@ -15,6 +21,7 @@ from pandrator_manager.models import (
     ProcessIdentity,
     RestartPolicy,
 )
+from pandrator_manager.state.store import ManagerStore
 from pandrator_manager.supervisor import ProcessSupervisor
 from pandrator_manager.supervisor.runtime import _RuntimeProcess
 
@@ -467,6 +474,276 @@ class SupervisorPersistenceTests(unittest.TestCase):
             adopted.last_persisted_service.process.manager_instance_id,
             "manager-test",
         )
+
+    def _silence_probe(self, clock: _FakeClock, answers_from: float = float("inf")):
+        def probe(spec: ManagedProcessSpec) -> HealthResult:
+            if clock.now >= answers_from:
+                return HealthResult(state=HealthState.HEALTHY, service_id=spec.service_id)
+            return HealthResult(
+                state=HealthState.UNHEALTHY,
+                service_id=spec.service_id,
+                message="timed out",
+                details={"failure": "timeout"},
+            )
+
+        return probe
+
+    @contextmanager
+    def _supervised(self, clock: _FakeClock, probe, *, identity: object | None = None):
+        identity = object() if identity is None else identity
+        with (
+            mock.patch(
+                "pandrator_manager.supervisor.runtime.time.monotonic",
+                side_effect=clock,
+            ),
+            mock.patch(
+                "pandrator_manager.supervisor.runtime.validate_identity",
+                return_value=identity,
+            ),
+            mock.patch.object(self.supervisor, "_health", side_effect=probe) as probed,
+            mock.patch.object(self.supervisor, "_terminate") as terminate,
+            mock.patch.object(self.supervisor, "_start_one") as start,
+            mock.patch.object(
+                self.supervisor,
+                "_schedule_restart",
+                wraps=self.supervisor._schedule_restart,
+            ) as scheduled,
+        ):
+            yield mock.Mock(
+                probe=probed, terminate=terminate, start=start, scheduled=scheduled
+            )
+
+    def _tick(self, clock: _FakeClock, first: int, last: int) -> None:
+        for second in range(first, last + 1):
+            clock.now = float(second)
+            self.supervisor.monitor_once()
+
+    def test_service_silent_for_a_minute_is_degraded_and_not_restarted(self) -> None:
+        clock = _FakeClock(100.0)
+        with self._supervised(clock, self._silence_probe(clock, answers_from=161)) as calls:
+            probe = calls.probe.side_effect
+            calls.probe.side_effect = lambda spec: HealthResult(
+                state=HealthState.HEALTHY, service_id=spec.service_id
+            )
+            self._tick(clock, 100, 100)
+            calls.probe.side_effect = probe
+            self._tick(clock, 101, 170)
+
+        calls.scheduled.assert_not_called()
+        self.assertEqual(
+            [item.health.state for item in self.store.saved],
+            [HealthState.HEALTHY, HealthState.DEGRADED, HealthState.HEALTHY],
+        )
+        degraded = self.store.saved[1].health
+        self.assertEqual(degraded.message, "No answer yet; the process is running.")
+        self.assertEqual(degraded.details["failure"], "timeout")
+        since = datetime.fromisoformat(degraded.details["since"])
+        self.assertEqual(since.utcoffset(), timedelta(0))
+
+    def test_service_silent_for_two_minutes_is_restarted_once(self) -> None:
+        clock = _FakeClock()
+        with self._supervised(clock, self._silence_probe(clock)) as calls:
+            self._tick(clock, 101, 220)
+            calls.scheduled.assert_not_called()
+            self._tick(clock, 221, 300)
+
+        calls.scheduled.assert_called_once()
+        calls.terminate.assert_called_once_with(self.runtime)
+        self.assertEqual(
+            calls.scheduled.call_args.kwargs["reason"], "No answer for 120 seconds."
+        )
+
+    def test_silence_counts_from_the_first_failed_probe_not_the_last_answer(self) -> None:
+        clock = _FakeClock()
+        with self._supervised(clock, self._silence_probe(clock, answers_from=0)) as calls:
+            self._tick(clock, 100, 100)
+            calls.probe.side_effect = self._silence_probe(clock)
+            # Starting another service held the lock for ten minutes.
+            self._tick(clock, 700, 819)
+            calls.scheduled.assert_not_called()
+            self._tick(clock, 820, 830)
+
+        calls.scheduled.assert_called_once()
+
+    def test_time_in_which_nobody_asked_does_not_count_as_silence(self) -> None:
+        clock = _FakeClock()
+        with self._supervised(clock, self._silence_probe(clock)) as calls:
+            self._tick(clock, 101, 101)
+            # Starting another service held the lock for five minutes, which
+            # count as one gap of 15 seconds.
+            self._tick(clock, 401, 505)
+            calls.scheduled.assert_not_called()
+            self._tick(clock, 506, 520)
+
+        calls.scheduled.assert_called_once()
+
+    def test_degraded_service_is_probed_every_five_seconds_and_snapshot_reuses_it(
+        self,
+    ) -> None:
+        clock = _FakeClock()
+        with self._supervised(clock, self._silence_probe(clock)) as calls:
+            self._tick(clock, 101, 101)
+            for _ in range(20):
+                clock.now += 0.2
+                snapshot = self.supervisor.snapshot()[0]
+                self.supervisor.monitor_once()
+            self.assertEqual(calls.probe.call_count, 1)
+            self._tick(clock, 106, 106)
+            self.assertEqual(calls.probe.call_count, 2)
+
+        self.assertEqual(snapshot.health.state, HealthState.DEGRADED)
+        self.assertIn("since", snapshot.health.details)
+        self.assertEqual(len(self.store.saved), 1)
+
+    def test_refused_and_wrong_answers_restart_after_three_failures_as_before(self) -> None:
+        for failure in ("refused", "invalid"):
+            with self.subTest(failure=failure):
+                self.supervisor._pending.clear()
+                self.supervisor._runtime[self.spec.service_id] = self._runtime(self.spec)
+                clock = _FakeClock()
+                answer = HealthResult(
+                    state=HealthState.UNHEALTHY,
+                    service_id=self.spec.service_id,
+                    message="no",
+                    details={"failure": failure},
+                )
+                with self._supervised(clock, lambda _spec, answer=answer: answer) as calls:
+                    self._tick(clock, 101, 102)
+                    calls.scheduled.assert_not_called()
+                    self._tick(clock, 103, 103)
+                calls.scheduled.assert_called_once()
+
+    def test_exited_process_is_restarted_at_once(self) -> None:
+        clock = _FakeClock()
+        with (
+            self._supervised(clock, self._silence_probe(clock)) as calls,
+            mock.patch(
+                "pandrator_manager.supervisor.runtime.validate_identity",
+                return_value=None,
+            ),
+            mock.patch.object(self.supervisor, "_cleanup_owned_family"),
+        ):
+            self._tick(clock, 101, 101)
+        calls.scheduled.assert_called_once()
+        calls.probe.assert_not_called()
+
+    def test_a_service_that_was_ended_is_not_shown_as_running(self) -> None:
+        clock = _FakeClock()
+        with self._supervised(clock, self._silence_probe(clock)) as calls:
+            self._tick(clock, 101, 216)
+            self.assertIsNotNone(self.store.saved[-1].process)
+            calls.start.side_effect = AssertionError("not due yet")
+            self._tick(clock, 221, 221)
+
+        ended = self.store.saved[-1]
+        self.assertIsNone(ended.process)
+        self.assertTrue(ended.desired_running)
+        self.assertEqual(ended.health.state, HealthState.UNHEALTHY)
+        self.assertEqual(ended.health.message, "No answer for 120 seconds.")
+
+    def test_a_service_restarts_although_its_end_could_not_be_saved(self) -> None:
+        clock = _FakeClock()
+        with self._supervised(clock, self._silence_probe(clock)) as calls:
+            self._tick(clock, 101, 216)
+            with (
+                mock.patch.object(
+                    self.store, "save_service", side_effect=OSError("disk full")
+                ),
+                self.assertRaises(OSError),
+            ):
+                self._tick(clock, 221, 221)
+            calls.start.assert_not_called()
+            self._tick(clock, 222, 222)
+            calls.start.assert_called_once()
+
+    @staticmethod
+    def _refusal(spec: ManagedProcessSpec) -> HealthResult:
+        return HealthResult(
+            state=HealthState.UNHEALTHY,
+            service_id=spec.service_id,
+            message="refused",
+            details={"failure": "refused"},
+        )
+
+    def test_one_refusal_after_several_timeouts_does_not_restart(self) -> None:
+        clock = _FakeClock()
+        silence = self._silence_probe(clock)
+        with self._supervised(clock, silence) as calls:
+            self._tick(clock, 101, 116)
+            self.assertEqual(calls.probe.call_count, 4)
+            calls.probe.side_effect = self._refusal
+            self._tick(clock, 121, 121)
+            calls.probe.side_effect = lambda spec: HealthResult(
+                state=HealthState.HEALTHY, service_id=spec.service_id
+            )
+            self._tick(clock, 122, 122)
+
+        calls.scheduled.assert_not_called()
+        self.assertEqual(self.store.saved[-1].health.state, HealthState.HEALTHY)
+
+    def test_three_refusals_after_several_timeouts_restart_once(self) -> None:
+        clock = _FakeClock()
+        with self._supervised(clock, self._silence_probe(clock)) as calls:
+            self._tick(clock, 101, 116)
+            calls.probe.side_effect = self._refusal
+            self._tick(clock, 121, 122)
+            calls.scheduled.assert_not_called()
+            self._tick(clock, 123, 130)
+
+        calls.scheduled.assert_called_once()
+
+    def test_degraded_row_is_readable_by_the_unchanged_model(self) -> None:
+        store = ManagerStore(Path(self.temporary.name) / "state.sqlite3")
+        self.supervisor.store = store
+        clock = _FakeClock()
+        with self._supervised(clock, self._silence_probe(clock)):
+            self._tick(clock, 101, 101)
+
+        with store.transaction() as connection:
+            raw = connection.execute("SELECT service_json FROM services").fetchone()[0]
+        stored = ManagedService.model_validate_json(raw)
+        self.assertEqual(stored.health.state, HealthState.DEGRADED)
+        document = json.loads(raw)
+        self.assertEqual(set(document), set(ManagedService.model_fields))
+        self.assertEqual(set(document["health"]), set(HealthResult.model_fields))
+        self.assertEqual(set(document["health"]["details"]), {"failure", "since"})
+
+    def test_probe_names_the_kind_of_failure(self) -> None:
+        http = self.spec.model_copy(
+            update={
+                "readiness": HealthProbeSpec(kind="http", url="http://127.0.0.1:1/health")
+            }
+        )
+        cases = (
+            (TimeoutError("timed out"), "timeout"),
+            (URLError(TimeoutError("timed out")), "timeout"),
+            (URLError(ConnectionRefusedError("refused")), "refused"),
+            (ConnectionResetError("reset"), "refused"),
+            (RemoteDisconnected("closed"), "refused"),
+            (HTTPError("http://x", 503, "busy", None, None), "invalid"),
+            (BadStatusLine("garbage"), "invalid"),
+            (ValueError("wrong"), "invalid"),
+        )
+        for error, failure in cases:
+            with self.subTest(error=error):
+                with mock.patch(
+                    "pandrator_manager.supervisor.runtime.urlopen", side_effect=error
+                ):
+                    result = self.supervisor._health(http)
+                self.assertEqual(result.state, HealthState.UNHEALTHY)
+                self.assertEqual(result.details["failure"], failure)
+
+        tcp = self.spec.model_copy(
+            update={"readiness": HealthProbeSpec(kind="tcp", port=1)}
+        )
+        for error, failure in (
+            (TimeoutError("timed out"), "timeout"),
+            (ConnectionRefusedError("refused"), "refused"),
+        ):
+            with self.subTest(tcp=error):
+                with mock.patch.object(socket, "create_connection", side_effect=error):
+                    result = self.supervisor._health(tcp)
+                self.assertEqual(result.details["failure"], failure)
 
 
 if __name__ == "__main__":

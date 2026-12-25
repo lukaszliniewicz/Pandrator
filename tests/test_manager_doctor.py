@@ -146,6 +146,22 @@ class ManagerDoctorTests(unittest.TestCase):
         self.assertTrue(check.repairable)
         self.assertEqual(check.repair_target, "component:xtts")
 
+    def test_slow_service_is_a_warning_and_not_repairable(self):
+        service = ManagedService(
+            id="tts.fixture",
+            component_id="xtts",
+            service_key="tts.fixture",
+            desired_running=True,
+            health=HealthResult(state=HealthState.DEGRADED, service_id="tts.fixture"),
+        )
+        report = self.application.doctor(
+            supervisor=_DiagnosticSupervisor([service])
+        )
+        check = self.check(report, "service.tts.fixture")
+        self.assertEqual(check.status, "warning")
+        self.assertFalse(check.repairable)
+        self.assertIsNone(check.repair_target)
+
     def test_positively_identified_legacy_ownership_is_warning_not_unsafe(self):
         legacy = self.layout.root / "xtts2_api"
         legacy.mkdir()

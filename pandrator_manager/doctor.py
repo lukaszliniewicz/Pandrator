@@ -525,7 +525,10 @@ class ManagerDoctor:
             return
         for service in services:
             health = service.health
-            if service.desired_running and (
+            # Slow to answer is not broken: the supervisor waits for it, and a
+            # repair would not help.
+            slow = health is not None and health.state == HealthState.DEGRADED
+            if not slow and service.desired_running and (
                 health is None or health.state != HealthState.HEALTHY
             ):
                 status = "error"
@@ -549,12 +552,14 @@ class ManagerDoctor:
                 (
                     f"Managed service {service.id} is consistent with its desired state."
                     if status == "pass"
+                    else f"Managed service {service.id} is slow to answer."
+                    if slow
                     else f"Managed service {service.id} is unhealthy or unexpectedly stopped."
                 ),
-                repairable=status != "pass",
+                repairable=status != "pass" and not slow,
                 repair_target=(
                     f"component:{service.component_id}"
-                    if status != "pass"
+                    if status != "pass" and not slow
                     else None
                 ),
                 desired_running=service.desired_running,

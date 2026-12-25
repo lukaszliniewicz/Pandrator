@@ -14,7 +14,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, ClassVar, TypeGuard
+from typing import Any, ClassVar, TypeGuard, TypeVar
 
 from flask import g, has_request_context
 from sqlalchemy import and_, delete, false, func, or_, select, update
@@ -23,6 +23,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY
 from pandrator.logic.tts_service_identity import normalize_service_id
+from pandrator.runtime.service_logging import configure_service_logging
 from pandrator.runtime.windows_paths import explain_long_path_error
 
 from .access.contracts import AccessDenied
@@ -76,6 +77,7 @@ JobHandler = Callable[
     [dict[str, Any], Callable[[float, str | None], None], threading.Event],
     dict[str, Any] | None,
 ]
+_Outcome = TypeVar("_Outcome")
 logger = logging.getLogger(__name__)
 
 WORKER_LEASE_SECONDS = 300
@@ -86,6 +88,17 @@ DEAD_WORKER_SECONDS = 30
 # How often a healthy job renews its lease while its handler runs.
 WORKER_HEARTBEAT_SECONDS = 5.0
 HEARTBEAT_WRITE_TIMEOUT_MS = 250
+# How long a job's own write waits for the database lock. Nothing can renew the
+# lease meanwhile, so a handler's failed wait and the wait to record that failure
+# have to fit into one lease together.
+JOB_WRITE_WAIT_MS = 120_000
+# How long a worker keeps trying to record how a job ended.
+OUTCOME_WAIT_SECONDS = 900.0
+DATABASE_BUSY_CODE = "database_busy"
+DATABASE_BUSY_MESSAGE = (
+    "The database stayed busy for too long, so this job had to stop. "
+    "What it had already saved is kept. Run it again to continue."
+)
 # A paused parent whose release failed after its replacement ended is tried
 # again from the reaper's pass, first after this many seconds, then at twice
 # the interval after each failed round, up to the maximum.
@@ -376,6 +389,7 @@ class JobQueue:
         lease_generation: int,
         *,
         require_running: bool = True,
+        accept_expired: bool = False,
     ) -> TypeGuard[Job]:
         return bool(
             job
@@ -383,7 +397,7 @@ class JobQueue:
             and job.lease_generation == lease_generation
             and (not require_running or job.status == "running")
             and job.lease_expires_at is not None
-            and as_utc(job.lease_expires_at) > utcnow()
+            and (accept_expired or as_utc(job.lease_expires_at) > utcnow())
         )
 
     def _fail_held_job_locked(
@@ -985,7 +999,11 @@ class JobQueue:
         self._resume_released_runs(resumes)
 
     def _reconcile_stale(self) -> None:
-        """Serialize the uncommon stale-job transition without locking normal reads."""
+        """Serialize the uncommon stale-job transition without locking normal reads.
+
+        A read that finds the writer busy goes on without it: the next one, or
+        the worker's own claim, ends the stale job.
+        """
         self._retry_unreleased_resumes()
         now = utcnow()
         with self.database.session() as session:
@@ -994,8 +1012,15 @@ class JobQueue:
             # every job list and read queue behind the reaper's write lock.
             if not self._stale_job_ids(session, now):
                 return
-        with self.database.immediate_session() as session:
-            resumes = self._reconcile_stale_locked(session)
+        try:
+            with self.database.immediate_session(
+                busy_timeout_ms=HEARTBEAT_WRITE_TIMEOUT_MS
+            ) as session:
+                resumes = self._reconcile_stale_locked(session)
+        except Exception as error:
+            if not is_sqlite_busy(error):
+                raise
+            return
         self._resume_released_runs(resumes)
 
     def enqueue(
@@ -1218,7 +1243,9 @@ class JobQueue:
         lease_seconds: int = WORKER_LEASE_SECONDS,
         expected_keys: Sequence[str] | None = None,
     ) -> bool:
-        with self.database.immediate_session(busy_timeout_ms=HEARTBEAT_WRITE_TIMEOUT_MS) as session:
+        with self.database.immediate_session(
+            busy_timeout_ms=HEARTBEAT_WRITE_TIMEOUT_MS, durable=False
+        ) as session:
             now = utcnow()
             renewed_keys = list(session.scalars(
                 update(ResourceClaim)
@@ -1331,7 +1358,7 @@ class JobQueue:
         safe_detail = self.secret_redactor.redact(detail)
 
         def defer(session: Session) -> bool:
-            # run_immediate has already acquired BEGIN IMMEDIATE, so this time
+            # The caller has already acquired BEGIN IMMEDIATE, so this time
             # and the lease check fence the exact claim that is being released.
             now = utcnow()
             job = session.scalar(
@@ -1365,7 +1392,8 @@ class JobQueue:
             )
             return True
 
-        return self.database.run_immediate(defer)
+        with self.database.immediate_session() as session:
+            return defer(session)
 
     def list(
         self, limit: int = 100, *, session_id: str | None = None, kind: str | None = None
@@ -1701,7 +1729,7 @@ class JobQueue:
         lease_seconds: int = WORKER_LEASE_SECONDS,
     ) -> bool:
         with self.database.immediate_session(
-            busy_timeout_ms=HEARTBEAT_WRITE_TIMEOUT_MS
+            busy_timeout_ms=HEARTBEAT_WRITE_TIMEOUT_MS, durable=False
         ) as session:
             now = utcnow()
             job = session.scalar(select(Job).where(
@@ -1869,10 +1897,16 @@ class JobQueue:
         result: dict[str, Any] | None = None,
         *,
         lease_generation: int,
+        accept_expired_lease: bool = False,
     ) -> None:
         with self.database.immediate_session() as session:
             self.complete_in_session(
-                session, job_id, worker_id, result, lease_generation=lease_generation
+                session,
+                job_id,
+                worker_id,
+                result,
+                lease_generation=lease_generation,
+                accept_expired_lease=accept_expired_lease,
             )
 
     def complete_in_session(
@@ -1883,8 +1917,16 @@ class JobQueue:
         result: dict[str, Any] | None = None,
         *,
         lease_generation: int,
+        accept_expired_lease: bool = False,
     ) -> None:
-        """Seal domain publication and terminal success in one caller writer."""
+        """Seal domain publication and terminal success in one caller writer.
+
+        ``accept_expired_lease`` is for a worker whose handler finished while it
+        held the lease and which then waited for the writer until the lease ran
+        out. The job is still its own as long as the owner, the claim number and
+        ``running`` are unchanged: a takeover, the reaper and a cancellation each
+        change one of them, and none can do so inside this transaction.
+        """
         job = session.get(Job, job_id, populate_existing=True)
         if job is None:
             raise RuntimeError("Job lease is no longer owned by this worker.")
@@ -1898,7 +1940,9 @@ class JobQueue:
             if job.result_json == self.redact_diagnostic(result or {}):
                 return
             raise RuntimeError("Job lease is no longer owned by this worker.")
-        if not self._owns_lease(job, worker_id, lease_generation):
+        if not self._owns_lease(
+            job, worker_id, lease_generation, accept_expired=accept_expired_lease
+        ):
             raise RuntimeError("Job lease is no longer owned by this worker.")
         safe_result = self.redact_diagnostic(result or {})
         self._release_claims_locked(session, job.id, worker_id, lease_generation)
@@ -1945,7 +1989,9 @@ class JobQueue:
         lease_generation: int,
         trace: str | None = None,
         details: dict[str, Any] | None = None,
+        accept_expired_lease: bool = False,
     ) -> bool:
+        """End or retry an owned job; for an expired lease see ``complete_in_session``."""
         with self.database.immediate_session() as session:
             job = session.get(Job, job_id)
             # Cancellation can commit after Worker.should_cancel() but before
@@ -1955,12 +2001,15 @@ class JobQueue:
                 job is not None
                 and job.status == "cancel_requested"
                 and self._owns_lease(
-                    job, worker_id, lease_generation, require_running=False
+                    job, worker_id, lease_generation, require_running=False,
+                    accept_expired=accept_expired_lease,
                 )
             ):
                 self._finish_owned_cancellation_locked(session, job)
                 return True
-            if not self._owns_lease(job, worker_id, lease_generation):
+            if not self._owns_lease(
+                job, worker_id, lease_generation, accept_expired=accept_expired_lease
+            ):
                 return False
             self._release_claims_locked(session, job.id, worker_id, lease_generation)
             retry = job.attempts < job.max_attempts
@@ -2020,6 +2069,7 @@ class JobQueue:
         worker_id: str,
         *,
         lease_generation: int,
+        accept_expired_lease: bool = False,
     ) -> bool:
         with self.database.immediate_session() as session:
             job = session.get(Job, job_id)
@@ -2028,6 +2078,7 @@ class JobQueue:
                 worker_id,
                 lease_generation,
                 require_running=False,
+                accept_expired=accept_expired_lease,
             ) or job.status not in {"running", "cancel_requested"}:
                 return False
             self._finish_owned_cancellation_locked(session, job)
@@ -2090,7 +2141,7 @@ def _capture_job_logs(handler: logging.Handler) -> Iterator[None]:
     with _JOB_LOG_CAPTURE_LOCK:
         if _job_log_capture_count == 0:
             _job_log_previous_level = root.level
-            logging.basicConfig(level=min(root.level, logging.INFO))
+            configure_service_logging(min(root.level, logging.INFO))
             _job_log_managed_level = _job_log_previous_level > logging.INFO
             if _job_log_managed_level:
                 root.setLevel(logging.INFO)
@@ -2338,6 +2389,8 @@ class Worker:
         job: Job,
         status: str,
         lease_generation: int,
+        *,
+        accept_expired_lease: bool = False,
     ) -> None:
         """Record terminal state for this claim's active runs without reading bodies."""
         with self.queue.database.immediate_session() as session:
@@ -2345,7 +2398,8 @@ class Worker:
             current_job = session.execute(
                 select(Job.lease_generation, Job.lease_owner, Job.session_id).where(
                     Job.id == job.id,
-                    Job.lease_expires_at > now,
+                    Job.lease_expires_at.is_not(None)
+                    if accept_expired_lease else Job.lease_expires_at > now,
                     Job.status.in_({"running", "cancel_requested"}),
                 )
             ).one_or_none()
@@ -2369,6 +2423,25 @@ class Worker:
                 .execution_options(synchronize_session=False)
             )
 
+    def _record_outcome(self, record: Callable[[], _Outcome]) -> _Outcome:
+        """Write down how a job ended, however long the database is busy.
+
+        The work is over, so giving up here would lose a result or its reason.
+        Each attempt waits as long as this worker's writes do, rolls back as a
+        whole, and checks again whose job it is.
+        """
+        deadline = time.monotonic() + OUTCOME_WAIT_SECONDS
+        while True:
+            try:
+                return record()
+            except Exception as error:
+                if (
+                    not is_sqlite_busy(error)
+                    or time.monotonic() >= deadline
+                    or self.stop_event.wait(0.1)
+                ):
+                    raise
+
     def _execution_actor_for_job(self, job_id: str) -> ExecutionActor | None:
         """Read and strictly decode only this job's private attribution row."""
 
@@ -2385,12 +2458,61 @@ class Worker:
                 raise ValueError("The job actor record is invalid.")
             return actor
 
+    def _holds_lease(self, job_id: str, lease_generation: int) -> bool:
+        with self.queue.database.snapshot_session() as session:
+            return self.queue._owns_lease(
+                session.get(Job, job_id), self.worker_id, lease_generation
+            )
+
+    def _record_cancellation(self, job: Job, lease_generation: int) -> None:
+        self._record_outcome(
+            lambda: self._update_agent_run_status(
+                job, "canceled", lease_generation, accept_expired_lease=True
+            )
+        )
+        self._record_outcome(
+            lambda: self.queue.cancel_owned(
+                job.id, self.worker_id, lease_generation=lease_generation,
+                accept_expired_lease=True,
+            )
+        )
+
+    def _record_failure(
+        self,
+        job: Job,
+        lease_generation: int,
+        code: str,
+        message: str,
+        *,
+        trace: str | None = None,
+        details: dict[str, Any] | None = None,
+        accept_expired_lease: bool = False,
+    ) -> None:
+        self._record_outcome(
+            lambda: self._update_agent_run_status(
+                job, "failed", lease_generation, accept_expired_lease=accept_expired_lease
+            )
+        )
+        self._record_outcome(
+            lambda: self.queue.fail(
+                job.id,
+                self.worker_id,
+                code,
+                message,
+                lease_generation=lease_generation,
+                trace=trace,
+                details=details,
+                accept_expired_lease=accept_expired_lease,
+            )
+        )
+
     def _run_claimed(
         self,
         job: Job,
         handler: JobHandler,
         lease_generation: int,
     ) -> None:
+        held_lease: bool | None = None
         cancel_event = threading.Event()
         lease_lost_event = threading.Event()
         monitor_stop = threading.Event()
@@ -2582,7 +2704,17 @@ class Worker:
                         storage_effect_scope(self.queue.database),
                         write_scope(f"job {job.kind}"),
                     ):
-                        result = handler(handler_payload, progress, cancel_event)
+                        try:
+                            result = handler(handler_payload, progress, cancel_event)
+                        except Exception:
+                            # Asked before the cleanup of its files and space,
+                            # which can wait until the lease has run out.
+                            held_lease = self._holds_lease(job.id, lease_generation)
+                            raise
+                        # A handler stops early once its lease is lost, so only a
+                        # result returned under the lease is a finished one. The
+                        # event is always set before the handler is told to stop.
+                        finished = not lease_lost_event.is_set()
             finally:
                 current_job_lease.reset(lease_token)
             flush_terminal_logs()
@@ -2592,27 +2724,23 @@ class Worker:
                 lease_generation=lease_generation,
             )
             if canceled:
-                self._update_agent_run_status(job, "canceled", lease_generation)
-                self.queue.cancel_owned(
-                    job.id,
-                    self.worker_id,
-                    lease_generation=lease_generation,
-                )
-            elif lease_lost_event.is_set():
-                self._update_agent_run_status(job, "failed", lease_generation)
-                self.queue.fail(
-                    job.id,
-                    self.worker_id,
+                self._record_cancellation(job, lease_generation)
+            elif not finished:
+                self._record_failure(
+                    job,
+                    lease_generation,
                     "worker_lease_lost",
                     "The worker could not renew its job lease.",
-                    lease_generation=lease_generation,
                 )
             else:
-                self.queue.complete(
-                    job.id,
-                    self.worker_id,
-                    result,
-                    lease_generation=lease_generation,
+                self._record_outcome(
+                    lambda: self.queue.complete(
+                        job.id,
+                        self.worker_id,
+                        result,
+                        lease_generation=lease_generation,
+                        accept_expired_lease=True,
+                    )
                 )
         except StoragePressure as error:
             canceled = self.queue.should_cancel(
@@ -2628,20 +2756,18 @@ class Worker:
                     safe_message,
                 )
                 flush_terminal_logs()
-                self._update_agent_run_status(job, "canceled", lease_generation)
-                self.queue.cancel_owned(
-                    job.id,
-                    self.worker_id,
-                    lease_generation=lease_generation,
-                )
+                self._record_cancellation(job, lease_generation)
             elif not lease_lost_event.is_set():
                 flush_terminal_logs()
                 try:
-                    deferred = self.queue.defer_for_storage(
-                        job.id,
-                        self.worker_id,
-                        lease_generation=lease_generation,
-                        detail=storage_wait_detail(error),
+                    detail = storage_wait_detail(error)
+                    deferred = self._record_outcome(
+                        lambda: self.queue.defer_for_storage(
+                            job.id,
+                            self.worker_id,
+                            lease_generation=lease_generation,
+                            detail=detail,
+                        )
                     )
                 except Exception as recovery_error:
                     self._report_exception(
@@ -2661,6 +2787,10 @@ class Worker:
         except Exception as error:
             safe_message = self.queue.secret_redactor.redact(error)
             safe_trace = self.queue.secret_redactor.redact(traceback.format_exc())
+            # An error after the lease ran out can be a result of that, so it is
+            # not given as the reason. The lease may still end while this waits.
+            if held_lease is None:
+                held_lease = self._holds_lease(job.id, lease_generation)
             canceled = self.queue.should_cancel(
                 job.id,
                 self.worker_id,
@@ -2677,16 +2807,18 @@ class Worker:
                     "Worker job %s failed: %s\n%s", job.id, safe_message, safe_trace
                 )
             flush_terminal_logs()
-            self._update_agent_run_status(
-                job,
-                "canceled" if canceled else "failed",
-                lease_generation,
-            )
             if canceled:
-                self.queue.cancel_owned(
-                    job.id,
-                    self.worker_id,
-                    lease_generation=lease_generation,
+                self._record_cancellation(job, lease_generation)
+            elif is_sqlite_busy(error):
+                # Asked first: SQLAlchemy's own ``code`` is a documentation link.
+                self._record_failure(
+                    job,
+                    lease_generation,
+                    DATABASE_BUSY_CODE,
+                    DATABASE_BUSY_MESSAGE,
+                    trace=safe_trace,
+                    # Also what kept the lease from being renewed.
+                    accept_expired_lease=True,
                 )
             else:
                 long_path_message = None
@@ -2701,22 +2833,22 @@ class Worker:
                 if not isinstance(failure_code, str) or not failure_code:
                     failure_code = type(error).__name__
                 failure_details = getattr(error, "details", None)
-                self.queue.fail(
-                    job.id,
-                    self.worker_id,
+                self._record_failure(
+                    job,
+                    lease_generation,
                     failure_code,
                     (
                         self.queue.secret_redactor.redact(long_path_message)
                         if long_path_message
                         else safe_message
                     ),
-                    lease_generation=lease_generation,
                     trace=safe_trace,
                     details=(
                         failure_details
                         if isinstance(failure_details, dict) and failure_details
                         else None
                     ),
+                    accept_expired_lease=held_lease,
                 )
         finally:
             monitor_stop.set()

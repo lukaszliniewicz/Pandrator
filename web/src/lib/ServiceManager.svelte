@@ -342,6 +342,10 @@
   ]);
   const managedHealth = (service: TtsService) =>
     service.manager_service?.health?.state ?? 'stopped';
+  const managedHealthLabel = (service: TtsService) =>
+    managedHealth(service) === 'degraded'
+      ? 'slow to answer'
+      : managedHealth(service);
 
   function openSettings(service: TtsService) {
     const saved: Partial<TtsService> = configuredRecord(service) ?? {};
@@ -712,7 +716,7 @@
                     {#if service.manager_component_id}
                       · local {service.manager_component_state ??
                         'unknown'}{service.manager_service
-                        ? ` / ${managedHealth(service)}`
+                        ? ` / ${managedHealthLabel(service)}`
                         : ''}
                     {/if}
                   </div>
@@ -790,7 +794,7 @@
                               setConnectionMode(service, 'external')}
                             >Use external endpoint</button
                           >
-                        {:else if managedHealth(service) === 'healthy'}
+                        {:else if ['healthy', 'degraded'].includes(managedHealth(service))}
                           <button
                             class="btn btn-sm btn-primary"
                             disabled={managerBusy === service.id}

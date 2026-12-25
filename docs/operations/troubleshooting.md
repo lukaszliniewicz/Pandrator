@@ -67,6 +67,23 @@ Do not start another generation or delete referenced source/take files to recove
 from a storage wait. Review expendable outputs through the normal project tools;
 removal refuses outputs still used by sources, takes or active work.
 
+## Pandrator says that the database is busy
+
+Only one change at a time can be written to Pandrator's database. A change waits
+up to 30 seconds for its turn, and a job's change up to two minutes. After that:
+
+- A page or the MCP answers `database_busy`. Check whether the change was saved
+  before you repeat it.
+- A job fails with `database_busy`. What it had already saved is kept, so run it
+  again to continue.
+
+This is usually a sign of a slow or overloaded disk. The server's and the
+worker's logs name the cause: `Slow database write` is a change that kept others
+waiting, with its duration and the work it belonged to. `Slow disk` is a saved
+change that waited for the disk and held up nobody else. Let other heavy disk
+work, such as backups and large copies, finish before a long run, or move the
+data folder to a faster disk.
+
 ## Windows permission errors during Manager setup
 
 Manager 0.9.23 and earlier can select the wrong Windows account when shell tools
@@ -100,6 +117,14 @@ not silently rewritten by repairing a parent directory.
 - Test a smaller model or CPU path where supported.
 - Include the component ID, compute backend, quantization, and diagnostics in a
   support request.
+
+**Slow to answer** means that the service is running but has not answered
+Manager's checks in time, usually because the disk is busy or memory is short.
+Manager restarts it after two minutes without an answer. While it starts another
+service it cannot ask, so such a gap counts for 15 seconds at most and the whole
+wait can take longer. A service that has stopped, or refuses connections, is
+restarted within seconds. For a week after an automatic restart, the service's
+card shows when it happened and why.
 
 Do not hand-edit a managed virtual environment or active runtime slot unless
 you are debugging source code and are prepared to discard it.

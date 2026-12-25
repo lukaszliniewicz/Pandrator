@@ -8,7 +8,12 @@ type RuntimeService = {
   desired_running: boolean;
   endpoint: string;
   process: { pid: number } | null;
-  health: { state: string; service_id: string };
+  health: {
+    state: string;
+    service_id: string;
+    details?: Record<string, string>;
+  };
+  last_unrequested_restart?: { at: string; reason: string };
 };
 
 type InstallOption = {
@@ -377,6 +382,62 @@ test('Pandrator refreshes and controls the same engine state', async ({
   expect(runtimeRequests[0].idempotencyKey).toMatch(
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
   );
+});
+
+test('A slow engine is shown as slow, with its last automatic restart', async ({
+  page
+}) => {
+  const since = '2026-12-24T14:03:00+00:00';
+  const service: RuntimeService = {
+    id: 'tts.kokoro',
+    component_id: 'kokoro',
+    desired_running: true,
+    endpoint: 'http://127.0.0.1:8880',
+    process: { pid: 8123 },
+    health: {
+      state: 'degraded',
+      service_id: 'tts.kokoro',
+      details: { failure: 'timeout', since }
+    },
+    last_unrequested_restart: {
+      at: '2026-12-23T09:30:00+00:00',
+      reason: 'No answer for 120 seconds.'
+    }
+  };
+  await page.route('**/api/v1/manager/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/v1/manager/status') {
+      await fulfillJson(route, {
+        available: true,
+        configured: true,
+        status: { configuration_revision: 1, active_operation_id: null }
+      });
+    } else if (path === '/api/v1/manager/components') {
+      await fulfillJson(route, {
+        items: [component('kokoro', 'Kokoro', 'tts.kokoro')]
+      });
+    } else if (path === '/api/v1/manager/services') {
+      await fulfillJson(route, { items: [service] });
+    } else if (path === '/api/v1/manager/releases') {
+      await fulfillJson(route, { current: {}, items: [] });
+    } else {
+      await fulfillJson(route, {});
+    }
+  });
+
+  await signIn(page);
+  await page.goto('/providers?tab=local');
+  const card = page.locator('#component-kokoro');
+  const time = await page.evaluate(
+    (value) => new Date(value).toLocaleTimeString([], { timeStyle: 'short' }),
+    since
+  );
+  await expect(card.getByText(`Slow to answer since ${time}`)).toBeVisible();
+  await expect(
+    card.getByText(/Restarted automatically on .*2026/)
+  ).toContainText('No answer for 120 seconds.');
+  // It is running, so it can be stopped; there is nothing to start.
+  await expect(card.getByRole('button', { name: 'Stop' })).toBeVisible();
 });
 
 test('Pandrator sends selected Qwen and Fish install options to the manager', async ({

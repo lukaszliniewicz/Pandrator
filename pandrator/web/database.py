@@ -34,7 +34,11 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_HEAD = "0099_speech_plan_status_indexes"
 _WriteResult = TypeVar("_WriteResult")
-BACKGROUND_CHECKPOINT_SECONDS = 1.0
+# How long a connection waits for SQLite's single write lock before the write fails.
+WRITE_WAIT_MS = 30_000
+# After a complete checkpoint the next commit restarts the log and syncs its header
+# while it holds the write lock, so checkpointing more often than this costs writers.
+BACKGROUND_CHECKPOINT_SECONDS = 5.0
 # With background checkpoints a commit still checkpoints inline once the WAL
 # reaches this size, so a stopped checkpoint thread cannot let it grow unbounded.
 BACKGROUND_AUTOCHECKPOINT_PAGES = 10_000
@@ -45,6 +49,10 @@ BACKGROUND_AUTOCHECKPOINT_PAGES = 10_000
 WAL_SIZE_LIMIT_BYTES = 8 * 1024 * 1024
 DEFAULT_SLOW_WRITE_MS = 500.0
 SLOW_WRITE_ENVIRONMENT_VARIABLE = "PANDRATOR_SLOW_WRITE_MS"
+# Each waiting thread keeps its connection, so a long lock must not use the pool up
+# and fail threads that only want to read. Connections beyond SQLAlchemy's five are
+# opened when needed and closed when returned.
+POOL_OVERFLOW = 40
 # Statements that take SQLite's single write lock. A transaction that only
 # reads opens no measurement and reports nothing.
 _WRITE_STATEMENT_PREFIXES = ("INSERT", "UPDATE", "DELETE", "REPLACE", "BEGIN IMMEDIATE")
@@ -113,25 +121,158 @@ def _statement_head(statement: str) -> str:
     return statement.lstrip()[:16].upper()
 
 
+# After a failed sync, how long a commit waits for readers that keep its changes
+# from being stored in the database file.
+STORE_WAIT_SECONDS = 5.0
+NOT_ON_DISK_YET = "disk I/O error: earlier changes are not on disk yet"
+
+
+class _LogSync:
+    """Put committed transactions on disk after the write lock is free.
+
+    With ``synchronous=FULL`` SQLite syncs the log inside the commit and keeps
+    the write lock until the disk answers: on a busy disk one small commit stopped
+    every other writer for up to a minute and a half. The engine's connections
+    commit in ``NORMAL`` mode, which releases the lock first, and the committing
+    thread syncs the log here before ``commit()`` returns. A returned commit
+    therefore still survives a power cut, and only its own caller waits for that.
+
+    A sync covers every commit made before it began, so threads that wait for
+    the same disk share one. Checkpoints keep their own order: SQLite syncs the
+    log before it copies pages out of it, and the database before it reuses it.
+
+    A sync that fails is not repeated: Linux may report the next one as done
+    although the data never arrived. The changes are written afresh instead,
+    into the database (``_store``). If that fails as well, further changes are
+    refused until it works (``require_working_disk``).
+    """
+
+    def __init__(self) -> None:
+        # The file as SQLite names it: a linked database has its log beside the
+        # target. Set by the connection that opens it.
+        self.database = ""
+        self._count_lock = threading.Lock()
+        self._sync_lock = threading.Lock()
+        self._committed = 0
+        self._synced = 0
+        self._failed = False
+
+    def require_working_disk(self) -> None:
+        """Refuse a change that is not committed yet while an earlier one is not stored.
+
+        The caller holds the write lock, so this never waits: not for readers,
+        and not for a commit that does.
+        """
+        if not self._failed:
+            return
+        if not self._sync_lock.acquire(blocking=False):
+            raise sqlite3.OperationalError(NOT_ON_DISK_YET)
+        try:
+            if self._failed:
+                self._put_on_disk()
+        finally:
+            self._sync_lock.release()
+
+    def __call__(self) -> None:
+        with self._count_lock:
+            self._committed += 1
+            own_commit = self._committed
+        with self._sync_lock:
+            if self._synced >= own_commit:
+                return
+            with self._count_lock:
+                covered = self._committed
+            try:
+                self._put_on_disk()
+            except sqlite3.Error:
+                # The transaction is committed and others can see it, so an error
+                # here would have callers undo files that belong to it. The next
+                # change gets the error, before it is committed.
+                logger.exception("A commit could not be stored on disk")
+            else:
+                self._synced = covered
+
+    def _put_on_disk(self) -> None:
+        # Only the commit that met the error waits for readers. Those behind it,
+        # and a change that still holds the write lock, try once.
+        wait = 0.0
+        if not self._failed:
+            try:
+                self._sync()
+                return
+            except OSError:
+                self._failed = True
+                wait = STORE_WAIT_SECONDS
+                logger.warning(
+                    "The database log could not be synced; storing the changes in the database",
+                    exc_info=True,
+                )
+        self._store(wait)
+        self._failed = False
+
+    def _store(self, wait: float) -> None:
+        """Copy every committed change into the database file and sync that."""
+        deadline = time.monotonic() + wait
+        with closing(sqlite3.connect(self.database, timeout=0, isolation_level=None)) as connection:
+            while True:
+                busy, in_log, copied = connection.execute(
+                    "PRAGMA wal_checkpoint(PASSIVE)"
+                ).fetchone()
+                if not busy and copied == in_log:
+                    return
+                # A longer read or another checkpoint is in the way.
+                if time.monotonic() >= deadline:
+                    raise sqlite3.OperationalError(NOT_ON_DISK_YET)
+                time.sleep(0.05)
+
+    def _sync(self) -> None:
+        try:
+            descriptor = os.open(
+                f"{self.database}-wal", os.O_RDWR | getattr(os, "O_BINARY", 0)
+            )
+        except FileNotFoundError:
+            # The last connection to close moved the log into the database.
+            return
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+
 class _TimedConnection(sqlite3.Connection):
     """A driver connection that times its write transactions.
 
     The measurement ends after the driver's own commit or rollback returns,
-    so the hold includes the disk work of the commit, which SQLAlchemy's
-    commit event (fired before the driver call) would leave out. The pool
-    rolls a connection back when it is returned, which also ends a
-    measurement that nothing else closed.
+    so the hold includes the work of the commit, which SQLAlchemy's commit
+    event (fired before the driver call) would leave out. The pool rolls a
+    connection back when it is returned, which also ends a measurement that
+    nothing else closed. The commit then waits for the disk (``_LogSync``).
     """
 
     write_measurement: _WriteMeasurement | None = None
+    log_sync: _LogSync | None = None
+    # Off for a transaction whose loss in a power cut would mean nothing.
+    durable: bool = True
+    _synced_changes: int = 0
 
     def commit(self) -> None:
+        changes = self.total_changes
+        log_sync = self.log_sync if self.durable and changes != self._synced_changes else None
+        if log_sync is not None:
+            log_sync.require_working_disk()
         super().commit()
         _close_write_measurement(self, "commit")
+        self._synced_changes = changes
+        if log_sync is not None:
+            started = time.perf_counter()
+            log_sync()
+            _log_slow_disk((time.perf_counter() - started) * 1000.0)
 
     def rollback(self) -> None:
         try:
             super().rollback()
+            # The counter keeps undone changes, and there is nothing to store.
+            self._synced_changes = self.total_changes
         finally:
             _close_write_measurement(self, "rollback")
 
@@ -147,6 +288,17 @@ def _log_slow_write(timing: WriteTiming) -> None:
         timing.statements,
         timing.scope,
         timing.outcome,
+    )
+
+
+def _log_slow_disk(waited_ms: float) -> None:
+    threshold = slow_write_threshold_ms()
+    if threshold <= 0 or waited_ms < threshold:
+        return
+    logger.warning(
+        "Slow disk: a commit waited %.0f ms to be stored, without the write lock, %s",
+        waited_ms,
+        current_write_scope.get() or "unlabelled",
     )
 
 
@@ -202,17 +354,24 @@ def sqlite_url(path: Path) -> str:
     return f"sqlite:///{path.as_posix()}"
 
 
-def create_database_engine(path: Path, *, autocheckpoint_pages: int | None = None) -> Engine:
+def create_database_engine(
+    path: Path,
+    *,
+    autocheckpoint_pages: int | None = None,
+    write_wait_ms: int = WRITE_WAIT_MS,
+) -> Engine:
     path.parent.mkdir(parents=True, exist_ok=True)
+    log_sync = _LogSync()
     engine = create_engine(
         sqlite_url(path),
         future=True,
         connect_args={
             "check_same_thread": False,
-            "timeout": 30,
+            "timeout": write_wait_ms / 1000,
             "factory": _TimedConnection,
         },
         pool_pre_ping=True,
+        max_overflow=POOL_OVERFLOW,
     )
 
     @event.listens_for(engine, "connect")
@@ -223,9 +382,14 @@ def create_database_engine(path: Path, *, autocheckpoint_pages: int | None = Non
                 # For rows copied inside the database (INSERT ... SELECT).
                 dbapi_connection.create_function("new_ordered_id", 0, new_ordered_id)
                 cursor.execute("PRAGMA foreign_keys = ON")
-                cursor.execute("PRAGMA journal_mode = WAL")
+                journal_mode = cursor.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+                if str(journal_mode).lower() == "wal":
+                    # Only with a log: a rollback journal needs the default, FULL.
+                    cursor.execute("PRAGMA synchronous = NORMAL")
+                    log_sync.database = cursor.execute("PRAGMA database_list").fetchone()[2]
+                    dbapi_connection.log_sync = log_sync
                 cursor.execute(f"PRAGMA journal_size_limit = {int(WAL_SIZE_LIMIT_BYTES)}")
-                cursor.execute("PRAGMA busy_timeout = 30000")
+                cursor.execute(f"PRAGMA busy_timeout = {int(write_wait_ms)}")
                 if autocheckpoint_pages is not None:
                     cursor.execute(f"PRAGMA wal_autocheckpoint = {int(autocheckpoint_pages)}")
             finally:
@@ -272,7 +436,13 @@ def create_database_engine(path: Path, *, autocheckpoint_pages: int | None = Non
 
 
 class Database:
-    def __init__(self, path: Path, *, checkpoint_interval: float | None = None):
+    def __init__(
+        self,
+        path: Path,
+        *,
+        checkpoint_interval: float | None = None,
+        write_wait_ms: int = WRITE_WAIT_MS,
+    ):
         """Open the database; optionally checkpoint the WAL on a background thread.
 
         By default SQLite checkpoints inside whichever commit takes the WAL past
@@ -280,13 +450,18 @@ class Database:
         that made it, and any request waiting on that write, stands still. With
         ``checkpoint_interval`` a background thread checkpoints at that interval
         instead, and commits only fall back to it if the WAL grows far larger.
+
+        ``write_wait_ms`` is how long a write waits for the lock when its caller
+        sets no limit of its own.
         """
         self.path = path
+        self.write_wait_ms = write_wait_ms
         self.engine = create_database_engine(
             path,
             autocheckpoint_pages=(
                 None if checkpoint_interval is None else BACKGROUND_AUTOCHECKPOINT_PAGES
             ),
+            write_wait_ms=write_wait_ms,
         )
         self._factory = sessionmaker(bind=self.engine, expire_on_commit=False, future=True)
         self._checkpoint_stop = threading.Event()
@@ -375,11 +550,21 @@ class Database:
             connection.close()
 
     @contextmanager
-    def immediate_session(self, *, busy_timeout_ms: int | None = None) -> Iterator[Session]:
-        """Begin a short SQLite write transaction before reading mutable state."""
+    def immediate_session(
+        self, *, busy_timeout_ms: int | None = None, durable: bool = True
+    ) -> Iterator[Session]:
+        """Begin a short SQLite write transaction before reading mutable state.
+
+        ``durable=False`` does not wait until the commit is on disk. It is for
+        bookkeeping that means nothing after a power cut: "last seen" times,
+        lease renewals, progress.
+        """
         connection = self.engine.connect()
+        driver_connection = connection.connection.driver_connection
         session: Session | None = None
         try:
+            if isinstance(driver_connection, _TimedConnection):
+                driver_connection.durable = durable
             with _scoped_busy_timeout(connection, busy_timeout_ms):
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
                 session = Session(bind=connection, expire_on_commit=False, future=True)
@@ -390,6 +575,8 @@ class Database:
             connection.rollback()
             raise
         finally:
+            if isinstance(driver_connection, _TimedConnection):
+                driver_connection.durable = True
             if session is not None:
                 session.close()
             connection.close()
