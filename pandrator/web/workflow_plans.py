@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, load_only
 
 from .access.contracts import AccessContext, AccessDenied, ProjectAction
@@ -1238,35 +1238,35 @@ class WorkflowExecutionPlanService:
         """The run with the timing repairs made to the audio ``run`` uses.
 
         None once passages were voiced again into that audio after the repair,
-        since the repaired run is without them.
+        since the repaired run is without them. This is advice: a failure here
+        must not take the audio version from the plan.
         """
-
-        owner = (
-            db_session.get(GenerationRun, run.output_generation_run_id)
-            if run.output_generation_run_id
-            else None
-        ) or run
-        repaired_id = GenerationHistoryReader(self.database).repair_result(
-            db_session, owner
-        )
-        if repaired_id == owner.id:
-            return None
-        newest_id = db_session.scalar(
-            select(GenerationRun.id)
-            .where(
-                GenerationRun.session_id == run.session_id,
-                or_(
-                    GenerationRun.id == repaired_id,
-                    and_(
-                        GenerationRun.output_generation_run_id == owner.id,
-                        GenerationRun.status == "completed",
-                    ),
-                ),
+        owner_id = run.output_generation_run_id or run.id
+        try:
+            owner = db_session.get(GenerationRun, owner_id)
+            if owner is None:
+                return None
+            repaired_id = GenerationHistoryReader(self.database).repair_result(
+                db_session, owner
             )
-            .order_by(GenerationRun.sequence_number.desc())
-            .limit(1)
-        )
-        return repaired_id if newest_id == repaired_id else None
+            newest_id = db_session.scalar(
+                select(GenerationRun.id)
+                .where(
+                    GenerationRun.session_id == run.session_id,
+                    or_(
+                        GenerationRun.id == repaired_id,
+                        GenerationRun.output_generation_run_id == owner_id,
+                    ),
+                )
+                .order_by(GenerationRun.sequence_number.desc())
+                .limit(1)
+            )
+        except Exception:
+            logger.warning(
+                "The timing repairs of run %s could not be read", run.id, exc_info=True
+            )
+            return None
+        return repaired_id if newest_id == repaired_id != owner_id else None
 
     def _export_audio_version(
         self,

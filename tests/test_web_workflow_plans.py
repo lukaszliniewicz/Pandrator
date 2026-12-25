@@ -16,6 +16,7 @@ from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.auth import BootstrapTokenStore
+from pandrator.web.generation_history_reads import GenerationHistoryReader
 from pandrator.web.jobs import Worker
 from pandrator.web.models import (
     Artifact,
@@ -2636,12 +2637,27 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 1, len([text for text in plan["warnings"] if repaired_id in text])
             )
 
-        # Voiced again after the repair, which is without those passages.
+            with patch.object(
+                GenerationHistoryReader, "repair_result", side_effect=RuntimeError
+            ):
+                unread = self._plan(
+                    session_id,
+                    target_stage="export",
+                    overrides={"output": output},
+                    continuation=False,
+                )
+            self.assertEqual(
+                {**version, "repaired_generation_run_id": None},
+                unread["export_audio"]["version"],
+            )
+
+        # Voiced again after the repair, which is without those passages. What
+        # a run voiced before it failed counts too.
         after_id = self._extra_run(
-            run_id, sequence_number=4, operation="regenerate",
+            run_id, sequence_number=4, operation="regenerate", status="failed",
             output_generation_run_id=run_id,
         )
-        for chosen_id in (run_id, before_id, after_id):
+        for chosen_id in (run_id, before_id):
             with self.subTest(outdated=chosen_id):
                 plan = self._plan(
                     session_id,
