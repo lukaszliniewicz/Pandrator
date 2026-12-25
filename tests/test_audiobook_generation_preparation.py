@@ -19,6 +19,7 @@ from pandrator.web import plan_blocks
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.accounts.execution_actor import UserActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
+from pandrator.web.artifact_selection import choose_artifact
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.audiobook_generation_preparation import (
     GUARD_KEY,
@@ -26,6 +27,7 @@ from pandrator.web.audiobook_generation_preparation import (
 )
 from pandrator.web.audiobook_setup import preview_audiobook_segmentation
 from pandrator.web.auth import AuthService
+from pandrator.web.connection_fields import HostFieldRefused
 from pandrator.web.database import Database
 from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.jobs import JobQueue
@@ -35,7 +37,7 @@ from pandrator.web.sessions import SessionService
 from pandrator.web.settings_policy import RevisionConflict
 from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from pandrator.web.speech_plan_context import plan_signature
-from pandrator.web.speech_plan_workspace import selected_text
+from pandrator.web.speech_plan_workspace import selected_text, speech_plan_status
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from pandrator.web.workflows import WorkflowService
 from pandrator.web.workspace import GenerationService
@@ -481,6 +483,92 @@ def test_overlapping_audio_counts_cut_the_text_once(case, monkeypatch):
     assert first["available"] is True
     assert first["blocks_losing_audio"] == first["blocks_with_audio"] > 0
     assert cuts == [True]
+
+
+def test_a_prepared_text_is_compared_by_the_settings_it_was_cut_with(case, monkeypatch):
+    def freshness():
+        entries = case.handlers.prerequisite_freshness(case.record.id, "generate_audio")
+        entry = next(item for item in entries if item["stage"] == "prepare_text")
+        return entry["reasons"], entry["stored"], entry["current"]
+
+    def patch(section, **values):
+        current = case.settings.get(case.record.id, section)
+        case.settings.patch(case.record.id, section, current["revision"], values)
+
+    def rewrite(**fields):
+        with case.database.immediate_session() as unit:
+            artifact = unit.get(m.Artifact, case.initial_result["artifact_id"])
+            for name, value in fields.items():
+                setattr(artifact, name, value)
+
+    def check():
+        assert freshness()[0] == []
+        # Another voice does not change the blocks; another model's limit does.
+        patch("tts", speed=1.1)
+        assert freshness()[0] == []
+        switch(case, BREEZE)
+        assert freshness() == (
+            ["settings_changed"],
+            {"max_sentence_length": 350},
+            {"max_sentence_length": 450},
+        )
+        switch(case, QWEN)
+        patch("text", remove_diacritics=True)
+        assert freshness() == (
+            ["settings_changed"],
+            {"remove_diacritics": False},
+            {"remove_diacritics": True},
+        )
+        patch("text", remove_diacritics=False)
+        assert freshness()[0] == []
+
+    check()
+    # A text prepared before the settings were recorded: its plan has them.
+    rewrite(metadata_json={"segment_count": 1})
+    check()
+    # Settings this user may not run with leave the answer open, not an error.
+    resolve = case.settings.__class__.resolve
+
+    def refuse_speech(service, session_id, sections=None, *args, **kwargs):
+        if sections == ["tts"]:
+            raise HostFieldRefused(("audio_cpp_executable",), where="tts")
+        return resolve(service, session_id, sections, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(case.settings.__class__, "resolve", refuse_speech)
+        assert freshness()[0] == ["settings_unverifiable"]
+    # A plan that was not made with the text's own settings proves nothing.
+    rewrite(settings_hash="another run")
+    assert freshness()[0] == ["settings_unverifiable"]
+
+
+def test_an_identical_copy_of_the_prepared_text_keeps_the_plan(case):
+    def choose(artifact_id):
+        with case.database.immediate_session() as unit:
+            choose_artifact(unit, case.record.id, "prepare_text", artifact_id)
+        return case.handlers.refresh_generation_plan(case.record.id, {})
+
+    def run():
+        payload = case.services.workflows.resolve_stage(case.record.id, "prepare_text").payload
+        return case.handlers.prepare_text(payload, lambda *_: None, threading.Event())
+
+    first = case.initial_result["artifact_id"]
+    second = run()["artifact_id"]
+    assert first != second
+    choose(first)
+    status = speech_plan_status(case.services, case.record.id, summary=True)
+    assert status["items"][0]["compatible"] is True
+    # Another block length still cuts the text again before generating.
+    case.revision_id = state(case)["active"]
+    switch(case, BREEZE)
+    queued = prepare(case)
+    assert (queued["status"], queued["target_chars"]) == ("queued", 450)
+    assert execute(case, queued)["generation_plan_revision_id"] != case.revision_id
+
+    case.source_path.write_text("Another narrator describes the village.", encoding="utf-8")
+    run()
+    with pytest.raises(RevisionConflict, match="differs from the speech plan"):
+        choose(first)
 
 
 def test_the_first_preparation_has_no_audio_reuse_key(case):

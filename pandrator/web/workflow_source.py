@@ -9,6 +9,7 @@ import threading
 import time
 from collections.abc import Mapping
 from copy import deepcopy
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,9 @@ from .workflow_source_context import (
 from .workflow_source_context import SourceWorkflowContext as SourceWorkflowContext
 
 logger = logging.getLogger(__name__)
+
+# Where a prepared text records the settings that decided its blocks.
+PREPARATION_SETTINGS_KEY = "preparation_settings"
 
 
 def _check_source_ingress(
@@ -578,6 +582,101 @@ def narration_speech_settings(
     return {"service": "XTTS"}
 
 
+def _narration_options(
+    settings: Mapping[str, Any],
+    captured_tts: Mapping[str, Any],
+    budget: Mapping[str, Any],
+    source_language: str,
+    workflow_kind: str | None,
+) -> dict[str, Any]:
+    """The options the preprocessor cuts a narration text with."""
+    from .settings_policy import BUILTIN_DEFAULTS
+
+    text_defaults = BUILTIN_DEFAULTS["text"]
+    return {
+        "language": source_language,
+        # Segmentation is intentionally provider-independent.  This
+        # selects the shared multilingual sentence tokenizer only.
+        "tts_service": "XTTS",
+        "audiobook_preparation": workflow_kind == "audiobook",
+        "audiobook_dialogue_flow": settings.get(
+            "audiobook_dialogue_flow", text_defaults["audiobook_dialogue_flow"]
+        ),
+        "audiobook_sentence_packing": settings.get(
+            "audiobook_sentence_packing",
+            text_defaults["audiobook_sentence_packing"],
+        ),
+        "audiobook_sentence_packing_threshold": settings.get(
+            "audiobook_sentence_packing_threshold",
+            text_defaults["audiobook_sentence_packing_threshold"],
+        ),
+        "audiobook_dialogue_merge_allowed": not bool(captured_tts.get("casting_enabled")),
+        # XTTS remains the tokenizer choice for language-aware
+        # splitting; the captured provider budget controls only
+        # the target length.
+        "max_sentence_length": budget["target_chars"],
+        "max_segment_words": budget.get("target_words"),
+        "max_segment_tokenizer_bytes": budget.get("target_tokenizer_bytes"),
+        "enable_sentence_splitting": bool(
+            settings.get(
+                "enable_sentence_splitting",
+                text_defaults["enable_sentence_splitting"],
+            )
+        ),
+        "enable_sentence_appending": bool(
+            settings.get(
+                "enable_sentence_appending",
+                text_defaults["enable_sentence_appending"],
+            )
+        ),
+        "enable_nemo_normalization": bool(
+            settings.get(
+                "enable_nemo_normalization",
+                text_defaults["enable_nemo_normalization"],
+            )
+        ),
+        "remove_diacritics": bool(
+            settings.get("remove_diacritics", text_defaults["remove_diacritics"])
+        ),
+        "remove_quotation_marks": bool(
+            settings.get(
+                "remove_quotation_marks",
+                text_defaults["remove_quotation_marks"],
+            )
+        ),
+        "normalize_all_caps": bool(
+            settings.get("normalize_all_caps", text_defaults["normalize_all_caps"])
+        ),
+    }
+
+
+def narration_preparation_settings(
+    settings: Mapping[str, Any],
+    captured_tts: Mapping[str, Any],
+    budget: Mapping[str, Any],
+    source_language: str,
+    workflow_kind: str | None,
+) -> dict[str, Any]:
+    """The settings that decide which blocks Segment narration makes of a text.
+
+    The preprocessor's options, and the settings the plan digest covers. Voice,
+    model and service are not among them: they count only through the lengths
+    they give a block. The value survives JSON, so a recorded one compares equal
+    to a fresh one.
+    """
+    # The handlers import this module, so a static import would be a cycle.
+    handlers = import_module("pandrator.web.workflow_handlers")
+    compared = {
+        **handlers._generation_segmentation_settings(dict(settings)),
+        "clause_silence_ms": settings.get("clause_silence_ms"),
+        **_narration_options(settings, captured_tts, budget, source_language, workflow_kind),
+    }
+    # The options carry the budget's lengths; the rest of it explains them. The
+    # service is always the same one.
+    del compared["audiobook_chunk_budget"], compared["tts_service"]
+    return json.loads(json.dumps(compared, default=str))
+
+
 def segment_narration(
     *,
     text: str,
@@ -621,9 +720,6 @@ def segment_narration(
     from pandrator.logic import text_pipeline_cache
     from pandrator.logic.text_preprocessor import preprocess_text
 
-    from .settings_policy import BUILTIN_DEFAULTS
-
-    text_defaults = BUILTIN_DEFAULTS["text"]
     text_cache = text_pipeline_cache.TextPipelineCache(text_pipeline_cache_path)
     try:
         with text_pipeline_cache.using(text_cache):
@@ -631,58 +727,8 @@ def segment_narration(
                 text,
                 {
                     "source_file": str(source_path),
-                    "language": source_language,
-                    # Segmentation is intentionally provider-independent.  This
-                    # selects the shared multilingual sentence tokenizer only.
-                    "tts_service": "XTTS",
-                    "audiobook_preparation": workflow_kind == "audiobook",
-                    "audiobook_dialogue_flow": settings.get(
-                        "audiobook_dialogue_flow", text_defaults["audiobook_dialogue_flow"]
-                    ),
-                    "audiobook_sentence_packing": settings.get(
-                        "audiobook_sentence_packing",
-                        text_defaults["audiobook_sentence_packing"],
-                    ),
-                    "audiobook_sentence_packing_threshold": settings.get(
-                        "audiobook_sentence_packing_threshold",
-                        text_defaults["audiobook_sentence_packing_threshold"],
-                    ),
-                    "audiobook_dialogue_merge_allowed": not bool(captured_tts.get("casting_enabled")),
-                    # XTTS remains the tokenizer choice for language-aware
-                    # splitting; the captured provider budget controls only
-                    # the target length.
-                    "max_sentence_length": budget["target_chars"],
-                    "max_segment_words": budget.get("target_words"),
-                    "max_segment_tokenizer_bytes": budget.get("target_tokenizer_bytes"),
-                    "enable_sentence_splitting": bool(
-                        settings.get(
-                            "enable_sentence_splitting",
-                            text_defaults["enable_sentence_splitting"],
-                        )
-                    ),
-                    "enable_sentence_appending": bool(
-                        settings.get(
-                            "enable_sentence_appending",
-                            text_defaults["enable_sentence_appending"],
-                        )
-                    ),
-                    "enable_nemo_normalization": bool(
-                        settings.get(
-                            "enable_nemo_normalization",
-                            text_defaults["enable_nemo_normalization"],
-                        )
-                    ),
-                    "remove_diacritics": bool(
-                        settings.get("remove_diacritics", text_defaults["remove_diacritics"])
-                    ),
-                    "remove_quotation_marks": bool(
-                        settings.get(
-                            "remove_quotation_marks",
-                            text_defaults["remove_quotation_marks"],
-                        )
-                    ),
-                    "normalize_all_caps": bool(
-                        settings.get("normalize_all_caps", text_defaults["normalize_all_caps"])
+                    **_narration_options(
+                        settings, captured_tts, budget, source_language, workflow_kind
                     ),
                 },
                 progress_callback=progress_callback,
@@ -863,6 +909,9 @@ def prepare_text(
     }
     artifact_settings = dict(settings)
     artifact_settings["_audiobook_chunk_budget"] = deepcopy(budget)
+    preparation_settings = narration_preparation_settings(
+        settings, captured_tts, budget, source_language, record.workflow_kind
+    )
     _forward_text_preparation_progress(
         context,
         session_id,
@@ -937,7 +986,11 @@ def prepare_text(
             session_id=session_id,
             parent_ids=[source_artifact_id],
             settings=artifact_settings,
-            metadata={"segment_count": len(prepared), "segmentation": segmentation},
+            metadata={
+                "segment_count": len(prepared),
+                "segmentation": segmentation,
+                PREPARATION_SETTINGS_KEY: preparation_settings,
+            },
             _prepared=prepared_registration,
         )
         artifact_id = str(artifact.id)
