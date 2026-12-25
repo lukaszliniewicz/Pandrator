@@ -149,7 +149,8 @@ def test_a_handler_stopped_by_a_lost_lease_is_not_a_finished_one(database):
     assert job.status != "succeeded"
 
 
-def test_a_write_that_never_gets_the_lock_fails_the_job_in_plain_words(database):
+@pytest.mark.parametrize("meanwhile", ["", EXPIRE], ids=["in time", "past its lease"])
+def test_a_write_that_never_gets_the_lock_fails_the_job_in_plain_words(database, meanwhile):
     holders = []
 
     def write_into_a_lock(payload, _progress, _cancel):
@@ -158,7 +159,7 @@ def test_a_write_that_never_gets_the_lock_fails_the_job_in_plain_words(database)
             session.add(AgentRun(
                 kind="translation", session_id=job.session_id, job_id=job.id, status="running",
             ))
-        holders.append(lock_from_here(database, 1.0, lambda _blocker: None))
+        holders.append(lock_from_here(database, 1.0, lambda blocker: blocker.execute(meanwhile)))
         with database.immediate_session():
             pytest.fail("The lock is taken")
 

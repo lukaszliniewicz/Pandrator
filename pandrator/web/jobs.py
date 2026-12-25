@@ -1989,7 +1989,9 @@ class JobQueue:
         lease_generation: int,
         trace: str | None = None,
         details: dict[str, Any] | None = None,
+        accept_expired_lease: bool = False,
     ) -> bool:
+        """End or retry an owned job; for an expired lease see ``complete_in_session``."""
         with self.database.immediate_session() as session:
             job = session.get(Job, job_id)
             # Cancellation can commit after Worker.should_cancel() but before
@@ -1999,12 +2001,15 @@ class JobQueue:
                 job is not None
                 and job.status == "cancel_requested"
                 and self._owns_lease(
-                    job, worker_id, lease_generation, require_running=False
+                    job, worker_id, lease_generation, require_running=False,
+                    accept_expired=accept_expired_lease,
                 )
             ):
                 self._finish_owned_cancellation_locked(session, job)
                 return True
-            if not self._owns_lease(job, worker_id, lease_generation):
+            if not self._owns_lease(
+                job, worker_id, lease_generation, accept_expired=accept_expired_lease
+            ):
                 return False
             self._release_claims_locked(session, job.id, worker_id, lease_generation)
             retry = job.attempts < job.max_attempts
@@ -2064,6 +2069,7 @@ class JobQueue:
         worker_id: str,
         *,
         lease_generation: int,
+        accept_expired_lease: bool = False,
     ) -> bool:
         with self.database.immediate_session() as session:
             job = session.get(Job, job_id)
@@ -2072,6 +2078,7 @@ class JobQueue:
                 worker_id,
                 lease_generation,
                 require_running=False,
+                accept_expired=accept_expired_lease,
             ) or job.status not in {"running", "cancel_requested"}:
                 return False
             self._finish_owned_cancellation_locked(session, job)
@@ -2382,6 +2389,8 @@ class Worker:
         job: Job,
         status: str,
         lease_generation: int,
+        *,
+        accept_expired_lease: bool = False,
     ) -> None:
         """Record terminal state for this claim's active runs without reading bodies."""
         with self.queue.database.immediate_session() as session:
@@ -2389,7 +2398,8 @@ class Worker:
             current_job = session.execute(
                 select(Job.lease_generation, Job.lease_owner, Job.session_id).where(
                     Job.id == job.id,
-                    Job.lease_expires_at > now,
+                    Job.lease_expires_at.is_not(None)
+                    if accept_expired_lease else Job.lease_expires_at > now,
                     Job.status.in_({"running", "cancel_requested"}),
                 )
             ).one_or_none()
@@ -2450,11 +2460,14 @@ class Worker:
 
     def _record_cancellation(self, job: Job, lease_generation: int) -> None:
         self._record_outcome(
-            lambda: self._update_agent_run_status(job, "canceled", lease_generation)
+            lambda: self._update_agent_run_status(
+                job, "canceled", lease_generation, accept_expired_lease=True
+            )
         )
         self._record_outcome(
             lambda: self.queue.cancel_owned(
-                job.id, self.worker_id, lease_generation=lease_generation
+                job.id, self.worker_id, lease_generation=lease_generation,
+                accept_expired_lease=True,
             )
         )
 
@@ -2469,7 +2482,9 @@ class Worker:
         details: dict[str, Any] | None = None,
     ) -> None:
         self._record_outcome(
-            lambda: self._update_agent_run_status(job, "failed", lease_generation)
+            lambda: self._update_agent_run_status(
+                job, "failed", lease_generation, accept_expired_lease=True
+            )
         )
         self._record_outcome(
             lambda: self.queue.fail(
@@ -2480,6 +2495,7 @@ class Worker:
                 lease_generation=lease_generation,
                 trace=trace,
                 details=details,
+                accept_expired_lease=True,
             )
         )
 

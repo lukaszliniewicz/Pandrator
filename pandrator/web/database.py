@@ -121,6 +121,11 @@ def _statement_head(statement: str) -> str:
     return statement.lstrip()[:16].upper()
 
 
+# After a failed sync, how long a commit waits for readers that keep its changes
+# from being stored in the database file.
+STORE_WAIT_SECONDS = 5.0
+
+
 class _LogSync:
     """Put committed transactions on disk after the write lock is free.
 
@@ -179,25 +184,39 @@ class _LogSync:
                 self._synced = covered
 
     def _put_on_disk(self) -> None:
+        # Only the commit that met the error waits for readers. Those behind it,
+        # and a change that still holds the write lock, try once.
+        wait = 0.0
         if not self._failed:
             try:
                 self._sync()
                 return
             except OSError:
                 self._failed = True
+                wait = STORE_WAIT_SECONDS
                 logger.warning(
                     "The database log could not be synced; storing the changes in the database",
                     exc_info=True,
                 )
-        self._store()
+        self._store(wait)
         self._failed = False
 
-    def _store(self) -> None:
+    def _store(self, wait: float) -> None:
         """Copy every committed change into the database file and sync that."""
+        deadline = time.monotonic() + wait
         with closing(sqlite3.connect(self.database, timeout=0, isolation_level=None)) as connection:
-            busy, in_log, copied = connection.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
-        if busy or copied != in_log:
-            raise sqlite3.OperationalError("disk I/O error: earlier changes are not on disk yet")
+            while True:
+                busy, in_log, copied = connection.execute(
+                    "PRAGMA wal_checkpoint(PASSIVE)"
+                ).fetchone()
+                if not busy and copied == in_log:
+                    return
+                # A longer read or another checkpoint is in the way.
+                if time.monotonic() >= deadline:
+                    raise sqlite3.OperationalError(
+                        "disk I/O error: earlier changes are not on disk yet"
+                    )
+                time.sleep(0.05)
 
     def _sync(self) -> None:
         try:
