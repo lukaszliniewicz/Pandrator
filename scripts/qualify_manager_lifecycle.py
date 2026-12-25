@@ -273,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
 
     from pandrator_manager.client import ManagerClient
     from pandrator_manager.context import WorkspaceLayout
+    from pandrator_manager.launcher_runtime import installed_launcher
+    from pandrator_manager.models import DesiredComponentState, OperationKind
     from pandrator_manager.uninstall import uninstall_control_root
 
     layout = WorkspaceLayout.from_value(workspace)
@@ -370,6 +372,29 @@ def main(argv: list[str] | None = None) -> int:
         _wait_for_process_exit(
             remembered_descriptor.pid,
             remembered_descriptor.process_create_time,
+        )
+
+        # As at login: the installed launcher starts the Manager and ends.
+        installed = installed_launcher(layout, strict=True)
+        assert installed is not None
+        _run(
+            [str(installed.executable), "start", "--workspace", str(workspace)],
+            cwd=repo_root,
+            env=qualification_environment,
+        )
+        installed_client = ManagerClient.discover(workspace)
+        # The page and the certificates are unpacked files of the Manager's own.
+        installed_client.session.get(
+            f"{installed_client.descriptor.base_url.rstrip('/')}/recovery/app.js", timeout=30
+        ).raise_for_status()
+        report["installed_start"] = installed_client.create_plan(
+            OperationKind.INSTALL, {"pandrator": DesiredComponentState()}
+        ).kind.value
+        installed_descriptor = installed_client.descriptor
+        installed_client.stop_manager()
+        _wait_for_process_exit(
+            installed_descriptor.pid,
+            installed_descriptor.process_create_time,
         )
 
         prepared = _run(
