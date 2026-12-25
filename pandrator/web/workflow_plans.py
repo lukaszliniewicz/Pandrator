@@ -1260,7 +1260,23 @@ class WorkflowExecutionPlanService:
         try:
             with self.database.snapshot_session() as db_session:
                 if not run_id:
-                    return describe_export_audio(db_session, session_id)
+                    described = describe_export_audio(db_session, session_id)
+                    version = described.get("version")
+                    run = (
+                        db_session.get(GenerationRun, version["generation_run_id"])
+                        if version and version.get("generation_run_id")
+                        else None
+                    )
+                    if run is not None:
+                        repaired_run_id = GenerationHistoryReader(
+                            self.database
+                        ).repair_result(db_session, run)
+                        if repaired_run_id != run.id:
+                            described["version"] = {
+                                **version,
+                                "repaired_generation_run_id": repaired_run_id,
+                            }
+                    return described
                 run = db_session.get(GenerationRun, run_id)
                 if run is None or run.session_id != session_id:
                     return None
@@ -2143,13 +2159,14 @@ class WorkflowExecutionPlanService:
             warnings.extend(
                 self._speech_timing_warnings(speech_timing, effective_export)
             )
-            if isinstance(chosen_run, dict) and chosen_run.get("repaired_generation_run_id"):
+            used = chosen_run or (export_audio or {}).get("version")
+            if isinstance(used, dict) and used.get("repaired_generation_run_id"):
+                run_text = "chosen run" if chosen_run else "run this audio comes from"
                 warnings.append(
-                    "The timing of the chosen run was repaired afterwards by splitting "
+                    f"The timing of the {run_text} was repaired afterwards by splitting "
                     "or combining passages, and this export uses its audio without "
                     "those changes. To export the repaired version, plan the export "
-                    "with generation_run_id "
-                    f"{chosen_run['repaired_generation_run_id']}."
+                    f"with generation_run_id {used['repaired_generation_run_id']}."
                 )
         if speech_timing is not None:
             tail = speech_timing.get("tail")

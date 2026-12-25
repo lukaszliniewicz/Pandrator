@@ -66,6 +66,15 @@ def test_success_inspects_catalogue_passively_and_distinguishes_loaded_from_sele
             "Kokoro stopped (exit code 3). See kokoro.log.",
         ),
         (r"No access to \\nas\media\book.wav", "No access to book.wav"),
+        # A failed command as Python words it.
+        (
+            f"Command {[chr(92).join(('D:', 'New folder', 'Pandrator', 'pixi.exe')), 'run']} returned 1.",
+            "Command ['pixi.exe', 'run'] returned 1.",
+        ),
+        (
+            f"Command {[chr(92) * 2 + chr(92).join(('nas', 'jan', 'pixi.exe'))]} returned 1.",
+            "Command ['pixi.exe'] returned 1.",
+        ),
         ("See /home/jan kowalski/Pandrator/logs/kokoro.log.", "See kokoro.log."),
         ("Not found: C:/Users/jan/x.txt", "Not found: x.txt"),
         ("Fetching https://pypi.org/simple/x failed, and/or timed out.", None),

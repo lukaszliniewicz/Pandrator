@@ -227,9 +227,12 @@ class ManagerClient:
         """
         try:
             client = cls.discover(workspace)
-            running = client.descriptor.manager_version
-            if not _is_newer(than, running):
-                return None
+        except (ManagerUnavailable, ManagerApiError, requests.RequestException):
+            return None
+        running = client.descriptor.manager_version
+        if not _is_newer(than, running):
+            return None
+        try:
             finished = {state.value for state in TERMINAL_OPERATION_STATES}
             operations = client.request("GET", "/v1/operations").json()["items"]
             if any(operation.get("state") not in finished for operation in operations):
@@ -238,11 +241,12 @@ class ManagerClient:
                     f"Open Manager {than} again when it has finished."
                 )
             client.stop_manager()
-            if client._wait_for_shutdown_confirmation(timeout_seconds=30):
-                return None
-            return f"Manager {running} did not stop. Restart the computer to use {than}."
         except (ManagerUnavailable, ManagerApiError, requests.RequestException):
+            # It may have ended meanwhile, or be stopping without having said so.
+            pass
+        if client._wait_for_shutdown_confirmation(timeout_seconds=30):
             return None
+        return f"Manager {running} did not stop. Restart the computer to use {than}."
 
     @classmethod
     def _resume_pending_uninstall(

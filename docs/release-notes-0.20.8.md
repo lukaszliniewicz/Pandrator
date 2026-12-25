@@ -11,9 +11,10 @@
 - **Opening the downloaded Manager again works on Windows.** It used to end in "Access is denied" while the Manager or its tray icon was running. A newer download now also takes over from the running one at once. ([#247](https://github.com/lukaszliniewicz/Pandrator/issues/247))
 - **The setup page works again after a restart of the computer.** Started at login, the Manager could show an empty page on Linux, and refuse every installation on Windows for lack of certificates.
 - **Pandrator starts on Windows whatever the folder is called.** With some letters in the path, such as `Ł`, `Á` or `И`, it was installed and then never started.
+- **A voice chosen in the first setup on Windows gets installed.** audio.cpp's models were fetched with a Python the computer usually lacks, so choosing a voice in the first setup, or updating Pandrator and audio.cpp together, failed.
 - **The separate Kokoro engine installs on Windows without a C++ compiler,** and an optional engine that fails no longer takes Pandrator with it. ([#248](https://github.com/lukaszliniewicz/Pandrator/issues/248))
 - **Generation results stay within a project.** On an installation with several users, someone signed in who knew the ID of a generation run could read its state and progress without having access to the project.
-- **Updating.** Download Manager 0.9.37 with the links above and run it over the old one, as the Manager does not update itself. Then update audio.cpp in the Manager to get the new voices. There is no database change after 0.20.2. Coming from 0.20.1 or earlier, the first start upgrades the database; read the [0.20.2 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.2) first.
+- **Updating.** Download Manager 0.9.37 with the links above and run it over the old one, as the Manager does not update itself. Then use **Review updates** in the Manager for Pandrator and audio.cpp. An update of audio.cpp keeps the models you have; to get a new voice, select its model there first. There is no database change after 0.20.2. Coming from 0.20.1 or earlier, the first start upgrades the database; read the [0.20.2 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.2) first.
 
 [Detailed changes](https://github.com/lukaszliniewicz/Pandrator/blob/v.0.20.8/docs/release-changes-0.20.8.md).
 

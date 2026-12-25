@@ -69,9 +69,10 @@ def application_work_reference(payload: dict[str, Any]) -> WorkReference:
 
 
 # The folders of an absolute path, on Windows, on a network share and elsewhere.
+# A failed command quotes its arguments, with every backslash doubled.
 _FOLDERS = re.compile(
-    r"""(?<!\w)[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]+\\)*"""
-    r"""|(?<![\w\\])\\\\(?:[^\\/:*?"<>|\r\n]+\\)+"""
+    r"""(?<!\w)[A-Za-z]:\\{1,2}(?:[^\\/:*?"<>|\r\n]+\\{1,2})*"""
+    r"""|(?<![\w\\])\\{2,4}(?:[^\\/:*?"<>|\r\n]+\\{1,2})+"""
     r"""|(?<![\w.:/])(?:[A-Za-z]:)?/(?=\S)(?:[^/:"'\r\n]+/)+"""
 )
 

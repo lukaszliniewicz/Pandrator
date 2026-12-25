@@ -2615,6 +2615,41 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 if successor:
                     self.assertIn(repaired_id, warned[0])
 
+        with self.subTest(chosen="none"):
+            plan = self._plan(
+                session_id,
+                target_stage="export",
+                overrides={"output": output},
+                continuation=False,
+            )
+            version = plan["export_audio"]["version"]
+            self.assertEqual(run_id, version["generation_run_id"])
+            self.assertEqual(repaired_id, version["repaired_generation_run_id"])
+            self.assertEqual(
+                1, len([text for text in plan["warnings"] if repaired_id in text])
+            )
+
+        # A repair that was tried and not taken over leads nowhere.
+        with self.extension["database"].session() as db_session:
+            revision = db_session.get(
+                GenerationPlanRevision,
+                db_session.get(GenerationRun, repaired_id).plan_revision_id,
+            )
+            revision.operation_json = {
+                **revision.operation_json, "repair_status": "not_applied",
+            }
+        for chosen_id in (run_id, repaired_id):
+            with self.subTest(rejected=chosen_id):
+                plan = self._plan(
+                    session_id,
+                    target_stage="export",
+                    overrides={"output": {**output, "generation_run_id": chosen_id}},
+                    continuation=False,
+                )
+                self.assertIsNone(
+                    plan["export_audio"]["chosen_run"]["repaired_generation_run_id"]
+                )
+
     def _extra_run(self, run_id, **fields):
         """A second run on the revision of ``run_id``."""
 

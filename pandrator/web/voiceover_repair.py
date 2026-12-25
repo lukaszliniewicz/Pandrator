@@ -1765,9 +1765,12 @@ def repair_early_blocks(
                     # Half of an earlier split was voiced again, or a block
                     # whose start is no longer known.
                     left = None
-                for earlier in preceding:
+                # A block between them was not voiced again, but may have moved.
+                for earlier in replayed_entries:
                     if left is None:
                         break
+                    if earlier == index:
+                        continue
                     try:
                         left[earlier] = _inspected_late_cues(
                             _inspect_group(
@@ -1786,7 +1789,7 @@ def repair_early_blocks(
                     except Exception:
                         # The repair is accepted; only the summary is lost.
                         logger.warning(
-                            "A neighbour voiced again could not be measured.",
+                            "An earlier block could not be measured again.",
                             exc_info=True,
                         )
                         left = None

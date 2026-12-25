@@ -1430,11 +1430,19 @@ class GenerationHistoryReader:
         return payload
 
     def repair_result(self, session: Session, run: GenerationRun) -> str:
-        """The run whose audio includes every accepted repair of ``run``."""
+        """The run whose audio includes every accepted repair of ``run``.
+
+        A repair that was not accepted has none: its audio stands for itself.
+        """
 
         runs, revisions = self._history_index(session, run.session_id)
         history = build_generation_run_history(runs, revisions).get(run.id)
-        return str(history.result.id) if history is not None else run.id
+        if history is None or (
+            history.is_repair_child(run.id)
+            and run.id not in {child.id for child in history.applied_children}
+        ):
+            return run.id
+        return str(history.result.id)
 
     def repair_outcome(
         self, session: Session, session_id: str, run_id: str

@@ -28,9 +28,12 @@ _SPACES = "\u00a0\u2009\u202f "
 _TIME = re.compile(r"(?<![\d:.,/])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])")
 
 
-def _number_pattern(separators: str) -> re.Pattern[str]:
-    # Thousands grouped alike throughout ("1.234.567"), or plain digits.
-    grouped = rf"\d{{1,3}}([{separators}])\d{{3}}(?!\d)(?:\1\d{{3}}(?!\d))*"
+def _number_pattern(marks: str, spaces: str = "") -> re.Pattern[str]:
+    # Thousands grouped by one mark throughout ("1.234.567") or by spaces of
+    # any width, or plain digits.
+    grouped = rf"\d{{1,3}}([{marks}])\d{{3}}(?!\d)(?:\1\d{{3}}(?!\d))*"
+    if spaces:
+        grouped += rf"|\d{{1,3}}(?:[{spaces}]\d{{3}}(?!\d))+"
     return re.compile(
         rf"(?<![\w.,:/])(?:{grouped}|\d+)(?:[.,]\d+)?(?![\w]|[.,:/]\d)"
     )
@@ -38,7 +41,7 @@ def _number_pattern(separators: str) -> re.Pattern[str]:
 
 # English groups thousands with a comma; "room 5 200 people" is two numbers.
 _ENGLISH_NUMBER = _number_pattern(",")
-_NUMBER = _number_pattern(f".,{_SPACES}’'")
+_NUMBER = _number_pattern(".,’'", _SPACES)
 _MAXIMUM_DIGITS = 15
 
 

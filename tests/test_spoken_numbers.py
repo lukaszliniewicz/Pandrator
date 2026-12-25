@@ -15,6 +15,7 @@ from pandrator.logic.spoken_numbers import spell_out_numbers
         ("de", "Am 3. März 1984 um 9:30", "Am dritten März neunzehnhundertvierundachtzig um neun Uhr dreißig"),
         ("de", "1.500.000 Stück für 4,50 Euro", "eine Million fünfhunderttausend Stück für vier Komma fünfzig Euro"),
         ("fr", "1 500 timbres", "mille cinq cents timbres"),
+        ("fr", "1\u00a0234 567 timbres", "un million deux cent trente-quatre mille cinq cent soixante-sept timbres"),
         ("es", "4,50 euros", "cuatro coma cincuenta euros"),
         ("it", "4,50 euro", "quattro virgola cinquanta euro"),
         ("pl", "25 książek i 4,05 kg", "dwadzieścia pięć książek i cztery przecinek zero pięć kg"),

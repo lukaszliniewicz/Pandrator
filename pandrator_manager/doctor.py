@@ -33,6 +33,7 @@ from .models import (
     HealthState,
 )
 from .planning import Planner
+from .preflight import long_for_windows
 from .releases.bundles import validate_release_bundle
 from .state import ManagerStore
 from .state.migrations import MIGRATIONS
@@ -207,19 +208,20 @@ class ManagerDoctor:
             ),
             path=str(layout.root),
         )
-        projected = layout.services / ("component-" + "x" * 80) / "versions"
-        length = len(str(projected))
-        status = "warning" if os.name == "nt" and length >= 230 else "pass"
+        long = os.name == "nt" and long_for_windows(
+            str(layout.services / "kokoro" / "versions"), own_python=True
+        )
+        status = "warning" if long else "pass"
         yield _check(
             "workspace.path_length",
             "workspace",
             status,
             (
-                "Workspace is close to the conservative Windows path limit."
-                if status == "warning"
-                else "Workspace path length is within the conservative budget."
+                "The path of this folder is long for the speech engines on Windows."
+                if long
+                else "The path of this folder is short enough."
             ),
-            projected_length=length,
+            folder_length=len(str(layout.root)),
         )
         for key in CA_ENVIRONMENT_KEYS:
             value = str(self.context.environment.get(key) or "").strip()

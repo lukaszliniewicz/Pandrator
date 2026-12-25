@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import shutil
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -32,10 +31,9 @@ from ..components.audiocpp_kokoro import (
 from ..components.audiocpp_reuse import reuse_verified_package
 from ..components.crispasr import CRISPASR_VERSION
 from ..components.slots import active_component_path
-from ..context import WorkspaceLayout
 from ..models import TaskSpec
 from ..processes.runner import CommandRunner, CommandSpec
-from ..runtime_specs import runtime_python
+from ..runtime_specs import python_command
 from ..tls import select_ca_bundle
 from .contracts import OperationTaskContext, UnsupportedTask
 from .source_tasks import ComponentSourceTasks
@@ -44,10 +42,6 @@ from .task_files import _atomic_json
 
 class ComponentStagingTasks(ComponentSourceTasks):
     """Component archive and model tasks without per-instance state."""
-
-    @staticmethod
-    def _runtime_python(layout: WorkspaceLayout) -> Path:
-        return runtime_python(layout)
 
     def _execute_stage_crispasr(
         self,
@@ -446,13 +440,6 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 staged_cli.chmod(staged_cli.stat().st_mode | 0o755)
 
         models_root = target / "models"
-        python_candidate = self._runtime_python(execution.context.layout)
-        if python_candidate.is_file():
-            python_executable = str(python_candidate)
-        elif not getattr(sys, "frozen", False):
-            python_executable = sys.executable
-        else:
-            python_executable = shutil.which("python3") or shutil.which("python") or sys.executable
         invocations: list[list[str]] = []
         active_slot = active_component_path(execution.context.layout, definition.id)
         reused_models: dict[str, str] = {}
@@ -472,7 +459,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 )
                 continue
             invocation = [
-                python_executable,
+                *python_command(execution.context.layout),
                 str(target / "tools" / "model_manager_v2.py"),
                 "install",
                 package.id,

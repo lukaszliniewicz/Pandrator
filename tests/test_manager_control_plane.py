@@ -1982,6 +1982,17 @@ class DaemonClientIntegrationTests(unittest.TestCase):
                         "still working", ManagerClient.stop_older(directory, than="999") or ""
                     )
                 self.assertTrue(owner.is_running())
+                with (
+                    mock.patch.object(
+                        ManagerClient, "stop_manager", side_effect=requests.ConnectionError
+                    ),
+                    mock.patch.object(
+                        ManagerClient, "_wait_for_shutdown_confirmation", return_value=False
+                    ),
+                ):
+                    self.assertIn(
+                        "did not stop", ManagerClient.stop_older(directory, than="999") or ""
+                    )
                 self.assertIsNone(ManagerClient.stop_older(directory, than="999"))
                 owner.wait(timeout=10)
                 self.assertIsNone(ManagerClient.stop_older(directory, than="999"))

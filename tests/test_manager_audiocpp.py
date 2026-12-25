@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -8,6 +9,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import pytest
+
+from pandrator_manager import runtime_specs
 from pandrator_manager.application import create_application
 from pandrator_manager.components import builtin_registry
 from pandrator_manager.components.audiocpp import (
@@ -41,6 +45,7 @@ from pandrator_manager.operations.handlers import (
     OperationTaskContext,
 )
 from pandrator_manager.planning import _approximate_size
+from pandrator_manager.preflight import long_for_windows
 from pandrator_manager.tls import select_ca_bundle
 
 
@@ -1374,7 +1379,7 @@ class AudioCppManagerTests(unittest.TestCase):
                     create=True,
                 ),
                 mock.patch(
-                    "pandrator_manager.operations.handlers.runtime_python",
+                    "pandrator_manager.runtime_specs.runtime_python",
                     return_value=fake_runtime_python,
                 ),
             ):
@@ -1383,6 +1388,50 @@ class AudioCppManagerTests(unittest.TestCase):
             self.assertEqual(1, len(executed_commands))
             self.assertEqual(str(fake_runtime_python), executed_commands[0][0])
             self.assertNotEqual(fake_launcher, executed_commands[0][0])
+
+
+def test_models_are_downloaded_before_pandrator_ever_started(tmp_path, monkeypatch):
+    """A first installation, or an update of both: its Python is not there yet."""
+
+    layout = create_application(tmp_path / "workspace").context.layout
+    slot = tmp_path / "slot"
+    slot.mkdir()
+    store = r"C:\Users\jan\AppData\Local\Microsoft\WindowsApps\python3.EXE"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(runtime_specs.shutil, "which", lambda _name: store)
+
+    monkeypatch.setattr(runtime_specs, "active_component_path", lambda *_args: None)
+    with pytest.raises(ManagerError, match="Install Pandrator first"):
+        runtime_specs.python_command(layout)
+
+    monkeypatch.setattr(runtime_specs, "active_component_path", lambda *_args: slot)
+    (slot / "pixi.toml").touch()
+    pixi = layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")
+    pixi.parent.mkdir(parents=True, exist_ok=True)
+    pixi.touch()
+    command = runtime_specs.python_command(layout)
+    assert command[:2] == (str(pixi), "run")
+    assert str(slot / "pixi.toml") in command
+    assert command[-1] == "python"
+
+    python = runtime_specs._environment_python(slot / ".pixi" / "envs" / "default")
+    python.parent.mkdir(parents=True)
+    python.touch()
+    assert runtime_specs.python_command(layout) == (str(python),)
+
+
+@pytest.mark.parametrize(
+    ("folder", "long"),
+    [
+        (r"C:\Users\user\AppData\Local\Temp\pnd-0208\New folder\Pandrator", True),
+        (r"D:\Installed Programs\New folder\Pandrator", False),
+    ],
+)
+def test_a_folder_too_long_for_kokoro_on_windows_is_named(folder, long):
+    # In the first one Windows did not load a library of Kokoro's.
+    versions = folder + r"\services\kokoro\versions"
+    assert long_for_windows(versions, own_python=True) is long
+    assert not long_for_windows(versions, own_python=False)
 
 
 class ManagerPlanSizeFormattingTests(unittest.TestCase):

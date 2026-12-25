@@ -31,6 +31,17 @@ from .models import (
 from .tls import CA_ENVIRONMENT_KEYS, select_ca_bundle
 
 _RESERVED_DISK_BYTES = 512 * 1024 * 1024
+_REVISION_LENGTH = 40
+
+
+def long_for_windows(versions: str, *, own_python: bool) -> bool:
+    """Whether files under ``versions`` come near what Windows can load.
+
+    Windows loads no library whose path has about 255 characters. The longest
+    in an engine's Python environment is one of spaCy's in Kokoro, 127
+    characters below the installed revision.
+    """
+    return len(versions) + 1 + _REVISION_LENGTH + (127 if own_python else 60) >= 250
 
 
 class HostPreflight:
@@ -257,20 +268,22 @@ class HostPreflight:
                         )
                     )
             if os.name == "nt":
-                projected = (
-                    component_container(self.context.layout, component_id) / "versions" / ("r" * 80)
+                versions = str(
+                    component_container(self.context.layout, component_id) / "versions"
                 )
-                if len(str(projected)) >= 230:
+                if long_for_windows(
+                    versions, own_python=bool(definition.required_runtime_tools)
+                ):
                     checks.append(
                         PreflightCheck(
                             code=f"path.{component_id}",
                             status="warning",
                             message=(
-                                f"{definition.label} is close to the conservative "
-                                "Windows path-length budget; choose a shorter "
-                                "workspace if dependency installation fails."
+                                f"The path of this folder is long for {definition.label} "
+                                "on Windows. If its installation fails, install "
+                                "Pandrator in a folder with a shorter path."
                             ),
-                            details={"projected_length": len(str(projected))},
+                            details={"folder_length": len(str(self.context.layout.root))},
                         )
                     )
             if definition.default_port and definition.default_port not in checked_ports:

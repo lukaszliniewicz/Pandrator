@@ -6,7 +6,7 @@ Changes since [0.20.7](release-notes-0.20.7.md).
 
 - **There is no database change after 0.20.2**, so 0.20.2 to 0.20.7 can open the data folder again. Coming from 0.20.1 or earlier, the first start runs the upgrade described in the [0.20.2 changes](release-changes-0.20.2.md).
 - **The Manager is new (0.9.37)**, and so is MCP (0.9.9). An older Manager can run Pandrator 0.20.8, but installs audio.cpp 0.9.7, which has none of the new voices.
-- **audio.cpp 0.9.9** comes with the next update of audio.cpp in the Manager. Installed speech models are kept. Only Supertonic 3 Q8_0 is downloaded again: its old file was labelled wrongly and not reduced in size (454 MB, now 193).
+- **audio.cpp 0.9.9** comes with the next update of audio.cpp in the Manager. Installed speech models are kept. Two are downloaded again if you have them: Supertonic 3 Q8_0, whose old file was labelled wrongly and not reduced in size (454 MB, now 193), and Confucius4-R2T2 Q4_K_M, which has a new file (1.3 GB). A new model is downloaded once you select it.
 - **The C library on Linux** needs the same version as before: glibc 2.38, or 2.35 for CUDA.
 
 ## Timing repair
@@ -47,6 +47,8 @@ Changes since [0.20.7](release-notes-0.20.7.md).
 ## The Manager
 
 - **The setup page and installations work after a restart of the Manager.** A Manager that was started again by its installed copy, as at login, used files that were deleted a moment later. On Linux the setup page stayed empty, and on Windows every installation was refused because "no readable CA bundle" was found.
+- **Speech models in a first installation on Windows.** audio.cpp's own script downloads them, and it needs Python. Pandrator's was only prepared at its first start, after the engines, so the Manager took what the computer had. On Windows that is usually a placeholder that opens the Microsoft Store, and audio.cpp ended with "exit status 9009". An update of Pandrator and audio.cpp in one go was affected too. Pandrator's Python is prepared first now.
+- **A folder whose path is too long for Windows** is named before the installation. Windows did not load one of Kokoro's libraries with a path of 255 characters, and the old warning came only at a much greater length.
 - **Letters in the path on Windows.** Python there reads the file that names Pandrator's folder in the system's code page, and it stopped at letters such as `Ł`, `Á` or `И`. The Manager then reported that Pandrator "did not become healthy". The folder's name now stands in a UTF-8 file.
 - **Opening the downloaded file on Windows** leaves a launcher with the same content alone. A different one takes the place of the running one, which is deleted later.
 - **A newer Manager takes over at once,** on Linux too. Until now the old one kept running until the next login. Pandrator and the speech engines keep running meanwhile. If the old Manager is installing something, it finishes first; open the new one again afterwards.

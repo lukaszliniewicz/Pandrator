@@ -40,7 +40,7 @@ Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.20.8 / Manager 0.9.37
 
 ## New in 0.20.8
 
-- **Subtitles of a voiceover trail far less.** Timing repair now reaches passages that start late and splits each one where it helps most, and the export uses the repaired version.
+- **Subtitles of a voiceover trail far less.** Timing repair now reaches passages that start late and splits each one where it helps most. An export planned with the voiceover from before the repair says so.
 - **New voices with audio.cpp 0.9.9**, among them Libra-TTS in sixteen languages and Reverb-TTS in seven. Kokoro now works through audio.cpp on Windows, and needs no graphics card.
 - **Installing on Windows works again** where it ended in "Access is denied" or asked for a C++ compiler. **Download Manager 0.9.37** from the links above: it does not update itself.
 
