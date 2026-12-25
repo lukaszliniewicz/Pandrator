@@ -338,8 +338,8 @@ voice parameters affect sound, not subtitle or speech-block boundaries.
 The optional TTS setting `speech_block_early_repair_enabled` defaults to `false`.
 It controls the automatic second pass of a full voiceover run. After a complete
 generation run, it checks blocks containing multiple
-whole cues for a shortfall of at least 1000 ms and 20%, including start delay.
-It skips blocks carrying delay from earlier speech. A reliable sentence or
+whole cues for a shortfall of at least 1000 ms and 20%, including start delay
+and any delay carried from earlier speech. A reliable sentence or
 clause boundary must also offer an estimated improvement of at least 1000 ms
 at a later cue's start. This estimate uses the spoken-text proportions; it does
 not claim word-level alignment. Invalid or stale cue spans are skipped.
@@ -359,7 +359,14 @@ Generation uses its saved settings snapshot. Incoming-delay protection,
 reliable cue mappings, and meaningful text boundaries remain mandatory.
 An explicit request instead uses the thresholds resolved at request time.
 
-At most one boundary is tried per original block. Early-finish repair works
+At most one boundary is tried per original block: the one that brings the
+subtitles closest to their words. The pass estimates where each half would
+land from the length of the existing take, spread evenly over its text, and
+leaves out a place where the second half would run into the next block or where
+the subtitle that trails most would still trail about as much. A sentence end is
+preferred to a clause mark, and that to a comma, unless the lesser mark is more
+than a second better per step. A block that itself starts late is judged by what
+it can still gain. Early-finish repair works
 in legacy or passage-first mode; if both repair and regroup are selected,
 repair wins and only one post-generation pass runs. Passage regroup is also
 unavailable while semantic text context is enabled. With semantic text context
@@ -446,7 +453,9 @@ staged revisions and takes remain inspectable and are not removed automatically.
 The summary also splits spending: `usage` is the second pass's own usage and
 `usage_total` is the whole logical run, including first-pass synthesis. For the
 blocks it touched, `effect` reports `late_cues_before`, `late_cues_after`,
-`worst_lag_ms_before`, `worst_lag_ms_after` and `blocks`; a late cue is a
+`worst_lag_ms_before`, `worst_lag_ms_after` and `blocks`; once a pass has placed
+every block, `remaining_late_cues` and `remaining_worst_lag_ms` describe the whole
+voiceover as it then stands, before anything is assembled; a late cue is a
 display cue whose start falls after the end of its block's speech. Job progress
 names the pass (`Generating speech: …` then `Repairing timing: …`).
 

@@ -1770,6 +1770,11 @@ export type GenerationRun = {
     /** A pass that accepted a repair and stopped can be continued. */
     continuable?: boolean | null;
     no_effect?: boolean | null;
+    effect?: {
+      /** Absent unless the pass placed every block. */
+      remaining_late_cues?: number;
+      remaining_worst_lag_ms?: number;
+    } | null;
     usage?: UsageSummary;
     status:
       | 'running'

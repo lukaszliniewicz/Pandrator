@@ -118,6 +118,8 @@ def _timing_repair_summary(value: object) -> dict[str, Any] | None:
         "attempt_count": _nonnegative_int(value.get("attempt_count")) or 0,
         "reason": _bounded_text(value.get("reason"), 160),
         "detail": _bounded_text(value.get("detail"), 300),
+        "remaining_late_cues": _nonnegative_int(value.get("remaining_late_cues")),
+        "remaining_worst_lag_ms": _nonnegative_int(value.get("remaining_worst_lag_ms")),
     }
 
 

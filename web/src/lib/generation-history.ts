@@ -240,6 +240,19 @@ export function historyHelper(run: GenerationRun): string {
   return `${attempted} second-pass ${plural(attempted, 'attempt')} : ${applied} accepted, ${rejected} rejected.`;
 }
 
+// How far subtitles still trail their words once the pass has ended; empty
+// while that is unknown.
+export function historyRemainingLag(run: GenerationRun): string {
+  const effect = run.timing_repair?.effect;
+  const late = effect?.remaining_late_cues;
+  if (late == null) return '';
+  if (!late) return 'No subtitle appears after its words have been spoken.';
+  const worst = ((effect?.remaining_worst_lag_ms ?? 0) / 1000).toFixed(1);
+  return late === 1
+    ? `1 subtitle still appears after its words, by ${worst} s.`
+    : `${late} subtitles still appear after their words, the worst by ${worst} s.`;
+}
+
 export function historyAriaLabel(run: GenerationRun): string {
   const kind = secondPassKind(run);
   if (kind === 'regroup') return 'Passage regroup history';

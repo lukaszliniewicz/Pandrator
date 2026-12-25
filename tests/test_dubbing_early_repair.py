@@ -107,11 +107,92 @@ def test_rejects_zero_or_negative_audio(duration: int) -> None:
     assert find_repair_boundary(text, spoken, provenance, duration) is None
 
 
-def test_incoming_delay_disables_repair() -> None:
+def test_a_late_start_only_takes_from_the_gain() -> None:
+    # A passage that starts a moment late is as far ahead of its later
+    # subtitles as one on time; it used to be left alone however far that was.
     text, spoken, provenance, duration = _two_cue_input()
 
+    on_time = find_repair_boundary(text, spoken, provenance, duration)
+    late = find_repair_boundary(
+        text, spoken, provenance, duration, incoming_delay_ms=200
+    )
+    assert on_time is not None
+    assert late is not None
+    assert late.boundary_ms == on_time.boundary_ms
+    assert late.estimated_advance_ms == on_time.estimated_advance_ms - 200
+
+    # The gain is 1533 ms on time, and 1000 is asked for.
     assert find_repair_boundary(
-        text, spoken, provenance, duration, incoming_delay_ms=1
+        text, spoken, provenance, duration, incoming_delay_ms=600
+    ) is None
+
+
+def _three_cue_input(
+    first_mark: str, second_mark: str, timings: list[tuple[int, int]]
+) -> tuple[str, str, dict[str, object], int]:
+    return _two_cue_input(
+        display_parts=[
+            f"The first part of it ends here{first_mark}",
+            f"the second part of it ends here{second_mark}",
+            "the third part of it has words.",
+        ],
+        timings=timings,
+        audio_duration_ms=6000,
+    )
+
+
+def test_a_comma_that_brings_the_subtitles_back_beats_a_distant_sentence_end() -> None:
+    # Splitting at the sentence end leaves the third cue about 8 s behind.
+    text, spoken, provenance, duration = _three_cue_input(
+        ".", ",", [(0, 3000), (4000, 6000), (14000, 16000)]
+    )
+    result = find_repair_boundary(text, spoken, provenance, duration)
+    assert result is not None
+    assert result.boundary_ms == 14000
+
+
+def test_a_sentence_end_wins_over_a_comma_that_is_hardly_better_timed() -> None:
+    # The comma leaves 2.0 s, the sentence end 2.5 s.
+    text, spoken, provenance, duration = _three_cue_input(
+        ",", ".", [(0, 3000), (4500, 6500), (8500, 10500)]
+    )
+    result = find_repair_boundary(text, spoken, provenance, duration)
+    assert result is not None
+    assert result.boundary_ms == 8500
+
+
+def test_a_split_that_leaves_the_worst_subtitle_behind_is_not_proposed() -> None:
+    # Only the second seam may be split, and the second cue trails as much.
+    text, spoken, provenance, duration = _three_cue_input(
+        "", ".", [(0, 3000), (9000, 10000), (11000, 13000)]
+    )
+    assert find_repair_boundary(text, spoken, provenance, duration) is None
+
+
+def test_a_second_half_that_would_run_into_the_next_passage_is_not_proposed() -> None:
+    text, spoken, provenance, duration = _three_cue_input(
+        ".", ".", [(0, 3000), (5000, 7000), (13000, 14000)]
+    )
+    free = find_repair_boundary(text, spoken, provenance, duration)
+    assert free is not None
+    assert free.boundary_ms == 13000
+
+    # The third cue takes about 2 s to say, so it cannot end by 14.5 s; the
+    # second and third together start at 5 s and can.
+    bounded = find_repair_boundary(
+        text, spoken, provenance, duration,
+        fastest_audio_ms=6000, latest_end_ms=14500,
+    )
+    assert bounded is not None
+    assert bounded.boundary_ms == 5000
+    # A faster tempo makes room again.
+    assert find_repair_boundary(
+        text, spoken, provenance, duration,
+        fastest_audio_ms=4000, latest_end_ms=14500,
+    ) == free
+    # One limit without the other says nothing.
+    assert find_repair_boundary(
+        text, spoken, provenance, duration, latest_end_ms=14500
     ) is None
 
 
@@ -235,7 +316,7 @@ def test_permissive_thresholds_do_not_override_incoming_delay() -> None:
         spoken,
         provenance,
         duration,
-        incoming_delay_ms=1,
+        incoming_delay_ms=1500,
         min_shortfall_ms=100,
         min_shortfall_percent=1,
         min_advance_ms=100,
@@ -411,12 +492,13 @@ def test_selects_strongest_anchor_and_prefers_earlier_boundary_on_tie() -> None:
             "The second cue ends here.",
             "The third cue has enough words.",
         ],
-        timings=[(0, 2000), (2200, 3500), (3600, 6000)],
+        # Either split keeps every subtitle within what passes unnoticed.
+        timings=[(0, 1700), (1750, 3500), (3650, 6000)],
         audio_duration_ms=1800,
     )
 
     result = find_repair_boundary(text, spoken, provenance, duration)
 
     assert result is not None
-    assert result.boundary_ms == 3600
+    assert result.boundary_ms == 3650
     assert result.display_cursor == len("The first cue ends here. The second cue ends here.")

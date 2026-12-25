@@ -1292,9 +1292,23 @@ class VoiceoverRepairTests(unittest.TestCase):
         self,
     ):
         # The first block's original take overruns its slot, so placing it as
-        # the original would push the next block in late, and a block that
-        # enters late is never split.  The accepted split placed the first
-        # block as its two short children, so the continuation must too.
+        # the original would push the next block in 0.7 s late and leave it too
+        # little to gain.  The accepted split placed the first block as its two
+        # short children, so the continuation must too.
+        #
+        # Such a split is no longer proposed: evenly spread, the second half
+        # would run into the next block.  A pass begun by an earlier version
+        # can hold one, so the limit is left out here.
+        from pandrator.logic.dubbing.early_repair import find_repair_boundary
+
+        def without_limit(*args, fastest_audio_ms, latest_end_ms, **kwargs):
+            return find_repair_boundary(*args, **kwargs)
+
+        limit = patch(
+            "pandrator.web.voiceover_repair.find_repair_boundary", without_limit
+        )
+        limit.start()
+        self.addCleanup(limit.stop)
         options = {
             "plan_options": self.OVERRUNNING_SPLIT_PLAN,
             "synth": self.overrunning_split_synth,
@@ -2967,7 +2981,7 @@ class VoiceoverRepairTests(unittest.TestCase):
                     # between them is the block gap. The modelled advance
                     # (about 3.9 s) cannot cover it, so the second half could
                     # never start earlier.
-                    "synchronization_min_block_gap_ms": 5000,
+                    "synchronization_min_block_gap_ms": 4000,
                 },
             }
 
@@ -3020,6 +3034,38 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.assertEqual(0, effect["late_cues_after"])
         self.assertGreater(effect["worst_lag_ms_before"], 0)
         self.assertEqual(0, effect["worst_lag_ms_after"])
+        # And the whole voiceover, as the pass leaves it.
+        self.assertEqual(0, effect["remaining_late_cues"])
+        self.assertEqual(0, effect["remaining_worst_lag_ms"])
+
+    def test_a_passage_that_starts_a_little_late_is_still_repaired(self):
+        self.plan(previous=True)
+
+        def synth(text, *_args, **_kwargs):
+            # The earlier sentence runs 200 ms into the passage after it, which
+            # is over long before its second cue.
+            if text.startswith("An earlier"):
+                return Sine(440).to_audio_segment(duration=3900)
+            return self.ordinary_synth()(text)
+
+        result, _calls = self.generate(synth=synth)
+        self.assertEqual(1, result["repaired_blocks"], result)
+        self.assertEqual(0, result["repair_effect"]["remaining_late_cues"])
+
+    def test_a_repair_that_cannot_help_reports_what_is_left(self):
+        self.plan()
+
+        def synth(text, *_args, **_kwargs):
+            # Halves far longer than the take they replace add delay.
+            both = text.startswith(self.first) and self.second in text
+            return Sine(440).to_audio_segment(duration=2000 if both else 9000)
+
+        result, _calls = self.generate(synth=synth)
+        self.assertEqual(0, result["repaired_blocks"], result)
+        effect = result["repair_effect"]
+        self.assertEqual(0, effect["blocks"])
+        self.assertEqual(1, effect["remaining_late_cues"])
+        self.assertGreater(effect["remaining_worst_lag_ms"], 1000)
 
     def test_accepted_repair_adopts_the_refreshed_take_for_later_measurement(self):
         from pandrator.web.voiceover_repair import TimingGroup, _adopt_refreshed_takes

@@ -260,6 +260,13 @@ def _load_groups(
         return groups, takes
 
 
+def _maximum_speed(settings: dict[str, Any]) -> float:
+    """The highest tempo the fitter may use, however the setting is written."""
+
+    speed = float(settings.get("synchronization_speed") or 1.0)
+    return min(4.0, max(1.0, round(speed * 100 if speed <= 10 else speed) / 100))
+
+
 def advance_timing(
     group: TimingGroup,
     cursor: int,
@@ -307,8 +314,7 @@ def advance_timing(
     cursor = max(cursor, start)
     slot_end = max(start + 1, slot_end)
     effective_gap = min_block_gap_ms_from_settings(settings) if has_next_block else 0
-    speed = float(settings.get("synchronization_speed") or 1.0)
-    maximum = min(4.0, max(1.0, round(speed * 100 if speed <= 10 else speed) / 100))
+    maximum = _maximum_speed(settings)
     adjustment = alignment_adjustment(
         duration,
         slot_end - start,
@@ -920,6 +926,7 @@ def _inspect_group(
             "shared_passage_timing",
         }.intersection(provenance.get("risk_flags") or [])
     ):
+        gap = min_block_gap_ms_from_settings(audio_settings) if index + 1 < len(groups) else 0
         boundary = find_repair_boundary(
             segment.text,
             segment.optimized_text or segment.text,
@@ -930,6 +937,8 @@ def _inspect_group(
             incoming_delay_ms=max(0, cursor - group.start_ms),
             start_delay_ms=start_delay,
             language_code=str(segment.language or tts_settings.get("language") or "en"),
+            fastest_audio_ms=round(duration / _maximum_speed(audio_settings)),
+            latest_end_ms=baseline_cursor - gap,
             **thresholds,
         )
     if boundary is not None and (boundary.start_ms, boundary.end_ms) != (
@@ -1135,6 +1144,8 @@ def repair_early_blocks(
         # Source blocks an applied repair split into two; each now places as
         # two blocks, so no single child stands in for its loop slot.
         split_originals: set[str] = set()
+        # The late cues of each block as the pass leaves it.
+        left: dict[int, dict[str, int]] = {}
         start_index = 0
         if continuation is not None:
             rebuilt = _continuation_state(
@@ -1199,6 +1210,16 @@ def repair_early_blocks(
             )
             baseline_cursor = inspection.baseline_cursor
             boundary = inspection.boundary
+            before_effect = late_cue_metrics(
+                [
+                    PlacedSpeechBlock(
+                        inspection.speech_start_ms,
+                        inspection.speech_end_ms,
+                        group.cues,
+                    )
+                ]
+            )
+            left[index] = before_effect
             if boundary is None:
                 cursor = baseline_cursor
                 continue
@@ -1213,15 +1234,6 @@ def repair_early_blocks(
                 rejection_reasons[precheck] += 1
                 cursor = baseline_cursor
                 continue
-            before_effect = late_cue_metrics(
-                [
-                    PlacedSpeechBlock(
-                        inspection.speech_start_ms,
-                        inspection.speech_end_ms,
-                        group.cues,
-                    )
-                ]
-            )
             staged_run_id = None
             staged_revision_id = None
             source_signature: str | None = None
@@ -1713,6 +1725,7 @@ def repair_early_blocks(
                         ),
                     ]
                 )
+                left[index] = after_effect
                 effect["late_cues_before"] += before_effect["late_cues"]
                 effect["late_cues_after"] += after_effect["late_cues"]
                 effect["worst_lag_ms_before"] = max(
@@ -1811,6 +1824,13 @@ def repair_early_blocks(
                     rejection_reasons[repair_reason or repair_status] += 1
         else:
             pass_completed = not stop.is_set() and not decision_invalidated
+    if pass_completed and len(left) == len(groups):
+        # The whole voiceover as it now stands. A pass that stopped, or that
+        # continued one, has not placed every block and says nothing.
+        effect["remaining_late_cues"] = sum(item["late_cues"] for item in left.values())
+        effect["remaining_worst_lag_ms"] = max(
+            item["worst_lag_ms"] for item in left.values()
+        )
     result: dict[str, Any] = {
         "repair_checked_blocks": checked,
         "repair_candidate_blocks": repair_candidates,

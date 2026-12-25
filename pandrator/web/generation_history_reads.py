@@ -1446,6 +1446,7 @@ class GenerationHistoryReader:
             payload = self._run_payload(session, runs[0], _context=context)
         repair = payload.get("timing_repair")
         if isinstance(repair, dict):
+            effect = repair["effect"] or {}
             return {
                 "status": repair["status"],
                 "kind": repair["kind"],
@@ -1453,6 +1454,9 @@ class GenerationHistoryReader:
                 "attempt_count": repair["attempt_count"],
                 "reason": repair["reason"],
                 "detail": None,
+                # Unknown unless the pass placed every block.
+                "remaining_late_cues": effect.get("remaining_late_cues"),
+                "remaining_worst_lag_ms": effect.get("remaining_worst_lag_ms"),
             }
         reason = payload["second_pass_skip_reason"]
         if reason is None:
@@ -1464,6 +1468,8 @@ class GenerationHistoryReader:
             "attempt_count": 0,
             "reason": reason,
             "detail": SECOND_PASS_SKIP_TEXT[reason],
+            "remaining_late_cues": None,
+            "remaining_worst_lag_ms": None,
         }
 
     def list_runs(

@@ -454,6 +454,7 @@ def test_terminal_export_action_names_the_run_with_the_timing_repairs():
     payload["timing_repair"] = {
         "status": "completed", "kind": "repair", "applied_count": 3,
         "attempt_count": 4, "reason": None, "detail": None, "private": "no",
+        "remaining_late_cues": 2, "remaining_worst_lag_ms": 1800,
     }
     outcome = get_generation_operation(
         make_runtime(FakeApplication([payload])),
@@ -465,6 +466,7 @@ def test_terminal_export_action_names_the_run_with_the_timing_repairs():
     assert outcome.result["timing_repair"] == {
         "status": "completed", "kind": "repair", "applied_count": 3,
         "attempt_count": 4, "reason": None, "detail": None,
+        "remaining_late_cues": 2, "remaining_worst_lag_ms": 1800,
     }
     action = outcome.next_actions[0]
     assert action.tool == "pandrator_plan_export_variant"
