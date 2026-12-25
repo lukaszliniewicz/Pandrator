@@ -61,6 +61,8 @@ pandrator_state.sqlite3-*
 pandrator.sqlite3
 pandrator.sqlite3.*
 pandrator.sqlite3-*
+.flask-secret
+pandrator.startup.json
 migration-web-v1.json
 
 # User-provided voices (keep repository samples)
