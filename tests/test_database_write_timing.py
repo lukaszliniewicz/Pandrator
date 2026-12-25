@@ -383,6 +383,37 @@ def test_only_the_commit_that_met_the_error_waits_for_a_reader(
     assert rows(database) == 2
 
 
+def test_a_change_does_not_wait_for_a_commit_that_waits_for_a_reader(
+    database, disk, monkeypatch
+):
+    sync = log_sync(database)
+    waiting, reader_is_gone = threading.Event(), threading.Event()
+
+    def wait_for_the_reader(_wait):
+        waiting.set()
+        assert reader_is_gone.wait(20)
+
+    def write(body):
+        with database.immediate_session() as session:
+            insert(session, body)
+
+    disk.during = broken_disk
+    monkeypatch.setattr(sync, "_store", wait_for_the_reader)
+    first = threading.Thread(target=write, args=("first",))
+    first.start()
+    try:
+        assert waiting.wait(10)
+        # It has the write lock, so waiting here would hold up everyone.
+        with pytest.raises(OperationalError, match="not on disk yet"):
+            write("second")
+    finally:
+        reader_is_gone.set()
+        first.join(20)
+    assert not first.is_alive()
+    write("third")
+    assert rows(database) == 2
+
+
 def test_a_failing_disk_refuses_the_next_change(database, disk, monkeypatch, caplog):
     def fail(_wait):
         raise sqlite3.OperationalError("disk I/O error")

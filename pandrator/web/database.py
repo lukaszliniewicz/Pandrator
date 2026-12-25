@@ -123,6 +123,7 @@ def _statement_head(statement: str) -> str:
 # After a failed sync, how long a commit waits for readers that keep its changes
 # from being stored in the database file.
 STORE_WAIT_SECONDS = 5.0
+NOT_ON_DISK_YET = "disk I/O error: earlier changes are not on disk yet"
 
 
 class _LogSync:
@@ -156,12 +157,20 @@ class _LogSync:
         self._failed = False
 
     def require_working_disk(self) -> None:
-        """Refuse a change that is not committed yet while an earlier one is not stored."""
+        """Refuse a change that is not committed yet while an earlier one is not stored.
+
+        The caller holds the write lock, so this never waits: not for readers,
+        and not for a commit that does.
+        """
         if not self._failed:
             return
-        with self._sync_lock:
+        if not self._sync_lock.acquire(blocking=False):
+            raise sqlite3.OperationalError(NOT_ON_DISK_YET)
+        try:
             if self._failed:
                 self._put_on_disk()
+        finally:
+            self._sync_lock.release()
 
     def __call__(self) -> None:
         with self._count_lock:
@@ -212,9 +221,7 @@ class _LogSync:
                     return
                 # A longer read or another checkpoint is in the way.
                 if time.monotonic() >= deadline:
-                    raise sqlite3.OperationalError(
-                        "disk I/O error: earlier changes are not on disk yet"
-                    )
+                    raise sqlite3.OperationalError(NOT_ON_DISK_YET)
                 time.sleep(0.05)
 
     def _sync(self) -> None:
