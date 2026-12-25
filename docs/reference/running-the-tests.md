@@ -17,11 +17,11 @@ request. For a change in `web/`, run `npm ci`, `npm run quality`,
 
 ## What a pull request runs
 
-`.github/workflows/web-preview.yml` runs all Python tests on Windows and Linux,
-the browser tests in Chromium and Firefox, and builds the wheels. The tests run
-on an installation from the source tree, not from those wheels. The Python tests
-are split into parts of about equal length by `scripts/test_shards.py`. A new
-test file needs no entry anywhere.
+`.github/workflows/web-preview.yml` runs all Python tests on Windows and Linux
+and the browser tests in Chromium and Firefox. It also builds the wheels, but
+the tests run on an installation from the source tree, not from those wheels.
+The Python tests are split into parts of about equal length by
+`scripts/test_shards.py`. A new test file needs no entry anywhere.
 
 A test file always runs in one process, but other files run beside it, and
 their order changes when the times are renewed. A test must therefore not
