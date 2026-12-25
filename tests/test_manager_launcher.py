@@ -178,6 +178,15 @@ class StableLauncherTests(unittest.TestCase):
             install_stable_launcher(self.layout, source=self.source)
         self.assertEqual(b"from the other setup", first.executable.read_bytes())
 
+    def test_what_the_packaged_launcher_starts_unpacks_its_own_files(self):
+        with (
+            mock.patch.dict(os.environ),
+            mock.patch.object(sys, "frozen", True, create=True),
+            mock.patch("pandrator_manager.daemon.run_daemon", return_value=0),
+        ):
+            main(["daemon", "--workspace", str(self.layout.workspace)])
+            self.assertEqual("1", os.environ.get("PYINSTALLER_RESET_ENVIRONMENT"))
+
     def test_help_lists_only_public_launcher_commands(self):
         help_text = _parser().format_help()
 

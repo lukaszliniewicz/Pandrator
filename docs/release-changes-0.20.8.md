@@ -47,6 +47,7 @@ Changes since [0.20.7](release-notes-0.20.7.md).
 ## The Manager
 
 - **The setup page and installations work after a restart of the Manager.** A Manager that was started again by its installed copy, as at login, used files that were deleted a moment later. On Linux the setup page stayed empty, and on Windows every installation was refused because "no readable CA bundle" was found.
+- **Letters in the path on Windows.** Python there reads the file that names Pandrator's folder in the system's code page, and it stopped at letters such as `Ł`, `Á` or `И`. The Manager then reported that Pandrator "did not become healthy". The folder's name now stands in a UTF-8 file.
 - **Opening the downloaded file on Windows** leaves a launcher with the same content alone. A different one takes the place of the running one, which is deleted later.
 - **A newer Manager takes over at once,** on Linux too. Until now the old one kept running until the next login. Pandrator and the speech engines keep running meanwhile. If the old Manager is installing something, it finishes first; open the new one again afterwards.
 - **A first installation** goes on without an optional component that fails, undoes only that component's steps, and says which one is missing and why. MCP's `pandrator_get_work` lists it in `left_out`. A failure of Pandrator or of something it needs still undoes everything.

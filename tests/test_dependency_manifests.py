@@ -90,6 +90,16 @@ class DependencyManifestTests(unittest.TestCase):
                 ]
                 self.assertEqual(len(names), len(set(names)))
 
+    def test_the_managed_installation_starts_from_any_folder(self):
+        # Without this the folder goes into a .pth file, which Python 3.11 reads
+        # in the system's code page: from "Łukasz" it did not start on Windows.
+        root = Path(__file__).resolve().parents[1]
+        project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        wheel = project["tool"]["hatch"]["build"]["targets"]["wheel"]
+        self.assertIs(wheel["dev-mode-exact"], True)
+        manifest = tomllib.loads((root / "pixi.toml").read_text(encoding="utf-8"))
+        self.assertIn("editables", manifest["pypi-dependencies"])
+
 
 if __name__ == "__main__":
     unittest.main()
