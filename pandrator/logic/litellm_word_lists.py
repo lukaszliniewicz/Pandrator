@@ -10,19 +10,21 @@ from __future__ import annotations
 
 import logging
 import os
-from functools import cache
+import sys
 from importlib.util import find_spec
 from pathlib import Path
 from uuid import uuid4
 
 
-def _word_list_directory() -> Path | None:
+def _word_lists() -> list[Path]:
     spec = find_spec("litellm")
-    for location in (spec.submodule_search_locations or ()) if spec else ():
-        directory = Path(location) / "litellm_core_utils" / "tokenizers"
-        if directory.is_dir():
-            return directory
-    return None
+    return [
+        path
+        for location in (spec.submodule_search_locations or () if spec else ())
+        for path in (Path(location) / "litellm_core_utils" / "tokenizers").iterdir()
+        # tiktoken names its lists by the SHA-1 of their address.
+        if len(path.name) == 40
+    ]
 
 
 def _restore_line_ends(path: Path) -> None:
@@ -37,17 +39,20 @@ def _restore_line_ends(path: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
-@cache
 def restore_litellm_word_lists() -> None:
     """Undo the changed line ends; call this before importing LiteLLM.
 
     A list that cannot be written is left to tiktoken, which downloads it.
     """
+    if "litellm" in sys.modules:
+        return
     try:
-        directory = _word_list_directory()
-        # tiktoken names its lists by the SHA-1 of their address.
-        lists = [path for path in directory.iterdir() if len(path.name) == 40] if directory else []
-        for path in lists:
-            _restore_line_ends(path)
+        lists = _word_lists()
     except (OSError, ValueError) as error:
-        logging.warning("LiteLLM's word lists could not be repaired: %s", error)
+        logging.warning("LiteLLM's word lists were not found: %s", error)
+        return
+    for path in lists:
+        try:
+            _restore_line_ends(path)
+        except OSError as error:
+            logging.warning("LiteLLM's word list %s could not be repaired: %s", path.name, error)

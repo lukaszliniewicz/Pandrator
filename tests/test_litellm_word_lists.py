@@ -1,4 +1,5 @@
 import hashlib
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -18,9 +19,8 @@ def lists(tmp_path, monkeypatch):
         "find_spec",
         lambda _name: SimpleNamespace(submodule_search_locations=[str(tmp_path / "litellm")]),
     )
-    litellm_word_lists.restore_litellm_word_lists.cache_clear()
-    yield directory
-    litellm_word_lists.restore_litellm_word_lists.cache_clear()
+    monkeypatch.delitem(sys.modules, "litellm", raising=False)
+    return directory
 
 
 def test_windows_line_ends_are_undone_and_other_files_are_left(lists):
@@ -45,24 +45,49 @@ def test_a_correct_list_is_not_written(lists, monkeypatch):
     assert (lists / NAME).read_bytes() == LIST
 
 
-def test_a_list_in_use_is_left_to_tiktoken(lists, monkeypatch, caplog):
+def test_a_list_in_use_is_left_and_tried_again_later(lists, monkeypatch, caplog):
+    other = NAME[::-1]
     changed = LIST.replace(b"\n", b"\r\n")
-    (lists / NAME).write_bytes(changed)
+    for name in (NAME, other):
+        (lists / name).write_bytes(changed)
+    replace = litellm_word_lists.os.replace
 
-    def refuse(*_args):
-        raise PermissionError("in use")
+    def refuse_one(source, target):
+        if target.name == NAME:
+            raise PermissionError("in use")
+        replace(source, target)
 
-    monkeypatch.setattr(litellm_word_lists.os, "replace", refuse)
-
+    monkeypatch.setattr(litellm_word_lists.os, "replace", refuse_one)
     litellm_word_lists.restore_litellm_word_lists()
 
-    assert [path.name for path in lists.iterdir()] == [NAME]
     assert (lists / NAME).read_bytes() == changed
+    assert (lists / other).read_bytes() == LIST
+    assert len(list(lists.iterdir())) == 2
     assert "in use" in caplog.text
 
-
-def test_a_missing_litellm_is_no_error(monkeypatch):
-    monkeypatch.setattr(litellm_word_lists, "find_spec", lambda _name: None)
-    litellm_word_lists.restore_litellm_word_lists.cache_clear()
+    monkeypatch.setattr(litellm_word_lists.os, "replace", replace)
     litellm_word_lists.restore_litellm_word_lists()
-    litellm_word_lists.restore_litellm_word_lists.cache_clear()
+
+    assert (lists / NAME).read_bytes() == LIST
+
+
+def test_nothing_is_looked_up_once_litellm_is_loaded(lists, monkeypatch):
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace())
+    monkeypatch.setattr(
+        litellm_word_lists, "find_spec", lambda _name: pytest.fail("The lists were looked up.")
+    )
+    litellm_word_lists.restore_litellm_word_lists()
+
+
+def test_a_missing_litellm_is_no_error(lists, monkeypatch):
+    monkeypatch.setattr(litellm_word_lists, "find_spec", lambda _name: None)
+    litellm_word_lists.restore_litellm_word_lists()
+
+
+def test_a_folder_that_cannot_be_read_does_not_stop_the_import(lists, monkeypatch, caplog):
+    def refuse(_path):
+        raise PermissionError("no access")
+
+    monkeypatch.setattr(litellm_word_lists.Path, "iterdir", refuse)
+    litellm_word_lists.restore_litellm_word_lists()
+    assert "no access" in caplog.text
