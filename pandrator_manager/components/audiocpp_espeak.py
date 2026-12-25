@@ -25,6 +25,7 @@ ESPEAK_NG_VERSION = "1.52.0"
 RESOURCE_DIRECTORY = "espeak-ng"
 DATA_DIRECTORY = "espeak-ng-data"
 MANIFEST_NAME = "install.json"
+_LINUX_DATA = f"/proc/self/cwd/{RESOURCE_DIRECTORY}/{DATA_DIRECTORY}"
 # Kokoro reads the environment; these take session options only.
 SESSION_OPTION_FAMILIES = frozenset(
     {"inflect_v2", "kale_tts", "kitten_tts", "piper_tts", "sanotts", "zipvoice"}
@@ -73,9 +74,11 @@ def espeak_environment(root: Path, system: str) -> dict[str, str]:
     """Name the slot's own copy; a slot from an older Manager has none.
 
     The paths are relative to the slot, which is the server's working folder.
-    On Windows eSpeak cannot open an absolute path with letters outside the
-    system's code page (`C:\\Users\\Łukasz`), and audio.cpp makes the path it is
-    given for the data absolute, so there eSpeak's own variable names it.
+    audio.cpp makes the one it is given for the data absolute, and eSpeak cannot
+    open every absolute path: at most 160 bytes on Linux, so there the working
+    folder goes by its short name, and on Windows none with letters outside the
+    system's code page (`C:\\Users\\Łukasz`), so there eSpeak's own variable
+    names the data.
     """
     asset = ESPEAK_ASSETS.get(system.casefold())
     if asset is None:
@@ -86,7 +89,7 @@ def espeak_environment(root: Path, system: str) -> dict[str, str]:
     library = {"AUDIOCPP_ESPEAK_LIBRARY": f"{RESOURCE_DIRECTORY}/{asset.filename}"}
     if system.casefold() == "windows":
         return {**library, "ESPEAK_DATA_PATH": RESOURCE_DIRECTORY}
-    return {**library, "AUDIOCPP_ESPEAK_DATA": f"{RESOURCE_DIRECTORY}/{DATA_DIRECTORY}"}
+    return {**library, "AUDIOCPP_ESPEAK_DATA": _LINUX_DATA}
 
 
 def espeak_session_options(family: str, system: str) -> dict[str, str]:
@@ -96,7 +99,7 @@ def espeak_session_options(family: str, system: str) -> dict[str, str]:
         return {}
     options = {f"{family}.espeak_library_path": f"{RESOURCE_DIRECTORY}/{asset.filename}"}
     if system.casefold() != "windows":
-        options[f"{family}.espeak_data_path"] = f"{RESOURCE_DIRECTORY}/{DATA_DIRECTORY}"
+        options[f"{family}.espeak_data_path"] = _LINUX_DATA
     return options
 
 

@@ -111,21 +111,23 @@ def test_an_unexpected_library_stops_the_installation(tmp_path, system, download
         _prepare(tmp_path / "slot", system, downloader)
 
 
-def test_windows_is_never_given_an_absolute_path(tmp_path, downloader, system):
-    # eSpeak cannot open C:\Users\Łukasz\... on Windows: tried with the real
-    # 0.9.9 server on 25 December 2026. The server's working folder is the slot.
+def test_no_path_depends_on_where_the_slot_is(tmp_path, downloader, system):
+    # Both tried with the real 0.9.9 server on 25 December 2026: eSpeak cannot
+    # open C:\Users\Łukasz\... on Windows, nor more than 160 bytes on Linux.
+    # The server's working folder is the slot.
     slot = tmp_path / "Łukasz Ωж"
     _prepare(slot, system, downloader)
     environment = espeak.espeak_environment(slot, system)
     options = espeak.espeak_session_options("sanotts", system)
     for value in (*environment.values(), *options.values()):
-        assert not Path(value).is_absolute() and value.isascii()
-        assert (slot / value).exists()
-    # audio.cpp makes the data path it is given absolute, so eSpeak's own
-    # variable has to name the data there.
+        relative = value.removeprefix("/proc/self/cwd/")
+        assert not Path(relative).is_absolute() and value.isascii() and len(value) < 60
+        assert (slot / relative).exists()
+    # audio.cpp makes a relative data path absolute.
     assert ("ESPEAK_DATA_PATH" in environment) == (system == "windows")
-    assert ("AUDIOCPP_ESPEAK_DATA" in environment) == (system == "linux")
-    assert ("sanotts.espeak_data_path" in options) == (system == "linux")
+    data = [environment.get("AUDIOCPP_ESPEAK_DATA"), options.get("sanotts.espeak_data_path")]
+    expected = None if system == "windows" else "/proc/self/cwd/espeak-ng/espeak-ng-data"
+    assert data == [expected, expected]
 
 
 def test_a_slot_from_an_older_manager_keeps_its_environment(tmp_path, system):

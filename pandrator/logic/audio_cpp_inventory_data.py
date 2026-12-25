@@ -9,6 +9,68 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+# Mirrors the Manager's admission rule for packages the inventory lists but
+# Pandrator must not offer; keep the two mappings in step.
+CATALOGUE_ONLY_PACKAGES = {
+    "chotu_tts_v0_3_f32": (
+        "audio.cpp runs it on the CPU backend only, which is one setting for all models"
+    ),
+    "gradium_phonon_40m_ar_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "gradium_phonon_40m_fi_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "gradium_phonon_40m_fr_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "gradium_phonon_40m_hi_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "gradium_phonon_40m_it_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "gradium_phonon_40m_ja_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "gradium_phonon_40m_ko_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "gradium_phonon_40m_multilingual_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "gradium_phonon_40m_nl_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "gradium_phonon_40m_no_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "gradium_phonon_40m_pl_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "gradium_phonon_40m_sv_q8_0": (
+        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    ),
+    "qwen3_tts_0_6b_customvoice_bf16": (
+        "its weights live in a third party's repository"
+    ),
+    "qwen3_tts_0_6b_customvoice_q8_0": (
+        "its weights live in a third party's repository"
+    ),
+    "yue2_rs_ftw_4_6b_bf16": (
+        "a community retrain of YuE 2 whose licence is not established"
+    ),
+    "yue2_rs_ftw_4_6b_q8_0": (
+        "a community retrain of YuE 2 whose licence is not established"
+    ),
+    "yue2_rs_ftw_4_6b_v2_bf16": (
+        "a community retrain of YuE 2 whose licence is not established"
+    ),
+    "yue2_rs_ftw_4_6b_v2_q8_0": (
+        "a community retrain of YuE 2 whose licence is not established"
+    ),
+}
+
 
 @lru_cache(maxsize=1)
 def inventory() -> dict[str, Any]:

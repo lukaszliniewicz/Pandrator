@@ -15,8 +15,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from . import audio_cpp_yue2_adapter as yue2_adapter
-from .audio_cpp_catalogue import CATALOGUE_ONLY_PACKAGES
 from .audio_cpp_generation_parameters import parameters_for_model
+from .audio_cpp_inventory_data import CATALOGUE_ONLY_PACKAGES
 
 DEFAULT_MODEL_ID = "stable_audio_3_small_sfx_q8_0"
 MINIMUM_RUNTIME_VERSION = "0.9.1"
