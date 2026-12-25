@@ -125,12 +125,14 @@ def subtitle_text_integrity(source: str, finalized: str) -> dict[str, bool | str
     }
 
 
-def describe_text_difference(source: str, finalized: str) -> str:
-    """Name the first source and finalized cues whose body text diverges.
+def _first_difference(
+    source: str, finalized: str
+) -> tuple[tuple[int, str], tuple[int, str]] | None:
+    """Find the first source and finalized cues, from 0, whose text diverges.
 
     This only explains a failed :func:`subtitle_text_integrity` check. It
     finds the first differing position in the same signature that check
-    compares, then names the cue whose text reaches that position.
+    compares, then the cue whose text reaches that position.
     """
 
     source_bodies, _source_valid = _subtitle_bodies(source)
@@ -138,7 +140,7 @@ def describe_text_difference(source: str, finalized: str) -> str:
     source_text = _body_signature("\n".join(source_bodies))
     final_text = _body_signature("\n".join(final_bodies))
     if source_text == final_text or not source_bodies or not final_bodies:
-        return "the cue texts differ only in their structure"
+        return None
     index = next(
         (
             position
@@ -150,7 +152,7 @@ def describe_text_difference(source: str, finalized: str) -> str:
         min(len(source_text), len(final_text)),
     )
 
-    def excerpt(bodies: list[str]) -> str:
+    def reached(bodies: list[str]) -> tuple[int, str]:
         # The first cue whose prefix signature reaches past the mismatch.
         low, high = 1, len(bodies)
         while low < high:
@@ -159,10 +161,24 @@ def describe_text_difference(source: str, finalized: str) -> str:
                 high = middle
             else:
                 low = middle + 1
-        body = " ".join(bodies[low - 1].split())
-        return f"cue {low} {body[:80]!r}"
+        return low - 1, " ".join(bodies[low - 1].split())
 
+    return reached(source_bodies), reached(final_bodies)
+
+
+def first_differing_cue(source: str, finalized: str) -> int | None:
+    """Return the first source cue, from 0, whose text differs once finalized."""
+    difference = _first_difference(source, finalized)
+    return difference[0][0] if difference else None
+
+
+def describe_text_difference(source: str, finalized: str) -> str:
+    """Name the first source and finalized cues whose body text diverges."""
+    difference = _first_difference(source, finalized)
+    if difference is None:
+        return "the cue texts differ only in their structure"
+    (source_cue, source_text), (final_cue, final_text) = difference
     return (
-        f"source {excerpt(source_bodies)} differs from "
-        f"finalized {excerpt(final_bodies)}"
+        f"source cue {source_cue + 1} {source_text[:80]!r} differs from "
+        f"finalized cue {final_cue + 1} {final_text[:80]!r}"
     )

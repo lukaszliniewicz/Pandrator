@@ -309,6 +309,12 @@ those paths and their batching settings.
 - `finalizing` means all batches were accepted but durable materialization did
   not finish. Retry the same final submission and idempotency key after a
   transient failure.
+- A correction or translation batch is laid out as subtitles when you submit it.
+  Text that does not fit its time, or would change, is refused with the cue IDs
+  in `details.cue_ids`, and the lease stays valid.
+- If the finished text is refused after the last batch, only the batch
+  concerned opens again: the run goes back to `running` and `error_message`
+  names the cues. Claim it and submit it with that text changed.
 
 A validation rejection is not permission to skip a packet or mutate the
 source. Repair the typed result while its lease remains valid and resubmit it.

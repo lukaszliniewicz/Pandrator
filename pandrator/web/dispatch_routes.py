@@ -453,6 +453,7 @@ def register_dispatch_routes(app: DomainBlueprints, context: RouteContext) -> No
             return result, status_code, False, None
 
         try:
+            dispatch.check_submission(batch_id=batch_id, **body)
             result, status_code, replayed, error = database.run_immediate(accept)
             if error is not None:
                 return dispatch_error(error)

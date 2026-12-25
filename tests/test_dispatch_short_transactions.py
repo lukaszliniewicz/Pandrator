@@ -265,20 +265,16 @@ class DispatchShortTransactionTests(unittest.TestCase):
         self.assertEqual(200, status, result)
         self.assertEqual(1, len(self._outputs(run["id"])))
 
-    def test_serialized_text_loss_is_refused_and_accepted_work_remains_retryable(self):
+    def test_lost_text_is_refused_and_the_batch_stays_open(self):
         _, _, run, claim, body = self._case()
         with patch(
-            "pandrator.web.dispatch._finalize_dispatch_values",
-            return_value=[
-                {
-                    "start_ms": 0,
-                    "end_ms": 1000,
-                    "text": "Lost accepted text.",
-                }
+            "pandrator.web.dispatch.project_subtitle_display",
+            side_effect=lambda rows, *_args, **_timing: [
+                {**rows[0], "text": "Lost accepted text."}
             ],
         ):
             status, result = self._submit(claim, body)
-        self.assertEqual(202, status, result)
-        self.assertEqual("materialization_failed", result["error_code"])
+        self.assertEqual(422, status, result)
+        self.assertEqual("subtitle_text_changed", result["error"]["details"]["reason"])
         self.assertEqual([], self._outputs(run["id"]))
         self.assertEqual(200, self._submit(claim, body)[0])
