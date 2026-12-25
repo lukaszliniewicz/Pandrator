@@ -5,6 +5,10 @@ work item has a typed ID, normalized state, progress, cancellation capability,
 and polling interval. Application work uses type `job`; host-management work
 uses type `manager_operation`.
 
+A first installation that kept Pandrator and went on without a component that
+failed ends as `succeeded`; `left_out` then names each missing component and why.
+Plan that component again on its own.
+
 The MCP work projection deliberately omits raw queue payloads. Logs are bounded
 and redacted. They include operational events and safe identifiers, not source
 documents, prompts, credentials, arbitrary Manager task inputs, or raw results.

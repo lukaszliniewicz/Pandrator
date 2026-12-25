@@ -67,6 +67,28 @@ def application_work_reference(payload: dict[str, Any]) -> WorkReference:
     )
 
 
+def _left_out(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """The optional components a first installation went on without, and why."""
+
+    if isinstance(payload.get("left_out"), list):
+        return payload["left_out"]  # Already projected.
+    recovery = payload.get("recovery")
+    found = recovery.get("left_out") if isinstance(recovery, dict) else None
+    if not isinstance(found, dict):
+        return []
+    return [
+        {
+            "component_id": str(component_id)[:160],
+            "reason": (
+                str(error["message"])[:500]
+                if isinstance(error, dict) and error.get("message")
+                else None
+            ),
+        }
+        for component_id, error in list(found.items())[:32]
+    ]
+
+
 def manager_work_projection(payload: dict[str, Any]) -> dict[str, Any]:
     """Remove plan inputs, recovery internals, paths, and arbitrary results."""
 
@@ -96,6 +118,8 @@ def manager_work_projection(payload: dict[str, Any]) -> dict[str, Any]:
             if payload.get("error_code") or payload.get("error_message")
             else None
         ),
+        # A first installation succeeds without an extra that failed.
+        "left_out": _left_out(payload),
         "created_at": payload.get("created_at"),
         "updated_at": payload.get("updated_at"),
         "finished_at": payload.get("finished_at"),
@@ -105,13 +129,16 @@ def manager_work_projection(payload: dict[str, Any]) -> dict[str, Any]:
 def manager_work_reference(payload: dict[str, Any]) -> WorkReference:
     projected = manager_work_projection(payload)
     state = _state(projected["state"])
+    left_out = ", ".join(item["component_id"] for item in projected["left_out"])
     return WorkReference(
         type="manager_operation",
         id=str(projected["id"]),
         state=state,
         progress=float(projected["progress"]),
         detail=(
-            f"Current task: {projected['current_task_id']}"
+            f"Not installed: {left_out}"
+            if left_out
+            else f"Current task: {projected['current_task_id']}"
             if projected["current_task_id"]
             else None
         ),

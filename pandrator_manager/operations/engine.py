@@ -259,12 +259,12 @@ class OperationEngine:
                     for record in current_records
                     if record.task.id == original_record.task.id
                 )
-                if task_record.state == TaskState.SUCCEEDED:
-                    continue
                 left_out = self._left_out(operation)
                 if task_record.task.component_id in left_out:
                     # Undoing it was interrupted, or this task never ran.
                     self._undo_left_out(execution, left_out)
+                    continue
+                if task_record.state == TaskState.SUCCEEDED:
                     continue
                 cancellation.raise_if_requested()
                 self._assert_dependencies(task_record, current_records, left_out)

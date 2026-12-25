@@ -154,6 +154,29 @@ class StableLauncherTests(unittest.TestCase):
             {path.name for path in first.executable.parent.iterdir()},
         )
 
+    def test_a_failed_replacement_leaves_what_another_setup_installed(self):
+        first = install_stable_launcher(self.layout, source=self.source)
+        self.source.write_bytes(b"pandrator native bootstrap, next version")
+        real = os.replace
+
+        def replace(source, target):
+            if str(source).endswith(".tmp") and Path(target) == first.executable:
+                raise PermissionError(13, "Access is denied", str(source), 5)
+            real(source, target)
+
+        def rename(source, target):
+            # What Windows does when the name is taken.
+            Path(target).write_bytes(b"from the other setup")
+            raise FileExistsError(17, "File exists", str(source), 183, str(target))
+
+        with (
+            mock.patch.object(os, "replace", replace),
+            mock.patch.object(os, "rename", rename),
+            self.assertRaises(PermissionError),
+        ):
+            install_stable_launcher(self.layout, source=self.source)
+        self.assertEqual(b"from the other setup", first.executable.read_bytes())
+
     def test_help_lists_only_public_launcher_commands(self):
         help_text = _parser().format_help()
 

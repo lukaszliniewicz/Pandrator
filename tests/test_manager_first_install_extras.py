@@ -192,6 +192,37 @@ class FirstInstallExtrasTests(unittest.TestCase):
         self.assertEqual({"engine"}, set(operation.recovery["left_out"]))
         self.assertEqual({"pandrator", "needed", "other"}, self.installed())
 
+    def test_a_restart_undoes_an_extra_whose_tasks_had_all_succeeded(self):
+        operation_id = self.submit("engine", "pandrator", "needed")
+        with (
+            mock.patch.object(
+                OperationEngine, "_undo_left_out", side_effect=_ManagerStopped
+            ),
+            self.assertRaises(_ManagerStopped),
+        ):
+            self.run_operation(operation_id, fails={"engine"})
+        for record in self.store.operation_tasks(operation_id):
+            if record.task.component_id == "engine":
+                self.store.update_operation_task(
+                    operation_id,
+                    record.task.id,
+                    state=TaskState.SUCCEEDED,
+                    attempt=record.attempt,
+                    result=record.result,
+                )
+        self.open()
+        engine = OperationEngine(self.application.context, self.store, self.registry)
+        engine._recover_interrupted()
+        engine._execute(operation_id)
+
+        self.assertEqual({"pandrator", "needed"}, self.installed())
+        states = {
+            record.state
+            for record in self.store.operation_tasks(operation_id)
+            if record.task.component_id == "engine"
+        }
+        self.assertNotIn(TaskState.SUCCEEDED, states)
+
 
 if __name__ == "__main__":
     unittest.main()
