@@ -8,6 +8,7 @@
   import {
     generationHistoryVersion,
     generationHistoryStatus,
+    secondPassSkipExplanation,
     visibleGenerationRuns
   } from './generation-history';
   import { errorMessage } from './errors';
@@ -3182,7 +3183,8 @@
                   disabled={!repairHistoryRun?.timing_repair}
                   title={repairHistoryRun?.timing_repair
                     ? 'Show or hide automatic split and timing-repair history'
-                    : 'No timing-repair history is available for this audio view'}
+                    : secondPassSkipExplanation(repairHistoryRun) ||
+                      'No timing-repair history is available for this audio view'}
                   onclick={() => {
                     showRepairHistory = !showRepairHistory;
                     displayMenuOpen = false;

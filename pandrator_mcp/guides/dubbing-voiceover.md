@@ -182,7 +182,9 @@ before removing the assemblies they do not want with `pandrator_delete_output`
 run reports `status: "chosen_run"` and that run under `chosen_run`; when its
 `output_generation_run_id` is set, that run holds the audio: choose it only
 when `output_run_exportable` is true, and otherwise treat it as a
-non-exportable run by its `output_run_status`.
+non-exportable run by its `output_run_status`. When
+`repaired_generation_run_id` is set, the chosen run is the original and that ID
+is the version with its timing repairs.
 Execute that immutable plan and poll it to terminal before planning another
 dependent output.
 
@@ -237,7 +239,10 @@ Read the export plan before executing it:
   sounds natural; the plan warns above 1.2, and 1.3 sounds rushed. For a
   language that runs long, condense the translated text (shorter wording, or
   a `tts_optimized` layer) instead of raising the speed.
-- **Timing repair after generation.** `pandrator_repair_generation_timing`
+- **Timing repair after generation.** A finished generation operation says in
+  `timing_repair` what the automatic pass did, or why it was skipped, and names
+  the run to export as `result_generation_run_id`.
+  `pandrator_repair_generation_timing`
   checks a completed run with the current thresholds. `preview=true`, the
   default, queues a read-only check and returns a work handle; `preview=false`
   with an `idempotency_key` queues the repair itself. It is refused

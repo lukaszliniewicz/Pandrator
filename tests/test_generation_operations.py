@@ -8,6 +8,10 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event, insert
 
+from pandrator.logic.dubbing.repair_markers import (
+    EARLY_REPAIR_MARKER_KEY,
+    EARLY_REPAIR_REASON,
+)
 from pandrator.runtime import DataPaths
 from pandrator.web import plan_blocks
 from pandrator.web.credentials import SecretRedactor
@@ -410,6 +414,85 @@ def test_direct_generation_run_tracks_its_own_job(rig):
     assert result["synthesis_work_id"] == child_id
     assert result["generation_run_id"] == run_id
     assert result["coverage"] is None
+
+
+def _repaired_run(rig, root_id: str) -> str:
+    """An accepted timing repair of ``root_id`` with audio for every block."""
+
+    with rig.database.session() as session:
+        revision = GenerationPlanRevision(
+            plan_id=rig.plan_id,
+            revision_number=2,
+            parent_revision_id=rig.revision_id,
+            content_hash="repaired",
+            operation_json={
+                "reason": EARLY_REPAIR_REASON,
+                "source_generation_run_id": root_id,
+                "repair_status": "applied",
+            },
+        )
+        session.add(revision)
+        session.flush()
+        segment = GenerationSegment(plan_revision_id=revision.id, ordinal=0, text="Split")
+        run = GenerationRun(
+            session_id=rig.session_id,
+            plan_revision_id=revision.id,
+            sequence_number=2,
+            source_generation_run_id=root_id,
+            operation="generate",
+            status="completed",
+            settings_snapshot_json={EARLY_REPAIR_MARKER_KEY: root_id},
+        )
+        session.add_all([segment, run])
+        session.flush()
+        segment_id, run_id = segment.id, run.id
+    rig.add_take(segment_id, run_id)
+    return run_id
+
+
+def test_an_ended_operation_names_the_repaired_run_and_covers_it(rig):
+    rig.root_id = rig.create_job(kind="generation.admit")
+    run_id, child_id = link_admission(rig, child_status="running")
+    repaired_id = _repaired_run(rig, run_id)
+
+    # While it runs, the version to use is not known yet.
+    assert get_generation_operation(rig.work, rig.root_id)["result_generation_run_id"] is None
+
+    with rig.database.session() as session:
+        session.get(Job, child_id).status = "succeeded"
+        session.get(GenerationRun, run_id).status = "completed"
+    result = get_generation_operation(rig.work, rig.root_id)
+    assert result["generation_run_id"] == run_id
+    assert result["result_generation_run_id"] == repaired_id
+    assert result["coverage"]["run_id"] == repaired_id
+    assert result["coverage"]["export_ready"] is True
+    assert result["timing_repair"]["status"] == "completed"
+    assert result["timing_repair"]["applied_count"] == 1
+
+    without = get_generation_operation(rig.work, rig.root_id, include_coverage=False)
+    assert without["result_generation_run_id"] == repaired_id
+    assert without["coverage"] is None
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_an_ended_operation_says_why_its_timing_repair_was_skipped(rig, enabled):
+    child_id = rig.create_job(kind="generation.run", status="succeeded")
+    run_id = rig.create_run(job_id=child_id)
+    with rig.database.session() as session:
+        session.get(Job, child_id).payload_json = {"generation_run_id": run_id}
+        session.get(SessionRecord, rig.session_id).workflow_kind = "voiceover"
+        session.get(GenerationRun, run_id).settings_snapshot_json = {
+            "tts": {"speech_block_early_repair_enabled": enabled},
+            "generation_selection_scope": "blocks",
+        }
+    result = get_generation_operation(rig.work, child_id)
+    assert result["result_generation_run_id"] == run_id
+    if not enabled:
+        assert result["timing_repair"] is None
+        return
+    assert result["timing_repair"]["status"] == "skipped"
+    assert result["timing_repair"]["reason"] == "partial_selection"
+    assert "only some passages" in result["timing_repair"]["detail"]
 
 
 def test_reading_operation_does_not_duplicate_jobs_or_runs(rig):

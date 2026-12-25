@@ -11,7 +11,8 @@ import {
   historyVersionOutcome,
   historyVersionReason,
   historyVersionTitle,
-  secondPassKind
+  secondPassKind,
+  secondPassSkipExplanation
 } from '../src/lib/generation-history';
 
 function baseRun(overrides: Partial<GenerationRun> = {}): GenerationRun {
@@ -718,4 +719,24 @@ test('interrupted regroup after one group reads as partial, not rejected', () =>
   expect(historyHelper(run)).toContain(
     'stopped before every group was checked'
   );
+});
+
+test('a finished run says that the repair its settings ask for was skipped', () => {
+  const skipped = baseRun({ second_pass_skip_reason: 'partial_selection' });
+  expect(generationHistoryStatus(skipped)).toBe(
+    'completed · timing not repaired'
+  );
+  expect(secondPassSkipExplanation(skipped)).toContain('only some passages');
+
+  // Nothing to say while it runs, or when no pass was asked for.
+  expect(
+    generationHistoryStatus(
+      baseRun({
+        status: 'running',
+        second_pass_skip_reason: 'partial_selection'
+      })
+    )
+  ).toBe('running');
+  expect(generationHistoryStatus(baseRun())).toBe('completed');
+  expect(secondPassSkipExplanation(baseRun())).toBe('');
 });

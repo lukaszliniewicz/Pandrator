@@ -36,6 +36,7 @@ from .export_contract import (
     export_uses_generated_audio,
 )
 from .generation_audio_versions import audio_version_take_ids
+from .generation_history_reads import GenerationHistoryReader
 from .idempotency import IdempotencyService
 from .jobs import JobQueue
 from .models import (
@@ -1285,6 +1286,9 @@ class WorkflowExecutionPlanService:
                         GenerationPlanRevision.id == run.plan_revision_id
                     )
                 )
+                repaired_run_id = GenerationHistoryReader(self.database).repair_result(
+                    db_session, run
+                )
                 return {
                     "status": "chosen_run",
                     "version": None,
@@ -1312,6 +1316,11 @@ class WorkflowExecutionPlanService:
                             run_can_be_exported(output_run)
                             if output_run is not None
                             else None
+                        ),
+                        # The run with the passages split or combined since to
+                        # fit the timing; this one's own audio is without them.
+                        "repaired_generation_run_id": (
+                            repaired_run_id if repaired_run_id != run.id else None
                         ),
                         "assembly_id": assembly.id if assembly is not None else None,
                         "assembled_at": (
@@ -2134,6 +2143,14 @@ class WorkflowExecutionPlanService:
             warnings.extend(
                 self._speech_timing_warnings(speech_timing, effective_export)
             )
+            if isinstance(chosen_run, dict) and chosen_run.get("repaired_generation_run_id"):
+                warnings.append(
+                    "The timing of the chosen run was repaired afterwards by splitting "
+                    "or combining passages, and this export uses its audio without "
+                    "those changes. To export the repaired version, plan the export "
+                    "with generation_run_id "
+                    f"{chosen_run['repaired_generation_run_id']}."
+                )
         if speech_timing is not None:
             tail = speech_timing.get("tail")
             if (

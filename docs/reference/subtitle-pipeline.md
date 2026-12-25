@@ -380,7 +380,15 @@ New children are generated in an inactive plan version; unaffected takes are
 reused. The version becomes active only if synthesis and timing validation
 succeed and source choices remain unchanged. Original takes and plan versions
 remain available. Cancellation or failure retains the last accepted version.
-Individual selected-take regeneration does not trigger this pass.
+Individual selected-take regeneration does not trigger this pass, and neither
+does voicing passages changed after a finished voiceover. A run started with
+`missing_only` that voices what an interrupted run of the whole plan left (one
+that was paused, canceled, failed or stayed partial) does get it, also when
+passages were edited in between: the run records the interrupted one as
+`completes_generation_run_id`. A run whose settings ask for the pass and that
+goes without it says why in `second_pass_skip_reason`: `partial_selection`,
+`pinned_plan` (a translation refresh), `speaker_plan` (casting or performance
+directions) or `context` (regrouping only).
 
 A completed voiceover can request the same non-destructive pass without
 synthesising its original blocks again:
@@ -418,6 +426,13 @@ refused. The job records checked/candidate/attempted/applied/rejected counts,
 with no new root audio takes. A missing, incompatible or stale original
 semantic-context snapshot causes a fail-closed skipped result, not a mass
 re-synthesis. The original takes remain available throughout.
+
+The answer of a generation operation names the run to use once it has ended:
+`result_generation_run_id` is the run with the accepted repairs, or the
+generated run itself, and `coverage` describes that run. Its `timing_repair`
+says what the pass did or why it was skipped. An export plan that names a run
+repaired afterwards warns and gives the repaired one as
+`chosen_run.repaired_generation_run_id`.
 
 Speech-plan history identifies these revisions as automatic and exposes
 `repair_status` (`pending`, `applied`, `not_applied`, `failed`, `stopped`, or

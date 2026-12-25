@@ -12,6 +12,7 @@ from pandrator.runtime import DataPaths, PathBoundaryError
 from .access.contracts import AccessContext
 from .database import Database
 from .generation_audio_versions import audio_version_take_ids
+from .generation_history_reads import GenerationHistoryReader
 from .generation_run_selection import (
     answering_run,
     listed_take_ids,
@@ -456,6 +457,11 @@ def get_generation_operation(
 ) -> dict[str, Any]:
     """Read one stable admission operation or a direct generation job.
 
+    An ended operation names the run to use, ``result_generation_run_id``: the
+    generated one, or the one with its timing repairs when some were accepted.
+    ``coverage`` describes that run, and ``timing_repair`` says what the repair
+    did or why it was skipped.
+
     ``context`` is the caller's, so a queued job names only blockers that
     caller may see.
     """
@@ -533,24 +539,30 @@ def get_generation_operation(
             poll_after_ms = 1_000
 
         coverage = None
-        if include_coverage and run is not None and child_view is not None:
-            if child_view.state in TERMINAL_STATES:
-                coverage = _generation_run_coverage(
-                    session,
-                    database,
-                    run,
-                    audio_version_side="after",
+        result_run_id: str | None = None
+        ended = run is not None and (
+            (child_view.state if child_view is not None else root_view.state)
+            in TERMINAL_STATES
+        )
+        history = GenerationHistoryReader(database)
+        if run is not None and ended:
+            result_run_id = history.repair_result(session, run)
+            if include_coverage:
+                result_run = (
+                    run
+                    if result_run_id == run.id
+                    else session.scalar(
+                        _run_statement().where(GenerationRun.id == result_run_id)
+                    )
                 )
-        elif include_coverage and run is not None and root.kind == "generation.run":
-            if root_view.state in TERMINAL_STATES:
                 coverage = _generation_run_coverage(
                     session,
                     database,
-                    run,
+                    result_run or run,
                     audio_version_side="after",
                 )
 
-        return {
+        result = {
             "schema_version": 1,
             "id": root.id,
             "session_id": root.session_id,
@@ -561,6 +573,8 @@ def get_generation_operation(
             "preparation_work_id": preparation_work_id,
             "synthesis_work_id": synthesis_work_id,
             "generation_run_id": run.id if run is not None else None,
+            "result_generation_run_id": result_run_id,
+            "timing_repair": None,
             "work": _compact_work(current_view),
             "preparation_error": (
                 _error_projection(root_view)
@@ -573,6 +587,13 @@ def get_generation_operation(
             "linkage_diagnostic": linkage_diagnostic if linkage_pending else None,
             "coverage": coverage,
         }
+    # Read apart: the history narrows the run rows it loads, and the coverage
+    # above reads the same rows whole.
+    if result_run_id is not None:
+        result["timing_repair"] = history.repair_outcome(
+            str(result["session_id"]), str(result["generation_run_id"])
+        )
+    return result
 
 
 __all__ = ["get_generation_operation", "get_generation_run_coverage"]

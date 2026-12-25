@@ -57,7 +57,7 @@ COMPACT_ASSEMBLY_FIELDS = (
 # be added here, or the compact view diverges from the full one.
 COMPACT_RUN_SNAPSHOT_KEYS = (
     "tts", "rvc", "selected_segment_override", "audio",
-    "generation_selection_scope",
+    "generation_selection_scope", "completes_generation_run_id",
     EARLY_REPAIR_MARKER_KEY, REGROUP_MARKER_KEY,
 )
 
@@ -1310,6 +1310,8 @@ class GenerationHistoryReader:
             # not keep this logical run reporting a stopped secondary pass.
             repair_job = None
         from pandrator.logic.dubbing.passage_regroup import (
+            COMPLETES_RUN_KEY,
+            second_pass_skip_reason,
             select_second_pass,
             selection_is_partial,
         )
@@ -1401,10 +1403,68 @@ class GenerationHistoryReader:
         # Which optional second pass this run's mode selects (repair for
         # legacy planning, regroup for passage-first planning, else None).
         payload["second_pass"] = second_pass
+        # Why the pass this run's settings ask for does not run. A repair the
+        # user started afterwards answers for itself in ``timing_repair``.
+        payload["second_pass_skip_reason"] = (
+            second_pass_skip_reason(
+                snapshot,
+                operation=str(run.operation or ""),
+                has_selected_ids=selection_is_partial(snapshot, None),
+                workflow_kind=str(context["workflow_kind"] or ""),
+            )
+            if is_original_root and version is None and timing_repair is None
+            else None
+        )
+        # The interrupted run whose missing passages this one voiced.
+        payload["completes_generation_run_id"] = snapshot.get(COMPLETES_RUN_KEY)
         payload["result_generation_run_id"] = (
             history.result.id if is_original_root else run.id
         )
         return payload
+
+    def repair_result(self, session: Session, run: GenerationRun) -> str:
+        """The run whose audio includes every accepted repair of ``run``."""
+
+        runs, revisions = self._history_index(session, run.session_id)
+        history = build_generation_run_history(runs, revisions).get(run.id)
+        return str(history.result.id) if history is not None else run.id
+
+    def repair_outcome(self, session_id: str, run_id: str) -> dict[str, Any] | None:
+        """What became of a finished run's optional second pass, in short.
+
+        None when the run's settings ask for none.
+        """
+
+        from pandrator.logic.dubbing.passage_regroup import SECOND_PASS_SKIP_TEXT
+
+        with self.database.snapshot_session() as session:
+            context, runs = self._selected_run_context(
+                session, session_id, run_ids=[run_id], narrow=True
+            )
+            if context is None:
+                return None
+            payload = self._run_payload(session, runs[0], _context=context)
+        repair = payload.get("timing_repair")
+        if isinstance(repair, dict):
+            return {
+                "status": repair["status"],
+                "kind": repair["kind"],
+                "applied_count": repair["applied_count"],
+                "attempt_count": repair["attempt_count"],
+                "reason": repair["reason"],
+                "detail": None,
+            }
+        reason = payload["second_pass_skip_reason"]
+        if reason is None:
+            return None
+        return {
+            "status": "skipped",
+            "kind": "regroup" if reason == "context" else "repair",
+            "applied_count": 0,
+            "attempt_count": 0,
+            "reason": reason,
+            "detail": SECOND_PASS_SKIP_TEXT[reason],
+        }
 
     def list_runs(
         self,

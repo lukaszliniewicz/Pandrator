@@ -952,6 +952,16 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 **pad,
             }
         sessions.append(partial_id)
+        # One that voices what an interrupted run left names that run.
+        completing_id, (interrupted_run_id, completing_run_id) = voiceover(2)
+        with self.database.session() as session:
+            session.get(GenerationRun, completing_run_id).settings_snapshot_json = {
+                "tts": {"voice": "completing", **early},
+                "generation_selection_scope": "completion",
+                "completes_generation_run_id": interrupted_run_id,
+                **pad,
+            }
+        sessions.append(completing_id)
         return sessions
 
     def _compact_pairs(self, session_id):

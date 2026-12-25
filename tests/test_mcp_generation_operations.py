@@ -445,6 +445,33 @@ def test_terminal_export_action_preserves_selected_before_audio_version():
     assert outcome.next_actions[0].arguments["audio_version_side"] == "before"
 
 
+def test_terminal_export_action_names_the_run_with_the_timing_repairs():
+    payload = operation_payload(
+        state="succeeded",
+        coverage={**coverage_payload(export_ready=True), "run_id": "repaired-id"},
+    )
+    payload["result_generation_run_id"] = "repaired-id"
+    payload["timing_repair"] = {
+        "status": "completed", "kind": "repair", "applied_count": 3,
+        "attempt_count": 4, "reason": None, "detail": None, "private": "no",
+    }
+    outcome = get_generation_operation(
+        make_runtime(FakeApplication([payload])),
+        GetGenerationOperationInput(operation_id="stable-root-id"),
+    )
+
+    assert outcome.result["generation_run_id"] == "run-id"
+    assert outcome.result["result_generation_run_id"] == "repaired-id"
+    assert outcome.result["timing_repair"] == {
+        "status": "completed", "kind": "repair", "applied_count": 3,
+        "attempt_count": 4, "reason": None, "detail": None,
+    }
+    action = outcome.next_actions[0]
+    assert action.tool == "pandrator_plan_export_variant"
+    assert action.arguments["generation_run_id"] == "repaired-id"
+    assert "the original audio is run run-id" in action.reason
+
+
 def test_terminal_incomplete_coverage_points_to_selected_compact_segments():
     application = FakeApplication([operation_payload(state="failed", coverage=coverage_payload())])
     outcome = get_generation_operation(

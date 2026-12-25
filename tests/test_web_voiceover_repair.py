@@ -528,6 +528,63 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.fail_as_lost_lease(job)
         return job, result
 
+    def test_completing_an_interrupted_voiceover_repairs_the_takes_it_kept(self):
+        # The first run was to voice the whole plan and stopped after a block;
+        # that block is the one that needs a split.
+        self.plan()
+        with self.database.session() as session:
+            first = session.get(GenerationRun, self.run_id)
+            first.settings_snapshot_json = {
+                **first.settings_snapshot_json,
+                "generation_selection_scope": "plan",
+            }
+        self.generate(segment_ids=[self.segment_ids[0]])
+        interrupted_id = self.run_id
+        with self.database.session() as session:
+            first = session.get(GenerationRun, interrupted_id)
+            self.assertEqual("partial", first.status)
+            kept = session.scalar(
+                select(AudioTake).where(
+                    AudioTake.generation_run_id == interrupted_id,
+                    AudioTake.is_active.is_(True),
+                )
+            )
+            run = GenerationRun(
+                session_id=first.session_id,
+                plan_revision_id=first.plan_revision_id,
+                sequence_number=first.sequence_number + 1,
+                status="queued",
+                settings_snapshot_json={
+                    **first.settings_snapshot_json,
+                    "missing_only": True,
+                    "generation_request_segment_ids": [self.segment_ids[-1]],
+                    "generation_selection_scope": "completion",
+                    "completes_generation_run_id": interrupted_id,
+                },
+            )
+            session.add(run)
+            session.flush()
+            session.execute(
+                insert(generation_run_takes_table).values(
+                    run_id=run.id,
+                    block_id=kept.generation_segment_id,
+                    take_id=kept.id,
+                )
+            )
+            self.run_id = run.id
+
+        result, calls = self.generate(segment_ids=[self.segment_ids[-1]])
+
+        # One missing block, then the two halves of the block that was kept.
+        self.assertEqual(3, calls)
+        self.assertEqual(1, result.get("repaired_blocks"))
+        self.assertNotEqual(self.revision_id, self.active())
+        self.assertEqual("applied", self.repairs()[0]["repair_status"])
+        listed = self.history_run(self.run_id)
+        self.assertEqual(interrupted_id, listed["completes_generation_run_id"])
+        self.assertIsNone(listed["second_pass_skip_reason"])
+        self.assertEqual(1, listed["timing_repair"]["applied_count"])
+
     def history_run(self, run_id):
         from pandrator.web.generation_history_reads import GenerationHistoryReader
 
@@ -942,6 +999,7 @@ class VoiceoverRepairTests(unittest.TestCase):
             if item["id"] == self.run_id
         )
         self.assertNotIn("timing_repair", listed)
+        self.assertEqual("partial_selection", listed["second_pass_skip_reason"])
 
     def _generate_with_identity_probe(self, probe):
         """Generate, calling ``probe`` while a staged split's audio identities are computed."""

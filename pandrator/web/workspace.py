@@ -2325,9 +2325,18 @@ class GenerationService(GenerationHistoryReader):
             # An optional pass that activates a repaired or regrouped revision
             # would break both, so none runs, as before 0.19.
             snapshot["generation_selection_scope"] = "pinned"
+        elif prepared.get("missing_only") and prepared.get("preserved_take_ids"):
+            # Voicing what an interrupted run left makes one whole voiceover,
+            # which gets the timing repair that run never reached. Voicing
+            # what was changed afterwards does not.
+            from .generation_completion import interrupted_run_to_complete
+
+            completes = interrupted_run_to_complete(session, session_id, plan_revision_id)
+            snapshot["generation_selection_scope"] = "completion" if completes else "blocks"
+            if completes:
+                snapshot["completes_generation_run_id"] = completes
         elif (
             prepared.get("explicit_segment_ids")
-            or (prepared.get("missing_only") and prepared.get("preserved_take_ids"))
             or (prepared.get("stale_only") and prepared.get("reusable_take_ids"))
         ):
             snapshot["generation_selection_scope"] = "blocks"

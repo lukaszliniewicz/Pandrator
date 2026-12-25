@@ -339,6 +339,23 @@ export function generationHistoryVersion(
   return runs.find((run) => run.id === requested) ?? root;
 }
 
+// Why a run goes without the second pass its settings ask for; empty when the
+// pass ran or was never asked for.
+export function secondPassSkipExplanation(run?: GenerationRun | null): string {
+  return (
+    {
+      partial_selection:
+        'Timing repair was skipped because this run voiced only some passages.',
+      pinned_plan:
+        'Timing repair was skipped because a translation refresh keeps its speech plan.',
+      speaker_plan:
+        'Timing repair is not available with casting or performance directions.',
+      context:
+        'Passages are not combined while neighbouring text is sent as context.'
+    }[run?.second_pass_skip_reason ?? ''] ?? ''
+  );
+}
+
 export function generationHistoryStatus(run: GenerationRun) {
   const repair = run.timing_repair;
   const status =
@@ -352,6 +369,11 @@ export function generationHistoryStatus(run: GenerationRun) {
     if (kind === 'repair') return 'Repairing timing';
     if (repair) return 'Running second pass';
     return status;
+  }
+  if (!repair && run.status === 'completed' && run.second_pass_skip_reason) {
+    return run.second_pass_skip_reason === 'context'
+      ? `${status} · passages not combined`
+      : `${status} · timing not repaired`;
   }
   if (!repair?.applied_count) return status;
   if (kind === 'regroup')
