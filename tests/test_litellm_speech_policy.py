@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import importlib
 import io
 import json
 import os
@@ -361,6 +362,9 @@ print("WITNESS_JSON:" + json.dumps({"calls": calls, "outcome": outcome,
 
 @pytest.mark.parametrize("mode", ("success", "timeout", "503", "401"))
 def test_pinned_openai_wire_has_one_attempt_and_300_second_timeout(mode: str) -> None:
+    # LiteLLM's Windows package has its word lists with CRLF line ends, so the
+    # first import deletes and downloads them. The child below has no network.
+    importlib.import_module("litellm")
     root = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix="pandrator-sdk-wire-") as temporary:
         environment = {

@@ -61,9 +61,11 @@ class _FakeQuickTranscriber:
         self.language_check = language_check
         self.asr_calls = 0
         self.last_require_word_timestamps = None
+        self.started = threading.Event()
 
     def normalize(self, command, *, cancel_event, **_kwargs):
         output_path = Path(command[-1])
+        self.started.set()
         if self.block:
             while not cancel_event.wait(0.01):
                 pass
@@ -1059,7 +1061,10 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         worker_thread = threading.Thread(target=worker.run_once)
         with self._fake_backend(fake):
             worker_thread.start()
-            self.assertTrue(self._wait_for_job_status(job_id, "running"))
+            # "running" is stored before the worker has its resources; a
+            # cancellation in between is left to the worker's next round.
+            self.assertTrue(fake.started.wait(10))
+            self.assertEqual("running", self.extension["jobs"].get(job_id).status)
             response = self.client.delete(
                 f"/api/v1/transcriptions/{identifier}", headers=self.headers
             )

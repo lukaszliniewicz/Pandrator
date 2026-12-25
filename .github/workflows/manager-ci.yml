@@ -2,6 +2,7 @@ name: Pandrator Manager
 
 on:
   push:
+    branches: [main]
     paths:
       - ".github/workflows/manager-ci.yml"
       - "pandrator_manager/**"

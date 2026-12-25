@@ -41,209 +41,68 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
-  python-lanes:
-    if: ${{ !inputs.skip_python }}
-    name: Python tests (${{ matrix.name }})
+  passed-before:
+    name: Look for an earlier green run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      content: ${{ steps.look.outputs.content }}
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look for a run that passed with this content
+        id: look
+        # A green run leaves an artifact named after everything in the tree but
+        # docs/, which no test reads. Runs of forks do not count: their
+        # workflow could have been changed. After three days it is gone, as the
+        # tests also check new releases of the dependencies. If GitHub does not
+        # answer, the tests run.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          content=$(git ls-tree -r HEAD | grep -vP '\tdocs/' | sha256sum | cut -c1-40)
+          echo "content=$content" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = workflow_dispatch ]; then exit 0; fi
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=passed-$content" --jq '
+            [.artifacts[] | select(.expired | not) | .workflow_run
+             | select(.head_repository_id == .repository_id) | .id][0] // empty') || run=
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ -n "$run" ]; then
+            echo "This content passed in [run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  python-tests:
+    needs: passed-before
+    if: ${{ !inputs.skip_python && !needs.passed-before.outputs.run }}
+    name: Python tests (${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.count }})
     runs-on: ${{ matrix.os }}
-    # Windows filesystem checks use smaller lanes to stay within this budget.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 45 || 35 }}
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: ubuntu-fast-xdist
-            os: ubuntu-latest
-            lanes: fast-xdist
-          - name: ubuntu-web-01
-            os: ubuntu-latest
-            lanes: web-01-serial
-          - name: ubuntu-web-02
-            os: ubuntu-latest
-            lanes: web-02-serial
-          - name: ubuntu-web-03
-            os: ubuntu-latest
-            lanes: web-03-serial
-          - name: ubuntu-web-04
-            os: ubuntu-latest
-            lanes: web-04-serial
-          - name: ubuntu-web-05
-            os: ubuntu-latest
-            lanes: web-05-serial
-          - name: ubuntu-web-06
-            os: ubuntu-latest
-            lanes: web-06-serial
-          # Former web-07 suite split into bounded serial lanes after CI timeouts.
-          - name: ubuntu-web-07-01
-            os: ubuntu-latest
-            lanes: web-07-01-serial
-          - name: ubuntu-web-07-02
-            os: ubuntu-latest
-            lanes: web-07-02-serial
-          - name: ubuntu-web-07-03
-            os: ubuntu-latest
-            lanes: web-07-03-serial
-          - name: ubuntu-web-07-04
-            os: ubuntu-latest
-            lanes: web-07-04-serial
-          - name: ubuntu-web-07-05
-            os: ubuntu-latest
-            lanes: web-07-05-serial
-          - name: ubuntu-web-07-06
-            os: ubuntu-latest
-            lanes: web-07-06-serial
-          - name: ubuntu-web-07-07
-            os: ubuntu-latest
-            lanes: web-07-07-serial
-          - name: ubuntu-web-07-08
-            os: ubuntu-latest
-            lanes: web-07-08-serial
-          - name: ubuntu-web-07-09
-            os: ubuntu-latest
-            lanes: web-07-09-serial
-          - name: ubuntu-web-07-10
-            os: ubuntu-latest
-            lanes: web-07-10-serial
-          - name: ubuntu-web-07-11
-            os: ubuntu-latest
-            lanes: web-07-11-serial
-          - name: ubuntu-web-07-12
-            os: ubuntu-latest
-            lanes: web-07-12-serial
-          - name: ubuntu-web-08
-            os: ubuntu-latest
-            lanes: web-08-serial
-          - name: ubuntu-web-09
-            os: ubuntu-latest
-            lanes: web-09-serial
-          - name: ubuntu-web-10
-            os: ubuntu-latest
-            lanes: web-10-serial
-          - name: ubuntu-web-11
-            os: ubuntu-latest
-            lanes: web-11-serial
-          - name: ubuntu-web-12
-            os: ubuntu-latest
-            lanes: web-12-serial
-          - name: ubuntu-web-13
-            os: ubuntu-latest
-            lanes: web-13-serial
-          - name: ubuntu-web-14
-            os: ubuntu-latest
-            lanes: web-14-serial
-          - name: ubuntu-web-15
-            os: ubuntu-latest
-            lanes: web-15-serial
-          - name: ubuntu-web-16
-            os: ubuntu-latest
-            lanes: web-16-serial
-          - name: ubuntu-services
-            os: ubuntu-latest
-            lanes: >-
-              installer-serial manager-serial mcp-serial
-              system-media-serial
-          - name: windows-fast-xdist
-            os: windows-latest
-            lanes: fast-xdist
-          # Windows SQLite/filesystem tests take substantially longer than Linux.
-          # Keep web lanes separate and allow headroom for native filesystem I/O.
-          - name: windows-web-01
-            os: windows-latest
-            lanes: web-01-serial
-          - name: windows-web-02
-            os: windows-latest
-            lanes: web-02-serial
-          - name: windows-web-03
-            os: windows-latest
-            lanes: web-03-serial
-          - name: windows-web-04
-            os: windows-latest
-            lanes: web-04-serial
-          - name: windows-web-05
-            os: windows-latest
-            lanes: web-05-serial
-          - name: windows-web-06
-            os: windows-latest
-            lanes: web-06-serial
-          # Former web-07 suite split into bounded serial lanes after CI timeouts.
-          - name: windows-web-07-01
-            os: windows-latest
-            lanes: web-07-01-serial
-          - name: windows-web-07-02
-            os: windows-latest
-            lanes: web-07-02-serial
-          - name: windows-web-07-03
-            os: windows-latest
-            lanes: web-07-03-serial
-          - name: windows-web-07-04
-            os: windows-latest
-            lanes: web-07-04-serial
-          - name: windows-web-07-05
-            os: windows-latest
-            lanes: web-07-05-serial
-          - name: windows-web-07-06
-            os: windows-latest
-            lanes: web-07-06-serial
-          - name: windows-web-07-07
-            os: windows-latest
-            lanes: web-07-07-serial
-          - name: windows-web-07-08
-            os: windows-latest
-            lanes: web-07-08-serial
-          - name: windows-web-07-09
-            os: windows-latest
-            lanes: web-07-09-serial
-          - name: windows-web-07-10
-            os: windows-latest
-            lanes: web-07-10-serial
-          - name: windows-web-07-11
-            os: windows-latest
-            lanes: web-07-11-serial
-          - name: windows-web-07-12
-            os: windows-latest
-            lanes: web-07-12-serial
-          - name: windows-web-08
-            os: windows-latest
-            lanes: web-08-serial
-          - name: windows-web-09
-            os: windows-latest
-            lanes: web-09-serial
-          - name: windows-web-10
-            os: windows-latest
-            lanes: web-10-serial
-          - name: windows-web-11
-            os: windows-latest
-            lanes: web-11-serial
-          - name: windows-web-12
-            os: windows-latest
-            lanes: web-12-serial
-          - name: windows-web-13
-            os: windows-latest
-            lanes: web-13-serial
-          - name: windows-web-14
-            os: windows-latest
-            lanes: web-14-serial
-          - name: windows-web-15
-            os: windows-latest
-            lanes: web-15-serial
-          - name: windows-web-16
-            os: windows-latest
-            lanes: web-16-serial
-          - name: windows-services
-            os: windows-latest
-            lanes: >-
-              installer-serial manager-serial mcp-serial system-media-serial
-          - name: ubuntu-web-17
-            os: ubuntu-latest
-            lanes: web-17-serial
-          - name: ubuntu-web-18
-            os: ubuntu-latest
-            lanes: web-18-serial
-          - name: windows-web-17
-            os: windows-latest
-            lanes: web-17-serial
-          - name: windows-web-18
-            os: windows-latest
-            lanes: web-18-serial
+          - {os: windows-latest, shard: 1, count: 10}
+          - {os: windows-latest, shard: 2, count: 10}
+          - {os: windows-latest, shard: 3, count: 10}
+          - {os: windows-latest, shard: 4, count: 10}
+          - {os: windows-latest, shard: 5, count: 10}
+          - {os: windows-latest, shard: 6, count: 10}
+          - {os: windows-latest, shard: 7, count: 10}
+          - {os: windows-latest, shard: 8, count: 10}
+          - {os: windows-latest, shard: 9, count: 10}
+          - {os: windows-latest, shard: 10, count: 10}
+          - {os: ubuntu-latest, shard: 1, count: 8}
+          - {os: ubuntu-latest, shard: 2, count: 8}
+          - {os: ubuntu-latest, shard: 3, count: 8}
+          - {os: ubuntu-latest, shard: 4, count: 8}
+          - {os: ubuntu-latest, shard: 5, count: 8}
+          - {os: ubuntu-latest, shard: 6, count: 8}
+          - {os: ubuntu-latest, shard: 7, count: 8}
+          - {os: ubuntu-latest, shard: 8, count: 8}
 
     steps:
       - uses: actions/checkout@v4
@@ -268,30 +127,28 @@ jobs:
         if: runner.os == 'Windows'
         # The build the Windows installer pins, not Chocolatey's newest.
         run: python scripts/ci_install_windows_ffmpeg.py
-      - name: Install Python lane dependencies
+      - name: Install Python dependencies
         run: >-
           python -m pip install --disable-pip-version-check
           -e ".[dev]"
           -e "./pandrator_installer"
           -e "./pandrator_manager[dev]"
           -e "./pandrator_mcp[dev]"
-      - name: Check Python test lanes
-        run: python scripts/test_lanes.py check
-      - name: Prepare JUnit result directory
-        run: python -c "from pathlib import Path; Path('test-results').mkdir(exist_ok=True)"
-      - name: Run Python test lanes
+      - name: Run this part of the tests
         run: >-
-          python scripts/test_lanes.py run ${{ matrix.lanes }}
-          --junitxml test-results/${{ matrix.name }}.xml
-      - name: Upload Python lane JUnit result
+          python scripts/test_shards.py run ${{ matrix.shard }} ${{ matrix.count }}
+          --junitxml test-results/${{ runner.os }}-${{ matrix.shard }}.xml
+      - name: Upload JUnit result
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pandrator-web-preview-junit-${{ matrix.name }}
-          path: test-results/${{ matrix.name }}.xml
+          name: pandrator-web-preview-junit-${{ runner.os }}-${{ matrix.shard }}
+          path: test-results
           if-no-files-found: warn
 
   frontend-contract:
+    needs: passed-before
+    if: ${{ !needs.passed-before.outputs.run }}
     name: Frontend and contract
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -330,6 +187,8 @@ jobs:
           test -z "$(git status --porcelain -- pandrator/web/static)"
 
   e2e:
+    needs: passed-before
+    if: ${{ !needs.passed-before.outputs.run }}
     name: E2E (${{ matrix.os }}, ${{ matrix.browser }}, ${{ matrix.shard }}/${{ matrix.os == 'ubuntu-latest' && 2 || 4 }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -391,6 +250,8 @@ jobs:
           if-no-files-found: warn
 
   wheels:
+    needs: passed-before
+    if: ${{ !needs.passed-before.outputs.run }}
     name: Wheels (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -420,3 +281,19 @@ jobs:
           name: pandrator-web-preview-wheels-${{ matrix.os }}
           path: wheel-dist/
           if-no-files-found: error
+
+  record:
+    name: Record that this content passed
+    needs: [passed-before, python-tests, frontend-contract, e2e, wheels]
+    # Only a complete run counts: a skipped job skips this one too.
+    if: ${{ !inputs.e2e_os || (inputs.e2e_os == 'all' && inputs.e2e_browser == 'all' && inputs.e2e_shard == 'all') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "$GITHUB_SHA" > passed.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: passed-${{ needs.passed-before.outputs.content }}
+          path: passed.txt
+          retention-days: 3
+          overwrite: true

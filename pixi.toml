@@ -21,14 +21,13 @@ check-web-contract = "python scripts/generate_web_contract.py && npm --prefix we
 generate-requirements = "python scripts/generate_requirements.py"
 check-requirements = "python scripts/generate_requirements.py --check"
 check-docs = "python scripts/check_docs.py"
-check-test-lanes = "python scripts/test_lanes.py check"
 lint = "ruff check ."
 typecheck = "python scripts/check_types.py"
 dead-code = "vulture"
-quality = { depends-on = ["lint", "typecheck", "dead-code", "check-test-lanes"] }
-test-fast = { cmd = "python scripts/test_lanes.py run fast-xdist", depends-on = ["check-test-lanes"] }
-test-full = { cmd = "python -m pytest -q tests", depends-on = ["check-test-lanes"] }
-test-profile = { cmd = "python -m pytest -q tests --durations=30 --durations-min=0.5", depends-on = ["check-test-lanes"] }
+quality = { depends-on = ["lint", "typecheck", "dead-code"] }
+test-fast = "python scripts/test_shards.py fast"
+test-full = "python -m pytest -q tests"
+test-profile = "python -m pytest -q tests --durations=30 --durations-min=0.5"
 
 [feature.smoke.tasks]
 smoke-dubbing-local = "python scripts/dubbing_live_smoke.py"
