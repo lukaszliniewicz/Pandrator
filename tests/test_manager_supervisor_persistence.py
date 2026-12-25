@@ -627,6 +627,20 @@ class SupervisorPersistenceTests(unittest.TestCase):
         calls.scheduled.assert_called_once()
         calls.probe.assert_not_called()
 
+    def test_a_service_that_was_ended_is_not_shown_as_running(self) -> None:
+        clock = _FakeClock()
+        with self._supervised(clock, self._silence_probe(clock)) as calls:
+            self._tick(clock, 101, 216)
+            self.assertIsNotNone(self.store.saved[-1].process)
+            calls.start.side_effect = AssertionError("not due yet")
+            self._tick(clock, 221, 221)
+
+        ended = self.store.saved[-1]
+        self.assertIsNone(ended.process)
+        self.assertTrue(ended.desired_running)
+        self.assertEqual(ended.health.state, HealthState.UNHEALTHY)
+        self.assertEqual(ended.health.message, "No answer for 120 seconds.")
+
     @staticmethod
     def _refusal(spec: ManagedProcessSpec) -> HealthResult:
         return HealthResult(

@@ -11,7 +11,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Collection, Iterable
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from functools import wraps
 from io import BytesIO
 from pathlib import Path
@@ -61,6 +61,7 @@ from ..runtime_specs import (
     PANDRATOR_WORKER_SERVICES,
     pandrator_runtime_specs,
 )
+from ..state.store import RESTART_MEMORY, SERVICE_RESTARTED
 from ..supervisor import ProcessSupervisor
 from .openapi import build_openapi
 from .schemas import (
@@ -77,8 +78,6 @@ from .schemas import (
 )
 
 RECOVERY_COOKIE = "pandrator_manager_session"
-# How long a restart nobody asked for stays on its service's entry.
-RESTART_MEMORY = timedelta(days=7)
 
 
 def _scoped_recovery_cookie_name(
@@ -947,7 +946,7 @@ def create_api(
         """Serialise services, saying which were last restarted unasked, and why."""
 
         restarts = application.store.latest_service_events(
-            "service.restart_scheduled",
+            SERVICE_RESTARTED,
             since=datetime.now(timezone.utc) - RESTART_MEMORY,
         )
         entries = []

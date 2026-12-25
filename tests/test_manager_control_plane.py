@@ -1375,7 +1375,7 @@ class ApiContractTests(unittest.TestCase):
             component_id="fake",
             label="Fake service",
             executable="fake",
-            restart=RestartPolicy(base_backoff_seconds=30, maximum_backoff_seconds=30),
+            restart=RestartPolicy(base_backoff_seconds=0, maximum_backoff_seconds=0),
         )
         self.supervisor.register(spec)
         identity = ProcessIdentity(
@@ -1418,23 +1418,39 @@ class ApiContractTests(unittest.TestCase):
                 return_value=time.time() - 8 * 86400,
             ):
                 self.application.context.event_sink.emit(
-                    "service.restart_scheduled",
+                    "service.restarted",
                     {"reason": "long ago"},
                     service_id=spec.service_id,
                 )
             self.assertIsNone(entries())
 
-            running()
             with (
                 mock.patch(
                     "pandrator_manager.supervisor.runtime.validate_identity",
                     return_value=None,
                 ),
                 mock.patch.object(self.supervisor, "_cleanup_owned_family"),
+                mock.patch.object(self.supervisor, "_start_one") as start,
             ):
+                # Stopped by hand before the restart was due: there was none.
+                running()
+                self.supervisor.monitor_once()
+                self.assertIsNone(entries())
+                self.supervisor.stop(spec.service_id)
+                self.supervisor.monitor_once()
+                start.assert_not_called()
+                self.assertIsNone(entries())
+
+                running()
+                self.supervisor.monitor_once()
+                start.side_effect = [RuntimeError("port in use"), None]
+                with self.assertLogs(level="ERROR"):
+                    self.supervisor.monitor_once()
+                self.assertIsNone(entries())
                 self.supervisor.monitor_once()
 
         restart = entries()
+        # Why it ended, not why the first attempt to start it failed.
         self.assertEqual("Managed process exited.", restart["reason"])
         with mock.patch.object(self.supervisor, "stop") as stop:
             stop.return_value = self.supervisor.snapshot()[0]
@@ -1448,6 +1464,29 @@ class ApiContractTests(unittest.TestCase):
         self.assertLess(abs(datetime.now(timezone.utc) - at), timedelta(minutes=1))
         for service in self.application.store.list_services():
             self.assertNotIn("last_unrequested_restart", service.model_dump())
+
+    def test_a_restart_outlives_the_events_that_follow_it(self):
+        store = self.application.store
+        store.event_retention = 100
+        with mock.patch(
+            "pandrator_manager.state.store._timestamp",
+            return_value=time.time() - 8 * 86400,
+        ):
+            store.append_event("service.restarted", {}, service_id="old.service")
+        kept = store.append_event("service.restarted", {}, service_id="fake.service")
+        for index in range(105):
+            store.append_event("test.event", {"index": index})
+        since = datetime.now(timezone.utc) - timedelta(days=30)
+        restarts = store.latest_service_events("service.restarted", since=since)
+        self.assertEqual({"fake.service"}, set(restarts))
+        self.assertEqual(kept.cursor, restarts["fake.service"].cursor)
+        # A client that stopped reading there has missed deleted events.
+        first, last = store.event_bounds()
+        self.assertEqual(100, last - first + 1)
+        response = self.client.get(
+            f"/v1/events?after={kept.cursor}", headers=self.auth
+        )
+        self.assertEqual(409, response.status_code)
 
     def test_event_retention_reports_when_a_snapshot_is_required(self):
         self.application.store.event_retention = 100

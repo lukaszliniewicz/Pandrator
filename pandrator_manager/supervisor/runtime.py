@@ -38,6 +38,7 @@ from ..processes.identity import (
 )
 from ..processes.runner import CommandRunner
 from ..state import ManagerStore
+from ..state.store import SERVICE_RESTARTED
 
 # A live process that does not answer in time is slow, not dead: a busy disk or
 # swapped-out memory can stall it for longer than several probes. It is
@@ -88,6 +89,8 @@ class _PendingRestart:
     spec: ManagedProcessSpec
     restart_count: int
     due_monotonic: float
+    # Why the service was ended or found ended, kept over failed attempts to start it.
+    cause: str = ""
 
 
 class ProcessSupervisor:
@@ -995,6 +998,18 @@ class ProcessSupervisor:
                         pending.spec,
                         pending.restart_count,
                         reason=str(error),
+                        cause=pending.cause,
+                    )
+                else:
+                    self.context.event_sink.emit(
+                        SERVICE_RESTARTED,
+                        {
+                            "service_id": service_id,
+                            "restart_count": pending.restart_count,
+                            "reason": pending.cause,
+                        },
+                        component_id=pending.spec.component_id,
+                        service_id=service_id,
                     )
 
             for service_id, runtime in list(self._runtime.items()):
@@ -1103,6 +1118,16 @@ class ProcessSupervisor:
                     self._cleanup_owned_family(runtime, None)
                     self._close_runtime_handles(runtime)
                 self._runtime.pop(service_id, None)
+                # Until the restart, readers get this: wanted, and not running.
+                ended = self._service_snapshot(
+                    runtime,
+                    HealthResult(
+                        state=HealthState.UNHEALTHY,
+                        service_id=service_id,
+                        message=reason,
+                    ),
+                )
+                self.store.save_service(ended.model_copy(update={"process": None}))
                 self._schedule_restart(
                     runtime.spec,
                     runtime.restart_count,
@@ -1116,6 +1141,7 @@ class ProcessSupervisor:
         previous_restart_count: int,
         *,
         reason: str = "",
+        cause: str = "",
         health_failures: int = 0,
     ) -> None:
         next_count = previous_restart_count + 1
@@ -1154,6 +1180,7 @@ class ProcessSupervisor:
             spec=spec,
             restart_count=next_count,
             due_monotonic=time.monotonic() + delay,
+            cause=cause or reason,
         )
         self.context.event_sink.emit(
             "service.restart_scheduled",

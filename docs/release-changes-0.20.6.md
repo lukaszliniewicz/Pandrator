@@ -10,7 +10,7 @@ Changes since [0.20.5](release-notes-0.20.5.md).
 ## Saving on a busy disk
 
 - **The lock.** A save releases the database before it waits for the disk. In a test with three writers on a busy disk, the longest time the database was locked fell from 11.5 to 2 seconds.
-- **Power cuts.** A save is reported as done only when it is on disk, as before. If the disk reports an error, Pandrator stores the changes a second way; if that fails too, it refuses further changes with an error.
+- **Power cuts.** A save is reported as done only when it is on disk, as before. If the disk reports an error, Pandrator stores the changes a second way. If that fails too, it logs this and refuses further changes with an error; the save that met the error is visible, but may be lost in a power cut.
 - **Waiting.** A job waits up to two minutes for the database, a request 30 seconds. Opening a page or reading a job no longer waits for it.
 - **A job that gives up** ends with `database_busy` and says so in plain words. A narration run is no longer left "running" after its job has ended.
 - **Free space** is measured again after a wait, before a job reserves it.
