@@ -10,7 +10,7 @@
 - **An interjection no longer blocks a correction.** When one person said something during a long passage of another, the finished text could be refused although nothing in it had changed.
 - **Listening to a caption again starts in seconds.** Pandrator used to read the whole video twice for each request.
 - **On Windows, language models start without an internet connection.** The library Pandrator uses for them came with damaged word lists and downloaded them again on first use. Without a connection, not even a model on the same computer worked.
-- **Updating.** Download Manager 0.9.36 with the links above and run it over the old one, as the Manager does not update itself. On Windows it now removes everything when you uninstall, and starts RVC when the path to Pandrator contains a space. There is no database change after 0.20.2. Coming from 0.20.1 or earlier, the first start upgrades the database; read the [0.20.2 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.2) first.
+- **Updating.** Download Manager 0.9.36 with the links above and run it over the old one, as the Manager does not update itself. On Windows it no longer leaves a folder of its own behind when you uninstall, and starts RVC when the path to Pandrator contains a space. As before, uninstalling keeps your projects and media unless you choose to delete them too. There is no database change after 0.20.2. Coming from 0.20.1 or earlier, the first start upgrades the database; read the [0.20.2 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.2) first.
 
 [Detailed changes](https://github.com/lukaszliniewicz/Pandrator/blob/v.0.20.7/docs/release-changes-0.20.7.md).
 

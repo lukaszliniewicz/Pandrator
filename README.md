@@ -42,7 +42,7 @@ Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.20.7 / Manager 0.9.36
 
 - **Corrections by an assistant come back right.** Spaces before words like `’t` stay, a caption split for its length keeps its speaker, and text that does not fit is refused at once with the captions named.
 - **Listening to a caption again starts in seconds**, even near the end of a long video.
-- **On Windows**, language models start without an internet connection. **Download Manager 0.9.36** from the links above: it uninstalls completely and starts RVC from a path with a space in it.
+- **On Windows**, language models start without an internet connection. **Download Manager 0.9.36** from the links above: it leaves no folder of its own behind when you uninstall, and starts RVC from a path with a space in it.
 
 See the [0.20.7 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.7) and [detailed changes](docs/release-changes-0.20.7.md). [0.20.6](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.6) keeps working when the disk is busy. [0.20.5](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.5) keeps your corrections when narration is prepared again. [0.20.4](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.4) marks voices that still need a reviewed transcript before you start a run. [0.20.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.3) warns about speech models a provider shuts down: **OpenAI's stop on 6 January 2027**, and [this page](docs/reference/provider-lifecycle.md) lists what to use instead. [0.20.2](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.2) made the speech plan load faster and upgrades the database on its first start.
 

@@ -21,7 +21,7 @@ Changes since [0.20.6](release-notes-0.20.6.md).
 
 ## Batches of an assistant
 
-- **When a batch is handed in**, Pandrator lays it out as subtitles before it accepts it, about 12 ms per caption. A refusal has status 422, code `invalid_model_response`, and `details` with `reason` (`subtitle_text_changed` or `subtitle_timing_capacity`) and `cue_ids`. The lease stays valid.
+- **When a batch is handed in**, Pandrator lays it out as subtitles before it accepts it, about 12 ms per caption. A refusal has status 422, code `invalid_model_response`, and `details` with `reason` (`subtitle_text_changed` or `subtitle_timing_capacity`) and `cue_ids`. The refusal neither ends nor renews the lease: submit the corrected batch before the lease expires, or renew it.
 - **If the finished text is refused**, the batches concerned become `ready`, the run goes back to `running`, and `error_message` names the captions. The other batches stay accepted. If a batch was corrected in the meantime, an older refusal does not touch it.
 - **The answer to a submission** describes the batch that was submitted. It used to describe the last batch of the run.
 - **Interjections.** The finished text is compared in the order of time, and also per speaker or per passage, because a long passage is split around what another person says meanwhile.
