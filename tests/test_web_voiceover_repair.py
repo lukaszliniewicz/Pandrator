@@ -2027,6 +2027,28 @@ class VoiceoverRepairTests(unittest.TestCase):
         # It starts at 10000 ms and lasts about 4780 with the audio settings.
         self.assertEqual(200, round(effect["remaining_worst_lag_ms"], -2))
 
+    def test_a_split_starts_where_the_shorter_speech_before_it_ends(self):
+        """The old take before it left no room for the first half."""
+
+        self._contextual_plan(groups=2)
+        passages = []
+
+        def synth(text, *_args, **_kwargs):
+            if text.startswith(self.first) and self.second in text:
+                passages.append(text)
+                # The first passage ran two seconds into the second, and no
+                # longer does.
+                duration = (14400, 2000, 6700)[len(passages) - 1]
+            else:
+                duration = 3800 if text == self.first else 1000
+            return Sine(440).to_audio_segment(duration=duration)
+
+        result, _calls = self.generate(synth=synth)
+        self.assertEqual(1, result.get("repaired_blocks"), result)
+        self.assertEqual(3, len(passages))
+        effect = result["repair_effect"]
+        self.assertEqual(0, effect["remaining_late_cues"], effect)
+
     def test_preceding_neighbour_growth_that_pushes_the_candidate_is_rejected(self):
         self._contextual_plan(previous=True)
         result, calls = self.generate(

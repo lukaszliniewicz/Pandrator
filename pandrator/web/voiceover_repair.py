@@ -1530,6 +1530,9 @@ def repair_early_blocks(
                 staged_neighbours: dict[int, TimingGroup] = {}
                 following_growth: list[int] = []
                 located: dict[str, tuple[int, TimingGroup]] = {}
+                preceding: list[int] = []
+                replayed_entries: dict[int, int] = {}
+                split_cursor = cursor
                 if refreshed_context_parents:
                     located = _refreshed_neighbour_groups(
                         groups,
@@ -1557,57 +1560,55 @@ def repair_early_blocks(
                         # list. Its entry cursor is no longer trustworthy, so
                         # growth is rejected exactly as it was before.
                         raise _RepairNotApplied("context_neighbour_added_delay")
-                    if grown:
-                        grown_blocks = {
-                            block_index
-                            for old_id, (block_index, _group) in located.items()
-                            if old_id in grown
+                    grown_blocks = {
+                        block_index
+                        for old_id, (block_index, _group) in located.items()
+                        if old_id in grown
+                    }
+                    following_growth = sorted(
+                        block_index for block_index in grown_blocks if block_index > index
+                    )
+                    preceding = sorted(
+                        block_index
+                        for block_index in staged_neighbours
+                        if block_index < index
+                    )
+                    if preceding:
+                        # The recorded entry cursor was measured with the old
+                        # takes. It stays trustworthy only while no earlier
+                        # repair has replaced or split a block in this range.
+                        refreshed_range = {
+                            segment.id
+                            for block_index in range(preceding[0], index)
+                            for segment in groups[block_index].segments
                         }
-                        preceding_blocks = sorted(
-                            block_index
-                            for block_index in grown_blocks
-                            if block_index < index
-                        )
-                        if preceding_blocks:
-                            # The recorded entry cursor was measured with the
-                            # old takes. It stays trustworthy only while no
-                            # earlier repair has replaced a take in this
-                            # range; otherwise reject exactly as before.
-                            refreshed_range = {
-                                segment.id
-                                for block_index in range(preceding_blocks[0], index)
-                                for segment in groups[block_index].segments
-                            }
-                            if refreshed_range & refreshed_by_earlier_repairs:
-                                raise _RepairNotApplied(
-                                    "context_neighbour_added_delay"
-                                )
-                            replayed_entries: dict[int, int] = {}
-                            new_cursor = _place_group_run(
+                        if not refreshed_range & (
+                            refreshed_by_earlier_repairs | split_originals
+                        ):
+                            # A shorter take counts too: the split may start
+                            # as soon as the speech before it really ends.
+                            split_cursor = _place_group_run(
                                 groups,
-                                preceding_blocks[0],
+                                preceding[0],
                                 index - 1,
-                                entry_cursors[preceding_blocks[0]],
+                                entry_cursors[preceding[0]],
                                 audio_settings,
                                 work,
                                 stop,
                                 overrides=staged_neighbours,
                                 entries=replayed_entries,
                             )
-                            replayed_entries[index] = new_cursor
+                            replayed_entries[index] = split_cursor
                             if _starts_later(groups, replayed_entries, entry_cursors):
                                 raise _RepairNotApplied(
                                     "context_neighbour_added_delay"
                                 )
-                        following_growth = sorted(
-                            block_index
-                            for block_index in grown_blocks
-                            if block_index > index
-                        )
+                        elif grown_blocks & set(preceding):
+                            raise _RepairNotApplied("context_neighbour_added_delay")
                 first_diagnostics: dict[str, int] = {}
                 child_cursor, first_duration, first_delay = advance_timing(
                     replacement[0],
-                    cursor,
+                    split_cursor,
                     replacement[1].start_ms,
                     audio_settings,
                     work,
@@ -1713,9 +1714,9 @@ def repair_early_blocks(
                 after_effect = late_cue_metrics(
                     [
                         PlacedSpeechBlock(
-                            max(cursor, max(0, replacement[0].start_ms))
+                            max(split_cursor, max(0, replacement[0].start_ms))
                             + first_delay,
-                            max(cursor, max(0, replacement[0].start_ms))
+                            max(split_cursor, max(0, replacement[0].start_ms))
                             + first_delay
                             + first_diagnostics.get("processed_audio_ms", first_duration),
                             replacement[0].cues,
@@ -1757,33 +1758,23 @@ def repair_early_blocks(
                     if old_id in original_by_current
                 )
                 _adopt_refreshed_takes(groups, staged_neighbours)
-                if set(refreshed_context_parents.values()) - set(located):
-                    # Half of an earlier split was voiced again.
+                entry_cursors.update(replayed_entries)
+                if set(refreshed_context_parents.values()) - set(located) or (
+                    preceding and not replayed_entries
+                ):
+                    # Half of an earlier split was voiced again, or a block
+                    # whose start is no longer known.
                     left = None
-                preceding = sorted(item for item in staged_neighbours if item < index)
-                entries: dict[int, int] = {}
                 for earlier in preceding:
                     if left is None:
                         break
                     try:
-                        if not entries:
-                            # The new take of one moves the start of the next.
-                            _place_group_run(
-                                groups,
-                                earlier,
-                                preceding[-1],
-                                entry_cursors[earlier],
-                                audio_settings,
-                                work,
-                                stop,
-                                entries=entries,
-                            )
                         left[earlier] = _inspected_late_cues(
                             _inspect_group(
                                 groups[earlier],
                                 earlier,
                                 groups,
-                                entries[earlier],
+                                entry_cursors[earlier],
                                 audio_settings,
                                 tts_settings,
                                 thresholds,

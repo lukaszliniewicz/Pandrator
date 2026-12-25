@@ -467,6 +467,9 @@ def test_terminal_export_action_names_the_run_with_the_timing_repairs():
 
     assert outcome.result["generation_run_id"] == "run-id"
     assert outcome.result["result_generation_run_id"] == "repaired-id"
+    assert outcome.result["coverage"]["run_id"] == "run-id"
+    assert outcome.result["coverage"]["export_ready"] is False
+    assert outcome.result["result_coverage"]["run_id"] == "repaired-id"
     assert outcome.result["timing_repair"] == {
         "status": "completed", "kind": "repair", "applied_count": 3,
         "attempt_count": 4, "reason": None, "detail": None,

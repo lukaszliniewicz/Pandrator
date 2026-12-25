@@ -303,7 +303,8 @@ The finished generation operation repeats those two: when a subtitle still
 trails by several seconds, split that passage in the speech plan.
 
 A finished `pandrator_get_generation_operation` names the run to export as
-`result_generation_run_id`; `generation_run_id` stays the original. Its
+`result_generation_run_id`; `generation_run_id` stays the original. `coverage`
+belongs to the original and `result_coverage` to a repaired run. Its
 `timing_repair` is null when the settings ask for no second pass; `failed` leaves
 the generated speech as it is; `skipped` with
 `partial_selection` means that the run voiced only some passages of a voiceover

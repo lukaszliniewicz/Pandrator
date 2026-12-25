@@ -436,7 +436,8 @@ re-synthesis. The original takes remain available throughout.
 
 The answer of a generation operation names the run to use once it has ended:
 `result_generation_run_id` is the run with the accepted repairs, or the
-generated run itself, and `coverage` describes that run. Its `timing_repair`
+generated run itself. `coverage` describes `generation_run_id`, and
+`result_coverage` the repaired run when there is one. Its `timing_repair`
 says what the pass did or why it was skipped. An export plan that names a run
 repaired afterwards warns and gives the repaired one as
 `chosen_run.repaired_generation_run_id`.

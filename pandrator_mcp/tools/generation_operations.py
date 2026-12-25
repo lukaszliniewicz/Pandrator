@@ -163,10 +163,6 @@ def _operation_summary(value: object, requested_id: str) -> dict[str, Any]:
                 ),
             }
 
-    # Of the run the operation led to: a repaired one has its own.
-    coverage = _coverage_summary(
-        payload.get("result_coverage") or payload.get("coverage")
-    )
     return {
         "schema_version": 1,
         "id": operation_id,
@@ -187,7 +183,10 @@ def _operation_summary(value: object, requested_id: str) -> dict[str, Any]:
         "preparation_error": _error_summary(payload.get("preparation_error")),
         "linkage_pending": payload.get("linkage_pending") is True,
         "linkage_diagnostic": _bounded_text(payload.get("linkage_diagnostic"), 300),
-        "coverage": coverage,
+        # Each beside the run it describes: ``generation_run_id`` and, when a
+        # repair made another one, ``result_generation_run_id``.
+        "coverage": _coverage_summary(payload.get("coverage")),
+        "result_coverage": _coverage_summary(payload.get("result_coverage")),
     }
 
 
@@ -220,10 +219,9 @@ def _next_actions(
             )
         ]
 
-    coverage = summary.get("coverage")
     original_id = summary.get("generation_run_id")
-    # The coverage describes the result, so both name the same run.
     run_id = summary.get("result_generation_run_id") or original_id
+    coverage = summary.get("coverage" if run_id == original_id else "result_coverage")
     session_id = summary.get("session_id")
     if not include_coverage or not isinstance(coverage, dict) or not run_id or not session_id:
         return []
