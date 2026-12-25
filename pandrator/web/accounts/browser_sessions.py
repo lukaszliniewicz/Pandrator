@@ -11,7 +11,7 @@ from typing import cast
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from ..database import Database
+from ..database import Database, is_sqlite_busy
 from ..model_base import utcnow
 from ..models import AutomationClient
 from .auth_contracts import PRINCIPAL_KINDS, PrincipalKind, normalize_scopes
@@ -31,6 +31,7 @@ from .models import User
 _MANAGER_PROVENANCE_CLIENT_IDS = frozenset({"pandrator-manager-browser", "pandrator-mcp-local"})
 _MAX_TTL_SECONDS = 30 * 24 * 60 * 60
 _MAX_RAW_TOKEN_LENGTH = 256
+_TOUCH_TIMEOUT_MS = 250
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,11 +229,19 @@ class BrowserSessionStore:
             )
         if not touch_needed:
             return principal
-        with self.database.immediate_session() as session:
-            principal, _touch_needed = self._resolve_in_session(
-                session, digest, update_activity=True
-            )
-            return principal
+        try:
+            with self.database.immediate_session(
+                busy_timeout_ms=_TOUCH_TIMEOUT_MS, durable=False
+            ) as session:
+                principal, _touch_needed = self._resolve_in_session(
+                    session, digest, update_activity=True
+                )
+        except Exception as error:
+            if not is_sqlite_busy(error):
+                raise
+            # The snapshot's answer stands. A later request records the activity:
+            # opening a page must not wait for whatever holds the database.
+        return principal
 
     @staticmethod
     def _resolve_in_session(

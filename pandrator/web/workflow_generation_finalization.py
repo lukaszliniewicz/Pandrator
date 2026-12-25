@@ -11,7 +11,7 @@ from . import plan_blocks
 from .database import Database
 from .generation_audio_versions import audio_version_summary
 from .generation_run_selection import resolve_generation_run_take_ids
-from .job_lease_fence import OWNED_JOB_STATUSES, job_lease_held
+from .job_lease_fence import OWNED_JOB_STATUSES, job_lease_held, require_job_lease
 from .models import (
     Artifact,
     AudioTake,
@@ -47,6 +47,7 @@ def finalize_generation_run(
     take and so no longer counts as remaining.
     """
     with database.immediate_session() as session:
+        require_job_lease(session)
         run = session.get(GenerationRun, run_id)
         if run is None:
             raise KeyError(run_id)

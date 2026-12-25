@@ -989,6 +989,27 @@ class ApplicationClientTests(unittest.TestCase):
         self.assertEqual({"updates": updates}, json.loads(batch["data"]))
         self.assertEqual("generation-batch:1", batch["headers"]["Idempotency-Key"])
 
+    def test_a_busy_database_is_reported_and_retried_only_with_the_same_key(self):
+        message = "The database is busy. Check whether your change was saved, then try again."
+        busy = {"error": {"code": "database_busy", "message": message}}
+        origin = "http://127.0.0.1:8097"
+        client = ApplicationClient(
+            local_registry(origin).bind("local"),
+            CredentialResolver(()),
+            session=FakeSession([FakeResponse(503, busy), FakeResponse(503, busy)]),
+            local_bootstrap=lambda _target, _session: "csrf-value",
+        )
+        for key, retryable in (("same-request:1", True), (None, False)):
+            with self.subTest(key=key), self.assertRaises(PandratorMcpError) as refused:
+                client._request_json(
+                    "/api/v1/test", method="POST", body={}, idempotency_key=key
+                )
+            self.assertEqual("application_unavailable", refused.exception.code)
+            self.assertIn("Check whether your change was saved", str(refused.exception))
+            self.assertEqual("database_busy", refused.exception.details["reason"])
+            self.assertEqual("unknown", refused.exception.details["operation_outcome"])
+            self.assertEqual(retryable, refused.exception.retryable)
+
     def test_request_timeouts_are_distinct_and_never_auto_retried(self):
         origin = "http://127.0.0.1:8097"
 
@@ -1036,7 +1057,8 @@ class ApplicationClientTests(unittest.TestCase):
         with self.assertRaises(PandratorMcpError) as non_idempotent_timeout:
             client._request_json("/api/v1/test", method="PATCH", body={})
         self.assertEqual("inspect_state", non_idempotent_timeout.exception.details["retry_policy"])
-        self.assertEqual(15.0, non_idempotent_timeout.exception.details["timeout_seconds"])
+        # The server answers that its database is busy after 30 s; wait for that.
+        self.assertEqual(45.0, non_idempotent_timeout.exception.details["timeout_seconds"])
         self.assertFalse(non_idempotent_timeout.exception.retryable)
         self.assertEqual(1, len(session.calls))
 
@@ -1368,7 +1390,7 @@ class ApplicationClientTests(unittest.TestCase):
                     "generation:admission:retry-1",
                     request["headers"]["Idempotency-Key"],
                 )
-                self.assertEqual(client.timeout_seconds, request["timeout"])
+                self.assertEqual(45.0, request["timeout"])
                 self.assertNotIn("view", request.get("params") or {})
 
     def test_dispatch_methods_map_exact_routes_bodies_and_queries(self):

@@ -35,6 +35,12 @@ from .access.generation_execution_policy import (
 )
 from .assembly_silences import remap_render_parts_after_rvc
 from .generation_progress import JobProgressState, open_job_progress_state
+from .job_lease_fence import (
+    OWNED_JOB_STATUSES,
+    JobLeaseLost,
+    job_lease_held,
+    require_job_lease,
+)
 from .jobs import JobQueue
 from .models import Artifact, AudioTake, GenerationRun, GenerationSegment, new_id, utcnow
 from .speech_input_contracts import SpeechInputOwner
@@ -669,6 +675,11 @@ def _run_generation(
     failed_segments: list[dict[str, Any]] = []
     consecutive_no_audio = 0
 
+    def own_write(session: Session) -> None:
+        """Take the writer with the pending change, then check whose job it is."""
+        session.flush()
+        require_job_lease(session)
+
     def skip_failed_segment(
         segment_id: str, index: int, error: BaseException
     ) -> bool:
@@ -928,6 +939,7 @@ def _run_generation(
             if run.cancel_requested or cancel_event.is_set():
                 run.status = "canceled"
                 run.updated_at = utcnow()
+                own_write(session)
                 return {
                     "generation_run_id": run_id,
                     "status": "canceled",
@@ -940,6 +952,7 @@ def _run_generation(
             ):
                 run.status = "paused"
                 run.updated_at = utcnow()
+                own_write(session)
                 return {
                     "generation_run_id": run_id,
                     "status": "paused",
@@ -958,6 +971,7 @@ def _run_generation(
                 raise KeyError(segment_id)
             segment.status = "running"
             segment.updated_at = utcnow()
+            own_write(session)
             text = segment.text
             preserve_assembly_boundaries = workflow_kind == "audiobook" and segment.node_kind != "subtitle_cue"
             segment_speaker = segment.speaker
@@ -1387,7 +1401,7 @@ def _run_generation(
                         take_path,
                         exc_info=True,
                     )
-            if isinstance(error, AccessDenied):
+            if isinstance(error, (AccessDenied, JobLeaseLost)):
                 # This worker no longer owns the run; another one may, so
                 # leave the segment and run exactly as they are.
                 raise
@@ -1398,6 +1412,8 @@ def _run_generation(
             ):
                 continue
             with context.database.immediate_session() as session:
+                if not job_lease_held(session, statuses=OWNED_JOB_STATUSES):
+                    raise
                 segment = plan_blocks.block_in_revision(session, plan_revision_id, segment_id)
                 run = session.get(GenerationRun, run_id)
                 canceled_cast = cast_render and (

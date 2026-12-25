@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import socket
+import sqlite3
+import threading
+import time
 from copy import deepcopy
 from datetime import timedelta
 from pathlib import Path
@@ -365,6 +368,71 @@ def test_late_generation_loss_leaves_no_outputs_or_owned_orphans(
     assert g.worker.run_once()
     assert len(calls) == 1
     assert_denied_without_outputs(g)
+
+
+@pytest.fixture
+def locked_once_the_audio_is_back(generation_case, monkeypatch):
+    """Let another writer hold the database from the moment the provider has answered."""
+    database = generation_case.f.case.database
+    holders = []
+
+    def arrange(*, seconds, write_wait_ms):
+        def shorten(connection, *_):
+            connection.execute(f"PRAGMA busy_timeout = {write_wait_ms}")
+
+        event.listen(database.engine, "checkout", shorten)
+
+        def hold():
+            locked = threading.Event()
+
+            def block():
+                blocker = sqlite3.connect(database.path, isolation_level=None, timeout=5)
+                blocker.execute("BEGIN IMMEDIATE")
+                locked.set()
+                time.sleep(seconds)
+                blocker.close()
+
+            holders.append(threading.Thread(target=block))
+            holders[-1].start()
+            assert locked.wait(5)
+
+        return fake_post(monkeypatch, after_send=hold)
+
+    yield arrange
+    for holder in holders:
+        holder.join(10)
+
+
+def test_audio_waits_for_the_lock_and_is_paid_for_once(
+    generation_case, locked_once_the_audio_is_back
+):
+    g = generation_case
+    calls = locked_once_the_audio_is_back(seconds=1.0, write_wait_ms=10_000)
+    assert g.worker.run_once()
+    job = g.f.services.jobs.get(g.marker["job_id"])
+    assert job.status == "succeeded", job.error_message
+    with g.f.case.database.snapshot_session() as session:
+        takes = session.scalars(
+            select(m.AudioTake.id).where(
+                m.AudioTake.generation_run_id == g.marker["generation_run_id"]
+            )
+        ).all()
+    assert (len(calls), len(takes)) == (1, 1)
+
+
+def test_a_run_that_never_gets_the_lock_ends_with_its_reason(
+    generation_case, locked_once_the_audio_is_back
+):
+    g = generation_case
+    calls = locked_once_the_audio_is_back(seconds=2.0, write_wait_ms=200)
+    assert g.worker.run_once()
+    assert len(calls) == 1
+    assert_denied_without_outputs(g)
+    job = g.f.services.jobs.get(g.marker["job_id"])
+    assert job.error_code == "database_busy", job.error_message
+    with g.f.case.database.snapshot_session() as session:
+        run = session.get_one(m.GenerationRun, g.marker["generation_run_id"])
+        assert run.status == "failed"
 
 
 def during_identity_check(monkeypatch, action, *, identities=None):

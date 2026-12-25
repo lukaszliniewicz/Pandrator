@@ -776,7 +776,7 @@ class AuthService:
         """
         try:
             with self.database.immediate_session(
-                busy_timeout_ms=API_TOKEN_TOUCH_TIMEOUT_MS
+                busy_timeout_ms=API_TOKEN_TOUCH_TIMEOUT_MS, durable=False
             ) as session:
                 now = utcnow()
                 cutoff = now - API_TOKEN_ACTIVITY_INTERVAL
