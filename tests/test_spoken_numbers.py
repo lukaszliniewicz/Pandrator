@@ -22,6 +22,13 @@ from pandrator.logic.spoken_numbers import spell_out_numbers
         ("en", "25% of it", "twenty-five percent of it"),
         ("en", "In room 5 200 people", "In room five two hundred people"),
         ("de", "25 % davon", "fünfundzwanzig Prozent davon"),
+        # The other language's marks keep the value too.
+        ("fr", "Le prix est 1,234,567 euros.", "Le prix est un million deux cent trente-quatre mille cinq cent soixante-sept euros."),
+        ("pl", "3.5 kg", "trzy przecinek pięć kg"),
+        ("de", "1.500 und 0.500", "eintausendfünfhundert und null Komma fünf null null"),
+        ("de", "1.234,5 und 1,234.5", "eintausendzweihundertvierunddreißig Komma fünf und eintausendzweihundertvierunddreißig Komma fünf"),
+        ("en", "4,50 of them", "four point five zero of them"),
+        ("fr", "en 1984 500 personnes", "en mille neuf cent quatre-vingt-quatre cinq cents personnes"),
     ],
 )
 def test_numbers_become_words(language, written, spoken):

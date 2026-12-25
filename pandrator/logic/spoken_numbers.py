@@ -29,8 +29,10 @@ _TIME = re.compile(r"(?<![\d:.,/])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])")
 
 
 def _number_pattern(separators: str) -> re.Pattern[str]:
+    # Thousands grouped alike throughout ("1.234.567"), or plain digits.
+    grouped = rf"\d{{1,3}}([{separators}])\d{{3}}(?!\d)(?:\1\d{{3}}(?!\d))*"
     return re.compile(
-        rf"(?<![\w.,:/])\d+(?:[{separators}]\d{{3}}(?!\d))*(?:[.,]\d+)?(?![\w]|[.,:/]\d)"
+        rf"(?<![\w.,:/])(?:{grouped}|\d+)(?:[.,]\d+)?(?![\w]|[.,:/]\d)"
     )
 
 
@@ -38,6 +40,31 @@ def _number_pattern(separators: str) -> re.Pattern[str]:
 _ENGLISH_NUMBER = _number_pattern(",")
 _NUMBER = _number_pattern(f".,{_SPACES}’'")
 _MAXIMUM_DIGITS = 15
+
+
+def _whole_and_fraction(written: str, thousands: str) -> tuple[str, str]:
+    """Split a number at its decimal mark, whichever of the two it uses.
+
+    ``thousands`` groups digits where the text is written; a lone one before
+    three digits is that ("1.500" in German), any other lone mark a decimal
+    ("3.5 kg").
+    """
+    plain = re.sub(rf"[{_SPACES}’']", "", written)
+    marks = re.findall(r"[.,]", plain)
+    if not marks:
+        return plain, ""
+    whole, fraction = re.split(r"[.,](?=\d+$)", plain, maxsplit=1)
+    if len(set(marks)) == 1 and (
+        len(marks) > 1
+        or (
+            marks[0] == thousands
+            and len(fraction) == 3
+            and len(whole) <= 3
+            and not whole.startswith("0")
+        )
+    ):
+        return re.sub(r"[.,]", "", plain), ""
+    return re.sub(r"[.,]", "", whole), fraction
 
 
 def spell_out_numbers(text: str, language: str) -> str:
@@ -62,9 +89,7 @@ def spell_out_numbers(text: str, language: str) -> str:
         written = match[0]
         if sum(character.isdigit() for character in written) > _MAXIMUM_DIGITS:
             return written
-        thousands, point = (",", ".") if base == "en" else (".", ",")
-        plain = re.sub(rf"[{_SPACES}’'{re.escape(thousands)}]", "", written)
-        whole, _, fraction = plain.partition(point)
+        whole, fraction = _whole_and_fraction(written, "," if base == "en" else ".")
         # German reads a year in hundreds: neunzehnhundertvierundachtzig.
         year = base == "de" and re.fullmatch(r"1[1-9]\d\d", written)
         spoken = say(whole, "year" if year else "cardinal")

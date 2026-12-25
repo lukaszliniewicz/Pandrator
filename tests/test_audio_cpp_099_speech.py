@@ -15,6 +15,7 @@ import pytest
 
 from pandrator.logic import tts_handler
 from pandrator.logic.audio_cpp_catalogue import package_metadata
+from pandrator.logic.audio_cpp_parameters import validate_model_options
 from pandrator.logic.audio_cpp_segmentation import (
     narration_character_policy,
     validate_segment_text_window,
@@ -124,3 +125,19 @@ def test_a_speed_the_model_does_not_have_is_refused(model):
     language = package_metadata(model)["supported_languages"][0]
     with pytest.raises(ValueError, match="speed is unsupported"):
         _request(model, speed=1.3, language=language)
+
+
+@pytest.mark.parametrize(
+    ("family", "option"),
+    [
+        ("libra_tts", "temperature"),
+        ("libra_tts", "repetition_penalty"),
+        ("irodori_tts_v5", "duration_scale"),
+        ("reverb", "speed"),
+    ],
+)
+def test_a_value_that_must_be_positive_is_never_zero(family, option):
+    # The catalogue gives these a lowest value of 0; its text says above 0.
+    with pytest.raises(ValueError, match="greater than 0"):
+        validate_model_options(family, {option: 0})
+    assert validate_model_options(family, {option: 0.9}) == {option: 0.9}

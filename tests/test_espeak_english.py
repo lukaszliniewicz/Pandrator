@@ -32,6 +32,10 @@ from pandrator.logic.espeak_english import prepare_english_for_espeak
         ("Henry VIII and Louis XIV’s wars", "Henry the eighth and Louis the fourteenth’s wars"),
         ("Henry I of England", "Henry the first of England"),
         ("No. 5, vol. II, pp. 3-5", "number 5, Volume 2, pages 3-5"),
+        ("They put an IV in his arm.", "They put an I V in his arm."),
+        ("He needed IV fluids in Chapter IV.", "He needed I V fluids in Chapter 4."),
+        ("We turned onto Baker St. He followed.", "We turned onto Baker Street. He followed."),
+        ("St. Louis and St. John", "Saint Louis and Saint John"),
     ],
 )
 def test_what_espeak_misreads_becomes_words(written, spoken):
@@ -47,7 +51,6 @@ def test_what_espeak_misreads_becomes_words(written, spoken):
         "It was plan B. Then we left.",
         "He took vitamin C. It helped.",
         "The part I played in Letter I sent",
-        "They put an IV in his arm.",
         "Mix the CD, the DC and the XX chromosome.",
         "There were 1984 people, 1,984 books and 1984.5 litres.",
         "In 2008 at 12:30 on 5/11/1984, model A-1984.",

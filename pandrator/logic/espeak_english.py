@@ -94,6 +94,12 @@ _REGNAL = (
 )
 _RULER = re.compile(rf"\b({_REGNAL})\s+({_ROMAN})(?![\w’'])(?!\.\s*[A-Z])|\b({_REGNAL})\s+({_ROMAN})(?=[’']s\b)")
 _LONE_ROMAN = re.compile(rf"(?<![\w’'.])((?=[IVX]{{2}}){_ROMAN})(?![\w’'])")
+_DRIP = re.compile(
+    r"[\s-]+(?:access|antibiotics?|bags?|cannulas?|catheters?|drips?|drugs?|fed|fluids?|infusions?|"
+    r"injections?|lines?|medications?|needles?|pain|poles?|pumps?|sites?|stands?|therapy|"
+    r"treatments?|tubes?|tubing)\b",
+    re.IGNORECASE,
+)
 _HEADING = re.compile(rf"\s*({_ROMAN})(\.?)\s*")
 _ORDINALS = (
     "- first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth "
@@ -115,6 +121,13 @@ _SENTENCE_STARTS = frozenset(
 def _ends_sentence(following: str) -> bool:
     word = re.match(r"[\s”’\"')]*(\w*)", following)
     return word is None or not word[1] or word[1] in _SENTENCE_STARTS
+
+
+def _title(match: re.Match[str]) -> str:
+    # "St. Louis", but "We turned onto Baker St. He followed."
+    if match[1] == "St" and _ends_sentence(match.string[match.end() :]):
+        return match[0]
+    return _TITLES[match[1]]
 
 
 def _closing_abbreviation(match: re.Match[str]) -> str:
@@ -216,9 +229,12 @@ def _ruler(match: re.Match[str]) -> str:
 
 def _lone_roman(match: re.Match[str]) -> str:
     before = match.string[: match.start()].rstrip()
-    # "an IV" is a drip.
-    drip = match[1] == "IV" and re.search(r"\b(?:an|the|his|her|my)$", before, re.IGNORECASE)
-    if drip or set(match[1]) == {"X"}:
+    if match[1] == "IV" and (
+        re.search(r"\b(?:an|the|his|her|my)$", before, re.IGNORECASE)
+        or _DRIP.match(match.string, match.end())
+    ):
+        return "I V"  # eSpeak reads "an IV" as "an roman four".
+    if set(match[1]) == {"X"}:
         return match[0]
     return str(_roman_value(match[1]))
 
@@ -243,7 +259,7 @@ def prepare_english_for_espeak(text: str) -> str:
     if heading and heading[1] and heading[1] != "I":
         return f"{_roman_value(heading[1])}{heading[2]}"
     # "St. John" and "St. Louis" first; what is left of "St." is a street.
-    result = _TITLE.sub(lambda match: _TITLES[match[1]], text)
+    result = _TITLE.sub(_title, text)
     result = _BARE_TITLE.sub(lambda match: _TITLES[match[1]], result)
     result = _CLOSING_ABBREVIATION.sub(_closing_abbreviation, result)
     for pattern, word in _ABBREVIATIONS:

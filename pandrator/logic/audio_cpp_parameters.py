@@ -137,7 +137,7 @@ _TTS_UNSUPPORTED_NATIVE_OPTIONS = {
     "miotts": {"best_of_n", "best_of_n_enabled", "best_of_n_language"},
 }
 # Native options whose audio.cpp descriptions say the value must be positive
-# but whose inventory entries carry no lower bound. Conditional rules ("when
+# but whose inventory entries carry no lower bound, or zero. Conditional rules ("when
 # sampling", "nonpositive values disable") are left alone.
 _POSITIVE_NATIVE_OPTIONS: dict[str, frozenset[str]] = {
     "auk": frozenset({"duration_sec"}),
@@ -603,9 +603,10 @@ def request_parameters_for_family(family: str) -> dict[str, dict[str, Any]]:
         if (
             descriptor is not None
             and descriptor.get("type") in {"integer", "number"}
-            and "minimum" not in descriptor
+            and descriptor.get("minimum", 0) <= 0
             and "exclusive_minimum" not in descriptor
         ):
+            descriptor.pop("minimum", None)
             if descriptor["type"] == "integer":
                 descriptor["minimum"] = 1
             else:
