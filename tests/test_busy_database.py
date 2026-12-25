@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import event, func, select, update
+from sqlalchemy import event, func, select, text, update
 
 from pandrator.web import application_services, cli, jobs, storage_admission
 from pandrator.web.accounts.auth_models import BrowserAuthSession
@@ -162,8 +162,27 @@ def test_a_job_that_failed_in_time_keeps_its_reason(database):
     assert job.error_message == "The text has no words."
 
 
-@pytest.mark.parametrize("meanwhile", ["", EXPIRE], ids=["in time", "past its lease"])
-def test_a_write_that_never_gets_the_lock_fails_the_job_in_plain_words(database, meanwhile):
+def test_a_failure_keeps_its_reason_while_its_reserved_space_is_released(database, disk):
+    holders = []
+
+    def fail_with_space_reserved(_payload, _progress, _cancel):
+        reserve_output_space(database, database.path.parent, 1 << 20)
+        holders.append(lock_from_here(database, 0.9, lambda blocker: blocker.execute(EXPIRE)))
+        raise ValueError("The text has no words.")
+
+    _worker, job = run_job(database, fail_with_space_reserved)
+    holders[0].join(5)
+    assert (job.status, job.error_code) == ("failed", "ValueError")
+
+
+@pytest.mark.parametrize(
+    ("before", "meanwhile"),
+    [("", ""), ("", EXPIRE), (EXPIRE, "")],
+    ids=["in time", "lease ends before it is recorded", "lease ends before it fails"],
+)
+def test_a_write_that_never_gets_the_lock_fails_the_job_in_plain_words(
+    database, before, meanwhile
+):
     holders = []
 
     def write_into_a_lock(payload, _progress, _cancel):
@@ -172,6 +191,9 @@ def test_a_write_that_never_gets_the_lock_fails_the_job_in_plain_words(database,
             session.add(AgentRun(
                 kind="translation", session_id=job.session_id, job_id=job.id, status="running",
             ))
+        if before:
+            with database.immediate_session() as session:
+                session.execute(text(before))
         holders.append(lock_from_here(database, 1.0, lambda blocker: blocker.execute(meanwhile)))
         with database.immediate_session():
             pytest.fail("The lock is taken")
