@@ -2458,6 +2458,12 @@ class Worker:
                 raise ValueError("The job actor record is invalid.")
             return actor
 
+    def _holds_lease(self, job_id: str, lease_generation: int) -> bool:
+        with self.queue.database.snapshot_session() as session:
+            return self.queue._owns_lease(
+                session.get(Job, job_id), self.worker_id, lease_generation
+            )
+
     def _record_cancellation(self, job: Job, lease_generation: int) -> None:
         self._record_outcome(
             lambda: self._update_agent_run_status(
@@ -2506,6 +2512,7 @@ class Worker:
         handler: JobHandler,
         lease_generation: int,
     ) -> None:
+        held_lease: bool | None = None
         cancel_event = threading.Event()
         lease_lost_event = threading.Event()
         monitor_stop = threading.Event()
@@ -2697,7 +2704,13 @@ class Worker:
                         storage_effect_scope(self.queue.database),
                         write_scope(f"job {job.kind}"),
                     ):
-                        result = handler(handler_payload, progress, cancel_event)
+                        try:
+                            result = handler(handler_payload, progress, cancel_event)
+                        except Exception:
+                            # Asked before the cleanup of its files and space,
+                            # which can wait until the lease has run out.
+                            held_lease = self._holds_lease(job.id, lease_generation)
+                            raise
                         # A handler stops early once its lease is lost, so only a
                         # result returned under the lease is a finished one. The
                         # event is always set before the handler is told to stop.
@@ -2776,10 +2789,8 @@ class Worker:
             safe_trace = self.queue.secret_redactor.redact(traceback.format_exc())
             # An error after the lease ran out can be a result of that, so it is
             # not given as the reason. The lease may still end while this waits.
-            with self.queue.database.snapshot_session() as session:
-                held_lease = self.queue._owns_lease(
-                    session.get(Job, job.id), self.worker_id, lease_generation
-                )
+            if held_lease is None:
+                held_lease = self._holds_lease(job.id, lease_generation)
             canceled = self.queue.should_cancel(
                 job.id,
                 self.worker_id,
