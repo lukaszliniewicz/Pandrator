@@ -1,10 +1,13 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.schemas import GetWorkInput
 from pandrator_mcp.tools.e2e import _safe_tts_service
 from pandrator_mcp.tools.work import get_work
+from pandrator_mcp.work_mapping import manager_task_log, manager_work_projection
 
 
 def test_success_inspects_catalogue_passively_and_distinguishes_loaded_from_selectable():
@@ -53,6 +56,35 @@ def test_success_inspects_catalogue_passively_and_distinguishes_loaded_from_sele
         },
     ]
     assert _safe_tts_service(service, model_ids=["design"])["model_states"] == [states[1]]
+
+
+@pytest.mark.parametrize(
+    ("message", "shown"),
+    [
+        (
+            r"Kokoro stopped (exit code 3). See D:\Installed Programs\New folder\Pandrator\logs\kokoro.log.",
+            "Kokoro stopped (exit code 3). See kokoro.log.",
+        ),
+        (r"No access to \\nas\media\book.wav", "No access to book.wav"),
+        ("See /home/jan kowalski/Pandrator/logs/kokoro.log.", "See kokoro.log."),
+        ("Not found: C:/Users/jan/x.txt", "Not found: x.txt"),
+        ("Fetching https://pypi.org/simple/x failed, and/or timed out.", None),
+        ("Kokoro / audio.cpp needs 3/4 of 16:9", None),
+    ],
+)
+def test_a_manager_message_names_files_without_their_folders(message, shown):
+    expected = shown or message
+    operation = {
+        "id": "operation",
+        "state": "failed",
+        "error_message": message,
+        "recovery": {"left_out": {"kokoro": {"message": message}}},
+    }
+    projected = manager_work_projection(operation)
+    assert projected["error"]["message"] == expected
+    assert projected["left_out"][0]["reason"] == expected
+    log = manager_task_log({"items": [{"task": {}, "error": {"message": message}}]})
+    assert log["items"][0]["error"]["message"] == expected
 
 
 def test_an_installation_without_a_failed_extra_says_what_is_missing():

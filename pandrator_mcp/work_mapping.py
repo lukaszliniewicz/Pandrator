@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal, cast
 
 from .schemas.common import WorkReference
@@ -67,6 +68,20 @@ def application_work_reference(payload: dict[str, Any]) -> WorkReference:
     )
 
 
+# The folders of an absolute path, on Windows, on a network share and elsewhere.
+_FOLDERS = re.compile(
+    r"""(?<!\w)[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]+\\)*"""
+    r"""|(?<![\w\\])\\\\(?:[^\\/:*?"<>|\r\n]+\\)+"""
+    r"""|(?<![\w.:/])(?:[A-Za-z]:)?/(?=\S)(?:[^/:"'\r\n]+/)+"""
+)
+
+
+def _message(value: object, limit: int) -> str:
+    """A Manager message for a reader elsewhere: a file keeps its name only."""
+
+    return _FOLDERS.sub("", str(value or ""))[:limit]
+
+
 def _left_out(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """The optional components a first installation went on without, and why."""
 
@@ -80,7 +95,7 @@ def _left_out(payload: dict[str, Any]) -> list[dict[str, Any]]:
         {
             "component_id": str(component_id)[:160],
             "reason": (
-                str(error["message"])[:500]
+                _message(error["message"], 500)
                 if isinstance(error, dict) and error.get("message")
                 else None
             ),
@@ -111,9 +126,9 @@ def manager_work_projection(payload: dict[str, Any]) -> dict[str, Any]:
                 "code": (
                     str(payload.get("error_code"))[:160] if payload.get("error_code") else None
                 ),
-                "message": str(payload.get("error_message") or "The Manager operation failed.")[
-                    :2_000
-                ],
+                "message": _message(
+                    payload.get("error_message") or "The Manager operation failed.", 2_000
+                ),
             }
             if payload.get("error_code") or payload.get("error_message")
             else None
@@ -167,7 +182,7 @@ def manager_task_log(payload: dict[str, Any]) -> dict[str, Any]:
                     "attempt": item.get("attempt"),
                     "error": {
                         "code": str(error.get("code") or "")[:160] or None,
-                        "message": str(error.get("message") or "")[:2_000] or None,
+                        "message": _message(error.get("message"), 2_000) or None,
                     },
                     "started_at": item.get("started_at"),
                     "finished_at": item.get("finished_at"),
