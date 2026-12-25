@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import tempfile
+import time
 import unittest
 import zipfile
 from collections.abc import Callable
@@ -929,6 +930,62 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertTrue(status_path.is_file())
         self.assertTrue(log.is_file())
         clear_uninstall_status(self.layout, operation_id)
+        self.assertFalse(control.exists())
+
+    def test_clear_status_leaves_the_script_to_a_helper_that_still_runs(self):
+        operation_id = "running-helper"
+        uninstall_module._safe_control_root(self.layout, create=True)
+        launcher = uninstall_module._cleanup_launcher_path(self.layout, operation_id)
+        launcher.write_bytes(b"helper")
+        script = uninstall_module._cleanup_script_path(self.layout, operation_id)
+        script.write_text("waits for the helper", encoding="utf-8")
+        uninstall_module._write_status(
+            uninstall_module.uninstall_status_path(self.layout, operation_id),
+            {"status": "succeeded", "operation_id": operation_id},
+        )
+        original_unlink = Path.unlink
+
+        def locked_launcher(path, *args, **kwargs):
+            if path == launcher:
+                raise PermissionError(uninstall_module.errno.EACCES, "still running")
+            return original_unlink(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", locked_launcher):
+            clear_uninstall_status(self.layout, operation_id)
+
+        self.assertTrue(launcher.is_file())
+        self.assertTrue(script.is_file())
+
+    @unittest.skipUnless(uninstall_module.os.name == "nt", "the script is for Windows")
+    def test_windows_script_removes_the_helper_and_the_folder(self):
+        operation_id = "running-helper"
+        control = uninstall_module._safe_control_root(self.layout, create=True)
+        launcher = uninstall_module._cleanup_launcher_path(self.layout, operation_id)
+        launcher.write_bytes(b"helper")
+        uninstall_module._write_status(
+            uninstall_module.uninstall_status_path(self.layout, operation_id),
+            {"status": "succeeded", "operation_id": operation_id},
+        )
+        payload = mock.Mock(
+            cleanup_mode="native_launcher",
+            cleanup_executable=str(launcher),
+            operation_id=operation_id,
+        )
+
+        # An open file cannot be deleted, like the image of a running program.
+        with (
+            launcher.open("rb"),
+            mock.patch.object(uninstall_module.sys, "executable", str(launcher)),
+        ):
+            self.assertIsNone(
+                uninstall_module._retire_cleanup_runtime(self.layout, payload)
+            )
+            clear_uninstall_status(self.layout, operation_id)
+            self.assertTrue(launcher.is_file())
+
+        deadline = time.monotonic() + 30
+        while control.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
         self.assertFalse(control.exists())
 
     def test_completed_uninstall_status_prevents_empty_workspace_recreation(self):

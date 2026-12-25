@@ -1632,14 +1632,14 @@ class LegacyImporterTests(unittest.TestCase):
 
 class CoreAdapterTests(unittest.TestCase):
     def test_rvc_runtime_uses_platform_script_and_passes_shared_pixi_path(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(prefix="with space ") as directory:
             layout = WorkspaceLayout.from_value(directory)
             layout.ensure_base_directories()
             versions = layout.services / "rvc" / "versions"
             slot = versions / "fixture"
             slot.mkdir(parents=True)
             script = slot / ("run.bat" if os.name == "nt" else "run.sh")
-            script.write_text("", encoding="utf-8")
+            script.write_text("echo started", encoding="utf-8")
             (layout.services / "rvc" / "current.json").write_text(
                 json.dumps({"path": str(slot)}),
                 encoding="utf-8",
@@ -1654,7 +1654,15 @@ class CoreAdapterTests(unittest.TestCase):
             )
             self.assertIsNotNone(spec)
             assert spec is not None
-            self.assertIn(str(script), spec.arguments)
+            started = subprocess.run(
+                [spec.executable, *spec.arguments],
+                cwd=spec.cwd,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(started.returncode, 0, started.stderr)
+            self.assertIn("started", started.stdout)
             self.assertIn("--pixi-path", spec.arguments)
             self.assertIn(
                 str(layout.bin / ("pixi.exe" if os.name == "nt" else "pixi")),
