@@ -35,6 +35,8 @@ _NO_SPACE_AFTER = NO_LINE_END | frozenset("£€$")
 _APOSTROPHES = frozenset("'\u2019")
 # Endings a speech recogniser may report as a word of their own: it + 's.
 _WORD_ENDING = re.compile(r"['\u2019](?:s|t|re|ve|ll|d|m)(?!\w)", re.IGNORECASE)
+# 'I, 't, '¿Qué: a word follows at once, unlike in a closing quote with a dash.
+_APOSTROPHE_WORD = re.compile(r"['\u2019][¿¡(\[{“„«\"‘]*\w")
 # These write such words apart: in 's avonds, op 't moment, dis 'n boom.
 _APOSTROPHE_WORD_LANGUAGES = frozenset({"nl", "dutch", "af", "afrikaans", "fy"})
 
@@ -55,9 +57,7 @@ def infer_cjk_language(text: str) -> str:
 
 def _starts_with_apostrophe_word(left: str, right: str) -> bool:
     """Whether ``right`` opens with a word like 'I or 't, not with a closing quote."""
-    if right[0] not in _APOSTROPHES or _UNSPACED.search(left[-1] + right[1:2]):
-        return False
-    return any(char.isalnum() for char in right.split(None, 1)[0])
+    return bool(_APOSTROPHE_WORD.match(right)) and not _UNSPACED.search(left[-1] + right[1:2])
 
 
 def fragment_separator(left: str, right: str) -> str:

@@ -176,9 +176,9 @@ class _TextRefused(ValueError):
 class _BatchReopened(DispatchError):
     """The last step refused text of these batches, so they are open again."""
 
-    def __init__(self, code: str, message: str, batch_ids: list[str]) -> None:
+    def __init__(self, code: str, message: str, batches: list[DispatchBatch]) -> None:
         super().__init__(code, message, 422)
-        self.batch_ids = batch_ids
+        self.outputs = {batch.id: batch.output_hash for batch in batches}
 
 
 def _values_srt(values: list[dict[str, Any]]) -> str:
@@ -2171,6 +2171,18 @@ class DispatchRunService:
             if (text := str(item.get("text") or "").strip())
         )
 
+    @staticmethod
+    def _require_response_size(result: dict[str, Any] | None, response_text: str | None) -> None:
+        submission = (
+            json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            if result is not None
+            else str(response_text or "")
+        )
+        if len(submission.encode("utf-8")) > 512 * 1024:
+            raise DispatchError(
+                "response_too_large", "Model response exceeds the 512 KiB limit.", 413
+            )
+
     def check_submission(
         self,
         *,
@@ -2202,6 +2214,7 @@ class DispatchRunService:
             if not isinstance(settings, dict):
                 return
             try:
+                self._require_response_size(result, response_text)
                 values, _glossary = self._normalize_response(
                     session, run, batch, result=result, response_text=response_text
                 )
@@ -2305,20 +2318,7 @@ class DispatchRunService:
             raise DispatchError(
                 "lease_expired", "The dispatch lease has expired.", 409, retryable=True
             )
-        normalized_submission = (
-            json.dumps(
-                result,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            )
-            if result is not None
-            else str(response_text or "")
-        )
-        if len(normalized_submission.encode("utf-8")) > 512 * 1024:
-            raise DispatchError(
-                "response_too_large", "Model response exceeds the 512 KiB limit.", 413
-            )
+        self._require_response_size(result, response_text)
         normalized, glossary = self._normalize_response(
             session,
             run,
@@ -2409,12 +2409,23 @@ class DispatchRunService:
 
     @staticmethod
     def _reopen_batches(session: Session, run: DispatchRun, error: _BatchReopened) -> None:
-        """Let refused batches be claimed and submitted again; the others stay accepted."""
+        """Let refused batches be claimed and submitted again; the others stay accepted.
+
+        Another request may have finished the same step before this one, and the
+        batch may have been submitted again since: then the refusal is out of date.
+        """
+        batches = [session.get(DispatchBatch, batch_id) for batch_id in error.outputs]
+        refused = [
+            batch
+            for batch in batches
+            if batch is not None
+            and batch.status == "completed"
+            and batch.output_hash == error.outputs[batch.id]
+        ]
+        if len(refused) != len(batches):
+            return
         now = utcnow()
-        for batch_id in error.batch_ids:
-            batch = session.get(DispatchBatch, batch_id)
-            if batch is None:
-                continue
+        for batch in refused:
             batch.status = "ready"
             batch.normalized_output_json = None
             batch.output_hash = None
@@ -2462,11 +2473,23 @@ class DispatchRunService:
             run.updated_at = utcnow()
             session.flush()
 
+    @staticmethod
+    def _receipt_batch(session: Session, run: DispatchRun, batch_id: str | None) -> DispatchBatch:
+        """The batch a receipt is about: the one submitted, or else the run's last."""
+        statement = select(DispatchBatch).where(DispatchBatch.dispatch_run_id == run.id)
+        if batch_id is not None:
+            statement = statement.where(DispatchBatch.id == batch_id)
+        batch = session.scalar(statement.order_by(DispatchBatch.ordinal.desc()))
+        if batch is None:
+            raise DispatchError("not_found", "Dispatch batch not found.", 404)
+        return batch
+
     def retry_finalization_in_session(
         self,
         session: Session,
         *,
         run_id: str,
+        batch_id: str | None = None,
         defer_finalization: bool = False,
     ) -> tuple[dict[str, Any], int]:
         run = session.get(DispatchRun, run_id)
@@ -2475,13 +2498,7 @@ class DispatchRunService:
         require_no_live_review_holds(session, run.session_id)
         if run.status == "finalizing" and not defer_finalization:
             self._retry_finalize(session, run)
-        batch = session.scalar(
-            select(DispatchBatch)
-            .where(DispatchBatch.dispatch_run_id == run.id)
-            .order_by(DispatchBatch.ordinal.desc())
-        )
-        if batch is None:
-            raise DispatchError("not_found", "Dispatch batch not found.", 404)
+        batch = self._receipt_batch(session, run, batch_id)
         return (
             self._with_filler_check(session, run, self._submit_payload(run, batch)),
             200 if run.status == "completed" else 202,
@@ -2750,14 +2767,14 @@ class DispatchRunService:
                     match_source_words=match_words,
                 )
             except _TextRefused as error:
-                refused = {owners[row].id: owners[row].ordinal + 1 for row in error.rows}
+                refused = {owners[row].ordinal + 1: owners[row] for row in error.rows}
                 if not refused:
                     raise RuntimeError(str(error)) from error
                 raise _BatchReopened(
                     error.code,
                     f"{error} Change {_name_rows(accepted_values, error.rows)}: batch "
-                    f"{', '.join(str(number) for number in refused.values())} is open again.",
-                    list(refused),
+                    f"{', '.join(str(number) for number in refused)} is open again.",
+                    list(refused.values()),
                 ) from error
             if timing_reference:
                 timing_reference = {**timing_reference, "word_matching_enabled": match_words}
@@ -3005,17 +3022,11 @@ class DispatchRunService:
             prepared.destination.unlink(missing_ok=True)
             raise
 
-    def _pending_receipt(self, session: Session, run: DispatchRun) -> tuple[dict[str, Any], int]:
+    def _pending_receipt(
+        self, session: Session, run: DispatchRun, batch_id: str | None
+    ) -> tuple[dict[str, Any], int]:
         self._require_run_access(session, run)
-        batch = session.scalar(
-            select(DispatchBatch)
-            .where(
-                DispatchBatch.dispatch_run_id == run.id,
-            )
-            .order_by(DispatchBatch.ordinal.desc())
-        )
-        if batch is None:
-            raise DispatchError("not_found", "Dispatch batch not found.", 404)
+        batch = self._receipt_batch(session, run, batch_id)
         return (
             self._with_filler_check(session, run, self._submit_payload(run, batch)),
             200 if run.status == "completed" else 202,
@@ -3025,6 +3036,7 @@ class DispatchRunService:
         self,
         run_id: str,
         *,
+        batch_id: str | None = None,
         complete: Callable[[Session, dict[str, Any], int], None] | None = None,
         error_payload: Callable[[DispatchError], dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], int]:
@@ -3036,7 +3048,7 @@ class DispatchRunService:
                 if run is None:
                     raise DispatchError("not_found", "Dispatch run not found.", 404)
                 require_no_live_review_holds(session, run.session_id)
-                receipt = self._pending_receipt(session, run)
+                receipt = self._pending_receipt(session, run, batch_id)
                 snapshot = (
                     self._capture_materialization(session, run)
                     if run.status == "finalizing"
@@ -3050,7 +3062,7 @@ class DispatchRunService:
                     run = session.get(DispatchRun, run_id)
                     if run is None:
                         raise DispatchError("not_found", "Dispatch run not found.", 404)
-                    result, status = self._pending_receipt(session, run)
+                    result, status = self._pending_receipt(session, run, batch_id)
                     complete(session, result, status)
                     return result, status
 
@@ -3066,7 +3078,7 @@ class DispatchRunService:
                     raise DispatchError("not_found", "Dispatch run not found.", 404)
                 require_no_live_review_holds(session, run.session_id)
                 self._publish_materialization(session, run, prepared)
-                result, status = self._pending_receipt(session, run)
+                result, status = self._pending_receipt(session, run, batch_id)
                 if complete is not None:
                     complete(session, result, status)
                 return result, status
@@ -3085,7 +3097,7 @@ class DispatchRunService:
                     run = session.get(DispatchRun, run_id)
                     if run is None:
                         raise DispatchError("not_found", "Dispatch run not found.", 404) from error
-                    return self._pending_receipt(session, run)
+                    return self._pending_receipt(session, run, batch_id)
 
             failure_error = error
             failure_payload = None
@@ -3104,13 +3116,13 @@ class DispatchRunService:
                     raise DispatchError("not_found", "Dispatch run not found.", 404)
                 self._require_run_access(session, run)
                 if run.status != "finalizing":
-                    result, status = self._pending_receipt(session, run)
+                    result, status = self._pending_receipt(session, run, batch_id)
                     if complete is not None:
                         complete(session, result, status)
                     return result, status
                 if isinstance(failure_error, _BatchReopened):
                     self._reopen_batches(session, run, failure_error)
-                    result, status = self._pending_receipt(session, run)
+                    result, status = self._pending_receipt(session, run, batch_id)
                     if complete is not None:
                         complete(session, result, status)
                     return result, status
@@ -3122,7 +3134,7 @@ class DispatchRunService:
                 )
                 run.error_message = str(failure_error)[:2000]
                 run.updated_at = utcnow()
-                result, status = self._pending_receipt(session, run)
+                result, status = self._pending_receipt(session, run, batch_id)
                 if complete is not None:
                     if isinstance(failure_error, DispatchError):
                         if failure_payload is not None:
@@ -3142,7 +3154,7 @@ class DispatchRunService:
                         raise DispatchError(
                             "not_found", "Dispatch run not found.", 404
                         ) from failure
-                    return self._pending_receipt(session, run)
+                    return self._pending_receipt(session, run, batch_id)
             if isinstance(error, DispatchError) and result[0]["status"] == "failed":
                 raise
             return result

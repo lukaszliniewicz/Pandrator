@@ -23,6 +23,8 @@ from pandrator.logic.dubbing.text_units import clean_text, join_fragments, join_
         # A quotation mark that closes stays with its word.
         (("'Stop", "'"), "'Stop'"),
         (("\u2018Stop", "\u2019, he said"), "\u2018Stop\u2019, he said"),
+        (("\u2018Stop", "\u2019\u2014then silence"), "\u2018Stop\u2019\u2014then silence"),
+        (("dijo:", "'\u00bfQu\u00e9?'"), "dijo: '\u00bfQu\u00e9?'"),
         (("\u201eStopp", "\u201c, sagte er"), "\u201eStopp\u201c, sagte er"),
         (("Powiedzia\u0142:", "\u201eTak\u201d"), "Powiedzia\u0142: \u201eTak\u201d"),
         (("\u2018\u4f60\u597d", "\u2019\u4ed6\u8bf4"), "\u2018\u4f60\u597d\u2019\u4ed6\u8bf4"),

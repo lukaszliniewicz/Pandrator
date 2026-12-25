@@ -325,6 +325,12 @@ def validate_correction_operations(
                 f"Correction operation {operation_index} has an invalid "
                 f"{action} ids/texts shape."
             )
+        for field_name in ("split_boundary_ids", "new_turn_boundary_ids"):
+            boundary_ids = operation.get(field_name) or []
+            if not isinstance(boundary_ids, list) or any(
+                not isinstance(value, str) for value in boundary_ids
+            ):
+                raise ValueError(f"{field_name} must be a list of boundary IDs.")
         if operation.get("split_boundary_ids") and action != "split":
             raise ValueError("split_boundary_ids are only valid for a split.")
         if "starts_new_turn" in operation and type(operation["starts_new_turn"]) is not bool:
@@ -446,6 +452,7 @@ def _logical_passage_rows(
                 "text": text,
                 "speaker": str(subtitle.get("speaker") or "").strip(),
                 "source_cue_ids": source_cue_ids,
+                **({"starts_new_turn": True} if subtitle.get("starts_new_turn") else {}),
             }
         )
     return rows
@@ -1031,6 +1038,10 @@ def _restore_correction_unit(
                     f"Correction checkpoint {key} contains invalid logical passage provenance."
                 )
             subtitle["source_cue_ids"] = source_ids
+            if type(item.get("starts_new_turn", False)) is not bool:
+                raise ValueError(f"Correction checkpoint {key} contains an invalid turn marker.")
+            if item.get("starts_new_turn"):
+                subtitle["starts_new_turn"] = True
         corrected.append(subtitle)
     context = str(raw.get("context") or "")
     if not context:

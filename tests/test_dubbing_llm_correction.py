@@ -607,6 +607,61 @@ three
             [segment.text for segment in srt_utils.parse_srt(result.srt_content)],
         )
 
+    def test_a_restored_logical_correction_keeps_its_new_turn(self):
+        checkpoints = {}
+        settings = {**_settings(), "_logical_passages_version": 1}
+        answer = llm_handler.ChatCompletionResult(
+            content=(
+                '{"operations":[{"action":"edit","ids":[1],"texts":["Hello fixed."],'
+                '"starts_new_turn":true}]}'
+            )
+        )
+        first = llm_correction.correct_srt_content(
+            SAMPLE_SRT,
+            settings,
+            completion_func=lambda **_kwargs: answer,
+            on_unit_completed=lambda key, payload: checkpoints.update({key: payload}),
+        )
+        restored = llm_correction.correct_srt_content(
+            SAMPLE_SRT,
+            settings,
+            completion_func=lambda **_kwargs: self.fail("The unit was requested again."),
+            completed_units=json.loads(json.dumps(checkpoints)),
+        )
+        self.assertEqual(
+            [True, None, None],
+            [row.get("starts_new_turn") for row in first.logical_passages],
+        )
+        self.assertEqual(first.logical_passages, restored.logical_passages)
+
+        for payload in checkpoints.values():
+            payload["corrected_subtitles"][0]["starts_new_turn"] = "yes"
+        with self.assertRaisesRegex(ValueError, "invalid turn marker"):
+            llm_correction.correct_srt_content(
+                SAMPLE_SRT, settings, completed_units=checkpoints
+            )
+
+    def test_malformed_boundaries_are_refused_as_an_invalid_answer(self):
+        block = [{"index": 1, "start": 0.0, "end": 2.0, "text": "One. Two."}]
+        for field in ("split_boundary_ids", "new_turn_boundary_ids"):
+            for value in ([{"id": "anchor"}], "anchor"):
+                with (
+                    self.subTest(field=field, value=value),
+                    self.assertRaisesRegex(ValueError, f"{field} must be a list"),
+                ):
+                    llm_correction.validate_correction_operations(
+                        block,
+                        [
+                            {
+                                "action": "split",
+                                "ids": [1],
+                                "texts": ["One.", "Two."],
+                                field: value,
+                            }
+                        ],
+                        logical_passages=True,
+                    )
+
     def test_explicit_known_speaker_allows_cross_speaker_merge(self):
         content = """1
 00:00:00,000 --> 00:00:01,000

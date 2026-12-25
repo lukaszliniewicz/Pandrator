@@ -10,7 +10,11 @@ from pandrator.web import dispatch as dispatch_module
 from pandrator.web.api import create_app
 from pandrator.web.artifact_selection import choose_artifact
 from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.dispatch import DispatchRunService, _finalize_dispatch_values
+from pandrator.web.dispatch import (
+    DispatchError,
+    DispatchRunService,
+    _finalize_dispatch_values,
+)
 from pandrator.web.models import (
     Artifact,
     ArtifactEdge,
@@ -1209,6 +1213,79 @@ class DispatchWebTests(unittest.TestCase):
                 accepted = self._submit_translation(claim, "Dat is goed.", f"open-good-{reason}")
                 self.assertEqual(200, accepted.status_code, accepted.get_json())
                 self.assertTrue(accepted.get_json()["accepted"])
+
+    def test_a_receipt_is_about_the_batch_that_was_submitted(self):
+        session_id, source_id = self._source(target_language="nl")
+        run = self._create(
+            session_id, kind="translation", source_artifact_id=source_id, char_limit=1
+        )
+        project = dispatch_module.project_subtitle_display
+        first = self._claim(run["id"], "receipt-claim-1")
+        self._submit_translation(first, "op 't moment", "receipt-1")
+        second = self._claim(run["id"], "receipt-claim-2")
+        for claim, text, key, accepted in (
+            (second, "Dag.", "receipt-2", True),
+            (None, "op 't moment", "receipt-3", False),
+        ):
+            claim = claim or self._claim(run["id"], "receipt-claim-3")
+            display = self._display_that_refuses(project, first_calls_pass=1)
+            with patch.object(dispatch_module, "project_subtitle_display", display):
+                receipt = self._submit_translation(claim, text, key).get_json()
+            self.assertEqual(claim["batch_id"], receipt["batch_id"])
+            self.assertEqual(accepted, receipt["accepted"])
+            self.assertEqual("running", receipt["run_status"])
+            self.assertIn("batch 1 is open again", receipt["error_message"])
+        self.assertEqual(first["batch_id"], claim["batch_id"])
+
+    def test_an_outdated_refusal_leaves_the_corrected_batch_alone(self):
+        session_id, source_id = self._source(target_language="nl", texts=("Hello.",))
+        run = self._create(session_id, kind="translation", source_artifact_id=source_id)
+        claim = self._claim(run["id"], "outdated-claim-1")
+        dispatch = self.extension["services"].dispatch
+        prepare = dispatch._prepare_materialization
+        refusing = self._display_that_refuses(dispatch_module.project_subtitle_display)
+        attempts = 0
+
+        def prepare_late(snapshot):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                # A replay finishes the same step first, and the batch is corrected.
+                replay = self._submit_translation(claim, "op 't moment", "outdated-1")
+                self.assertEqual("running", replay.get_json()["run_status"])
+                again = self._claim(run["id"], "outdated-claim-2")
+                corrected = self._submit_translation(again, "op dit moment", "outdated-2")
+                self.assertEqual("finalizing", corrected.get_json()["run_status"])
+            elif attempts == 3:
+                raise RuntimeError("The disk is full.")
+            with patch.object(dispatch_module, "project_subtitle_display", refusing):
+                return prepare(snapshot)
+
+        with patch.object(dispatch, "_prepare_materialization", prepare_late):
+            late = self._submit_translation(claim, "op 't moment", "outdated-1").get_json()
+        self.assertEqual(3, attempts)
+        self.assertEqual("finalizing", late["run_status"])
+        self.assertTrue(late["accepted"])
+        with self.extension["database"].session() as session:
+            batch = session.get(DispatchBatch, claim["batch_id"])
+            self.assertEqual("op dit moment", batch.normalized_output_json[0]["text"])
+
+    def test_an_oversized_answer_is_not_laid_out_first(self):
+        session_id, source_id = self._source(target_language="nl", texts=("Hello.",))
+        run = self._create(session_id, kind="translation", source_artifact_id=source_id)
+        claim = self._claim(run["id"], "oversized-claim")
+        with self.assertRaises(DispatchError) as refused:
+            DispatchRunService._require_response_size({"text": "a" * 512 * 1024}, None)
+        self.assertEqual("response_too_large", refused.exception.code)
+        with (
+            patch.object(DispatchRunService, "_normalize_response") as normalize,
+            patch.object(
+                DispatchRunService, "_require_response_size", side_effect=refused.exception
+            ),
+        ):
+            response = self._submit_translation(claim, "Hallo.", "oversized-submit")
+        self.assertEqual(413, response.status_code, response.get_json())
+        normalize.assert_not_called()
 
     def test_an_interjection_during_a_long_passage_does_not_count_as_changed_text(self):
         text = " ".join(["This long contribution must become several readable cues."] * 4)
