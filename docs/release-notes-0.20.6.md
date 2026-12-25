@@ -4,7 +4,7 @@
 
 **Pandrator keeps working when the disk is busy.** On a slow or heavily used disk, jobs could stop after their work was done, saved changes were reported as failed, and pages took up to a minute and a half to open.
 
-- **Saving no longer holds everyone up.** Pandrator used to lock its database until the disk had answered. Now only the save itself waits for the disk, and what it reports as saved still survives a power cut.
+- **Saving no longer holds everyone up.** Pandrator used to lock its database until the disk had answered. Now only the save itself waits for the disk, and what it reports as saved still survives a power cut, as long as the disk itself works.
 - **Jobs wait their turn.** A job waits up to two minutes for a busy database, and a finished job is recorded as finished. If it has to give up, it says why.
 - **Adding languages is much faster.** Adding five languages to the project of a long recording blocked everything else for three minutes. On the same computer it is now 14 to 21 seconds.
 - **Slow is not broken.** The Manager used to restart Pandrator's services when they missed three checks, which stopped their jobs. It now shows them as "Slow to answer" and waits two minutes. After an automatic restart, the service's card shows when it happened and why.
