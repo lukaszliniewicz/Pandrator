@@ -2480,10 +2480,11 @@ class Worker:
         *,
         trace: str | None = None,
         details: dict[str, Any] | None = None,
+        accept_expired_lease: bool = False,
     ) -> None:
         self._record_outcome(
             lambda: self._update_agent_run_status(
-                job, "failed", lease_generation, accept_expired_lease=True
+                job, "failed", lease_generation, accept_expired_lease=accept_expired_lease
             )
         )
         self._record_outcome(
@@ -2495,7 +2496,7 @@ class Worker:
                 lease_generation=lease_generation,
                 trace=trace,
                 details=details,
-                accept_expired_lease=True,
+                accept_expired_lease=accept_expired_lease,
             )
         )
 
@@ -2773,6 +2774,12 @@ class Worker:
         except Exception as error:
             safe_message = self.queue.secret_redactor.redact(error)
             safe_trace = self.queue.secret_redactor.redact(traceback.format_exc())
+            # An error after the lease ran out can be a result of that, so it is
+            # not given as the reason. The lease may still end while this waits.
+            with self.queue.database.snapshot_session() as session:
+                held_lease = self.queue._owns_lease(
+                    session.get(Job, job.id), self.worker_id, lease_generation
+                )
             canceled = self.queue.should_cancel(
                 job.id,
                 self.worker_id,
@@ -2799,6 +2806,8 @@ class Worker:
                     DATABASE_BUSY_CODE,
                     DATABASE_BUSY_MESSAGE,
                     trace=safe_trace,
+                    # Also what kept the lease from being renewed.
+                    accept_expired_lease=True,
                 )
             else:
                 long_path_message = None
@@ -2828,6 +2837,7 @@ class Worker:
                         if isinstance(failure_details, dict) and failure_details
                         else None
                     ),
+                    accept_expired_lease=held_lease,
                 )
         finally:
             monitor_stop.set()

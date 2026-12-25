@@ -149,6 +149,19 @@ def test_a_handler_stopped_by_a_lost_lease_is_not_a_finished_one(database):
     assert job.status != "succeeded"
 
 
+def test_a_job_that_failed_in_time_keeps_its_reason(database):
+    holders = []
+
+    def fail_into_a_lock(_payload, _progress, _cancel):
+        holders.append(lock_from_here(database, 0.9, lambda blocker: blocker.execute(EXPIRE)))
+        raise ValueError("The text has no words.")
+
+    _worker, job = run_job(database, fail_into_a_lock)
+    holders[0].join(5)
+    assert (job.status, job.error_code) == ("failed", "ValueError")
+    assert job.error_message == "The text has no words."
+
+
 @pytest.mark.parametrize("meanwhile", ["", EXPIRE], ids=["in time", "past its lease"])
 def test_a_write_that_never_gets_the_lock_fails_the_job_in_plain_words(database, meanwhile):
     holders = []
