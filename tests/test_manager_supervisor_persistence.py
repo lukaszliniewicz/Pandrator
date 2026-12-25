@@ -641,6 +641,21 @@ class SupervisorPersistenceTests(unittest.TestCase):
         self.assertEqual(ended.health.state, HealthState.UNHEALTHY)
         self.assertEqual(ended.health.message, "No answer for 120 seconds.")
 
+    def test_a_service_restarts_although_its_end_could_not_be_saved(self) -> None:
+        clock = _FakeClock()
+        with self._supervised(clock, self._silence_probe(clock)) as calls:
+            self._tick(clock, 101, 216)
+            with (
+                mock.patch.object(
+                    self.store, "save_service", side_effect=OSError("disk full")
+                ),
+                self.assertRaises(OSError),
+            ):
+                self._tick(clock, 221, 221)
+            calls.start.assert_not_called()
+            self._tick(clock, 222, 222)
+            calls.start.assert_called_once()
+
     @staticmethod
     def _refusal(spec: ManagedProcessSpec) -> HealthResult:
         return HealthResult(

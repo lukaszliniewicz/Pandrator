@@ -120,10 +120,11 @@ not silently rewritten by repairing a parent directory.
 
 **Slow to answer** means that the service is running but has not answered
 Manager's checks in time, usually because the disk is busy or memory is short.
-Manager restarts it after two minutes without an answer; time in which it was
-busy starting another service, and could not ask, does not count. A service that
-has stopped, or refuses connections, is restarted within seconds. For a week
-after an automatic restart, the service's card shows when it happened and why.
+Manager restarts it after two minutes without an answer. While it starts another
+service it cannot ask, so such a gap counts for 15 seconds at most and the whole
+wait can take longer. A service that has stopped, or refuses connections, is
+restarted within seconds. For a week after an automatic restart, the service's
+card shows when it happened and why.
 
 Do not hand-edit a managed virtual environment or active runtime slot unless
 you are debugging source code and are prepared to discard it.

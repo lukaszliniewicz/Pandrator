@@ -8,7 +8,7 @@
 - **Jobs wait their turn.** A job waits up to two minutes for a busy database, and a finished job is recorded as finished. If it has to give up, it says why.
 - **Adding languages is much faster.** Adding five languages to the project of a long recording blocked everything else for three minutes. On the same computer it is now 14 to 21 seconds.
 - **Slow is not broken.** The Manager used to restart Pandrator's services when they missed three checks, which stopped their jobs. It now shows them as "Slow to answer" and waits two minutes. After an automatic restart, the service's card shows when it happened and why.
-- **No needless Segment narration.** Generate audio used to segment the whole book again even when nothing had changed. It now does so only when a setting that affects the blocks has changed. Before you run it again yourself, Pandrator counts the blocks that would lose their audio.
+- **No needless Segment narration.** Generate audio used to segment the whole book again even when nothing had changed. It now does so only when the text or a setting that affects the blocks has changed, or when it cannot tell for a book prepared with an earlier version. Before you run it again yourself, Pandrator counts the blocks that would lose their audio.
 - **Updating.** Download Manager 0.9.35 with the links above and run it over the old one, as the Manager does not update itself. There is no database change after 0.20.2. Coming from 0.20.1 or earlier, the first start upgrades the database; read the [0.20.2 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.2) first.
 
 Thanks to Patrick Nadeau ([ValtorX](https://github.com/ValtorX)) for both changes to Segment narration.

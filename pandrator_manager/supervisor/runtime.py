@@ -1118,22 +1118,26 @@ class ProcessSupervisor:
                     self._cleanup_owned_family(runtime, None)
                     self._close_runtime_handles(runtime)
                 self._runtime.pop(service_id, None)
-                # Until the restart, readers get this: wanted, and not running.
-                ended = self._service_snapshot(
-                    runtime,
-                    HealthResult(
-                        state=HealthState.UNHEALTHY,
-                        service_id=service_id,
-                        message=reason,
-                    ),
-                )
-                self.store.save_service(ended.model_copy(update={"process": None}))
                 self._schedule_restart(
                     runtime.spec,
                     runtime.restart_count,
                     reason=reason,
                     health_failures=runtime.health_failures,
                 )
+                if service_id in self._pending:
+                    # Until the restart, readers get this: wanted, and not
+                    # running. Saved last, so an error here cannot prevent it.
+                    ended = self._service_snapshot(
+                        runtime,
+                        HealthResult(
+                            state=HealthState.UNHEALTHY,
+                            service_id=service_id,
+                            message=reason,
+                        ),
+                    )
+                    self.store.save_service(
+                        ended.model_copy(update={"process": None})
+                    )
 
     def _schedule_restart(
         self,
