@@ -539,6 +539,7 @@ def get_generation_operation(
             poll_after_ms = 1_000
 
         coverage = None
+        result_coverage = None
         result_run_id: str | None = None
         ended = run is not None and (
             (child_view.state if child_view is not None else root_view.state)
@@ -548,19 +549,22 @@ def get_generation_operation(
         if run is not None and ended:
             result_run_id = history.repair_result(session, run)
             if include_coverage:
+                coverage = _generation_run_coverage(
+                    session, database, run, audio_version_side="after"
+                )
                 result_run = (
-                    run
-                    if result_run_id == run.id
-                    else session.scalar(
+                    session.scalar(
                         _run_statement().where(GenerationRun.id == result_run_id)
                     )
+                    if result_run_id != run.id
+                    else None
                 )
-                coverage = _generation_run_coverage(
-                    session,
-                    database,
-                    result_run or run,
-                    audio_version_side="after",
-                )
+                if result_run is not None:
+                    # Apart from ``coverage``: a client from before the result
+                    # run was named acts on ``generation_run_id`` with it.
+                    result_coverage = _generation_run_coverage(
+                        session, database, result_run, audio_version_side="after"
+                    )
 
         result = {
             "schema_version": 1,
@@ -586,13 +590,16 @@ def get_generation_operation(
             "linkage_pending": linkage_pending,
             "linkage_diagnostic": linkage_diagnostic if linkage_pending else None,
             "coverage": coverage,
+            "result_coverage": result_coverage,
         }
-    # Read apart: the history narrows the run rows it loads, and the coverage
-    # above reads the same rows whole.
-    if result_run_id is not None:
-        result["timing_repair"] = history.repair_outcome(
-            str(result["session_id"]), str(result["generation_run_id"])
-        )
+        if result_run_id is not None:
+            # The same snapshot, so the outcome and the run it led to agree.
+            # The history narrows the run rows it loads; the ones the coverage
+            # read whole leave the session first.
+            session.expunge_all()
+            result["timing_repair"] = history.repair_outcome(
+                session, str(result["session_id"]), str(result["generation_run_id"])
+            )
     return result
 
 

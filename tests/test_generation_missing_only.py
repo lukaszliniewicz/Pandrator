@@ -558,6 +558,26 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             job = session.get(Job, run.job_id)
             job.status = "succeeded"
 
+    def test_a_run_started_from_a_completion_is_not_one_itself(self):
+        session_id, _revision, segment_ids = self._create_case(name="again")
+        first = self.generation.start(session_id, run_override=self._override())
+        self._end_run(first["id"], "paused")
+        self._seed_completed(session_id, segment_ids[:2], self._override())
+        self._back_to_ready(segment_ids[2:])
+        second, _scope, completes = self._start_missing_only(session_id)
+        self.assertEqual(first["id"], completes)
+        self._end_run(second, "completed")
+        again = self.generation.start(
+            session_id,
+            segment_ids=[segment_ids[0]],
+            operation="regenerate",
+            generation_run_id=second,
+        )
+        with self.database.session() as session:
+            snapshot = session.get(GenerationRun, again["id"]).settings_snapshot_json
+        self.assertEqual("blocks", snapshot["generation_selection_scope"])
+        self.assertNotIn("completes_generation_run_id", snapshot)
+
     def test_a_missing_only_start_records_the_interrupted_run_it_completes(self):
         for status in ("paused", "canceled", "failed", "partial"):
             with self.subTest(status=status):

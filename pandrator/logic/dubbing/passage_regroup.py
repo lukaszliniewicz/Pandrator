@@ -280,42 +280,50 @@ def select_second_pass(
     ``pandrator.web.generation_history_reads``.
     """
 
-    return _second_pass_decision(
+    wanted, skipped = _second_pass_decision(
         settings_snapshot,
         operation=operation,
         has_selected_ids=has_selected_ids,
         workflow_kind=workflow_kind,
-    )[0]
+    )
+    return wanted if skipped is None else None
 
 
-SECOND_PASS_SKIP_TEXT = {
+_SKIPPED_PASS_TEXT = {
+    "repair": "Timing repair was skipped",
+    "regroup": "Passages were not combined",
+}
+_SKIP_REASON_TEXT = {
     "partial_selection": (
-        "Timing repair was skipped: this run voiced only some passages of a "
-        "voiceover that had been finished before."
+        "this run voiced only some passages of a voiceover that had been "
+        "finished before."
     ),
-    "pinned_plan": (
-        "Timing repair was skipped: a translation refresh keeps its speech plan."
-    ),
+    "pinned_plan": "a translation refresh keeps its speech plan.",
     "speaker_plan": (
-        "Timing repair was skipped: it is not available with casting or "
-        "performance directions."
+        "that is not available with casting or performance directions."
     ),
     "context": (
-        "Passages were not combined: that is not available while neighbouring "
-        "text is sent as context."
+        "that is not available while neighbouring text is sent as context."
     ),
 }
 
 
-def second_pass_skip_reason(
+def second_pass_skip_text(kind: str, reason: str) -> str:
+    """One sentence naming the pass that did not run, and why."""
+
+    return f"{_SKIPPED_PASS_TEXT[kind]}: {_SKIP_REASON_TEXT[reason]}"
+
+
+def second_pass_skip(
     settings_snapshot: Mapping[str, Any] | None,
     *,
     operation: str,
     has_selected_ids: bool,
     workflow_kind: str,
-) -> str | None:
-    """Why a run whose settings switch a second pass on goes without it.
+) -> tuple[str, str] | None:
+    """The second pass a run's settings switch on and it goes without, and why.
 
+    The pass is ``repair`` or ``regroup``; the reason is one of these.
     ``partial_selection``: it voices only some passages. ``pinned_plan``: it
     belongs to a translation refresh, whose plan must not change.
     ``speaker_plan``: casting or performance directions are reviewed block by
@@ -324,12 +332,13 @@ def second_pass_skip_reason(
     that may have it.
     """
 
-    return _second_pass_decision(
+    wanted, reason = _second_pass_decision(
         settings_snapshot,
         operation=operation,
         has_selected_ids=has_selected_ids,
         workflow_kind=workflow_kind,
-    )[1]
+    )
+    return (wanted, reason) if wanted is not None and reason is not None else None
 
 
 def _second_pass_decision(
@@ -339,7 +348,7 @@ def _second_pass_decision(
     has_selected_ids: bool,
     workflow_kind: str,
 ) -> tuple[str | None, str | None]:
-    """The pass a run gets, or why the one its settings ask for is skipped."""
+    """The pass a run's settings ask for, and why it is skipped if it is."""
 
     snapshot = dict(settings_snapshot or {})
     if (
@@ -369,16 +378,16 @@ def _second_pass_decision(
         return None, None
     if has_selected_ids:
         pinned = snapshot.get(SELECTION_SCOPE_KEY) == "pinned"
-        return None, "pinned_plan" if pinned else "partial_selection"
+        return wanted, "pinned_plan" if pinned else "partial_selection"
     # Per-block performance and casting plans are pinned to the original IDs.
     # Plain semantic text context is different: the repair workflow freezes a
     # fresh context snapshot from the staged split revision before synthesis.
     if directed.get("performance_enabled") or directed.get("casting_enabled"):
-        return None, "speaker_plan"
+        return wanted, "speaker_plan"
     if wanted == "regroup" and directed.get("tts_context_mode", "off") != "off":
         # Regrouping is not yet safe with existing semantic-context identities;
         # it needs its own neighbour-context revalidation before activation.
-        return None, "context"
+        return wanted, "context"
     return wanted, None
 
 

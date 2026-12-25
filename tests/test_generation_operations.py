@@ -464,14 +464,53 @@ def test_an_ended_operation_names_the_repaired_run_and_covers_it(rig):
     result = get_generation_operation(rig.work, rig.root_id)
     assert result["generation_run_id"] == run_id
     assert result["result_generation_run_id"] == repaired_id
-    assert result["coverage"]["run_id"] == repaired_id
-    assert result["coverage"]["export_ready"] is True
+    assert result["result_coverage"]["run_id"] == repaired_id
+    assert result["result_coverage"]["export_ready"] is True
+    # A client that knows only ``generation_run_id`` finds its own run here.
+    assert result["coverage"]["run_id"] == run_id
     assert result["timing_repair"]["status"] == "completed"
     assert result["timing_repair"]["applied_count"] == 1
 
     without = get_generation_operation(rig.work, rig.root_id, include_coverage=False)
     assert without["result_generation_run_id"] == repaired_id
     assert without["coverage"] is None
+    assert without["result_coverage"] is None
+
+
+@pytest.mark.parametrize(
+    ("setting", "receipt"),
+    [
+        ("speech_block_early_repair_enabled", {"early_repair_status": "failed"}),
+        ("speech_block_regroup_enabled", {"regroup_status": "failed"}),
+    ],
+)
+@pytest.mark.parametrize("workflow", [False, True])
+def test_an_ended_operation_says_that_its_second_pass_failed(
+    rig, setting, receipt, workflow
+):
+    """It failed before it counted anything; the speech itself is there."""
+
+    child_id = rig.create_job(kind="generation.run", status="succeeded")
+    run_id = rig.create_run(job_id=child_id)
+    with rig.database.session() as session:
+        job = session.get(Job, child_id)
+        job.payload_json = {"generation_run_id": run_id}
+        job.result_json = (
+            {"artifacts": [{"stage": "generate_audio", **receipt}]}
+            if workflow
+            else {"generation_run_id": run_id, **receipt}
+        )
+        session.get(SessionRecord, rig.session_id).workflow_kind = "voiceover"
+        session.get(GenerationRun, run_id).settings_snapshot_json = {
+            "tts": {"speech_block_generation_mode": "passage", setting: True},
+            "generation_selection_scope": "plan",
+        }
+    result = get_generation_operation(rig.work, child_id)
+    assert result["state"] == "succeeded"
+    assert result["timing_repair"]["status"] == "failed"
+    assert result["timing_repair"]["kind"] == (
+        "repair" if "early_repair_status" in receipt else "regroup"
+    )
 
 
 @pytest.mark.parametrize("enabled", [True, False])
@@ -493,6 +532,25 @@ def test_an_ended_operation_says_why_its_timing_repair_was_skipped(rig, enabled)
     assert result["timing_repair"]["status"] == "skipped"
     assert result["timing_repair"]["reason"] == "partial_selection"
     assert "only some passages" in result["timing_repair"]["detail"]
+    assert result["timing_repair"]["kind"] == "repair"
+
+
+def test_a_skipped_regroup_is_not_called_a_repair(rig):
+    child_id = rig.create_job(kind="generation.run", status="succeeded")
+    run_id = rig.create_run(job_id=child_id)
+    with rig.database.session() as session:
+        session.get(Job, child_id).payload_json = {"generation_run_id": run_id}
+        session.get(SessionRecord, rig.session_id).workflow_kind = "voiceover"
+        session.get(GenerationRun, run_id).settings_snapshot_json = {
+            "tts": {
+                "speech_block_generation_mode": "passage",
+                "speech_block_regroup_enabled": True,
+            },
+            "generation_selection_scope": "blocks",
+        }
+    outcome = get_generation_operation(rig.work, child_id)["timing_repair"]
+    assert (outcome["kind"], outcome["reason"]) == ("regroup", "partial_selection")
+    assert outcome["detail"].startswith("Passages were not combined")
 
 
 def test_reading_operation_does_not_duplicate_jobs_or_runs(rig):

@@ -304,7 +304,8 @@ trails by several seconds, split that passage in the speech plan.
 
 A finished `pandrator_get_generation_operation` names the run to export as
 `result_generation_run_id`; `generation_run_id` stays the original. Its
-`timing_repair` is null when the settings ask for no second pass; `skipped` with
+`timing_repair` is null when the settings ask for no second pass; `failed` leaves
+the generated speech as it is; `skipped` with
 `partial_selection` means that the run voiced only some passages of a voiceover
 finished before. A `missing_only` run that completes an interrupted voiceover
 gets the repair by itself.

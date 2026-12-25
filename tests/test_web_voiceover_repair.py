@@ -1975,6 +1975,30 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.assertEqual(1, result.get("repaired_blocks"))
         self.assertEqual("applied", self.repairs()[0]["repair_status"])
 
+    def test_a_neighbour_voiced_again_counts_with_its_new_audio(self):
+        """The first passage reached its second cue; its new take does not."""
+
+        self._contextual_plan(groups=2)
+        passages = []
+
+        def synth(text, *_args, **_kwargs):
+            if not (text.startswith(self.first) and self.second in text):
+                return Sine(440).to_audio_segment(duration=1000)
+            passages.append(text)
+            # Long enough at first to need no split, and to cover the cue
+            # that starts at 5000 ms.
+            return Sine(440).to_audio_segment(
+                duration=6700 if len(passages) == 1 else 2000
+            )
+
+        result, _calls = self.generate(synth=synth)
+        self.assertEqual(1, result.get("repaired_blocks"), result)
+        self.assertEqual(3, len(passages))
+        effect = result["repair_effect"]
+        self.assertEqual(1, effect["remaining_late_cues"], effect)
+        # 5000 ms, less the new take and the 200 ms before it starts.
+        self.assertEqual(2800, round(effect["remaining_worst_lag_ms"], -2))
+
     def test_preceding_neighbour_growth_that_pushes_the_candidate_is_rejected(self):
         self._contextual_plan(previous=True)
         result, calls = self.generate(

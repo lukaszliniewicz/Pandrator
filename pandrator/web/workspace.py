@@ -2302,7 +2302,9 @@ class GenerationService(GenerationHistoryReader):
             scheduling_run = running_edit_ancestor(session, plan_revision_id) or source_run
         if scheduling_run is not None:
             auto_resume_source_id = interrupt_generation(session, scheduling_run, operation)
+        # What the source run was for says nothing about this one.
         snapshot.pop("interrupted_generation_run_id", None)
+        snapshot.pop("completes_generation_run_id", None)
         if auto_resume_source_id and (source_run is None or source_run.id != auto_resume_source_id):
             snapshot["interrupted_generation_run_id"] = auto_resume_source_id
         snapshot["speech_plan_revision_id"] = plan_revision_id

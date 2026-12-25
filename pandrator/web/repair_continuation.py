@@ -48,6 +48,7 @@ REPAIR_RECEIPT_KEYS = (
 #: workflow continuation's stage list.
 PASS_RECEIPT_KEYS = (
     *REPAIR_RECEIPT_KEYS,
+    "early_repair_status",
     "repair_effect",
     "regrouped_groups",
     "regroup_status",

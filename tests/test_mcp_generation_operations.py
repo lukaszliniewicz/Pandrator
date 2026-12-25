@@ -448,8 +448,12 @@ def test_terminal_export_action_preserves_selected_before_audio_version():
 def test_terminal_export_action_names_the_run_with_the_timing_repairs():
     payload = operation_payload(
         state="succeeded",
-        coverage={**coverage_payload(export_ready=True), "run_id": "repaired-id"},
+        # The original misses audio; the repaired run is what counts.
+        coverage=coverage_payload(),
     )
+    payload["result_coverage"] = {
+        **coverage_payload(export_ready=True), "run_id": "repaired-id"
+    }
     payload["result_generation_run_id"] = "repaired-id"
     payload["timing_repair"] = {
         "status": "completed", "kind": "repair", "applied_count": 3,

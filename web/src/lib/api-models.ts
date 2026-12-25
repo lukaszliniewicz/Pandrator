@@ -1755,6 +1755,7 @@ export type GenerationRun = {
   phase?: string;
   second_pass?: string | null;
   /** Why the second pass the run's settings ask for does not run. */
+  second_pass_skipped?: 'repair' | 'regroup' | null;
   second_pass_skip_reason?: string | null;
   completes_generation_run_id?: string | null;
   timing_repair?: {

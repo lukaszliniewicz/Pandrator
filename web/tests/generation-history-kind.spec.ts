@@ -729,6 +729,18 @@ test('a finished run says that the repair its settings ask for was skipped', () 
   );
   expect(secondPassSkipExplanation(skipped)).toContain('only some passages');
 
+  // The pass that was skipped is named, whatever the reason.
+  const regroup = baseRun({
+    second_pass_skipped: 'regroup',
+    second_pass_skip_reason: 'partial_selection'
+  });
+  expect(generationHistoryStatus(regroup)).toBe(
+    'completed · passages not combined'
+  );
+  expect(secondPassSkipExplanation(regroup)).toMatch(
+    /^Passages were not combined because .*only some passages/
+  );
+
   // Nothing to say while it runs, or when no pass was asked for.
   expect(
     generationHistoryStatus(

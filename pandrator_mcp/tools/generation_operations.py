@@ -163,7 +163,10 @@ def _operation_summary(value: object, requested_id: str) -> dict[str, Any]:
                 ),
             }
 
-    coverage = _coverage_summary(payload.get("coverage"))
+    # Of the run the operation led to: a repaired one has its own.
+    coverage = _coverage_summary(
+        payload.get("result_coverage") or payload.get("coverage")
+    )
     return {
         "schema_version": 1,
         "id": operation_id,

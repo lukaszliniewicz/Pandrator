@@ -953,7 +953,9 @@ class GenerationHistoryReader:
         regroup_outcome = _regroup_receipt_outcome(receipt)
         skip_reason = None
         if status == "completed" and not awaiting_receipt:
-            if regroup_outcome is not None:
+            if repair_job is None and receipt.get("early_repair_status") == "failed":
+                status = "failed"
+            elif regroup_outcome is not None:
                 # Regroup receipts use group counters, not repair counters, so
                 # the repair branches below must not reinterpret them.
                 status = regroup_outcome.status
@@ -1311,7 +1313,7 @@ class GenerationHistoryReader:
             repair_job = None
         from pandrator.logic.dubbing.passage_regroup import (
             COMPLETES_RUN_KEY,
-            second_pass_skip_reason,
+            second_pass_skip,
             select_second_pass,
             selection_is_partial,
         )
@@ -1341,16 +1343,19 @@ class GenerationHistoryReader:
             # Read the receipt where the job put it: top level for a plain
             # generation job, a stage entry for a workflow continuation.
             receipt = pass_receipt(job.result_json)
+            # A pass that failed before it counted anything leaves its status.
             if (
                 second_pass == "repair"
                 and not history.repair_children
                 and "repaired_blocks" not in receipt
+                and receipt.get("early_repair_status") != "failed"
             ):
                 second_pass = None
             elif (
                 second_pass == "regroup"
                 and not history.repair_children
                 and "regrouped_groups" not in receipt
+                and receipt.get("regroup_status") != "failed"
             ):
                 second_pass = None
         repair_enabled = second_pass == "repair" and run.operation in {
@@ -1369,7 +1374,6 @@ class GenerationHistoryReader:
             and repair_job is None
             and job is not None
             and job.status in {"succeeded", "failed", "canceled"}
-            and "regrouped_groups" in pass_receipt(job.result_json)
         )
         if (
             is_original_root
@@ -1405,8 +1409,8 @@ class GenerationHistoryReader:
         payload["second_pass"] = second_pass
         # Why the pass this run's settings ask for does not run. A repair the
         # user started afterwards answers for itself in ``timing_repair``.
-        payload["second_pass_skip_reason"] = (
-            second_pass_skip_reason(
+        skipped = (
+            second_pass_skip(
                 snapshot,
                 operation=str(run.operation or ""),
                 has_selected_ids=selection_is_partial(snapshot, None),
@@ -1414,6 +1418,9 @@ class GenerationHistoryReader:
             )
             if is_original_root and version is None and timing_repair is None
             else None
+        )
+        payload["second_pass_skipped"], payload["second_pass_skip_reason"] = (
+            skipped or (None, None)
         )
         # The interrupted run whose missing passages this one voiced.
         payload["completes_generation_run_id"] = snapshot.get(COMPLETES_RUN_KEY)
@@ -1429,21 +1436,23 @@ class GenerationHistoryReader:
         history = build_generation_run_history(runs, revisions).get(run.id)
         return str(history.result.id) if history is not None else run.id
 
-    def repair_outcome(self, session_id: str, run_id: str) -> dict[str, Any] | None:
+    def repair_outcome(
+        self, session: Session, session_id: str, run_id: str
+    ) -> dict[str, Any] | None:
         """What became of a finished run's optional second pass, in short.
 
-        None when the run's settings ask for none.
+        None when the run's settings ask for none. It narrows the runs it
+        reads, so ``session`` must hold none loaded whole.
         """
 
-        from pandrator.logic.dubbing.passage_regroup import SECOND_PASS_SKIP_TEXT
+        from pandrator.logic.dubbing.passage_regroup import second_pass_skip_text
 
-        with self.database.snapshot_session() as session:
-            context, runs = self._selected_run_context(
-                session, session_id, run_ids=[run_id], narrow=True
-            )
-            if context is None:
-                return None
-            payload = self._run_payload(session, runs[0], _context=context)
+        context, runs = self._selected_run_context(
+            session, session_id, run_ids=[run_id], narrow=True
+        )
+        if context is None:
+            return None
+        payload = self._run_payload(session, runs[0], _context=context)
         repair = payload.get("timing_repair")
         if isinstance(repair, dict):
             effect = repair["effect"] or {}
@@ -1463,11 +1472,11 @@ class GenerationHistoryReader:
             return None
         return {
             "status": "skipped",
-            "kind": "regroup" if reason == "context" else "repair",
+            "kind": payload["second_pass_skipped"],
             "applied_count": 0,
             "attempt_count": 0,
             "reason": reason,
-            "detail": SECOND_PASS_SKIP_TEXT[reason],
+            "detail": second_pass_skip_text(payload["second_pass_skipped"], reason),
             "remaining_late_cues": None,
             "remaining_worst_lag_ms": None,
         }
