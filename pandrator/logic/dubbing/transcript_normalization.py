@@ -16,7 +16,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from .text_units import join_fragments
+from .text_units import join_words
 
 # CrispASR's Parakeet decoder emits subword pieces without word spacing, so a
 # number can arrive glued to the word before it ("for16 years"). Match only
@@ -306,6 +306,7 @@ def _segment(
     word_span_parser: Callable[[dict[str, Any]], tuple[int, int] | None],
     identifier: Any = "",
     text_transform: Callable[[str], str] | None = None,
+    language: str = "",
 ) -> TimedSegment | None:
     speaker = _speaker_from(item)
     raw_words = item.get("words")
@@ -333,7 +334,7 @@ def _segment(
     if text_transform is not None:
         text = text_transform(text)
     if not text and words:
-        text = join_fragments(word.text for word in words)
+        text = join_words((word.text for word in words), language)
     if not span or not text:
         return None
     excluded = {
@@ -364,6 +365,7 @@ def _accepts_canonical(payload: Any) -> bool:
 
 def _parse_canonical(payload: dict[str, Any]) -> NormalizedTranscript:
     metadata = payload.get("metadata") or {}
+    language = str(payload.get("language") or "")
     qwen_words = isinstance(metadata, dict) and metadata.get("engine") in {"qwen3", "qwen3-1.7b"}
     segments = (
         parsed
@@ -373,12 +375,13 @@ def _parse_canonical(payload: dict[str, Any]) -> NormalizedTranscript:
             item,
             span_parser=_offset_span,
             word_span_parser=partial(_offset_span, allow_zero=qwen_words),
+            language=language,
         ))
     )
     return NormalizedTranscript(
         segments=_sorted_segments(segments),
         source_format=str(payload.get("source_format") or "pandrator-v1"),
-        language=str(payload.get("language") or ""),
+        language=language,
         metadata=dict(payload.get("metadata") or {}),
     )
 
@@ -392,6 +395,9 @@ def _parse_crispasr(payload: dict[str, Any]) -> NormalizedTranscript:
     raw_header = payload.get("crispasr")
     header = raw_header if isinstance(raw_header, dict) else {}
     backend = str(header.get("backend") or "")
+    language = str(
+        header.get("language_detected") or header.get("language") or payload.get("language") or ""
+    )
     qwen_words = backend in {"qwen3", "qwen3-1.7b"}
     # Only the CrispASR token streams that glue numbers to the preceding word
     # are repaired here; backends with their own word spacing stay verbatim.
@@ -407,6 +413,7 @@ def _parse_crispasr(payload: dict[str, Any]) -> NormalizedTranscript:
             span_parser=_crisp_span,
             word_span_parser=partial(_crisp_span, allow_zero=qwen_words),
             text_transform=text_transform,
+            language=language,
         ))
     )
     diarization = "native" if backend == "moss-diarize" else "external-or-channel"
@@ -419,7 +426,7 @@ def _parse_crispasr(payload: dict[str, Any]) -> NormalizedTranscript:
     return NormalizedTranscript(
         segments=_sorted_segments(segments),
         source_format="crispasr",
-        language=str(header.get("language_detected") or header.get("language") or payload.get("language") or ""),
+        language=language,
         metadata=metadata,
     )
 
@@ -429,12 +436,18 @@ def _accepts_whisperx(payload: Any) -> bool:
 
 
 def _parse_whisperx(payload: dict[str, Any]) -> NormalizedTranscript:
+    language = str(payload.get("language") or "")
     raw_segments = payload.get("segments") or []
     segments = [
         parsed
         for item in raw_segments
         if isinstance(item, dict)
-        and (parsed := _segment(item, span_parser=_seconds_span, word_span_parser=_seconds_span))
+        and (parsed := _segment(
+            item,
+            span_parser=_seconds_span,
+            word_span_parser=_seconds_span,
+            language=language,
+        ))
     ]
     if not any(segment.words for segment in segments) and isinstance(payload.get("word_segments"), list):
         top_words = [
@@ -466,7 +479,7 @@ def _parse_whisperx(payload: dict[str, Any]) -> NormalizedTranscript:
     return NormalizedTranscript(
         segments=_sorted_segments(segments),
         source_format="whisperx",
-        language=str(payload.get("language") or ""),
+        language=language,
         metadata={"diarization": "pyannote-or-supplied" if has_speakers else "none"},
     )
 
@@ -503,7 +516,7 @@ def _parse_moss_ctc(payload: list[dict[str, Any]]) -> NormalizedTranscript:
         speakers = [word.speaker for word in ordered if word.speaker]
         segments.append(
             TimedSegment(
-                text=join_fragments(word.text for word in ordered),
+                text=join_words(word.text for word in ordered),
                 start_ms=ordered[0].start_ms,
                 end_ms=max(word.end_ms for word in ordered),
                 speaker=speakers[0] if speakers else "",
