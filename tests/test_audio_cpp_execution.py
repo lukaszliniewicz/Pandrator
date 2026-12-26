@@ -371,6 +371,34 @@ def test_gpu_unload_errors_fail_closed(monkeypatch, tmp_path, error):
     assert len(calls) == 2
 
 
+def test_unload_waits_until_the_server_says_nothing_is_loaded(monkeypatch):
+    still = {"data": [{"id": "active", "loaded": True}]}
+    calls = _responses(
+        monkeypatch,
+        still,
+        {"unloaded": ["active"], "not_found": []},
+        still,
+        {"data": [{"id": "active", "loaded": False}]},
+    )
+    guard.unload_loaded_models("http://127.0.0.1:8060")
+    assert len(calls) == 4
+
+
+def test_speech_unload_leaves_a_server_without_the_route_alone(monkeypatch):
+    calls = _responses(
+        monkeypatch,
+        {"data": [{"id": "active", "loaded": True}]},
+        urllib.error.HTTPError("http://127.0.0.1", 404, "missing", {}, None),
+    )
+    tts_handler._release_audio_cpp_models(
+        {"service": "audio_cpp", "audio_cpp_base_url": "http://127.0.0.1:8060"}
+    )
+    assert [call[0] if isinstance(call[0], str) else call[0].full_url for call in calls] == [
+        "http://127.0.0.1:8060/v1/models",
+        "http://127.0.0.1:8060/v1/tasks/unload_models",
+    ]
+
+
 def test_gpu_oversize_response_fails_closed(monkeypatch, tmp_path):
     monkeypatch.setattr(
         guard.urllib.request,

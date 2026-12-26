@@ -646,6 +646,12 @@ def request_parameters_for_model(
         # Reference mode needs zac-encoder.gguf and ssl-teacher.gguf, which
         # only the raw-reference package installs.
         parameters.pop("speaker_mode", None)
+    if normalized_family == "outetts":
+        parameters["max_tokens"].update(
+            default=4096,
+            default_source="pandrator_policy",
+            description="audio.cpp's own limit is too low for very short passages.",
+        )
     if normalized_family == "voxtral_tts":
         parameters["max_tokens"]["description"] = (
             "Generated audio frames per segment (80 ms each), not text tokens."

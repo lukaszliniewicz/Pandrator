@@ -102046,6 +102046,9 @@
       },
       "request_parameters": {
         "max_tokens": {
+          "default": 4096,
+          "default_source": "pandrator_policy",
+          "description": "audio.cpp's own limit is too low for very short passages.",
           "minimum": 1,
           "type": "integer"
         },

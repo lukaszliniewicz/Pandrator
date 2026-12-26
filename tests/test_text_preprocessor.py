@@ -538,7 +538,7 @@ class TextPreprocessorTests(unittest.TestCase):
 
         sentences = preprocess_text("It costs $12. Continue.", settings)
 
-        normalize_text.assert_called_once_with("It costs $12. Continue.", "en")
+        normalize_text.assert_called_once_with("It costs $12. Continue.", "en", report=None)
         split_text.assert_called_once_with("It costs twelve dollars. Continue.")
         self.assertEqual(sentences[0]["original_sentence"], "It costs twelve dollars.")
 

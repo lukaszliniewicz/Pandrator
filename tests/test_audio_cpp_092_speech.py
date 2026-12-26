@@ -253,3 +253,22 @@ def test_korean_chatterbox_uses_its_shorter_output_budget():
     assert limits["runtime_output_budget"] == {
         "value": 384, "unit": "speech_tokens", "multilingual_token_duration_ms": 40,
     }
+
+
+def test_outetts_gets_a_limit_that_a_short_passage_fits_in():
+    model = "outetts_1_0_1b_q8_0"
+    limit = request_parameters_for_model("outetts", model)["max_tokens"]
+    assert limit["default"] == 4096
+    payload = _build_audio_cpp_audio_payload("“Humbug!”", {"model": model}, {})
+    assert payload["options"]["max_tokens"] == 4096
+    scalar = _build_audio_cpp_audio_payload(
+        "“Humbug!”", {"model": model, "audio_cpp_max_tokens": 900}, {}
+    )
+    assert scalar["max_tokens"] == 900
+    assert "max_tokens" not in scalar["options"]
+    custom = _build_audio_cpp_audio_payload(
+        "“Humbug!”",
+        {"model": model, "audio_cpp_model_settings": {model: {"max_tokens": 900}}},
+        {},
+    )
+    assert custom["options"]["max_tokens"] == 900

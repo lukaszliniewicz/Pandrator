@@ -456,7 +456,13 @@ def preprocess_text(text: str, settings: dict, progress_callback=None) -> list[d
     if settings.get("enable_nemo_normalization", True):
         if progress_callback:
             progress_callback(0.05, "Normalizing narration text")
-        text = nemo_normalizer.normalize_text_for_tts(text, settings.get("language", "en"))
+        text = nemo_normalizer.normalize_text_for_tts(
+            text,
+            settings.get("language", "en"),
+            report=(lambda message: progress_callback(0.05, message))
+            if progress_callback
+            else None,
+        )
     if progress_callback:
         progress_callback(0.2, "Splitting narration into processing chunks")
 

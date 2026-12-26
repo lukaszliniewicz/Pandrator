@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from copy import deepcopy
+from functools import lru_cache
 from typing import Any
 
 from ..constants import (
@@ -134,6 +135,20 @@ _NAMED_COMPATIBLE_PRESETS = {
 }
 
 
+# Gender heard in recordings, for voices whose makers state none:
+# family -> voice -> "male" or "female". The rules above come first.
+MEASURED_VOICE_GENDER: dict[str, dict[str, str]] = {}
+
+
+@lru_cache(maxsize=None)
+def _package_language(model: str) -> str:
+    """The one language a package speaks, or "" when it speaks none or many."""
+    from .audio_cpp_catalogue import package_metadata
+
+    languages = package_metadata(model).get("supported_languages") or []
+    return str(languages[0]) if len(languages) == 1 else ""
+
+
 def language_default_voice(defaults: Mapping[str, Any], language: str) -> str | None:
     """Prefer an exact locale, then its base language, preserving saved IDs."""
     normalized = language.strip().replace("_", "-").lower()
@@ -198,6 +213,21 @@ def _info(
 
 def preset_voice_info(family: str, model: str, voice: str) -> dict[str, Any]:
     """Return sourced preset metadata, or nothing for an unknown identity."""
+    info = _documented_voice_info(family, model, voice)
+    if info.get("gender"):
+        return info
+    measured = {
+        name.lower(): gender
+        for name, gender in MEASURED_VOICE_GENDER.get(family, {}).items()
+    }.get(voice.lower())
+    if not measured:
+        return info
+    if not info:
+        info = _info(voice, label="Voice language not documented")
+    return {**info, "gender": measured}
+
+
+def _documented_voice_info(family: str, model: str, voice: str) -> dict[str, Any]:
     key = voice.lower()
     if family == "gradium_phonon" and key == "default":
         return _info("Default", language="en")
@@ -248,15 +278,11 @@ def preset_voice_info(family: str, model: str, voice: str) -> dict[str, Any]:
                 ),
                 accent={"a": "American", "b": "British", "p": "Brazilian"}.get(prefix, ""),
             )
-    if family == "pocket_tts":
-        if "english_safetensors" in model and key in _POCKET_ENGLISH_PRESETS:
-            return _info(voice.replace("_", " ").title(), language="en")
-        if key == "alba" and "english" in model:
-            return _info("Alba", language="en")
-        if key == "cosette" and "french" in model:
-            return _info("Cosette", language="fr")
-        if key == "eleni" and "greek" in model:
-            return _info("Eleni", language="el")
+    if family == "pocket_tts" and (key in _POCKET_ENGLISH_PRESETS or key == "eleni"):
+        # A built-in voice speaks the language of the package that reads it.
+        language = _package_language(model)
+        if language:
+            return _info(voice.replace("_", " ").title(), language=language)
     if family == "libra_tts":
         return _info(voice.title(), multilingual=True)
     if family == "reverb":

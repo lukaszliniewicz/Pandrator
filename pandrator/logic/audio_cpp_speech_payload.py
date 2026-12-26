@@ -145,6 +145,19 @@ _AUK_GENERATOR_MODEL_IDS = frozenset(
 )
 
 
+_OUTETTS_MAX_TOKENS = 4096
+
+# Supertonic's indexer has no entry for these (it fails the whole passage).
+# Only the request changes: the project's text and captions keep theirs.
+_SUPERTONIC_CHARACTERS = str.maketrans(
+    {
+        **dict.fromkeys("\u201e\u201c\u201d\u00ab\u00bb", '"'),
+        **dict.fromkeys("\u201a\u2018\u2019\u2039\u203a", "'"),
+        "\u7156": "\u6696",
+    }
+)
+
+
 def _missing_transcript_remedy(tts_settings: Mapping[str, Any]) -> str:
     """Name the voice as the library shows it when the project's saved copy knows."""
     binding = tts_settings.get("_project_speech_binding")
@@ -892,6 +905,11 @@ def _build_audio_cpp_audio_payload(
     ):
         # Kyutai v3.3.0 uses .3; audio.cpp's sidecar-free French fallback is .7.
         options.setdefault("temperature", 0.3)
+    if family == "outetts" and "max_tokens" not in payload:
+        # audio.cpp allows a passage as much audio as its length suggests: 4 s
+        # for a short exclamation that a copied voice reads for 9 s. It then
+        # refuses the passage.
+        options.setdefault("max_tokens", _OUTETTS_MAX_TOKENS)
     if family == "kokoro_tts":
         configured = (endpoint.get("default_voices_by_language") or {}).get(model) or {}
         selected = (
@@ -913,6 +931,8 @@ def _build_audio_cpp_audio_payload(
             options["voice_id"] = selected
         if str(native_language or language or "en").startswith("en"):
             payload["input"] = prepare_english_for_espeak(str(payload["input"]))
+    if family == "supertonic":
+        payload["input"] = str(payload["input"]).translate(_SUPERTONIC_CHARACTERS)
     if family == "reverb":
         payload["input"] = spell_out_numbers(
             str(payload["input"]), str(language or voice or "en")[:2]

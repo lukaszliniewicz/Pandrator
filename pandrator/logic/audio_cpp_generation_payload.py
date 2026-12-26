@@ -115,13 +115,9 @@ def validate_request(
         raise ValueError("Audio.cpp generation request must be an object.")
     unknown = [field for field in payload if field not in _REQUEST_FIELDS]
     if unknown:
-        if payload.get("model_id", get_model("stable_audio_3_small_sfx_q8_0").id) == get_model(
-            "stable_audio_3_small_sfx_q8_0"
-        ).id:
-            raise ValueError(
-                f"Unknown Stable Audio SFX request field: {unknown[0]!r}."
-            )
-        raise ValueError(f"Unknown audio.cpp generation request field: {unknown[0]!r}.")
+        raise ValueError(
+            f"This sound request has a field Pandrator does not know: {unknown[0]!r}."
+        )
 
     model_id = payload.get("model_id", get_model("stable_audio_3_small_sfx_q8_0").id)
     if not isinstance(model_id, str):

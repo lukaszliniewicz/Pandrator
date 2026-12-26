@@ -2370,6 +2370,7 @@ class TTSHandlerTests(unittest.TestCase):
             "unknown FireRedTTS3 Base request option: max_tokens",
             "BreezeTTS clone requires reference_text",
             "Fish Audio S2 reference audio requires reference_text option",
+            "Supertonic unicode indexer has no entry for codepoint 8222",
         ):
             with self.subTest(explanation=explanation):
                 response = tts_handler.requests.Response()
@@ -2392,6 +2393,99 @@ class TTSHandlerTests(unittest.TestCase):
                 self.assertIn("audio.cpp / voxcpm2_q8_0, HTTP 500", str(caught.exception))
                 self.assertEqual(1, request.call_count)
                 wait.assert_not_called()
+
+    @staticmethod
+    def _audio_cpp_failure(message, status=500):
+        response = tts_handler.requests.Response()
+        response.status_code = status
+        response._content = json.dumps({"error": {"message": message}}).encode()
+        response.url = "http://127.0.0.1:8060/v1/audio/speech"
+        return response
+
+    def _speak_audio_cpp(self, answers, *, model="higgs_audio_tts_4b_q8_0", **options):
+        """Run one synthesis; returns (audio or error, requests, delays, unloads)."""
+        delays: list[float] = []
+
+        def wait(delay, _cancel):
+            delays.append(delay)
+            return True
+
+        with (
+            patch(
+                "pandrator.logic.tts_handler._request_openai_compatible_audio",
+                side_effect=answers,
+            ) as request,
+            patch("pandrator.logic.tts_handler.wait_for_retry", side_effect=wait),
+            patch("pandrator.logic.tts_handler._release_audio_cpp_models") as unload,
+            patch("pandrator.logic.tts_handler._decode_audio_response", return_value="audio"),
+        ):
+            try:
+                outcome = tts_handler.text_to_audio(
+                    "Test.", {"service": "audio.cpp", "model": model}, **options
+                )
+            except tts_handler.TtsGenerationError as error:
+                outcome = error
+        return outcome, request.call_count, delays, unload.call_count
+
+    def test_audio_cpp_unlucky_draw_gets_three_attempts_a_second_apart(self):
+        said = "Higgs Audio reached max_tokens before an audio end token"
+        outcome, requests_made, delays, unloads = self._speak_audio_cpp(
+            [self._audio_cpp_failure(said)] * 10
+        )
+        self.assertEqual((3, [1.0, 1.0], 0), (requests_made, delays, unloads))
+        self.assertEqual(
+            "Higgs Audio v3 TTS did not find the end of this passage in three attempts. "
+            "Try a shorter passage, another reference recording or another model. "
+            f"The speech service said: {said}",
+            str(outcome),
+        )
+        self.assertFalse(outcome.retryable)
+        outcome, requests_made, _delays, _unloads = self._speak_audio_cpp(
+            [self._audio_cpp_failure(said)] * 10, max_attempts=2
+        )
+        self.assertEqual(2, requests_made)
+        self.assertIn("in two attempts.", str(outcome))
+
+    def test_audio_cpp_out_of_memory_unloads_once_then_says_so(self):
+        said = "failed to allocate MOSS-TTS-Local backbone step graph"
+        failure = self._audio_cpp_failure(said)
+        outcome, requests_made, delays, unloads = self._speak_audio_cpp([failure] * 10)
+        self.assertEqual((2, [1.0], 1), (requests_made, delays, unloads))
+        self.assertIn(
+            "This computer's graphics card does not have enough free memory for "
+            "Higgs Audio v3 TTS.",
+            str(outcome),
+        )
+        self.assertIn(said, str(outcome))
+        self.assertFalse(outcome.retryable)
+
+        success = tts_handler.requests.Response()
+        success.status_code = 200
+        outcome, requests_made, _delays, unloads = self._speak_audio_cpp([failure, success])
+        self.assertEqual(("audio", 2, 1), (outcome, requests_made, unloads))
+
+        outcome, requests_made, _delays, unloads = self._speak_audio_cpp(
+            [failure] * 10, max_attempts=1
+        )
+        self.assertEqual((1, 0), (requests_made, unloads))
+        self.assertIn("enough free memory", str(outcome))
+
+    def test_audio_cpp_other_errors_get_ten_attempts_with_short_pauses(self):
+        outcome, requests_made, delays, unloads = self._speak_audio_cpp(
+            [self._audio_cpp_failure("something went wrong")] * 10
+        )
+        self.assertEqual((10, 9, 0), (requests_made, len(delays), unloads))
+        self.assertLessEqual(max(delays), 10.0)
+        self.assertGreater(delays[-1], 8.0)
+        self.assertIn("after 10 attempt(s): something went wrong", str(outcome))
+        self.assertTrue(outcome.retryable)
+
+    def test_audio_cpp_that_does_not_answer_still_waits_longer(self):
+        _outcome, requests_made, delays, _unloads = self._speak_audio_cpp(
+            [tts_handler.requests.exceptions.ConnectionError("refused")] * 10
+        )
+        self.assertEqual(10, requests_made)
+        self.assertGreater(max(delays), 30.0)
 
     def test_tts_exhausted_transient_errors_preserve_last_provider_explanation(self):
         response = tts_handler.requests.Response()

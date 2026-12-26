@@ -420,3 +420,34 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
         self.assertNotIn("default_voice", catalogues_by_default_model[qwen_design])
         pocket_catalogue = catalogues_by_default_model[pocket_model]
         self.assertEqual("alba", pocket_catalogue["default_voice"])
+
+
+def test_pocket_tts_built_in_voices_speak_their_package_language():
+    from pandrator.logic.preset_voice_metadata import preset_voice_info
+
+    for model, voice, language in (
+        ("pocket_tts_german_q8_0", "juergen", "de"),
+        ("pocket_tts_italian_bf16", "giovanni", "it"),
+        ("pocket_tts_english_q8_0", "alba", "en"),
+        ("pocket_tts_greek_q8_0", "eleni", "el"),
+        ("pocket_tts_french_q8_0", "cosette", "fr"),
+    ):
+        assert preset_voice_info("pocket_tts", model, voice)["language_code"] == language
+    assert preset_voice_info("pocket_tts", "pocket_tts_german_q8_0", "my-reference") == {}
+
+
+def test_measured_gender_fills_only_what_the_rules_leave_open(monkeypatch):
+    from pandrator.logic import preset_voice_metadata as presets
+
+    assert presets.MEASURED_VOICE_GENDER == {}
+    monkeypatch.setitem(presets.MEASURED_VOICE_GENDER, "kale_tts", {"kenzie": "female"})
+    monkeypatch.setitem(presets.MEASURED_VOICE_GENDER, "supertonic", {"F1": "male"})
+    monkeypatch.setitem(presets.MEASURED_VOICE_GENDER, "libra_tts", {"nina": "female"})
+    monkeypatch.setitem(presets.MEASURED_VOICE_GENDER, "ming3_tts", {"灵小柔": "female"})
+    kenzie = presets.preset_voice_info("kale_tts", "kale_tts_1_nano", "kenzie")
+    assert (kenzie["gender"], kenzie["language_code"]) == ("female", "en")
+    assert presets.preset_voice_info("supertonic", "supertonic_3_q8_0", "F1")["gender"] == "female"
+    assert presets.preset_voice_info("libra_tts", "libra_tts", "nina")["gender"] == "female"
+    unknown = presets.preset_voice_info("ming3_tts", "ming3_tts", "灵小柔")
+    assert (unknown["gender"], unknown["language_label"]) == ("female", "Voice language not documented")
+    assert presets.preset_voice_info("kale_tts", "kale_tts_1_nano", "owen")["gender"] == ""

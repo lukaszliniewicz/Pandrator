@@ -314,6 +314,10 @@ class NeMoNormalizerRetryTests(unittest.TestCase):
             patched = patch.dict(getattr(nemo_normalizer, name), clear=True)
             patched.start()
             self.addCleanup(patched.stop)
+        # These tests stand in for NeMo, so no child process may run it.
+        no_child = patch.object(nemo_normalizer, "_build_grammars_in_child")
+        no_child.start()
+        self.addCleanup(no_child.stop)
 
     def test_a_language_that_failed_to_load_is_tried_again_after_a_minute(self):
         normalizer = MagicMock()
@@ -362,6 +366,98 @@ class NeMoNormalizerRetryTests(unittest.TestCase):
 
         self.assertEqual(text, result)
         self.assertEqual(1, create_normalizer.call_count)
+
+
+class _InlineProcess:
+    """Stands in for a spawned process and runs its work here."""
+
+    def __init__(self, target, args):
+        self.target, self.args, self.exitcode = target, args, None
+
+    def start(self) -> None:
+        with patch.dict(os.environ):
+            self.target(*self.args)
+        self.exitcode = 0
+
+    def join(self) -> None:
+        pass
+
+
+class NeMoFirstBuildTests(unittest.TestCase):
+    """The first use of a language builds its grammars away from this process."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.folder = Path(self.temporary.name)
+        environment = patch.dict(os.environ, {"PANDRATOR_NEMO_CACHE_DIR": str(self.folder)})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in ("_NORMALIZER_CACHE", "_FAILED_AT"):
+            patched = patch.dict(getattr(nemo_normalizer, name), clear=True)
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def _write_tagger(self, language: str) -> MagicMock:
+        folder = Path(os.environ["PANDRATOR_NEMO_CACHE_DIR"])
+        (folder / f"_cased_{language}_tn_True_deterministic.far").write_bytes(b"far")
+        return MagicMock()
+
+    def test_the_first_build_is_announced_and_runs_in_a_child(self):
+        messages: list[str] = []
+        context = MagicMock()
+        context.Process.side_effect = _InlineProcess
+        with (
+            patch.object(nemo_normalizer.multiprocessing, "get_context", return_value=context),
+            patch.object(nemo_normalizer, "_create_normalizer", side_effect=self._write_tagger),
+        ):
+            nemo_normalizer._get_normalizer("de", messages.append)
+
+        self.assertEqual(
+            [
+                "Preparing the reading rules for German. "
+                "This happens once and takes up to a minute.",
+                "Normalizing narration text",
+            ],
+            messages,
+        )
+        self.assertEqual(
+            ["_cased_de_tn_True_deterministic.far"], sorted(os.listdir(self.folder))
+        )
+
+    def test_built_grammars_are_loaded_without_a_message_or_a_child(self):
+        self._write_tagger("de")
+        messages: list[str] = []
+        with (
+            patch.object(nemo_normalizer, "_build_grammars_in_child") as child,
+            patch.object(nemo_normalizer, "_create_normalizer"),
+        ):
+            nemo_normalizer._get_normalizer("de", messages.append)
+        self.assertEqual([], messages)
+        child.assert_not_called()
+
+    def test_each_language_is_recognised_by_its_own_tagger_file(self):
+        for name in (
+            "de_tn_True_deterministic_verbalizer.far",
+            "en_tn_post_processing.far",
+        ):
+            (self.folder / name).write_bytes(b"far")
+        self.assertFalse(nemo_normalizer._grammars_built("de"))
+        self.assertFalse(nemo_normalizer._grammars_built("en"))
+        for name, language in (
+            ("en_tn_True_deterministic_cased__tokenize.far", "en"),
+            ("zh_tn_True_deterministic__tokenize.far", "ja"),
+            ("ko_tn_True_tokenize.far", "ko"),
+            ("_hy_tn_cased.far", "hy"),
+        ):
+            (self.folder / name).write_bytes(b"far")
+            self.assertTrue(nemo_normalizer._grammars_built(language), language)
+
+    def test_a_child_that_fails_leaves_the_build_to_this_process(self):
+        with self.assertLogs(level="WARNING") as logs:
+            nemo_normalizer._build_grammars_in_child("xx")
+        self.assertIn("building them here", "\n".join(logs.output))
+        self.assertEqual([], os.listdir(self.folder))
 
 
 class NeMoNormalizerWorkerTests(unittest.TestCase):

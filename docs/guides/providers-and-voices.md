@@ -28,6 +28,10 @@ credential value.
 Installation, service advertisement, health, and a prepared voice reference are
 separate checks. A Manager-installed package may not be in a service's current
 model roster. Unknown health is reported as unknown, not as a stopped service.
+For the audio.cpp that the Manager runs, the installed models are listed without
+a refresh; a refresh replaces that list with the service's own answer for five
+minutes. An external audio.cpp server lists its configured models until it is
+refreshed.
 For audio.cpp, a required reference belongs to the selected model's request;
 Pocket's optional reference and hybrid voice mode do not mean cloning is always
 required. The separate `kokoro` engine and audio.cpp's `kokoro_82m_*` packages are
@@ -277,7 +281,8 @@ matching the voice language to the text for best quality.
 
 PocketTTS's English GGUF packages bundle **Alba**, and its English safetensors
 package bundles 26 voices. French GGUF packages bundle **Cosette**. Cosette also
-exists in the English safetensors package; the package determines its language.
+exists in the English safetensors package; a built-in voice speaks the language
+of the package that reads it.
 Classic Kitten Mini 0.8 exposes its eight voices with names such as **Bella**
 and **Leo**, retaining their native expression IDs. NeuTTS voices get readable
 names, with undocumented per-voice language and gender left unspecified.
@@ -312,9 +317,27 @@ checked against the pinned audio.cpp runtime and its
 [model specifications](https://github.com/0xShug0/audio.cpp/tree/v0.9.2/model_specs).
 
 Generation failures retain the provider's explanation, model, and HTTP status.
-Temporary failures still retry; known audio.cpp language, cached-voice, and
-unknown-option rejections stop immediately even when the server labels them
-HTTP 500.
+The number of attempts fits the error, and a lower limit set for the project
+still applies:
+
+- A request the model cannot take (an unsupported language tag, an unknown
+  option, a character it has no sound for) is tried once, even though audio.cpp
+  labels it HTTP 500.
+- When a model does not find the end of a passage, audio.cpp is asked three
+  times in all, a second apart.
+- When the graphics card runs out of memory, Pandrator unloads the speech
+  service's models and tries once more.
+- Other errors from a running audio.cpp get ten attempts with pauses of at most
+  ten seconds. A service that does not answer, and online services, get longer
+  and longer pauses of up to 90 seconds.
+
+Supertonic has no sound for German, French or curly quotation marks, so
+Pandrator sends it straight ones. The project's text and captions keep the
+original marks.
+
+The first preparation of narration in a language builds that language's reading
+rules (numbers, dates, abbreviations). The job says so; it happens once and takes
+up to a minute.
 
 Before a large run:
 

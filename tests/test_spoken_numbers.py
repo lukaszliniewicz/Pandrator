@@ -58,3 +58,15 @@ def test_only_reverb_gets_words():
 
     assert sent("reverb_tts_q8_0", "pl_male_standard") == "Kupił dwadzieścia pięć książek."
     assert sent("supertonic_3_q8_0", "F1") == "Kupił 25 książek."
+
+
+def test_only_supertonic_gets_plain_quotation_marks():
+    written = "„Guten Tag“, sagte er: «oui», ‚nein‘ und ‹doch› 煖."
+
+    def sent(model, voice):
+        return tts_handler._build_audio_cpp_audio_payload(
+            written, {"model": model, "language": "de", "voice": voice}, {}
+        )["input"]
+
+    assert sent("supertonic_3_q8_0", "F1") == '"Guten Tag", sagte er: "oui", \'nein\' und \'doch\' 暖.'
+    assert sent("higgs_audio_tts_4b_q8_0", "") == written

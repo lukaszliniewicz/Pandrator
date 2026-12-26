@@ -69,6 +69,7 @@ from .tts_catalogue_projection import (
     _project_compact_service,
     _slim_model_catalog,
     _supports_parallel_cloud_synthesis,
+    _use_installed_audio_cpp_models,
     normalize_service_id,
 )
 from .tts_provider_contracts import TtsCapabilities, TtsHealth, TtsProviderError
@@ -808,6 +809,10 @@ class TtsCatalogueService:
             )
             if connection_mode != "managed_local":
                 continue
+            installed = inspection.get("installed_model_ids")
+            if binding.component_id == "audio_cpp" and installed:
+                # Private to _build_services, which pops it before anything reads the row.
+                service["_installed_model_ids"] = [str(item) for item in installed]
             if managed is None or not str(managed.get("endpoint") or "").strip():
                 service.update(
                     {
@@ -1315,7 +1320,11 @@ class TtsCatalogueService:
             if normalize_service_id(service.get("adapter")) == "audio_cpp":
                 if not compact:
                     service["model_catalog"] = _audio_cpp_static_model_catalog(service)
+            installed_models = service.pop("_installed_model_ids", None)
             discovery = self._cached_native_discovery(discovery_key)
+            if discovery is None and isinstance(installed_models, list):
+                # The Manager knows what is installed without asking the server.
+                _use_installed_audio_cpp_models(service, installed_models, compact=compact)
             if discovery is not None:
                 if compact and "model_catalog" in discovery:
                     # Choosers retain the native IDs/modes without importing

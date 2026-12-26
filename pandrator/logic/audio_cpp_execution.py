@@ -250,8 +250,18 @@ def _model_rows(payload: object) -> list[dict]:
         ) from error
 
 
-def _assert_no_loaded_model(command: Sequence[str | os.PathLike[str]]) -> None:
-    base_url = _server_url(command)
+def unload_loaded_models(
+    base_url: str,
+    *,
+    cancel_event: threading.Event | None = None,
+    wait_seconds: float = 10.0,
+) -> None:
+    """Unload every resident model of an audio.cpp server and see them gone.
+
+    The caller holds ``local_audio_cpp_lock``. A server that refuses the
+    connection has nothing loaded. ``wait_seconds`` is how long to keep asking
+    while the server still reports a model; 0 asks once.
+    """
     rows_payload = _request_json(f"{base_url}/v1/models", allow_refused=True)
     if rows_payload is None:
         return
@@ -276,11 +286,20 @@ def _assert_no_loaded_model(command: Sequence[str | os.PathLike[str]]) -> None:
         raise AudioCppExecutionError(
             "Cannot verify local audio.cpp model release; stop its service or choose CPU."
         )
-    verified = _model_rows(_request_json(f"{base_url}/v1/models"))
-    if any(row["loaded"] for row in verified):
-        raise AudioCppExecutionError(
-            "Local audio.cpp still has a speech model loaded; stop its service or choose CPU."
-        )
+    deadline = time.monotonic() + max(0.0, wait_seconds)
+    while True:
+        verified = _model_rows(_request_json(f"{base_url}/v1/models"))
+        if not any(row["loaded"] for row in verified):
+            return
+        if time.monotonic() >= deadline:
+            raise AudioCppExecutionError(
+                "Local audio.cpp still has a speech model loaded; stop its service or choose CPU."
+            )
+        _wait(cancel_event, deadline)
+
+
+def _assert_no_loaded_model(command: Sequence[str | os.PathLike[str]]) -> None:
+    unload_loaded_models(_server_url(command), wait_seconds=0.0)
 
 
 @contextmanager
