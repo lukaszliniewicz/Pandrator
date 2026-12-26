@@ -6,6 +6,7 @@
     PURPOSES,
     chooseModels,
     chooserLanguages,
+    cautionFor,
     licencePhrase,
     modelRows,
     purposePhrase,
@@ -156,6 +157,7 @@
   {#each shown as { row, version } (row.id)}
     {@const chosen = versionOf(row, version.id)}
     {@const verdict = verdictFor(chosen.measured, computer)}
+    {@const caution = cautionFor(chosen.measured, filters.language)}
     {@const present = row.versions.some((item) => installed.includes(item.id))}
     {@const wanted = row.versions.some((item) => selected.includes(item.id))}
     {@const details = info(chosen.id)}
@@ -203,6 +205,8 @@
           class:muted={verdict.level === 'unmeasured'}>{verdict.text}</strong
         >
         <span class="muted block">{verdict.detail}</span>
+        {#if caution}<span class="block text-[var(--warning)]">{caution}</span
+          >{/if}
       </div>
       <span class="muted pl-7 lg:pl-0 lg:text-right"
         >{chosen.bytes ? size(chosen.bytes) : ''}</span

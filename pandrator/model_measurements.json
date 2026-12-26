@@ -34,13 +34,20 @@
     },
     "confucius4_tts_orig": {
       "graphics_memory_bytes": 9909043200,
-      "graphics_speed": 1.5
+      "graphics_speed": 1.5,
+      "misread_languages": [
+        "ja"
+      ]
     },
     "cosyvoice3_q8_0": {
       "graphics_memory_bytes": 3040870400,
       "graphics_speed": 8.7,
       "processor_speed": 0.1,
-      "processor_memory_bytes": 3628113920
+      "processor_memory_bytes": 3628113920,
+      "misread_languages": [
+        "fr",
+        "ja"
+      ]
     },
     "dots_tts_mf_q8_0": {
       "graphics_memory_bytes": 6736052224,
@@ -52,7 +59,10 @@
     },
     "dramabox_q8_0": {
       "graphics_memory_bytes": 16515072000,
-      "graphics_speed": 0.7
+      "graphics_speed": 0.7,
+      "misread_languages": [
+        "en"
+      ]
     },
     "echo_tts_q8_0": {
       "graphics_memory_bytes": 8680112128,
@@ -76,7 +86,11 @@
     },
     "glm_tts_q8_0": {
       "graphics_memory_bytes": 6387924992,
-      "graphics_speed": 5.1
+      "graphics_speed": 5.1,
+      "misread_languages": [
+        "en",
+        "zh"
+      ]
     },
     "gradium_phonon_31m_en_q8_0": {
       "graphics_memory_bytes": 1073741824,
@@ -119,7 +133,10 @@
     },
     "index_tts2_5_q8_0": {
       "graphics_memory_bytes": 6404702208,
-      "graphics_speed": 4.1
+      "graphics_speed": 4.1,
+      "misread_languages": [
+        "ja"
+      ]
     },
     "irodori_tts_500m_v3_q8_0": {
       "graphics_memory_bytes": 4685037568,
@@ -140,7 +157,10 @@
     },
     "kitten_tts2_20261021_q8_0": {
       "graphics_memory_bytes": 4573888512,
-      "graphics_speed": 5.2
+      "graphics_speed": 5.2,
+      "misread_languages": [
+        "ja"
+      ]
     },
     "kitten_tts2_q8_0": {
       "graphics_memory_bytes": 4420796416,
@@ -150,7 +170,10 @@
       "graphics_memory_bytes": 1801453568,
       "graphics_speed": 19.0,
       "processor_speed": 1.9,
-      "processor_memory_bytes": 1263554560
+      "processor_memory_bytes": 1263554560,
+      "misread_languages": [
+        "nl"
+      ]
     },
     "kokoro_82m_q8_0": {
       "graphics_memory_bytes": 2459959296,
@@ -164,7 +187,10 @@
     },
     "kugelaudio_0_open_q8_0": {
       "graphics_memory_bytes": 10303307776,
-      "graphics_speed": 3.2
+      "graphics_speed": 3.2,
+      "misread_languages": [
+        "uk"
+      ]
     },
     "lfm3_audio_2b_q8_0": {
       "graphics_memory_bytes": 2829058048,
@@ -186,7 +212,13 @@
       "graphics_memory_bytes": 3135242240,
       "graphics_speed": 11.1,
       "processor_speed": 1.2,
-      "processor_memory_bytes": 4374409216
+      "processor_memory_bytes": 4374409216,
+      "misread_languages": [
+        "en",
+        "fr",
+        "de",
+        "ja"
+      ]
     },
     "magpie_tts_q8_0": {
       "graphics_memory_bytes": 2107637760,
@@ -220,7 +252,10 @@
       "graphics_memory_bytes": 1977614336,
       "graphics_speed": 17.8,
       "processor_speed": 3.2,
-      "processor_memory_bytes": 1635209216
+      "processor_memory_bytes": 1635209216,
+      "misread_languages": [
+        "pl"
+      ]
     },
     "omnivoice_q8_0": {
       "graphics_memory_bytes": 3172990976,
@@ -230,7 +265,10 @@
     },
     "outetts_1_0_1b_q8_0": {
       "graphics_memory_bytes": 9042919424,
-      "graphics_speed": 0.7
+      "graphics_speed": 0.7,
+      "misread_languages": [
+        "fr"
+      ]
     },
     "pocket_tts_english_bf16": {
       "graphics_memory_bytes": 1533018112,
@@ -246,11 +284,13 @@
     },
     "pocket_tts_german_bf16": {
       "graphics_memory_bytes": 1270874112,
-      "graphics_speed": 30.6
+      "graphics_speed": 30.6,
+      "processor_speed": 2.7
     },
     "pocket_tts_small_english_18m_refl_f32": {
       "graphics_memory_bytes": 1231028224,
-      "graphics_speed": 34.1
+      "graphics_speed": 34.1,
+      "processor_speed": 11.9
     },
     "qwen3_tts_1_7b_base_q8_0": {
       "graphics_memory_bytes": 5152702464,
@@ -283,7 +323,8 @@
     },
     "supertonic_3_q8_0": {
       "graphics_memory_bytes": 689963008,
-      "graphics_speed": 72.4
+      "graphics_speed": 72.4,
+      "processor_speed": 2.9
     },
     "vibevoice_1_5b_q8_0": {
       "graphics_memory_bytes": 5083496448,
@@ -333,7 +374,10 @@
       "graphics_memory_bytes": 1990197248,
       "graphics_speed": 16.5,
       "processor_speed": 3.1,
-      "processor_memory_bytes": 3911401472
+      "processor_memory_bytes": 3911401472,
+      "misread_languages": [
+        "ja"
+      ]
     }
   }
 }

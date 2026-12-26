@@ -2058,6 +2058,12 @@ body.operation-running [data-panel="install"] {
   color: var(--muted);
   font-weight: 400;
 }
+.model-fit .model-caution {
+  color: var(--warning);
+}
+.model-fit .model-caution:empty {
+  display: none;
+}
 .model-size {
   padding-top: 0.1rem;
   text-align: right;

@@ -19,6 +19,7 @@ buildSync({
   outfile
 });
 const {
+  cautionFor,
   chooseModels,
   chooserLanguages,
   licencePhrase,
@@ -189,6 +190,41 @@ test('a selected or installed model stays visible in its own version', () => {
     kept.rows.map((item) => item.version.id),
     ['kokoro_82m_q8_0', 'big_tts_q4_k']
   );
+});
+
+test('a model that misread the test passage says so and comes after the others', () => {
+  const misread = {
+    ...measured(1, 20, 4),
+    misread_languages: ['de', 'fr', 'ja']
+  };
+  assert.equal(
+    cautionFor(misread),
+    'Added or lost words in test recordings in German, French and Japanese'
+  );
+  assert.equal(
+    cautionFor(misread, 'fr-CA'),
+    'Added or lost words in a test recording in French'
+  );
+  assert.equal(cautionFor(misread, 'zh'), '');
+  assert.equal(cautionFor(undefined), '');
+  const rows = modelRows([
+    pack('small_q8_0', 'Small', {
+      measured: misread,
+      languages: ['de', 'zh'],
+      recommended: 'Anything',
+      gb: 0.1
+    }),
+    pack('other_q8_0', 'Other', {
+      measured: measured(2, 20, 4),
+      languages: ['de', 'zh']
+    })
+  ]);
+  const order = (language) =>
+    chooseModels(rows, { ...everything, language }, none).rows.map(
+      (item) => item.row.name
+    );
+  assert.deepEqual(order('de'), ['Other', 'Small']);
+  assert.deepEqual(order('zh'), ['Small', 'Other']);
 });
 
 test("the reader's own languages come first", () => {

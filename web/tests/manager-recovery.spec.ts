@@ -145,7 +145,7 @@ const audioModel = (
     capabilities: string[];
     languages?: string[];
     recommended?: string;
-    measured?: Record<string, number>;
+    measured?: Record<string, number | string[]>;
   }
 ): ManagerComponent['definition']['models'][number] => ({
   id,
@@ -1144,7 +1144,7 @@ for (const width of [1280, 390]) {
       audioModel(models.german, 'Pocket TTS German Q8_0', {
         capabilities: ['voice_cloning'],
         languages: ['de'],
-        measured: small
+        measured: { ...small, misread_languages: ['de'] }
       }),
       audioModel(models.huge, 'Giant TTS Q8_0', {
         capabilities: ['voice_cloning'],
@@ -1192,6 +1192,9 @@ for (const width of [1280, 390]) {
 
     await panel.getByLabel('Language').selectOption('de');
     await expect(row('Qwen3-TTS')).toHaveCount(0);
+    await expect(row('Pocket TTS German')).toContainText(
+      'Added or lost words in a test recording in German'
+    );
     await row('Pocket TTS German').getByRole('checkbox').check();
     await panel.getByLabel('Language').selectOption('');
 

@@ -346,6 +346,25 @@ export function verdictFor(
   };
 }
 
+/**
+ * What a test recording got wrong, for the language chosen or for all of them.
+ * A model can be fast and small and still not read what is written.
+ */
+export function cautionFor(
+  measured: Measured | undefined,
+  language = ''
+): string {
+  const misread = measured?.misread_languages ?? [];
+  if (language)
+    return misread.includes(baseLanguage(language))
+      ? `Added or lost words in a test recording in ${languageName(baseLanguage(language))}`
+      : '';
+  if (!misread.length) return '';
+  const names = misread.map((code) => languageName(code));
+  const last = names.pop();
+  return `Added or lost words in test recordings in ${names.length ? `${names.join(', ')} and ${last}` : last}`;
+}
+
 const LEVELS: VerdictLevel[] = ['well', 'slow', 'unmeasured', 'card'];
 
 /** The version to offer: the best that runs well, by preference Q8. */
@@ -371,14 +390,19 @@ function suits(row: ModelRow, filters: ModelFilters): boolean {
 }
 
 export type ChosenModels = {
-  rows: Array<{ row: ModelRow; version: ModelVersion; verdict: Verdict }>;
+  rows: Array<{
+    row: ModelRow;
+    version: ModelVersion;
+    verdict: Verdict;
+    caution: string;
+  }>;
   /** Models that fit everything except the computer. */
   hidden: { slow: number; card: number };
 };
 
 /**
- * The list a person sees: what runs well first, then what is recommended,
- * then the smaller download. A search always looks at every model, so nobody
+ * The list a person sees: what runs well first, then what read a test
+ * passage correctly, what is recommended, and the smaller download. A search always looks at every model, so nobody
  * is told that a model does not exist because it needs a larger card.
  */
 export function chooseModels(
@@ -400,12 +424,14 @@ export function chooseModels(
       Boolean(filters.search.trim()) ||
       verdict.level === 'well' ||
       (filters.runs === 'slow' && verdict.level !== 'card');
-    if (shown) chosen.push({ row, version, verdict });
+    const caution = cautionFor(version.measured, filters.language);
+    if (shown) chosen.push({ row, version, verdict, caution });
     else hidden[verdict.level === 'card' ? 'card' : 'slow'] += 1;
   }
   chosen.sort(
     (a, b) =>
       LEVELS.indexOf(a.verdict.level) - LEVELS.indexOf(b.verdict.level) ||
+      Number(Boolean(a.caution)) - Number(Boolean(b.caution)) ||
       Number(!a.row.recommendedFor) - Number(!b.row.recommendedFor) ||
       a.version.bytes - b.version.bytes ||
       a.row.name.localeCompare(b.row.name)

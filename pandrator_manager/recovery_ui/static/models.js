@@ -193,7 +193,8 @@ function buildModelRow({ row, version, verdict }) {
   const fit = document.createElement("div");
   const fitText = text("strong", "");
   const fitDetail = text("span", "");
-  fit.append(fitText, fitDetail);
+  const caution = text("span", "", "model-caution");
+  fit.append(fitText, fitDetail, caution);
   const size = text("span", "", "model-size");
 
   const more = document.createElement("details");
@@ -210,6 +211,7 @@ function buildModelRow({ row, version, verdict }) {
     fit,
     fitText,
     fitDetail,
+    caution,
     size,
     versionId: version.id,
     versionSelect: null,
@@ -306,6 +308,10 @@ function updateModelRow(nodes, { row, version, verdict }) {
   nodes.fit.className = `model-fit ${fit.level}`;
   nodes.fitText.textContent = fit.text;
   nodes.fitDetail.textContent = fit.detail;
+  nodes.caution.textContent = PandratorModelGroups.cautionFor(
+    chosen.measured,
+    modelFilters.language,
+  );
   nodes.size.textContent = chosen.bytes ? bytes(chosen.bytes) : "";
   if (nodes.versionSelect) {
     row.versions.forEach((item, index) => {

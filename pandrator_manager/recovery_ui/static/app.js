@@ -2745,6 +2745,10 @@ function planModel(modelId) {
     node.append(
       text("p", [fit.text, fit.detail].filter(Boolean).join(". "), "meta"),
     );
+  const caution = PandratorModelGroups.cautionFor(
+    row?.versions.find((item) => item.id === modelId)?.measured,
+  );
+  if (caution) node.append(text("p", `${caution}.`, "problem"));
   const licence = row?.licence;
   if (licence === "noncommercial")
     node.append(
