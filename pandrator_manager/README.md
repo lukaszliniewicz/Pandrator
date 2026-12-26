@@ -363,7 +363,7 @@ again later. Every other change is undone as a whole when a part of it fails.
 
 - Kokoro supports CPU, CUDA, ROCm on supported modern AMD hardware, and Metal.
   On Windows its Japanese part comes ready-made, so no C++ compiler is needed.
-- VoxCPM currently requires CUDA.
+- VoxCPM is made for CUDA; it also runs on the processor, slowly.
 - CrispASR offers Whisper, Parakeet, and MOSS choices; MOSS diarization with Q8
   precision is the default.
 - Qwen3 TTS defaults to the 1.7B model. Automatic hardware selection sends

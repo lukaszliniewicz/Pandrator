@@ -7,9 +7,12 @@
     SlidersHorizontal
   } from '@lucide/svelte';
   import { apiJson } from '$lib/api';
+  import { appState } from '$lib/app-state.svelte';
   import { errorMessage } from '$lib/errors';
   import AudioCppModelDetails from '$lib/AudioCppModelDetails.svelte';
   import { readable, type AudioCppCatalogue } from '$lib/audio-cpp-catalogue';
+  import { verdictFor } from '$lib/model-chooser';
+  import { computerFrom } from '$lib/this-computer';
   import { MODEL_CAPABILITY_OPTIONS } from '$lib/local-model-groups';
   import {
     canonicalLanguageTag,
@@ -70,6 +73,7 @@
   onMount(() => {
     void load();
   });
+  const computer = $derived(computerFrom(appState.capabilities));
   const size = (bytes?: number) =>
     bytes ? `${(bytes / 1024 ** 3).toFixed(2)} GiB download` : '';
 </script>
@@ -216,6 +220,18 @@
             ? ` · ${size(model.estimated_download_bytes)}`
             : ''}
         </p>
+        {#if model.measured}
+          {@const verdict = verdictFor(model.measured, computer)}
+          <p class="mt-2 text-sm">
+            <strong
+              class="font-semibold"
+              class:text-[var(--success)]={verdict.level === 'well'}
+              class:text-[var(--warning)]={verdict.level === 'slow' ||
+                verdict.level === 'card'}>{verdict.text}</strong
+            >
+            <span class="muted">{verdict.detail}</span>
+          </p>
+        {/if}
         <p class="mt-3 text-sm leading-relaxed">{model.description}</p>
         {#if model.generation_limits}<p class="muted mt-2 text-xs">
             Default audiobook target: <strong

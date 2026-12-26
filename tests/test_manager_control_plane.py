@@ -1267,7 +1267,7 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn('"/v1/diagnostics/bundle"', source)
         self.assertIn("operation.error_message", source)
         self.assertIn("Copy issue summary", html)
-        self.assertIn("Download support bundle", html)
+        self.assertIn("Save a report for support", html)
         self.assertNotIn('"gpu_required", "GPU required"', source)
         self.assertIn("sectionState", source)
         self.assertNotIn("makeCapabilityChips", source)

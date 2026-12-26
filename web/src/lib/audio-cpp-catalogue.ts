@@ -1,5 +1,16 @@
 import type { SpeechCapabilities } from './speech-support';
 
+/** What a model needed and how fast it was, measured on the reference computer. */
+export type Measured = {
+  graphics_memory_bytes?: number;
+  /** Seconds of speech per second of work on the measured card. */
+  graphics_speed?: number;
+  /** The same on eight processor threads. */
+  processor_speed?: number;
+  /** Set here when a figure was carried over from another version. */
+  estimated?: boolean;
+};
+
 export type AudioCppModelInfo = {
   id: string;
   catalogue_id?: string;
@@ -27,6 +38,7 @@ export type AudioCppModelInfo = {
   reference_audio?: string;
   reference_text?: string;
   estimated_download_bytes?: number;
+  measured?: Measured;
   license?: { name?: string; url?: string; commercial_use?: string };
   upstream_features?: Record<string, boolean>;
   pandrator_features?: Record<string, string | string[]>;

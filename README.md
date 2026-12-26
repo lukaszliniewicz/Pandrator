@@ -247,9 +247,8 @@ settings. You can switch models or add more later. Available families include:
 | **Drama 3** | Reference voices, delivery directions and vocal events. | Coverage and quality depend on the checkpoint. Even the small package is large; check its memory requirements and licence. |
 
 The Manager supplies model packages with their supported compute options.
-CPU, Vulkan, and CUDA builds are available; the Linux CUDA build is currently
-best-effort and has not been verified on NVIDIA hardware. Available voices and
-languages depend on the selected model.
+CPU, Vulkan, and CUDA builds are available. Available voices and languages
+depend on the selected model.
 
 These dedicated providers also remain available:
 
@@ -263,7 +262,7 @@ These dedicated providers also remain available:
 Existing workspaces keep their saved defaults and provider selections.
 Standalone Qwen3 TTS, Fish S2 Pro, VoxCPM2, Chatterbox, and Magpie providers
 remain supported for compatibility. Installed components stay manageable;
-uninstalled ones appear under **Compatibility backends**. In a saved session,
+uninstalled ones appear under **Older engines**. In a saved session,
 **Switch to audio.cpp** proposes a matching model family for review. Voices and
 engine settings are not assumed interchangeable, and existing takes remain
 intact. See [switching providers](docs/guides/providers-and-voices.md#switching-from-a-compatibility-provider).

@@ -16,12 +16,16 @@ The workspace contains application and component runtimes, caches, Manager
 state, and the configured Pandrator data location. Data and replaceable
 runtimes have different ownership and uninstall behavior.
 
-## Review updates
+## Updating
 
-Manager can check Pandrator and installed local components. Use **Review
-updates** to construct one plan or inspect an individual component action.
-Before execution, the plan reports affected components, downloads, disk and
-path checks, runtime impact, and required confirmation.
+The **Maintenance** page of the Manager says which version of Pandrator and of
+the Manager is installed and whether there is a newer one. **Review update**
+shows what an update would change, download and stop before anything happens.
+Each speech engine has its own **Update**; in Pandrator, **Providers → Local**
+offers one plan for all that have something newer.
+
+The Manager can also be updated by downloading the newer one and starting it:
+it takes over from the one that runs.
 
 Components are downloaded to staging, checked, and activated side by side. A
 failed activation should leave the previous working slot available. Do not

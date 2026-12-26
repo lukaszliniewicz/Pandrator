@@ -7,8 +7,19 @@ export type ManagerOperation = {
   state: string;
   progress: number;
   current_task_id?: string | null;
+  /** What the running step is doing, in words. */
+  detail?: string | null;
   error_message?: string | null;
+  /** The failure in words, when its cause is known. */
+  explanation?: string | null;
 };
+
+export function operationNote(operation: ManagerOperation): string {
+  if (operation.state === 'failed')
+    return operation.explanation || operation.error_message || '';
+  const step = operation.current_task_id?.replaceAll(/[._-]+/g, ' ') ?? '';
+  return operation.detail || step;
+}
 
 type ManagerStatus = {
   available: boolean;
@@ -150,7 +161,7 @@ class ManagerOperationStore {
     }
 
     const signature = operation
-      ? `${operation.id}:${operation.state}:${operation.progress}:${operation.current_task_id ?? ''}:${operation.error_message ?? ''}`
+      ? `${operation.id}:${operation.state}:${operation.progress}:${operation.current_task_id ?? ''}:${operation.detail ?? ''}:${operation.error_message ?? ''}`
       : '';
     if (signature === this.lastNotification) return;
     this.lastNotification = signature;

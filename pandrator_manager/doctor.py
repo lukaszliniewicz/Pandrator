@@ -335,7 +335,8 @@ class ManagerDoctor:
             slots = self.store.release_slots(product)
             pointer, error = _read_json(pointer_path)
             if pointer is None:
-                status = "error" if accepted or slots else "warning"
+                # Not installed yet is a state, not a problem.
+                status = "error" if accepted or slots else "pass"
                 yield _check(
                     f"release.{product}.pointer",
                     "release",

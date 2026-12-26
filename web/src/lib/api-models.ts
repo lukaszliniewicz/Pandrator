@@ -413,6 +413,8 @@ export type GpuDevice = {
   vendor: string;
   memory_bytes?: number | null;
   vram_mb?: number | null;
+  /** Shares the computer's memory; null when it cannot be told. */
+  integrated?: boolean | null;
   apis?: string[];
 };
 

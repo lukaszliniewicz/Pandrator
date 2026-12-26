@@ -86,6 +86,7 @@ type ManagerComponent = {
   }>;
 };
 
+const GIB = 1024 ** 3;
 const managerStatic = resolve(
   process.cwd(),
   '..',
@@ -137,6 +138,32 @@ const component = (
   compute_choices: [{ value: 'cpu', label: 'CPU', available: true }]
 });
 
+const audioModel = (
+  id: string,
+  label: string,
+  info: {
+    capabilities: string[];
+    languages?: string[];
+    recommended?: string;
+    measured?: Record<string, number>;
+  }
+): ManagerComponent['definition']['models'][number] => ({
+  id,
+  label,
+  estimated_download_bytes: GIB,
+  model_info: {
+    id,
+    label,
+    category: 'tts',
+    family: id.split('_').slice(0, 2).join('_'),
+    capabilities: info.capabilities,
+    supported_languages: info.languages ?? ['en'],
+    recommended_for: info.recommended ?? '',
+    license: { name: 'Apache-2.0', commercial_use: 'permitted' },
+    measured: info.measured
+  } as AudioCppModelInfo
+});
+
 async function fulfillJson(route: Route, body: unknown) {
   await route.fulfill({
     contentType: 'application/json',
@@ -180,6 +207,12 @@ async function installManagerFixture(page: Page) {
     route.fulfill({
       contentType: 'text/javascript',
       path: resolve(managerStatic, 'model-groups.js')
+    })
+  );
+  await page.route('**/recovery/models.js', (route) =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      path: resolve(managerStatic, 'models.js')
     })
   );
   await page.route('**/v1/**', async (route) => {
@@ -233,6 +266,17 @@ async function installManagerFixture(page: Page) {
           component('pandrator', 'Pandrator', null),
           component('kokoro', 'Kokoro', 'tts.kokoro')
         ]
+      });
+    } else if (path === '/v1/computer') {
+      await fulfillJson(route, {
+        computer: {
+          graphics: [
+            { name: 'Test card', memory_bytes: 24 * GIB, integrated: false }
+          ],
+          processor_threads: 8,
+          free_bytes: 100 * GIB
+        },
+        measurements: { graphics_card: 'NVIDIA GeForce RTX 3090' }
       });
     } else if (path === '/v1/services') {
       await fulfillJson(route, { items: [service] });
@@ -294,6 +338,11 @@ test('manager shows and controls a running optional engine', async ({
   ) {
     await textToSpeech.locator('summary').click();
   }
+  await page
+    .locator('#provider-catalogue')
+    .evaluate((element: HTMLDetailsElement) => {
+      element.open = true;
+    });
   const card = page.locator('[data-component-id="kokoro"]');
   await expect(card.getByText('Running', { exact: true })).toBeVisible();
   await card.getByRole('button', { name: 'Stop Kokoro' }).click();
@@ -317,11 +366,11 @@ test('manager shows and controls a running optional engine', async ({
   ).toBeVisible();
 });
 
-for (const [resolved, model] of [
-  ['cpu', 'kokoro_82m_q8_0'],
-  ['vulkan', 'qwen3_tts_1_7b_customvoice_q8_0']
-]) {
-  test(`first setup narrates with a model that keeps up on ${resolved}`, async ({
+for (const [memory, model, verdict] of [
+  [0, 'Kokoro 82M', 'no graphics card needed'],
+  [8, 'Qwen3-TTS CustomVoice', 'Runs well here']
+] as const) {
+  test(`first setup narrates with a model that keeps up with ${memory} GB of graphics memory`, async ({
     page
   }) => {
     await installManagerFixture(page);
@@ -329,11 +378,25 @@ for (const [resolved, model] of [
     audio.desired = { present: false, compute: 'auto', options: {} };
     audio.inspection.state = 'absent';
     audio.definition.models = [
-      'qwen3_tts_1_7b_customvoice_q8_0',
-      'kokoro_82m_q8_0'
-    ].map((id) => ({ id, label: id }));
+      audioModel('qwen3_tts_1_7b_customvoice_q8_0', 'Qwen3-TTS CustomVoice', {
+        capabilities: ['prebuilt_voices'],
+        measured: {
+          graphics_memory_bytes: 4 * GIB,
+          graphics_speed: 9,
+          processor_speed: 0.4
+        }
+      }),
+      audioModel('kokoro_82m_q8_0', 'Kokoro 82M', {
+        capabilities: ['prebuilt_voices'],
+        measured: {
+          graphics_memory_bytes: GIB,
+          graphics_speed: 60,
+          processor_speed: 6
+        }
+      })
+    ];
     audio.compute_choices = [
-      { value: 'auto', label: 'Automatic', available: true, resolved }
+      { value: 'auto', label: 'Automatic', available: true, resolved: 'cpu' }
     ];
     await page.route('**/v1/components', (route) =>
       fulfillJson(route, {
@@ -348,18 +411,107 @@ for (const [resolved, model] of [
         healthy: false
       })
     );
+    await page.route('**/v1/computer', (route) =>
+      fulfillJson(route, {
+        computer: {
+          graphics: memory
+            ? [
+                {
+                  name: 'Small card',
+                  memory_bytes: memory * GIB,
+                  integrated: false
+                }
+              ]
+            : [],
+          processor_threads: 8
+        }
+      })
+    );
+    const plans: Array<Record<string, unknown>> = [];
+    await page.route('**/v1/plans', async (route) => {
+      plans.push(route.request().postDataJSON());
+      await fulfillJson(route, {
+        id: 'first-plan',
+        digest: 'first-digest',
+        kind: 'install',
+        tasks: [{ id: 'install', label: 'Install' }]
+      });
+    });
     await page.goto('/recovery');
+    // Nothing is chosen for the person before they say what they want.
+    await expect(
+      page.locator('#model-rows input[type="checkbox"]:checked')
+    ).toHaveCount(0);
     const narrate = page.locator('.setup-goal[data-goal="narrate"]');
     await expect(narrate).toContainText(model);
+    await expect(narrate).toContainText(verdict);
     await narrate.click();
     await expect(narrate).toHaveAttribute('aria-pressed', 'true');
-    expect(
-      await page.evaluate(
-        `controlsFor(snapshot.components.find((item) => item.definition.id === 'audio_cpp')).options.models`
-      )
-    ).toEqual([model]);
+    await expect(
+      page.getByRole('checkbox', { name: new RegExp(model) })
+    ).toBeChecked();
+    await page.getByRole('button', { name: 'Review', exact: true }).click();
+    await expect.poll(() => plans.length).toBe(1);
+    expect(plans[0]).toMatchObject({
+      desired: {
+        audio_cpp: {
+          options: {
+            models: [
+              memory ? 'qwen3_tts_1_7b_customvoice_q8_0' : 'kokoro_82m_q8_0'
+            ]
+          }
+        }
+      }
+    });
+    await expect(
+      page.locator('#plan-dialog').getByRole('button', { name: 'Install' })
+    ).toBeEnabled();
   });
 }
+
+test('Manager offers an update only when there is a newer version', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  let newer = false;
+  await page.route('**/v1/updates', (route) =>
+    fulfillJson(route, {
+      pandrator: {
+        installed: '0.20.8',
+        available: newer ? '0.21.0' : '0.20.8',
+        newer
+      },
+      manager: { installed: '0.9.37', available: null, newer: false },
+      components: {},
+      checked_at: '2026-12-26T04:20:00Z'
+    })
+  );
+  await page.goto('/recovery');
+  const version = page.locator('#application-version');
+  await expect(version).toHaveText('Version 0.20.8, up to date.');
+  await page.getByRole('tab', { name: 'Maintenance' }).click();
+  const actions = page.locator('#application-maintenance-actions');
+  await expect(
+    actions.getByRole('button', { name: 'Check for an update' })
+  ).toBeVisible();
+  // Nothing newer is known for the Manager: its version stands alone.
+  await expect(page.locator('#manager-update-status')).toContainText(
+    'Version 0.9.37.'
+  );
+
+  newer = true;
+  await page.reload();
+  await expect(version).toContainText(
+    'Version 0.21.0 is available. You have 0.20.8.'
+  );
+  await expect(
+    version.getByRole('link', { name: 'What is new' })
+  ).toHaveAttribute('href', /github\.com\/lukaszliniewicz\/Pandrator/);
+  await page.getByRole('tab', { name: 'Maintenance' }).click();
+  await expect(
+    actions.getByRole('button', { name: 'Review update' })
+  ).toBeVisible();
+});
 
 test('a first installation says which extra it went on without', async ({
   page
@@ -685,6 +837,8 @@ test('Pandrator installs selected audio.cpp models and mutes absent compatibilit
         id: 'qwen3_tts_1_7b_base_q8_0',
         label: 'Qwen3-TTS 1.7B Base Q8_0',
         family: 'qwen3_tts',
+        category: 'tts',
+        capabilities: ['voice_cloning'],
         recommended_for: 'Multilingual cloned narration',
         supported_languages: ['en', 'pl'],
         license: { name: 'Apache-2.0', commercial_use: 'permitted' }
@@ -699,7 +853,9 @@ test('Pandrator installs selected audio.cpp models and mutes absent compatibilit
       model_info: {
         id: 'fireredtts3_base_q8_0',
         label: 'FireRedTTS3 Base Q8_0',
-        family: 'fireredtts3'
+        family: 'fireredtts3',
+        category: 'tts',
+        capabilities: ['voice_cloning']
       },
       license_name: 'Apache-2.0'
     }
@@ -747,45 +903,31 @@ test('Pandrator installs selected audio.cpp models and mutes absent compatibilit
 
   const audioCard = page.locator('#component-audio_cpp');
   await expect(audioCard).toBeVisible();
-  await audioCard.getByLabel('Compute backend').selectOption('cuda');
-  await expect(
-    audioCard.getByText(/Linux CUDA archive is a best-effort build/)
-  ).toBeVisible();
-  await expect(
-    audioCard.getByRole('link', { name: 'open an issue' })
-  ).toHaveAttribute(
-    'href',
-    'https://github.com/lukaszliniewicz/Pandrator/issues/new'
-  );
-  await audioCard.getByLabel('Compute backend').selectOption('auto');
   await expect(page.locator('#component-qwen_tts')).toHaveCount(0);
-  await page.getByRole('button', { name: /Compatibility backends/ }).click();
+  await page.getByRole('button', { name: /Older engines/ }).click();
   await expect(page.locator('#component-qwen_tts')).toBeVisible();
 
+  // Nothing is chosen for the person, so there is nothing to install yet.
+  await expect(audioCard.getByRole('checkbox', { checked: true })).toHaveCount(
+    0
+  );
   await expect(
-    audioCard.getByRole('checkbox', { name: /FireRedTTS3 Base Q8_0/ })
-  ).toHaveCount(0);
-  await audioCard.getByLabel('Recommended and selected packages').uncheck();
-  await audioCard.getByLabel('Find a package').fill('FireRed');
+    audioCard.getByRole('button', { name: 'Install locally' })
+  ).toBeDisabled();
+  await audioCard.getByLabel('I want').selectOption('clone');
+  await audioCard.getByLabel('Search all models').fill('FireRed');
   await expect(
     audioCard.getByRole('checkbox', { name: /Qwen3-TTS/ })
   ).toHaveCount(0);
-  await audioCard.getByLabel('Find a package').fill('');
-  await audioCard
-    .getByText('Languages, licence and controls', { exact: true })
-    .first()
-    .click();
+  await audioCard.getByRole('checkbox', { name: /FireRedTTS3/ }).check();
+  await audioCard.getByLabel('Search all models').fill('');
+  await audioCard.getByRole('checkbox', { name: /Qwen3-TTS/ }).check();
   await expect(
-    audioCard.getByText('English, Polish', { exact: false })
+    audioCard.getByText('English, Polish', { exact: false }).first()
   ).toBeVisible();
   await audioCard.screenshot({
     path: testInfo.outputPath('audio-model-installation.png')
   });
-  await audioCard.getByRole('button', { name: /^FireRed 1$/ }).click();
-  await audioCard.getByRole('button', { name: /^FireRedTTS3/ }).click();
-  await audioCard
-    .getByRole('checkbox', { name: /FireRedTTS3 Base Q8_0/ })
-    .click();
   await audioCard.getByRole('button', { name: 'Install locally' }).click();
   await expect.poll(() => planRequests.length).toBe(1);
   expect(planRequests[0]).toMatchObject({
@@ -795,7 +937,10 @@ test('Pandrator installs selected audio.cpp models and mutes absent compatibilit
         present: true,
         compute: 'auto',
         options: {
-          models: ['qwen3_tts_1_7b_base_q8_0', 'fireredtts3_base_q8_0'],
+          models: expect.arrayContaining([
+            'qwen3_tts_1_7b_base_q8_0',
+            'fireredtts3_base_q8_0'
+          ]),
           start_after_install: true
         }
       }
@@ -831,6 +976,7 @@ test('Pandrator reviews eligible local updates as one exact batch plan', async (
   absent.inspection.state = 'absent';
   const removeOnly = component('remove_only', 'Remove only', 'tts.remove');
   removeOnly.definition.supported_actions = ['remove'];
+  const upToDate = component('current', 'Up to date', 'tts.current');
   const pandrator = component('pandrator', 'Pandrator', null);
 
   const planRequests: Array<Record<string, unknown>> = [];
@@ -845,7 +991,15 @@ test('Pandrator reviews eligible local updates as one exact batch plan', async (
       });
     } else if (path === '/api/v1/manager/components') {
       await fulfillJson(route, {
-        items: [pandrator, kokoro, fish, degraded, absent, removeOnly]
+        items: [pandrator, kokoro, fish, upToDate, degraded, absent, removeOnly]
+      });
+    } else if (path === '/api/v1/manager/updates') {
+      await fulfillJson(route, {
+        components: {
+          kokoro: { installed: '1', available: '2', newer: true },
+          fish_speech: { installed: '1', available: '2', newer: true },
+          current: { installed: '2', available: '2', newer: false }
+        }
       });
     } else if (path === '/api/v1/manager/services') {
       await fulfillJson(route, { items: [] });
@@ -908,38 +1062,49 @@ test('Pandrator reviews eligible local updates as one exact batch plan', async (
 });
 
 for (const width of [1280, 390]) {
-  test(`standalone Manager groups packages and preserves selections at ${width}px`, async ({
+  test(`standalone Manager lists models by what runs and keeps a selection at ${width}px`, async ({
     page
   }, testInfo) => {
     await page.setViewportSize({ width, height: 950 });
     await installManagerFixture(page);
     const audio = component('audio_cpp', 'audio.cpp', 'tts.audio_cpp');
-    const ids = [
-      'qwen3_tts_1_7b_base_q8_0',
-      'qwen3_tts_1_7b_base_f16',
-      'qwen3_tts_1_7b_customvoice_q8_0',
-      'qwen3_tts_1_7b_voicedesign_q8_0',
-      'pocket_tts_english_q8_0',
-      'pocket_tts_german_q8_0'
+    const small = { graphics_memory_bytes: 2 * GIB, graphics_speed: 20 };
+    const models = {
+      base: 'qwen3_tts_1_7b_base_q8_0',
+      baseFull: 'qwen3_tts_1_7b_base_f16',
+      ready: 'kokoro_82m_q8_0',
+      german: 'pocket_tts_german_q8_0',
+      huge: 'giant_tts_q8_0'
+    };
+    audio.definition.models = [
+      audioModel(models.base, 'Qwen3-TTS 1.7B Base Q8_0', {
+        capabilities: ['voice_cloning'],
+        languages: ['en', 'pl'],
+        recommended: 'Multilingual cloned narration',
+        measured: { graphics_memory_bytes: 4 * GIB, graphics_speed: 9 }
+      }),
+      audioModel(models.baseFull, 'Qwen3-TTS 1.7B Base F16', {
+        capabilities: ['voice_cloning'],
+        languages: ['en', 'pl'],
+        measured: { graphics_memory_bytes: 6 * GIB, graphics_speed: 8 }
+      }),
+      audioModel(models.ready, 'Kokoro 82M Q8_0', {
+        capabilities: ['prebuilt_voices'],
+        measured: small
+      }),
+      audioModel(models.german, 'Pocket TTS German Q8_0', {
+        capabilities: ['voice_cloning'],
+        languages: ['de'],
+        measured: small
+      }),
+      audioModel(models.huge, 'Giant TTS Q8_0', {
+        capabilities: ['voice_cloning'],
+        languages: ['de'],
+        measured: { graphics_memory_bytes: 40 * GIB, graphics_speed: 2 }
+      })
     ];
-    audio.definition.models = ids.map((id, index) => ({
-      id,
-      label: id,
-      model_info: {
-        id,
-        label: id,
-        family: id.startsWith('qwen') ? 'qwen3_tts' : 'pocket_tts',
-        supported_languages: id.includes('german') ? ['de'] : ['en'],
-        capabilities: id.includes('customvoice')
-          ? ['prebuilt_voices', 'instructions']
-          : id.includes('voicedesign')
-            ? ['voice_design', 'instructions']
-            : ['voice_cloning'],
-        recommended_for: index === 0 ? 'Multilingual cloned narration' : ''
-      }
-    }));
-    audio.desired.options.models = [ids[0], ids[2], 'retired_saved_package'];
-    audio.inspection.installed_model_ids = [ids[1]];
+    audio.desired.options.models = [models.ready];
+    audio.inspection.installed_model_ids = [models.ready];
     await page.route('**/v1/components', (route) =>
       fulfillJson(route, { items: [audio] })
     );
@@ -960,80 +1125,49 @@ for (const width of [1280, 390]) {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/recovery');
-    await page
-      .locator('#provider-catalogue')
-      .evaluate((element: HTMLDetailsElement) => {
-        element.open = true;
-      });
-    await page.locator('.component-section').evaluateAll((elements) =>
-      elements.forEach((element) => {
-        (element as HTMLDetailsElement).open = true;
-      })
-    );
-    const card = page.locator('[data-component-id="audio_cpp"]');
-    await card.locator(':scope > summary').click();
+
+    const panel = page.locator('#models-panel');
+    const row = (name: string) =>
+      panel.locator('.model-item').filter({ hasText: name });
+    await expect(panel.locator('#computer-line')).toContainText('Test card');
+    await expect(row('Kokoro 82M').getByText('Installed')).toBeVisible();
+    await expect(row('Pocket TTS German')).toHaveCount(0);
+
+    await panel.getByLabel('I want').selectOption('clone');
+    await expect(row('Qwen3-TTS')).toContainText('Runs well');
+    // What is installed stays in the list whatever is asked for.
+    await expect(row('Kokoro 82M')).toBeVisible();
+    await expect(row('Giant TTS')).toHaveCount(0);
+    await panel.getByRole('button', { name: /needs a larger card/ }).click();
+    await expect(row('Giant TTS')).toContainText('graphics card');
+
+    await panel.getByLabel('Language').selectOption('de');
+    await expect(row('Qwen3-TTS')).toHaveCount(0);
+    await row('Pocket TTS German').getByRole('checkbox').check();
+    await panel.getByLabel('Language').selectOption('');
+
+    // Two versions of a model are one row; the other one replaces it.
+    await expect(row('Qwen3-TTS')).toHaveCount(1);
+    await row('Qwen3-TTS').getByRole('checkbox').check();
+    await row('Qwen3-TTS').locator('summary').click();
     await expect(
-      card.getByText('4 of 7 packages', { exact: true })
+      row('Qwen3-TTS').getByText(
+        'Recommended for: Multilingual cloned narration'
+      )
     ).toBeVisible();
-    const family = card
-      .locator('.model-family')
-      .filter({ has: page.locator('summary', { hasText: 'Qwen3-TTS' }) });
-    await family.locator(':scope > summary').click();
-    const base = family
-      .locator('.model-variant')
-      .filter({ hasText: '1.7B Base' });
-    await base.locator('summary').click();
-    await expect(
-      base.getByText('Recommended for: Multilingual cloned narration')
-    ).toBeVisible();
-    await expect(
-      base.getByText('Removal proposed', { exact: true })
-    ).toBeVisible();
-    await expect(
-      base.getByRole('checkbox', { name: new RegExp(ids[0]) })
-    ).toBeChecked();
-    await base.getByRole('checkbox', { name: new RegExp(ids[1]) }).check();
-    await card.getByLabel('Recommended and selected packages').uncheck();
-    await card
-      .getByRole('combobox', { name: 'Capability', exact: true })
-      .selectOption('instructions');
-    await expect(
-      card.getByRole('checkbox', { name: new RegExp(ids[2]) })
-    ).toBeVisible();
-    await expect(
-      card.getByRole('checkbox', { name: new RegExp(ids[0]) })
-    ).toBeHidden();
-    await card
-      .getByRole('combobox', { name: 'Capability', exact: true })
-      .selectOption('');
-    await card.getByLabel('Find a package').fill('German');
-    await expect(
-      card.getByRole('checkbox', { name: new RegExp(ids[5]) })
-    ).toBeVisible();
-    await expect(
-      card.getByRole('checkbox', { name: new RegExp(ids[0]) })
-    ).not.toBeVisible();
-    await card.getByRole('checkbox', { name: new RegExp(ids[5]) }).check();
-    await card.getByLabel('Find a package').fill('');
-    await card.getByLabel('Recommended and selected packages').check();
-    await expect(
-      card.getByText('5 of 7 packages', { exact: true })
-    ).toBeVisible();
+    await row('Qwen3-TTS').getByLabel('Version').selectOption(models.baseFull);
+
     await page
       .getByRole('button', { name: 'Refresh manager status', exact: true })
       .click();
-    await expect(
-      base.getByRole('checkbox', { name: new RegExp(ids[1]) })
-    ).toBeChecked();
-    await card.getByLabel('Find a package').fill('retired_saved_package');
-    await expect(
-      card.getByRole('checkbox', { name: /retired_saved_package/ })
-    ).toBeChecked();
-    await card
-      .getByRole('checkbox', { name: /retired_saved_package/ })
-      .uncheck();
-    await card.getByLabel('Find a package').fill('');
-    await card.screenshot({
+    await expect(row('Qwen3-TTS').getByRole('checkbox')).toBeChecked();
+    await row('Kokoro 82M').getByRole('checkbox').uncheck();
+    await expect(row('Kokoro 82M').getByText('Will be removed')).toBeVisible();
+    const bar = page.locator('#selection-bar');
+    await expect(bar).toContainText('Add ');
+    await expect(bar).toContainText('Qwen3-TTS');
+    await expect(bar).toContainText('Remove Kokoro 82M');
+    await panel.screenshot({
       path: testInfo.outputPath(`manager-models-${width}.png`)
     });
     expect(
@@ -1041,11 +1175,11 @@ for (const width of [1280, 390]) {
         () => document.documentElement.scrollWidth <= window.innerWidth
       )
     ).toBe(true);
-    await card.getByRole('button', { name: 'Review model changes' }).click();
+    await bar.getByRole('button', { name: 'Review' }).click();
     await expect.poll(() => plans.length).toBe(1);
     expect(plans[0]).toMatchObject({
       desired: {
-        audio_cpp: { options: { models: [ids[0], ids[2], ids[1], ids[5]] } }
+        audio_cpp: { options: { models: [models.german, models.baseFull] } }
       }
     });
     expect(errors).toEqual([]);

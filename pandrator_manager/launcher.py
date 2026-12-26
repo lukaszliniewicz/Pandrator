@@ -153,14 +153,11 @@ def _self_check() -> dict:
 
     del create_api, run_daemon, run_uninstall_handoff
     static = Path(str(recovery_package)).resolve().parent / "static"
-    assets = tuple(
-        name
-        for name in ("index.html", "app.js", "styles.css")
-        if (static / name).is_file()
-    )
+    needed = ("index.html", "app.js", "models.js", "model-groups.js", "styles.css")
+    assets = tuple(name for name in needed if (static / name).is_file())
     ca_bundle = select_ca_bundle()
     return {
-        "ok": len(assets) == 3 and ca_bundle.path.is_file(),
+        "ok": len(assets) == len(needed) and ca_bundle.path.is_file(),
         "service": "pandrator-manager-launcher",
         "manager_version": __version__,
         "frozen": bool(getattr(sys, "frozen", False)),

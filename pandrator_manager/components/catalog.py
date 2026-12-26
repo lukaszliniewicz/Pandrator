@@ -137,9 +137,7 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
             "description. Base and cloning models need a "
             "voice reference recording. Leave the compute choice on Automatic "
             "unless you need a specific backend. CPU, Vulkan, and CUDA are "
-            "available on Windows and Linux x86_64. The best-effort Linux CUDA "
-            "build has not yet been tested on NVIDIA hardware. FireRedTTS3 Base "
-            "is experimental."
+            "available on Windows and Linux x86_64."
         ),
         languages=("Language and voice coverage depend on the selected model package.",),
         capabilities=(
@@ -309,14 +307,12 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
                 ),
             ),
         ),
-        estimated_download_bytes=31 * GiB,
-        estimated_installed_bytes=38 * GiB,
+        # The program itself; each model states its own size.
+        estimated_download_bytes=1 * GiB,
+        estimated_installed_bytes=1 * GiB,
         size_note=(
-            "Estimate includes the pinned native runtime and all eleven selectable "
-            "Q8_0 model packages. Per-model sizes were sampled from the upstream "
-            "package repository on 2026-09-08. Model files are fetched from an "
-            "immutable repository revision and verified with Pandrator-pinned "
-            "SHA-256 digests."
+            "The program that runs the models, without any model. Every model "
+            "states its own size."
         ),
     ),
     "kokoro": ComponentPresentation(
