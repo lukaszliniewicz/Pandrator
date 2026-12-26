@@ -64,6 +64,17 @@ function stillLooking() {
   return !snapshot.computer?.graphics;
 }
 
+/** Without a driver audio.cpp can use, a card in the computer changes nothing. */
+function worksOnProcessor() {
+  const component = audioComponent();
+  if (!component) return false;
+  const chosen = controlsFor(component).compute;
+  const choice = (component.compute_choices || []).find(
+    (item) => item.value === chosen,
+  );
+  return (chosen === "auto" ? choice?.resolved : chosen) === "cpu";
+}
+
 /** What verdicts are given for: the detected computer, or the person's choice. */
 function computerForVerdicts() {
   const chosen = chosenMemory();
@@ -78,6 +89,7 @@ function computerForVerdicts() {
           : stillLooking()
             ? null
             : 0,
+    processorOnly: chosen === null && worksOnProcessor(),
     processorThreads: snapshot.computer?.processor_threads || 8,
   };
 }
@@ -107,6 +119,8 @@ function renderComputerLine() {
         ? `${card.name}, ${bytes(card.memory_bytes)}`
         : card.name,
     );
+  if (chosen === null && card && worksOnProcessor())
+    parts.push("models work on the processor");
   if (computer?.processor_threads)
     parts.push(`${computer.processor_threads} processor threads`);
   if (computer?.free_bytes) parts.push(`${bytes(computer.free_bytes)} free`);

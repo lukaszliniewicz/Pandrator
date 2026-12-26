@@ -451,20 +451,27 @@ def _answers_in_workers(
     ]
     answers: dict[str, tuple[bool, str]] = {}
     try:
-        with concurrent.futures.ProcessPoolExecutor(
+        pool = concurrent.futures.ProcessPoolExecutor(
             max_workers=workers,
             mp_context=multiprocessing.get_context("spawn"),
             initializer=_worker_start,
             initargs=(language,),
-        ) as pool:
+        )
+        finished = False
+        try:
             futures = {pool.submit(_worker_normalize, task): task for task in tasks}
-            for future in concurrent.futures.as_completed(futures):
-                answers.update(zip(futures[future], future.result(), strict=True))
-                try:
-                    raise_if_stopped()
-                except PreparationStopped:
-                    pool.shutdown(wait=False, cancel_futures=True)
-                    raise
+            waiting = set(futures)
+            while waiting:
+                done, waiting = concurrent.futures.wait(
+                    waiting, timeout=0.5, return_when=concurrent.futures.FIRST_COMPLETED
+                )
+                for future in done:
+                    answers.update(zip(futures[future], future.result(), strict=True))
+                raise_if_stopped()
+            finished = True
+        finally:
+            # A cancelled preparation does not wait for passages under way.
+            pool.shutdown(wait=finished, cancel_futures=True)
     except PreparationStopped:
         raise
     except Exception as exc:

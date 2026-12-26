@@ -122,6 +122,24 @@ test('a verdict names the measured figure, never the adjusted one', () => {
   assert.equal(verdictFor(undefined, card(24)).text, 'Not measured yet');
 });
 
+test('a card that the models cannot use changes nothing', () => {
+  const unused = { ...card(24), processorOnly: true };
+  assert.equal(verdictFor(measured(5, 6, 0.3), unused).level, 'slow');
+  const large = verdictFor(measured(12, 3, 0.05), unused);
+  assert.deepEqual(
+    [large.level, large.detail],
+    ['card', 'Models work on the processor here']
+  );
+});
+
+test('figures carried over from another version are said to be about right', () => {
+  const carried = { ...measured(5, 6, 0.3), estimated: true };
+  assert.equal(
+    verdictFor(carried, card(8)).detail,
+    'About 6 times as fast as speech on an RTX 3090; uses about 5 GB of your 8 GB'
+  );
+});
+
 test('a card that reports a little less than its nominal size still counts', () => {
   const reported = { graphicsBytes: 7.8 * GIB };
   assert.equal(verdictFor(measured(7, 10), reported).level, 'well');

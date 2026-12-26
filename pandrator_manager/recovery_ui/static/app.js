@@ -1065,6 +1065,10 @@ function buildComponentDetails(component, nodes) {
     select.addEventListener("change", () => {
       state.compute = select.value;
       setupGoal = "manual";
+      if (definition.id === "audio_cpp") {
+        renderModelList();
+        renderGuidedSetup();
+      }
       updateSelectionSummary();
     });
     label.append(
@@ -1464,9 +1468,6 @@ function pendingSelection() {
     (component) => selectable(component) && controlsFor(component).selected,
   );
   if (selected.length) {
-    const models = selected.flatMap((component) =>
-      selectedModelPackages(component, controlsFor(component).options),
-    );
     const names = selected
       .map((component) =>
         component.definition.id === "audio_cpp"
@@ -1482,7 +1483,8 @@ function pendingSelection() {
           : names,
       ready: !selected.some(
         (component) =>
-          component.definition.id === "audio_cpp" && !models.length,
+          component.definition.id === "audio_cpp" &&
+          !(controlsFor(component).options.models || []).length,
       ),
       review: planSelection,
     };

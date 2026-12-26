@@ -366,11 +366,13 @@ test('manager shows and controls a running optional engine', async ({
   ).toBeVisible();
 });
 
-for (const [memory, model, verdict] of [
-  [0, 'Kokoro 82M', 'no graphics card needed'],
-  [8, 'Qwen3-TTS CustomVoice', 'Runs well here']
+for (const [memory, runtime, model, verdict] of [
+  [0, 'cpu', 'Kokoro 82M', 'no graphics card needed'],
+  [8, 'vulkan', 'Qwen3-TTS CustomVoice', 'Runs well here'],
+  // A card without a driver that audio.cpp can use.
+  [8, 'cpu', 'Kokoro 82M', 'no graphics card needed']
 ] as const) {
-  test(`first setup narrates with a model that keeps up with ${memory} GB of graphics memory`, async ({
+  test(`first setup narrates with a model that keeps up with ${memory} GB of graphics memory on ${runtime}`, async ({
     page
   }) => {
     await installManagerFixture(page);
@@ -396,7 +398,7 @@ for (const [memory, model, verdict] of [
       })
     ];
     audio.compute_choices = [
-      { value: 'auto', label: 'Automatic', available: true, resolved: 'cpu' }
+      { value: 'auto', label: 'Automatic', available: true, resolved: runtime }
     ];
     await page.route('**/v1/components', (route) =>
       fulfillJson(route, {
@@ -457,7 +459,9 @@ for (const [memory, model, verdict] of [
         audio_cpp: {
           options: {
             models: [
-              memory ? 'qwen3_tts_1_7b_customvoice_q8_0' : 'kokoro_82m_q8_0'
+              runtime === 'cpu'
+                ? 'kokoro_82m_q8_0'
+                : 'qwen3_tts_1_7b_customvoice_q8_0'
             ]
           }
         }
@@ -517,6 +521,46 @@ test('Manager offers an update only when there is a newer version', async ({
   await expect(
     actions.getByRole('button', { name: 'Review update' })
   ).toBeVisible();
+});
+
+test('audio.cpp needs a model of its own before a plan is offered', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  const audio = component('audio_cpp', 'audio.cpp', 'tts.audio_cpp');
+  audio.inspection.state = 'absent';
+  audio.desired = { present: false, compute: 'cpu', options: {} };
+  audio.definition.models = [
+    audioModel('kokoro_82m_q8_0', 'Kokoro 82M', { capabilities: [] })
+  ];
+  const crispasr = component('crispasr', 'CrispASR', 'stt.crispasr');
+  crispasr.inspection.state = 'absent';
+  crispasr.desired = {
+    present: false,
+    compute: 'cpu',
+    options: { engine: 'parakeet-tdt-0.6b-v3' }
+  };
+  crispasr.definition.models = [
+    audioModel('parakeet-tdt-0.6b-v3', 'Parakeet', { capabilities: [] })
+  ];
+  await page.route('**/v1/components', (route) =>
+    fulfillJson(route, {
+      items: [component('pandrator', 'Pandrator', null), audio, crispasr]
+    })
+  );
+  await page.goto('/recovery');
+  await expect(page.locator('[data-component-id="crispasr"]')).toBeAttached();
+  const ready = (models: string[]) =>
+    page.evaluate(`(() => {
+      for (const id of ['audio_cpp', 'crispasr'])
+        controlsFor(
+          snapshot.components.find((item) => item.definition.id === id)
+        ).selected = true;
+      controlsFor(audioComponent()).options.models = ${JSON.stringify(models)};
+      return pendingSelection().ready;
+    })()`);
+  expect(await ready([])).toBe(false);
+  expect(await ready(['kokoro_82m_q8_0'])).toBe(true);
 });
 
 test('a first installation says which extra it went on without', async ({
@@ -590,7 +634,11 @@ test('a first installation says which extra it went on without', async ({
   await expect
     .poll(() => retried)
     .toBe('/v1/operations/op-first-install/retry');
+  // The answer comes after the request: before it there is nothing to close.
+  const plan = page.locator('#plan-dialog');
+  await expect(plan).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(plan).toBeHidden();
 
   await page.getByRole('tab', { name: 'Activity' }).click();
   await expect(page.locator('#activity')).toContainText(
@@ -1083,9 +1131,9 @@ test('Pandrator reviews eligible local updates as one exact batch plan', async (
     } else if (path === '/api/v1/manager/updates') {
       await fulfillJson(route, {
         components: {
-          kokoro: { installed: '1', available: '2', newer: true },
-          fish_speech: { installed: '1', available: '2', newer: true },
-          current: { installed: '2', available: '2', newer: false }
+          kokoro: { newer: null },
+          fish_speech: { newer: true },
+          current: { newer: false }
         }
       });
     } else if (path === '/api/v1/manager/services') {
@@ -1198,6 +1246,7 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 950 });
     await installManagerFixture(page);
     const audio = component('audio_cpp', 'audio.cpp', 'tts.audio_cpp');
+    audio.desired = { present: true, compute: 'vulkan', options: {} };
     const small = { graphics_memory_bytes: 2 * GIB, graphics_speed: 20 };
     const models = {
       base: 'qwen3_tts_1_7b_base_q8_0',

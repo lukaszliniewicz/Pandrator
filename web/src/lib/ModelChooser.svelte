@@ -50,11 +50,17 @@
   const computer = $derived<Computer>(
     memory === ''
       ? detected
-      : { ...detected, graphicsBytes: Number(memory) * 1024 ** 3 }
+      : {
+          ...detected,
+          graphicsBytes: Number(memory) * 1024 ** 3,
+          processorOnly: false
+        }
   );
   const rows = $derived(modelRows(packages));
   const languages = $derived(chooserLanguages(rows, navigator.languages));
   const keep = $derived(new Set([...installed, ...selected]));
+  // A row keeps its place when another version of it is looked at: the list
+  // is of models, and one that left under the pointer would be hard to follow.
   const result = $derived(chooseModels(rows, filters, computer, keep));
   const shown = $derived(
     showEvery

@@ -744,7 +744,7 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
         # the boundary impossible to recover reliably after sentence appending.
         for paragraph_index, paragraph_text in enumerate(paragraph_texts):
             report_share(
-                characters_done / len(chunk), "Splitting narration into processing chunks"
+                characters_done / max(1, len(chunk)), "Splitting narration into processing chunks"
             )
             characters_done += len(paragraph_text)
             if paragraph_text.strip() == scene_gap_marker:

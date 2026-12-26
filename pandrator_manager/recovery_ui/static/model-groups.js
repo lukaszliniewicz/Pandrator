@@ -214,12 +214,13 @@ var PandratorModelGroups = (() => {
         text: "Runs well here, no graphics card needed",
         detail: processorDetail
       };
-    const own = computer.graphicsBytes ?? 0;
+    const own = computer.processorOnly ? 0 : computer.graphicsBytes ?? 0;
     const fits = Boolean(memory && own * 1.03 >= memory + DESKTOP_BYTES);
     if (fits && memory) {
       const speed = onCard ? onCard / cardFactor(own) : 0;
       const uses = `uses ${about}${gigabytes(memory)} of your ${gigabytes(own)}`;
-      const detail = onCard ? `${rounded(onCard)} times as fast as speech on an ${card.replace("NVIDIA GeForce ", "")}; ${uses}` : uses.charAt(0).toUpperCase() + uses.slice(1);
+      const said = onCard ? `${about}${rounded(onCard)} times as fast as speech on an ${card.replace("NVIDIA GeForce ", "")}; ${uses}` : uses;
+      const detail = said.charAt(0).toUpperCase() + said.slice(1);
       return speed >= 1.5 ? { level: "well", text: "Runs well here", detail } : { level: "slow", text: "Should run, slowly", detail };
     }
     if (onProcessor && onProcessor * threads >= 0.1)
@@ -229,7 +230,7 @@ var PandratorModelGroups = (() => {
         detail: processorDetail
       };
     const needed = cardNeeded(measured);
-    const yours = computer.graphicsBytes === null ? "The memory of your graphics card is not known" : own ? `Yours has ${gigabytes(own)}` : "No separate graphics card found";
+    const yours = computer.processorOnly ? "Models work on the processor here" : computer.graphicsBytes === null ? "The memory of your graphics card is not known" : own ? `Yours has ${gigabytes(own)}` : "No separate graphics card found";
     return {
       level: "card",
       text: needed ? `Needs a graphics card with ${needed} GB` : "Too slow without a graphics card",

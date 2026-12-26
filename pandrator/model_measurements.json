@@ -319,7 +319,8 @@
     },
     "supertonic_3_orig": {
       "graphics_memory_bytes": 908066816,
-      "graphics_speed": 68.9
+      "graphics_speed": 68.9,
+      "processor_speed": 2.4
     },
     "supertonic_3_q8_0": {
       "graphics_memory_bytes": 689963008,

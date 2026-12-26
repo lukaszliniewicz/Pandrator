@@ -164,7 +164,9 @@
   let doctor = $state<DoctorReport | null>(null);
   let doctorBusy = $state(false);
   let releases = $state<ReleaseInventory>({ current: {}, items: [] });
-  let newerVersions = $state<Record<string, { newer: boolean }> | null>(null);
+  let newerVersions = $state<Record<string, { newer: boolean | null }> | null>(
+    null
+  );
   let releaseManifest = $state<File | null>(null);
   let releaseOffline = $state(false);
   let releaseKeepStopped = $state(false);
@@ -206,14 +208,23 @@
       )
     }
   ]);
-  // An older Manager does not say what is newer; then every installed one counts.
+  // An older Manager does not say what is newer; then every installed one
+  // counts. Null is an engine taken from the newest state of its project.
   const updateCandidates = $derived(
     components.filter(
       (component) =>
         component.inspection.state === 'present' &&
         component.definition.supported_actions.includes('update') &&
-        (!newerVersions || newerVersions[component.definition.id]?.newer)
+        (!newerVersions ||
+          (component.definition.id in newerVersions &&
+            newerVersions[component.definition.id].newer !== false))
     )
+  );
+  const updateKnown = $derived(
+    !newerVersions ||
+      updateCandidates.some(
+        (component) => newerVersions?.[component.definition.id]?.newer
+      )
   );
   const operationBusy = $derived(
     Boolean(operation && !MANAGER_TERMINAL_STATES.has(operation.state))
@@ -245,6 +256,15 @@
 
   const selectedCompute = (component: Component) =>
     compute[component.definition.id] ?? configuredCompute(component);
+
+  const worksOnProcessor = (component: Component) => {
+    const selected = selectedCompute(component);
+    return (
+      (selected === 'auto'
+        ? component.inspection.resolved?.compute
+        : selected) === 'cpu'
+    );
+  };
 
   const normalizeInstallOptionValue = (
     component: Component,
@@ -906,7 +926,7 @@
             size={15}
           />{:else}<RefreshCw size={15} />{/if}
         {updateCandidates.length
-          ? `Review updates (${updateCandidates.length})`
+          ? `${updateKnown ? 'Review' : 'Look for'} updates (${updateCandidates.length})`
           : 'Nothing to update'}
       </button>
     </div>
@@ -1215,7 +1235,10 @@
                           installed={component.inspection.installed_model_ids ??
                             []}
                           selected={selectedModels(component)}
-                          detected={computer}
+                          detected={{
+                            ...computer,
+                            processorOnly: worksOnProcessor(component)
+                          }}
                           disabled={busy}
                           onselect={(ids) => {
                             selectedModelIds[component.definition.id] = ids;

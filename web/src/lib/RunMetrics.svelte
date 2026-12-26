@@ -21,12 +21,15 @@
     const timer = window.setInterval(() => (now = Date.now()), 1000);
     return () => window.clearInterval(timer);
   });
-  // When the progress last moved, as far as this page has seen.
-  let moved = $state({ progress: null as number | null, at: Date.now() });
+  // When the progress of this run last moved, as far as this page has seen.
+  let moved = $state({ step: '', at: Date.now() });
   $effect(() => {
-    const progress = stage.progress ?? null;
-    if (untrack(() => moved.progress) !== progress)
-      moved = { progress, at: Date.now() };
+    const step = [
+      stage.job_id,
+      stage.run_metrics?.started_at,
+      stage.progress
+    ].join(' ');
+    if (untrack(() => moved.step) !== step) moved = { step, at: Date.now() };
   });
   const elapsed = $derived.by(() => {
     const metrics = stage.run_metrics;
