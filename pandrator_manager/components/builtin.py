@@ -10,6 +10,7 @@ from typing import Literal
 from urllib.error import URLError
 from urllib.request import urlopen
 
+from ..audio_cpp_packages import unknown_models_message
 from ..context import ManagerContext
 from ..models import (
     ComponentDefinition,
@@ -29,10 +30,13 @@ from .audiocpp import (
     AUDIO_CPP_VERSION,
     MODEL_PACKAGES,
     SUPPORTED_MODEL_IDS,
+    TOOLS_KIND,
     component_download_bytes,
     component_packages,
+    host_runs_tools,
     resolve_assets,
     source_markers_for,
+    tools_missing,
 )
 from .audiocpp_kokoro import kokoro_japanese_download_bytes
 from .catalog import presentation_for
@@ -506,7 +510,19 @@ class AudioCppComponentDriver(MarkerComponentDriver):
         inspection = super().inspect(context, definition, desired)
         active = active_component_path(context.layout, definition.id)
         models = self.installed_model_ids(active) if active else None
-        return inspection.model_copy(update={"installed_model_ids": models})
+        update: dict = {"installed_model_ids": models}
+        if (
+            active is not None
+            and inspection.state == ComponentState.PRESENT
+            and tools_missing(context, active)
+        ):
+            # Not broken: speech works. An update adds the missing program.
+            update["problems"] = (
+                *inspection.problems,
+                "An update is needed for music, voice separation and word "
+                "timing. Review the update to add them.",
+            )
+        return inspection.model_copy(update=update)
 
     @staticmethod
     def installed_model_ids(active: Path) -> tuple[str, ...] | None:
@@ -605,10 +621,8 @@ class AudioCppComponentDriver(MarkerComponentDriver):
             if not isinstance(value, str) or value not in SUPPORTED_MODEL_IDS
         ]
         if unsupported:
-            supported = ", ".join(SUPPORTED_MODEL_IDS)
             raise ValueError(
-                "audio.cpp only supports these model package IDs: "
-                f"{supported}; unsupported selection: {unsupported!r}."
+                unknown_models_message(map(str, unsupported), SUPPORTED_MODEL_IDS)
             )
         if len(selected) != len(set(selected)):
             raise ValueError("audio.cpp model package IDs must be unique.")
@@ -627,6 +641,13 @@ class AudioCppComponentDriver(MarkerComponentDriver):
     ) -> tuple[TaskSpec, ...]:
         resolved = self.resolve(context, definition, desired)
         assets, effective = resolve_assets(context, desired.compute, definition)
+        # A system too old for the tools archive still gets speech.
+        usable = tuple(
+            asset for asset in assets
+            if asset.kind != TOOLS_KIND or host_runs_tools(asset)
+        )
+        tools_skipped = len(usable) != len(assets)
+        assets = usable
         selected_models = list(resolved.options["models"])
         installed_models = set(inspection.installed_model_ids or ())
         has_verified_install = (
@@ -663,10 +684,12 @@ class AudioCppComponentDriver(MarkerComponentDriver):
                         "runtime_variant": asset.runtime_variant.value,
                         "kind": asset.kind,
                         "minimum_glibc": asset.minimum_glibc,
+                        "size_bytes": asset.size_bytes,
                     }
                     for asset in assets
                 ],
                 "version": assets[0].version,
+                "tools_skipped": tools_skipped,
                 "requested_compute": desired.compute.value,
                 "effective_compute": effective.value,
                 "models": selected_models,
@@ -698,12 +721,17 @@ class AudioCppComponentDriver(MarkerComponentDriver):
             if has_verified_install and inspection.resolved is not None
             else None
         )
+        active = active_component_path(context.layout, definition.id)
         runtime_refresh = (
             not has_verified_install
             or previous_compute != resolved.compute
             or AUDIO_CPP_VERSION not in str(inspection.installed_revision or "")
+            or (active is not None and tools_missing(context, active))
         )
         runtime_allowance = 1024 * 1024 * 1024 if runtime_refresh else 0
+        tools = [asset for asset in assets if asset.kind == TOOLS_KIND] if runtime_refresh else []
+        tools_download = sum(asset.size_bytes for asset in tools)
+        tools_disk = sum(asset.size_bytes + asset.installed_bytes for asset in tools)
         kokoro_count = sum(
             MODEL_PACKAGES[model_id].family == "kokoro_tts" for model_id in selected_models
         )
@@ -714,9 +742,10 @@ class AudioCppComponentDriver(MarkerComponentDriver):
         japanese_disk = (2 + kokoro_count) * 1024**3 if japanese else 0
         stage = stage.model_copy(
             update={
-                "estimated_download_bytes": model_download_bytes + runtime_allowance + japanese_download,
+                "estimated_download_bytes": model_download_bytes + runtime_allowance
+                + tools_download + japanese_download,
                 "estimated_disk_bytes": int(model_download_bytes * 1.25)
-                + runtime_allowance + japanese_disk,
+                + runtime_allowance + tools_disk + japanese_disk,
             }
         )
         verify = self._task(

@@ -93,7 +93,7 @@ class RuntimeIdentityAdmissionTests(unittest.TestCase):
                     self.assertEqual(404, response.status_code)
                     error = response.get_json()["error"]
                     self.assertEqual("not_found", error["code"])
-                    self.assertIn("GET /v1/services", error["message"])
+                    self.assertIn("audio_cpp", error["message"])
                     self.assertEqual(
                         ["audio_cpp"],
                         error["details"]["unknown_service_ids"],
@@ -106,6 +106,22 @@ class RuntimeIdentityAdmissionTests(unittest.TestCase):
         for action in ("start", "stop", "restart"):
             actions[action].assert_not_called()
         emit.assert_not_called()
+
+    def test_a_component_name_means_all_of_its_services(self):
+        services = [managed_service("tts.a"), managed_service("tts.b")]
+        with (
+            mock.patch.object(self.supervisor, "snapshot", return_value=services),
+            mock.patch.object(
+                self.supervisor, "stop", return_value=services[0]
+            ) as stop,
+        ):
+            response = self.post_action("stop", ["fixture", "tts.a"])
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(
+            {"tts.a", "tts.b"}, {call.args[0] for call in stop.call_args_list}
+        )
+        self.assertEqual(2, stop.call_count)
 
     def test_mixed_known_and_unknown_ids_dispatch_nothing_for_every_action(self):
         service = managed_service("tts.audio_cpp")

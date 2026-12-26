@@ -279,6 +279,18 @@ def host_glibc_version() -> tuple[int, ...] | None:
         return None
 
 
+def host_meets_glibc(floor: str | None) -> bool:
+    """Whether this computer's C library is at least ``floor`` (such as "2.38").
+
+    An unreadable version counts as new enough; preflight already warns then.
+    """
+
+    detected = host_glibc_version()
+    if detected is None or floor is None:
+        return True
+    return detected >= tuple(int(part) for part in floor.split("."))
+
+
 def detect_compute(
     context: ManagerContext,
 ) -> dict[ComputeVariant, tuple[bool, str]]:

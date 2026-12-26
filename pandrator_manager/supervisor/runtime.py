@@ -22,6 +22,7 @@ from urllib.request import urlopen
 
 import psutil
 
+from ..components.audiocpp_server_options import sync_server_options
 from ..context import ManagerContext
 from ..models import (
     HealthResult,
@@ -501,6 +502,20 @@ class ProcessSupervisor:
         runtime.last_persisted_service = service.model_copy(deep=True)
         runtime.last_persisted_monotonic = time.monotonic()
 
+    def _update_server_options(self, spec: ManagedProcessSpec) -> None:
+        """Give an installed speech server options this Manager has since added."""
+
+        if spec.service_id != "tts.audio_cpp" or not spec.cwd:
+            return
+        try:
+            changed = sync_server_options(Path(spec.cwd), self.context.system)
+        except Exception:
+            # The old file still works, so the service starts with it.
+            logging.warning("Could not update audio.cpp's server.json", exc_info=True)
+            return
+        if changed:
+            logging.info("Updated audio.cpp options for %s", ", ".join(changed))
+
     def _start_one(
         self,
         spec: ManagedProcessSpec,
@@ -516,6 +531,7 @@ class ProcessSupervisor:
             False,
         )
         self._check_ports(spec)
+        self._update_server_options(spec)
         log_path = self.context.layout.logs / "services" / f"{spec.service_id}.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         self._rotate_log(log_path)

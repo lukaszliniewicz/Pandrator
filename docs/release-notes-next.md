@@ -1,8 +1,15 @@
 # Next release
 
+Changes since [0.20.8](release-notes-0.20.8.md).
+
 - **An assistant can choose any installed speech model at any time.** The models the Manager installed are listed without refreshing the speech service first.
 - **A speech model that fails is no longer tried ten times over.** An error that cannot change is tried once, a passage whose end the model cannot find three times, and a full graphics card gets one more try after the models are unloaded, with a message that says what to do.
 - **OuteTTS reads very short passages.** With a copied voice, a line such as “Humbug!” took longer than audio.cpp allowed for its length and failed.
 - **Supertonic reads German, French and curly quotation marks** instead of failing on them. Your text and captions keep their marks.
 - **The first preparation in a new language says what it is doing:** it is building the reading rules, which happens once.
 - **Built-in Pocket TTS voices show the language of their package.**
+- **Music, voice separation and word timing on Linux with an NVIDIA card.** The CUDA download of audio.cpp has no command-line program, so these failed. The Manager now also installs the one from the Vulkan build (it can use the processor too). Existing installations are told an update is needed. Systems older than Ubuntu 24.04, Debian 13 or Fedora 39 still get speech, with a note.
+- **Downloads show progress.** Installing speech models no longer sits at 1 %: the Manager says which model it is downloading and how far it has got.
+- **Models on the command line.** `install`, `plan` and `update` take `--model` or `--add-model`, and the new `models` command lists what can be installed. A wrong name is now named first, with the closest real ones.
+- **Clearer Manager messages.** `mcp-config` before the first start says to start Pandrator; `mcp-paths` says which service to start; `runtime-start pandrator` works and an unknown name is answered with the valid ones.
+- **Newer model settings reach installed servers** when audio.cpp starts, without touching settings you changed. DramaBox now releases memory after each step, and Higgs uses exact prefill for copied voices.

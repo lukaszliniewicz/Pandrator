@@ -10,7 +10,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO, Mapping
+from typing import BinaryIO, Callable, Mapping
 
 import psutil
 
@@ -86,9 +86,15 @@ class CommandRunner:
         *,
         cancellation: CancellationSignal | None = None,
         base_environment: Mapping[str, str] | None = None,
+        on_tick: Callable[[], None] | None = None,
+        tick_seconds: float = 2.0,
     ) -> None:
         self.cancellation = cancellation or CancellationToken()
         self.base_environment = dict(base_environment or os.environ)
+        # Called on the calling thread while a command runs, so it needs no
+        # thread of its own and cannot outlive the command.
+        self.on_tick = on_tick
+        self.tick_seconds = tick_seconds
 
     @staticmethod
     def _popen_options() -> dict:
@@ -182,8 +188,15 @@ class CommandRunner:
         stderr_thread.start()
         deadline = started + spec.timeout_seconds
         failure: BaseException | None = None
+        next_tick = started + self.tick_seconds
         try:
             while process.poll() is None:
+                if self.on_tick is not None and time.monotonic() >= next_tick:
+                    next_tick = time.monotonic() + self.tick_seconds
+                    try:
+                        self.on_tick()
+                    except Exception:
+                        logging.exception("Progress check for %s failed", spec.label)
                 if self.cancellation.requested:
                     failure = CancellationRequested()
                     break

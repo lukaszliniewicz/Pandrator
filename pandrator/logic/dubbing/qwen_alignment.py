@@ -27,6 +27,7 @@ from urllib.request import Request, urlopen
 
 import regex
 
+from .. import audio_cpp_cli
 from ..audio_cpp_execution import native_audio_cpp_guard
 from ..cancellable_process import ProcessCancelled, run_cancellable
 from ..model_acquisition import require_model_acquisition
@@ -101,26 +102,7 @@ def uses_qwen(
 
 
 def resolve_executable(settings: dict) -> Path:
-    explicit = str(
-        settings.get("qwen_aligner_executable") or os.environ.get("AUDIO_CPP_CLI") or ""
-    ).strip()
-    if explicit:
-        candidate = Path(explicit).expanduser()
-    else:
-        workspace = os.environ.get("PANDRATOR_WORKSPACE", "")
-        candidate = None
-        if workspace:
-            pointer = Path(workspace) / "Pandrator/services/audio_cpp/current.json"
-            try:
-                slot = Path(json.loads(pointer.read_text(encoding="utf-8"))["path"])
-                candidate = slot / (
-                    "audiocpp_cli.exe" if os.name == "nt" else "audiocpp_cli"
-                )
-            except (OSError, ValueError, KeyError, TypeError):
-                pass
-        if candidate is None:
-            found = shutil.which("audiocpp_cli")
-            candidate = Path(found) if found else None
+    candidate = audio_cpp_cli.find_cli(str(settings.get("qwen_aligner_executable") or ""))
     if candidate is None or not candidate.is_file():
         raise QwenAlignmentError(
             "Qwen alignment requires audio.cpp's audiocpp_cli. Install/update Local speech models (audio.cpp), or set AUDIO_CPP_CLI to that executable."
@@ -494,7 +476,7 @@ def run_batch(
             "--model",
             str(model),
             "--backend",
-            backend,
+            audio_cpp_cli.usable_backend(executable, backend),
             "--device",
             str(max(0, int(settings.get("stt_compute_device") or 0))),
             "--threads",

@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .audio_cpp_packages import unknown_models_message
 from .components import ComponentRegistry
 from .components.audiocpp import SUPPORTED_MODEL_IDS
 from .context import ManagerContext
@@ -184,10 +185,8 @@ class Planner:
             )
         unsupported = [item for item in value if item not in supported]
         if unsupported:
-            supported_values = ", ".join(sorted(supported))
             raise PlannerValidationError(
-                "audio.cpp only supports these model package IDs: "
-                f"{supported_values}; unsupported selection: {unsupported!r}."
+                unknown_models_message(unsupported, supported)
             )
         return list(value)
 

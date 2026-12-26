@@ -6,6 +6,7 @@ import logging
 import queue
 import sqlite3
 import threading
+import time
 from _thread import RLock as RLockType
 from collections.abc import Callable, Collection
 from datetime import datetime, timezone
@@ -35,6 +36,67 @@ from .contracts import OperationTaskContext
 from .handlers import FilesystemTaskHandler
 
 PRODUCT_COMPONENT = "pandrator"
+# A running task's reports are stored at most this often, or per full percent.
+PROGRESS_INTERVAL_SECONDS = 2.0
+
+
+class _TaskProgress:
+    """Turn a task's own fraction into the operation's progress and store it."""
+
+    def __init__(
+        self,
+        engine: "OperationEngine",
+        operation: OperationRecord,
+        records: list[OperationTaskRecord],
+        task_id: str,
+    ) -> None:
+        self.engine = engine
+        self.operation = operation
+        weights = {
+            record.task.id: _task_weight(record.task) for record in records
+        }
+        total = sum(weights.values()) or 1
+        left_out = engine._left_out(operation)
+        done = sum(
+            weights[record.task.id]
+            for record in records
+            if record.task.id != task_id
+            and (
+                record.state == TaskState.SUCCEEDED
+                or record.task.component_id in left_out
+            )
+        )
+        self.base = done / total
+        self.share = weights.get(task_id, 1) / total
+        self.stored_at = 0.0
+        self.stored_percent = int(operation.progress * 100)
+
+    def __call__(self, fraction: float | None, detail: str | None) -> None:
+        operation = self.operation
+        if fraction is not None:
+            reached = self.base + self.share * min(max(fraction, 0.0), 1.0)
+            operation.progress = max(operation.progress, min(reached, 1.0))
+        operation.detail = detail[:300] if detail else None
+        now = time.monotonic()
+        percent = int(operation.progress * 100)
+        if (
+            now - self.stored_at < PROGRESS_INTERVAL_SECONDS
+            and percent == self.stored_percent
+        ):
+            return
+        operation.updated_at = self.engine._now()
+        try:
+            self.engine.store.update_operation(operation)
+        except sqlite3.OperationalError:
+            # Showing progress is never worth failing a download for.
+            logging.warning("Could not store progress for %s", operation.id)
+            return
+        self.stored_at = now
+        self.stored_percent = percent
+
+
+def _task_weight(task: TaskSpec) -> int:
+    return max(1, task.estimated_download_bytes + task.estimated_disk_bytes)
 
 
 class _StoreCancellation:
@@ -190,6 +252,7 @@ class OperationEngine:
                     )
             operation.state = OperationState.QUEUED
             operation.current_task_id = None
+            operation.detail = None
             operation.updated_at = self._now()
             self.store.update_operation(operation)
             self.context.event_sink.emit(
@@ -528,11 +591,18 @@ class OperationEngine:
             component_id=record.task.component_id,
         )
         result: dict = {}
+        execution.report_progress = _TaskProgress(
+            self,
+            operation,
+            self.store.operation_tasks(operation.id),
+            record.task.id,
+        )
         try:
             result = self.task_handler.execute(execution, record.task)
             if self.fault_injector is not None:
                 self.fault_injector(operation, record.task, result)
         except Exception as error:
+            operation.detail = None
             finished = self._now()
             self.store.update_operation_task(
                 operation.id,
@@ -554,6 +624,7 @@ class OperationEngine:
                 component_id=record.task.component_id,
             )
             raise
+        operation.detail = None
         finished = self._now()
         self.store.update_operation_task(
             operation.id,
@@ -578,11 +649,7 @@ class OperationEngine:
     ) -> None:
         current = self.store.operation_tasks(operation.id)
         weights = {
-            record.task.id: max(
-                1,
-                record.task.estimated_download_bytes
-                + record.task.estimated_disk_bytes,
-            )
+            record.task.id: _task_weight(record.task)
             for record in original_records
         }
         total = sum(weights.values()) or 1
@@ -593,7 +660,7 @@ class OperationEngine:
             if record.state == TaskState.SUCCEEDED
             or record.task.component_id in left_out
         )
-        operation.progress = min(1.0, completed / total)
+        operation.progress = max(operation.progress, min(1.0, completed / total))
         operation.updated_at = self._now()
         self.store.update_operation(operation)
         self._event(
@@ -707,6 +774,7 @@ class OperationEngine:
         cancelled: bool,
     ) -> None:
         error_payload = self._error_payload(cause)
+        operation.detail = None
         operation.state = OperationState.ROLLING_BACK
         operation.error_code = (
             "cancelled" if cancelled else str(error_payload["code"])

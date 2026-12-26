@@ -2231,6 +2231,7 @@ function renderActiveOperation() {
   byId("operation-detail").textContent =
     `${stateLabel(activeOperation.state)}${activeOperation.current_task_id ? ` · ${stateLabel(activeOperation.current_task_id)}` : ""}`;
   byId("operation-progress").value = Number(activeOperation.progress || 0);
+  byId("operation-note").textContent = activeOperation.detail || "";
 }
 
 function focusActiveOperation() {

@@ -115,7 +115,24 @@ pandrator-manager --workspace /path/to/workspace ACTION \
   --component ID[:COMPUTE[:QUANTIZATION]] --yes --wait
 ```
 
-The first command is read-only. The action is available only when the
+The first command is read-only. For speech models, `models` lists what can be
+installed, with the download size, languages and licence class:
+
+```bash
+pandrator-manager models --language pl
+pandrator-manager --workspace /path/to/workspace install \
+  --model qwen3_tts_1_7b_base_q8_0 --yes --wait
+pandrator-manager --workspace /path/to/workspace update \
+  --add-model kitten_tts2_q8_0 --yes --wait
+```
+
+`--model` gives the exact list of models to have (repeat it), and
+`--add-model` adds to the installed ones; use one or the other. Both select
+`audio_cpp` if no `--component` names it, so the first installation on a new
+computer needs `--component audio_cpp:cuda` only to choose the graphics
+backend. `models --installed` shows what is there now.
+
+The action is available only when the
 Manager's component definition has a supported recipe; see
 [Current component coverage](#current-component-coverage).
 
@@ -142,18 +159,24 @@ pandrator-manager --workspace /path/to/workspace mcp-paths output-set /home/me/P
 pandrator-manager --workspace /path/to/workspace mcp-paths list
 ```
 
-Start Pandrator once before configuring paths. The full transport and host
+Start Pandrator once before configuring paths, and start its assistant service
+if it is not running (`runtime-start pandrator.mcp`). The full transport and host
 guide is [Connect an agent to Pandrator](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/operations/agent-connections.md).
 
 Runtime and recovery examples:
 
 ```bash
 pandrator-manager --workspace /path/to/workspace runtime-start tts.xtts
+pandrator-manager --workspace /path/to/workspace runtime-restart pandrator
 pandrator-manager --workspace /path/to/workspace operations --active
 pandrator-manager --workspace /path/to/workspace cancel OPERATION_ID
 pandrator-manager --workspace /path/to/workspace doctor
 pandrator-manager --workspace /path/to/workspace autostart enable
 ```
+
+`runtime-start`, `runtime-stop` and `runtime-restart` take service IDs or a
+component's name such as `pandrator` or `audio_cpp`, which means all of its
+services. An unknown name is answered with the valid ones.
 
 Use `--json` for automation. The manager API and operation records are
 versioned; clients should use stable component and service IDs rather than

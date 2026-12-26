@@ -14,7 +14,10 @@ from ..artifacts.extract import SafeExtractor
 from ..components.audiocpp import (
     AUDIO_CPP_MODEL_REVISION,
     AUDIO_CPP_VERSION,
+    TOOLS_DIRECTORY,
+    TOOLS_KIND,
     AudioCppModelPackage,
+    component_download_bytes,
     component_packages,
     model_package,
     server_config,
@@ -29,15 +32,55 @@ from ..components.audiocpp_kokoro import (
     prepare_kokoro_japanese,
 )
 from ..components.audiocpp_reuse import reuse_verified_package
+from ..components.audiocpp_server_options import written_options
 from ..components.crispasr import CRISPASR_VERSION
 from ..components.slots import active_component_path
 from ..models import TaskSpec
+from ..planning import _approximate_size
 from ..processes.runner import CommandRunner, CommandSpec
 from ..runtime_specs import python_command
 from ..tls import select_ca_bundle
 from .contracts import OperationTaskContext, UnsupportedTask
 from .source_tasks import ComponentSourceTasks
 from .task_files import _atomic_json
+
+# Stands in for a runtime archive's size in plans made before it was recorded.
+_UNKNOWN_ARCHIVE_BYTES = 100 * 1024 * 1024
+
+
+def _package_bytes_on_disk(models_root: Path, package: AudioCppModelPackage) -> int:
+    """Bytes of one package written so far, in place or in the installer's folder."""
+
+    # model_manager_v2 downloads into a hidden folder beside the destination.
+    pattern = f".{package.target_directory.replace('/', '_')}.*"
+    total = 0
+    try:
+        paths = [
+            *package.required_paths(models_root),
+            *(path for folder in models_root.glob(pattern) for path in folder.rglob("*")),
+        ]
+        for path in paths:
+            if path.is_file():
+                total += path.stat().st_size
+    except OSError:
+        # Files move while they are read; the next look catches up.
+        pass
+    return total
+
+
+def _install_tools(archive_root: Path, slot: Path) -> None:
+    """Copy only the command-line program, its libraries and licence into the slot."""
+
+    program = archive_root / "audiocpp_cli"
+    if not program.is_file():
+        raise RuntimeError("The verified audio.cpp tools archive had no audiocpp_cli.")
+    destination = slot / TOOLS_DIRECTORY
+    destination.mkdir(parents=True, exist_ok=True)
+    for source in (program, *archive_root.glob("*.so*"), *archive_root.glob("LICENSE*")):
+        if source.is_file():
+            shutil.copy2(source, destination / source.name)
+    installed = destination / "audiocpp_cli"
+    installed.chmod(installed.stat().st_mode | 0o755)
 
 
 class ComponentStagingTasks(ComponentSourceTasks):
@@ -390,17 +433,73 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 "verifies immutable model payloads, but model installation still "
                 "requires an online fetch."
             )
+        # Progress counts the bytes fetched: the archives, then the models the
+        # plan expects to download. Models it expects to reuse add nothing.
+        labels = {
+            model.id: (model.label.removesuffix(" GGUF"), model.estimated_download_bytes or 0)
+            for model in definition.models
+        }
+        for component in components:
+            labels[component.id] = (component.label or component.id, component_download_bytes(component.id))
+        changes = task.inputs.get("model_changes")
+        fetched = (
+            {
+                *changes.get("add", ()),
+                *(task.inputs.get("model_refreshes") or ()),
+            }
+            if isinstance(changes, dict)
+            else {package.id for package in packages}
+        )
+        fetched.update(component.id for component in component_packages(fetched))
+        expected = {
+            package.id: labels.get(package.id, ("", 0))[1] if package.id in fetched else 0
+            for package in installed
+        }
+        archive_sizes = [
+            int(raw_asset.get("size_bytes") or _UNKNOWN_ARCHIVE_BYTES)
+            for raw_asset, _filename, _specification in specifications
+        ]
+        total_bytes = sum(archive_sizes) + sum(expected.values())
+        done_bytes = 0
+
         selected_assets: list[str] = []
-        for raw_asset, filename, specification in specifications:
+        tools_archive: str | None = None
+        for number, (raw_asset, filename, specification) in enumerate(specifications, 1):
             execution.check_cancelled()
             cache_path = (
                 execution.context.layout.cache / "artifacts" / "audio_cpp" / filename
             )
+            size = archive_sizes[number - 1]
+
+            def archive_progress(
+                written: int,
+                declared: int | None,
+                *,
+                before: int = done_bytes,
+                size: int = size,
+                number: int = number,
+            ) -> None:
+                whole = declared or size
+                execution.report_progress(
+                    (before + size * min(written / whole, 1.0)) / total_bytes,
+                    f"Downloading the speech program, file {number} of "
+                    f"{len(specifications)}: {_approximate_size(written)} of "
+                    f"{_approximate_size(whole)}",
+                )
+
             selected = ArtifactDownloader(
                 cancellation=execution.cancellation,
                 environment=execution.context.environment,
+                on_progress=archive_progress,
             ).download(specification, cache_path, offline=offline)
-            SafeExtractor().extract(selected, unpacked)
+            done_bytes += size
+            execution.report_progress(done_bytes / total_bytes, "Unpacking the speech program")
+            if raw_asset.get("kind") == TOOLS_KIND:
+                # Kept apart, so nothing of it can overwrite the server's files.
+                tools_archive = filename
+                SafeExtractor().extract(selected, staging_root / "tools-unpacked")
+            else:
+                SafeExtractor().extract(selected, unpacked)
             selected_assets.append(str(raw_asset.get("filename") or specification.filename))
 
         # Upstream runtime archives are root-normalized: the server binary,
@@ -438,6 +537,9 @@ class ComponentStagingTasks(ComponentSourceTasks):
             staged_cli = target / "audiocpp_cli"
             if staged_cli.is_file():
                 staged_cli.chmod(staged_cli.stat().st_mode | 0o755)
+        if tools_archive is not None:
+            _install_tools(staging_root / "tools-unpacked", target)
+            shutil.rmtree(staging_root / "tools-unpacked")
 
         models_root = target / "models"
         invocations: list[list[str]] = []
@@ -446,8 +548,11 @@ class ComponentStagingTasks(ComponentSourceTasks):
         model_installer_environment = {
             "SSL_CERT_FILE": str(select_ca_bundle(execution.context.environment).path)
         }
-        for package in installed:
+        for index, package in enumerate(installed, 1):
             execution.check_cancelled()
+            label, bytes_expected = labels.get(package.id, (package.id, 0))
+            step = f"model {index} of {len(installed)}: {label or package.id}"
+            execution.report_progress(done_bytes / total_bytes, f"Checking {step}")
             reuse_mode = reuse_verified_package(
                 active_slot, models_root, package,
                 self._sha256_file, execution.check_cancelled,
@@ -457,6 +562,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 self._merge_model_package_provenance(
                     package.marker_path(models_root), package,
                 )
+                done_bytes += expected[package.id]
                 continue
             invocation = [
                 *python_command(execution.context.layout),
@@ -467,9 +573,22 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 str(models_root),
             ]
             invocations.append(invocation)
+            downloading = f"Downloading {step} ({_approximate_size(bytes_expected)})"
+
+            def model_progress(
+                *,
+                package: AudioCppModelPackage = package,
+                before: int = done_bytes,
+                detail: str = downloading,
+            ) -> None:
+                written = min(_package_bytes_on_disk(models_root, package), expected[package.id])
+                execution.report_progress((before + written) / total_bytes, detail)
+
+            model_progress()
             CommandRunner(
                 cancellation=execution.cancellation,
                 base_environment=execution.context.environment,
+                on_tick=model_progress,
             ).run(
                 CommandSpec(
                     argv=tuple(invocation),
@@ -488,6 +607,8 @@ class ComponentStagingTasks(ComponentSourceTasks):
                     f"for {package.id}: "
                     + ", ".join(str(path.relative_to(models_root)) for path in missing_outputs)
                 )
+            done_bytes += expected[package.id]
+            execution.report_progress(done_bytes / total_bytes, f"Checking {step}")
             for path, expected_sha256 in zip(
                 package.required_paths(models_root), package.sha256, strict=True
             ):
@@ -537,6 +658,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
             if options := espeak_session_options(entry["family"], execution.context.system):
                 entry["session_options"] = {**options, **entry.get("session_options", {})}
         _atomic_json(target / "server.json", config)
+        execution.report_progress(1.0, "Finishing the installation")
         _atomic_json(
             target / "install.json",
             {
@@ -545,6 +667,14 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 "requested_backend": str(task.inputs.get("requested_compute") or "auto"),
                 "effective_backend": effective,
                 "assets": selected_assets,
+                "tools": (
+                    {"archive": tools_archive, "directory": TOOLS_DIRECTORY}
+                    if tools_archive
+                    else None
+                ),
+                # What the Manager wrote, so a later version can tell its own
+                # settings from ones the user changed (B7).
+                "server_options": written_options(config["models"]),
                 "models": [package.id for package in packages],
                 "components": [package.id for package in components],
                 "model_revisions": {

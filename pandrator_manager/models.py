@@ -6,7 +6,15 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 API_VERSION = "v1"
 SCHEMA_VERSION = 1
@@ -358,12 +366,22 @@ class OperationRecord(StrictModel):
     state: OperationState
     progress: float = Field(default=0.0, ge=0.0, le=1.0)
     current_task_id: str | None = None
+    # What the running task is doing, in words. Absent from the record when
+    # there is none, so programs that predate it can still read operations.
+    detail: str | None = None
     error_code: str | None = None
     error_message: str | None = None
     recovery: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
     finished_at: datetime | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_detail(self, handler: SerializerFunctionWrapHandler):
+        data = handler(self)
+        if data.get("detail") is None:
+            data.pop("detail", None)
+        return data
 
 
 class OperationTaskRecord(StrictModel):

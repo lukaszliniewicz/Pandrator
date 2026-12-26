@@ -7,7 +7,7 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Mapping
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -50,7 +50,10 @@ class ArtifactDownloader:
         environment: Mapping[str, str] | None = None,
         maximum_bytes: int = 32 * 1024 * 1024 * 1024,
         maximum_redirects: int = 10,
+        on_progress: Callable[[int, int | None], None] | None = None,
     ) -> None:
+        # Called with the bytes written and the size the server declared.
+        self.on_progress = on_progress
         self.cancellation = cancellation or CancellationToken()
         self.session = session or requests.Session()
         self.environment = dict(os.environ if environment is None else environment)
@@ -141,6 +144,8 @@ class ArtifactDownloader:
                             raise ValueError("Artifact exceeds the configured maximum size.")
                         digest.update(chunk)
                         handle.write(chunk)
+                        if self.on_progress is not None:
+                            self.on_progress(written, int(declared) if declared else spec.size_bytes)
                     handle.flush()
                     os.fsync(handle.fileno())
             if spec.size_bytes is not None and written != spec.size_bytes:

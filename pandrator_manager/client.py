@@ -94,6 +94,8 @@ class ManagerApiError(RuntimeError):
         super().__init__(message)
         self.status_code = status_code
         self.payload = payload
+        details = error.get("details") if isinstance(error, dict) else None
+        self.details: dict = details if isinstance(details, dict) else {}
 
 
 class ManagerClient:

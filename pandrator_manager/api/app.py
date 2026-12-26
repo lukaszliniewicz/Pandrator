@@ -1961,23 +1961,31 @@ def create_api(
         )
         snapshot = supervisor.snapshot()
         known_service_ids = {service.id for service in snapshot}
-        selected = payload.service_ids or tuple(
-            service.id for service in snapshot
-        )
-        unknown_service_ids = tuple(
-            service_id
-            for service_id in payload.service_ids
-            if service_id not in known_service_ids
-        )
+        # A component's name means all of its services.
+        services_of: dict[str, list[str]] = {}
+        for service in snapshot:
+            services_of.setdefault(service.component_id, []).append(service.id)
+        requested: list[str] = []
+        unknown_service_ids: list[str] = []
+        for name in payload.service_ids:
+            if name in known_service_ids:
+                requested.append(name)
+            elif name in services_of:
+                requested.extend(services_of[name])
+            else:
+                unknown_service_ids.append(name)
         if unknown_service_ids:
             raise NotFoundError(
-                "Unknown managed service IDs. Use IDs returned by "
-                "GET /v1/services.",
+                "Unknown service or component name: "
+                f"{', '.join(unknown_service_ids)}.",
                 {
-                    "unknown_service_ids": list(unknown_service_ids),
+                    "unknown_service_ids": unknown_service_ids,
                     "known_service_ids": sorted(known_service_ids),
+                    "known_component_ids": sorted(services_of),
                 },
             )
+        requested = list(dict.fromkeys(requested))
+        selected = tuple(requested) or tuple(service.id for service in snapshot)
         stopped: list[str] = []
         if (
             action in {"start", "restart"}

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, fields
+from difflib import get_close_matches
 from pathlib import Path
 
 AUDIO_CPP_MODEL_REPOSITORY = "audio-cpp/audio.cpp-gguf"
@@ -86,6 +88,22 @@ class AudioCppModelPackage:
     def required_paths(self, models_root: Path) -> tuple[Path, ...]:
         root = models_root / self.target_directory
         return tuple(root / relative for relative in self.files)
+
+
+def unknown_models_message(unknown: Iterable[str], supported: Iterable[str]) -> str:
+    """Say which names were refused, the nearest real ones, and how to list them."""
+
+    known = sorted(supported)
+    lines = []
+    for name in unknown:
+        close = get_close_matches(str(name), known, n=3)
+        hint = ""
+        if close:
+            listed = close[0] if len(close) == 1 else f"{', '.join(close[:-1])} or {close[-1]}"
+            hint = f" Did you mean {listed}?"
+        lines.append(f"Unknown model: {name}.{hint}")
+    lines.append("List the model names with: pandrator-manager models")
+    return "\n".join(lines)
 
 
 # Preserve the historical class path for serialized package records.

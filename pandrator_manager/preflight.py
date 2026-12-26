@@ -379,12 +379,29 @@ class HostPreflight:
                     },
                 )
             )
+            if task.inputs.get("tools_skipped"):
+                checks.append(
+                    PreflightCheck(
+                        code=f"tools.{task.component_id}",
+                        status="warning",
+                        message=(
+                            "Music, voice separation and word timing need a newer "
+                            "Linux on this card's version. Speech is installed "
+                            "without them; Ubuntu 24.04, Debian 13 or Fedora 39 or "
+                            "newer can have them."
+                        ),
+                    )
+                )
             floors = []
             if isinstance(assets, list):
+                # The floor is the server's; the tools archive is left out on
+                # a system that cannot run it.
                 floors = [
                     str(item["minimum_glibc"])
                     for item in assets
-                    if isinstance(item, dict) and item.get("minimum_glibc")
+                    if isinstance(item, dict)
+                    and item.get("minimum_glibc")
+                    and item.get("kind") != "tools"
                 ]
             if not floors:
                 # Windows archives carry no C library floor, so no check.
