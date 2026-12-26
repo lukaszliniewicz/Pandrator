@@ -289,7 +289,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.20.8",
+            "default": "0.21.0",
             "title": "Application Version",
             "type": "string"
           },
@@ -22883,6 +22883,29 @@
         ]
       }
     },
+    "/api/v1/manager/computer": {
+      "get": {
+        "operationId": "getManagerComputer",
+        "responses": {
+          "200": {
+            "description": "What this computer has"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "manager.read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/v1/manager/doctor": {
       "get": {
         "operationId": "getManagerDoctorReport",
@@ -23370,6 +23393,29 @@
         "x-required-scopes": [
           "app.admin",
           "manager.read"
+        ]
+      }
+    },
+    "/api/v1/manager/updates": {
+      "get": {
+        "operationId": "getManagerUpdates",
+        "responses": {
+          "200": {
+            "description": "Whether something newer is available"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "manager.read"
+            ]
+          }
         ]
       }
     },

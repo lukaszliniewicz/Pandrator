@@ -101,7 +101,7 @@ cudart runtime archive. Linux CUDA uses the upstream
 colab tag means it was built for Colab (CUDA 12.8), it ships without a bundled
 runtime. It needs a compatible NVIDIA driver and system CUDA 12 libraries
 (including cuBLAS and cuFFT), NCCL 2, and OpenSSL 3. In December 2026 I made about
-250 recordings with 56 models on it, with an RTX 3090 and Ubuntu 24.04. Use Vulkan
+280 recordings with more than 60 models on it, with an RTX 3090 and Ubuntu 24.04. Use Vulkan
 when those libraries are unavailable. Staging refuses an unexpected archive layout
 instead of installing a broken slot.
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import difflib
 import hashlib
 import json
 import re
@@ -29,6 +30,7 @@ from .models import (
     TaskSpec,
 )
 from .preflight import HostPreflight
+from .sizes import _approximate_size
 
 
 class PlannerValidationError(ValueError):
@@ -37,23 +39,6 @@ class PlannerValidationError(ValueError):
     def __init__(self, message: str) -> None:
         bounded_message = " ".join(str(message).split())[:2_000]
         super().__init__(bounded_message or "The requested plan is invalid.")
-
-
-def _approximate_size(value: int) -> str:
-    """Format a byte count like the Manager page, or name an unknown size."""
-
-    if not value:
-        return "an unknown amount"
-    units = ("B", "KB", "MB", "GB", "TB")
-    amount = float(value)
-    index = 0
-    while amount >= 1024 and index < len(units) - 1:
-        amount /= 1024
-        index += 1
-    formatted = (
-        f"{amount:.0f}" if amount >= 10 or index == 0 else f"{amount:.1f}"
-    )
-    return f"{formatted} {units[index]}"
 
 
 def _model_refresh_confirmations(
@@ -143,7 +128,7 @@ class Planner:
                 self.registry.definition(component_id)
             except KeyError:
                 raise PlannerValidationError(
-                    f"Unknown component: {component_id}."
+                    self._unknown_component(component_id)
                 ) from None
         requested_present = [
             component_id
@@ -157,6 +142,30 @@ class Planner:
         except ValueError as error:
             raise PlannerValidationError(str(error)) from error
         return normalized
+
+    def _unknown_component(self, name: str) -> str:
+        """Say what was probably meant: a model's name, or a misspelt component."""
+
+        message = f"Unknown component: {name}."
+        known = [definition.id for definition in self.registry.definitions()]
+        close = difflib.get_close_matches(name.casefold(), known, n=1, cutoff=0.75)
+        if close:
+            return f"{message} Did you mean {close[0]}?"
+
+        def plain(value: str) -> str:
+            return re.sub(r"[^a-z0-9]", "", value.casefold())
+
+        wanted = plain(name)
+        if len(wanted) >= 3 and "audio_cpp" in known:
+            for model in self.registry.definition("audio_cpp").models:
+                if plain(model.id).startswith(wanted):
+                    label = model.label.removesuffix(" GGUF")
+                    return (
+                        f"{message} {label} is a model of audio_cpp: use "
+                        f"--component audio_cpp --model {model.id}."
+                    )
+        close = difflib.get_close_matches(name.casefold(), known, n=1)
+        return f"{message} Did you mean {close[0]}?" if close else message
 
     @staticmethod
     def _validated_model_ids(

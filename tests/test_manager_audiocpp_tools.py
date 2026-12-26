@@ -84,8 +84,12 @@ def test_old_glibc_gets_a_note_and_keeps_the_servers_floor(application, monkeypa
 
 
 def test_staging_keeps_the_tools_apart_from_the_server(application, tmp_path, monkeypatch):
+    def prepare_espeak(*_, downloader, **__):
+        downloader.on_progress(4_000_000, None)
+        return {}
+
     monkeypatch.setattr(
-        "pandrator_manager.operations.staging_tasks.prepare_espeak", lambda *a, **k: {}
+        "pandrator_manager.operations.staging_tasks.prepare_espeak", prepare_espeak
     )
     monkeypatch.setattr(
         "pandrator_manager.operations.staging_tasks.espeak_ready", lambda *a, **k: True
@@ -164,6 +168,7 @@ def test_staging_keeps_the_tools_apart_from_the_server(application, tmp_path, mo
 
     details = [detail for _, detail in reports]
     assert any(detail.startswith("Downloading model 1 of 1: Qwen3") for detail in details)
+    assert "Downloading the pronunciation files: 3.8 MB of 9.6 MB" in details
     fractions = [fraction for fraction, _ in reports]
     assert fractions == sorted(fractions)
 

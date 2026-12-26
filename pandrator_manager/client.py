@@ -485,6 +485,19 @@ class ManagerClient:
             timeout=10 * 60,
         ).json()
 
+    def launch(self) -> str:
+        """Start Pandrator if needed, wait until it answers, and say where it is."""
+
+        return str(
+            self.request(
+                "POST",
+                "/v1/application/launch",
+                json_payload={},
+                idempotency_key=str(uuid.uuid4()),
+                timeout=10 * 60,
+            ).json()["launch_url"]
+        )
+
     def releases(self) -> dict:
         return self.request("GET", "/v1/releases").json()
 

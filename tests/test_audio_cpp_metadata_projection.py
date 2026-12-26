@@ -60,7 +60,8 @@ def test_manager_projects_canonical_metadata_for_every_installable_model():
     }
     for model_id, model in models.items():
         canonical = projection["models"][model_id]
-        assert model.model_info == canonical
+        # The Manager adds its own measured figures to what it projects.
+        assert {k: v for k, v in model.model_info.items() if k != "measured"} == canonical
         assert model.capabilities == tuple(canonical["capabilities"])
         assert model.estimated_download_bytes == canonical["estimated_download_bytes"]
         assert model.license_name == canonical["license"]["name"]

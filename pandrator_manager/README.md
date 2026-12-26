@@ -115,7 +115,19 @@ pandrator-manager --workspace /path/to/workspace ACTION \
   --component ID[:COMPUTE[:QUANTIZATION]] --yes --wait
 ```
 
-The first command is read-only. For speech models, `models` lists what can be
+The first command is read-only. `install`, `update`, `repair`, `remove` and
+`uninstall` without `--yes` print a short summary (what changes, models with
+sizes, folder, free space, warnings) and change nothing; with `--json` they
+print the whole plan. With `--wait`, what the Manager is doing is printed to
+standard error as it changes.
+
+An installation is refused when the disk has less free space than the plan
+needs. Downloading a model is tried three times when the connection drops and
+given up after ten minutes without new data. If an installation fails, the
+models that had arrived are kept in `Pandrator/downloads` and used by the next
+attempt; they are removed once installed, or after 14 days.
+
+For speech models, `models` lists what can be
 installed, with the download size, languages and licence class:
 
 ```bash
@@ -334,12 +346,21 @@ pandrator-manager --workspace /path/to/workspace uninstall \
   --purge-data --yes --wait
 ```
 
-Preservation is the default. Export refuses to overwrite an existing
+A plan that deletes user data says how many projects and how many bytes it
+deletes. Preservation is the default. Export refuses to overwrite an existing
 destination and verifies the ZIP before removal. Purge has a distinct
 destructive confirmation. The launcher performs final cleanup after the
 Manager exits and removes only files owned by the selected installation.
 
 ## Surfaces
+
+Beside `/v1/status`, `GET /v1/computer` says what the computer has (graphics
+cards and their memory, processor, memory, free space) with the figures the
+model measurements were made on, and `GET /v1/updates` says whether a newer
+Pandrator, Manager or local component is available. Updates are looked for only
+when asked, the answer is kept for twelve hours and `?refresh=1` asks again.
+"Open Pandrator" in the tray starts Pandrator first when it is installed and
+stopped.
 
 - The Pandrator WebUI shows provider installation and runtime actions where
   they are relevant.

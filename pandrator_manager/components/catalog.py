@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from ..measurements import for_model as measured_figures
 from ..models import (
     ComponentCapability,
     ComponentInstallOption,
@@ -1029,6 +1030,8 @@ def _audio_cpp_models() -> tuple[ComponentModel, ...]:
         label = info.get("label") or (old.label if old else package.label or model_id)
         description = info.get("description", "")
         license_info = info.get("license", {})
+        if figures := measured_figures(model_id):
+            info = {**info, "measured": figures}
         models.append(
             ComponentModel(
                 id=model_id,

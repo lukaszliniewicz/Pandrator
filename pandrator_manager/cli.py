@@ -20,6 +20,7 @@ from pydantic import ValidationError
 
 from .audio_cpp_inventory import CATALOGUE_ONLY_PACKAGES
 from .autostart import autostart_adapter
+from .cli_plan import describe_plan
 from .client import (
     ManagerApiError,
     ManagerClient,
@@ -40,6 +41,7 @@ from .models import (
     DesiredComponentState,
     OperationKind,
     OperationRecord,
+    OperationState,
 )
 from .planning import _approximate_size
 from .releases.bundles import active_release_bundle
@@ -190,6 +192,7 @@ def _parser() -> argparse.ArgumentParser:
         release.add_argument("--idempotency-key")
         release.add_argument("--yes", action="store_true")
         release.add_argument("--wait", action="store_true")
+        release.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
     uninstall = subparsers.add_parser(
         "uninstall",
@@ -219,6 +222,7 @@ def _parser() -> argparse.ArgumentParser:
         help="Accept the exact destructive confirmations and execute.",
     )
     uninstall.add_argument("--wait", action="store_true")
+    uninstall.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
     open_command = subparsers.add_parser(
         "open",
@@ -282,6 +286,7 @@ def _parser() -> argparse.ArgumentParser:
             help="Accept all listed confirmations and execute the exact plan.",
         )
         plan.add_argument("--wait", action="store_true")
+        plan.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
         plan.set_defaults(operation_kind=kind)
 
     for action in ("start", "stop", "restart"):
@@ -488,6 +493,15 @@ def _list_models(args: argparse.Namespace) -> int:
     return 0
 
 
+def _unconfirmed_change(args: argparse.Namespace) -> bool:
+    """A command that would change something, run without ``--yes``."""
+
+    return (
+        args.command in {"install", "update", "repair", "remove", "uninstall", "release-update"}
+        and not args.yes
+    )
+
+
 def _render(payload: Any, *, as_json: bool) -> None:
     if hasattr(payload, "model_dump"):
         payload = payload.model_dump(mode="json")
@@ -512,7 +526,12 @@ def _wait_for_operation(
     operation: OperationRecord,
 ) -> OperationRecord | dict[str, Any]:
     uninstall_resume: subprocess.Popen | None = None
+    said: str | None = None
     while operation.state not in TERMINAL_OPERATION_STATES:
+        # What it is doing, beside the result on stdout.
+        if operation.detail and operation.detail != said:
+            said = operation.detail
+            print(said, file=sys.stderr, flush=True)
         if operation.kind == OperationKind.UNINSTALL:
             status = read_uninstall_status(
                 client.layout,
@@ -553,6 +572,8 @@ def _wait_for_operation(
                 client = ManagerClient.discover(client.layout.workspace)
             except ManagerUnavailable:
                 continue
+    if operation.explanation:
+        print(operation.explanation, file=sys.stderr)
     return operation
 
 
@@ -1048,7 +1069,22 @@ def main(argv: list[str] | None = None) -> int:
         else:  # pragma: no cover - argparse prevents this
             parser.error("Unknown command.")
             return 2
+        if _unconfirmed_change(args) and not args.json:
+            print(
+                describe_plan(
+                    payload.model_dump(mode="json")
+                    if hasattr(payload, "model_dump")
+                    else payload
+                )
+            )
+            return 0
         _render(payload, as_json=args.json)
+        if isinstance(payload, OperationRecord):
+            # Only a command that waited sees an end other than success.
+            if payload.state == OperationState.RECOVERY_REQUIRED:
+                return 3
+            if payload.state in {OperationState.FAILED, OperationState.CANCELLED}:
+                return 2
         if isinstance(payload, dict):
             outcome = str(payload.get("status") or "")
             if outcome == "recovery_required":

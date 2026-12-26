@@ -1097,7 +1097,9 @@ class OperationEngineTests(unittest.TestCase):
         self.assertEqual(completed.state, OperationState.CANCELLED if cancelled else OperationState.FAILED)
         self.assertEqual(completed.error_code, "cancelled" if cancelled else "fixture_rejected")
         self.assertEqual(completed.error_message, interrupted.error_message)
-        self.assertEqual(completed.recovery, {"rollback_errors": []})
+        self.assertEqual(completed.recovery.get("rollback_errors"), [])
+        # A cancellation keeps its explanation through the restart.
+        self.assertEqual(completed.retry, cancelled)
         expected_cause = {
             "code": "cancelled" if cancelled else "fixture_rejected",
             "message": interrupted.error_message,

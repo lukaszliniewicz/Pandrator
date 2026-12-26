@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping
@@ -13,6 +14,7 @@ from urllib.parse import urljoin, urlparse
 import requests
 
 from ..context import CancellationSignal, CancellationToken
+from ..failures import RETRY_DELAYS, IncompleteDownload, is_transient, name_download
 from ..tls import select_ca_bundle
 
 
@@ -51,9 +53,11 @@ class ArtifactDownloader:
         maximum_bytes: int = 32 * 1024 * 1024 * 1024,
         maximum_redirects: int = 10,
         on_progress: Callable[[int, int | None], None] | None = None,
+        retry_delays: tuple[float, ...] | None = None,
     ) -> None:
         # Called with the bytes written and the size the server declared.
         self.on_progress = on_progress
+        self.retry_delays = RETRY_DELAYS if retry_delays is None else retry_delays
         self.cancellation = cancellation or CancellationToken()
         self.session = session or requests.Session()
         self.environment = dict(os.environ if environment is None else environment)
@@ -105,6 +109,29 @@ class ArtifactDownloader:
                 "The verified artifact is not available in the local cache."
             )
 
+        for delay in (*self.retry_delays, None):
+            try:
+                self._fetch(spec, destination)
+                break
+            except Exception as error:
+                if not is_transient(error):
+                    raise
+                if delay is None:
+                    name_download(error, spec.filename or destination.name)
+                    raise
+                self._wait(delay)
+        return ArtifactDownloadResult(destination, False)
+
+    def _wait(self, seconds: float) -> None:
+        deadline = time.monotonic() + seconds
+        while True:
+            self.cancellation.raise_if_requested()
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(0.2, left))
+
+    def _fetch(self, spec: ArtifactSpec, destination: Path) -> None:
         descriptor, temporary_name = tempfile.mkstemp(
             prefix=f".{destination.name}.",
             suffix=".part",
@@ -148,6 +175,10 @@ class ArtifactDownloader:
                             self.on_progress(written, int(declared) if declared else spec.size_bytes)
                     handle.flush()
                     os.fsync(handle.fileno())
+            if declared and written < int(declared):
+                raise IncompleteDownload(
+                    f"Artifact download ended early: {written} of {declared} bytes."
+                )
             if spec.size_bytes is not None and written != spec.size_bytes:
                 raise ValueError(
                     f"Artifact size mismatch: expected {spec.size_bytes}, received {written}."
@@ -155,7 +186,6 @@ class ArtifactDownloader:
             if digest.hexdigest().lower() != spec.sha256.lower():
                 raise ValueError("Artifact SHA-256 verification failed.")
             os.replace(temporary, destination)
-            return ArtifactDownloadResult(destination, False)
         finally:
             try:
                 temporary.unlink()

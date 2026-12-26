@@ -453,6 +453,8 @@ def run_daemon(
         )
         application.attach_operation_queue(operation_engine)
         operation_engine.start()
+        # Looked for now, so the first page does not have to wait.
+        application.computer.start()
 
         api = create_api(
             application,

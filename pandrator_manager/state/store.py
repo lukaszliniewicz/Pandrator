@@ -44,6 +44,20 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
+def _operation_json(record: OperationRecord) -> str:
+    """The stored form, which an older Manager can still read.
+
+    It refuses fields it does not know and stops before its first request. So
+    ``explanation`` and ``retry``, which are computed from ``recovery``, are left
+    out, and ``detail`` is kept inside ``recovery``.
+    """
+
+    payload = record.model_dump(mode="json", exclude={"explanation", "retry", "detail"})
+    if record.detail:
+        payload["recovery"] = {**payload["recovery"], "detail": record.detail}
+    return json.dumps(payload, ensure_ascii=False)
+
+
 class ManagerStore:
     """The daemon is the only writer; methods remain thread-safe for API workers."""
 
@@ -402,7 +416,7 @@ class ManagerStore:
                 """,
                 (
                     operation.state.value,
-                    operation.model_dump_json(),
+                    _operation_json(operation),
                     now,
                     (
                         _timestamp(operation.finished_at)
@@ -536,7 +550,7 @@ class ManagerStore:
                     record.plan_id,
                     record.kind.value,
                     record.state.value,
-                    record.model_dump_json(),
+                    _operation_json(record),
                     now,
                     _timestamp(record.updated_at),
                     _timestamp(record.finished_at) if record.finished_at else None,
@@ -659,7 +673,7 @@ class ManagerStore:
                     record.plan_id,
                     record.kind.value,
                     record.state.value,
-                    record.model_dump_json(),
+                    _operation_json(record),
                     _timestamp(record.created_at),
                     _timestamp(record.updated_at),
                     None,
@@ -700,7 +714,7 @@ class ManagerStore:
                 """,
                 (
                     record.state.value,
-                    record.model_dump_json(),
+                    _operation_json(record),
                     _timestamp(record.updated_at),
                     _timestamp(record.finished_at) if record.finished_at else None,
                     record.id,

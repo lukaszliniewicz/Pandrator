@@ -3186,6 +3186,12 @@ def build_openapi_document() -> dict:
             "/api/v1/manager/services": {
                 "get": operation("listManagerServices", "Manager service inventory")
             },
+            "/api/v1/manager/computer": {
+                "get": operation("getManagerComputer", "What this computer has")
+            },
+            "/api/v1/manager/updates": {
+                "get": operation("getManagerUpdates", "Whether something newer is available")
+            },
             "/api/v1/manager/releases": {
                 "get": operation(
                     "listManagerReleases",
@@ -4174,6 +4180,8 @@ def build_openapi_document() -> dict:
         ("/api/v1/manager/components", "get", "manager.read"),
         ("/api/v1/manager/doctor", "get", "manager.read"),
         ("/api/v1/manager/services", "get", "manager.read"),
+        ("/api/v1/manager/computer", "get", "manager.read"),
+        ("/api/v1/manager/updates", "get", "manager.read"),
         ("/api/v1/manager/releases", "get", "manager.read"),
         ("/api/v1/manager/plans", "post", "manager.read"),
         (

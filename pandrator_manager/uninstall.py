@@ -487,6 +487,7 @@ def _safe_targets(
         layout.environments,
         layout.bin,
         layout.cache,
+        layout.downloads,
         layout.logs,
         layout.state,
     ]

@@ -41,6 +41,7 @@ from ..components.audiocpp import (
 )
 from ..components.audiocpp_reuse import reuse_verified_package as reuse_verified_package
 from ..components.crispasr import CRISPASR_VERSION as CRISPASR_VERSION
+from ..components.kept_downloads import tidy as tidy_kept_downloads
 from ..components.runtime_bootstrap import generated_runtime_files
 from ..components.slots import (
     active_component_path as active_component_path,
@@ -494,6 +495,7 @@ class FilesystemTaskHandler(
             # Task rollback restores launch contracts before pointer rollback.
             # Restore their running intent only after every rollback succeeds.
             self._restore_application_after_rollback(execution)
+        tidy_kept_downloads(execution.context.layout, installed=succeeded)
         operation_staging = execution.context.layout.staging / execution.operation.id
         if operation_staging.exists():
             execution.context.layout.require_within(

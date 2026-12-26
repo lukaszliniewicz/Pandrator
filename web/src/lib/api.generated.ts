@@ -1184,6 +1184,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/manager/computer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getManagerComputer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/manager/doctor": {
         parameters: {
             query?: never;
@@ -1418,6 +1434,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["createManagerUninstallPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/manager/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getManagerUpdates"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2044,6 +2076,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Says only whether one of the caller's keyed requests is running, completed or unknown. To get the answer of a completed request, send the same request with the same Idempotency-Key again: current access and the payload are checked before the stored answer is returned. */
         get: operations["getRequestOutcome"];
         put?: never;
         post?: never;
@@ -5939,7 +5972,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.20.8
+             * @default 0.21.0
              */
             application_version?: string;
             /** Canonical Origin */
@@ -16228,6 +16261,24 @@ export interface operations {
             };
         };
     };
+    getManagerComputer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What this computer has */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getManagerDoctorReport: {
         parameters: {
             query?: never;
@@ -16590,6 +16641,24 @@ export interface operations {
             };
             /** @description Current Administrator and both delegated scopes required */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getManagerUpdates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether something newer is available */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18813,9 +18882,7 @@ export interface operations {
     };
     getRequestOutcome: {
         parameters: {
-            query?: {
-                view?: "full" | "compact";
-            };
+            query?: never;
             header?: never;
             path: {
                 idempotencyKey: string;
@@ -18831,14 +18898,13 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        age_seconds: number | null;
-                        resource_id: string | null;
-                        response: {
-                            [key: string]: unknown;
-                        } | null;
+                        /** Format: date-time */
+                        created_at: string | null;
+                        /** Format: date-time */
+                        expires_at: string | null;
+                        key: string;
                         /** @enum {string} */
                         state: "running" | "completed" | "unknown";
-                        status_code: number | null;
                     };
                 };
             };

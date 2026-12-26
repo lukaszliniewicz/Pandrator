@@ -6,6 +6,9 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -23,11 +26,13 @@ from ..components.audiocpp import (
     server_config,
 )
 from ..components.audiocpp_espeak import (
+    espeak_download_bytes,
     espeak_ready,
     espeak_session_options,
     prepare_espeak,
 )
 from ..components.audiocpp_kokoro import (
+    kokoro_japanese_download_bytes,
     kokoro_japanese_ready,
     prepare_kokoro_japanese,
 )
@@ -38,7 +43,9 @@ from ..components.audiocpp_server_options import (
     written_settings,
 )
 from ..components.crispasr import CRISPASR_VERSION
+from ..components.kept_downloads import keep_packages, kept_slot
 from ..components.slots import active_component_path
+from ..failures import RETRY_DELAYS, is_transient, name_download
 from ..models import TaskSpec
 from ..planning import _approximate_size
 from ..processes.runner import CommandRunner, CommandSpec
@@ -50,18 +57,30 @@ from .task_files import _atomic_json
 
 # Stands in for a runtime archive's size in plans made before it was recorded.
 _UNKNOWN_ARCHIVE_BYTES = 100 * 1024 * 1024
+# A model download is given up when it writes nothing for ten minutes. The
+# limit for one package as a whole is only a safety net.
+_MODEL_STALL_SECONDS = 10 * 60
+_MODEL_LIMIT_SECONDS = 24 * 60 * 60
+_MODEL_TICK_SECONDS = 2.0
+
+
+def _partial_folders(models_root: Path, package: AudioCppModelPackage) -> list[Path]:
+    # model_manager_v2 downloads into a hidden folder beside the destination.
+    return list(models_root.glob(f".{package.target_directory.replace('/', '_')}.*"))
 
 
 def _package_bytes_on_disk(models_root: Path, package: AudioCppModelPackage) -> int:
     """Bytes of one package written so far, in place or in the installer's folder."""
 
-    # model_manager_v2 downloads into a hidden folder beside the destination.
-    pattern = f".{package.target_directory.replace('/', '_')}.*"
     total = 0
     try:
         paths = [
             *package.required_paths(models_root),
-            *(path for folder in models_root.glob(pattern) for path in folder.rglob("*")),
+            *(
+                path
+                for folder in _partial_folders(models_root, package)
+                for path in folder.rglob("*")
+            ),
         ]
         for path in paths:
             if path.is_file():
@@ -338,6 +357,49 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 digest.update(chunk)
         return digest.hexdigest()
 
+    @staticmethod
+    def _download_model_package(
+        execution: OperationTaskContext,
+        command: CommandSpec,
+        package: AudioCppModelPackage,
+        models_root: Path,
+        progress: Callable[[], int],
+        name: str,
+    ) -> None:
+        """Run the model installer, three times in all if the connection drops.
+
+        The installer starts every file again from nothing, so what a killed
+        attempt left in its hidden folder is removed.
+        """
+
+        runner = CommandRunner(
+            cancellation=execution.cancellation,
+            base_environment=execution.context.environment,
+            on_tick=progress,
+            tick_seconds=_MODEL_TICK_SECONDS,
+        )
+        for delay in (*RETRY_DELAYS, None):
+            progress()
+            try:
+                runner.run(command)
+                return
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                if not is_transient(error):
+                    raise
+                for folder in _partial_folders(models_root, package):
+                    shutil.rmtree(folder, ignore_errors=True)
+                if delay is None:
+                    name_download(error, name)
+                    raise
+                # The engine never lets progress go back, so 0 only changes the text.
+                execution.report_progress(
+                    0.0, f"The download of {name} stopped. Trying again in {delay:g} seconds"
+                )
+                deadline = time.monotonic() + delay
+                while time.monotonic() < deadline:
+                    execution.check_cancelled()
+                    time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
+
     def _execute_stage_audio_cpp(
         self,
         execution: OperationTaskContext,
@@ -426,6 +488,13 @@ class ComponentStagingTasks(ComponentSourceTasks):
             roots=(execution.context.layout.staging,),
         )
         if staging_root.exists():
+            # An attempt the Manager was stopped in may hold finished models.
+            keep_packages(
+                execution.context.layout,
+                target / "models",
+                installed,
+                digest=self._sha256_file,
+            )
             shutil.rmtree(staging_root)
         staging_root.mkdir(parents=True, exist_ok=True)
         unpacked = staging_root / "unpacked"
@@ -463,7 +532,16 @@ class ComponentStagingTasks(ComponentSourceTasks):
             int(raw_asset.get("size_bytes") or _UNKNOWN_ARCHIVE_BYTES)
             for raw_asset, _filename, _specification in specifications
         ]
-        total_bytes = sum(archive_sizes) + sum(expected.values())
+        system = execution.context.system
+        espeak_bytes = espeak_download_bytes(system)
+        japanese_bytes = (
+            kokoro_japanese_download_bytes(system)
+            if task.inputs.get("kokoro_japanese")
+            else 0
+        )
+        total_bytes = (
+            sum(archive_sizes) + sum(expected.values()) + espeak_bytes + japanese_bytes
+        )
         done_bytes = 0
 
         selected_assets: list[str] = []
@@ -491,11 +569,15 @@ class ComponentStagingTasks(ComponentSourceTasks):
                     f"{_approximate_size(whole)}",
                 )
 
-            selected = ArtifactDownloader(
-                cancellation=execution.cancellation,
-                environment=execution.context.environment,
-                on_progress=archive_progress,
-            ).download(specification, cache_path, offline=offline)
+            try:
+                selected = ArtifactDownloader(
+                    cancellation=execution.cancellation,
+                    environment=execution.context.environment,
+                    on_progress=archive_progress,
+                ).download(specification, cache_path, offline=offline)
+            except Exception as error:
+                name_download(error, "the speech program")
+                raise
             done_bytes += size
             execution.report_progress(done_bytes / total_bytes, "Unpacking the speech program")
             if raw_asset.get("kind") == TOOLS_KIND:
@@ -552,102 +634,151 @@ class ComponentStagingTasks(ComponentSourceTasks):
         model_installer_environment = {
             "SSL_CERT_FILE": str(select_ca_bundle(execution.context.environment).path)
         }
-        for index, package in enumerate(installed, 1):
-            execution.check_cancelled()
-            label, bytes_expected = labels.get(package.id, (package.id, 0))
-            step = f"model {index} of {len(installed)}: {label or package.id}"
-            execution.report_progress(done_bytes / total_bytes, f"Checking {step}")
-            reuse_mode = reuse_verified_package(
-                active_slot, models_root, package,
-                self._sha256_file, execution.check_cancelled,
-            )
-            if reuse_mode is not None:
-                reused_models[package.id] = reuse_mode
-                self._merge_model_package_provenance(
-                    package.marker_path(models_root), package,
-                )
-                done_bytes += expected[package.id]
-                continue
-            invocation = [
-                *python_command(execution.context.layout),
-                str(target / "tools" / "model_manager_v2.py"),
-                "install",
-                package.id,
-                "--models-root",
-                str(models_root),
-            ]
-            invocations.append(invocation)
-            downloading = f"Downloading {step} ({_approximate_size(bytes_expected)})"
-
-            def model_progress(
-                *,
-                package: AudioCppModelPackage = package,
-                before: int = done_bytes,
-                detail: str = downloading,
-            ) -> None:
-                written = min(_package_bytes_on_disk(models_root, package), expected[package.id])
-                execution.report_progress((before + written) / total_bytes, detail)
-
-            model_progress()
-            CommandRunner(
-                cancellation=execution.cancellation,
-                base_environment=execution.context.environment,
-                on_tick=model_progress,
-            ).run(
-                CommandSpec(
-                    argv=tuple(invocation),
-                    cwd=target,
-                    env=model_installer_environment,
-                    timeout_seconds=2 * 60 * 60,
-                    label=f"audio-cpp-model-{package.id}",
-                )
-            )
-            missing_outputs = [
-                path for path in package.required_paths(models_root) if not path.is_file()
-            ]
-            if missing_outputs:
-                raise RuntimeError(
-                    f"audio.cpp model manager did not install every required file "
-                    f"for {package.id}: "
-                    + ", ".join(str(path.relative_to(models_root)) for path in missing_outputs)
-                )
-            done_bytes += expected[package.id]
-            execution.report_progress(done_bytes / total_bytes, f"Checking {step}")
-            for path, expected_sha256 in zip(
-                package.required_paths(models_root), package.sha256, strict=True
-            ):
-                actual_sha256 = self._sha256_file(path)
-                if actual_sha256 != expected_sha256:
-                    raise RuntimeError(
-                        f"audio.cpp model package {package.id} failed SHA-256 verification: "
-                        f"{path.relative_to(models_root)}."
+        verified: set[str] = set()
+        try:
+            for index, package in enumerate(installed, 1):
+                execution.check_cancelled()
+                label, bytes_expected = labels.get(package.id, (package.id, 0))
+                name = label or package.id
+                step = f"model {index} of {len(installed)}: {name}"
+                execution.report_progress(done_bytes / total_bytes, f"Checking {step}")
+                reuse_mode = None
+                for source_slot in (
+                    active_slot,
+                    kept_slot(execution.context.layout, package.id),
+                ):
+                    reuse_mode = reuse_verified_package(
+                        source_slot, models_root, package,
+                        self._sha256_file, execution.check_cancelled,
                     )
-            self._merge_model_package_provenance(
-                package.marker_path(models_root),
-                package,
+                    if reuse_mode is not None:
+                        break
+                if reuse_mode is not None:
+                    reused_models[package.id] = reuse_mode
+                    verified.add(package.id)
+                    self._merge_model_package_provenance(
+                        package.marker_path(models_root), package,
+                    )
+                    done_bytes += expected[package.id]
+                    continue
+                if not expected[package.id]:
+                    # Meant to be reused, but its files are damaged.
+                    expected[package.id] = bytes_expected
+                    total_bytes += bytes_expected
+                invocation = [
+                    *python_command(execution.context.layout),
+                    str(target / "tools" / "model_manager_v2.py"),
+                    "install",
+                    package.id,
+                    "--models-root",
+                    str(models_root),
+                ]
+                invocations.append(invocation)
+
+                def model_progress(
+                    *,
+                    package: AudioCppModelPackage = package,
+                    before: int = done_bytes,
+                    whole: int = total_bytes,
+                    detail: str = f"Downloading {step} ({_approximate_size(bytes_expected)})",
+                ) -> int:
+                    written = _package_bytes_on_disk(models_root, package)
+                    execution.report_progress(
+                        (before + min(written, expected[package.id])) / whole, detail
+                    )
+                    return written
+
+                self._download_model_package(
+                    execution,
+                    CommandSpec(
+                        argv=tuple(invocation),
+                        cwd=target,
+                        env=model_installer_environment,
+                        timeout_seconds=_MODEL_LIMIT_SECONDS,
+                        stall_seconds=_MODEL_STALL_SECONDS,
+                        label=f"audio-cpp-model-{package.id}",
+                    ),
+                    package,
+                    models_root,
+                    model_progress,
+                    name,
+                )
+                missing_outputs = [
+                    path for path in package.required_paths(models_root) if not path.is_file()
+                ]
+                if missing_outputs:
+                    raise RuntimeError(
+                        f"audio.cpp model manager did not install every required file "
+                        f"for {package.id}: "
+                        + ", ".join(
+                            str(path.relative_to(models_root)) for path in missing_outputs
+                        )
+                    )
+                done_bytes += expected[package.id]
+                execution.report_progress(done_bytes / total_bytes, f"Checking {step}")
+                for path, expected_sha256 in zip(
+                    package.required_paths(models_root), package.sha256, strict=True
+                ):
+                    actual_sha256 = self._sha256_file(path)
+                    if actual_sha256 != expected_sha256:
+                        raise RuntimeError(
+                            f"audio.cpp model package {package.id} failed SHA-256 "
+                            f"verification: {path.relative_to(models_root)}."
+                        )
+                verified.add(package.id)
+                self._merge_model_package_provenance(
+                    package.marker_path(models_root),
+                    package,
+                )
+        except BaseException:
+            keep_packages(
+                execution.context.layout,
+                models_root,
+                [package for package in installed if package.id in verified],
+                digest=self._sha256_file,
+                verified=verified,
+            )
+            raise
+
+        def support_downloader(name: str, before: int, size: int) -> ArtifactDownloader:
+            """Reports the files of one add-on, which come one after another."""
+
+            finished = latest = 0
+
+            def progress(written: int, _declared: int | None) -> None:
+                nonlocal finished, latest
+                if written < latest:
+                    finished += latest
+                latest = written
+                arrived = min(finished + written, size)
+                execution.report_progress(
+                    (before + arrived) / total_bytes,
+                    f"Downloading {name}: {_approximate_size(arrived)} of "
+                    f"{_approximate_size(size)}",
+                )
+
+            return ArtifactDownloader(
+                cancellation=execution.cancellation,
+                environment=execution.context.environment,
+                on_progress=progress,
             )
 
         espeak = prepare_espeak(
             target,
-            system=execution.context.system,
+            system=system,
             cache_root=execution.context.layout.cache / "artifacts" / "audio_cpp",
-            downloader=ArtifactDownloader(
-                cancellation=execution.cancellation,
-                environment=execution.context.environment,
-            ),
+            downloader=support_downloader("the pronunciation files", done_bytes, espeak_bytes),
             check_cancelled=execution.check_cancelled,
         )
+        done_bytes += espeak_bytes
         japanese = {}
         if task.inputs.get("kokoro_japanese"):
             japanese = prepare_kokoro_japanese(
                 target,
                 packages,
-                system=execution.context.system,
+                system=system,
                 cache_root=execution.context.layout.cache / "artifacts" / "audio_cpp",
-                downloader=ArtifactDownloader(
-                    cancellation=execution.cancellation,
-                    environment=execution.context.environment,
-                ),
+                downloader=support_downloader("Japanese support", done_bytes, japanese_bytes),
                 check_cancelled=execution.check_cancelled,
             )
         config = server_config(

@@ -1,0 +1,339 @@
+{
+  "measured_on": "2026-12-26",
+  "graphics_card": "NVIDIA GeForce RTX 3090",
+  "processor": "AMD EPYC 7452, 8 threads",
+  "runtime": "audio.cpp 0.9.9",
+  "models": {
+    "audio8_tts_preview_0_6b_q8_0": {
+      "graphics_memory_bytes": 3300917248,
+      "graphics_speed": 4.5,
+      "processor_speed": 0.4,
+      "processor_memory_bytes": 5537783808
+    },
+    "audio8_tts_realistic_0_6b_q8_0": {
+      "graphics_memory_bytes": 3680501760,
+      "graphics_speed": 3.5,
+      "processor_speed": 0.4,
+      "processor_memory_bytes": 5697642496
+    },
+    "breeze_tts_2_q8_0": {
+      "graphics_memory_bytes": 4812963840,
+      "graphics_speed": 3.0
+    },
+    "chatterbox_q8_0": {
+      "graphics_memory_bytes": 3477078016,
+      "graphics_speed": 4.4,
+      "processor_speed": 0.2,
+      "processor_memory_bytes": 3703517184
+    },
+    "chatterbox_turbo_q8_0": {
+      "graphics_memory_bytes": 2810183680,
+      "graphics_speed": 5.1,
+      "processor_speed": 0.5,
+      "processor_memory_bytes": 4846301184
+    },
+    "confucius4_tts_orig": {
+      "graphics_memory_bytes": 9909043200,
+      "graphics_speed": 1.5
+    },
+    "cosyvoice3_q8_0": {
+      "graphics_memory_bytes": 3040870400,
+      "graphics_speed": 8.7,
+      "processor_speed": 0.1,
+      "processor_memory_bytes": 3628113920
+    },
+    "dots_tts_mf_q8_0": {
+      "graphics_memory_bytes": 6736052224,
+      "graphics_speed": 2.6
+    },
+    "dots_tts_soar_q8_0": {
+      "graphics_memory_bytes": 6782189568,
+      "graphics_speed": 2.2
+    },
+    "dramabox_q8_0": {
+      "graphics_memory_bytes": 16515072000,
+      "graphics_speed": 0.7
+    },
+    "echo_tts_q8_0": {
+      "graphics_memory_bytes": 8680112128,
+      "graphics_speed": 3.0
+    },
+    "firered_audio_q8_0": {
+      "graphics_memory_bytes": 13342081024,
+      "graphics_speed": 2.9
+    },
+    "fireredtts3_base_q8_0": {
+      "graphics_memory_bytes": 5691670528,
+      "graphics_speed": 3.7
+    },
+    "fish_audio_s2_pro_q8_0": {
+      "graphics_memory_bytes": 9233760256,
+      "graphics_speed": 2.5
+    },
+    "fish_drama3_q3_experts_q8_backbone": {
+      "graphics_memory_bytes": 24280825856,
+      "graphics_speed": 2.2
+    },
+    "glm_tts_q8_0": {
+      "graphics_memory_bytes": 6387924992,
+      "graphics_speed": 5.1
+    },
+    "gradium_phonon_31m_en_q8_0": {
+      "graphics_memory_bytes": 1073741824,
+      "graphics_speed": 43.5,
+      "processor_speed": 1.2
+    },
+    "gradium_phonon_40m_fr_q8_0": {
+      "graphics_memory_bytes": 960495616,
+      "graphics_speed": 30.3,
+      "processor_speed": 2.9,
+      "processor_memory_bytes": 623337472
+    },
+    "gradium_phonon_40m_ja_q8_0": {
+      "graphics_memory_bytes": 1579155456,
+      "graphics_speed": 26.2,
+      "processor_speed": 1.8,
+      "processor_memory_bytes": 1267437568
+    },
+    "gradium_phonon_40m_multilingual_q8_0": {
+      "graphics_memory_bytes": 1168113664,
+      "graphics_speed": 32.0,
+      "processor_speed": 2.8,
+      "processor_memory_bytes": 662773760
+    },
+    "gradium_phonon_40m_nl_q8_0": {
+      "graphics_memory_bytes": 1197473792,
+      "graphics_speed": 6.3,
+      "processor_speed": 2.3,
+      "processor_memory_bytes": 901107712
+    },
+    "gradium_phonon_40m_pl_q8_0": {
+      "graphics_memory_bytes": 1417674752,
+      "graphics_speed": 17.5,
+      "processor_speed": 2.2,
+      "processor_memory_bytes": 1140039680
+    },
+    "higgs_audio_tts_4b_q8_0": {
+      "graphics_memory_bytes": 6146752512,
+      "graphics_speed": 5.5
+    },
+    "index_tts2_5_q8_0": {
+      "graphics_memory_bytes": 6404702208,
+      "graphics_speed": 4.1
+    },
+    "irodori_tts_500m_v3_q8_0": {
+      "graphics_memory_bytes": 4685037568,
+      "graphics_speed": 16.3,
+      "processor_speed": 0.3,
+      "processor_memory_bytes": 5042556928
+    },
+    "irodori_tts_v5_small_mf_q8_0": {
+      "graphics_memory_bytes": 5314183168,
+      "graphics_speed": 29.5,
+      "processor_speed": 0.4,
+      "processor_memory_bytes": 7537061888
+    },
+    "kale_tts_1_tiny_f32": {
+      "graphics_memory_bytes": 826277888,
+      "graphics_speed": 15.6,
+      "processor_speed": 10.8
+    },
+    "kitten_tts2_20261021_q8_0": {
+      "graphics_memory_bytes": 4573888512,
+      "graphics_speed": 5.2
+    },
+    "kitten_tts2_q8_0": {
+      "graphics_memory_bytes": 4420796416,
+      "graphics_speed": 5.3
+    },
+    "kitten_tts_2_mini_f32": {
+      "graphics_memory_bytes": 1801453568,
+      "graphics_speed": 19.0,
+      "processor_speed": 1.9,
+      "processor_memory_bytes": 1263554560
+    },
+    "kokoro_82m_q8_0": {
+      "graphics_memory_bytes": 2459959296,
+      "graphics_speed": 24.3,
+      "processor_speed": 2.0,
+      "processor_memory_bytes": 1923772416
+    },
+    "kugelaudio_0_open_q4_k": {
+      "graphics_memory_bytes": 6526337024,
+      "graphics_speed": 3.9
+    },
+    "kugelaudio_0_open_q8_0": {
+      "graphics_memory_bytes": 10303307776,
+      "graphics_speed": 3.2
+    },
+    "lfm3_audio_2b_q8_0": {
+      "graphics_memory_bytes": 2829058048,
+      "graphics_speed": 12.9,
+      "processor_speed": 1.0,
+      "processor_memory_bytes": 3232849920
+    },
+    "libra_tts_q8_0": {
+      "graphics_memory_bytes": 3433037824,
+      "graphics_speed": 6.3,
+      "processor_speed": 0.9,
+      "processor_memory_bytes": 4284755968
+    },
+    "longcat_audiodit2_nar_3_5b_dmdr_q8_0": {
+      "graphics_memory_bytes": 7159676928,
+      "graphics_speed": 21.1
+    },
+    "m5_tts_50m_customvoice_q8_0": {
+      "graphics_memory_bytes": 3135242240,
+      "graphics_speed": 11.1,
+      "processor_speed": 1.2,
+      "processor_memory_bytes": 4374409216
+    },
+    "magpie_tts_q8_0": {
+      "graphics_memory_bytes": 2107637760,
+      "graphics_speed": 5.3,
+      "processor_speed": 0.2,
+      "processor_memory_bytes": 3634573312
+    },
+    "maya1_orig": {
+      "graphics_memory_bytes": 8751415296,
+      "graphics_speed": 0.8
+    },
+    "ming_3_0_tts_0_5b_bf16": {
+      "graphics_memory_bytes": 3672113152,
+      "graphics_speed": 3.8
+    },
+    "ming_3_0_tts_0_5b_q8_0": {
+      "graphics_memory_bytes": 2388656128,
+      "graphics_speed": 4.0
+    },
+    "miotts_1_7b_q8_0": {
+      "graphics_memory_bytes": 5307891712,
+      "graphics_speed": 6.2,
+      "processor_speed": 0.4,
+      "processor_memory_bytes": 5407313920
+    },
+    "moss_tts_local_v1_5_q8_0": {
+      "graphics_memory_bytes": 22290628608,
+      "graphics_speed": 2.3
+    },
+    "moss_tts_nano_100m_q8_0": {
+      "graphics_memory_bytes": 1977614336,
+      "graphics_speed": 17.8,
+      "processor_speed": 3.2,
+      "processor_memory_bytes": 1635209216
+    },
+    "omnivoice_q8_0": {
+      "graphics_memory_bytes": 3172990976,
+      "graphics_speed": 6.4,
+      "processor_speed": 0.1,
+      "processor_memory_bytes": 4748144640
+    },
+    "outetts_1_0_1b_q8_0": {
+      "graphics_memory_bytes": 9042919424,
+      "graphics_speed": 0.7
+    },
+    "pocket_tts_english_bf16": {
+      "graphics_memory_bytes": 1533018112,
+      "graphics_speed": 32.3,
+      "processor_speed": 2.6,
+      "processor_memory_bytes": 1058082816
+    },
+    "pocket_tts_french_q8_0": {
+      "graphics_memory_bytes": 1537212416,
+      "graphics_speed": 31.6,
+      "processor_speed": 3.0,
+      "processor_memory_bytes": 746217472
+    },
+    "pocket_tts_german_bf16": {
+      "graphics_memory_bytes": 1270874112,
+      "graphics_speed": 30.6
+    },
+    "pocket_tts_small_english_18m_refl_f32": {
+      "graphics_memory_bytes": 1231028224,
+      "graphics_speed": 34.1
+    },
+    "qwen3_tts_1_7b_base_q8_0": {
+      "graphics_memory_bytes": 5152702464,
+      "graphics_speed": 6.4
+    },
+    "qwen3_tts_1_7b_customvoice_q8_0": {
+      "graphics_memory_bytes": 5190451200,
+      "graphics_speed": 6.8
+    },
+    "reverb_tts_q8_0": {
+      "graphics_memory_bytes": 1994391552,
+      "graphics_speed": 30.1,
+      "processor_speed": 0.9,
+      "processor_memory_bytes": 3530784768
+    },
+    "soprano_1_1_80m_q8_0": {
+      "graphics_memory_bytes": 1178599424,
+      "graphics_speed": 19.1,
+      "processor_speed": 1.8
+    },
+    "sopro_v2_turbo_f16": {
+      "graphics_memory_bytes": 1543503872,
+      "graphics_speed": 21.0,
+      "processor_speed": 1.5,
+      "processor_memory_bytes": 1212854272
+    },
+    "supertonic_3_orig": {
+      "graphics_memory_bytes": 908066816,
+      "graphics_speed": 68.9
+    },
+    "supertonic_3_q8_0": {
+      "graphics_memory_bytes": 689963008,
+      "graphics_speed": 72.4
+    },
+    "vibevoice_1_5b_q8_0": {
+      "graphics_memory_bytes": 5083496448,
+      "graphics_speed": 5.2
+    },
+    "vibevoice_7b_q8_0": {
+      "graphics_memory_bytes": 14522777600,
+      "graphics_speed": 2.5
+    },
+    "voxcpm2_q8_0": {
+      "graphics_memory_bytes": 5014290432,
+      "graphics_speed": 6.2
+    },
+    "voxmel_tts_06b_f16": {
+      "graphics_memory_bytes": 2774532096,
+      "graphics_speed": 2.7
+    },
+    "voxmel_tts_06b_q8_0": {
+      "graphics_memory_bytes": 2516582400,
+      "graphics_speed": 3.0
+    },
+    "voxtral_4b_tts_2603_bf16": {
+      "graphics_memory_bytes": 9061793792,
+      "graphics_speed": 4.4
+    },
+    "voxtral_4b_tts_2603_q8_0": {
+      "graphics_memory_bytes": 5511315456,
+      "graphics_speed": 5.9
+    },
+    "xtts_v2_gguf": {
+      "graphics_memory_bytes": 3217031168,
+      "graphics_speed": 11.9,
+      "processor_speed": 0.5,
+      "processor_memory_bytes": 4717572096
+    },
+    "zipvoice_distill_gguf": {
+      "graphics_memory_bytes": 1562378240,
+      "graphics_speed": 9.5,
+      "processor_speed": 0.3,
+      "processor_memory_bytes": 1293053952
+    },
+    "zonos2_q8_0": {
+      "graphics_memory_bytes": 10265559040,
+      "graphics_speed": 2.5
+    },
+    "zonos3_mini_ptq": {
+      "graphics_memory_bytes": 1990197248,
+      "graphics_speed": 16.5,
+      "processor_speed": 3.1,
+      "processor_memory_bytes": 3911401472
+    }
+  }
+}

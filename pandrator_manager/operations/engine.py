@@ -16,6 +16,7 @@ from typing import Any
 from ..components import ComponentRegistry
 from ..context import ManagerContext
 from ..errors import CancellationRequested, ManagerError
+from ..failures import explain
 from ..model_maintenance import (
     ensure_application_quiescent_for_model_maintenance,
     plan_touches_audio_cpp,
@@ -780,6 +781,12 @@ class OperationEngine:
         cancelled: bool,
     ) -> None:
         error_payload = self._error_payload(cause)
+        failure = operation.recovery.get("failure")
+        if failure is None:
+            explained = explain(cause, folder=self.context.layout.root)
+            if explained is not None:
+                failure = {"explanation": explained.explanation, "retry": explained.retry}
+        kept = {} if failure is None else {"failure": failure}
         operation.detail = None
         operation.state = OperationState.ROLLING_BACK
         operation.error_code = (
@@ -788,6 +795,7 @@ class OperationEngine:
         operation.error_message = str(error_payload["message"])
         operation.recovery = {
             **operation.recovery,
+            **kept,
             "rollback_cause": error_payload,
             "rollback_cancelled": cancelled,
         }
@@ -853,7 +861,7 @@ class OperationEngine:
         operation.current_task_id = None
         operation.finished_at = self._now()
         operation.updated_at = operation.finished_at
-        operation.recovery = {"rollback_errors": rollback_errors}
+        operation.recovery = {**kept, "rollback_errors": rollback_errors}
         if rollback_errors:
             operation.state = OperationState.RECOVERY_REQUIRED
         else:

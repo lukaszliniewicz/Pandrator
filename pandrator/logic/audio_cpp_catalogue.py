@@ -25,6 +25,7 @@ from .language_capabilities import (
     registry_language_tags,
     support_record,
 )
+from .model_measurements import measured
 
 _LANGUAGE_CODE_PATTERN = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
 _OPERATION_BY_TASK = {
@@ -759,6 +760,9 @@ def catalogue_page(
             continue
         selected.append(row)
     selected.sort(key=lambda row: (not bool(row.get("recommended_for")), row["family"], row["id"]))
+    for row in rows:
+        if figures := measured(row["id"]):
+            row["measured"] = figures
     return {
         "runtime_version": inventory()["runtime_version"],
         "source_url": inventory()["source_url"],

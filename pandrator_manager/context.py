@@ -133,6 +133,11 @@ class WorkspaceLayout:
         return self.root / "cache"
 
     @property
+    def downloads(self) -> Path:
+        """Finished downloads of an installation that did not succeed."""
+        return self.root / "downloads"
+
+    @property
     def staging(self) -> Path:
         return self.root / "state" / "staging"
 
@@ -183,6 +188,7 @@ class WorkspaceLayout:
             self.state,
             self.logs,
             self.cache,
+            self.downloads,
         )
 
     def ensure_base_directories(self) -> None:

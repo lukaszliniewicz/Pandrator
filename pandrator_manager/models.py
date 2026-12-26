@@ -11,6 +11,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
+    computed_field,
     field_validator,
     model_serializer,
     model_validator,
@@ -336,11 +337,20 @@ class OperationPlan(StrictModel):
     confirmations: tuple[ConfirmationRequirement, ...] = ()
     warnings: tuple[str, ...] = ()
     impacts: dict[str, Any] = Field(default_factory=dict)
+    # Only for a plan that deletes projects and recordings.
+    user_data: dict[str, Any] | None = None
     estimated_download_bytes: int = Field(default=0, ge=0)
     estimated_disk_bytes: int = Field(default=0, ge=0)
     created_at: datetime = Field(default_factory=utc_now)
     expires_at: datetime
     digest: str
+
+    @model_serializer(mode="wrap")
+    def _omit_no_user_data(self, handler: SerializerFunctionWrapHandler):
+        data = handler(self)
+        if data.get("user_data") is None:
+            data.pop("user_data", None)
+        return data
 
     @model_validator(mode="after")
     def validate_task_graph(self) -> "OperationPlan":
@@ -376,11 +386,54 @@ class OperationRecord(StrictModel):
     updated_at: datetime = Field(default_factory=utc_now)
     finished_at: datetime | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_derived(cls, data: Any) -> Any:
+        """``explanation`` and ``retry`` are read from ``recovery``.
+
+        The store keeps ``detail`` there as well.
+        """
+
+        if not isinstance(data, dict):
+            return data
+        data = {
+            key: value for key, value in data.items() if key not in {"explanation", "retry"}
+        }
+        recovery = data.get("recovery")
+        if isinstance(recovery, dict) and "detail" in recovery:
+            data["recovery"] = {
+                key: value for key, value in recovery.items() if key != "detail"
+            }
+            data.setdefault("detail", recovery["detail"])
+        return data
+
+    def _failure(self) -> dict[str, Any]:
+        failure = self.recovery.get("failure")
+        return failure if isinstance(failure, dict) else {}
+
+    @computed_field
+    @property
+    def explanation(self) -> str | None:
+        """What went wrong, for a person, when the cause is known."""
+
+        return self._failure().get("explanation")
+
+    @computed_field
+    @property
+    def retry(self) -> bool:
+        """Whether trying the same again makes sense."""
+
+        return bool(self._failure().get("retry"))
+
     @model_serializer(mode="wrap")
-    def _omit_empty_detail(self, handler: SerializerFunctionWrapHandler):
+    def _omit_empty(self, handler: SerializerFunctionWrapHandler):
         data = handler(self)
         if data.get("detail") is None:
             data.pop("detail", None)
+        if data.get("explanation") is None:
+            data.pop("explanation", None)
+        if not data.get("retry"):
+            data.pop("retry", None)
         return data
 
 

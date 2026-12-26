@@ -45,6 +45,7 @@ from ..auth import (
 )
 from ..diagnostics import build_diagnostic_bundle
 from ..errors import ManagerError, NotFoundError
+from ..measurements import header as measurements_header
 from ..models import API_VERSION, HealthState, ManagedProcessSpec, ManagedService
 from ..network import (
     EndpointExposure,
@@ -226,6 +227,8 @@ def create_api(
 
     automation_read_endpoints = {
         "status",
+        "computer",
+        "updates",
         "inventory",
         "capabilities",
         "components",
@@ -245,6 +248,7 @@ def create_api(
         "plans",
         "release_plans",
         "uninstall_plans",
+        "retry_operation",
     }
     automation_runtime_endpoints = {
         "application_start",
@@ -968,6 +972,17 @@ def create_api(
                 }
             )
         return entries
+
+    @api.get("/v1/computer")
+    def computer():
+        return jsonify(
+            computer=application.computer.describe(application.context.layout.root),
+            measurements=measurements_header(),
+        )
+
+    @api.get("/v1/updates")
+    def updates():
+        return jsonify(application.updates.read(refresh=request.args.get("refresh") == "1"))
 
     @api.get("/v1/inventory")
     def inventory():
@@ -1856,6 +1871,17 @@ def create_api(
                 for task in application.store.operation_tasks(operation_id)
             ]
         )
+
+    @api.post("/v1/operations/<operation_id>/retry")
+    @idempotent
+    def retry_operation(operation_id: str):
+        try:
+            plan = application.retry_plan(operation_id)
+        except PlannerValidationError as error:
+            raise ManagerError(
+                "validation_error", str(error)[:2_000], http_status=400
+            ) from error
+        return jsonify(plan.model_dump(mode="json")), 201
 
     @api.post("/v1/operations/<operation_id>/cancel")
     @idempotent

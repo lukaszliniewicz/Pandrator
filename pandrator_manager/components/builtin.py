@@ -42,6 +42,7 @@ from .audiocpp_kokoro import kokoro_japanese_download_bytes
 from .catalog import presentation_for
 from .crispasr import resolve_asset
 from .host import resolve_auto_compute, vulkan_requires_quantized_models
+from .kept_downloads import is_kept
 from .registry import ComponentRegistry
 from .slots import active_component_metadata, active_component_path
 
@@ -711,10 +712,16 @@ class AudioCppComponentDriver(MarkerComponentDriver):
             for model in definition.models
         }
         models_to_download = list(dict.fromkeys([*added_models, *model_refreshes]))
-        model_download_bytes = sum(model_sizes[model_id] for model_id in models_to_download)
+        # A package kept from a failed attempt is on this disk already.
+        model_download_bytes = sum(
+            model_sizes[model_id]
+            for model_id in models_to_download
+            if not is_kept(context.layout, model_id)
+        )
         model_download_bytes += sum(
             component_download_bytes(component.id)
             for component in component_packages(models_to_download)
+            if not is_kept(context.layout, component.id)
         )
         previous_compute = (
             inspection.resolved.compute

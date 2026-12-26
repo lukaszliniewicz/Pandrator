@@ -1,0 +1,379 @@
+"""A long download survives a dropped connection and a failed installation."""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import os
+import ssl
+import sys
+import threading
+import time
+import zipfile
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+
+from pandrator_manager.application import create_application
+from pandrator_manager.artifacts.download import ArtifactDownloader, ArtifactSpec
+from pandrator_manager.components import kept_downloads
+from pandrator_manager.components.audiocpp import MODEL_PACKAGES
+from pandrator_manager.models import (
+    ComputeVariant,
+    DesiredComponentState,
+    OperationKind,
+    OperationState,
+)
+from pandrator_manager.operations import staging_tasks
+from pandrator_manager.operations.engine import OperationEngine
+
+MODELS = ["qwen3_tts_1_7b_base_q8_0", "voxcpm2_q8_0", "chatterbox_q8_0"]
+
+
+class _Server:
+    """Serve ``payload``; ``behave`` says how each request ends."""
+
+    def __init__(self, tls: ssl.SSLContext | None = None) -> None:
+        self.payload = b"speech" * 4000
+        self.requests: list[str] = []
+        self.behave = lambda path: "serve"
+        self.release = threading.Event()
+        server = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                server.requests.append(self.path)
+                how = server.behave(self.path)
+                if how == "missing":
+                    self.send_error(404)
+                    return
+                if how == "broken":
+                    self.send_error(503)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(server.payload)))
+                self.end_headers()
+                if how == "serve":
+                    self.wfile.write(server.payload)
+                    return
+                self.wfile.write(server.payload[:100])
+                self.wfile.flush()
+                if how == "stop":
+                    server.release.wait(30)
+                self.close_connection = True
+
+            def log_message(self, *_args):
+                pass
+
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        if tls is not None:
+            self.http.socket = tls.wrap_socket(self.http.socket, server_side=True)
+        self.url = f"{'https' if tls else 'http'}://127.0.0.1:{self.http.server_address[1]}"
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.release.set()
+        self.http.shutdown()
+        self.http.server_close()
+
+
+def _certificate(folder: Path) -> tuple[Path, ssl.SSLContext]:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.now(timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
+            critical=False,
+        )
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    pem = certificate.public_bytes(serialization.Encoding.PEM)
+    public = folder / "ca.pem"
+    public.write_bytes(pem)
+    both = folder / "server.pem"
+    both.write_bytes(
+        pem
+        + key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(both)
+    return public, context
+
+
+@pytest.fixture
+def https(tmp_path):
+    authority, context = _certificate(tmp_path)
+    server = _Server(context)
+    yield server, {"SSL_CERT_FILE": str(authority)}
+    server.close()
+
+
+def _fetch(https, tmp_path, behaviour):
+    server, environment = https
+    answers = iter(behaviour)
+    server.behave = lambda path: next(answers)
+    specification = ArtifactSpec(
+        url=f"{server.url}/program",
+        sha256=hashlib.sha256(server.payload).hexdigest(),
+        filename="program",
+    )
+    downloader = ArtifactDownloader(environment=environment, retry_delays=(0, 0))
+    return downloader.download(specification, tmp_path / "program")
+
+
+def test_a_dropped_connection_and_a_server_error_are_tried_three_times(https, tmp_path):
+    path = _fetch(https, tmp_path, ["drop", "broken", "serve"])
+    assert path.read_bytes() == https[0].payload
+    assert len(https[0].requests) == 3
+
+
+def test_the_third_drop_is_the_last(https, tmp_path):
+    with pytest.raises(Exception) as raised:
+        _fetch(https, tmp_path, ["drop"] * 3)
+    assert len(https[0].requests) == 3
+    assert not list(tmp_path.glob(".program.*"))
+    from pandrator_manager.failures import explain
+
+    failure = explain(raised.value, folder=tmp_path)
+    assert failure and failure.retry
+    assert "The download of program stopped." in failure.explanation
+
+
+def test_a_refusal_is_not_tried_again(https, tmp_path):
+    with pytest.raises(Exception, match="404"):
+        _fetch(https, tmp_path, ["missing"])
+    assert len(https[0].requests) == 1
+
+
+def test_a_wrong_checksum_is_not_tried_again(https, tmp_path):
+    server, environment = https
+    with pytest.raises(ValueError, match="SHA-256"):
+        ArtifactDownloader(environment=environment, retry_delays=(0, 0)).download(
+            ArtifactSpec(url=f"{server.url}/program", sha256="0" * 64),
+            tmp_path / "program",
+        )
+    assert len(server.requests) == 1
+
+
+# Stands in for audio.cpp's model manager: like it, it writes into a hidden
+# folder beside the destination and renames it when every byte has arrived.
+_INSTALLER = """
+import shutil, sys, tempfile, urllib.request
+from pathlib import Path
+package, root = sys.argv[2], Path(sys.argv[4])
+sys.path.insert(0, {source!r})
+from pandrator_manager.components.audiocpp import MODEL_PACKAGES
+target = MODEL_PACKAGES[package].required_paths(root)[0]
+root.mkdir(parents=True, exist_ok=True)
+prefix = "." + MODEL_PACKAGES[package].target_directory.replace("/", "_") + "."
+staging = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+with urllib.request.urlopen({url!r} + "/" + package, timeout=60) as response:
+    expected = int(response.headers["Content-Length"])
+    total = 0
+    with (staging / "part").open("wb") as output:
+        while chunk := response.read1(1024):
+            output.write(chunk)
+            output.flush()
+            total += len(chunk)
+if total != expected:
+    raise RuntimeError(f"downloaded size mismatch for {{target}}: {{total}} != {{expected}}")
+target.parent.mkdir(parents=True, exist_ok=True)
+(staging / "part").replace(target)
+shutil.rmtree(staging)
+"""
+
+
+class _Install:
+    """A real audio.cpp installation, with the archive and installer stood in."""
+
+    def __init__(self, tmp_path: Path, server: _Server) -> None:
+        self.server = server
+        self.application = create_application(tmp_path / "workspace")
+        self.layout = self.application.context.layout
+        self.archive = tmp_path / "runtime.zip"
+        system = self.application.context.system
+        name = "audiocpp_server.exe" if system == "Windows" else "audiocpp_server"
+        source = str(Path(__file__).resolve().parents[1])
+        with zipfile.ZipFile(self.archive, "w") as output:
+            output.writestr(name, "#!/bin/sh\n")
+            output.writestr(
+                "tools/model_manager_v2.py",
+                _INSTALLER.format(source=source, url=server.url),
+            )
+            for package_id in MODELS:
+                family = MODEL_PACKAGES[package_id].family
+                output.writestr(
+                    f"model_specs/{family}.json",
+                    f'{{"family": "{family}", "packages": [{{"id": "{package_id}"}}]}}',
+                )
+        digest = hashlib.sha256(server.payload).hexdigest()
+        packages = {
+            package_id: MODEL_PACKAGES[package_id].__class__(
+                **{
+                    **{
+                        field: getattr(MODEL_PACKAGES[package_id], field)
+                        for field in MODEL_PACKAGES[package_id].__dataclass_fields__
+                    },
+                    "sha256": (digest,),
+                }
+            )
+            for package_id in MODELS
+        }
+        self.patches = [
+            mock.patch.dict(MODEL_PACKAGES, packages),
+            mock.patch(
+                "pandrator_manager.operations.handlers.ArtifactDownloader.download",
+                return_value=self.archive,
+            ),
+            mock.patch.object(staging_tasks, "python_command", lambda _layout: [sys.executable]),
+            mock.patch.object(staging_tasks, "prepare_espeak", return_value={}),
+            mock.patch.object(staging_tasks, "RETRY_DELAYS", (0, 0)),
+            mock.patch.object(staging_tasks, "_MODEL_TICK_SECONDS", 0.1),
+            mock.patch(
+                "pandrator_manager.components.host.host_glibc_version", return_value=(2, 43)
+            ),
+        ]
+
+    def __enter__(self):
+        for patch in self.patches:
+            patch.start()
+        return self
+
+    def __exit__(self, *_error):
+        for patch in reversed(self.patches):
+            patch.stop()
+
+    def plan(self):
+        return self.application.plan(
+            kind=OperationKind.INSTALL,
+            desired={
+                "audio_cpp": DesiredComponentState(
+                    compute=ComputeVariant.CPU, options={"models": MODELS}
+                )
+            },
+        )
+
+    def run(self, plan):
+        operation, _ = self.application.submit_operation(
+            plan_id=plan.id,
+            plan_digest=plan.digest,
+            accepted_confirmations=tuple(item.key for item in plan.confirmations),
+            idempotency_key=plan.id,
+        )
+        engine = OperationEngine(
+            self.application.context, self.application.store, self.application.registry
+        )
+        # The services check is not what is tested here.
+        engine.task_handler._execute_validate_service = lambda *_a: {}
+        engine._execute(operation.id)
+        return self.application.store.get_operation(operation.id)
+
+    def asked(self) -> list[str]:
+        return [path.removeprefix("/") for path in self.server.requests]
+
+
+@pytest.fixture
+def install(tmp_path):
+    server = _Server()
+    with _Install(tmp_path, server) as value:
+        yield value
+    server.close()
+
+
+def test_the_second_attempt_downloads_only_what_is_missing(install):
+    third = MODELS[2]
+    install.server.behave = lambda path: "missing" if third in path else "serve"
+    failed = install.run(install.plan())
+
+    assert failed.state == OperationState.FAILED
+    assert install.asked() == MODELS
+    layout = install.layout
+    assert [kept_downloads.is_kept(layout, name) for name in MODELS] == [True, True, False]
+    assert not list(layout.staging.iterdir())
+
+    plan = install.application.retry_plan(failed.id)
+    stage = next(task for task in plan.tasks if task.kind == "stage_audio_cpp")
+    everything = stage.inputs["models"]
+    assert everything == MODELS
+    # Only the third model and the runtime are still to be downloaded.
+    third_size = next(
+        model.estimated_download_bytes
+        for model in install.application.registry.definition("audio_cpp").models
+        if model.id == third
+    )
+    assert stage.estimated_download_bytes == third_size + 1024**3
+
+    install.server.behave = lambda path: "serve"
+    install.server.requests.clear()
+    succeeded = install.run(plan)
+
+    assert succeeded.state == OperationState.SUCCEEDED, succeeded.error_message
+    assert install.asked() == [third]
+    assert not any(kept_downloads.is_kept(layout, name) for name in MODELS)
+
+
+def test_a_connection_that_drops_twice_is_retried_and_leaves_no_partial_files(install):
+    answers = iter(["drop", "broken", "serve", "serve", "serve"])
+    install.server.behave = lambda path: next(answers)
+    operation = install.run(install.plan())
+
+    assert operation.state == OperationState.SUCCEEDED, operation.error_message
+    assert install.asked() == [MODELS[0]] * 3 + MODELS[1:]
+    assert not list(install.layout.services.rglob(".Qwen*"))
+
+
+def test_a_download_that_stops_is_given_up_and_said_in_words(install):
+    install.server.behave = lambda path: "stop" if MODELS[1] in path else "serve"
+    started = time.monotonic()
+    with mock.patch.object(staging_tasks, "_MODEL_STALL_SECONDS", 1.0):
+        failed = install.run(install.plan())
+
+    assert time.monotonic() - started < 30
+    assert failed.state == OperationState.FAILED
+    assert install.asked() == [MODELS[0]] + [MODELS[1]] * 3
+    assert failed.retry is True
+    assert failed.explanation.startswith("The download of ")
+    assert "what has been downloaded is kept" in failed.explanation
+    assert kept_downloads.is_kept(install.layout, MODELS[0])
+    stored = install.application.store.get_operation(failed.id)
+    assert stored.explanation == failed.explanation
+    with install.application.store.transaction() as connection:
+        record = connection.execute("SELECT record_json FROM operations").fetchone()[0]
+    # An older Manager refuses fields it does not know.
+    assert not {"explanation", "retry"} & set(json.loads(record))
+    assert json.loads(record)["recovery"]["failure"]["retry"] is True
+
+
+def test_old_kept_downloads_are_removed_when_an_operation_finishes(tmp_path):
+    layout = create_application(tmp_path).context.layout
+    package = MODEL_PACKAGES[MODELS[0]]
+    path = package.required_paths(kept_downloads.kept_slot(layout, package.id) / "models")[0]
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"x")
+    kept_downloads.tidy(layout, installed=False)
+    assert path.is_file()
+    old = time.time() - kept_downloads.KEEP_SECONDS - 60
+    os.utime(path, (old, old))
+    kept_downloads.tidy(layout, installed=False)
+    assert not kept_downloads.kept_slot(layout, package.id).exists()
