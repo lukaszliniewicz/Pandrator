@@ -47,12 +47,14 @@ EXPECTED_MODEL_IDS = {
     "yue2_main_bf16",
     "yue2_main_q4_0",
     "yue2_main_q8_0",
+    "yue2_rs_ftw_4_6b_v2_bf16",
+    "yue2_rs_ftw_4_6b_v2_q8_0",
 }
 
 
 def test_registry_exposes_only_verified_allowlisted_generation_packages():
     models = registry.all_models()
-    assert len(models) == 28
+    assert len(models) == 30
     assert set(registry.model_ids()) == EXPECTED_MODEL_IDS
     assert {model.family for model in models} == SUPPORTED_FAMILIES
     assert models[0].id == registry.DEFAULT_MODEL_ID
@@ -71,7 +73,7 @@ def test_registry_exposes_only_verified_allowlisted_generation_packages():
 
 def test_public_descriptors_are_bounded_and_include_variant_capabilities():
     descriptors = registry.model_descriptors()
-    assert len(descriptors) == 28
+    assert len(descriptors) == 30
     assert set(descriptors[0]) == {
         "id",
         "label",
@@ -127,6 +129,18 @@ def test_verified_yue2_and_h3_manifests_are_complete_and_variant_exact():
         assert adapter["license"] == "CC-BY-NC-4.0"
         assert adapter["size_bytes"] == 139502088
         assert adapter["sha256"] == "e408fd3148b75b1165f7ddbf63db575d83bb6402a0b5f876fcb767dbcb2c5414"
+
+    for model_id in ("yue2_rs_ftw_4_6b_v2_bf16", "yue2_rs_ftw_4_6b_v2_q8_0"):
+        model = registry.get_model(model_id)
+        descriptor = model.descriptor()
+        assert not model.is_directory_model
+        assert model.model_path_asset.source_path.startswith("rs-ftw-4.6b-v2/")
+        # The 3B's instrumental adapter does not fit its 38 layers.
+        assert "instrumental_adapter" not in descriptor
+        assert "instrumental" not in descriptor["parameters"]
+        assert descriptor["source_url"] == "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B_v2"
+        assert "CC BY-NC-SA 4.0" in descriptor["notes"]
+    assert "yue2_rs_ftw_4_6b_q8_0" not in registry.model_ids()
 
     normal = registry.get_model("minimax_h3_q4_k")
     int8 = registry.get_model("minimax_h3_q4_k_int8_dit")

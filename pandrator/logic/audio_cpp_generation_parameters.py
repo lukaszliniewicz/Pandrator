@@ -210,6 +210,23 @@ _PARAMETER_HELP: dict[str, dict[str, str]] = {
             "Penalty on repeated semantic codec tokens. Start at the native 1.2 baseline."
         ),
     },
+    # Starting points from the makers' guide to RS-FTW 4.6B v2.
+    "yue2_rs_ftw": {
+        "guidance_scale": (
+            "How strongly the music follows the description. Its makers recommend 2.4."
+        ),
+        "lyrics_guidance_scale": (
+            "How strongly the singing follows the lyrics. Its makers recommend 1.6. "
+            "Set it equal to the guidance scale to use one guidance for both, "
+            "which needs less memory."
+        ),
+        "semantic_temperature": (
+            "Semantic-code sampling temperature. Its makers recommend 0.92."
+        ),
+        "semantic_repetition_penalty": (
+            "Penalty on repeated semantic codec tokens. Its makers recommend 1.3."
+        ),
+    },
     "minimax_h3": {
         "num_inference_steps": (
             "Joint DiT denoising steps. Start at the documented 50; fewer steps "
@@ -232,6 +249,7 @@ _PARAMETER_HELP: dict[str, dict[str, str]] = {
 
 def parameters_for_model(package_id: str, family: str) -> tuple[tuple[str, dict[str, Any]], ...]:
     common: dict[str, dict[str, Any]] = {}
+    help_texts = _PARAMETER_HELP.get(family, {})
     if family == "stable_audio":
         common = {
             "num_inference_steps": _parameter("integer", "Inference steps", default=8, minimum=1),
@@ -341,6 +359,16 @@ def parameters_for_model(package_id: str, family: str) -> tuple[tuple[str, dict[
                 maximum=10,
             ),
         }
+        if package_id.startswith("yue2_rs_ftw_"):
+            help_texts = {**help_texts, **_PARAMETER_HELP["yue2_rs_ftw"]}
+            # The managed instrumental adapter fits the 3B's layers only.
+            del common["instrumental"]
+            common["guidance_scale"]["default"] = 2.4
+            common["lyrics_guidance_scale"] = _parameter(
+                "number", "Lyrics guidance scale", default=1.6, minimum=0, maximum=20
+            )
+            common["semantic_temperature"]["default"] = 0.92
+            common["semantic_repetition_penalty"]["default"] = 1.3
     elif family == "minimax_h3":
         common = {
             "num_inference_steps": _parameter(
@@ -361,5 +389,5 @@ def parameters_for_model(package_id: str, family: str) -> tuple[tuple[str, dict[
             ),
         }
     for name, descriptor in common.items():
-        descriptor["description"] = _PARAMETER_HELP[family][name]
+        descriptor["description"] = help_texts[name]
     return tuple((name, value) for name, value in common.items())

@@ -159687,11 +159687,11 @@
       },
       "license": {
         "commercial_use": "noncommercial",
-        "name": "CC-BY-NC-4.0",
-        "url": "https://huggingface.co/m-a-p/YuE2-3B"
+        "name": "CC-BY-NC-SA-4.0",
+        "url": "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a community retrain of YuE 2 whose licence is not established.",
+        "reason": "It is catalogued only: its makers replaced it with version 2, which is offered.",
         "status": "catalogued_only"
       },
       "pandrator_features": {
@@ -159721,7 +159721,7 @@
       },
       "request_parameters": {},
       "sources": [
-        "https://huggingface.co/m-a-p/YuE2-3B",
+        "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.9/docs/models/yue2.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.9/docs/music_generation.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.9/docs/gguf.md"
@@ -159863,11 +159863,11 @@
       },
       "license": {
         "commercial_use": "noncommercial",
-        "name": "CC-BY-NC-4.0",
-        "url": "https://huggingface.co/m-a-p/YuE2-3B"
+        "name": "CC-BY-NC-SA-4.0",
+        "url": "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a community retrain of YuE 2 whose licence is not established.",
+        "reason": "It is catalogued only: its makers replaced it with version 2, which is offered.",
         "status": "catalogued_only"
       },
       "pandrator_features": {
@@ -159897,7 +159897,7 @@
       },
       "request_parameters": {},
       "sources": [
-        "https://huggingface.co/m-a-p/YuE2-3B",
+        "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.9/docs/models/yue2.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.9/docs/music_generation.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.9/docs/gguf.md"
@@ -159923,7 +159923,9 @@
       "voice_mode": "none"
     },
     "yue2_rs_ftw_4_6b_v2_bf16": {
-      "capabilities": [],
+      "capabilities": [
+        "music_generation"
+      ],
       "category": "audio_generation",
       "description": "YuE2 music generation model with symbolic ABC planning, semantic codec generation, NAR acoustic flow synthesis, and Oobleck VAE decode.",
       "entry_role": "model",
@@ -160039,12 +160041,12 @@
       },
       "license": {
         "commercial_use": "noncommercial",
-        "name": "CC-BY-NC-4.0",
-        "url": "https://huggingface.co/m-a-p/YuE2-3B"
+        "name": "CC-BY-NC-SA-4.0",
+        "url": "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B_v2"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a community retrain of YuE 2 whose licence is not established.",
-        "status": "catalogued_only"
+        "reason": "Available through Sounds & Music or Pandrator Manager; first generation installs the verified package if needed.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
@@ -160053,10 +160055,12 @@
         "emotion_control": "none",
         "instruction_scope": "none",
         "instructions": "none",
+        "music_generation": "request_supported",
         "native_multi_speaker": "not_implemented",
         "semantic_context": "none",
+        "sound_generation": "none",
         "speech_editing": "not_implemented",
-        "speech_generation": "catalogued_only",
+        "speech_generation": "not_applicable",
         "streaming": "not_implemented",
         "timing": "not_guaranteed",
         "vocal_events": "none",
@@ -160073,7 +160077,7 @@
       },
       "request_parameters": {},
       "sources": [
-        "https://huggingface.co/m-a-p/YuE2-3B",
+        "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B_v2",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.9/docs/models/yue2.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.9/docs/music_generation.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.9/docs/gguf.md"
@@ -160099,7 +160103,9 @@
       "voice_mode": "none"
     },
     "yue2_rs_ftw_4_6b_v2_q8_0": {
-      "capabilities": [],
+      "capabilities": [
+        "music_generation"
+      ],
       "category": "audio_generation",
       "description": "YuE2 music generation model with symbolic ABC planning, semantic codec generation, NAR acoustic flow synthesis, and Oobleck VAE decode.",
       "entry_role": "model",
@@ -160215,12 +160221,12 @@
       },
       "license": {
         "commercial_use": "noncommercial",
-        "name": "CC-BY-NC-4.0",
-        "url": "https://huggingface.co/m-a-p/YuE2-3B"
+        "name": "CC-BY-NC-SA-4.0",
+        "url": "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B_v2"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a community retrain of YuE 2 whose licence is not established.",
-        "status": "catalogued_only"
+        "reason": "Available through Sounds & Music or Pandrator Manager; first generation installs the verified package if needed.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
@@ -160229,10 +160235,12 @@
         "emotion_control": "none",
         "instruction_scope": "none",
         "instructions": "none",
+        "music_generation": "request_supported",
         "native_multi_speaker": "not_implemented",
         "semantic_context": "none",
+        "sound_generation": "none",
         "speech_editing": "not_implemented",
-        "speech_generation": "catalogued_only",
+        "speech_generation": "not_applicable",
         "streaming": "not_implemented",
         "timing": "not_guaranteed",
         "vocal_events": "none",
@@ -160249,7 +160257,7 @@
       },
       "request_parameters": {},
       "sources": [
-        "https://huggingface.co/m-a-p/YuE2-3B",
+        "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B_v2",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.9/docs/models/yue2.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.9/docs/music_generation.md",
         "https://github.com/0xShug0/audio.cpp/blob/v0.9.9/docs/gguf.md"

@@ -33,8 +33,9 @@ the resolved settings, so you can see which values were used.
 
 ### YuE2 instrumental mode
 
-Enable **Instrumental** on a YuE2 model to use the managed Mothersuperior AR
-adapter. The first generation downloads and verifies a 140 MB BF16 adapter;
+Enable **Instrumental** on a YuE2 3B model to use the managed Mothersuperior AR
+adapter. RS-FTW 4.6B has more layers than the adapter was made for, so it has no
+such switch. The first generation downloads and verifies a 140 MB BF16 adapter;
 the same cached adapter is reused across the BF16, Q8, and Q4 base models.
 The adapter uses full score planning and the `[instrumental]` lyrics marker.
 Turning the option off restores the ordinary lyrics field.

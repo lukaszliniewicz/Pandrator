@@ -130,6 +130,16 @@ guidance value. Neither route is established as a universal quality winner here.
 | `semantic_top_k` | Semantic-code top-k filter. **100**, app **1–1000**. |
 | `semantic_repetition_penalty` | Penalty on repeated semantic codec tokens. **1.2**, app **0.001–10**. |
 
+YuE2 RS-FTW 4.6B v2 starts from [its makers' values](https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B_v2/blob/main/INTEGRATION.md)
+where they differ, and has one control more. It has no `instrumental`.
+
+| Control | Starting point for RS-FTW 4.6B v2 |
+| --- | --- |
+| `guidance_scale` | **2.4**, for the style alone. |
+| `lyrics_guidance_scale` | **1.6**, for the lyrics. App **0–20**. A value different from `guidance_scale` adds a third pass of the decoder and its memory. |
+| `semantic_temperature` | **0.92**. |
+| `semantic_repetition_penalty` | **1.3**. |
+
 ## MiniMax-H3
 
 H3 has separate video/audio FlowMatch scheduler shifts; audio-only export still

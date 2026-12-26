@@ -71,18 +71,8 @@ CATALOGUE_ONLY_PACKAGES: Mapping[str, str] = {
     "qwen3_tts_0_6b_customvoice_q8_0": (
         "its weights live in a third party's repository"
     ),
-    "yue2_rs_ftw_4_6b_bf16": (
-        "a community retrain of YuE 2 whose licence is not established"
-    ),
-    "yue2_rs_ftw_4_6b_q8_0": (
-        "a community retrain of YuE 2 whose licence is not established"
-    ),
-    "yue2_rs_ftw_4_6b_v2_bf16": (
-        "a community retrain of YuE 2 whose licence is not established"
-    ),
-    "yue2_rs_ftw_4_6b_v2_q8_0": (
-        "a community retrain of YuE 2 whose licence is not established"
-    ),
+    "yue2_rs_ftw_4_6b_bf16": "its makers replaced it with version 2, which is offered",
+    "yue2_rs_ftw_4_6b_q8_0": "its makers replaced it with version 2, which is offered",
 }
 COMPONENT_IDS = frozenset(
     {
@@ -166,6 +156,11 @@ YUE2_FIXED_FILES = frozenset(
         "yue2-vae-f16.gguf",
     }
 )
+# RS-FTW 4.6B carries its VAE, tokenizer and configuration in the one GGUF.
+YUE2_SINGLE_FILE_VARIANTS = {
+    "yue2_rs_ftw_4_6b_v2_bf16": "yue2-rs-ftw-4.6b-v2-bf16.gguf",
+    "yue2_rs_ftw_4_6b_v2_q8_0": "yue2-rs-ftw-4.6b-v2-q8_0.gguf",
+}
 MINIMAX_H3_VARIANTS = {
     "minimax_h3_q4_k": "dit.gguf",
     "minimax_h3_q4_k_int8_dit": "dit_int8.gguf",
@@ -590,8 +585,9 @@ def _parse_package(
         raise InventoryError(f"Package {package_id!r}.files does not match its manifest.")
     if package_format != "gguf":
         raise InventoryError(f"Package {package_id!r} is not a GGUF package.")
-    if family == "yue2" and role == "model" and not _is_exact_yue2_main_layout(
-        package_id, family, manifest_paths
+    if family == "yue2" and role == "model" and not (
+        _is_exact_yue2_main_layout(package_id, family, manifest_paths)
+        or manifest_paths == (YUE2_SINGLE_FILE_VARIANTS.get(package_id),)
     ):
         raise InventoryError(f"Package {package_id!r} does not match a reviewed YuE2 layout.")
     if family == "minimax_h3" and role == "model" and not _is_exact_minimax_h3_layout(

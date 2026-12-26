@@ -1499,6 +1499,34 @@
         "commercial_use": "unknown"
       }
     },
+    "yue2_rs_ftw_4_6b_bf16": {
+      "license": {
+        "name": "CC-BY-NC-SA-4.0",
+        "url": "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B",
+        "commercial_use": "noncommercial"
+      }
+    },
+    "yue2_rs_ftw_4_6b_q8_0": {
+      "license": {
+        "name": "CC-BY-NC-SA-4.0",
+        "url": "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B",
+        "commercial_use": "noncommercial"
+      }
+    },
+    "yue2_rs_ftw_4_6b_v2_bf16": {
+      "license": {
+        "name": "CC-BY-NC-SA-4.0",
+        "url": "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B_v2",
+        "commercial_use": "noncommercial"
+      }
+    },
+    "yue2_rs_ftw_4_6b_v2_q8_0": {
+      "license": {
+        "name": "CC-BY-NC-SA-4.0",
+        "url": "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B_v2",
+        "commercial_use": "noncommercial"
+      }
+    },
     "sopro_v2_turbo_f16": {
       "license": {
         "name": "Apache-2.0",
