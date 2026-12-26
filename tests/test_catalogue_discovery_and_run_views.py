@@ -423,6 +423,7 @@ def managed_audio_cpp(services, monkeypatch, installed, *, default):
 
 
 INSTALLED = ["supertonic_3_orig", "higgs_audio_tts_4b_q8_0"]
+MUSIC = "stable_audio_3_small_sfx_q8_0"
 
 
 def configure_through_app(client, model):
@@ -430,7 +431,11 @@ def configure_through_app(client, model):
     from pandrator_mcp.schemas import ConfigureTtsInput
     from pandrator_mcp.tools.e2e import configure_tts
 
+    class Accepted(Exception):
+        """The model passed the check; the settings are read after it."""
+
     application = Mock()
+    application.get_session_settings.side_effect = Accepted
 
     def tts_catalog(**kwargs):
         payload = client.get(f"/api/v1/services/tts/audio_cpp?model={kwargs['model']}").get_json()
@@ -452,15 +457,16 @@ def configure_through_app(client, model):
         )
     except PandratorMcpError as error:
         return error
-    except Exception:
-        # The stand-in application cannot store settings; the model check is over.
+    except Accepted:
         return None
-    return None
+    raise AssertionError("the settings were never read")
 
 
 def test_installed_models_are_known_without_a_refresh(app_case, monkeypatch):
     client, _headers, services = app_case
-    catalogue = managed_audio_cpp(services, monkeypatch, INSTALLED, default=INSTALLED[0])
+    catalogue = managed_audio_cpp(
+        services, monkeypatch, [*INSTALLED, MUSIC], default=INSTALLED[0]
+    )
     monkeypatch.setattr(catalogue.providers, "enrich_catalog", Mock(side_effect=AssertionError))
 
     for view in ("full", "compact"):

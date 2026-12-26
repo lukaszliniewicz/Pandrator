@@ -193,6 +193,7 @@ def test_phonon_40m_checkpoints_carry_their_own_licence_and_languages():
     # The family's own values are the English 31m checkpoint's, which allows
     # commercial use.
     from pandrator.logic.audio_cpp_catalogue import catalogue_page, package_metadata
+    from pandrator.logic.preset_voice_metadata import preset_voice_info
 
     expected = {
         "gradium_phonon_40m_fr_q8_0": ["fr"],
@@ -207,6 +208,12 @@ def test_phonon_40m_checkpoints_carry_their_own_licence_and_languages():
         assert "phonon-40m" in metadata["license"]["url"]
         assert sorted(metadata["supported_languages"]) == languages
         assert sorted(metadata["language_support"]["languages"]) == languages
+    french = preset_voice_info("gradium_phonon", "gradium_phonon_40m_fr_q8_0", "default")
+    assert (french["language_code"], french["supported_languages"]) == ("fr", ["fr"])
+    several = preset_voice_info(
+        "gradium_phonon", "gradium_phonon_40m_multilingual_q8_0", "default"
+    )
+    assert several["multilingual"] and several["language_code"] == ""
     english = package_metadata("gradium_phonon_31m_en_q8_0")
     assert english["license"]["name"] == "Apache-2.0"
     assert english["supported_languages"] == ["en"]

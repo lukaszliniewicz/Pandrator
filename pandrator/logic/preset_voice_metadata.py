@@ -286,7 +286,8 @@ def preset_voice_info(family: str, model: str, voice: str) -> dict[str, Any]:
 def _documented_voice_info(family: str, model: str, voice: str) -> dict[str, Any]:
     key = voice.lower()
     if family == "gradium_phonon" and key == "default":
-        return _info("Default", language="en")
+        language = _package_language(model)
+        return _info("Default", language=language, multilingual=not language)
     if family in {"ming3_tts", "ming3_audio"}:
         if voice.startswith(("US_", "UK_")):
             return _info(

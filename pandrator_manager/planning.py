@@ -324,6 +324,16 @@ class Planner:
         normalized["audio_cpp"] = state.model_copy(update={"options": options})
         return normalized
 
+    @staticmethod
+    def _other_models(
+        desired: DesiredComponentState, inspection: ComponentInspection
+    ) -> bool:
+        """Whether an install names other models than those that are there."""
+
+        wanted = desired.options.get("models")
+        installed = inspection.installed_model_ids
+        return bool(wanted) and installed is not None and set(wanted) != set(installed)
+
     def create_plan(
         self,
         *,
@@ -385,7 +395,13 @@ class Planner:
                 raise PlannerValidationError(inspection.problems[0])
 
             if desired_state.present:
-                if kind == OperationKind.UPDATE and inspection.state == ComponentState.PRESENT:
+                if inspection.state == ComponentState.PRESENT and (
+                    kind == OperationKind.UPDATE
+                    or (
+                        kind == OperationKind.INSTALL
+                        and self._other_models(desired_state, inspection)
+                    )
+                ):
                     self._require_action(definition, "update")
                     tasks = driver.plan_update(
                         self.context,

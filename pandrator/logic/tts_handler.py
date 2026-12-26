@@ -16,7 +16,7 @@ from contextlib import ExitStack, contextmanager
 from functools import wraps
 from threading import Event, Lock, RLock, Thread
 from typing import Any
-from urllib.parse import quote, urljoin, urlparse, urlunparse
+from urllib.parse import quote, urljoin, urlparse, urlsplit, urlunparse
 from xml.sax.saxutils import escape as escape_xml
 
 import requests
@@ -52,7 +52,11 @@ from . import silero_catalogue_http as _silero_catalogue_http
 from . import voxcpm_speech_http as _voxcpm_speech_http
 from . import xtts_catalogue_http as _xtts_catalogue_http
 from .audio_cpp_catalogue import package_metadata
-from .audio_cpp_execution import local_tts_audio_cpp_guard, unload_loaded_models
+from .audio_cpp_execution import (
+    is_local_host,
+    local_tts_audio_cpp_guard,
+    unload_loaded_models,
+)
 from .audio_cpp_parameters import validate_audio_cpp_model_options
 from .audio_cpp_speech_payload import (
     _AUDIO_CPP_FIRERED_DIALECTS as _AUDIO_CPP_FIRERED_DIALECTS,
@@ -632,22 +636,41 @@ def _tts_error_detail(error: Exception) -> str:
     return " ".join(redact_tts_diagnostic(detail).split())[:1000]
 
 
-def _release_audio_cpp_models(tts_settings: dict, cancel_event=None) -> None:
-    """Free the graphics memory of the server being spoken to, if it can.
-
-    The caller holds the endpoint lock. A server without the unload route, or
-    one that fails at it, is left alone: the next attempt says what happens.
-    """
+def _audio_cpp_server(tts_settings: dict) -> str:
+    """The address of the audio.cpp server being spoken to, or nothing."""
     endpoint, _error = resolve_openai_audio_endpoint(tts_settings)
     if endpoint is None:
-        return
+        return ""
     speech_url = _configured_endpoint_url(
         str(endpoint.get("base_url") or ""),
         str(endpoint.get("speech_path") or "/v1/audio/speech"),
     )
-    server = _configured_endpoint_url(speech_url, "/").rstrip("/")
+    return _configured_endpoint_url(speech_url, "/").rstrip("/")
+
+
+def _on_this_computer(server: str) -> bool:
+    return is_local_host(urlsplit(server).hostname or "")
+
+
+def _release_audio_cpp_models(tts_settings: dict, cancel_event=None, time_left=None) -> None:
+    """Free the graphics memory of the server being spoken to, if it can.
+
+    The caller holds the endpoint lock. A server on another computer may be
+    working for others, so its models stay. One without the unload route, or
+    one that fails at it, is left alone: the next attempt says what happens.
+    """
+    server = _audio_cpp_server(tts_settings)
+    if not _on_this_computer(server):
+        return
     try:
-        unload_loaded_models(server, cancel_event=cancel_event)
+        unload_loaded_models(
+            server,
+            cancel_event=cancel_event,
+            before_request=check_tts_io,
+            time_left=time_left,
+        )
+    except TtsIoDenied:
+        raise
     except ProcessCancelled:
         pass  # The wait before the next attempt notices the cancellation.
     except Exception as error:
@@ -668,8 +691,13 @@ def _audio_cpp_failure_message(
             "Try a shorter passage, another reference recording or another model."
         )
     else:
+        card = (
+            "This computer's graphics card"
+            if _on_this_computer(_audio_cpp_server(tts_settings))
+            else "The graphics card of the speech server"
+        )
         message = (
-            "This computer's graphics card does not have enough free memory for "
+            f"{card} does not have enough free memory for "
             f"{label or 'this model'}. Close other programs that use the card, or "
             "choose a smaller model."
         )
@@ -5018,9 +5046,15 @@ def text_to_audio(
             )
             if audio_cpp_kind in {"draw", "memory"}:
                 delay = AUDIO_CPP_DRAW_RETRY_SECONDS
-            if audio_cpp_kind == "memory" and attempt < max_attempts:
+            if (
+                audio_cpp_kind == "memory"
+                and attempt < max_attempts
+                and budget.remaining_seconds() > 0
+            ):
                 memory_retried = True
-                _release_audio_cpp_models(tts_settings, cancel_event)
+                _release_audio_cpp_models(
+                    tts_settings, cancel_event, budget.remaining_seconds
+                )
             if status == 429:
                 _TTS_RETRY_GATE.publish_429(retry_scope_key, delay)
 

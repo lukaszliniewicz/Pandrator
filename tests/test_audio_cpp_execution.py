@@ -384,6 +384,38 @@ def test_unload_waits_until_the_server_says_nothing_is_loaded(monkeypatch):
     assert len(calls) == 4
 
 
+def test_speech_unload_asks_nothing_it_may_not_or_need_not_ask(monkeypatch):
+    settings = {"service": "audio_cpp", "audio_cpp_base_url": "http://127.0.0.1:8060"}
+    calls = _responses(monkeypatch)
+    # Another computer's server may be working for others.
+    tts_handler._release_audio_cpp_models(
+        {**settings, "audio_cpp_base_url": "http://192.168.1.20:8060"}
+    )
+    cancelled = threading.Event()
+    cancelled.set()
+    tts_handler._release_audio_cpp_models(settings, cancelled)
+    tts_handler._release_audio_cpp_models(settings, None, lambda: 0.0)
+
+    def refuse():
+        raise tts_handler.TtsIoDenied("no longer authorized")
+
+    monkeypatch.setattr(tts_handler, "check_tts_io", refuse)
+    with pytest.raises(tts_handler.TtsIoDenied):
+        tts_handler._release_audio_cpp_models(settings)
+    assert calls == []
+
+
+def test_speech_unload_keeps_to_the_time_that_is_left(monkeypatch):
+    calls = _responses(
+        monkeypatch,
+        {"data": [{"id": "active", "loaded": True}]},
+        {"unloaded": ["active"], "not_found": []},
+        {"data": []},
+    )
+    guard.unload_loaded_models("http://127.0.0.1:8060", time_left=lambda: 2.5)
+    assert [call[1] for call in calls] == [2.5, 2.5, 2.5]
+
+
 def test_speech_unload_leaves_a_server_without_the_route_alone(monkeypatch):
     calls = _responses(
         monkeypatch,

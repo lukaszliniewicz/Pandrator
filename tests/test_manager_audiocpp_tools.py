@@ -223,6 +223,24 @@ def _old_slot(tmp_path, models):
     (tmp_path / "install.json").write_text(json.dumps({"effective_backend": "cpu"}))
 
 
+def test_server_options_keep_what_someone_saves_meanwhile(tmp_path, monkeypatch):
+    monkeypatch.setattr(audiocpp_server_options, "espeak_ready", lambda *_: False)
+    higgs, path = "higgs_audio_tts_4b_q8_0", tmp_path / "server.json"
+    _old_slot(tmp_path, [higgs])
+    current = audiocpp_server_options._current_options
+
+    def saved_meanwhile(*arguments):
+        config = json.loads(path.read_text())
+        if config.get("threads") != 12:
+            path.write_text(json.dumps({**config, "threads": 12}))
+        return current(*arguments)
+
+    monkeypatch.setattr(audiocpp_server_options, "_current_options", saved_meanwhile)
+    assert audiocpp_server_options.sync_server_options(tmp_path, "linux") == [higgs]
+    written = json.loads(path.read_text())
+    assert written["threads"] == 12 and written["models"][0]["session_options"]
+
+
 def test_server_options_are_added_without_touching_the_users_own(tmp_path, monkeypatch):
     monkeypatch.setattr(audiocpp_server_options, "espeak_ready", lambda *_: False)
     higgs, drama = "higgs_audio_tts_4b_q8_0", "dramabox_q8_0"

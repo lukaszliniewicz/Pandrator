@@ -58,7 +58,8 @@ def sync_server_options(slot: Path, system: str) -> list[str]:
     """Bring ``server.json`` in one slot up to date; return the changed models."""
 
     path = slot / "server.json"
-    config = json.loads(path.read_text(encoding="utf-8"))
+    before_change = path.read_text(encoding="utf-8")
+    config = json.loads(before_change)
     receipt_path = slot / "install.json"
     try:
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
@@ -96,8 +97,13 @@ def sync_server_options(slot: Path, system: str) -> list[str]:
                 if model_id not in changed:
                     changed.append(model_id)
     if changed:
+        if path.read_text(encoding="utf-8") != before_change:
+            # Someone saved the file meanwhile; start from what they wrote.
+            return sync_server_options(slot, system)
         _write_json(path, config)
-    # Also noted for older installations, so a later change can be told apart.
+    # Also noted for older installations, whose values an older Manager wrote
+    # without a note. One a user typed that equals the Manager's cannot be told
+    # apart from those.
     merged_record = {**previous, **recorded}
     if receipt and merged_record != previous:
         _write_json(receipt_path, {**receipt, "server_options": merged_record})
