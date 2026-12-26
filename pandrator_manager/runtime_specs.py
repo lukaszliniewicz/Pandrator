@@ -285,7 +285,12 @@ def pandrator_runtime_specs(
         "PANDRATOR_DATA_DIR": str(layout.data),
         "CRISPASR_CACHE_DIR": str(layout.cache / "crispasr"),
         # Only the models: HF_HOME would also move a token the user has saved.
-        "HF_HUB_CACHE": str(layout.cache / "huggingface" / "hub"),
+        # A folder the user has chosen for them stays.
+        **(
+            {}
+            if os.environ.get("HF_HUB_CACHE")
+            else {"HF_HUB_CACHE": str(layout.cache / "huggingface" / "hub")}
+        ),
         "PANDRATOR_NEMO_CACHE_DIR": str(layout.cache / "nemo_text_processing"),
         **application_pixi_environment(layout),
         "PANDRATOR_MANAGER_DESCRIPTOR": str(layout.descriptor),

@@ -322,6 +322,25 @@ class EndingAStartTests(_FixtureEngine):
         time.sleep(0.5)
         self.assertTrue(again.is_alive())
 
+    def test_a_repeated_stop_that_overtakes_its_answer_ends_nothing_more(self) -> None:
+        body = {"service_ids": ["tts.fixture"]}
+        first = {s.process.pid for s in self.application.store.list_services() if s.process}
+        again = self._post("start-again", "/v1/runtime/start", body)
+        time.sleep(0.3)
+        self._post("stop", "/v1/runtime/stop", body)
+        self.starting.join(10)
+        deadline = time.monotonic() + 10
+        while not any(
+            s.process and s.process.pid not in first
+            for s in self.application.store.list_services()
+        ):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+
+        self._post("stop", "/v1/runtime/stop", body)
+        time.sleep(1)
+        self.assertTrue(again.is_alive())
+
     def test_closing_the_manager_ends_the_start(self) -> None:
         self.closing.set()
         self.starting.join(15)
@@ -336,6 +355,7 @@ class CachesInTheChosenFolderTests(unittest.TestCase):
         self.enterContext(mock.patch.dict(os.environ))
         os.environ.pop("PIXI_CACHE_DIR", None)
         os.environ.pop("RATTLER_CACHE_DIR", None)
+        os.environ.pop("HF_HUB_CACHE", None)
 
     def _installed_from(self, packages: Path) -> None:
         source = packages / "python-3.11.15-build"
@@ -392,6 +412,9 @@ class CachesInTheChosenFolderTests(unittest.TestCase):
                 )
                 # It would take the user's Hugging Face token out of reach.
                 self.assertNotIn("HF_HOME", spec.environment)
+        with mock.patch.dict(os.environ, {"HF_HUB_CACHE": "/models"}):
+            for spec in pandrator_runtime_specs(layout):
+                self.assertNotIn("HF_HUB_CACHE", spec.environment)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 from types import SimpleNamespace
 from unittest import mock
 
@@ -152,6 +154,62 @@ def test_start_stop_restart_cover_secondary_when_primary_is_down(managed_client)
             assert (("stop" if action == "stop" else "start"), worker) in supervisor.calls
         if action == "restart":
             assert all(("stop", worker) in supervisor.calls for worker in PANDRATOR_WORKER_SERVICES)
+
+
+def test_a_stop_ends_a_start_but_not_a_change_of_access(managed_client):
+    client, supervisor, headers = managed_client
+    ended: list[bool] = []
+    stops: list[threading.Thread] = []
+
+    def start(service_id, *, cancellation=None, **_options):
+        if cancellation is None:  # what the service depends on
+            return MemorySupervisor.start(supervisor, service_id)
+
+        def stop():
+            client.application.test_client().post(
+                "/v1/application/stop",
+                headers={**headers, "Idempotency-Key": f"stop-{len(stops)}"},
+                json={},
+            )
+
+        stops.append(threading.Thread(target=stop))
+        stops[-1].start()
+        deadline = time.monotonic() + 1
+        while not cancellation.requested and time.monotonic() < deadline:
+            time.sleep(0.01)
+        ended.append(cancellation.requested)
+        return MemorySupervisor.start(supervisor, service_id)
+
+    with mock.patch.object(supervisor, "start", side_effect=start):
+        client.post(
+            "/v1/application/start", headers={**headers, "Idempotency-Key": "start"}, json={}
+        )
+        for stop in stops:
+            stop.join(10)
+        assert ended and ended[0]
+
+        ended.clear()
+        supervisor.running = {"pandrator.api", "pandrator.worker", "pandrator.worker.2"}
+        changed = client.put(
+            "/v1/network/application",
+            headers={**headers, "Idempotency-Key": "access"},
+            json={
+                "exposure": {
+                    "mode": "local",
+                    "bind_host": "127.0.0.1",
+                    "port": 18197,
+                    "public_url": None,
+                    "trusted_hosts": [],
+                    "proxy_hops": 0,
+                    "allow_insecure_remote": False,
+                },
+                "restart_if_running": True,
+            },
+        )
+        for stop in stops:
+            stop.join(10)
+    assert changed.status_code == 200, changed.json
+    assert ended and not any(ended)
 
 
 def test_failed_secondary_never_reports_full_capacity(managed_client):
@@ -354,6 +412,7 @@ def test_install_startup_starts_all_selected_workers(tmp_path, count):
     supervisor.service_transition_guard = nullcontext
     execution = SimpleNamespace(
         supervisor=supervisor,
+        registry=application.registry,
         context=application.context,
         operation=SimpleNamespace(id="fixture"),
         plan=SimpleNamespace(desired={}),

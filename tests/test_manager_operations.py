@@ -80,7 +80,7 @@ def _registry(
 
 # These operations clone and activate files on disk. Windows CI can take more
 # than ten seconds even for the local fixture; this is not a cancellation SLA.
-def _wait(application, operation_id: str, timeout: float = 30):
+def _wait(application, operation_id: str, timeout: float = 90):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         operation = application.store.get_operation(operation_id)

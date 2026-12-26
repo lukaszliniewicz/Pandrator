@@ -6,7 +6,6 @@ import sys
 import tempfile
 import time
 import unittest
-from collections.abc import Iterable, Iterator
 from importlib import metadata
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
@@ -86,18 +85,13 @@ def _rows(path: Path) -> list[tuple[str, str, str]]:
         ).fetchall()
 
 
-def _in_submission_order(
-    futures: Iterable[concurrent.futures.Future],
-) -> Iterator[concurrent.futures.Future]:
-    return iter(list(futures))
-
-
 class _BreakingPool:
     """A pool of futures: answers every task but the failing ones."""
 
     def __init__(self, failing_calls: set[int]) -> None:
         self.failing_calls = failing_calls
         self.calls = 0
+        self.futures: list[concurrent.futures.Future] = []
 
     def __enter__(self) -> "_BreakingPool":
         return self
@@ -105,10 +99,20 @@ class _BreakingPool:
     def __exit__(self, *_exc_info) -> bool:
         return False
 
+    def shutdown(self, **_how) -> None:
+        pass
+
+    def wait(self, waiting, **_how):
+        """One answer at a time, in the order the tasks were given."""
+
+        first = min(waiting, key=self.futures.index)
+        return {first}, waiting - {first}
+
     def submit(self, _function, task):
         call = self.calls
         self.calls += 1
         future: concurrent.futures.Future = concurrent.futures.Future()
+        self.futures.append(future)
         if call in self.failing_calls:
             future.set_exception(RuntimeError("a worker died"))
         else:
@@ -610,13 +614,14 @@ class NeMoNormalizerWorkerFallbackTests(unittest.TestCase):
         pool = _BreakingPool(failing_calls={1})
         with (
             patch("concurrent.futures.ProcessPoolExecutor", return_value=pool),
-            patch("concurrent.futures.as_completed", side_effect=_in_submission_order),
+            patch("concurrent.futures.wait", side_effect=pool.wait),
             self.assertLogs(level="WARNING") as logs,
         ):
             parallel = _normalized_with(text, 2)
 
         self.assertEqual(sequential, parallel)
         self.assertEqual(1, len(logs.records))
+        self.assertIn("(a worker died)", logs.output[0])
         self.assertIn("normalizing the remaining 12 segments here", logs.output[0])
 
     @patch("pandrator.logic.nemo_normalizer._get_normalizer")

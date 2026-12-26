@@ -453,6 +453,8 @@ def run_daemon(
             ),
         )
         application.attach_operation_queue(operation_engine)
+        # Before the operations: one that is resumed may use what is kept.
+        tidy_kept_downloads(layout, installed=False)
         operation_engine.start()
         # Looked for now, so the first page does not have to wait.
         application.computer.start()
@@ -490,8 +492,6 @@ def run_daemon(
             executable=identity.executable,
         )
         _atomic_descriptor(layout.descriptor, descriptor)
-
-        tidy_kept_downloads(layout, installed=False)
 
         def restore_desired_services() -> None:
             # Restoration reads durable running intent and can spawn services.

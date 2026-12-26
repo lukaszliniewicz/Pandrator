@@ -217,6 +217,9 @@ def create_api(
     ending_lock = threading.Lock()
     api_shutdown = shutdown_event if shutdown_event is not None else threading.Event()
     direct_starts: dict[str, DirectStartSignal] = {}
+    # Keys of requests to stop something that have no answer yet.
+    arrived: set[str] = set()
+    arrival_lock = threading.Lock()
     automation = ManagerAutomationService(
         application.store,
         manager_instance_id=str(application.instance_id or ""),
@@ -421,10 +424,18 @@ def create_api(
             )
         return response
 
-    def start_directly(service_id: str, action: str = "start") -> ManagedService:
-        """Start a service for a request; stopping it or the Manager ends the start."""
+    def start_directly(
+        service_id: str, action: str = "start", *, stoppable: bool = True
+    ) -> ManagedService:
+        """Start a service for a request; stopping it or the Manager ends the start.
 
-        signal = direct_starts[service_id] = DirectStartSignal(api_shutdown)
+        A start that is part of a larger change is not ``stoppable``: a stop
+        waits for the change, as it does for everything else.
+        """
+
+        signal = DirectStartSignal(api_shutdown)
+        if stoppable:
+            direct_starts[service_id] = signal
         try:
             return getattr(supervisor, action)(service_id, cancellation=signal)
         except CancellationRequested as error:
@@ -454,9 +465,10 @@ def create_api(
     ):
         """Answer a repeated request with the first answer.
 
-        ``before`` runs ahead of the lock, for a request that has not been
-        answered yet. It gets the direct starts that were running when the
-        request arrived: a later one is not this request's to end.
+        ``before`` runs ahead of the lock, once for each key: a repetition
+        that overtakes the answer must not act a second time. It gets the
+        direct starts that were running when the request arrived: a later one
+        is not this request's to end.
         """
 
         @wraps(handler)
@@ -474,8 +486,6 @@ def create_api(
                     ),
                     400,
                 )
-
-            running = dict(direct_starts) if before is not None else {}
 
             def redact(value):
                 if isinstance(value, dict):
@@ -499,30 +509,47 @@ def create_api(
                 "path": request.path,
                 "body": redact(request.get_json(silent=True)),
             }
-            if (
-                before is not None
-                and application.store.api_idempotency_result(key, request_payload) is None
-            ):
-                before(running)
-            with lock:
-                replay = application.store.api_idempotency_result(
-                    key,
-                    request_payload,
+
+            def answer():
+                with lock:
+                    replay = application.store.api_idempotency_result(
+                        key,
+                        request_payload,
+                    )
+                    if replay is not None:
+                        payload, status_code = replay
+                        return jsonify(payload), status_code
+                    result = make_response(handler(*args, **kwargs))
+                    if result.status_code < 400:
+                        payload = result.get_json(silent=True)
+                        if isinstance(payload, dict):
+                            application.store.record_api_idempotency(
+                                key,
+                                request_payload,
+                                payload,
+                                result.status_code,
+                            )
+                    return result
+
+            if before is None:
+                return answer()
+            with arrival_lock:
+                first = (
+                    key not in arrived
+                    and application.store.api_idempotency_result(key, request_payload)
+                    is None
                 )
-                if replay is not None:
-                    payload, status_code = replay
-                    return jsonify(payload), status_code
-                result = make_response(handler(*args, **kwargs))
-                if result.status_code < 400:
-                    payload = result.get_json(silent=True)
-                    if isinstance(payload, dict):
-                        application.store.record_api_idempotency(
-                            key,
-                            request_payload,
-                            payload,
-                            result.status_code,
-                        )
-                return result
+                if first:
+                    arrived.add(key)
+                running = dict(direct_starts)
+            if not first:
+                return answer()
+            try:
+                before(running)
+                return answer()
+            finally:
+                with arrival_lock:
+                    arrived.discard(key)
 
         return wrapped
 
@@ -1390,11 +1417,11 @@ def create_api(
         for specification in specifications:
             supervisor.replace_spec(specification)
 
-    def start_mcp_if_available() -> str | None:
+    def start_mcp_if_available(*, stoppable: bool = True) -> str | None:
         if supervisor.spec(PANDRATOR_MCP_SERVICE) is None:
             return None
         try:
-            start_directly(PANDRATOR_MCP_SERVICE)
+            start_directly(PANDRATOR_MCP_SERVICE, stoppable=stoppable)
         except Exception as error:
             logging.exception("Pandrator MCP could not be started")
             emit_application_event(
@@ -1406,14 +1433,14 @@ def create_api(
         return None
 
     @lifecycle_guard("start")
-    def start_application() -> dict:
+    def start_application(*, stoppable: bool = True) -> dict:
         emit_application_event("application.action_requested", "start")
         try:
             ensure_application_installed()
             refresh_application_specs()
             for service_id in PANDRATOR_WORKER_SERVICES:
                 if supervisor.spec(service_id) is not None:
-                    start_directly(service_id)
+                    start_directly(service_id, stoppable=stoppable)
         except Exception as error:
             emit_application_event(
                 "application.action_failed",
@@ -1427,7 +1454,7 @@ def create_api(
                 str(error) or "Pandrator could not be started.",
                 http_status=409,
             ) from error
-        mcp_error = start_mcp_if_available()
+        mcp_error = start_mcp_if_available(stoppable=stoppable)
         emit_application_event("application.started", "start", error=mcp_error)
         if application_environment is not None:
             application_environment.pop("PANDRATOR_OWNER_PASSWORD", None)
@@ -1763,7 +1790,8 @@ def create_api(
             if application_installed:
                 refresh_application_specs()
                 if was_running:
-                    start_application()
+                    # The owner's password may have changed by now.
+                    start_application(stoppable=False)
         except Exception:
             application_exposure_state["value"] = previous
             try:
