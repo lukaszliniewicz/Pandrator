@@ -40,9 +40,15 @@ def test_new_models_can_be_installed(model):
     assert model in MODEL_PACKAGES
 
 
-@pytest.mark.parametrize(
-    "model", ["chotu_tts_v0_3_f32", "gradium_phonon_40m_pl_q8_0", "yue2_rs_ftw_4_6b_q8_0"]
-)
+@pytest.mark.parametrize("language", ["pl", "nl", "ja", "multilingual"])
+def test_phonon_40m_speaks_with_its_one_voice(language):
+    model = f"gradium_phonon_40m_{language}_q8_0"
+    assert model in MODEL_PACKAGES
+    assert AUDIO_CPP_MODEL_PRESETS[model] == ["default"]
+    assert package_metadata(model)["license"]["commercial_use"] == "noncommercial"
+
+
+@pytest.mark.parametrize("model", ["chotu_tts_v0_3_f32", "yue2_rs_ftw_4_6b_q8_0"])
 def test_models_held_back_are_not_offered(model):
     assert model not in MODEL_PACKAGES
 

@@ -35806,8 +35806,8 @@
         "url": "https://huggingface.co/gradium/phonon-40m-ar"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions.",
-        "status": "catalogued_only"
+        "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
@@ -36026,8 +36026,8 @@
         "url": "https://huggingface.co/gradium/phonon-40m-fi"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions.",
-        "status": "catalogued_only"
+        "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
@@ -36246,8 +36246,8 @@
         "url": "https://huggingface.co/gradium/phonon-40m-fr"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions.",
-        "status": "catalogued_only"
+        "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
@@ -36466,8 +36466,8 @@
         "url": "https://huggingface.co/gradium/phonon-40m-hi"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions.",
-        "status": "catalogued_only"
+        "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
@@ -36686,8 +36686,8 @@
         "url": "https://huggingface.co/gradium/phonon-40m-it"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions.",
-        "status": "catalogued_only"
+        "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
@@ -36906,8 +36906,8 @@
         "url": "https://huggingface.co/gradium/phonon-40m-ja"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions.",
-        "status": "catalogued_only"
+        "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
@@ -37126,8 +37126,8 @@
         "url": "https://huggingface.co/gradium/phonon-40m-ko"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions.",
-        "status": "catalogued_only"
+        "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
@@ -37363,8 +37363,8 @@
         "url": "https://huggingface.co/gradium/phonon-40m-multilingual"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions.",
-        "status": "catalogued_only"
+        "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
@@ -37587,8 +37587,8 @@
         "url": "https://huggingface.co/gradium/phonon-40m-nl"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions.",
-        "status": "catalogued_only"
+        "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
@@ -37807,8 +37807,8 @@
         "url": "https://huggingface.co/gradium/phonon-40m-no"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions.",
-        "status": "catalogued_only"
+        "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
@@ -38027,8 +38027,8 @@
         "url": "https://huggingface.co/gradium/phonon-40m-pl"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions.",
-        "status": "catalogued_only"
+        "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",
@@ -38247,8 +38247,8 @@
         "url": "https://huggingface.co/gradium/phonon-40m-sv"
       },
       "package_availability": {
-        "reason": "It is catalogued only: a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions.",
-        "status": "catalogued_only"
+        "reason": "Available through Pandrator Manager; installation and a compatible runtime are required.",
+        "status": "installable"
       },
       "pandrator_features": {
         "acoustic_verification": "not_tested",

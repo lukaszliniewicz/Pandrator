@@ -171,6 +171,13 @@ Speech routes added in 0.9.3 include English Phonon, seven-language
 Ming 3.0 TTS, XTTS v2 and experimental English/Chinese Ming 3.0 Audio. XTTS needs
 a linked WAV reference and uses the non-commercial Coqui Public Model License.
 Phonon uses a preset latent voice and cannot clone a reference recording.
+Besides the English 31M there is Phonon 40M, one small download (about 0.1 GB) per
+language: Arabic, Dutch, Finnish, French, Hindi, Italian, Japanese, Korean, Norwegian,
+Polish and Swedish, and one for English, French, German, Spanish and Portuguese
+together. The 40M models are for non-commercial use (CC BY-NC 4.0). Pandrator
+downloads audio.cpp's converted copies, so you need no Hugging Face account; the
+[makers' own pages](https://huggingface.co/collections/gradium/phonon) ask you to
+sign in.
 Ming TTS accepts one conditioning mode per request: directions, a preset, basic
 controls, emotion or dialect; its pace control is categorical.
 
@@ -214,8 +221,7 @@ so its passages are kept to about 180 characters. Chatterbox gained Mandarin; it
 Japanese is left out because kanji need a dictionary the published package lacks.
 
 Some new packages are listed but not offered. Chotu-TTS runs on audio.cpp's CPU
-backend only, and the backend is one setting for all models of a server. The other
-languages of Phonon 40M are gated and non-commercial like the French one. The first
+backend only, and the backend is one setting for all models of a server. The first
 version of YuE2-RS-FTW-4.6B, a music model, is left out because version 2 is offered
 (see [choosing a sound or music model](../reference/sound-and-music-models.md)).
 
@@ -226,10 +232,8 @@ Mini joins the Kitten family with fifteen languages and 113 language-qualified
 voices: a voice speaks only its own language, so Pandrator refuses a mismatched
 pair, and Japanese text needs phonemes it cannot prepare. PocketTTS Greek is a
 community fine-tune with one voice, Eleni; English voices and reference clones
-from the other PocketTTS packages do not carry over. Two listed packages are not
-offered: Phonon 40M French and Multilingual are CC-BY-NC-4.0 checkpoints upstream
-gates behind access conditions, and Qwen3-TTS 0.6B CustomVoice keeps its GGUF
-files in a third party's repository.
+from the other PocketTTS packages do not carry over. Qwen3-TTS 0.6B CustomVoice is
+listed but not offered, because it keeps its GGUF files in a third party's repository.
 
 ### Drama 3
 

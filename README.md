@@ -238,7 +238,7 @@ settings. You can switch models or add more later. Available families include:
 | **PocketTTS** | Preset voices and reference-voice cloning. | Separate English, French, German, Italian, Portuguese, and Spanish checkpoints; choose the one for your text. |
 | **FireRedTTS3 Base** | Experimental reference-voice cloning. | 24 listed languages, including English, Mandarin Chinese, Cantonese, Japanese, Korean, Polish, and Dutch. |
 | **BreezeTTS 2** | Voice design, generation from saved designs, and reference-voice cloning. | English and Mandarin Chinese; open weights and self-hosted outputs are for non-commercial use. |
-| **Phonon** | Preset voices; no reference cloning. | English. |
+| **Phonon** | One preset voice per model; no reference cloning. Very small and light; the 40M models are for non-commercial projects. | English (31M); Arabic, Dutch, Finnish, French, Hindi, Italian, Japanese, Korean, Norwegian, Polish, Swedish, and one model for English, French, German, Spanish and Portuguese (40M). |
 | **Ming 3.0 TTS** | Presets, directions and model-specific delivery controls. | Seven languages; the separate experimental Ming Audio route covers English and Chinese. |
 | **Libra-TTS** | Eight ready-made voices, each speaking every language. | English, German, French, Spanish, Italian, Portuguese, Russian, Arabic, Hindi, Punjabi, Bengali, Urdu, Indonesian, Mandarin Chinese, Japanese, Korean. |
 | **Reverb-TTS** | Very fast ready-made voices, and cloning with a matching transcript, for non-commercial projects. | English, German, French, Spanish, Italian, Polish, Portuguese. |
