@@ -1009,17 +1009,10 @@ def split_into_sentences(text, language, tts_service):
     # also covers audio.cpp/Qwen/Fish providers and offline Sat fallback.
     if normalized_language.startswith("zh"):
         return split_chinese_sentences(text)
-    if normalized_language == "ja":
+    if normalized_language.split("-")[0] == "ja":
         return hasami.segment_sentences(text)
 
-    if tts_service in {"XTTS", "Voxtral", "Kokoro", "Magpie", "OpenAI", "Google Gemini", "Gemini", "Custom", "OpenAI-Compatible"}:
-        if normalized_language in {"zh", "zh-cn"}:
-            return split_chinese_sentences(text)
-        elif normalized_language.startswith("ja"):
-            return hasami.segment_sentences(text)
-        else:
-            return _split_with_sentence_splitter(text, normalized_language)
-    elif tts_service == "Silero":
+    if tts_service == "Silero":
         from .tts_handler import normalize_silero_language_code
 
         normalized_silero = normalize_silero_language_code(language)
@@ -1033,7 +1026,7 @@ def split_into_sentences(text, language, tts_service):
         )
         return _split_with_sentence_splitter(text, simple_lang)
 
-    return _split_with_sentence_splitter(text, "en")
+    return _split_with_sentence_splitter(text, normalized_language)
 
 def split_chinese_sentences(text):
     positions = sorted({offset for offset, kind in natural_split_candidates(text, "zh") if kind == "sentence"})

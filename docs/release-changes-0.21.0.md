@@ -37,6 +37,7 @@ Changes since [0.20.8](release-notes-0.20.8.md).
 - **OuteTTS.** With a voice recording longer than about ten seconds the model reads the recording's last words before every passage, and short passages failed on audio.cpp's length limit. Pandrator refuses a recording over twelve seconds and says why.
 - **No longer offered,** because the result is not speech with audio.cpp 0.9.9: LongCat's F16 version (its Q8 version reads well and takes its place at the next change of models), and XTTS v2 through audio.cpp in Chinese, Japanese and Korean. The separate XTTS service keeps those languages.
 - **Reading rules for numbers and dates.** NeMo gives some languages' files another language's name, so Hindi could replace English rules and Japanese Chinese ones. Each language has a folder of its own now, and its rules are built once more at the next preparation, which takes up to a minute.
+- **Finding sentences without the model.** When the sentence model cannot be loaded, rules find the sentences. With audio.cpp and some other services these were the English rules for every language, so a Polish or German sentence ended after "prof." or "z. B.".
 - **Supertonic** gets plain quotation marks in place of German, French and curly ones, on which it fails. Your text and captions keep theirs.
 - **The first preparation in a language** says that it is building the reading rules, and does so in a process of its own, so that nothing else stands still.
 - **Pocket TTS voices** show the language of their package.
