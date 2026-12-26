@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
 
 from .model_acquisition import require_model_acquisition
+from .preparation_control import raise_if_stopped, report_wait
 
 __all__ = [
     "WTPSPLIT_MODEL",
@@ -22,21 +24,93 @@ _TOKENIZER_REPOSITORY = "facebookAI/xlm-roberta-base"
 _MODEL_FILENAME = "model_optimized.onnx"
 _CONFIG_FILENAME = "config.json"
 _TOKENIZER_FILENAME = "tokenizer.json"
+_WORTH_REPORTING_BYTES = 20_000_000
 _INCOMPLETE_CACHE_MESSAGE = "The sentence segmentation model cache is incomplete."
+
+
+def _default_cache() -> Path | None:
+    """Hugging Face's own folder in the user's profile.
+
+    The Manager gives Pandrator a folder inside the installation. A model that
+    an earlier version downloaded is still here, and is used from here.
+    """
+    try:
+        return Path.home() / ".cache" / "huggingface" / "hub"
+    except RuntimeError:
+        return None
 
 
 def try_to_load_from_cache(*, repo_id: str, filename: str) -> object:
     from huggingface_hub import _CACHED_NO_EXIST
     from huggingface_hub import try_to_load_from_cache as load_from_cache
 
-    cached = load_from_cache(repo_id=repo_id, filename=filename)
-    return None if cached is _CACHED_NO_EXIST else cached
+    for cache_dir in (None, _default_cache()):
+        cached = load_from_cache(repo_id=repo_id, filename=filename, cache_dir=cache_dir)
+        if cached is not None and cached is not _CACHED_NO_EXIST:
+            return cached
+    return None
 
 
-def hf_hub_download(*, repo_id: str, filename: str, revision: str | None = None) -> str:
+def hf_hub_download(
+    *,
+    repo_id: str,
+    filename: str,
+    revision: str | None = None,
+    cache_dir: Path | None = None,
+) -> str:
+    """Download a file, saying how far it is; a cancelled job does not wait for it.
+
+    The transfer cannot be interrupted from outside. It goes on in its own
+    thread, so the next preparation finds the file, or waits for the rest of it.
+    """
     from huggingface_hub import hf_hub_download as download
+    from huggingface_hub.utils.tqdm import tqdm
 
-    return download(repo_id=repo_id, filename=filename, revision=revision)
+    received = {"done": 0, "total": 0}
+
+    class Received(tqdm):
+        def __init__(self, *args, **kwargs):
+            received["done"] = int(kwargs.get("initial") or 0)
+            received["total"] = int(kwargs.get("total") or 0)
+            super().__init__(*args, **{**kwargs, "disable": True})
+
+        def update(self, n: float | None = 1) -> bool | None:
+            received["done"] += int(n or 0)
+            return super().update(n)
+
+    outcome: dict[str, str | BaseException] = {}
+
+    def transfer() -> None:
+        try:
+            outcome["path"] = download(
+                repo_id=repo_id,
+                filename=filename,
+                revision=revision,
+                cache_dir=cache_dir,
+                tqdm_class=Received,
+            )
+        except BaseException as error:
+            outcome["error"] = error
+
+    thread = threading.Thread(target=transfer, name="sentence-model-download", daemon=True)
+    thread.start()
+    reported = -1
+    while thread.is_alive():
+        thread.join(0.5)
+        raise_if_stopped()
+        total = received["total"]
+        step = received["done"] * 20 // total if total else 0
+        if total >= _WORTH_REPORTING_BYTES and step != reported:
+            reported = step
+            report_wait(
+                "Downloading the model that finds sentences "
+                f"({received['done'] // 1_000_000} of {total // 1_000_000} MB). "
+                "This happens once."
+            )
+    error = outcome.get("error")
+    if isinstance(error, BaseException):
+        raise error
+    return str(outcome["path"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +182,8 @@ def resolve_sentence_segmenter_assets() -> SentenceSegmenterAssets:
                 repo_id=_MODEL_REPOSITORY,
                 filename=_CONFIG_FILENAME,
                 revision=commit,
+                # Beside the model, whichever folder that is in.
+                cache_dir=model_directory.parents[2],
             ),
             _CONFIG_FILENAME,
         )

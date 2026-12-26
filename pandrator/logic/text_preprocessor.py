@@ -21,6 +21,7 @@ from .dubbing.text_units import (
     strip_latin_diacritics,
 )
 from .narration_packing import preserve_sentence_boundaries
+from .preparation_control import report_share
 
 CHUNK_SIZE = 20000
 CHAPTER_MARKER = "[[Chapter]]"
@@ -697,6 +698,7 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
     chunk_contains_cjk = contains_cjk(chunk)
 
     processed_sentences = []
+    characters_done = 0
 
     for block in _split_structural_text_blocks(chunk):
         if block["type"] == "chapter":
@@ -741,6 +743,10 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
         # can return a single list for text spanning blank lines, which makes
         # the boundary impossible to recover reliably after sentence appending.
         for paragraph_index, paragraph_text in enumerate(paragraph_texts):
+            report_share(
+                characters_done / len(chunk), "Splitting narration into processing chunks"
+            )
+            characters_done += len(paragraph_text)
             if paragraph_text.strip() == scene_gap_marker:
                 continue
 

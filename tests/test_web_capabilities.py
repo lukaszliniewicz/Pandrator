@@ -166,6 +166,19 @@ class CapabilityCacheTests(unittest.TestCase):
         },
     }
 
+    def test_an_engine_the_manager_installed_counts_as_installed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = prepare_web_test_data_root(Path(directory) / "data")
+            before = capabilities.probe_stable_capabilities(paths)["services"]
+            marker = Path(directory) / "services" / "kokoro" / "current.json"
+            marker.parent.mkdir(parents=True)
+            marker.write_text("{}", encoding="utf-8")
+            after = capabilities.probe_stable_capabilities(paths)["services"]
+
+        self.assertFalse(before["kokoro"])
+        self.assertTrue(after["kokoro"])
+        self.assertFalse(after["xtts"])
+
     def test_api_reuses_stable_probe_and_force_refreshes_explicitly(self):
         with tempfile.TemporaryDirectory() as directory:
             prepare_web_test_data_root(directory)

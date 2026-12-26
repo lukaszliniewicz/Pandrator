@@ -994,6 +994,8 @@ export type WorkflowStage = {
   resumable?: boolean;
   progress?: number | null;
   progress_basis?: 'job' | 'segments';
+  /** Cancelling was asked for; the work ends at its next safe point. */
+  canceling?: boolean;
   detail?: string | null;
   usage?: WorkflowUsage | null;
   run_metrics?: WorkflowRunMetrics | null;

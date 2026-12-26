@@ -12,6 +12,7 @@ from collections.abc import Callable
 from importlib import metadata
 
 from . import text_pipeline_cache
+from .preparation_control import PreparationStopped, raise_if_stopped
 
 NEMO_TEXT_NORMALIZATION_LANGUAGES = frozenset(
     {
@@ -200,7 +201,14 @@ def _build_grammars_in_child(language: str) -> None:
                 target=_write_grammars, args=(language, staging)
             )
             child.start()
-            child.join()
+            try:
+                while child.exitcode is None:
+                    child.join(0.5)
+                    raise_if_stopped()
+            except PreparationStopped:
+                child.terminate()
+                child.join()
+                raise
             if child.exitcode != 0:
                 logging.warning(
                     "Building the '%s' reading rules in another process failed "
@@ -212,6 +220,8 @@ def _build_grammars_in_child(language: str) -> None:
             built = os.path.join(staging, language)
             for name in os.listdir(built):
                 os.replace(os.path.join(built, name), os.path.join(cache_dir, name))
+    except PreparationStopped:
+        raise
     except Exception as exc:
         logging.warning(
             "Could not build the '%s' reading rules in another process (%s); "
@@ -246,6 +256,8 @@ def _get_normalizer(language: str, report: Callable[[str], None] | None = None):
             normalizer = _create_normalizer(language)
             if first_build and report is not None:
                 report("Normalizing narration text")
+        except PreparationStopped:
+            raise
         except Exception as exc:
             _FAILED_AT[language] = time.monotonic()
             logging.warning(
@@ -301,6 +313,8 @@ def _normalize_body_segment(normalize_core: Callable[[str], str], body: str) -> 
 
     try:
         normalized = normalize_core(core)
+    except PreparationStopped:
+        raise
     except _NormalizerUnavailable:
         return body
     except Exception as exc:
@@ -446,6 +460,13 @@ def _answers_in_workers(
             futures = {pool.submit(_worker_normalize, task): task for task in tasks}
             for future in concurrent.futures.as_completed(futures):
                 answers.update(zip(futures[future], future.result(), strict=True))
+                try:
+                    raise_if_stopped()
+                except PreparationStopped:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
+    except PreparationStopped:
+        raise
     except Exception as exc:
         logging.warning(
             "NeMo text normalization could not use worker processes (%s); "
@@ -555,6 +576,7 @@ def normalize_text_for_tts(
             normalize_core = cached
 
         for protected_piece in pieces:
+            raise_if_stopped()
             if protected_piece == _CHAPTER_MARKER or protected_piece.lstrip("\r\n") == "":
                 output.append(protected_piece)
                 continue

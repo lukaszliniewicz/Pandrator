@@ -7,7 +7,7 @@ import logging
 import shutil
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from importlib import import_module
 from pathlib import Path
@@ -15,6 +15,8 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import load_only
+
+from pandrator.logic.preparation_control import PreparationStopped
 
 from .access.contracts import AccessDenied
 from .access.session_policy import SessionNotFound
@@ -690,11 +692,13 @@ def segment_narration(
     characters: Any,
     text_pipeline_cache_path: Path,
     progress_callback: Progress | None = None,
+    stopped: Callable[[], bool] = lambda: False,
 ) -> list[dict[str, Any]]:
     """Cut a cleaned text into the records Segment narration stores.
 
     The job and the count of the blocks a run would leave without audio both
     cut the text here. ``characters`` is the cast supplied markup is read with.
+    Raises ``PreparationStopped`` once ``stopped`` answers yes.
     """
     if supplied_markup:
         from pandrator.logic.speech_markup import parse_speech_markup
@@ -718,11 +722,16 @@ def segment_narration(
         ]
 
     from pandrator.logic import text_pipeline_cache
+    from pandrator.logic.preparation_control import preparation_control
     from pandrator.logic.text_preprocessor import preprocess_text
+
+    def report(message: str, share: float) -> None:
+        if progress_callback is not None:
+            progress_callback(0.2 + 0.7 * share, message)
 
     text_cache = text_pipeline_cache.TextPipelineCache(text_pipeline_cache_path)
     try:
-        with text_pipeline_cache.using(text_cache):
+        with text_pipeline_cache.using(text_cache), preparation_control(stopped, report):
             return preprocess_text(
                 text,
                 {
@@ -857,19 +866,23 @@ def prepare_text(
                 source_artifact_id,
                 require_metadata=requires_source_metadata,
             )
-    prepared = segment_narration(
-        text=text,
-        source_path=source_path,
-        settings=settings,
-        captured_tts=captured_tts,
-        budget=budget,
-        source_language=source_language,
-        workflow_kind=record.workflow_kind,
-        supplied_markup=supplied_markup,
-        characters=characters,
-        text_pipeline_cache_path=context.paths.text_pipeline_cache,
-        progress_callback=scaled_progress,
-    )
+    try:
+        prepared = segment_narration(
+            text=text,
+            source_path=source_path,
+            settings=settings,
+            captured_tts=captured_tts,
+            budget=budget,
+            source_language=source_language,
+            workflow_kind=record.workflow_kind,
+            supplied_markup=supplied_markup,
+            characters=characters,
+            text_pipeline_cache_path=context.paths.text_pipeline_cache,
+            progress_callback=scaled_progress,
+            stopped=cancel_event.is_set,
+        )
+    except PreparationStopped:
+        return {}
     if cancel_event.is_set():
         return {}
     segment_lengths = [

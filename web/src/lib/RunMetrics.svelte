@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { WorkflowStage } from './api-models';
   import ParameterLabel from './ParameterLabel.svelte';
   import {
@@ -19,6 +20,13 @@
     now = Date.now();
     const timer = window.setInterval(() => (now = Date.now()), 1000);
     return () => window.clearInterval(timer);
+  });
+  // When the progress last moved, as far as this page has seen.
+  let moved = $state({ progress: null as number | null, at: Date.now() });
+  $effect(() => {
+    const progress = stage.progress ?? null;
+    if (untrack(() => moved.progress) !== progress)
+      moved = { progress, at: Date.now() };
   });
   const elapsed = $derived.by(() => {
     const metrics = stage.run_metrics;
@@ -42,7 +50,8 @@
   const remaining = $derived(
     estimatedRemaining(
       elapsed,
-      stage.progress_basis === 'segments' ? null : stage.progress
+      stage.progress_basis === 'segments' ? null : stage.progress,
+      Math.max(0, (now - moved.at) / 1000)
     )
   );
 </script>

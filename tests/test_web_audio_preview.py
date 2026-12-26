@@ -660,6 +660,18 @@ class AudioPreviewTests(unittest.TestCase):
         self.assertEqual(0.64, active_stage["progress"])
         self.assertEqual("job", active_stage["progress_basis"])
         self.assertEqual("Pausing after current block", active_stage["detail"])
+        self.assertIs(active_stage["canceling"], False)
+
+        with self.database.session() as session:
+            session.get(Job, job.id).status = "cancel_requested"
+        canceling = self.app.extensions["pandrator"]["workflows"].snapshot(
+            self.session.id
+        )
+        canceling_stage = next(
+            item for item in canceling["stages"] if item["key"] == "generate_audio"
+        )
+        self.assertEqual("running", canceling_stage["status"])
+        self.assertIs(canceling_stage["canceling"], True)
 
         with self.database.session() as session:
             run = session.get(GenerationRun, run.id)

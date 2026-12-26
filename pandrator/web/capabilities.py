@@ -338,6 +338,11 @@ def probe_stable_capabilities(paths: DataPaths) -> dict[str, Any]:
         "kokoro": _exists(paths, "Kokoro-FastAPI/api/src/main.py"),
         "rvc": _exists(paths, "rvc-python/run.bat", "rvc-python/pixi.toml"),
         "chatterbox": _exists(paths, "chatterbox/pixi.toml", "chatterbox-fastapi/pixi.toml"),
+        # The Manager's engines, beside the data folder: one marker for each.
+        **{
+            marker.parent.name: True
+            for marker in (paths.root.parent / "services").glob("*/current.json")
+        },
     }
     return {
         "ffmpeg": {

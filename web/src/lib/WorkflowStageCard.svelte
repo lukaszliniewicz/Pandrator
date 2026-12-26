@@ -70,7 +70,7 @@
     ontoggle: (enabled: boolean) => void;
     onrun: () => void;
     onresume: () => void;
-    oncancel: () => void;
+    oncancel: () => void | Promise<void>;
     onselect: (artifactId: string) => void;
     onpreview: () => void;
     onclear: () => void;
@@ -266,6 +266,18 @@
     const version = disclosureSelected.version;
     return `Selected${typeof version === 'number' ? ` v${version}` : ''} · ${identity}`;
   });
+  // From the click until the server reports it, and then until the work ends.
+  let cancelAsked = $state(false);
+  const canceling = $derived(cancelAsked || Boolean(stage.canceling));
+  const cancelLabel = $derived(canceling ? 'Canceling...' : 'Cancel');
+  const requestCancel = async () => {
+    cancelAsked = true;
+    try {
+      await oncancel();
+    } finally {
+      cancelAsked = false;
+    }
+  };
   const toggleDisclosure = () => {
     disclosureUserExpanded = !disclosureExpanded;
   };
@@ -293,7 +305,8 @@
       {#if stage.status === 'running'}<button
           type="button"
           class="btn btn-sm"
-          onclick={oncancel}>Cancel</button
+          disabled={canceling}
+          onclick={requestCancel}>{cancelLabel}</button
         >
       {:else if stage.executable && (!stage.toggle || (stage.enabled && !stage.toggle_only)) && (workspaceMode === 'review' || stage.key === 'export' || stage.status === 'failed')}
         <button
@@ -655,9 +668,10 @@
           {#if !stage.toggle_only && stage.enabled}
             {#if stage.status === 'running'}
               <button
-                onclick={oncancel}
-                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-red-500"
-                >Cancel</button
+                onclick={requestCancel}
+                disabled={canceling}
+                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+                >{cancelLabel}</button
               >
             {:else}
               <button
@@ -698,9 +712,10 @@
           {#if workspaceMode === 'review' || stage.key === 'export' || stage.status === 'failed'}
             {#if stage.status === 'running'}
               <button
-                onclick={oncancel}
-                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-red-500"
-                >Cancel</button
+                onclick={requestCancel}
+                disabled={canceling}
+                class="rounded-xl border border-red-400/50 px-4 py-2.5 text-sm font-semibold text-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+                >{cancelLabel}</button
               >
             {:else}
               <button

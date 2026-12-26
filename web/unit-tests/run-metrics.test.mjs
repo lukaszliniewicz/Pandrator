@@ -32,6 +32,16 @@ test('ETA waits for useful progress, remains approximate and handles the final p
   assert.equal(estimatedRemaining(120, 1), 'Finishing…');
 });
 
+test('while a step lasts the estimate counts down instead of growing', () => {
+  // A quarter done after 100 s, then nothing moves.
+  assert.equal(estimatedRemaining(100, 0.25, 0), 'About 5m');
+  assert.equal(estimatedRemaining(200, 0.25, 100), 'About 3m');
+  assert.equal(estimatedRemaining(380, 0.25, 280), 'Under a minute');
+  assert.equal(estimatedRemaining(500, 0.25, 400), 'Estimating…');
+  // Known only for the few seconds before the step began.
+  assert.equal(estimatedRemaining(300, 0.25, 295), 'Estimating…');
+});
+
 test('missing prices stay distinct from a known zero price', () => {
   assert.equal(formatRunCost(null), 'not metered');
   assert.equal(formatRunCost(0), '$0.00');
