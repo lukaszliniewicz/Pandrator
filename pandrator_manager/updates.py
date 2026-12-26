@@ -22,7 +22,7 @@ from dulwich import porcelain
 from packaging.version import InvalidVersion, Version
 
 from ._version import __version__
-from .components.audiocpp import AUDIO_CPP_VERSION
+from .components.audiocpp import AUDIO_CPP_VERSION, tools_missing
 from .components.crispasr import CRISPASR_VERSION
 from .components.slots import active_component_path
 from .context import ManagerContext
@@ -33,6 +33,8 @@ from .tls import dulwich_config_with_ca
 KEEP = timedelta(hours=12)
 # A source that gave no answer is left alone for a while; pages do not wait for it.
 _PAUSE_AFTER_FAILURE = timedelta(minutes=5)
+# Somebody who asks again sooner gets the answer just received.
+_PAUSE_BETWEEN_REFRESHES = timedelta(minutes=1)
 _ASK_SECONDS = 20.0
 _RELEASE_TAG = re.compile(rb"^refs/tags/v\.?(\d+\.\d+\.\d+)$")
 _INSTALLED = {ComponentState.PRESENT.value, ComponentState.DEGRADED.value}
@@ -86,7 +88,12 @@ def _component_newer(context: ManagerContext, item: dict[str, Any]) -> bool | No
     definition = item["definition"]
     revision = str(item["inspection"].get("installed_revision") or "")
     if definition["id"] == "audio_cpp":
-        return bool(revision) and AUDIO_CPP_VERSION not in revision
+        active = active_component_path(context.layout, "audio_cpp")
+        return bool(revision) and (
+            AUDIO_CPP_VERSION not in revision
+            # An update brings the command-line program it was installed without.
+            or (active is not None and tools_missing(context, active))
+        )
     if definition["id"] == "crispasr":
         active = active_component_path(context.layout, "crispasr")
         if active is None:
@@ -167,13 +174,16 @@ class UpdateCheck:
             waited_for = []
             for name in self._sources:
                 asked = self._asked_at.get(name)
-                if not refresh and (
-                    self._recent(kept.get(name))
-                    or (asked is not None and self._now() - asked < _PAUSE_AFTER_FAILURE)
-                ):
-                    continue
+                pause = _PAUSE_BETWEEN_REFRESHES if refresh else _PAUSE_AFTER_FAILURE
+                resting = asked is not None and self._now() - asked < pause
                 done = self._lookups.get(name)
-                if done is None or done.is_set():
+                looking = done is not None and not done.is_set()
+                if refresh:
+                    if resting and not looking:
+                        continue
+                elif resting or self._recent(kept.get(name)):
+                    continue
+                if done is None or not looking:
                     # Daemon threads: one that hangs does not hold up the
                     # Manager's end, and is asked again only once it has ended.
                     done = self._lookups[name] = threading.Event()

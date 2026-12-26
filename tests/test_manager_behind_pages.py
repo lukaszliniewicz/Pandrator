@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import subprocess
 import threading
+import time
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -423,8 +424,12 @@ def test_updates_are_kept_and_survive_a_lost_connection(application):
     assert first["manager"]["newer"] is True and first["manager"]["recent"] is True
     assert first["manager"]["checked_at"].endswith("Z")
     assert client.get("/v1/updates", headers=headers).get_json() == first
+    # Asking again at once gets the answer just received.
+    assert client.get("/v1/updates?refresh=1", headers=headers).get_json() == first
     assert len(calls) == 2
-    latest = client.get("/v1/updates?refresh=1", headers=headers).get_json()
+    later = time.time() + 90
+    with mock.patch.object(type(application.context.clock), "time", lambda _self: later):
+        latest = client.get("/v1/updates?refresh=1", headers=headers).get_json()
     assert len(calls) == 4
 
     application.updates = _checking(application, pandrator=_offline, manager=_offline)
@@ -473,9 +478,11 @@ def test_only_another_version_makes_a_component_newer(application):
             "inspection": {"state": "present", "installed_revision": revision},
         }
 
-    for revision, expected in (
-        (f"audio-cpp-{AUDIO_CPP_VERSION}-cpu-x", False),
-        ("audio-cpp-0.9.1-cpu-x", True),
+    current = f"audio-cpp-{AUDIO_CPP_VERSION}-cuda-x"
+    for revision, without_tools, expected in (
+        (current, False, False),
+        ("audio-cpp-0.9.1-cuda-x", False, True),
+        (current, True, True),
     ):
         check = updates.UpdateCheck(
             application.context,
@@ -483,7 +490,13 @@ def test_only_another_version_makes_a_component_newer(application):
             pandrator_release=lambda: None,
             manager_release=lambda: None,
         )
-        assert check.read()["components"] == {"audio_cpp": {"newer": expected}}
+        with (
+            mock.patch.object(
+                updates, "active_component_path", return_value=application.context.layout.root
+            ),
+            mock.patch.object(updates, "tools_missing", return_value=without_tools),
+        ):
+            assert check.read()["components"] == {"audio_cpp": {"newer": expected}}
 
 
 def test_release_tags_of_the_repository_are_read(application):

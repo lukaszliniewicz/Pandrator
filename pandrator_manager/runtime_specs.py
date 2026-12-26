@@ -96,8 +96,11 @@ def pixi_environment(layout: WorkspaceLayout) -> dict[str, str]:
     """Keep Pixi's packages in the chosen folder, not in the user's profile.
 
     On Windows the profile is on drive C:, and Pixi can only link a package into
-    an environment on the same drive; elsewhere it copies every file.
+    an environment on the same drive; elsewhere it copies every file. A place
+    the user has chosen stays.
     """
+    if os.environ.get("PIXI_CACHE_DIR") or os.environ.get("RATTLER_CACHE_DIR"):
+        return {}
     return {"PIXI_CACHE_DIR": str(layout.cache / "pixi")}
 
 
@@ -135,11 +138,8 @@ def application_pixi_environment(layout: WorkspaceLayout) -> dict[str, str]:
     """The same for Pandrator, which used the profile until Manager 0.9.37.
 
     Where its packages came from there and lie on the same drive, moving them
-    gains nothing and would download them all once more, so they stay. So does
-    a place the user has chosen.
+    gains nothing and would download them all once more, so they stay.
     """
-    if os.environ.get("PIXI_CACHE_DIR") or os.environ.get("RATTLER_CACHE_DIR"):
-        return {}
     for version in layout.app_versions.glob("*"):
         source = _package_source(version / ".pixi" / "envs" / "default")
         if source is None or source.is_relative_to(layout.cache):

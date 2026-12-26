@@ -535,9 +535,8 @@ def create_api(
                 return answer()
             with arrival_lock:
                 first = (
-                    key not in arrived
-                    and application.store.api_idempotency_result(key, request_payload)
-                    is None
+                    application.store.api_idempotency_result(key, request_payload) is None
+                    and key not in arrived
                 )
                 if first:
                     arrived.add(key)

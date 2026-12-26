@@ -249,6 +249,16 @@ class EndingAStartTests(_FixtureEngine):
             shutdown_event=self.closing,
         )
         self.answers: dict[str, tuple[int, dict]] = {}
+        self.looked_up: list[str] = []
+        answered = self.application.store.api_idempotency_result
+
+        def look_up(key: str, payload: dict):
+            self.looked_up.append(key)
+            return answered(key, payload)
+
+        self.enterContext(
+            mock.patch.object(self.application.store, "api_idempotency_result", look_up)
+        )
         self.starting = self._post("start", "/v1/runtime/start", {"service_ids": ["tts.fixture"]})
         deadline = time.monotonic() + 10
         while not any(s.process for s in self.application.store.list_services()):
@@ -270,6 +280,15 @@ class EndingAStartTests(_FixtureEngine):
         self.addCleanup(self.closing.set)
         return thread
 
+    def _let_arrive(self, key: str, times: int = 1) -> None:
+        """Until a request has been looked at; what it ends, it ends right after."""
+
+        deadline = time.monotonic() + 20
+        while self.looked_up.count(key) < times:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        time.sleep(0.5)
+
     def test_cancelling_and_closing_do_not_wait_for_the_start(self) -> None:
         with mock.patch.object(self.application.store, "request_cancellation") as cancel:
             for key, path in (
@@ -289,7 +308,7 @@ class EndingAStartTests(_FixtureEngine):
         (service,) = self.application.store.list_services()
         assert service.process is not None
         self._post("other", "/v1/application/stop")
-        time.sleep(0.5)
+        self._let_arrive("other")
         self.assertTrue(self.starting.is_alive())
 
         self._post("stop", "/v1/runtime/stop", {"service_ids": ["fixture"]}).join(20)
@@ -304,7 +323,7 @@ class EndingAStartTests(_FixtureEngine):
         self._post(
             "stop", "/v1/runtime/stop", {"service_ids": ["tts.fixture", "no-such-engine"]}
         )
-        time.sleep(1)
+        self._let_arrive("stop")
         self.assertTrue(self.starting.is_alive())
 
     def test_a_stop_ends_only_what_ran_when_it_arrived(self) -> None:
@@ -337,8 +356,9 @@ class EndingAStartTests(_FixtureEngine):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.02)
 
+        times = self.looked_up.count("stop") + 1
         self._post("stop", "/v1/runtime/stop", body)
-        time.sleep(1)
+        self._let_arrive("stop", times)
         self.assertTrue(again.is_alive())
 
     def test_closing_the_manager_ends_the_start(self) -> None:
@@ -397,6 +417,9 @@ class CachesInTheChosenFolderTests(unittest.TestCase):
         for name in ("PIXI_CACHE_DIR", "RATTLER_CACHE_DIR"):
             with self.subTest(name=name), mock.patch.dict(os.environ, {name: "/somewhere"}):
                 self.assertIsNone(self._package_folder())
+                self.assertNotIn(
+                    "PIXI_CACHE_DIR", silero_runtime_spec(self.layout).environment
+                )
 
     def test_packages_and_models_stay_in_the_chosen_folder(self) -> None:
         folder, layout = self.layout.root, self.layout
