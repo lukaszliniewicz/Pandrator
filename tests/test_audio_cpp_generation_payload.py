@@ -10,6 +10,7 @@ import pytest
 from pandrator.logic import audio_cpp_generation_models as registry
 from pandrator.logic import audio_cpp_generation_payload as payload
 from pandrator.logic import audio_cpp_sfx as sfx
+from pandrator.logic.audio_cpp_inventory_data import inventory
 
 
 def _request(model_id: str, **extra):
@@ -363,7 +364,7 @@ def test_yue2_compiles_instrumental_and_lyric_routes_without_generic_text():
     assert "--lyrics" not in argv
     options = _option_values(argv)
     assert options["style"] == ["A bright piano melody"]
-    assert options["steps"] == ["8"]
+    assert options["num_inference_steps"] == ["8"]
     assert options["semantic_max_tokens"] == ["201"]
     assert options["semantic_min_tokens"] == ["200"]
     assert "duration_seconds" not in options
@@ -375,9 +376,50 @@ def test_yue2_compiles_instrumental_and_lyric_routes_without_generic_text():
 
     vocal = sfx.validate_request(_request("yue2_main_bf16", lyrics="A separate vocal line"))
     vocal_argv = payload.build_argv("audiocpp_cli", vocal, "/cache/yue2", "/out.wav")
+    # The larger model's values are its own.
+    assert _option_values(vocal_argv)["num_inference_steps"] == ["8"]
+    assert "semantic_penalty_window" not in _option_values(vocal_argv)
     assert vocal_argv[vocal_argv.index("--lyrics") + 1] == "A separate vocal line"
     assert "--text" not in vocal_argv
     assert _option_values(vocal_argv)["style"] == ["A bright piano melody"]
+
+
+def test_yue2_ftw_runs_from_its_one_file_with_its_makers_settings():
+    request = sfx.validate_request(
+        _request("yue2_rs_ftw_4_6b_v2_q8_0", lyrics="[Verse] A line", duration_seconds=12)
+    )
+    argv = payload.build_argv("audiocpp_cli", request, "/cache/ftw.gguf", "/out.wav")
+    assert argv[argv.index("--model") + 1] == "/cache/ftw.gguf"
+    # The 3B's options name files this package does not have.
+    assert "--session-option" not in argv
+    options = _option_values(argv)
+    assert options["guidance_scale"] == ["2.4"]
+    assert options["lyrics_guidance_scale"] == ["1.6"]
+    assert options["semantic_temperature"] == ["0.92"]
+    assert options["semantic_repetition_penalty"] == ["1.3"]
+    assert options["semantic_penalty_window"] == ["100"]
+    assert options["num_inference_steps"] == ["32"]
+    assert options["semantic_max_tokens"] == ["300"]
+
+    with pytest.raises(ValueError, match="instrumental"):
+        sfx.validate_request(
+            _request("yue2_rs_ftw_4_6b_v2_q8_0", parameters={"instrumental": True})
+        )
+
+
+def test_every_option_sent_is_one_the_model_declares():
+    # audio.cpp ignores an option it does not know: YuE2 and MiniMax-H3 were
+    # sent "steps" for "num_inference_steps", and the setting did nothing.
+    families = {row["id"]: row["options"] for row in inventory()["families"]}
+    # ACE-Step's parser reads this second name for "lm_guidance_scale".
+    undeclared_names = {("ace_step", "lm_cfg_scale")}
+    for model in registry.all_models():
+        lyrics = {"lyrics": "[Verse] A line"} if model.supports_lyrics else {}
+        request = sfx.validate_request(_request(model.id, kind=model.kinds[0], **lyrics))
+        argv = payload.build_argv("audiocpp_cli", request, "/cache/model", "/out.wav")
+        declared = {option["name"] for option in families[model.family]["request"]}
+        for name in _option_values(argv):
+            assert name in declared or (model.family, name) in undeclared_names, (model.id, name)
 
 
 @pytest.mark.parametrize("model_id", ("yue2_main_bf16", "yue2_main_q8_0", "yue2_main_q4_0"))
@@ -448,7 +490,7 @@ def test_minimax_h3_uses_exact_dit_rounds_frame_budget_and_never_requests_video(
     options = _option_values(argv)
     assert options["num_frames"] == [str(frames)]
     assert options["return_video"] == ["false"]
-    assert options["steps"] == ["50"]
+    assert options["num_inference_steps"] == ["50"]
     assert options["flow_shift"] == ["12"]
     assert options["audio_flow_shift"] == ["3"]
     assert "video" not in options

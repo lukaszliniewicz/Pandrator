@@ -743,7 +743,7 @@
                 Uses the instrumental adapter with full score planning.
                 {#if appState.isAdministrator}First use downloads about {Math.ceil(
                     selectedModel.instrumental_adapter.size_bytes / 1_000_000
-                  )} MB, shared across YuE2 models.
+                  )} MB, shared across the YuE2 3B models.
                 {:else}Ask an administrator to prepare the adapter if it is
                   missing.{/if}
                 <a

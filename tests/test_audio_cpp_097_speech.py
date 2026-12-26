@@ -136,8 +136,6 @@ EXCLUDED_PACKAGES = (
     "qwen3_tts_0_6b_customvoice_q8_0",
     "yue2_rs_ftw_4_6b_bf16",
     "yue2_rs_ftw_4_6b_q8_0",
-    "yue2_rs_ftw_4_6b_v2_bf16",
-    "yue2_rs_ftw_4_6b_v2_q8_0",
 )
 
 
@@ -178,6 +176,23 @@ def test_excluded_packages_are_catalogued_only_on_both_sides():
         assert package_metadata(package_id)["package_availability"]["status"] == (
             "catalogued_only"
         )
+
+
+def test_yue2_ftw_carries_its_makers_licence():
+    # Every version of it is CC BY-NC-SA 4.0, unlike the 3B it grew from.
+    from pandrator.logic.audio_cpp_catalogue import package_metadata
+
+    for package_id, card in (
+        ("yue2_rs_ftw_4_6b_q8_0", "YuE2-RS-FTW-4.6B"),
+        ("yue2_rs_ftw_4_6b_v2_q8_0", "YuE2-RS-FTW-4.6B_v2"),
+        ("yue2_rs_ftw_4_6b_v2_bf16", "YuE2-RS-FTW-4.6B_v2"),
+    ):
+        assert package_metadata(package_id)["license"] == {
+            "name": "CC-BY-NC-SA-4.0",
+            "url": f"https://huggingface.co/goldhub/{card}",
+            "commercial_use": "noncommercial",
+        }
+    assert package_metadata("yue2_main_q8_0")["license"]["name"] == "CC-BY-NC-4.0"
 
 
 def test_phonon_40m_checkpoints_carry_their_own_licence_and_languages():

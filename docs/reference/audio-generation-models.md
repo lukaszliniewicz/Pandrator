@@ -30,11 +30,16 @@ MCP and HTTP requests identify the model with `model_id` and use these fields:
 Unsupported settings are rejected before generation starts. Optional settings
 use the selected model's defaults. The preview and saved candidate details show
 the resolved settings, so you can see which values were used.
+There is one exception. Up to Pandrator 0.20.8, YuE2 and MiniMax-H3 always ran with
+their starting number of inference steps, 8 and 50. A take made then with another
+number shows the number you asked for, and generating again from its settings now
+uses that number, so the result will differ.
 
 ### YuE2 instrumental mode
 
-Enable **Instrumental** on a YuE2 model to use the managed Mothersuperior AR
-adapter. The first generation downloads and verifies a 140 MB BF16 adapter;
+Enable **Instrumental** on a YuE2 3B model to use the managed Mothersuperior AR
+adapter. RS-FTW 4.6B has more layers than the adapter was made for, so it has no
+such switch. The first generation downloads and verifies a 140 MB BF16 adapter;
 the same cached adapter is reused across the BF16, Q8, and Q4 base models.
 The adapter uses full score planning and the `[instrumental]` lyrics marker.
 Turning the option off restores the ordinary lyrics field.

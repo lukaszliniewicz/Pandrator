@@ -59,6 +59,14 @@ _YUE2_IDS = {
     "yue2_main_q4_0": "yue2-3b-q4_0.gguf",
     "yue2_main_q8_0": "yue2-3b-q8_0.gguf",
 }
+# Ruach Studio's 38-layer version of YuE2-3B. Each file carries the VAE, the
+# tokenizer and the configuration, so it runs without the 3B's components.
+_YUE2_FTW_IDS = {
+    "yue2_rs_ftw_4_6b_v2_bf16": "yue2-rs-ftw-4.6b-v2-bf16.gguf",
+    "yue2_rs_ftw_4_6b_v2_q8_0": "yue2-rs-ftw-4.6b-v2-q8_0.gguf",
+}
+_YUE2_FTW_DIRECTORY = "rs-ftw-4.6b-v2"
+_YUE2_FTW_CARD = "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B_v2"
 _YUE2_SHARED_PATHS = frozenset(
     {
         "sidecars/yue2-model-config.json",
@@ -86,6 +94,7 @@ _H3_SHARED_PATHS = frozenset(
 _EXPECTED_NEW_MODEL_IDS = frozenset(
     {
         *_YUE2_IDS,
+        *_YUE2_FTW_IDS,
         "minimax_h3_q4_k",
         "minimax_h3_q4_k_int8_dit",
     }
@@ -133,9 +142,9 @@ class ModelSpec:
 
     @property
     def is_directory_model(self) -> bool:
-        # Yue 2 and Music 3 need their complete component packages. H3 also
+        # Yue 2 3B and Music 3 need their complete component packages. H3 also
         # downloads its full package, but the native CLI receives the exact DiT.
-        return self.family in {"minimax_music3", "yue2"}
+        return self.family == "minimax_music3" or self.id in _YUE2_IDS
 
     @property
     def model_path_asset(self) -> AssetFile:
@@ -162,7 +171,11 @@ class ModelSpec:
             "cached": bool(cached),
             "kinds": list(self.kinds),
             "description": self.description,
-            "source_url": f"https://huggingface.co/{self.repository}",
+            "source_url": (
+                _YUE2_FTW_CARD
+                if self.id in _YUE2_FTW_IDS
+                else f"https://huggingface.co/{self.repository}"
+            ),
             # These describe build choices. Family-level inference support is
             # intentionally not claimed by this catalogue field.
             "backends": list(self.backends),
@@ -183,7 +196,8 @@ class ModelSpec:
             descriptor["duration"]["description"] = self.duration_description
         if self.notes is not None:
             descriptor["notes"] = self.notes
-        if self.family == "yue2":
+        if self.id in _YUE2_IDS:
+            # The adapter was made for the 3B's 28 layers.
             descriptor["instrumental_adapter"] = {
                 **yue2_adapter.identity(),
                 "source_url": yue2_adapter.SOURCE_URL,
@@ -309,6 +323,15 @@ def _validate_generation_layout(
     """Require the complete pinned component layout for Yue 2 and H3."""
     paths = {item.path for item in files}
     source_paths = {item.source_path for item in files}
+    if package_id in _YUE2_FTW_IDS:
+        ftw_file = _YUE2_FTW_IDS[package_id]
+        if (
+            target_directory != f"Yue2-3B-GGUF/{_YUE2_FTW_DIRECTORY}"
+            or paths != {ftw_file}
+            or source_paths != {f"{_YUE2_FTW_DIRECTORY}/{ftw_file}"}
+        ):
+            raise ValueError(f"Package {package_id!r} must contain its one exact GGUF.")
+        return
     if family == "yue2":
         main_file = _YUE2_IDS.get(package_id)
         if main_file is None:
@@ -475,6 +498,11 @@ def build_registry(
             notes = (
                 "A description alone is insufficient: lyrics are required. "
                 "For instrumental passages, use the documented [Instrumental] section marker."
+            )
+        elif package_id in _YUE2_FTW_IDS:
+            notes = (
+                "Ruach Studio's larger version of YuE2 3B, licensed CC BY-NC-SA 4.0 "
+                "(noncommercial). There is no instrumental mode: the adapter fits the 3B only."
             )
         elif family == "yue2":
             notes = (

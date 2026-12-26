@@ -215,8 +215,9 @@ Japanese is left out because kanji need a dictionary the published package lacks
 
 Some new packages are listed but not offered. Chotu-TTS runs on audio.cpp's CPU
 backend only, and the backend is one setting for all models of a server. The other
-languages of Phonon 40M are gated and non-commercial like the French one, and the
-licence of the community retrains of YuE 2 is not established.
+languages of Phonon 40M are gated and non-commercial like the French one. The first
+version of YuE2-RS-FTW-4.6B, a music model, is left out because version 2 is offered
+(see [choosing a sound or music model](../reference/sound-and-music-models.md)).
 
 audio.cpp 0.9.7 adds six families, one of them a speech one. kale-tts-1 Nano and
 Tiny are small English models with ten designed voices, eight American and two

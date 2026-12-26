@@ -57,18 +57,8 @@ CATALOGUE_ONLY_PACKAGES = {
     "qwen3_tts_0_6b_customvoice_q8_0": (
         "its weights live in a third party's repository"
     ),
-    "yue2_rs_ftw_4_6b_bf16": (
-        "a community retrain of YuE 2 whose licence is not established"
-    ),
-    "yue2_rs_ftw_4_6b_q8_0": (
-        "a community retrain of YuE 2 whose licence is not established"
-    ),
-    "yue2_rs_ftw_4_6b_v2_bf16": (
-        "a community retrain of YuE 2 whose licence is not established"
-    ),
-    "yue2_rs_ftw_4_6b_v2_q8_0": (
-        "a community retrain of YuE 2 whose licence is not established"
-    ),
+    "yue2_rs_ftw_4_6b_bf16": "its makers replaced it with version 2, which is offered",
+    "yue2_rs_ftw_4_6b_q8_0": "its makers replaced it with version 2, which is offered",
 }
 
 

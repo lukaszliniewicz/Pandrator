@@ -455,6 +455,38 @@ def test_model_aware_runtime_identity_pins_every_asset_without_private_settings(
     assert str(tmp_path / "private-cache") not in serialized
 
 
+@pytest.mark.parametrize("family", ("yue2", "minimax_h3"))
+def test_a_take_made_while_the_steps_were_ignored_is_not_offered_for_other_steps(
+    family, monkeypatch
+):
+    # Up to 0.20.8 the setting reached neither family: such a take was made with
+    # the default, whatever its request says.
+    model = next(item for item in sfx.generation_models.all_models() if item.family == family)
+    released = {"runtime_sha256": "a" * 64, "model_id": model.id}
+    monkeypatch.setattr(sfx, "runtime_identity", lambda _settings, model_id: dict(released))
+    default = dict(model.parameters)["num_inference_steps"]["default"]
+
+    def fingerprints(steps):
+        request = {
+            "model_id": model.id,
+            "kind": model.kinds[0],
+            "prompt": "A slow waltz",
+            "seed": 3,
+            "parameters": {"num_inference_steps": steps},
+        }
+        canonical = sfx.validate_request(request)
+        current = sfx.request_runtime_identity({}, canonical)
+        return (
+            sfx.generation_fingerprint(canonical, released),
+            sfx.generation_fingerprint(canonical, current),
+        )
+
+    before, now = fingerprints(default)
+    assert before == now
+    before, now = fingerprints(default + 1)
+    assert before != now
+
+
 def test_generation_fingerprint_changes_with_request_or_runtime_identity():
     request = sfx.validate_request({"prompt": "Rain", "seed": 19})
     identity = {"runtime_sha256": "a" * 64, "model_sha256": sfx.MODEL_SHA256}

@@ -48,9 +48,17 @@ EXPECTED_GENERATION_IDS = {
         "minimax_music3_q4_0",
         "minimax_music3_q8_0",
     },
-    "yue2": {"yue2_main_bf16", "yue2_main_q4_0", "yue2_main_q8_0"},
+    "yue2": {
+        "yue2_main_bf16",
+        "yue2_main_q4_0",
+        "yue2_main_q8_0",
+        "yue2_rs_ftw_4_6b_v2_bf16",
+        "yue2_rs_ftw_4_6b_v2_q8_0",
+    },
     "minimax_h3": {"minimax_h3_q4_k", "minimax_h3_q4_k_int8_dit"},
 }
+
+YUE2_3B_IDS = {"yue2_main_bf16", "yue2_main_q4_0", "yue2_main_q8_0"}
 
 MINIMAX_MUSIC3_COMMON_HASHES = {
     "config.json": "1ffcff67d916d5519d1ef9a36853232ee6bcb7e14a936623c4e85559f5dce106",
@@ -97,7 +105,7 @@ def test_generation_allowlist_projects_all_current_pinned_packages_as_offline_ge
 
     assert {family: set(rows) for family, rows in by_family.items()} == EXPECTED_GENERATION_IDS
     generation = [package for rows in by_family.values() for package in rows.values()]
-    assert len(generation) == 28
+    assert len(generation) == 30
     assert all(package.task == "gen" for package in generation)
     assert all(package.mode == "offline" and package.role == "model" for package in generation)
     assert all(len(package.sha256) == len(package.files) == len(package.download_files) for package in generation)
@@ -173,7 +181,7 @@ def test_generation_options_and_unambiguous_config_paths():
             "flow_transformer_gguf": transformer,
         }
 
-    for package_id in EXPECTED_GENERATION_IDS["yue2"]:
+    for package_id in YUE2_3B_IDS:
         package = MODEL_PACKAGES[package_id]
         variant = package_id.removeprefix("yue2_main_")
         assert package.config_path == "models/Yue2-3B-GGUF"
@@ -182,6 +190,15 @@ def test_generation_options_and_unambiguous_config_paths():
             "model_gguf": f"yue2-3b-{variant}.gguf",
             "vae_gguf": "yue2-vae-f16.gguf",
         }
+
+    for package_id in EXPECTED_GENERATION_IDS["yue2"] - YUE2_3B_IDS:
+        package = MODEL_PACKAGES[package_id]
+        variant = package_id.removeprefix("yue2_rs_ftw_4_6b_v2_")
+        assert package.config_path == (
+            f"models/Yue2-3B-GGUF/rs-ftw-4.6b-v2/yue2-rs-ftw-4.6b-v2-{variant}.gguf"
+        )
+        assert package.load_options is None
+        assert package.session_options is None
 
     expected_h3_config_files = {
         "minimax_h3_q4_k": "dit.gguf",
@@ -252,7 +269,14 @@ def test_yue2_and_minimax_h3_retain_exact_pinned_manifest_layouts():
                 "d4cc8d8747278ddc5fc702d54ceb577c6a36e0cb",
                 yue2_fixed_files | {f"yue2-3b-{package_id.removeprefix('yue2_main_')}.gguf"},
             )
-            for package_id in EXPECTED_GENERATION_IDS["yue2"]
+            for package_id in YUE2_3B_IDS
+        },
+        **{
+            f"yue2_rs_ftw_4_6b_v2_{variant}": (
+                "d4cc8d8747278ddc5fc702d54ceb577c6a36e0cb",
+                {f"yue2-rs-ftw-4.6b-v2-{variant}.gguf"},
+            )
+            for variant in ("bf16", "q8_0")
         },
         "minimax_h3_q4_k": (
             "b0cc520b36ebcf0434a97184224a670677379895",
@@ -440,6 +464,7 @@ def test_minimax_music3_rejects_incomplete_or_unpinned_layouts(tmp_path, mutatio
         ("yue2_main_q4_0", "unpinned_revision"),
         ("yue2_main_q8_0", "source_escape"),
         ("yue2_main_bf16", "unknown_variant"),
+        ("yue2_rs_ftw_4_6b_v2_q8_0", "extra_gguf"),
     ],
 )
 def test_yue2_rejects_incomplete_or_unpinned_layouts(tmp_path, package_id, mutation):

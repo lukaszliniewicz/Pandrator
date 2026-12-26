@@ -438,44 +438,40 @@ def build_argv(
         if canonical["lyrics"]:
             command.extend(("--lyrics", canonical["lyrics"]))
         _request_option(command, "style", canonical["prompt"])
-        parameter_names = {
-            "num_inference_steps": "steps",
-            "guidance_scale": "guidance_scale",
-            "cot": "cot",
-            "semantic_temperature": "semantic_temperature",
-            "semantic_top_p": "semantic_top_p",
-            "semantic_top_k": "semantic_top_k",
-            "semantic_repetition_penalty": "semantic_repetition_penalty",
-        }
-        for public_name, native_name in parameter_names.items():
-            _request_option(command, native_name, parameters[public_name])
+        for name, value in parameters.items():
+            if name != "instrumental":
+                _request_option(command, name, value)
         _request_option(
             command,
             "semantic_max_tokens",
             math.ceil(canonical["duration_seconds"] * 25),
         )
         _request_option(command, "semantic_min_tokens", 200)
-        main_ggufs = [
-            Path(item.path).name
-            for item in spec.files
-            if Path(item.path).name.startswith("yue2-3b-")
-            and Path(item.path).name.endswith(".gguf")
-        ]
-        if len(main_ggufs) != 1 or "yue2-vae-f16.gguf" not in {
-            Path(item.path).name for item in spec.files
-        }:
-            raise ValueError("Pinned Yue 2 package must include its exact main and F16 VAE GGUFs.")
-        command.extend(
-            (
-                "--session-option",
-                f"yue2.model_gguf={main_ggufs[0]}",
-                "--session-option",
-                "yue2.vae_gguf=yue2-vae-f16.gguf",
+        if spec.is_directory_model:
+            main_ggufs = [
+                Path(item.path).name
+                for item in spec.files
+                if Path(item.path).name.startswith("yue2-3b-")
+                and Path(item.path).name.endswith(".gguf")
+            ]
+            if len(main_ggufs) != 1 or "yue2-vae-f16.gguf" not in {
+                Path(item.path).name for item in spec.files
+            }:
+                raise ValueError(
+                    "Pinned Yue 2 package must include its exact main and F16 VAE GGUFs."
+                )
+            command.extend(
+                (
+                    "--session-option",
+                    f"yue2.model_gguf={main_ggufs[0]}",
+                    "--session-option",
+                    "yue2.vae_gguf=yue2-vae-f16.gguf",
+                )
             )
-        )
     elif spec.family == "minimax_h3":
-        _request_option(command, "steps", parameters["num_inference_steps"])
-        for name in ("guidance_scale", "flow_shift", "audio_flow_shift"):
+        for name in (
+            "num_inference_steps", "guidance_scale", "flow_shift", "audio_flow_shift"
+        ):
             _request_option(command, name, parameters[name])
         requested_frames = max(5, math.ceil(canonical["duration_seconds"] * 24))
         aligned_frames = ((requested_frames - 5 + 16) // 17) * 17 + 5

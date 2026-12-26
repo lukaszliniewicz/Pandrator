@@ -63,7 +63,10 @@ class AudioCppModelPackage:
 
     @property
     def config_path(self) -> str:
-        if self.family in {"pocket_tts", "minimax_music3", "yue2", "xtts_v2"}:
+        if self.family in {"pocket_tts", "minimax_music3", "xtts_v2"} or (
+            # YuE2 3B is a folder of components; RS-FTW 4.6B is one file.
+            self.family == "yue2" and len(self.files) > 1
+        ):
             return f"models/{self.target_directory}"
         if self.family == "minimax_h3":
             dit_file = {
