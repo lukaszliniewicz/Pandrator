@@ -109,6 +109,27 @@ selected installation. If the reported workspace or data root is not the one
 you expect, stop rather than “trying it to see what happens”—a philosophical
 method best reserved for soup, not storage.
 
+Close Explorer windows and other programs that have the folder open first. On
+Windows a folder in use cannot be moved; the Manager waits up to twenty seconds
+for it, then puts everything back and starts again.
+
+If you ended the Manager in Task Manager, its engines still run, as
+`python.exe`, `pixi.exe` or `audiocpp_server.exe` from inside the installation
+folder, and hold that folder. Start the Manager again and uninstall from there.
+
+Uninstalling keeps your data, which includes downloaded voice models under
+`Pandrator/data/models`, unless you also choose to delete it. These places in
+your user profile are shared with other programs and are not removed:
+
+| Folder on Windows | What | Used by |
+| --- | --- | --- |
+| `%LOCALAPPDATA%\rattler\cache` | Pandrator's packages, about 1.7 GB | Pandrator installed with 0.20.8 or older, other Pixi projects |
+| `%USERPROFILE%\.cache\huggingface` | The sentence model, about 0.6 GB | Pandrator 0.20.8 and older, other Hugging Face programs |
+
+From 0.21.0 a new installation keeps both inside its own folder, and so does an
+older one on another drive than your profile. An older installation on the same
+drive keeps its packages where they are, so that they are not downloaded again.
+
 ### Source installer CLI
 
 Use Manager for component updates. The source installer provides installation

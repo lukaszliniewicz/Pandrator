@@ -826,14 +826,40 @@ def _relative_target(layout: WorkspaceLayout, target: Path) -> Path:
         raise RuntimeError(f"Unsafe uninstall target: {target}") from error
 
 
+def _held_by_another_program(error: OSError) -> bool:
+    return os.name == "nt" and (
+        error.errno in {errno.EACCES, errno.EPERM}
+        or getattr(error, "winerror", None) in {5, 32, 145}
+    )
+
+
+def _move(source: Path, destination: Path, *, attempts: int = 40) -> None:
+    """Move a folder, waiting up to twenty seconds for a program that reads in it.
+
+    Windows refuses the move while a virus scanner or an Explorer window has
+    anything in the folder open.
+    """
+
+    for attempt in range(1, attempts + 1):
+        try:
+            os.replace(source, destination)
+            return
+        except OSError as error:
+            if attempt == attempts or not _held_by_another_program(error):
+                raise
+            time.sleep(0.5)
+
+
 def _move_to_quarantine(
     layout: WorkspaceLayout,
     payload: UninstallHandoffPayload,
-) -> list[tuple[Path, Path]]:
+    moved: list[tuple[Path, Path]],
+) -> None:
+    """Move every target, adding each to ``moved`` so a failure can undo them."""
+
     quarantine = Path(payload.quarantine_path).resolve(strict=False)
     quarantine.mkdir(parents=True, exist_ok=True)
     protect_path(quarantine, directory=True)
-    moved: list[tuple[Path, Path]] = []
     for raw in payload.targets:
         source = Path(raw).resolve(strict=False)
         destination = quarantine / _relative_target(layout, source)
@@ -847,9 +873,8 @@ def _move_to_quarantine(
         if not source.exists() and not source.is_symlink():
             continue
         destination.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(source, destination)
+        _move(source, destination)
         moved.append((source, destination))
-    return moved
 
 
 def _restore_quarantine(moved: list[tuple[Path, Path]]) -> None:
@@ -861,7 +886,7 @@ def _restore_quarantine(moved: list[tuple[Path, Path]]) -> None:
             source.parent.mkdir(parents=True, exist_ok=True)
             if source.exists() or source.is_symlink():
                 raise RuntimeError("restore destination already exists")
-            os.replace(destination, source)
+            _move(destination, source)
         except Exception as error:
             failures.append(f"{source}: {error}")
     if failures:
@@ -902,14 +927,7 @@ def _remove_quarantine(path: Path, *, attempts: int = 30) -> None:
         except OSError as error:
             retryable = bool(
                 error.errno == errno.ENOTEMPTY
-                or (
-                    os.name == "nt"
-                    and (
-                        error.errno in {errno.EACCES, errno.EPERM}
-                        or getattr(error, "winerror", None)
-                        in {5, 32, 145}
-                    )
-                )
+                or _held_by_another_program(error)
             )
             if not retryable or attempt + 1 >= attempts:
                 raise
@@ -1240,7 +1258,7 @@ def run_uninstall_handoff(
         _tray_stopped, tray_error = stop_tray_background(layout)
         if tray_error:
             raise RuntimeError(tray_error)
-        moved = _move_to_quarantine(layout, payload)
+        _move_to_quarantine(layout, payload, moved)
         secret = _read_secret(layout, operation_id)
         _write_authenticated(
             commit_path,

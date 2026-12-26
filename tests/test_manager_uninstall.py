@@ -57,7 +57,7 @@ class _UninstallSupervisor(ProcessSupervisor):
         self.store.save_service(self.services["fixture.service"])
         self.started: list[str] = []
 
-    def snapshot(self) -> list[ManagedService]:
+    def snapshot(self, *, wait_seconds: float = -1) -> list[ManagedService]:
         return [
             service.model_copy(deep=True)
             for service in self.services.values()
@@ -77,7 +77,7 @@ class _UninstallSupervisor(ProcessSupervisor):
                 stopped.append(service.model_copy(deep=True))
         return stopped
 
-    def start(self, service_id: str) -> ManagedService:
+    def start(self, service_id: str, **_options) -> ManagedService:
         service = self.services[service_id]
         service.desired_running = True
         service.health = HealthResult(
@@ -1297,6 +1297,59 @@ class ManagerUninstallTests(unittest.TestCase):
         }["fixture.service"]
         self.assertTrue(restored_service.desired_running)
         restart.assert_called_once()
+
+    def test_a_folder_that_cannot_be_moved_brings_the_others_back(self):
+        operation = self._pending_operation(self._plan())
+        envelope, _descriptor = read_uninstall_handoff(self.layout, operation.id)
+        targets = [Path(target) for target in envelope.payload.targets]
+        present = [target for target in targets if target.exists()]
+        self.assertGreater(len(present), 1)
+        refused: list[Path] = []
+        move = os.replace
+
+        def refuse_the_last(source, destination):
+            if Path(source) == present[-1]:
+                refused.append(Path(source))
+                raise PermissionError(13, "Access is denied", str(source))
+            move(source, destination)
+
+        restart = mock.Mock()
+        with (
+            mock.patch.object(uninstall_module, "_wait_for_old_manager"),
+            mock.patch.object(uninstall_module, "_restart_previous_manager", restart),
+            mock.patch.object(uninstall_module.time, "sleep"),
+            mock.patch.object(uninstall_module.os, "replace", side_effect=refuse_the_last),
+        ):
+            result = uninstall_module.run_uninstall_handoff(
+                self.layout.workspace, operation.id
+            )
+
+        self.assertTrue(refused)
+        self.assertEqual(2, result)
+        self.assertEqual(present, [target for target in targets if target.exists()])
+        self.assertTrue((self.layout.root / "app" / "software.txt").is_file())
+        restart.assert_called_once()
+
+    def test_a_folder_in_use_for_a_moment_is_moved_all_the_same(self):
+        folder = Path(self.temporary.name)
+        (folder / "engine").mkdir()
+        move, attempts = os.replace, []
+
+        def busy_twice(source, destination):
+            attempts.append(source)
+            if len(attempts) < 3:
+                raise PermissionError(13, "Access is denied", str(source))
+            move(source, destination)
+
+        with (
+            mock.patch.object(uninstall_module, "_held_by_another_program", return_value=True),
+            mock.patch.object(uninstall_module.time, "sleep"),
+            mock.patch.object(uninstall_module.os, "replace", side_effect=busy_twice),
+        ):
+            uninstall_module._move(folder / "engine", folder / "moved")
+
+        self.assertEqual(3, len(attempts))
+        self.assertTrue((folder / "moved").is_dir())
 
 
 if __name__ == "__main__":

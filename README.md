@@ -338,6 +338,14 @@ and the [privacy guide](docs/security/privacy-and-security.md) for data flows.
 | Installation, updates, and repair | [Manager guide](pandrator_manager/README.md) |
 | MCP connection and workflow skill setup | [MCP guide](pandrator_mcp/README.md) |
 
+## Removing Pandrator
+
+Open the Manager, choose **Maintenance**, then **Uninstall Pandrator**. It
+stops everything first. Your projects stay unless you choose to delete them.
+Deleting the folder by hand often fails on Windows: speech engines keep running
+after the Manager is closed, and hold their folder.
+[What stays behind](docs/operations/updates-data-and-repair.md#uninstall-choices)
+
 ## Help and feedback
 
 Stuck on setup? Start with [troubleshooting](docs/operations/troubleshooting.md).
