@@ -153,6 +153,13 @@ def test_both_model_flags_are_refused_in_words(tmp_path):
     assert "Use --model or --add-model, not both" in errors
 
 
+def test_a_withdrawn_model_asked_for_by_name_is_refused_with_the_reason(tmp_path):
+    withdrawn = "longcat_audiodit2_nar_3_5b_dmdr_f16"
+    _code, errors, sent = _planned(tmp_path, "install", "--model", withdrawn)
+    assert not sent
+    assert f"{withdrawn} is not offered: with audio.cpp 0.9.9 it speaks noise" in errors
+
+
 def test_models_lists_the_shipped_data_without_a_manager(tmp_path):
     code, output, _ = _run(["--workspace", str(tmp_path), "models", "--language", "pl"])
     assert code == 0

@@ -329,7 +329,7 @@ def test_another_choice_of_models_keeps_what_the_user_changed(tmp_path):
 
 
 def test_an_installation_without_notes_keeps_only_what_the_manager_cannot_have_written(
-    tmp_path,
+    tmp_path, monkeypatch
 ):
     drama = "fish_drama3_q4_experts_q8_backbone"
     old = server_config(ComputeVariant.CUDA, [drama], drama3_memory="disk")
@@ -337,6 +337,13 @@ def test_an_installation_without_notes_keeps_only_what_the_manager_cannot_have_w
     _slot_with(tmp_path, old, {})
     config = server_config(ComputeVariant.CUDA, [drama])
     expected = {**config["models"][0].get("session_options", {}), "mine": "1"}
+    audiocpp_server_options.keep_user_settings(config, tmp_path, "linux")
+    assert config["models"][0]["session_options"] == expected
+
+    # A start in between notes the options as the Manager's, not as the user's.
+    monkeypatch.setattr(audiocpp_server_options, "espeak_ready", lambda *_: False)
+    assert audiocpp_server_options.sync_server_options(tmp_path, "linux") == []
+    config = server_config(ComputeVariant.CUDA, [drama])
     audiocpp_server_options.keep_user_settings(config, tmp_path, "linux")
     assert config["models"][0]["session_options"] == expected
 
@@ -371,6 +378,8 @@ def test_a_saved_choice_survives_a_model_that_is_no_longer_offered(application):
         f"{longcat}_q8_0", MODEL, "supertonic_3_q8_0"
     ]
     assert models(saved["audio_cpp"].options) == [f"{longcat}_q8_0", MODEL]
+    with pytest.raises(PlannerValidationError, match="IDs are invalid"):
+        models({"models": [f"{longcat}_f16", {}]})
     # Asked for by name, it is refused.
     with pytest.raises(PlannerValidationError, match="Unknown model"):
         models({"models": [f"{longcat}_f16"]}, None)

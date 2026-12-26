@@ -158,19 +158,26 @@ def sync_server_options(slot: Path, system: str) -> list[str]:
         except ValueError as error:
             logging.warning("Kept the options of %s as they are: %s", model_id, error)
             continue
-        written = previous.get(model_id) or {}
+        written = _possibly_written(model_id, backend, system, slot, receipt)
         recorded[model_id] = {}
-        for section, options in wanted.items():
+        for section in _SECTIONS:
+            options = wanted.get(section, {})
             stored = entry.get(section)
             if stored is not None and not isinstance(stored, dict):
                 continue
             merged = dict(stored or {})
+            # A value that differs from what the Manager wrote is the user's.
+            own = {
+                key: value
+                for known in written
+                for key, value in known.get(section, {}).items()
+                if key in merged and merged[key] == value
+            }
             for key, value in options.items():
-                before = written.get(section, {})
-                # A value that differs from what the Manager wrote is the user's.
-                if key not in merged or (key in before and merged[key] == before[key]):
+                if key not in merged or key in own:
                     merged[key] = value
-            recorded[model_id][section] = options
+            if own or options:
+                recorded[model_id][section] = {**own, **options}
             if merged != (stored or {}):
                 entry[section] = merged
                 if model_id not in changed:

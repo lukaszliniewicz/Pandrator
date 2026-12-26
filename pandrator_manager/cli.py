@@ -18,6 +18,7 @@ from typing import Any
 import requests
 from pydantic import ValidationError
 
+from .audio_cpp_inventory import CATALOGUE_ONLY_PACKAGES
 from .autostart import autostart_adapter
 from .client import (
     ManagerApiError,
@@ -421,6 +422,9 @@ def _check_model_arguments(args: argparse.Namespace, kind: OperationKind) -> Non
         )
     if kind == OperationKind.REMOVE:
         raise ValueError("Models are not chosen when removing a component.")
+    for model_id in (*(models or ()), *(added or ())):
+        if reason := CATALOGUE_ONLY_PACKAGES.get(model_id):
+            raise ValueError(f"{model_id} is not offered: {reason}.")
     if "audio_cpp" in (value.strip() for value in args.absent):
         raise ValueError("Models cannot be chosen while audio_cpp is being removed.")
 

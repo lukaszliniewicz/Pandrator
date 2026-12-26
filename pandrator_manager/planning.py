@@ -234,8 +234,11 @@ class Planner:
         state = normalized.get("audio_cpp")
         chosen = state.options.get("models") if state is not None else None
         withdrawn = set(saved) - set(still_offered(saved))
-        if state is None or not isinstance(chosen, list) or not any(
-            model_id in withdrawn for model_id in chosen if isinstance(model_id, str)
+        if (
+            state is None
+            or not isinstance(chosen, list)
+            or not all(isinstance(model_id, str) for model_id in chosen)
+            or not withdrawn.intersection(chosen)
         ):
             return normalized
         models: list[str] = []
