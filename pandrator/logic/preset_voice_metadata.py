@@ -135,9 +135,65 @@ _NAMED_COMPATIBLE_PRESETS = {
 }
 
 
-# Gender heard in recordings, for voices whose makers state none:
-# family -> voice -> "male" or "female". The rules above come first.
-MEASURED_VOICE_GENDER: dict[str, dict[str, str]] = {}
+def _heard(male: str, female: str) -> dict[str, str]:
+    return {**dict.fromkeys(male.split(), "male"), **dict.fromkeys(female.split(), "female")}
+
+
+# Gender heard in recordings, for voices whose makers state none: a median pitch up
+# to 140 Hz, or from 175 Hz (26 Dec 2026). What lies between, children's voices and
+# names that say otherwise are left open. The documented voices come first.
+MEASURED_VOICE_GENDER: dict[str, dict[str, str]] = {
+    "kale_tts": _heard(
+        male="earl jack magnus owen toby",
+        female="kenzie",
+    ),
+    "kitten_tts": _heard(
+        male="""
+            da.mads da.rasmus de.felix de.jonas de.otis de.vincent en.danny en.max en.otis
+            en.vincent es.diego es.javier es.otis es.vincent fi.juho fi.ville fr.antoine
+            fr.julien fr.louis hi.arjun it.luca it.marco it.otis it.vincent ko.jihoon
+            nl.bram pt.otis pt.rafael pt.thiago pt.vincent ru.dmitri ru.ivan ru.otis
+            ru.vincent sv.oskar sw.baraka sw.juma
+        """,
+        female="""
+            da.freja de.diana de.eleanor de.grace de.iris de.serena en.diana en.eleanor
+            en.grace en.iris en.serena es.carmen es.diana es.eleanor es.grace es.iris
+            es.lucia es.serena fi.aino fi.helmi fr.camille fr.chloe fr.manon hi.ananya
+            hi.priya it.chiara it.diana it.eleanor it.giulia it.grace it.iris it.serena
+            ko.seoyeon nl.fenna nl.sanne pt.beatriz pt.camila pt.diana pt.eleanor pt.grace
+            pt.iris pt.serena ru.anastasia ru.diana ru.eleanor ru.grace ru.iris ru.natasha
+            ru.serena sv.astrid sw.neema sw.zawadi tr.elif tr.zeynep
+        """,
+    ),
+    "kitten_tts2": _heard(
+        male="""
+            Alfred ArabicFalconer ArabicNews Bruno CalmHostageNegotiator ChineseNewsCctv
+            ChineseXianxiaMaster Dante DutchGrandpaStory Elliot FairytaleNarratorWhimsical
+            Frank FrenchDocumentary FrenchWaiter German GermanKneipe GriefEulogy Herbert
+            HindiBollywoodDrama HindiYogaTeacher Italian ItalianGondolier ItalianOperaTenor
+            Julian KoreanKdramaConfession Marcus Matthew NervousFirstDate Otis
+            PolishMountainGuide PolishNewsAnchor Portuguese PortugueseFado
+            PortugueseNewsAnchor PreparedBruno Reginald Russian RussianFairyTale
+            RussianSpaceControl RussianTaxiDriver SarcasticCoworker SpanishTango
+            TurkishFisherman Victor Vincent Walter
+        """,
+        female="""
+            AirportAnnouncer ArabicMother Bella Chinese ChineseLivestreamSeller Diana
+            Dolores DutchBaker DutchWeatherPresenter Edith Eleanor FrenchTeacher
+            GermanTrainAnnouncement Grace Hindi HindiCollegeFriends IndonesianNewsAnchor
+            IndonesianTourGuide ItalianFashionDesigner ItalianNonnaKitchen
+            JapaneseAnimeHeroine JapaneseGrandma Kiki KoreanNewsAnchor Luna Maeve
+            NewsAnchorFemale PolishBabciaPierogi PolishPoetryStudent PortugueseBeach Rosie
+            RussianBabushka RussianLiteratureTeacher Sable Saoirse Serena SpanishAbuela
+            SpanishBreakupSad SpanishNews TurkishGrandmaCooking TurkishNewsAnchor Victoria
+            WeatherPresenterCheerful Willow
+        """,
+    ),
+    "libra_tts": _heard(
+        male="bob jon omar sam",
+        female="",
+    ),
+}
 
 
 @lru_cache(maxsize=None)

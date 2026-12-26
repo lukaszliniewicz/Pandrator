@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from pandrator.constants import AUDIO_CPP_KOKORO_VOICES, magpie_voice_catalog
 from pandrator.logic import tts_handler
-from pandrator.logic.audio_cpp_catalogue import family_metadata
+from pandrator.logic.audio_cpp_catalogue import family_metadata, package_metadata
 from pandrator.logic.tts_provider_profiles import (
     AUDIO_CPP_MODEL_CATALOG,
     AUDIO_CPP_MODEL_DEFAULT_VOICES,
@@ -439,8 +439,6 @@ def test_pocket_tts_built_in_voices_speak_their_package_language():
 def test_measured_gender_fills_only_what_the_rules_leave_open(monkeypatch):
     from pandrator.logic import preset_voice_metadata as presets
 
-    assert presets.MEASURED_VOICE_GENDER == {}
-    monkeypatch.setitem(presets.MEASURED_VOICE_GENDER, "kale_tts", {"kenzie": "female"})
     monkeypatch.setitem(presets.MEASURED_VOICE_GENDER, "supertonic", {"F1": "male"})
     monkeypatch.setitem(presets.MEASURED_VOICE_GENDER, "libra_tts", {"nina": "female"})
     monkeypatch.setitem(presets.MEASURED_VOICE_GENDER, "ming3_tts", {"灵小柔": "female"})
@@ -450,4 +448,16 @@ def test_measured_gender_fills_only_what_the_rules_leave_open(monkeypatch):
     assert presets.preset_voice_info("libra_tts", "libra_tts", "nina")["gender"] == "female"
     unknown = presets.preset_voice_info("ming3_tts", "ming3_tts", "灵小柔")
     assert (unknown["gender"], unknown["language_label"]) == ("female", "Voice language not documented")
-    assert presets.preset_voice_info("kale_tts", "kale_tts_1_nano", "owen")["gender"] == ""
+    # Amy lies between the pitches that decide, so she is left open.
+    assert presets.preset_voice_info("kale_tts", "kale_tts_1_nano", "amy")["gender"] == ""
+
+
+def test_the_heard_genders_name_voices_that_exist():
+    from pandrator.logic import preset_voice_metadata as presets
+
+    voices = {}
+    for model, names in AUDIO_CPP_MODEL_PRESETS.items():
+        voices.setdefault(package_metadata(model)["family"], set()).update(names)
+    for family, heard in presets.MEASURED_VOICE_GENDER.items():
+        assert set(heard) <= voices[family]
+        assert set(heard.values()) <= {"male", "female"}

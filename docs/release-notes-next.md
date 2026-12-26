@@ -7,7 +7,8 @@ Changes since [0.20.8](release-notes-0.20.8.md).
 - **OuteTTS reads very short passages.** With a copied voice, a line such as “Humbug!” took longer than audio.cpp allowed for its length and failed.
 - **Supertonic reads German, French and curly quotation marks** instead of failing on them. Your text and captions keep their marks.
 - **The first preparation in a new language says what it is doing:** it is building the reading rules, which happens once.
-- **Built-in Pocket TTS voices show the language of their package.**
+- **Built-in Pocket TTS voices show the language of their package,** and 191 voices of KittenTTS, Kale and Libra now say whether they sound male or female. Their makers do not state it; I measured it from recordings and left the unclear ones open.
+- **Phonon 40M:** Arabic, Dutch, Finnish, French, Hindi, Italian, Japanese, Korean, Norwegian, Polish and Swedish, one small model per language, and English, French, German, Spanish and Portuguese in one more. About 0.1 GB each and fast. For non-commercial use.
 - **Music, voice separation and word timing on Linux with an NVIDIA card.** The CUDA download of audio.cpp has no command-line program, so these failed. The Manager now also installs the one from the Vulkan build (it can use the processor too). Existing installations are told an update is needed. Systems older than Ubuntu 24.04, Debian 13 or Fedora 39 still get speech, with a note.
 - **Downloads show progress.** Installing speech models no longer sits at 1 %: the Manager says which model it is downloading and how far it has got.
 - **Models on the command line.** `install`, `plan` and `update` take `--model` or `--add-model`, and the new `models` command lists what can be installed. A wrong name is now named first, with the closest real ones.
