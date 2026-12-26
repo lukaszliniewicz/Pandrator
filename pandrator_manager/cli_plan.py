@@ -73,20 +73,21 @@ def _uninstall(plan: Mapping[str, Any]) -> list[str]:
     lines = ["Uninstall Pandrator and Pandrator Manager"]
     if impact.get("export_data"):
         lines.append(f"A copy of your data is saved first to {impact['export_data']}")
-    user_data = plan.get("user_data")
-    if user_data:
-        projects = user_data.get("projects")
+    if impact.get("purge_data"):
+        # A Manager that is still running may be older and count nothing.
+        data = impact.get("user_data") or {}
+        projects = data.get("projects")
         what = (
             "all your projects"
             if projects is None
             else f"{projects} project{'' if projects == 1 else 's'}"
         )
-        least = "at least " if user_data.get("bytes_at_least") else ""
-        size = _approximate_size(user_data["bytes"]) if user_data["bytes"] else "0 B"
-        lines.append(
-            f"Deletes {what} and all recordings in {user_data['path']} "
-            f"({least}{size}). This cannot be undone."
-        )
+        where = f" in {data['path']}" if data.get("path") else ""
+        size = ""
+        if "bytes" in data:
+            least = "at least " if data.get("bytes_at_least") else ""
+            size = f" ({least}{_approximate_size(data['bytes']) if data['bytes'] else '0 B'})"
+        lines.append(f"Deletes {what} and all recordings{where}{size}. This cannot be undone.")
     else:
         lines.append("Your projects, voices and recordings are kept.")
     return lines

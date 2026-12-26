@@ -1527,7 +1527,7 @@ function versionSentence(product) {
   if (!known?.installed) return "";
   if (known.newer && known.available)
     return `Version ${known.available} is available. You have ${known.installed}.`;
-  return `Version ${known.installed}${known.available ? ", up to date" : ""}.`;
+  return `Version ${known.installed}${known.available && known.recent ? ", up to date" : ""}.`;
 }
 
 function whatsNewLink() {
@@ -2093,10 +2093,11 @@ function renderActiveOperation() {
   document.body.classList.add("operation-running");
   byId("operation-title").textContent =
     operationTitles[activeOperation.kind] || stateLabel(activeOperation.kind);
+  const detail = activeOperation.recovery?.detail || "";
   byId("operation-detail").textContent =
-    activeOperation.detail || stateLabel(activeOperation.state);
+    detail || stateLabel(activeOperation.state);
   byId("operation-progress").value = Number(activeOperation.progress || 0);
-  byId("operation-note").textContent = activeOperation.detail || "";
+  byId("operation-note").textContent = detail;
 }
 
 function focusActiveOperation() {
@@ -2124,7 +2125,7 @@ function renderOperationFailure() {
     return;
   }
   const task = failedTask();
-  const explanation = failedOperation.explanation;
+  const { explanation, retry } = failedOperation.recovery?.failure || {};
   byId("failure-title").textContent =
     failureTitles[failedOperation.kind] ||
     `${stateLabel(failedOperation.kind)} did not finish`;
@@ -2134,7 +2135,7 @@ function renderOperationFailure() {
     "The Manager stopped safely, but no error message was recorded.";
   byId("failure-original").textContent =
     failedOperation.error_message || "none recorded";
-  byId("retry-failed").classList.toggle("hidden", !failedOperation.retry);
+  byId("retry-failed").classList.toggle("hidden", !retry);
   byId("retry-failed").disabled = Boolean(activeOperation);
   byId("failure-code").textContent =
     failedOperation.error_code || task?.error?.code || "unknown";

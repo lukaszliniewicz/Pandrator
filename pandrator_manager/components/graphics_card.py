@@ -353,6 +353,8 @@ def probe_gpu() -> dict[str, Any]:
     if sys.platform.startswith("linux") or not devices:
         _merge_gpu_devices(devices, _probe_vulkan())
 
+    for device in devices:
+        device["integrated"] = is_integrated(device)
     maximum = max((int(item.get("vram_mb") or 0) for item in devices), default=0)
     if not devices:
         guidance = "No hardware GPU was found through NVIDIA, operating-system display APIs, Linux DRM, or Vulkan."

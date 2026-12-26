@@ -13,6 +13,7 @@
   --panel: #fffdf8;
   --panel-raised: #fbf7ef;
   --panel-hover: #ede4f7;
+  --field: #fffefa;
   --line: #ded3c2;
   --line-soft: color-mix(in srgb, var(--line) 62%, transparent);
   --line-strong: #c8baa7;
@@ -38,6 +39,7 @@
     --panel: #34313a;
     --panel-raised: #3a3641;
     --panel-hover: #453a55;
+    --field: #26232b;
     --line: #47424f;
     --line-strong: #5d5768;
     --text: #f2eff6;
@@ -168,7 +170,6 @@ a {
   justify-content: flex-end;
 }
 
-
 .muted,
 .meta {
   color: var(--muted);
@@ -200,7 +201,6 @@ a {
 .failure-panel:focus {
   outline: none;
 }
-
 
 .failure-details {
   margin-top: 0.9rem;
@@ -953,7 +953,7 @@ input[type="file"] {
   margin: 0.4rem 0 0;
   border: 1px solid var(--line-strong);
   border-radius: 3px;
-  background-color: #fffefa;
+  background-color: var(--field);
   color: var(--text);
   font: inherit;
   font-size: 0.8125rem;
@@ -992,12 +992,12 @@ input[type="password"]:hover,
 input[type="number"]:hover,
 input[type="file"]:hover {
   border-color: var(--accent);
-  background-color: color-mix(in srgb, #fffefa 88%, var(--accent-soft));
+  background-color: color-mix(in srgb, var(--field) 88%, var(--accent-soft));
 }
 
 select option,
 select optgroup {
-  background: #fffefa;
+  background: var(--field);
   color: var(--text);
 }
 
@@ -1007,7 +1007,7 @@ select option:checked {
 }
 
 select option:disabled {
-  color: #918d84;
+  color: var(--muted);
 }
 
 input[type="file"] {
@@ -1092,7 +1092,6 @@ input[type="file"]::file-selector-button {
   gap: 1rem;
   list-style: none;
 }
-
 
 .network-content {
   margin-top: 1rem;

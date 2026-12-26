@@ -68,8 +68,9 @@
       : `${Math.round(bytes / 1024 ** 2)} MB`;
   const versionOf = (row: ModelRow, offered: string) =>
     row.versions.find((item) => selected.includes(item.id)) ??
+    row.versions.find((item) => item.id === versions[row.id]) ??
     row.versions.find((item) => installed.includes(item.id)) ??
-    row.versions.find((item) => item.id === (versions[row.id] ?? offered)) ??
+    row.versions.find((item) => item.id === offered) ??
     row.versions[0];
   const info = (id: string) =>
     packages.find((item) => item.id === id)?.model_info as

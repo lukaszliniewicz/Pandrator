@@ -1,7 +1,7 @@
 """Whether something newer than what is installed can be had.
 
 Asked only when a page or a command wants to know, from where planning already
-reads: Pandrator's repository and the Manager's signed release channel. The
+reads: Pandrator's repository and the Manager's signed release channel. Each
 answer is kept for twelve hours.
 """
 
@@ -11,9 +11,9 @@ import json
 import logging
 import re
 import threading
+import time
 import tomllib
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -31,7 +31,7 @@ from .releases.bundles import active_release_bundle
 from .tls import dulwich_config_with_ca
 
 KEEP = timedelta(hours=12)
-# After a check that reached nothing, pages are answered at once for a while.
+# A source that gave no answer is left alone for a while; pages do not wait for it.
 _PAUSE_AFTER_FAILURE = timedelta(minutes=5)
 _ASK_SECONDS = 20.0
 _RELEASE_TAG = re.compile(rb"^refs/tags/v\.?(\d+\.\d+\.\d+)$")
@@ -109,7 +109,8 @@ class UpdateCheck:
         self._components = components
         self._sources = {"pandrator": pandrator_release, "manager": manager_release}
         self._lock = threading.Lock()
-        self._failed_at: datetime | None = None
+        self._lookups: dict[str, threading.Event] = {}
+        self._asked_at: dict[str, datetime] = {}
 
     @property
     def _path(self) -> Path:
@@ -118,54 +119,71 @@ class UpdateCheck:
     def _now(self) -> datetime:
         return datetime.fromtimestamp(self.context.clock.time(), timezone.utc)
 
-    def _kept(self) -> dict[str, Any]:
+    def _kept(self) -> dict[str, dict[str, Any]]:
+        """The last answer of each source: its ``version`` and when it was asked."""
+
         try:
             payload = json.loads(self._path.read_text(encoding="utf-8"))
-            datetime.fromisoformat(payload["checked_at"])
-            return {
-                "checked_at": str(payload["checked_at"]),
-                "available": dict(payload["available"]),
-            }
-        except (OSError, ValueError, KeyError, TypeError):
-            return {"checked_at": None, "available": {}}
-
-    def _ask(self, kept: dict[str, Any]) -> dict[str, Any]:
-        pool = ThreadPoolExecutor(max_workers=len(self._sources))
-        futures = {pool.submit(ask): name for name, ask in self._sources.items()}
-        finished, _unfinished = wait(futures, timeout=_ASK_SECONDS)
-        # A source that hangs is left behind; its answer is not waited for.
-        pool.shutdown(wait=False, cancel_futures=True)
-        answers: dict[str, str | None] = {}
-        for future in finished:
+        except (OSError, ValueError):
+            return {}
+        kept: dict[str, dict[str, Any]] = {}
+        for name in self._sources:
             try:
-                answers[futures[future]] = future.result()
-            except Exception as error:
-                logging.info("Could not look for a newer %s: %s", futures[future], error)
-        if not answers:
-            self._failed_at = self._now()
-            return kept
-        self._failed_at = None
-        fresh = {
-            "checked_at": self._now().isoformat().replace("+00:00", "Z"),
-            "available": {**kept["available"], **answers},
-        }
-        try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._path.write_text(json.dumps(fresh), encoding="utf-8")
-        except OSError:
-            logging.warning("Could not keep the answer about updates", exc_info=True)
-        return fresh
+                answer = payload[name]
+                datetime.fromisoformat(answer["checked_at"])
+                kept[name] = {"version": answer["version"], "checked_at": answer["checked_at"]}
+            except (ValueError, KeyError, TypeError):
+                continue
+        return kept
 
-    def _answer(self, *, refresh: bool) -> dict[str, Any]:
+    def _look(self, name: str, done: threading.Event) -> None:
+        try:
+            version = self._sources[name]()
+            with self._lock:
+                checked = self._now().isoformat().replace("+00:00", "Z")
+                kept = {**self._kept(), name: {"version": version, "checked_at": checked}}
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                self._path.write_text(json.dumps(kept), encoding="utf-8")
+        except Exception as error:
+            logging.info("Could not look for a newer %s: %s", name, error)
+        finally:
+            done.set()
+
+    def _recent(self, answer: dict[str, Any] | None) -> bool:
+        return (
+            answer is not None
+            and self._now() - datetime.fromisoformat(answer["checked_at"]) < KEEP
+        )
+
+    def _answer(self, *, refresh: bool) -> dict[str, dict[str, Any]]:
         with self._lock:
             kept = self._kept()
-            if not refresh:
-                checked = kept["checked_at"]
-                if checked and self._now() - datetime.fromisoformat(checked) < KEEP:
-                    return kept
-                if self._failed_at and self._now() - self._failed_at < _PAUSE_AFTER_FAILURE:
-                    return kept
-            return self._ask(kept)
+            waited_for = []
+            for name in self._sources:
+                asked = self._asked_at.get(name)
+                if not refresh and (
+                    self._recent(kept.get(name))
+                    or (asked is not None and self._now() - asked < _PAUSE_AFTER_FAILURE)
+                ):
+                    continue
+                done = self._lookups.get(name)
+                if done is None or done.is_set():
+                    # Daemon threads: one that hangs does not hold up the
+                    # Manager's end, and is asked again only once it has ended.
+                    done = self._lookups[name] = threading.Event()
+                    self._asked_at[name] = self._now()
+                    threading.Thread(
+                        target=self._look,
+                        args=(name, done),
+                        name=f"pandrator-manager-updates-{name}",
+                        daemon=True,
+                    ).start()
+                waited_for.append(done)
+        deadline = time.monotonic() + _ASK_SECONDS
+        for done in waited_for:
+            done.wait(max(0.0, deadline - time.monotonic()))
+        with self._lock:
+            return self._kept()
 
     def read(self, *, refresh: bool = False) -> dict[str, Any]:
         answer = self._answer(refresh=refresh)
@@ -181,16 +199,19 @@ class UpdateCheck:
         }
         result: dict[str, Any] = {}
         for name, version in installed.items():
-            available = answer["available"].get(name)
+            known = answer.get(name)
+            available = known["version"] if known else None
             result[name] = {
                 "installed": version,
                 "available": available,
                 "newer": _newer(available, version),
+                "checked_at": known["checked_at"] if known else None,
+                # Whether "nothing newer" can still be said.
+                "recent": self._recent(known),
             }
         result["components"] = {
             item["definition"]["id"]: {"newer": _component_newer(self.context, item)}
             for item in items
             if item["definition"]["id"] != "pandrator"
         }
-        result["checked_at"] = answer["checked_at"]
         return result

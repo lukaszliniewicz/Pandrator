@@ -17,13 +17,16 @@ def reuse_verified_package(
     package: AudioCppModelPackage,
     digest: Callable[[Path], str],
     check_cancelled: Callable[[], None],
+    *,
+    disposable: bool = False,
 ) -> str | None:
     """Link complete verified packages, never expose shared files to the installer.
 
     Metadata stays private to each slot. A partial or corrupt package is not
     reused at all: the installer gets an empty destination and cannot truncate
     a payload still used by the active/rollback slot. Cross-device filesystems
-    fall back to a private copy, still avoiding a network download.
+    fall back to a private copy, still avoiding a network download. A disposable
+    source on the same volume is moved instead, so it never needs room twice.
     """
     if active_slot is None:
         return None
@@ -48,6 +51,10 @@ def reuse_verified_package(
             if error.errno not in {errno.EXDEV, errno.EPERM, errno.EACCES,
                                    errno.ENOTSUP, errno.EMLINK}:
                 raise
+            if disposable and error.errno != errno.EXDEV:
+                os.replace(source.resolve(), target)
+                mode = "move"
+                continue
             # Do not overwrite an existing path, especially a shared inode.
             with source.open("rb") as reader, target.open("xb") as writer:
                 shutil.copyfileobj(reader, writer, length=1024 * 1024)

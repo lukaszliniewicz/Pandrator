@@ -59,6 +59,11 @@ function chosenMemory() {
   }
 }
 
+/** The first look for graphics cards can take longer than a page waits. */
+function stillLooking() {
+  return !snapshot.computer?.graphics;
+}
+
 /** What verdicts are given for: the detected computer, or the person's choice. */
 function computerForVerdicts() {
   const chosen = chosenMemory();
@@ -70,9 +75,9 @@ function computerForVerdicts() {
         ? chosen * 1024 ** 3
         : card
           ? (card.memory_bytes ?? null)
-          : snapshot.computer
-            ? 0
-            : null,
+          : stillLooking()
+            ? null
+            : 0,
     processorThreads: snapshot.computer?.processor_threads || 8,
   };
 }
@@ -94,7 +99,7 @@ function renderComputerLine() {
   const parts = [];
   if (chosen === 0) parts.push("processor only (your choice)");
   else if (chosen) parts.push(`${chosen} GB graphics card (your choice)`);
-  else if (!computer) parts.push("graphics card not checked yet");
+  else if (stillLooking()) parts.push("graphics card not checked yet");
   else if (!card) parts.push("no separate graphics card");
   else
     parts.push(
@@ -220,6 +225,17 @@ function buildModelRow({ row, version, verdict }) {
   return nodes;
 }
 
+function versionLabel(version) {
+  const fit = modelVerdict(version.id);
+  return [
+    version.label || version.id,
+    version.bytes ? bytes(version.bytes) : "",
+    fit.level === "unmeasured" ? "" : fit.text.toLowerCase(),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function buildModelDetails(row, nodes) {
   const body = document.createElement("div");
   body.className = "model-details";
@@ -231,21 +247,8 @@ function buildModelDetails(row, nodes) {
   if (row.versions.length > 1) {
     const label = text("label", "Version");
     const select = document.createElement("select");
-    for (const version of row.versions) {
-      const fit = modelVerdict(version.id);
-      select.append(
-        new Option(
-          [
-            version.label || version.id,
-            version.bytes ? bytes(version.bytes) : "",
-            fit.level === "unmeasured" ? "" : fit.text.toLowerCase(),
-          ]
-            .filter(Boolean)
-            .join(" · "),
-          version.id,
-        ),
-      );
-    }
+    for (const version of row.versions)
+      select.append(new Option(versionLabel(version), version.id));
     select.value = nodes.versionId;
     select.addEventListener("change", () => {
       const wasSelected = nodes.checkbox.checked;
@@ -281,9 +284,9 @@ function updateModelRow(nodes, { row, version, verdict }) {
   const installed = new Set(installedModels(component));
   const chosen =
     row.versions.find((item) => selected.has(item.id)) ||
-    row.versions.find((item) => installed.has(item.id)) ||
     (nodes.pinned &&
       row.versions.find((item) => item.id === nodes.versionId)) ||
+    row.versions.find((item) => installed.has(item.id)) ||
     version;
   const fit = chosen === version ? verdict : modelVerdict(chosen.id);
   nodes.versionId = chosen.id;
@@ -304,7 +307,14 @@ function updateModelRow(nodes, { row, version, verdict }) {
   nodes.fitText.textContent = fit.text;
   nodes.fitDetail.textContent = fit.detail;
   nodes.size.textContent = chosen.bytes ? bytes(chosen.bytes) : "";
-  if (nodes.versionSelect) nodes.versionSelect.value = chosen.id;
+  if (nodes.versionSelect) {
+    row.versions.forEach((item, index) => {
+      const option = nodes.versionSelect.options[index];
+      const label = versionLabel(item);
+      if (option.text !== label) option.text = label;
+    });
+    nodes.versionSelect.value = chosen.id;
+  }
   if (nodes.packageId) nodes.packageId.textContent = chosen.id;
 }
 

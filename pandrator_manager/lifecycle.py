@@ -363,7 +363,7 @@ class LifecyclePlanner:
         )
         expires_at = created_at + timedelta(seconds=self.plan_ttl_seconds)
         plan_id = str(uuid.uuid4())
-        impacts = {
+        impacts: dict[str, dict[str, Any]] = {
             "uninstall": {
                 "purge_data": bool(purge_data),
                 "preserve_data": not purge_data,
@@ -381,14 +381,14 @@ class LifecyclePlanner:
                 "package_distribution_retained": True,
             }
         }
-        user_data: dict[str, Any] | None = None
         if purge_data:
-            user_data = {"path": str(self.context.layout.data), "bytes": data_bytes}
+            user_data: dict[str, Any] = {"path": str(self.context.layout.data), "bytes": data_bytes}
             if cut_short:
                 user_data["bytes_at_least"] = True
             projects = _project_count(self.context.layout.data / "pandrator.sqlite3")
             if projects is not None:
                 user_data["projects"] = projects
+            impacts["uninstall"]["user_data"] = user_data
         digest_payload: dict[str, Any] = {
             "id": plan_id,
             "kind": OperationKind.UNINSTALL.value,
@@ -406,7 +406,6 @@ class LifecyclePlanner:
             ],
             "warnings": [],
             "impacts": impacts,
-            "user_data": user_data,
             "created_at": created_at.isoformat(),
             "expires_at": expires_at.isoformat(),
         }
@@ -429,7 +428,6 @@ class LifecyclePlanner:
             preflight=tuple(preflight),
             confirmations=tuple(confirmations),
             impacts=impacts,
-            user_data=user_data,
             estimated_disk_bytes=data_bytes if destination is not None else 0,
             created_at=created_at,
             expires_at=expires_at,

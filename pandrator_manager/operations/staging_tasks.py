@@ -43,6 +43,7 @@ from ..components.audiocpp_server_options import (
     written_settings,
 )
 from ..components.crispasr import CRISPASR_VERSION
+from ..components.kept_downloads import drop as drop_kept_download
 from ..components.kept_downloads import keep_packages, kept_slot
 from ..components.slots import active_component_path
 from ..failures import RETRY_DELAYS, is_transient, name_download
@@ -489,12 +490,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
         )
         if staging_root.exists():
             # An attempt the Manager was stopped in may hold finished models.
-            keep_packages(
-                execution.context.layout,
-                target / "models",
-                installed,
-                digest=self._sha256_file,
-            )
+            keep_packages(execution.context.layout, target, digest=self._sha256_file)
             shutil.rmtree(staging_root)
         staging_root.mkdir(parents=True, exist_ok=True)
         unpacked = staging_root / "unpacked"
@@ -634,111 +630,100 @@ class ComponentStagingTasks(ComponentSourceTasks):
         model_installer_environment = {
             "SSL_CERT_FILE": str(select_ca_bundle(execution.context.environment).path)
         }
-        verified: set[str] = set()
-        try:
-            for index, package in enumerate(installed, 1):
-                execution.check_cancelled()
-                label, bytes_expected = labels.get(package.id, (package.id, 0))
-                name = label or package.id
-                step = f"model {index} of {len(installed)}: {name}"
-                execution.report_progress(done_bytes / total_bytes, f"Checking {step}")
-                reuse_mode = None
-                for source_slot in (
-                    active_slot,
-                    kept_slot(execution.context.layout, package.id),
-                ):
-                    reuse_mode = reuse_verified_package(
-                        source_slot, models_root, package,
-                        self._sha256_file, execution.check_cancelled,
-                    )
-                    if reuse_mode is not None:
-                        break
+        for index, package in enumerate(installed, 1):
+            execution.check_cancelled()
+            label, bytes_expected = labels.get(package.id, (package.id, 0))
+            name = label or package.id
+            step = f"model {index} of {len(installed)}: {name}"
+            execution.report_progress(done_bytes / total_bytes, f"Checking {step}")
+            reuse_mode = None
+            for source_slot, disposable in (
+                (active_slot, False),
+                (kept_slot(execution.context.layout, package.id), True),
+            ):
+                reuse_mode = reuse_verified_package(
+                    source_slot, models_root, package,
+                    self._sha256_file, execution.check_cancelled,
+                    disposable=disposable,
+                )
                 if reuse_mode is not None:
-                    reused_models[package.id] = reuse_mode
-                    verified.add(package.id)
-                    self._merge_model_package_provenance(
-                        package.marker_path(models_root), package,
-                    )
-                    done_bytes += expected[package.id]
-                    continue
-                if not expected[package.id]:
-                    # Meant to be reused, but its files are damaged.
-                    expected[package.id] = bytes_expected
-                    total_bytes += bytes_expected
-                invocation = [
-                    *python_command(execution.context.layout),
-                    str(target / "tools" / "model_manager_v2.py"),
-                    "install",
-                    package.id,
-                    "--models-root",
-                    str(models_root),
-                ]
-                invocations.append(invocation)
-
-                def model_progress(
-                    *,
-                    package: AudioCppModelPackage = package,
-                    before: int = done_bytes,
-                    whole: int = total_bytes,
-                    detail: str = f"Downloading {step} ({_approximate_size(bytes_expected)})",
-                ) -> int:
-                    written = _package_bytes_on_disk(models_root, package)
-                    execution.report_progress(
-                        (before + min(written, expected[package.id])) / whole, detail
-                    )
-                    return written
-
-                self._download_model_package(
-                    execution,
-                    CommandSpec(
-                        argv=tuple(invocation),
-                        cwd=target,
-                        env=model_installer_environment,
-                        timeout_seconds=_MODEL_LIMIT_SECONDS,
-                        stall_seconds=_MODEL_STALL_SECONDS,
-                        label=f"audio-cpp-model-{package.id}",
-                    ),
-                    package,
-                    models_root,
-                    model_progress,
-                    name,
-                )
-                missing_outputs = [
-                    path for path in package.required_paths(models_root) if not path.is_file()
-                ]
-                if missing_outputs:
-                    raise RuntimeError(
-                        f"audio.cpp model manager did not install every required file "
-                        f"for {package.id}: "
-                        + ", ".join(
-                            str(path.relative_to(models_root)) for path in missing_outputs
-                        )
-                    )
-                done_bytes += expected[package.id]
-                execution.report_progress(done_bytes / total_bytes, f"Checking {step}")
-                for path, expected_sha256 in zip(
-                    package.required_paths(models_root), package.sha256, strict=True
-                ):
-                    actual_sha256 = self._sha256_file(path)
-                    if actual_sha256 != expected_sha256:
-                        raise RuntimeError(
-                            f"audio.cpp model package {package.id} failed SHA-256 "
-                            f"verification: {path.relative_to(models_root)}."
-                        )
-                verified.add(package.id)
+                    break
+            if reuse_mode is not None:
+                reused_models[package.id] = reuse_mode
                 self._merge_model_package_provenance(
-                    package.marker_path(models_root),
-                    package,
+                    package.marker_path(models_root), package,
                 )
-        except BaseException:
-            keep_packages(
-                execution.context.layout,
+                done_bytes += expected[package.id]
+                continue
+            drop_kept_download(execution.context.layout, package.id)
+            if not expected[package.id]:
+                # Meant to be reused, but its files are damaged.
+                expected[package.id] = bytes_expected
+                total_bytes += bytes_expected
+            invocation = [
+                *python_command(execution.context.layout),
+                str(target / "tools" / "model_manager_v2.py"),
+                "install",
+                package.id,
+                "--models-root",
+                str(models_root),
+            ]
+            invocations.append(invocation)
+
+            def model_progress(
+                *,
+                package: AudioCppModelPackage = package,
+                before: int = done_bytes,
+                whole: int = total_bytes,
+                detail: str = f"Downloading {step} ({_approximate_size(bytes_expected)})",
+            ) -> int:
+                written = _package_bytes_on_disk(models_root, package)
+                execution.report_progress(
+                    (before + min(written, expected[package.id])) / whole, detail
+                )
+                return written
+
+            self._download_model_package(
+                execution,
+                CommandSpec(
+                    argv=tuple(invocation),
+                    cwd=target,
+                    env=model_installer_environment,
+                    timeout_seconds=_MODEL_LIMIT_SECONDS,
+                    stall_seconds=_MODEL_STALL_SECONDS,
+                    label=f"audio-cpp-model-{package.id}",
+                ),
+                package,
                 models_root,
-                [package for package in installed if package.id in verified],
-                digest=self._sha256_file,
-                verified=verified,
+                model_progress,
+                name,
             )
-            raise
+            missing_outputs = [
+                path for path in package.required_paths(models_root) if not path.is_file()
+            ]
+            if missing_outputs:
+                raise RuntimeError(
+                    f"audio.cpp model manager did not install every required file "
+                    f"for {package.id}: "
+                    + ", ".join(
+                        str(path.relative_to(models_root)) for path in missing_outputs
+                    )
+                )
+            done_bytes += expected[package.id]
+            execution.report_progress(done_bytes / total_bytes, f"Checking {step}")
+            for path, expected_sha256 in zip(
+                package.required_paths(models_root), package.sha256, strict=True
+            ):
+                actual_sha256 = self._sha256_file(path)
+                if actual_sha256 != expected_sha256:
+                    raise RuntimeError(
+                        f"audio.cpp model package {package.id} failed SHA-256 "
+                        f"verification: {path.relative_to(models_root)}."
+                    )
+            self._merge_model_package_provenance(
+                package.marker_path(models_root),
+                package,
+            )
 
         def support_downloader(name: str, before: int, size: int) -> ArtifactDownloader:
             """Reports the files of one add-on, which come one after another."""

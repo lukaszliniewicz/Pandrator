@@ -339,7 +339,7 @@ def test_an_installation_without_notes_keeps_only_what_the_manager_cannot_have_w
     drama = "fish_drama3_q4_experts_q8_backbone"
     old = server_config(ComputeVariant.CUDA, [drama], drama3_memory="disk")
     old["models"][0]["session_options"]["mine"] = "1"
-    _slot_with(tmp_path, old, {})
+    _slot_with(tmp_path, old, {"effective_backend": "cuda"})
     config = server_config(ComputeVariant.CUDA, [drama])
     expected = {**config["models"][0].get("session_options", {}), "mine": "1"}
     audiocpp_server_options.keep_user_settings(config, tmp_path, "linux")
@@ -348,6 +348,9 @@ def test_an_installation_without_notes_keeps_only_what_the_manager_cannot_have_w
     # A start in between notes the options as the Manager's, not as the user's.
     monkeypatch.setattr(audiocpp_server_options, "espeak_ready", lambda *_: False)
     assert audiocpp_server_options.sync_server_options(tmp_path, "linux") == []
+    noted = json.loads((tmp_path / "install.json").read_text())["server_options"][drama]
+    disk = server_config(ComputeVariant.CUDA, [drama], drama3_memory="disk")["models"][0]
+    assert noted["session_options"] == disk["session_options"]
     config = server_config(ComputeVariant.CUDA, [drama])
     audiocpp_server_options.keep_user_settings(config, tmp_path, "linux")
     assert config["models"][0]["session_options"] == expected

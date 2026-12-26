@@ -347,6 +347,7 @@ def probe_stable_capabilities(paths: DataPaths) -> dict[str, Any]:
             "burn_video_encoders": probe_burn_video_encoders(burn_ffmpeg, gpu),
         },
         "gpu": gpu,
+        "processor_threads": os.cpu_count(),
         "pycroppdf": {"available": _exists(paths, "PyCropPDF/run.py"), "local_only": True},
         "recording": {"browser_required": True, "normalization_available": bool(ffmpeg)},
         "stt": stt,

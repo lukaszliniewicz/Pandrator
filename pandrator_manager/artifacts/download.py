@@ -148,6 +148,9 @@ class ArtifactDownloader:
                 if final_scheme != "https":
                     raise ValueError("Artifact redirect left HTTPS.")
                 declared = response.headers.get("Content-Length")
+                if response.headers.get("Content-Encoding", "identity") != "identity":
+                    # The length of the compressed answer, not of the file.
+                    declared = None
                 if declared:
                     declared_size = int(declared)
                     if declared_size > self.maximum_bytes:

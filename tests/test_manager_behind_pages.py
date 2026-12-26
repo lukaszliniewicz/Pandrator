@@ -19,6 +19,7 @@ import requests
 from pandrator_manager import cli, computer, updates
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
+from pandrator_manager.cli_plan import describe_plan
 from pandrator_manager.components.audiocpp import AUDIO_CPP_VERSION
 from pandrator_manager.errors import CancellationRequested, ManagerError
 from pandrator_manager.failures import explain
@@ -30,7 +31,6 @@ from pandrator_manager.models import (
     OperationState,
 )
 from pandrator_manager.planning import PlannerValidationError
-from pandrator_manager.state.store import _operation_json
 from pandrator_manager.tray import TrayApplication
 
 SECRET = "s" * 48
@@ -73,9 +73,16 @@ def test_causes_are_said_in_words_through_the_wrapping(tmp_path, error, words, r
 
 def test_sqlite_means_a_full_disk_only_when_little_is_free(tmp_path):
     error = sqlite3.OperationalError("unable to open database file")
-    assert explain(error, folder=tmp_path) is None
-    little = SimpleNamespace(free=50 * 1024 * 1024)
-    with mock.patch("pandrator_manager.failures.shutil.disk_usage", return_value=little):
+
+    def free(megabytes):
+        return mock.patch(
+            "pandrator_manager.failures.shutil.disk_usage",
+            return_value=SimpleNamespace(free=megabytes * 1024 * 1024),
+        )
+
+    with free(5000):
+        assert explain(error, folder=tmp_path) is None
+    with free(50):
         assert "The disk is full." in explain(error, folder=tmp_path).explanation
 
 
@@ -245,7 +252,7 @@ def test_a_command_that_waited_ends_like_its_operation(tmp_path, state, code):
         )
 
 
-def test_an_older_manager_can_read_a_stored_operation(application):
+def test_an_older_program_can_read_an_operation(application):
     plan = application.plan(
         kind=OperationKind.INSTALL,
         desired={"audio_cpp": DesiredComponentState(options={"models": [KOKORO]})},
@@ -258,9 +265,16 @@ def test_an_older_manager_can_read_a_stored_operation(application):
         detail="Downloading model 1 of 1",
         recovery={"failure": {"explanation": "The disk is full.", "retry": True}},
     )
-    stored = json.loads(_operation_json(record))
-    assert not {"detail", "explanation", "retry"} & set(stored)
-    assert OperationRecord.model_validate(stored) == record
+    # What it stores and what it answers are the same, with the released fields.
+    answered = record.model_dump(mode="json")
+    assert json.loads(record.model_dump_json()) == answered
+    assert set(answered) == {
+        "id", "plan_id", "kind", "state", "progress", "current_task_id", "error_code",
+        "error_message", "recovery", "created_at", "updated_at", "finished_at",
+    }
+    assert answered["recovery"]["detail"] == "Downloading model 1 of 1"
+    assert OperationRecord.model_validate(answered) == record
+    assert record.explanation == "The disk is full." and record.retry is True
 
 
 def _api(application):
@@ -333,17 +347,34 @@ def test_a_plan_that_deletes_user_data_says_how_much(application):
         headers={**headers, "Idempotency-Key": "purge"},
     )
     assert response.status_code == 201, response.get_json()
-    user_data = response.get_json()["user_data"]
+    # Inside the impacts, so that an older Manager can still read the plan.
+    assert "user_data" not in response.get_json()
+    user_data = response.get_json()["impacts"]["uninstall"]["user_data"]
     assert user_data["path"] == str(data) and user_data["projects"] == 2
     assert user_data["bytes"] >= 1000 and "bytes_at_least" not in user_data
-    assert "user_data" not in application.uninstall_plan(purge_data=False).model_dump()
+    assert "user_data" not in application.uninstall_plan(purge_data=False).impacts["uninstall"]
+
+    def counted():
+        plan = application.uninstall_plan(purge_data=True)
+        return plan.impacts["uninstall"]["user_data"]
 
     with mock.patch("pandrator_manager.lifecycle._COUNT_SECONDS", 0.0):
-        cut = application.uninstall_plan(purge_data=True).user_data
-    assert cut["bytes_at_least"] is True
+        assert counted()["bytes_at_least"] is True
 
     (data / "pandrator.sqlite3").write_bytes(b"not a database" * 100)
-    assert "projects" not in application.uninstall_plan(purge_data=True).user_data
+    assert "projects" not in counted()
+
+
+def test_a_plan_of_an_older_manager_still_says_that_data_goes(application):
+    plan = application.uninstall_plan(purge_data=True).model_dump(mode="json")
+    assert "Deletes all your projects and all recordings in " in describe_plan(plan)
+    del plan["impacts"]["uninstall"]["user_data"]
+    assert (
+        "Deletes all your projects and all recordings. This cannot be undone."
+        in describe_plan(plan)
+    )
+    kept = application.uninstall_plan(purge_data=False).model_dump(mode="json")
+    assert "Your projects, voices and recordings are kept." in describe_plan(kept)
 
 
 def _checking(application, *, pandrator, manager):
@@ -353,6 +384,10 @@ def _checking(application, *, pandrator, manager):
         pandrator_release=pandrator,
         manager_release=manager,
     )
+
+
+def _offline():
+    raise ConnectionError("no network")
 
 
 def test_updates_are_kept_and_survive_a_lost_connection(application):
@@ -365,29 +400,62 @@ def test_updates_are_kept_and_survive_a_lost_connection(application):
 
         return ask
 
-    def offline():
-        raise ConnectionError("no network")
-
-    application.updates = _checking(application, pandrator=offline, manager=offline)
+    application.updates = _checking(application, pandrator=_offline, manager=_offline)
     client, headers = _api(application)
     nothing = client.get("/v1/updates", headers=headers).get_json()
-    assert nothing["checked_at"] is None
     assert nothing["manager"]["available"] is None and nothing["manager"]["newer"] is False
-    assert nothing["pandrator"] == {"installed": None, "available": None, "newer": False}
+    assert nothing["pandrator"] == {
+        "installed": None, "available": None, "newer": False, "checked_at": None, "recent": False
+    }
     assert nothing["components"] == {}
 
     application.updates = _checking(application, pandrator=newer("9.0.0"), manager=newer("99.0.0"))
     client, headers = _api(application)
     first = client.get("/v1/updates", headers=headers).get_json()
-    assert first["manager"]["newer"] is True and first["checked_at"].endswith("Z")
+    assert first["manager"]["newer"] is True and first["manager"]["recent"] is True
+    assert first["manager"]["checked_at"].endswith("Z")
     assert client.get("/v1/updates", headers=headers).get_json() == first
     assert len(calls) == 2
     latest = client.get("/v1/updates?refresh=1", headers=headers).get_json()
     assert len(calls) == 4
 
-    application.updates = _checking(application, pandrator=offline, manager=offline)
+    application.updates = _checking(application, pandrator=_offline, manager=_offline)
     client, headers = _api(application)
     assert client.get("/v1/updates?refresh=1", headers=headers).get_json() == latest
+
+
+def test_one_answer_does_not_make_the_other_recent(application):
+    now = [1_800_000_000.0]
+    with mock.patch.object(type(application.context.clock), "time", lambda _self: now[0]):
+        _checking(application, pandrator=lambda: "9.0.0", manager=lambda: "0.0.1").read()
+        now[0] += updates.KEEP.total_seconds() + 60
+        later = _checking(application, pandrator=lambda: "9.1.0", manager=_offline).read()
+    assert later["pandrator"]["available"] == "9.1.0" and later["pandrator"]["recent"] is True
+    # Nothing newer was known twelve hours ago; nobody can say so now.
+    assert later["manager"]["available"] == "0.0.1" and later["manager"]["recent"] is False
+
+
+def test_a_source_that_hangs_is_asked_once_and_holds_nothing_up(application):
+    release, asked = threading.Event(), []
+
+    def hangs():
+        asked.append(1)
+        release.wait(30)
+        return "99.0.0"
+
+    check = _checking(application, pandrator=lambda: "9.0.0", manager=hangs)
+    with mock.patch.object(updates, "_ASK_SECONDS", 0.1):
+        first = check.read()
+        check.read(refresh=True)
+    assert first["pandrator"]["available"] == "9.0.0" and first["manager"]["available"] is None
+    assert len(asked) == 1
+    (thread,) = [
+        item for item in threading.enumerate() if item.name == "pandrator-manager-updates-manager"
+    ]
+    assert thread.daemon
+    release.set()
+    thread.join(10)
+    assert check.read()["manager"]["available"] == "99.0.0"
 
 
 def test_only_another_version_makes_a_component_newer(application):

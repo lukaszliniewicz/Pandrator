@@ -73,6 +73,7 @@ class GpuCapabilityTests(unittest.TestCase):
         self.assertEqual("AMD Radeon RX 480 Graphics (RADV POLARIS10)", device["name"])
         self.assertEqual("AMD", device["vendor"])
         self.assertEqual(8192, device["vram_mb"])
+        self.assertIs(False, device["integrated"])
         self.assertEqual(["linux-drm", "vulkan"], device["sources"])
         self.assertEqual(["vulkan"], device["apis"])
 

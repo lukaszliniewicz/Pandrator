@@ -456,6 +456,7 @@ export type RuntimeCapabilities = {
     devices?: GpuDevice[];
     guidance?: string;
   };
+  processor_threads?: number | null;
   recording?: {
     browser_media_recorder?: boolean;
   };

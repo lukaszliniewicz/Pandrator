@@ -66,9 +66,11 @@
             ? 'The changes to your local models and services are done'
             : operation.state === 'cancelled'
               ? 'The changes to your local models and services were cancelled'
-              : terminal
-                ? 'The changes to your local models and services failed'
-                : 'Changing your local models and services'}
+              : operation.state === 'recovery_required'
+                ? 'The changes to your local models and services failed and could not be undone: recovery is required'
+                : terminal
+                  ? 'The changes to your local models and services failed'
+                  : 'Changing your local models and services'}
         </div>
         {#if operationNote(operation)}<div class="muted mt-1 text-xs">
             {operationNote(operation)}

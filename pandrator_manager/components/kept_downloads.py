@@ -7,11 +7,12 @@ applies to the installed slot.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
 import time
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable
 from pathlib import Path
 
 from ..context import WorkspaceLayout
@@ -38,40 +39,73 @@ def is_kept(layout: WorkspaceLayout, package_id: str) -> bool:
     return package is not None and _complete(kept_slot(layout, package_id), package)
 
 
-def keep_packages(
-    layout: WorkspaceLayout,
-    models_root: Path,
-    packages: Iterable[AudioCppModelPackage],
-    *,
-    digest: Callable[[Path], str],
-    verified: Collection[str] = (),
-) -> None:
-    """Move complete, verified packages out of a slot that is about to go.
+def drop(layout: WorkspaceLayout, package_id: str) -> None:
+    """Remove a kept download, so a damaged one makes room for its replacement."""
 
-    ``verified`` names packages whose digests were just checked. Keeping is a
-    convenience: nothing here may turn one failure into another.
+    slot = kept_slot(layout, package_id)
+    if slot.exists():
+        layout.require_within(slot, roots=(layout.downloads,))
+        shutil.rmtree(slot)
+
+
+def _verified(slot: Path, package: AudioCppModelPackage) -> bool:
+    """Whether the package's receipt says its files were checked in this slot."""
+
+    try:
+        receipt = json.loads(
+            package.marker_path(slot / "models").read_text(encoding="utf-8")
+        )
+        provenance = receipt["provenance"]
+        return provenance["digest_verified"] is True and provenance["sha256"] == dict(
+            zip(package.files, package.sha256, strict=True)
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _holds(
+    slot: Path,
+    package: AudioCppModelPackage,
+    sources: tuple[Path, ...],
+    digest: Callable[[Path], str],
+) -> bool:
+    """Whether ``slot`` has the same package, whole and undamaged."""
+
+    if not _complete(slot, package):
+        return False
+    paths = package.required_paths(slot / "models")
+    # Reused files are usually the same file under two names.
+    return all(
+        path.samefile(source) or digest(path) == expected
+        for path, source, expected in zip(paths, sources, package.sha256, strict=True)
+    )
+
+
+def keep_packages(
+    layout: WorkspaceLayout, slot: Path, *, digest: Callable[[Path], str]
+) -> None:
+    """Move the verified packages out of a slot that is about to go.
+
+    Keeping is a convenience: nothing here may turn one failure into another.
     """
 
     active = active_component_path(layout, "audio_cpp")
-    for package in packages:
+    for package in MODEL_PACKAGES.values():
         try:
-            if active is not None and _complete(active, package):
+            if not _verified(slot, package) or not _complete(slot, package):
                 continue
-            slot = kept_slot(layout, package.id)
-            if _complete(slot, package):
-                continue
-            sources = package.required_paths(models_root)
-            if not all(path.is_file() for path in sources):
-                continue
-            if package.id not in verified and any(
-                digest(path) != expected
-                for path, expected in zip(sources, package.sha256, strict=True)
+            sources = package.required_paths(slot / "models")
+            if (
+                active is not None
+                and active != slot
+                and _holds(active, package, sources, digest)
             ):
                 continue
-            targets = package.required_paths(slot / "models")
+            targets = package.required_paths(kept_slot(layout, package.id) / "models")
             for source, target in zip(sources, targets, strict=True):
                 target.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(source, target)
+                if not (target.is_file() and target.samefile(source)):
+                    os.replace(source, target)
                 # The fourteen days count from now, not from the download.
                 os.utime(target)
         except OSError:
@@ -97,7 +131,6 @@ def tidy(layout: WorkspaceLayout, *, installed: bool) -> None:
                 default=0.0,
             )
             if used or time.time() - newest > KEEP_SECONDS:
-                layout.require_within(slot, roots=(layout.downloads,))
-                shutil.rmtree(slot)
+                drop(layout, slot.name)
         except OSError:
             logging.warning("Could not remove the kept download %s", slot, exc_info=True)

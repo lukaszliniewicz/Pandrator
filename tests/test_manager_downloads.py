@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import ipaddress
 import json
@@ -26,6 +27,8 @@ from pandrator_manager.application import create_application
 from pandrator_manager.artifacts.download import ArtifactDownloader, ArtifactSpec
 from pandrator_manager.components import kept_downloads
 from pandrator_manager.components.audiocpp import MODEL_PACKAGES
+from pandrator_manager.components.slots import active_component_path
+from pandrator_manager.errors import CancellationRequested
 from pandrator_manager.models import (
     ComputeVariant,
     DesiredComponentState,
@@ -59,6 +62,13 @@ class _Server:
                     self.send_error(503)
                     return
                 self.send_response(200)
+                if how == "compressed":
+                    packed = gzip.compress(server.payload)
+                    self.send_header("Content-Encoding", "gzip")
+                    self.send_header("Content-Length", str(len(packed)))
+                    self.end_headers()
+                    self.wfile.write(packed)
+                    return
                 self.send_header("Content-Length", str(len(server.payload)))
                 self.end_headers()
                 if how == "serve":
@@ -158,6 +168,12 @@ def test_the_third_drop_is_the_last(https, tmp_path):
     failure = explain(raised.value, folder=tmp_path)
     assert failure and failure.retry
     assert "The download of program stopped." in failure.explanation
+
+
+def test_a_compressed_answer_is_not_taken_for_a_dropped_one(https, tmp_path):
+    https[0].payload = b"ab"  # Longer once compressed.
+    path = _fetch(https, tmp_path, ["compressed"])
+    assert path.read_bytes() == b"ab"
 
 
 def test_a_refusal_is_not_tried_again(https, tmp_path):
@@ -264,9 +280,9 @@ class _Install:
         for patch in reversed(self.patches):
             patch.stop()
 
-    def plan(self):
+    def plan(self, kind=OperationKind.INSTALL):
         return self.application.plan(
-            kind=OperationKind.INSTALL,
+            kind=kind,
             desired={
                 "audio_cpp": DesiredComponentState(
                     compute=ComputeVariant.CPU, options={"models": MODELS}
@@ -360,9 +376,51 @@ def test_a_download_that_stops_is_given_up_and_said_in_words(install):
     assert stored.explanation == failed.explanation
     with install.application.store.transaction() as connection:
         record = connection.execute("SELECT record_json FROM operations").fetchone()[0]
-    # An older Manager refuses fields it does not know.
-    assert not {"explanation", "retry"} & set(json.loads(record))
     assert json.loads(record)["recovery"]["failure"]["retry"] is True
+
+
+def _kept(layout, package_id):
+    slot = kept_downloads.kept_slot(layout, package_id)
+    return MODEL_PACKAGES[package_id].required_paths(slot / "models")[0]
+
+
+@pytest.mark.parametrize("error", [RuntimeError("no dictionaries"), CancellationRequested()])
+def test_models_are_kept_when_a_later_step_fails(install, error):
+    with mock.patch.object(staging_tasks, "prepare_espeak", side_effect=error):
+        failed = install.run(install.plan())
+    assert failed.state in {OperationState.FAILED, OperationState.CANCELLED}
+    assert all(kept_downloads.is_kept(install.layout, name) for name in MODELS)
+    assert not list(install.layout.staging.iterdir())
+
+    install.server.requests.clear()
+    assert install.run(install.plan()).state == OperationState.SUCCEEDED
+    assert install.asked() == []
+
+
+def test_a_damaged_kept_model_makes_room_for_its_replacement(install):
+    install.server.behave = lambda path: "missing" if MODELS[2] in path else "serve"
+    install.run(install.plan())
+    _kept(install.layout, MODELS[0]).write_bytes(b"damaged")
+    install.server.requests.clear()
+
+    install.run(install.plan())
+    assert install.asked() == [MODELS[0], MODELS[2]]
+    assert _kept(install.layout, MODELS[0]).read_bytes() == install.server.payload
+
+
+def test_a_damaged_installed_model_does_not_stand_for_its_replacement(install):
+    assert install.run(install.plan()).state == OperationState.SUCCEEDED
+    active = active_component_path(install.layout, "audio_cpp")
+    MODEL_PACKAGES[MODELS[0]].required_paths(active / "models")[0].write_bytes(b"damaged")
+    install.server.requests.clear()
+    with mock.patch.object(staging_tasks, "prepare_espeak", side_effect=RuntimeError("no")):
+        failed = install.run(install.plan(kind=OperationKind.REPAIR))
+    assert failed.state == OperationState.FAILED
+    assert install.asked() == [MODELS[0]]
+    # The others are installed undamaged: only the fresh one is worth keeping.
+    assert [kept_downloads.is_kept(install.layout, name) for name in MODELS] == [
+        True, False, False,
+    ]
 
 
 def test_old_kept_downloads_are_removed_when_an_operation_finishes(tmp_path):

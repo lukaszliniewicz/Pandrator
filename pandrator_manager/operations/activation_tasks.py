@@ -8,23 +8,12 @@ import shutil
 from contextlib import nullcontext
 from pathlib import Path
 
-from ..components.audiocpp import MODEL_PACKAGES
 from ..components.kept_downloads import keep_packages
 from ..components.slots import component_container, component_pointer
 from ..models import TaskSpec
 from .contracts import OperationTaskContext
 from .source_tasks import ComponentSourceTasks
 from .task_files import _atomic_json, _sha256_file
-
-
-def _slot_packages(slot: Path) -> list[str]:
-    """The model and component packages a slot's receipt says it holds."""
-
-    try:
-        receipt = json.loads((slot / "install.json").read_text(encoding="utf-8"))
-        return [str(name) for name in (*receipt["models"], *receipt["components"])]
-    except (OSError, ValueError, KeyError, TypeError):
-        return []
 
 
 class ComponentActivationTasks(ComponentSourceTasks):
@@ -240,13 +229,6 @@ class ComponentActivationTasks(ComponentSourceTasks):
                     if definition.id == "audio_cpp":
                         # A later step failed; the models it downloaded are good.
                         keep_packages(
-                            execution.context.layout,
-                            active / "models",
-                            [
-                                MODEL_PACKAGES[name]
-                                for name in _slot_packages(active)
-                                if name in MODEL_PACKAGES
-                            ],
-                            digest=_sha256_file,
+                            execution.context.layout, active, digest=_sha256_file
                         )
                     shutil.rmtree(active)

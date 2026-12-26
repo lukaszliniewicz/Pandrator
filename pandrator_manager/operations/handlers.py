@@ -41,6 +41,7 @@ from ..components.audiocpp import (
 )
 from ..components.audiocpp_reuse import reuse_verified_package as reuse_verified_package
 from ..components.crispasr import CRISPASR_VERSION as CRISPASR_VERSION
+from ..components.kept_downloads import keep_packages
 from ..components.kept_downloads import tidy as tidy_kept_downloads
 from ..components.runtime_bootstrap import generated_runtime_files
 from ..components.slots import (
@@ -130,6 +131,7 @@ from .source_tasks import ComponentSourceTasks as ComponentSourceTasks
 from .staging_tasks import ComponentStagingTasks
 from .task_files import _atomic_json as _atomic_json
 from .task_files import _atomic_text as _atomic_text
+from .task_files import _sha256_file
 from .uninstall_tasks import UninstallTasks
 
 
@@ -495,6 +497,12 @@ class FilesystemTaskHandler(
             # Task rollback restores launch contracts before pointer rollback.
             # Restore their running intent only after every rollback succeeds.
             self._restore_application_after_rollback(execution)
+            # Whatever stopped the installation, its finished models are good.
+            keep_packages(
+                execution.context.layout,
+                self._staging_source(execution, "audio_cpp"),
+                digest=_sha256_file,
+            )
         tidy_kept_downloads(execution.context.layout, installed=succeeded)
         operation_staging = execution.context.layout.staging / execution.operation.id
         if operation_staging.exists():

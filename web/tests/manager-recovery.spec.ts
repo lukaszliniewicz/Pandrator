@@ -479,11 +479,17 @@ test('Manager offers an update only when there is a newer version', async ({
       pandrator: {
         installed: '0.20.8',
         available: newer ? '0.21.0' : '0.20.8',
-        newer
+        newer,
+        recent: true
       },
-      manager: { installed: '0.9.37', available: null, newer: false },
-      components: {},
-      checked_at: '2026-12-26T04:20:00Z'
+      // The last answer is too old to call the installed version current.
+      manager: {
+        installed: '0.9.37',
+        available: '0.9.37',
+        newer: false,
+        recent: false
+      },
+      components: {}
     })
   );
   await page.goto('/recovery');
@@ -494,7 +500,7 @@ test('Manager offers an update only when there is a newer version', async ({
   await expect(
     actions.getByRole('button', { name: 'Check for an update' })
   ).toBeVisible();
-  // Nothing newer is known for the Manager: its version stands alone.
+  // Nothing recent is known for the Manager: its version stands alone.
   await expect(page.locator('#manager-update-status')).toContainText(
     'Version 0.9.37.'
   );
@@ -1061,6 +1067,49 @@ test('Pandrator reviews eligible local updates as one exact batch plan', async (
   ).toEqual(['kokoro', 'fish_speech']);
 });
 
+test('Manager keeps the version chosen for a model that is unchecked', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  const audio = component('audio_cpp', 'audio.cpp', 'tts.audio_cpp');
+  const small = { graphics_memory_bytes: 2 * GIB, graphics_speed: 20 };
+  audio.definition.models = [
+    audioModel('kokoro_82m_q8_0', 'Kokoro 82M Q8_0', {
+      capabilities: ['prebuilt_voices'],
+      measured: small
+    }),
+    audioModel('kokoro_82m_f16', 'Kokoro 82M F16', {
+      capabilities: ['prebuilt_voices'],
+      measured: small
+    })
+  ];
+  audio.desired.options.models = ['kokoro_82m_q8_0'];
+  audio.inspection.installed_model_ids = ['kokoro_82m_q8_0'];
+  await page.route('**/v1/components', (route) =>
+    fulfillJson(route, { items: [audio] })
+  );
+  let looking = true;
+  await page.route('**/v1/computer', (route) =>
+    fulfillJson(route, {
+      computer: { graphics: looking ? null : [], processor_threads: 8 }
+    })
+  );
+  await page.goto('/recovery');
+  const line = page.locator('#computer-line');
+  await expect(line).toContainText('graphics card not checked yet');
+  looking = false;
+  await page.reload();
+  await expect(line).toContainText('no separate graphics card');
+
+  const row = page.locator('.model-item').filter({ hasText: 'Kokoro 82M' });
+  await row.getByRole('checkbox').uncheck();
+  await row.locator('summary').click();
+  await row.getByLabel('Version').selectOption('kokoro_82m_f16');
+  await expect(row.getByLabel('Version')).toHaveValue('kokoro_82m_f16');
+  await row.getByRole('checkbox').check();
+  await expect(row.getByLabel('Version')).toHaveValue('kokoro_82m_f16');
+});
+
 for (const width of [1280, 390]) {
   test(`standalone Manager lists models by what runs and keeps a selection at ${width}px`, async ({
     page
@@ -1155,7 +1204,16 @@ for (const width of [1280, 390]) {
         'Recommended for: Multilingual cloned narration'
       )
     ).toBeVisible();
-    await row('Qwen3-TTS').getByLabel('Version').selectOption(models.baseFull);
+    const version = row('Qwen3-TTS').getByLabel('Version');
+    await expect(version).toContainText('runs well here');
+    await version.selectOption(models.baseFull);
+
+    // The versions follow the choice of computer like the row itself.
+    await page.locator('#computer-memory').selectOption('0');
+    await expect(version).not.toContainText('runs well here');
+    await expect(version).toHaveValue(models.baseFull);
+    await page.locator('#computer-memory').selectOption('');
+    await expect(version).toContainText('runs well here');
 
     await page
       .getByRole('button', { name: 'Refresh manager status', exact: true })
