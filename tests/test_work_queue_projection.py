@@ -976,3 +976,23 @@ def test_generation_step_carries_the_plan_estimate(case):
     )
     assert fresh_steps[0]["estimated_seconds"] is None
     assert fresh_steps[0]["estimate_basis"] == "no_history"
+
+
+def test_queue_positions_follow_quick_work(case):
+    busy, long_session, quick_session, old_session = (
+        case.sessions.create(name).id for name in ("Busy", "Long", "Quick", "Old")
+    )
+    running_job(case, busy, [f"session:{busy}"])
+    old = case.jobs.enqueue("generation.run", session_id=old_session)
+    with case.database.immediate_session() as unit:
+        unit.get(Job, old.id).created_at = utcnow() - timedelta(minutes=20)
+    long = case.jobs.enqueue("generation.run", session_id=long_session)
+    quick = case.jobs.enqueue("text.prepare", session_id=quick_session)
+    behind_long = case.jobs.enqueue("text.prepare", session_id=long_session)
+
+    views = views_by_id(case)
+
+    assert [views[job.id]["queue"]["position"] for job in (old, quick, long, behind_long)] == [
+        1, 2, 3, 4,
+    ]
+    assert case.work.get(quick.id).queue.position == 2

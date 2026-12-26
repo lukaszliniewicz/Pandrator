@@ -112,6 +112,47 @@ class GenerationAdmissionTests(unittest.TestCase):
         finally:
             current_job_lease.reset(token)
 
+    def test_a_few_named_passages_are_quick_through_admission_run_and_resume(self):
+        item = self.services["generation"].list_segments(self.session_id)["items"][0]
+        response = self.admit(payload={"segment_ids": [item["id"]], "operation": "regenerate"})
+        self.assertEqual(response.status_code, 202, response.get_json())
+        job = self.claimed(response.get_json()["job_id"])
+        self.assertTrue(job.quick)
+        result = self.run_claimed(job)
+        with self.database.session() as session:
+            self.assertTrue(session.get(Job, result["job_id"]).quick)
+        self.services["jobs"].complete(
+            job.id, job.lease_owner, result, lease_generation=job.lease_generation
+        )
+        run_id = result["generation_run_id"]
+        with self.database.session() as session:
+            session.get(Job, result["job_id"]).status = "succeeded"
+            session.get(GenerationRun, run_id).status = "paused"
+        resumed = self.services["generation"].resume(run_id)
+        with self.database.session() as session:
+            self.assertTrue(session.get(Job, resumed["job_id"]).quick)
+
+    def test_a_whole_plan_and_more_than_twenty_five_passages_are_not_quick(self):
+        plan = self.services["generation"].create_plan(
+            self.session_id,
+            source_revision_id=None,
+            settings={},
+            segments=[{"text": f"Sentence {index}."} for index in range(26)],
+        )
+        self.revision_id = plan["active_revision_id"]
+        ids = [
+            item["id"]
+            for item in self.services["generation"].list_segments(self.session_id)["items"]
+        ]
+        for named, quick in (([], False), (ids, False), (ids[:25], True)):
+            with self.subTest(named=len(named)):
+                run = self.services["generation"].start(self.session_id, segment_ids=named)
+                with self.database.session() as session:
+                    job = session.get(Job, run["job_id"])
+                    self.assertEqual(job.quick, quick)
+                    job.status = "cancelled"
+                    session.get(GenerationRun, run["id"]).status = "cancelled"
+
     def test_http_admits_without_preparing_and_replays_one_job(self):
         with patch.object(GenerationService, "prepare_start", side_effect=AssertionError("HTTP prepared")):
             first = self.admit()

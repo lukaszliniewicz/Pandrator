@@ -12,6 +12,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Callable
 
+from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
+
 from .export_inputs import ExportInputs, MediaExportSelection
 from .export_publication import publish_video_export
 from .export_subtitles import (
@@ -49,6 +51,9 @@ class PreparedVideoAudio:
     tail_extension_ms: int
     tail_extension_method: str | None = None
     source_info: dict | None = None
+    # What the new audio track was encoded from; None when the source audio
+    # is passed through, which is then neither limited nor measured.
+    audio_master: Path | None = None
 
 
 def _tail_defers_to_final_render(
@@ -124,6 +129,7 @@ def _prepare_video_audio(
     cancel_event: threading.Event,
 ) -> PreparedVideoAudio:
     """Prepare speech/mixed audio and any frozen tail in the caller's workspace."""
+    from pandrator.logic.dubbing.audio_sync import final_limiter_filter
     from pandrator.logic.dubbing.video_muxing import (
         build_replace_video_audio_command,
         build_video_tail_extension_command,
@@ -142,6 +148,7 @@ def _prepare_video_audio(
     audio_parent_ids: list[str] = [upload_media.id]
     tail_extension_ms = 0
     reference_info = None
+    audio_master: Path | None = None
     if dubbing_audio and audio_mode in {"dubbed", "mixed"}:
         from .soundtrack_export import (
             ensure_soundtrack_master,
@@ -276,7 +283,9 @@ def _prepare_video_audio(
                 audio_bitrate=video_audio_bitrate,
                 shortest=not preserve_audio_tail,
                 audio_language=speech_language,
+                audio_filters=final_limiter_filter(),
             )
+            audio_master = audio_path
             progress(0.4, "Replacing source audio with generated speech")
         else:
             master = ensure_soundtrack_master(
@@ -299,7 +308,10 @@ def _prepare_video_audio(
                 audio_bitrate=video_audio_bitrate,
                 shortest=not preserve_audio_tail,
                 audio_language=speech_language,
+                # A mixed master is already limited; sounds come after that.
+                audio_filters=final_limiter_filter() if with_sounds else "",
             )
+            audio_master = master_path
             progress(0.4, "Using the selected soundtrack")
         run_video_command(command, cancel_event, **output_io_options(context))
         progress(0.58, "Media audio track ready")
@@ -332,12 +344,46 @@ def _prepare_video_audio(
             run_video_command(build_replace_video_audio_command(
                 str(working_video), str(mixed_path), str(audio_video),
                 ffmpeg_executable=ffmpeg_executable, audio_bitrate=video_audio_bitrate,
-                shortest=False,
+                shortest=False, audio_filters=final_limiter_filter(),
             ), cancel_event, **output_io_options(context))
+            audio_master = mixed_path
             working_video = audio_video
             audio_parent_ids.extend([master.id, mixed.id])
     return PreparedVideoAudio(
-        working_video, audio_parent_ids, tail_extension_ms, tail_extension_method, reference_info
+        working_video, audio_parent_ids, tail_extension_ms, tail_extension_method, reference_info,
+        audio_master,
+    )
+
+
+def _finish_video_peak_levels(
+    context: OutputWorkflowContext, rendered: Path, audio_master: Path,
+    *, ffmpeg_executable: str, audio_bitrate: str, duration_seconds: float | None,
+    cancel_event: threading.Event,
+) -> dict[str, float]:
+    """Measure the finished video's audio and redo only the audio if it peaks."""
+    from pandrator.logic.dubbing.audio_sync import final_limiter_filter
+
+    from .soundtrack_export import finish_peak_levels
+
+    def encode_again(target: Path, gain_db: float) -> None:
+        check_output_io(context)
+        reserve_output_space(context, target.parent, rendered.stat().st_size + 65536,
+                             label="video export")
+        run_video_command([
+            ffmpeg_executable, "-nostdin", "-v", "error", "-y",
+            *LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(rendered),
+            *LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(audio_master),
+            "-map", "0:v:0", "-map", "1:a:0", "-map", "0:s?",
+            "-c:v", "copy", "-c:s", "copy", "-c:a", "aac", "-b:a", audio_bitrate,
+            "-af", final_limiter_filter(gain_db),
+            "-map_metadata", "0", "-map_metadata:s:a:0", "0:s:a:0", "-map_chapters", "-1",
+            # The finished file's own length, so neither speech nor picture is cut.
+            *(["-t", f"{duration_seconds:.6f}"] if duration_seconds else []),
+            "-movflags", "+faststart", str(target),
+        ], cancel_event, **output_io_options(context))
+
+    return finish_peak_levels(
+        rendered, cancel_event, encode_again=encode_again, **output_io_options(context)
     )
 
 
@@ -665,6 +711,16 @@ def render_video_export(
             "video": measured_duration_ms("video_duration"),
             "audio": measured_duration_ms("audio_duration"),
         }
+        levels: dict[str, float] = {}
+        if prepared.audio_master is not None:
+            progress(0.88, "Checking audio peaks")
+            levels = _finish_video_peak_levels(
+                context, render_destination, prepared.audio_master,
+                ffmpeg_executable=ffmpeg_executable, audio_bitrate=video_audio_bitrate,
+                duration_seconds=rendered_media.get("container_duration"),
+                cancel_event=cancel_event,
+            )
+            check_video_cancelled(cancel_event)
         if tail_extension_ms > 0:
             progress(
                 0.9,
@@ -735,6 +791,7 @@ def render_video_export(
                 "chapter_count": chapter_count,
                 "chapter_policy": "omit",
                 "output_settings": inputs.output_settings_snapshot,
+                **levels,
                 "audio_mode": audio_mode,
                 "audio_language": audio_language or None,
                 "audio_language_origin": audio_language_origin,

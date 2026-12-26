@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import models as m
 from .credentials import is_sensitive_field
@@ -42,6 +43,34 @@ def resolve_speech_model(
     return model
 
 
+def speech_preparation_resource_keys(
+    services, session_id: str, model: str
+) -> list[str]:
+    """What the job holds: its project, the language model and maybe the card.
+
+    It runs beside voice generation, so a model served by this machine claims
+    the card as local speech does.
+    """
+    llm_settings, _model = build_llm_settings(
+        services.database, services.paths, requested_model=model, session_id=session_id,
+    )
+    keys = [f"session:{session_id}", "service:llm"]
+    if _model_runs_here(llm_settings.provider_configs, model):
+        keys.append("gpu:default")
+    return keys
+
+
+def _model_runs_here(provider_configs: list[dict[str, Any]], model: str) -> bool:
+    provider_id = model.removeprefix("custom:").split("/", 1)[0]
+    for config in provider_configs:
+        if provider_id in {str(config.get("id")), str(config.get("provider"))}:
+            host = urlsplit(str(config.get("api_base") or "")).hostname
+            if host:
+                return host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+            break
+    return provider_id == "ollama"
+
+
 def enqueue_speech_preparation(
     services,
     session,
@@ -54,6 +83,7 @@ def enqueue_speech_preparation(
     model: str,
     guard: str,
     selected_artifact_id: str,
+    resource_keys: list[str],
 ) -> dict[str, Any]:
     """Reserve one worker job inside the route's idempotent write transaction."""
     from sqlalchemy import select
@@ -95,7 +125,7 @@ def enqueue_speech_preparation(
             "model": model,
         },
         session_id=session_id,
-        resource_keys=[f"session:{session_id}"],
+        resource_keys=resource_keys,
     )
     job.payload_json = {**job.payload_json, "job_id": job.id}
     session.flush()

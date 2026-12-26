@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, ClassVar, TypeGuard, TypeVar
 
 from flask import g, has_request_context
-from sqlalchemy import and_, delete, false, func, or_, select, update
+from sqlalchemy import and_, case, delete, false, func, or_, select, update
 from sqlalchemy.orm import Session, aliased, load_only
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -42,7 +42,7 @@ from .database import Database, is_sqlite_busy, write_scope
 from .generation_progress import job_progress_state
 from .job_execution import current_job_lease
 from .job_identity import job_creation_ownership
-from .job_lane_kinds import SESSION_BESIDE_JOB_KINDS
+from .job_lane_kinds import QUICK_OVERTAKE_LIMIT, SESSION_BESIDE_JOB_KINDS
 from .model_base import as_utc
 from .model_maintenance import ensure_app_job_allowed
 from .models import (
@@ -1112,6 +1112,8 @@ class JobQueue:
             job = Job(
                 kind=kind,
                 payload_json=payload or {},
+                # Other quick work is marked by whoever knows how much it asks.
+                quick=kind == "text.prepare",
                 session_id=session_id,
                 workflow_run_id=workflow_run_id,
                 workspace_id=ownership.workspace_id,
@@ -1549,8 +1551,32 @@ class JobQueue:
                 or_(Job.session_id.is_(None), ~session_blocker),
                 Job.attempts < Job.max_attempts,
             )
-            .order_by(Job.created_at.asc(), Job.id.asc())
         )
+        if kinds is None:
+            # The main lane's order; ``job_lane_kinds.main_claim_rank`` is the
+            # same rule. A job that is running is never interrupted.
+            ahead = aliased(Job)
+            behind_own_session = (
+                select(ahead.id)
+                .where(
+                    ahead.session_id == Job.session_id,
+                    ahead.status.in_(("queued", "running", "cancel_requested")),
+                    or_(
+                        ahead.created_at < Job.created_at,
+                        and_(ahead.created_at == Job.created_at, ahead.id < Job.id),
+                    ),
+                )
+                .correlate(Job)
+                .exists()
+            )
+            statement = statement.order_by(
+                case(
+                    (Job.created_at <= now - QUICK_OVERTAKE_LIMIT, 0),
+                    (and_(Job.quick.is_(True), ~behind_own_session), 1),
+                    else_=2,
+                )
+            )
+        statement = statement.order_by(Job.created_at.asc(), Job.id.asc())
         if kinds is not None:
             # A lane must not overtake older unfinished work in the same
             # session, including work a lapsed lease left to be reclaimed: an
@@ -1595,7 +1621,10 @@ class JobQueue:
         self, worker_id: str, lease_seconds: int = WORKER_LEASE_SECONDS,
         *, kinds: Collection[str] | None = None,
     ) -> Job | None:
-        """Lease the oldest runnable job, limited to ``kinds`` when given."""
+        """Lease the next runnable job, limited to ``kinds`` when given.
+
+        Without ``kinds`` quick jobs go first; with them, the oldest.
+        """
         kind_filter = frozenset(kinds) if kinds is not None else None
         if update_maintenance_active(self.database.path.parent):
             return None

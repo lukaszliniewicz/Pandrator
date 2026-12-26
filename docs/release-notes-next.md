@@ -27,3 +27,11 @@ Changes since [0.20.8](release-notes-0.20.8.md).
 - **A short review list for speech plans.** Agents can list each block with its times, pauses, the reason it starts there and its doubtful places, or only the doubtful blocks.
 - **Japanese quotations.** A sentence ending in 」 or 』 without 。 is no longer run into the next one when a pause of 0.4 s or more follows.
 - **One settings change for every language** of a translation project, with exceptions per language. Voice (tts) settings are still changed in each language project.
+## Updating
+- **The database changes** (one new column, added at the first start). Once this version has opened a data folder, 0.20.x cannot open it.
+## Finished dubs
+- **No more peaks above full scale.** A finished dub could reach +0.9 dB after encoding and crackle on some players. Every export with speech or added sounds now goes through a last limiter, is measured, and is encoded once more at a lower level if it still peaks too high. The export records its true peak and loudness.
+- **Slightly quieter.** The old limiter raised its output by about 1 dB after limiting. It no longer does, so finished dubs are about 1 dB quieter than before.
+## Waiting jobs
+- **Short work no longer waits behind long work.** Preparing narration and remaking up to 25 named passages go before other waiting jobs, unless those have already waited 15 minutes or belong to the same project. A running job is not interrupted.
+- **Preparing speech plans in other languages** no longer waits for a voice run to finish.

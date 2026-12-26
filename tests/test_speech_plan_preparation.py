@@ -98,6 +98,31 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             job.status = "running"
         return payload
 
+    def test_job_claims_the_card_only_for_a_model_on_this_machine(self):
+        from pandrator.web.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
+
+        self.assertIn("speech.prepare", DELIVERY_LANE_JOB_KINDS)
+        project = [f"session:{self.sid}", "service:llm"]
+        for api_base, extra in (
+            ("https://api.example.invalid/v1", []),
+            ("http://127.0.0.1:1234/v1", ["gpu:default"]),
+        ):
+            with self.subTest(api_base=api_base):
+                settings = SimpleNamespace(
+                    provider_configs=[{"id": "fake", "provider": "openai", "api_base": api_base}]
+                )
+                self._set_optimization(True)
+                with patch(
+                    "pandrator.web.speech_plan_preparation.build_llm_settings",
+                    return_value=(settings, "custom:fake/model"),
+                ):
+                    response = self._prepare()
+                self.assertEqual(response.status_code, 200, response.get_json())
+                with self.services.database.session() as session:
+                    job = session.get(m.Job, response.get_json()["job_id"])
+                    self.assertEqual(job.resource_keys_json, sorted(project + extra))
+                    job.status = "cancelled"
+
     def test_optimizes_before_selecting_new_plan_and_keeps_source_fields(self):
         initial = self._prepare().get_json()
         self.assertIn("selected_revision_id", initial)

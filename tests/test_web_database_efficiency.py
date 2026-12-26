@@ -496,7 +496,7 @@ class WebDatabaseEfficiencyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             database_path = Path(directory) / "indexes.sqlite3"
             upgrade_database(database_path)
-            self.assertEqual(SCHEMA_HEAD, "0099_speech_plan_status_indexes")
+            self.assertEqual(SCHEMA_HEAD, "0100_job_quick")
 
             def index_sql(path: Path) -> dict[str, str]:
                 with closing(sqlite3.connect(path)) as connection:
@@ -542,6 +542,38 @@ class WebDatabaseEfficiencyTests(unittest.TestCase):
             finally:
                 metadata_engine.dispose()
             self.assertEqual(index_sql(metadata_path), migrated)
+
+    def test_0100_quick_column_leaves_existing_jobs_long_and_can_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "quick.sqlite3"
+            upgrade_database(database_path)
+            config = Config()
+            config.set_main_option(
+                "script_location",
+                str(Path(__file__).parents[1] / "pandrator" / "web" / "migrations"),
+            )
+            config.set_main_option("sqlalchemy.url", sqlite_url(database_path))
+            command.downgrade(config, "0099_speech_plan_status_indexes")
+
+            def columns() -> dict[str, tuple]:
+                with closing(sqlite3.connect(database_path)) as connection:
+                    return {
+                        row[1]: row[2:]
+                        for row in connection.execute("PRAGMA table_info(jobs)")
+                    }
+
+            self.assertNotIn("quick", columns())
+            upgrade_database(database_path)
+            added = columns()["quick"]
+            self.assertEqual(added[1:3], (1, "0"))
+            # A column left by an interrupted upgrade is accepted.
+            with closing(sqlite3.connect(database_path)) as connection:
+                connection.execute(
+                    "UPDATE alembic_version SET version_num = '0099_speech_plan_status_indexes'"
+                )
+                connection.commit()
+            upgrade_database(database_path)
+            self.assertEqual(columns()["quick"], added)
 
     def test_index_migration_completes_on_large_existing_tables(self):
         with tempfile.TemporaryDirectory() as directory:

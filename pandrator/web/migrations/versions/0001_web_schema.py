@@ -81,6 +81,8 @@ def upgrade() -> None:
     jobs._columns.remove(jobs.c.external_effect_json)
     # 0089 owns the structured progress column for running work.
     jobs._columns.remove(jobs.c.progress_state_json)
+    # 0100 owns the flag that lets short work go first.
+    jobs._columns.remove(jobs.c.quick)
     # 0087 owns the default-preserving staged-upload attachment flag.
     uploads = bootstrap_metadata.tables["upload_sessions"]
     uploads._columns.remove(uploads.c.attach_to_session)

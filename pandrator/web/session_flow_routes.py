@@ -347,6 +347,7 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
                 from .speech_plan_preparation import (
                     enqueue_speech_preparation,
                     resolve_speech_model,
+                    speech_preparation_resource_keys,
                 )
                 from .speech_plan_workspace import selected_text
 
@@ -358,6 +359,7 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
                         "The selected text or settings changed while preparing the request. Refresh and try again."
                     )
                 model = resolve_speech_model(services, settings, session_id=session_id)
+                resource_keys = speech_preparation_resource_keys(services, session_id, model)
                 return mutate(
                     session_id,
                     "prepareSpeechPlan",
@@ -371,6 +373,7 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
                         source_artifact_id=payload["source_artifact_id"],
                         settings=settings,
                         model=model,
+                        resource_keys=resource_keys,
                         guard=guard,
                         selected_artifact_id=(selected or {}).get("artifact_id", ""),
                     ),

@@ -32,7 +32,7 @@ from .model_base import new_ordered_id
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_HEAD = "0099_speech_plan_status_indexes"
+SCHEMA_HEAD = "0100_job_quick"
 _WriteResult = TypeVar("_WriteResult")
 # How long a connection waits for SQLite's single write lock before the write fails.
 WRITE_WAIT_MS = 30_000

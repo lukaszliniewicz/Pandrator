@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
@@ -18,7 +19,11 @@ from .access.job_policy import (
     require_job_access,
 )
 from .credentials import SecretRedactor
-from .job_lane_kinds import DELIVERY_LANE_JOB_KINDS, SESSION_BESIDE_JOB_KINDS
+from .job_lane_kinds import (
+    DELIVERY_LANE_JOB_KINDS,
+    SESSION_BESIDE_JOB_KINDS,
+    main_claim_rank,
+)
 from .jobs import JobQueue
 from .model_base import as_utc, utcnow
 from .models import Job, JobEvent, SessionPurge
@@ -107,7 +112,7 @@ def _lane_candidates(
     beside_kinds: frozenset[str],
     now: datetime,
 ) -> list[Any]:
-    """The queued jobs one lane would consider, in claim order.
+    """The queued jobs one lane would consider; ``_claim_order`` sorts them.
 
     This mirrors ``JobQueue._next_claimable_job_id``: availability, remaining
     attempts, the lane's kinds, and the delivery lane's rule that an export
@@ -136,6 +141,28 @@ def _lane_candidates(
             continue
         candidates.append(row)
     return candidates
+
+
+def _claim_order(
+    job: Any, lane: str, rows: Sequence[Any], now: datetime
+) -> tuple[int, datetime, str]:
+    """The sort key a lane claims by; the delivery lane goes by age alone."""
+
+    # An in-memory job carries an aware timestamp; stored rows do not.
+    created_at = as_utc(job.created_at) if job.created_at is not None else now
+    rank = 0
+    if lane == "main":
+        behind = job.session_id is not None and any(
+            other.session_id == job.session_id
+            and other.id != job.id
+            and (as_utc(other.created_at), other.id) < (created_at, job.id)
+            for other in rows
+        )
+        rank = main_claim_rank(
+            quick=bool(job.quick), created_at=created_at,
+            behind_own_session=behind, now=now,
+        )
+    return rank, created_at, job.id
 
 
 def _work_state(status: str) -> WorkState:
@@ -484,6 +511,7 @@ class WorkService:
                     Job.progress_detail,
                     Job.lease_expires_at,
                     Job.resource_keys_json,
+                    Job.quick,
                 )
                 .where(Job.status.in_(("queued", "running", "cancel_requested")))
                 .order_by(Job.created_at.asc(), Job.id.asc())
@@ -526,12 +554,19 @@ class WorkService:
         views: dict[str, WorkQueueView] = {}
         for job in queued:
             lane = "delivery" if str(job.kind) in delivery_kinds else "main"
-            # An in-memory job carries an aware timestamp; stored rows do not.
-            created_at = as_utc(job.created_at) if job.created_at is not None else now
+            own = next((row for row in rows if row.id == job.id), None)
+            # Past the rows read, place it by age: ``job`` may not carry ``quick``.
+            order = _claim_order(
+                own if own is not None else SimpleNamespace(
+                    id=job.id, session_id=job.session_id,
+                    created_at=job.created_at, quick=False,
+                ),
+                lane, rows, now,
+            )
             position = 1 + sum(
                 1
                 for row in candidates[lane]
-                if (as_utc(row.created_at), row.id) < (created_at, job.id)
+                if _claim_order(row, lane, rows, now) < order
             )
             available = job.available_at is not None and as_utc(job.available_at) > now
             if available:

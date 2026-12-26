@@ -35,6 +35,7 @@ from .generation_scheduling import (
 from .generation_segment_reads import GenerationSegmentReader, updated_segment_payload
 from .generation_topology import GenerationTopologyService, TopologyBatch
 from .job_execution import current_job_lease
+from .job_lane_kinds import is_quick_selection
 from .jobs import JobQueue
 from .model_base import as_utc
 from .models import (
@@ -2423,6 +2424,7 @@ class GenerationService(GenerationHistoryReader):
                 session_id=session_id,
                 resource_keys=generation_resource_keys(session_id, snapshot),
             )
+            job.quick = is_quick_selection(prepared.get("explicit_segment_ids"))
             run.job_id = job.id
             run.updated_at = utcnow()
             session.flush()

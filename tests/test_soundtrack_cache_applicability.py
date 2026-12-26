@@ -154,7 +154,7 @@ class SoundtrackCacheApplicabilityTests(unittest.TestCase):
     def test_source_mode_reuses_master_when_all_mix_settings_change(self):
         master = self._master(audio_mode="source")
         definition = master.metadata_json["soundtrack"]
-        self.assertEqual(2, definition["version"])
+        self.assertEqual(3, definition["version"])
 
         for key in MIX_KEYS:
             with self.subTest(key=key):
@@ -167,7 +167,7 @@ class SoundtrackCacheApplicabilityTests(unittest.TestCase):
     def test_dubbed_mode_reuses_master_when_all_mix_settings_change(self):
         master = self._master(audio_mode="dubbed")
         definition = master.metadata_json["soundtrack"]
-        self.assertEqual(2, definition["version"])
+        self.assertEqual(3, definition["version"])
 
         for key in MIX_KEYS:
             with self.subTest(key=key):
@@ -180,7 +180,7 @@ class SoundtrackCacheApplicabilityTests(unittest.TestCase):
     def test_mixed_mode_keys_mix_settings_but_ignores_final_export_preferences(self):
         baseline = self._master()
         definition = baseline.metadata_json["soundtrack"]
-        self.assertEqual(2, definition["version"])
+        self.assertEqual(3, definition["version"])
         self.assertEqual(set(MIX_KEYS), set(definition["mix"]))
         self.assertEqual(1, len(self.render_calls))
 

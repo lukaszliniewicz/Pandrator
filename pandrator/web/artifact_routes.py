@@ -253,7 +253,8 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                     metadata = serialized.get("metadata_json") or {}
                     serialized["metadata_json"] = {
                         key: metadata[key] for key in
-                        ("language", "subtitle_diagnostics", "subtitle_tracks")
+                        ("language", "subtitle_diagnostics", "subtitle_tracks",
+                         "true_peak_db", "integrated_lufs")
                         if key in metadata
                     }
                     serialized.pop("relative_path", None)

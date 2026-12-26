@@ -238,6 +238,7 @@ def enqueue_generation_resume(
     run.cancel_requested = False
     run.status = "queued"
     run.updated_at = utcnow()
+    previous = session.get(Job, run.job_id) if run.job_id else None
     job = jobs.enqueue_in_session(
         session,
         "generation.run",
@@ -247,6 +248,7 @@ def enqueue_generation_resume(
             run.session_id, dict(run.settings_snapshot_json or {})
         ),
     )
+    job.quick = bool(previous and previous.quick)
     run.job_id = job.id
     return job
 

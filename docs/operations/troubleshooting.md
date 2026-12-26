@@ -29,6 +29,16 @@ runs independently. Exact commands are in the
 
 ## Independent jobs wait behind a long generation
 
+Each worker runs one main job at a time, and a running job is never
+interrupted. When it chooses the next one, short work goes first: preparing
+narration text, and generating or regenerating 25 passages or fewer that you
+named one by one. Short work does not overtake a job that has already waited 15
+minutes, or earlier work in the same project. Exports, timing previews and
+preparing a speech plan run in a second lane beside the main job. A speech plan
+whose language model runs on this computer waits for the graphics card, as
+speech does. That second lane also runs one job at a time, so preparing a long
+book's speech plan can delay an export.
+
 Managed installations start one worker by default. To enable two independently
 supervised workers, set `PANDRATOR_WORKER_COUNT=2` in the environment used to
 launch Manager or the headless installer. Supported values are `1` and `2`.
