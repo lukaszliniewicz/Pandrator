@@ -101,7 +101,7 @@ actions. Inspect progress with `pandrator_get_dispatch_run`.
 
 **Already approved translations** do not need a dispatch run: import the
 `.srt` or `.vtt` with `pandrator_import_subtitles` (`stage="translation"`),
-which keeps every caption as the file has it and links it to the source.
+which keeps every caption's text, times and line breaks and links it to the source.
 
 **Correction:** preserve meaning and source language. Return typed `edit`,
 `delete`, `merge`, or `split` operations over the actionable cue IDs. Correct

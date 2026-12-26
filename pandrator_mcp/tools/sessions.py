@@ -1271,7 +1271,7 @@ _CAPTION_TIMING = re.compile(
     r"^\s*(?:(\d{1,3}):)?(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*"
     r"(?:(\d{1,3}):)?(\d{2}):(\d{2})[,.](\d{3})"
 )
-_VTT_VOICE = re.compile(r"^<v(?:\.[^\s>]+)?\s+([^>]+)>(.*?)(?:</v>)?$", re.DOTALL)
+_VTT_VOICE = re.compile(r"^<v(?:\.[^\s>]+)?\s+([^>]+)>(.*?)(?:</v>([ \t]*))?$", re.DOTALL)
 
 
 def _read_subtitle_file(root: Path, resolved: Path) -> str:
@@ -1325,11 +1325,12 @@ def _parse_exact_captions(content: str) -> list[dict[str, Any]]:
                 f"Caption {number} does not end after it starts. "
                 "Correct its times in the file and import it again.",
             )
-        text = "\n".join(line.rstrip() for line in lines[timing + 1 :]).strip("\n")
+        text = "\n".join(lines[timing + 1 :]).strip("\n")
         voice = _VTT_VOICE.match(text) if webvtt else None
         speaker = None
         if voice:
-            speaker, text = voice.group(1).strip(), voice.group(2).strip("\n")
+            speaker = voice.group(1).strip()
+            text = (voice.group(2) + (voice.group(3) or "")).strip("\n")
         if not text.strip():
             raise PandratorMcpError(
                 "validation_error",

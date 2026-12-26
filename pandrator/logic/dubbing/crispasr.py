@@ -448,18 +448,20 @@ def _cached_artifact_path(
     Pandrator names another one, so a copy there counts as present.
     """
 
-    default_cache = Path.home() / ".cache" / "crispasr"
-    configured_cache = _cache_dir(settings)
-    cache_dirs = (
-        (Path(configured_cache).expanduser(), default_cache)
-        if configured_cache
-        else (default_cache,)
-    )
-    for cache_dir in cache_dirs:
+    def present(cache_dir: Path) -> Path | None:
         candidate = cache_dir / artifact.filename
-        if candidate.is_file() and candidate.stat().st_size > 0:
-            return candidate
-    return None
+        return candidate if candidate.is_file() and candidate.stat().st_size > 0 else None
+
+    configured_cache = _cache_dir(settings)
+    if configured_cache:
+        cached = present(Path(configured_cache).expanduser())
+        if cached is not None:
+            return cached
+    try:
+        default_cache = Path.home() / ".cache" / "crispasr"
+    except RuntimeError:
+        return None
+    return present(default_cache)
 
 
 def _model_download_url(model: CrispASRModel, filename: str) -> str:

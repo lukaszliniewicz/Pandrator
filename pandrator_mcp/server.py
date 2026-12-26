@@ -802,7 +802,7 @@ def build_server(runtime: McpRuntime):
         """Import reviewed subtitles from raw SRT text or a .srt/.vtt file.
 
         For stage translation the captions are stored exactly as the file has
-        them (text, times, number, line breaks) and linked to the source-language
+        them (text, times, line breaks) and linked to the source-language
         captions named in translation_of_artifact_id (default: the current
         correction, or else transcription). The result lists captions that match
         no source caption and source captions left without a translation.

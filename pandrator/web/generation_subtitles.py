@@ -8,10 +8,21 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import regex
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt
+from pandrator.logic.dubbing.models import SubtitleSegment
+from pandrator.logic.dubbing.srt_utils import (
+    compose_exact_srt,
+    compose_srt,
+    parse_exact_srt,
+    parse_srt,
+)
+from pandrator.logic.dubbing.subtitle_finalization import (
+    SubtitleFinalizationConfig,
+    wrap_subtitle_text,
+)
 
 from .export_subtitles import captions_exact
 from .logical_passages import passage_srt, stored_passages
@@ -104,6 +115,7 @@ def capture_display_subtitle_snapshot(
             "Prepare a new speech plan before exporting."
         )
     namespace = next(iter(namespaces))
+    exact = captions_exact(display)
     logical_srt = None
     if namespace == "logical_passage_ordinal":
         passages = stored_passages(display)
@@ -112,7 +124,21 @@ def capture_display_subtitle_snapshot(
                 "The speech revision's logical passages are no longer verified "
                 "for these display subtitles. Restore them or prepare a new speech plan."
             )
-        logical_srt = passage_srt(passages)
+        logical_srt = (
+            compose_exact_srt(
+                [
+                    SubtitleSegment(
+                        index=index,
+                        start_ms=row["start_ms"],
+                        end_ms=row["end_ms"],
+                        text=row["text"],
+                    )
+                    for index, row in enumerate(passages, start=1)
+                ]
+            )
+            if exact
+            else passage_srt(passages)
+        )
     return {
         "version": 1,
         "subtitle_text_source": text_source,
@@ -124,7 +150,16 @@ def capture_display_subtitle_snapshot(
         "display_language": (display.metadata_json or {}).get("language"),
         "source_reference_namespace": namespace,
         "logical_passage_srt": logical_srt,
-        "captions_exact": captions_exact(display),
+        "captions_exact": exact,
+        # An edited caption is laid out with the lengths chosen for this export.
+        **(
+            {"caption_layout": {
+                key: value for key, value in settings.items()
+                if key.startswith("subtitle_") or key == "language_defaults"
+            }}
+            if exact
+            else {}
+        ),
         "segments": [
             {
                 "ordinal": row.ordinal,
@@ -197,10 +232,58 @@ def _validated_provenance_spans(
     return texts
 
 
+# Scripts written without spaces between words, where a line break adds none.
+_UNSPACED = regex.compile(
+    r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\u3000-\u303f\uff00-\uff60]"
+)
+
+
+def _words_and_gaps(text: str) -> tuple[str, dict[int, bool]]:
+    """The text without white space, and where it had some.
+
+    A gap is marked optional when it is a line break beside unspaced script.
+    """
+    characters = ""
+    gaps: dict[int, bool] = {}
+    pieces = re.split(r"(\s+)", text.strip())
+    for index in range(0, len(pieces), 2):
+        word = pieces[index]
+        if index:
+            gaps[len(characters)] = "\n" in pieces[index - 1] and bool(
+                _UNSPACED.match(characters[-1]) or _UNSPACED.match(word[0])
+            )
+        characters += word
+    return characters, gaps
+
+
+def _same_words(left: str, right: str) -> bool:
+    """Whether two texts differ only in how their lines and spaces are laid out."""
+    left_characters, left_gaps = _words_and_gaps(left)
+    right_characters, right_gaps = _words_and_gaps(right)
+    return left_characters == right_characters and all(
+        left_gaps.get(position) or right_gaps.get(position)
+        for position in left_gaps.keys() ^ right_gaps.keys()
+    )
+
+
+def _lay_out_edited(
+    cue: SubtitleSegment, original: SubtitleSegment, snapshot: dict[str, Any]
+) -> SubtitleSegment:
+    """Keep an approved caption as it was, or lay out the text that replaced it."""
+    if _same_words(cue.text, original.text):
+        return replace(cue, text=original.text)
+    config = SubtitleFinalizationConfig.from_settings(
+        snapshot.get("caption_layout"),
+        language=str(snapshot.get("display_language") or ""),
+        text=cue.text,
+    )
+    return replace(cue, text=wrap_subtitle_text(cue.text, config))
+
+
 def project_display_srt(source_srt: str, snapshot: dict[str, Any]) -> str:
     """Keep source cue timing, changing only display text owned by the plan."""
     exact = bool(snapshot.get("captions_exact"))
-    cues = parse_srt(source_srt, infer_speakers=not exact)
+    cues = parse_exact_srt(source_srt) if exact else parse_srt(source_srt)
     cue_by_index = {cue.index: cue for cue in cues}
     if len(cue_by_index) != len(cues):
         raise ValueError("Subtitle cue numbers are ambiguous; renumber the source subtitles and export again.")
@@ -263,9 +346,10 @@ def project_display_srt(source_srt: str, snapshot: dict[str, Any]) -> str:
             continue
         # Speech blocks join the lines of a caption. Approved captions nobody
         # reworded keep their own lines and times.
-        if exact and len(active) == len(group) and "".join(
-            "".join(row[1] for row in active).split()
-        ) == "".join("".join(cue_by_index[ref].text for ref in sorted(refs)).split()):
+        if exact and len(active) == len(group) and _same_words(
+            "\n".join(row[1] for row in active),
+            "\n".join(cue_by_index[ref].text for ref in sorted(refs)),
+        ):
             replacements.extend(cue_by_index[ref] for ref in sorted(refs))
             continue
         # A still-identical multi-cue block retains its original individual
@@ -275,10 +359,11 @@ def project_display_srt(source_srt: str, snapshot: dict[str, Any]) -> str:
             source_text = " ".join(cue_by_index[ref].text.strip() for ref in sorted(refs))
             span_texts = _validated_provenance_spans(row[1], refs, row[4])
             if span_texts is not None:
-                replacements.extend(
-                    replace(cue_by_index[ref], text=span_texts[ref])
-                    for ref in sorted(refs)
-                )
+                for ref in sorted(refs):
+                    cue = replace(cue_by_index[ref], text=span_texts[ref])
+                    replacements.append(
+                        _lay_out_edited(cue, cue_by_index[ref], snapshot) if exact else cue
+                    )
                 continue
             if row[1] == source_text:
                 replacements.extend(cue_by_index[ref] for ref in sorted(refs))
@@ -288,13 +373,16 @@ def project_display_srt(source_srt: str, snapshot: dict[str, Any]) -> str:
             continue
         windows = [cue_by_index[ref] for ref in refs]
         first = min(windows, key=lambda cue: cue.start_ms)
-        replacements.append(replace(
+        cue = replace(
             first, start_ms=min(cue.start_ms for cue in windows),
             end_ms=max(cue.end_ms for cue in windows), text=text,
-        ))
+        )
+        replacements.append(
+            _lay_out_edited(cue, first, snapshot) if exact else cue
+        )
     replacements.extend(cue for cue in cues if cue.index not in owned)
     replacements.sort(key=lambda cue: (cue.start_ms, cue.end_ms, cue.index))
-    return compose_srt(replacements)
+    return (compose_exact_srt if exact else compose_srt)(replacements)
 
 
 def derive_display_subtitle_artifact(
@@ -339,7 +427,9 @@ def derive_display_subtitle_artifact(
     directory.mkdir(parents=True, exist_ok=True)
     destination = directory / f".generation-display-{new_id()}.srt"
     check_output_io(context)
-    destination.write_text(projected, encoding="utf-8")
+    destination.write_text(
+        projected, encoding="utf-8", newline="\n" if snapshot.get("captions_exact") else None
+    )
     metadata = {
         "source_role": snapshot.get("display_source_role") or original.role,
         "language": snapshot.get("display_language"),

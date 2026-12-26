@@ -107,8 +107,8 @@ The order matters, because each step pins the one before it:
    It changes all of them or none. Voice (`tts`) settings are per branch.
 6. **Approved translations.** If the translation already exists as a reviewed
    `.srt` or `.vtt` file, import it into the branch with
-   `pandrator_import_subtitles` (`stage="translation"`): it is kept exactly as
-   the file has it and linked to the branch's source captions. Read
+   `pandrator_import_subtitles` (`stage="translation"`): its text, times and
+   line breaks are kept and linked to the branch's source captions. Read
    `mismatches` in the answer.
 7. **Work per branch.** Each branch is a voiceover session with pinned copies
    of the checkpoint and the edited timeline. Run translation, generation or

@@ -161,15 +161,16 @@ shared library source.
 
 A translation reviewed outside Pandrator can be imported as a `.srt` or `.vtt`
 file from an approved folder, using `pandrator_import_subtitles` with
-`stage: "translation"`. Every caption keeps its text, times, number and line
-breaks, and exports write it unchanged (overlap clamping, if you switch it on,
+`stage: "translation"`. Every caption keeps its text, times and line breaks
+(the files Pandrator writes are numbered from 1), and exports write it unchanged (overlap clamping, if you switch it on,
 still shortens end times). The captions are linked to the project's current
 correction, or else transcription; name another with
 `translation_of_artifact_id`. The answer lists captions with no source caption
 at their time and source captions without a translation. A file is refused if a
 caption does not end after it starts, has no text, or if no caption is on screen
 at the same time as any source caption. Editing the result later in Pandrator
-makes an ordinary revision, which exports lay out again.
+makes an ordinary revision, which exports lay out again. A caption reworded in the
+speech plan is laid out on its own; the others stay as approved.
 
 ## Changing settings in every language
 

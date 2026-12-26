@@ -6,9 +6,10 @@ links a translation made here has, so speech plans and exports treat them alike.
 
 from __future__ import annotations
 
-import logging
+import mimetypes
+import re
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -16,7 +17,7 @@ from uuid import uuid4
 from sqlalchemy import func, select
 
 from pandrator.logic.dubbing.models import SubtitleSegment
-from pandrator.logic.dubbing.srt_utils import compose_srt, split_speaker_label
+from pandrator.logic.dubbing.srt_utils import compose_exact_srt, cut_speaker_label
 
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
@@ -27,14 +28,19 @@ from .logical_passages import passage_srt, source_passages
 from .models import Artifact, Document, DocumentRevision, Segment, SessionRecord
 from .settings_policy import adapt_runtime_settings
 from .subtitle_attribution import reviewed_for, validate_attribution
-from .subtitle_review import SubtitleReviewService, _segments_hash
+from .subtitle_review import (
+    SubtitleReviewService,
+    _segments_hash,
+    cleanup_review_publications,
+    publish_staged_subtitle,
+    stage_subtitle_file,
+)
 from .temporal_overlap import overlap_indexes
 from .workspace_settings import WorkspaceSettingsService
 
-logger = logging.getLogger(__name__)
-
 SOURCE_ROLES = ("correction", "transcription", "media_edit_subtitles")
 NUMBERS_LISTED = 10
+_BLANK_EDGES = re.compile(r"\A(?:[ \t]*\n)+|(?:\n[ \t]*)+\Z")
 
 
 @dataclass
@@ -49,20 +55,41 @@ class PreparedTranslationImport:
     source_segment_ids: list[str]
     parent_indexes: list[list[int]]
     revision_number: int
+    seen: tuple[str | None, str | None, int]
     content_hash: str
     metadata: dict[str, Any]
     attribution: dict[str, Any] | None
+    staged: Path
     destination: Path
     registration: PreparedArtifactRegistration
     mismatches: dict[str, Any]
     published: bool = False
 
     def cleanup(self) -> None:
-        if not self.published:
-            try:
-                self.destination.unlink(missing_ok=True)
-            except OSError:
-                logger.warning("Could not remove %s", self.destination, exc_info=True)
+        cleanup_review_publications(
+            [self.staged] if self.published else [self.staged, self.destination]
+        )
+
+
+def _latest_translation(session, session_id: str) -> tuple[Document | None, int]:
+    """The newest translation document and its highest revision number."""
+    document = session.scalar(
+        select(Document)
+        .where(Document.session_id == session_id, Document.stage == "translation")
+        .order_by(Document.created_at.desc())
+        .limit(1)
+    )
+    highest = 0
+    if document is not None:
+        highest = int(
+            session.scalar(
+                select(func.max(DocumentRevision.revision_number)).where(
+                    DocumentRevision.document_id == document.id
+                )
+            )
+            or 0
+        )
+    return document, highest
 
 
 def _listed(numbers: list[int]) -> dict[str, Any]:
@@ -78,10 +105,12 @@ def _exact_captions(values: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 f"Caption {number} does not end after it starts. "
                 "Correct its times in the file and import it again."
             )
-        label, text = split_speaker_label(
+        label, text = cut_speaker_label(
             str(item.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
         )
-        if not text:
+        # Empty lines around a caption would break the file; spaces stay.
+        text = _BLANK_EDGES.sub("", text)
+        if not text.strip():
             raise ValueError(
                 f"Caption {number} has no text. Add its text or remove it from the file."
             )
@@ -191,11 +220,11 @@ def prepare_translation_import(
                 }
             )
 
-        document = session.scalar(
-            select(Document)
-            .where(Document.session_id == session_id, Document.stage == "translation")
-            .order_by(Document.created_at.desc())
-            .limit(1)
+        document, highest = _latest_translation(session, session_id)
+        seen = (
+            document.id if document is not None else None,
+            document.active_revision_id if document is not None else None,
+            highest,
         )
         previous = (
             session.get(DocumentRevision, document.active_revision_id)
@@ -210,19 +239,7 @@ def prepare_translation_import(
         # A translation into another language keeps its own document.
         if document is None or document.language != language:
             document, previous = None, None
-        revision_number = (
-            1
-            if document is None
-            else int(
-                session.scalar(
-                    select(func.max(DocumentRevision.revision_number)).where(
-                        DocumentRevision.document_id == document.id
-                    )
-                )
-                or 0
-            )
-            + 1
-        )
+        revision_number = 1 if document is None else highest + 1
         if dry_run:
             return {
                 "dry_run": True,
@@ -244,7 +261,7 @@ def prepare_translation_import(
         source_segment_ids = [row.id for row in source_segments]
         session.expunge(source)
 
-    content = compose_srt(
+    content = compose_exact_srt(
         [
             SubtitleSegment(
                 index=index,
@@ -259,10 +276,13 @@ def prepare_translation_import(
     directory = review.session_dir_resolver(session_id)
     directory.mkdir(parents=True, exist_ok=True)
     destination = directory / f"imported_translation_{uuid4().hex}.srt"
+    staged = stage_subtitle_file(destination, content)
     try:
-        with destination.open("x", encoding="utf-8", newline="\n") as handle:
-            handle.write(content)
-        registration = review.artifacts.prepare_registration(destination)
+        registration = replace(
+            review.artifacts.prepare_registration(staged),
+            relative_path=review.artifacts.paths.relative_managed_path(destination),
+            mime_type=mimetypes.guess_type(destination.name)[0],
+        )
         speakers = {item["speaker"].casefold() for item in captions if item["speaker"]}
         metadata = {
             "source_artifact_id": source_id,
@@ -288,7 +308,7 @@ def prepare_translation_import(
             "uncertain_segment_count": 0,
         }
     except BaseException:
-        destination.unlink(missing_ok=True)
+        cleanup_review_publications([staged])
         raise
     return PreparedTranslationImport(
         session_id=session_id,
@@ -301,9 +321,11 @@ def prepare_translation_import(
         source_segment_ids=source_segment_ids,
         parent_indexes=parent_indexes,
         revision_number=revision_number,
+        seen=seen,
         content_hash=_segments_hash(captions),
         metadata=metadata,
         attribution=stored_attribution,
+        staged=staged,
         destination=destination,
         registration=registration,
         mismatches=mismatches,
@@ -330,17 +352,14 @@ def publish_translation_import(
         or str(record.target_language or "").strip() != prepared.language
     ):
         raise RuntimeError("The source captions or project changed; import the file again.")
-    latest = session.scalar(
-        select(Document)
-        .where(Document.session_id == prepared.session_id, Document.stage == "translation")
-        .order_by(Document.created_at.desc())
-        .limit(1)
-    )
-    if prepared.document_id is not None:
-        if latest is None or latest.id != prepared.document_id or (
-            latest.active_revision_id != prepared.previous_revision_id
-        ):
-            raise RuntimeError("Subtitle revision changed; import the file again.")
+    latest, highest = _latest_translation(session, prepared.session_id)
+    if prepared.seen != (
+        latest.id if latest is not None else None,
+        latest.active_revision_id if latest is not None else None,
+        highest,
+    ):
+        raise RuntimeError("Subtitle revision changed; import the file again.")
+    if prepared.document_id is not None and latest is not None:
         document = latest
     else:
         document = Document(
@@ -356,6 +375,8 @@ def publish_translation_import(
             select(Segment).where(Segment.id.in_(prepared.source_segment_ids))
         )
     }
+    publish_staged_subtitle(prepared.staged, prepared.destination)
+    published_paths.append(prepared.destination)
     artifact, revision = publish_derived_revision(
         session,
         review.artifacts,
@@ -382,7 +403,6 @@ def publish_translation_import(
         },
     )
     prepared.published = True
-    published_paths.append(prepared.destination)
     return {
         "artifact_id": artifact.id,
         "document_id": document.id,

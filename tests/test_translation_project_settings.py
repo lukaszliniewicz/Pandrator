@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
+from pandrator.web.translation_project_settings import patch_project_settings
 from pandrator.web.translation_projects import create_branches_in_session, create_project_in_session
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.schemas import PatchTranslationProjectSettingsInput
@@ -144,3 +145,32 @@ def test_a_repeated_key_replays_the_first_answer(project):
     first = _patch(project, patch={"max_chars_per_line": 33}, idempotency_key="repeat-key-1")
     second = _patch(project, patch={"max_chars_per_line": 33}, idempotency_key="repeat-key-1")
     assert first == second
+
+
+def test_the_section_name_is_made_canonical_before_voices_are_refused(project):
+    with pytest.raises(ValueError, match="each language project"):
+        with project.services.database.immediate_session() as session:
+            patch_project_settings(
+                session, project.services.workspace_settings, project_id=project.id,
+                section=" TTS ", patch={"speed": 1.1}, languages=None,
+                exceptions={}, expected_revisions=None,
+            )
+
+
+def test_an_alias_is_compared_as_it_is_stored(project):
+    first = _patch(project, section="stt", patch={"engine": "parakeet"}, languages=["de"])
+    (only,) = first["languages"]
+    assert only["changed"] == {"stt_engine": "parakeet"}
+    assert only["already_set"] == []
+
+    again = _patch(project, section="stt", patch={"engine": "parakeet"}, languages=["de"])
+    (repeated,) = again["languages"]
+    assert repeated["changed"] == {}
+    assert repeated["already_set"] == ["stt_engine"]
+    assert repeated["revision"] == only["revision"]
+
+    other = _patch(
+        project, section="stt", patch={"engine": "parakeet"}, languages=["de"],
+        exceptions={"de": {"stt_engine": "whisper"}},
+    )
+    assert other["languages"][0]["changed"] == {"stt_engine": "whisper"}

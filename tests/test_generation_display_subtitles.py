@@ -52,6 +52,22 @@ class ProjectionTests(unittest.TestCase):
     def project(self, *rows):
         return parse_srt(project_display_srt(SOURCE_SRT, {"segments": list(rows)}))
 
+    def test_approved_captions_compare_words_not_layout(self):
+        def project(source, text):
+            snapshot = {"captions_exact": True, "segments": [row(0, text, [1])]}
+            return project_display_srt(
+                f"1\n00:00:01,000 --> 00:00:02,000\n{source}\n", snapshot
+            ).split("\n", 2)[2]
+
+        self.assertEqual(project("We are a part.", "We are apart."), "We are apart.\n")
+        for source, joined in (
+            ("今日は\nいい天気", "今日はいい天気"),
+            ("我们今天\n出发", "我们今天 出发"),
+            ("สวัสดี\nครับ", "สวัสดีครับ"),
+            ("Two  spaces \nand a break", "Two spaces and a break"),
+        ):
+            self.assertEqual(project(source, joined), source + "\n", source)
+
     def test_single_edited_cue_preserves_other_cues(self):
         cues = self.project(row(0, "Edited display", [1]))
         self.assertEqual([cue.text for cue in cues], [

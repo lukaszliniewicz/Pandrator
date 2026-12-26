@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import uuid
 from copy import deepcopy
@@ -15,6 +16,10 @@ from pandrator.web import models as m
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.jobs import JobQueue
+from pandrator.web.subtitle_translation_import import (
+    prepare_translation_import,
+    publish_translation_import,
+)
 from pandrator.web.workflows import WorkflowService
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.schemas import ImportSubtitlesInput
@@ -266,3 +271,157 @@ def test_oversized_and_outside_files_are_refused(flow, tmp_path):
                 filename="link.srt", idempotency_key="outside:1",
             ),
         )
+
+
+SPACED = (
+    "1\n00:00:00,000 --> 00:00:03,000\n  Raz  \n dwa  \n\n"
+    "2\n00:00:03,200 --> 00:00:09,500\n[SPEAKER 1]:   Trzy \n"
+)
+
+
+def _artifact_path(flow, artifact_id):
+    with flow.services.database.session() as session:
+        artifact = session.get(m.Artifact, artifact_id)
+        return flow.services.artifacts.paths.managed_path(artifact.relative_path)
+
+
+def test_spaces_at_the_ends_of_lines_are_stored_and_planned_exports_keep_them(flow):
+    result = _import(flow, SPACED)
+
+    expected = (
+        "1\n00:00:00,000 --> 00:00:03,000\n  Raz  \n dwa  \n\n"
+        "2\n00:00:03,200 --> 00:00:09,500\nTrzy \n"
+    )
+    assert _artifact_path(flow, result["artifact_id"]).read_bytes() == expected.encode()
+    with flow.services.database.session() as session:
+        artifact = session.get(m.Artifact, result["artifact_id"])
+        texts = list(
+            session.scalars(
+                select(m.Segment.text)
+                .where(m.Segment.revision_id == artifact.metadata_json["revision_id"])
+                .order_by(m.Segment.ordinal)
+            )
+        )
+    assert texts == ["  Raz  \n dwa  ", "Trzy "]
+
+    _prepare_plan(flow, result["artifact_id"])
+    assert _export(flow) == expected
+
+
+def test_vtt_voice_tags_leave_the_spaces(flow):
+    content = "WEBVTT\n\n00:00.000 --> 00:03.000\n<v Ada> Raz </v>\n"
+    result = _import(flow, content, name="voice.vtt")
+    assert _artifact_path(flow, result["artifact_id"]).read_bytes().endswith(b"\n Raz \n")
+
+
+def _prepare_plan(flow, artifact_id):
+    state = flow.client.get(f"/api/v1/sessions/{flow.sid}/generation-plan/status").get_json()
+    prepared = flow.client.post(
+        f"/api/v1/sessions/{flow.sid}/generation-plan/prepare",
+        json={
+            "expected_revision": state["session_revision"],
+            "expected_plan_revision_id": state["selected_revision_id"],
+            "source_artifact_id": artifact_id,
+        },
+        headers={**flow.headers, "Idempotency-Key": uuid.uuid4().hex},
+    )
+    assert prepared.status_code == 200, prepared.get_json()
+
+
+def test_a_reworded_caption_is_laid_out_and_the_others_stay(flow):
+    flow.services.workspace_settings.patch(
+        flow.sid, "subtitles", 0,
+        {"max_chars_per_line": 30, "language_defaults": False},
+    )
+    result = _import(flow, APPROVED)
+    _prepare_plan(flow, result["artifact_id"])
+    reworded = "Trzecie zdanie zostało teraz napisane zupełnie od nowa."
+    with flow.services.database.immediate_session() as session:
+        row = session.scalar(
+            select(m.GenerationSegment).where(m.GenerationSegment.text.contains("Trzeci."))
+        )
+        row.text = row.text.replace("Trzeci.", reworded)
+
+    exported = _export(flow)
+
+    blocks = exported.strip("\n").split("\n\n")
+    original = APPROVED.strip("\n").split("\n\n")
+    edited = [block for block in blocks if "nowa" in block]
+    assert len(edited) == 1
+    lines = edited[0].split("\n")[2:]
+    assert len(lines) == 2 and " ".join(lines).endswith("nowa.")
+    assert all(len(line) <= 30 for line in lines)
+    assert blocks[:2] == original[:2] and blocks[-1] == original[-1]
+
+
+@pytest.mark.parametrize("language", ["pl", "de"])
+def test_an_import_made_meanwhile_is_a_revision_conflict(flow, language):
+    """Both first imports saw no document; the second must not replace the first."""
+    review = flow.services.subtitle_review
+    values = [{"start_ms": 0, "end_ms": 3000, "text": "Raz."}]
+
+    def prepare():
+        return prepare_translation_import(
+            review, flow.sid, deepcopy(values), expected_revision=0,
+            source_artifact_id=flow.correction_id,
+        )
+
+    def publish(prepared):
+        with flow.services.database.immediate_session() as session:
+            publish_translation_import(review, session, prepared, [])
+
+    first, second = prepare(), prepare()
+    publish(first)
+    with pytest.raises(RuntimeError, match="revision changed"):
+        publish(second)
+    second.cleanup()
+    assert not second.destination.exists() and not second.staged.exists()
+    assert first.destination.exists()
+
+    if language == "de":
+        # Another target language still gets its own document.
+        with flow.services.database.immediate_session() as session:
+            session.get(m.SessionRecord, flow.sid).target_language = "de"
+        publish(prepare_translation_import(
+            review, flow.sid, deepcopy(values), expected_revision=1,
+            source_artifact_id=flow.correction_id,
+        ))
+
+
+def test_a_revision_number_taken_meanwhile_is_a_revision_conflict(flow):
+    _import(flow, APPROVED)
+    review = flow.services.subtitle_review
+    prepared = prepare_translation_import(
+        review, flow.sid, [{"start_ms": 0, "end_ms": 3000, "text": "Raz."}],
+        expected_revision=1, source_artifact_id=flow.correction_id,
+    )
+    with flow.services.database.immediate_session() as session:
+        # What speech preparation does: a revision that does not become active.
+        document = session.scalar(
+            select(m.Document).where(m.Document.stage == "translation")
+        )
+        session.add(m.DocumentRevision(
+            document_id=document.id, revision_number=2, content_hash="x",
+        ))
+    with pytest.raises(RuntimeError, match="revision changed"), (
+        flow.services.database.immediate_session()
+    ) as session:
+        publish_translation_import(review, session, prepared, [])
+
+
+def test_the_imported_file_and_its_folder_are_flushed(flow, monkeypatch):
+    synced = set()
+    real = os.fsync
+
+    def record(descriptor):
+        synced.add(os.fstat(descriptor).st_ino)
+        real(descriptor)
+
+    monkeypatch.setattr(os, "fsync", record)
+    result = _import(flow, APPROVED)
+
+    path = _artifact_path(flow, result["artifact_id"])
+    assert path.stat().st_ino in synced
+    if os.name != "nt":
+        assert path.parent.stat().st_ino in synced
+    assert not list(path.parent.glob("*.tmp"))
