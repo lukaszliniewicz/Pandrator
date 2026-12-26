@@ -27,6 +27,7 @@ from ._version import __version__
 from .api import create_api
 from .application import ManagerApplication, create_application
 from .auth import ensure_client_secret, protect_path
+from .components.kept_downloads import tidy as tidy_kept_downloads
 from .components.slots import active_component_path
 from .context import DirectStartSignal, WorkspaceLayout
 from .models import (
@@ -489,6 +490,8 @@ def run_daemon(
             executable=identity.executable,
         )
         _atomic_descriptor(layout.descriptor, descriptor)
+
+        tidy_kept_downloads(layout, installed=False)
 
         def restore_desired_services() -> None:
             # Restoration reads durable running intent and can spawn services.

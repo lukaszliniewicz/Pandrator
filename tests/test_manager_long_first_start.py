@@ -10,7 +10,9 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import psutil
@@ -20,11 +22,35 @@ from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.context import CancellationToken, WorkspaceLayout
 from pandrator_manager.errors import CancellationRequested
-from pandrator_manager.models import HealthProbeSpec, HealthState, ManagedProcessSpec
+from pandrator_manager.models import (
+    HealthProbeSpec,
+    HealthResult,
+    HealthState,
+    ManagedProcessSpec,
+)
 from pandrator_manager.runtime_specs import pandrator_runtime_specs, silero_runtime_spec
 from pandrator_manager.supervisor import ProcessSupervisor, runtime
 
 SECRET = "m" * 43
+
+
+@contextmanager
+def _writing(bytes_per_second: float):
+    """Every process seems to write that much, whatever the disk really does.
+
+    What the system counts depends on the file system: nothing on one in memory.
+    """
+
+    began = time.monotonic()
+
+    def io_counters(_process) -> SimpleNamespace:
+        return SimpleNamespace(write_bytes=int((time.monotonic() - began) * bytes_per_second))
+
+    with (
+        mock.patch.object(psutil.Process, "io_counters", io_counters, create=True),
+        mock.patch.object(runtime, "WRITTEN_SAMPLE_SECONDS", 0.2),
+    ):
+        yield
 
 
 class _FixtureEngine(unittest.TestCase):
@@ -112,19 +138,11 @@ class LongFirstStartTests(_FixtureEngine):
         self.assertFalse(psutil.pid_exists(service.process.pid))
 
     def test_a_start_that_still_installs_may_pass_its_limit(self) -> None:
-        # Four seconds of installing with a limit of one, then the end.
-        self._register(
-            "import time\n"
-            "for number in range(8):\n"
-            "    with open(f'package-{number}', 'wb') as package:\n"
-            "        package.write(b'x' * 2_000_000)\n"
-            "    time.sleep(0.5)\n"
-            "raise SystemExit(7)\n",
-            limit=1,
-        )
+        # Three seconds of installing with a limit of one, then the end.
+        self._register("import time; time.sleep(3); raise SystemExit(7)", limit=1)
         with (
-            mock.patch.object(runtime, "INSTALLING_STALL_SECONDS", 2.0),
-            mock.patch.object(runtime, "WRITTEN_SAMPLE_SECONDS", 0.2),
+            _writing(20_000_000),
+            mock.patch.object(runtime, "STARTUP_LIMIT_FACTOR", 60),
             self.assertRaisesRegex(RuntimeError, "exit code 7"),
         ):
             self.supervisor.start("tts.fixture")
@@ -132,36 +150,54 @@ class LongFirstStartTests(_FixtureEngine):
     def test_a_start_that_does_nothing_ends_at_its_limit(self) -> None:
         self._register("import time; time.sleep(120)", limit=1)
         started = time.monotonic()
-        with (
-            mock.patch.object(runtime, "INSTALLING_STALL_SECONDS", 2.0),
-            mock.patch.object(runtime, "WRITTEN_SAMPLE_SECONDS", 0.2),
-            self.assertRaisesRegex(RuntimeError, "startup timeout"),
-        ):
+        with _writing(0), self.assertRaisesRegex(RuntimeError, "startup timeout"):
             self.supervisor.start("tts.fixture")
         self.assertLess(time.monotonic() - started, 20)
         (service,) = self.application.store.list_services()
         self.assertEqual(HealthState.FAILED, service.health.state)
 
-
     def test_a_start_that_installs_says_how_much_it_has_written(self) -> None:
-        self._register(
-            "import time\n"
-            "for number in range(6):\n"
-            "    with open(f'package-{number}', 'wb') as package:\n"
-            "        package.write(b'x' * 6_000_000)\n"
-            "    time.sleep(0.4)\n"
-        )
+        self._register("import time; time.sleep(2)")
         said: list[str] = []
-        with (
-            mock.patch.object(runtime, "WRITTEN_SAMPLE_SECONDS", 0.1),
-            self.assertRaises(RuntimeError),
-        ):
+        with _writing(50_000_000), self.assertRaises(RuntimeError):
             self.supervisor.start("tts.fixture", report=said.append)
         self.assertTrue(said)
         for line in said:
             phase, _, reached = line.partition(": ")
             self.assertEqual("Fixture engine is setting itself up at its first start", phase)
             self.assertGreaterEqual(int(reached.split(" MB")[0]), 20)
+
+
+    def test_a_cancellation_during_the_last_question_still_counts(self) -> None:
+        self._register("import time; time.sleep(120)")
+        cancellation = CancellationToken()
+
+        def ready(_spec) -> HealthResult:
+            cancellation.request()
+            return HealthResult(state=HealthState.HEALTHY, service_id="tts.fixture")
+
+        with (
+            mock.patch.object(self.supervisor, "_health", ready),
+            self.assertRaises(CancellationRequested),
+        ):
+            self.supervisor.start("tts.fixture", cancellation=cancellation)
+
+    def test_closing_the_manager_ends_a_restart_of_its_own(self) -> None:
+        self._register("import time; time.sleep(120)")
+        spec = self.supervisor.spec("tts.fixture")
+        assert spec is not None
+        self.supervisor._schedule_restart(spec, 0, reason="ended")
+        self.supervisor._pending["tts.fixture"].due_monotonic = 0
+        self.supervisor.monitor_interval_seconds = 0.05
+        self.supervisor.start_monitoring()
+        deadline = time.monotonic() + 10
+        while not any(s.process for s in self.application.store.list_services()):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        started = time.monotonic()
+        self.supervisor.shutdown(stop_children=True)
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertFalse(self.supervisor._pending)
 
 
 class EndingAStartTests(_FixtureEngine):
@@ -229,6 +265,28 @@ class EndingAStartTests(_FixtureEngine):
         self.assertEqual(409, self.answers["start"][0])
         self.assertIn("stopped before", self.answers["start"][1]["error"]["message"])
         self.assertFalse(psutil.pid_exists(service.process.pid))
+
+    def test_a_refused_request_ends_nothing(self) -> None:
+        self._post(
+            "stop", "/v1/runtime/stop", {"service_ids": ["tts.fixture", "no-such-engine"]}
+        )
+        time.sleep(1)
+        self.assertTrue(self.starting.is_alive())
+
+    def test_a_stop_ends_only_what_ran_when_it_arrived(self) -> None:
+        body = {"service_ids": ["tts.fixture"]}
+        self._post("stop", "/v1/runtime/stop", body).join(20)
+        self.starting.join(10)
+        self.assertEqual(200, self.answers["stop"][0])
+
+        again = self._post("start-again", "/v1/runtime/start", body)
+        deadline = time.monotonic() + 10
+        while not any(s.process for s in self.application.store.list_services()):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        self._post("stop", "/v1/runtime/stop", body).join(10)
+        time.sleep(0.5)
+        self.assertTrue(again.is_alive())
 
     def test_closing_the_manager_ends_the_start(self) -> None:
         self.closing.set()

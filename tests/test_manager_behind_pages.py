@@ -17,7 +17,7 @@ from unittest import mock
 import pytest
 import requests
 
-from pandrator_manager import cli, computer, updates
+from pandrator_manager import cli, computer, lifecycle, updates
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.cli_plan import describe_plan
@@ -589,3 +589,30 @@ def test_the_free_space_of_a_folder_that_is_not_there_yet(tmp_path):
     assert computer.free_bytes(tmp_path / "a" / "b") == pytest.approx(
         shutil.disk_usage(tmp_path).free, rel=0.1
     )
+
+
+def test_an_engine_without_a_fixed_version_is_not_called_up_to_date(application):
+    def item(**source):
+        return {
+            "definition": {"id": "engine", "repo_url": "https://example.org/engine", **source},
+            "inspection": {"state": "present", "installed_revision": "a" * 40},
+        }
+
+    for source, expected in (
+        ({}, None),
+        ({"source_revision": "a" * 40}, False),
+        ({"source_revision": "b" * 40}, True),
+    ):
+        check = updates.UpdateCheck(
+            application.context,
+            components=lambda source=source: [item(**source)],
+            pandrator_release=lambda: None,
+            manager_release=lambda: None,
+        )
+        assert check.read()["components"] == {"engine": {"newer": expected}}
+
+
+def test_counting_stops_in_folders_that_hold_no_files(tmp_path):
+    (tmp_path / "a" / "b" / "c").mkdir(parents=True)
+    assert lifecycle._tree_size(tmp_path, seconds=0) == (0, 0, True)
+    assert lifecycle._tree_size(tmp_path) == (0, 0, False)

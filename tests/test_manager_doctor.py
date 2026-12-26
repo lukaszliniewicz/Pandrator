@@ -162,6 +162,20 @@ class ManagerDoctorTests(unittest.TestCase):
         self.assertFalse(check.repairable)
         self.assertIsNone(check.repair_target)
 
+    def test_a_service_that_starts_is_not_an_error(self):
+        service = ManagedService(
+            id="tts.fixture",
+            component_id="xtts",
+            service_key="tts.fixture",
+            desired_running=True,
+            health=HealthResult(state=HealthState.STARTING, service_id="tts.fixture"),
+        )
+        report = self.application.doctor(supervisor=_DiagnosticSupervisor([service]))
+        check = self.check(report, "service.tts.fixture")
+        self.assertEqual("pass", check.status)
+        self.assertIn("is starting", check.message)
+        self.assertFalse(check.repairable)
+
     def test_positively_identified_legacy_ownership_is_warning_not_unsafe(self):
         legacy = self.layout.root / "xtts2_api"
         legacy.mkdir()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import threading
 import time
 from pathlib import Path
@@ -9,7 +10,7 @@ from pathlib import Path
 import huggingface_hub
 import pytest
 
-from pandrator.logic import nemo_normalizer, sentence_segmenter
+from pandrator.logic import nemo_normalizer, sentence_segmenter, text_preprocessor
 from pandrator.logic import sentence_segmenter_assets as assets
 from pandrator.logic.model_acquisition import model_acquisition_scope
 from pandrator.logic.preparation_control import (
@@ -174,3 +175,33 @@ def test_a_model_downloaded_before_the_folder_moved_is_still_found(monkeypatch, 
         )
         is None
     )
+
+
+def test_a_cancelled_normalisation_does_not_wait_for_its_processes(monkeypatch):
+    ended: list[bool] = []
+
+    class Pool:
+        def __init__(self, **_options):
+            pass
+
+        def submit(self, *_args):
+            return concurrent.futures.Future()  # Never answers.
+
+        def shutdown(self, *, wait, cancel_futures):
+            ended.append(wait)
+
+    monkeypatch.setattr(nemo_normalizer.concurrent.futures, "ProcessPoolExecutor", Pool)
+    started = time.monotonic()
+    with (
+        preparation_control(lambda: time.monotonic() - started > 0.2),
+        pytest.raises(PreparationStopped),
+    ):
+        nemo_normalizer._answers_in_workers("en", ["One.", "Two."], 2)
+    assert time.monotonic() - started < 10
+    assert ended == [False]
+
+
+def test_an_empty_passage_can_be_reported_too():
+    said: list[object] = []
+    with preparation_control(lambda: False, lambda *values: said.append(values)):
+        assert text_preprocessor._process_audiobook_chunk("", {"language": "en"}) == []

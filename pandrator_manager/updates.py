@@ -76,8 +76,12 @@ def installed_pandrator(context: ManagerContext) -> str | None:
     return _read_version(root / "pyproject.toml")
 
 
-def _component_newer(context: ManagerContext, item: dict[str, Any]) -> bool:
-    """Whether this Manager would install another version than the one there."""
+def _component_newer(context: ManagerContext, item: dict[str, Any]) -> bool | None:
+    """Whether this Manager would install another version than the one there.
+
+    None for an engine that is taken from the newest state of its project:
+    without asking there, nobody knows.
+    """
 
     definition = item["definition"]
     revision = str(item["inspection"].get("installed_revision") or "")
@@ -93,6 +97,8 @@ def _component_newer(context: ManagerContext, item: dict[str, Any]) -> bool:
         except (OSError, ValueError, KeyError, TypeError):
             return False
     pinned = str(definition.get("source_revision") or "")
+    if not pinned and definition.get("repo_url"):
+        return None
     return bool(pinned and revision) and not revision.casefold().startswith(pinned.casefold())
 
 

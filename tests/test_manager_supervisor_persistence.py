@@ -372,7 +372,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
             self.supervisor.monitor_once()
 
         self.assertEqual(probe.call_count, 2)
-        restart.assert_called_once_with(spec, restart_count=1)
+        restart.assert_called_once_with(spec, restart_count=1, cancellation=mock.ANY)
 
     def test_stable_runtime_restart_count_reset_saves_immediately(self) -> None:
         spec = self._spec(stable_after_seconds=5.0)

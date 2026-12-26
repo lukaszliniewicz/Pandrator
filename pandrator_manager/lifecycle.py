@@ -105,6 +105,8 @@ def _tree_size(root: Path, *, seconds: float | None = None) -> tuple[int, int, b
     for directory, names, filenames in os.walk(root, followlinks=False):
         current = Path(directory)
         for name in (*names, *filenames):
+            if deadline is not None and time.monotonic() >= deadline:
+                return total, files, True
             selected = current / name
             junction = getattr(selected, "is_junction", None)
             if selected.is_symlink() or bool(
@@ -117,8 +119,6 @@ def _tree_size(root: Path, *, seconds: float | None = None) -> tuple[int, int, b
                     409,
                 )
         for name in filenames:
-            if deadline is not None and time.monotonic() >= deadline:
-                return total, files, True
             selected = current / name
             try:
                 total += selected.stat().st_size

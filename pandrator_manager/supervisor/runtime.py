@@ -23,7 +23,7 @@ from urllib.request import urlopen
 import psutil
 
 from ..components.audiocpp_server_options import sync_server_options
-from ..context import CancellationSignal, ManagerContext
+from ..context import CancellationSignal, DirectStartSignal, ManagerContext
 from ..errors import CancellationRequested
 from ..models import (
     HealthResult,
@@ -56,9 +56,9 @@ SILENCE_GAP_SECONDS = 15.0
 # was last recorded.
 READ_WAIT_SECONDS = 1.0
 # The first start of some services installs their own packages. Past its time
-# limit such a start goes on while it still writes files: it ends after this
-# long with less than INSTALLING_BYTES written, or after STARTUP_LIMIT_FACTOR
-# times its limit.
+# limit such a start goes on if it has written files and still does: it ends
+# after this long with less than INSTALLING_BYTES written, or after
+# STARTUP_LIMIT_FACTOR times its limit.
 INSTALLING_STALL_SECONDS = 600.0
 INSTALLING_BYTES = 1024 * 1024
 WRITTEN_SAMPLE_SECONDS = 10.0
@@ -87,7 +87,7 @@ class _WrittenBytes:
         self._pending = 0
         self.total = 0
         self._sampled = now
-        self.grew_at = now
+        self._grew_at: float | None = None
 
     def sample(self, now: float) -> bool:
         """Look again if it is time to; True when it was."""
@@ -111,8 +111,13 @@ class _WrittenBytes:
             self._seen[key] = written
         if self._pending >= INSTALLING_BYTES:
             self._pending = 0
-            self.grew_at = now
+            self._grew_at = now
         return True
+
+    def going_on(self, now: float) -> bool:
+        """Whether it has written enough lately to be an installation."""
+
+        return self._grew_at is not None and now - self._grew_at < INSTALLING_STALL_SECONDS
 
 
 @dataclass(slots=True)
@@ -660,7 +665,7 @@ class ProcessSupervisor:
                     f"{written.total / 1e6:,.0f} MB written so far"
                 )
             if elapsed >= spec.startup_timeout_seconds and (
-                now - written.grew_at >= INSTALLING_STALL_SECONDS
+                not written.going_on(now)
                 or elapsed >= spec.startup_timeout_seconds * STARTUP_LIMIT_FACTOR
             ):
                 break
@@ -670,6 +675,8 @@ class ProcessSupervisor:
             if exit_code is not None:
                 break
             health = self._health(spec)
+            if cancellation is not None and cancellation.requested:
+                break  # It came while the service was being asked.
             if health.state == HealthState.HEALTHY:
                 # Readiness can be reached only after a shell launcher has
                 # exec'd the real server. Refresh the durable identity before
@@ -1121,7 +1128,10 @@ class ProcessSupervisor:
                     self._start_one(
                         pending.spec,
                         restart_count=pending.restart_count,
+                        cancellation=DirectStartSignal(self._stop_event),
                     )
+                except CancellationRequested:
+                    return  # The Manager is closing.
                 except Exception as error:
                     logging.exception("Managed service restart failed: %s", service_id)
                     self._schedule_restart(

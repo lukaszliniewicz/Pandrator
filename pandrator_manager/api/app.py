@@ -10,7 +10,7 @@ import sqlite3
 import subprocess
 import threading
 import time
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime, timezone
 from functools import partial, wraps
 from io import BytesIO
@@ -434,13 +434,15 @@ def create_api(
         finally:
             direct_starts.pop(service_id, None)
 
-    def end_direct_starts(selected: Collection[str]) -> None:
+    def end_direct_starts(
+        running: Mapping[str, DirectStartSignal], selected: Collection[str]
+    ) -> None:
         # A component's name means all of its services.
         components = {
             service.id: service.component_id
             for service in application.store.list_services()
         }
-        for service_id, signal in tuple(direct_starts.items()):
+        for service_id, signal in running.items():
             if not selected or {service_id, components.get(service_id)} & set(selected):
                 signal.request()
 
@@ -448,12 +450,13 @@ def create_api(
         handler,
         *,
         lock: threading.Lock = mutation_lock,
-        before: Callable[[], None] | None = None,
+        before: Callable[[Mapping[str, DirectStartSignal]], None] | None = None,
     ):
         """Answer a repeated request with the first answer.
 
         ``before`` runs ahead of the lock, for a request that has not been
-        answered yet.
+        answered yet. It gets the direct starts that were running when the
+        request arrived: a later one is not this request's to end.
         """
 
         @wraps(handler)
@@ -471,6 +474,8 @@ def create_api(
                     ),
                     400,
                 )
+
+            running = dict(direct_starts) if before is not None else {}
 
             def redact(value):
                 if isinstance(value, dict):
@@ -498,7 +503,7 @@ def create_api(
                 before is not None
                 and application.store.api_idempotency_result(key, request_payload) is None
             ):
-                before()
+                before(running)
             with lock:
                 replay = application.store.api_idempotency_result(
                     key,
@@ -1528,7 +1533,7 @@ def create_api(
         return jsonify(start_application())
 
     @api.post("/v1/application/stop")
-    @partial(idempotent, before=lambda: end_direct_starts(PANDRATOR_SERVICE_STOP_ORDER))
+    @partial(idempotent, before=lambda running: end_direct_starts(running, PANDRATOR_SERVICE_STOP_ORDER))
     def application_stop():
         return jsonify(stop_application())
 
@@ -2185,13 +2190,22 @@ def create_api(
     def runtime_start():
         return runtime_action("start")
 
+    def end_requested_starts(running: Mapping[str, DirectStartSignal]) -> None:
+        selected = RuntimeRequest.model_validate(
+            request.get_json(silent=True) or {}
+        ).service_ids
+        services = application.store.list_services()
+        known = {
+            *running,
+            *(service.id for service in services),
+            *(service.component_id for service in services),
+        }
+        # One unknown name refuses the whole request, so it must end nothing.
+        if set(selected) <= known:
+            end_direct_starts(running, selected)
+
     @api.post("/v1/runtime/stop")
-    @partial(
-        idempotent,
-        before=lambda: end_direct_starts(
-            RuntimeRequest.model_validate(request.get_json(silent=True) or {}).service_ids
-        ),
-    )
+    @partial(idempotent, before=end_requested_starts)
     def runtime_stop():
         return runtime_action("stop")
 
