@@ -388,6 +388,34 @@ class ManagerModelSelectionTests(unittest.TestCase):
                     actual_revision=0,
                 )
 
+    def test_installing_other_models_changes_a_server_that_is_there(self):
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            inspection = ComponentInspection(
+                component_id="audio_cpp",
+                state=ComponentState.PRESENT,
+                installed_model_ids=("voxcpm2_q8_0",),
+            )
+
+            def tasks(options):
+                with patch.object(application.planner, "inspect", return_value=inspection):
+                    return application.planner.create_plan(
+                        kind=OperationKind.INSTALL,
+                        desired={"audio_cpp": DesiredComponentState(options=options)},
+                        expected_revision=0,
+                        actual_revision=0,
+                    ).tasks
+
+            self.assertEqual((), tasks({"models": ["voxcpm2_q8_0"]}))
+            stage = next(
+                task
+                for task in tasks({"add_models": ["breeze_tts_2_q8_0"]})
+                if task.kind == "stage_audio_cpp"
+            )
+            self.assertEqual(
+                {"voxcpm2_q8_0", "breeze_tts_2_q8_0"}, set(stage.inputs["models"])
+            )
+
     def test_additive_planning_retains_verified_installed_models(self):
         with tempfile.TemporaryDirectory() as directory:
             application = create_application(directory)

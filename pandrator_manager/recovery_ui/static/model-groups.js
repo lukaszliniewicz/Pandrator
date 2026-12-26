@@ -19,43 +19,21 @@ var PandratorModelGroups = (() => {
   };
   var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // src/lib/local-model-groups.ts
-  var local_model_groups_exports = {};
-  __export(local_model_groups_exports, {
-    MODEL_CAPABILITY_OPTIONS: () => MODEL_CAPABILITY_OPTIONS,
-    UNKNOWN_GROUP_ID: () => UNKNOWN_GROUP_ID,
-    badgeLabelFor: () => badgeLabelFor,
-    familyDisplayName: () => familyDisplayName,
-    filterLocalGroups: () => filterLocalGroups,
-    findLocalModel: () => findLocalModel,
-    groupLocalModels: () => groupLocalModels,
-    resolveLocalModels: () => resolveLocalModels,
-    summarizeLocalModel: () => summarizeLocalModel,
-    voiceModeLabel: () => voiceModeLabel
+  // src/lib/model-chooser.ts
+  var model_chooser_exports = {};
+  __export(model_chooser_exports, {
+    CARD_SIZES: () => CARD_SIZES,
+    PURPOSES: () => PURPOSES,
+    cautionFor: () => cautionFor,
+    chooseModels: () => chooseModels,
+    chooserLanguages: () => chooserLanguages,
+    licencePhrase: () => licencePhrase,
+    modelRows: () => modelRows,
+    purposePhrase: () => purposePhrase,
+    verdictFor: () => verdictFor
   });
 
   // src/lib/audio-cpp-catalogue.ts
-  function readable(value) {
-    const labels = {
-      not_used: "Not used",
-      required_with_reference: "Required with a recording",
-      not_implemented: "Not implemented",
-      not_tested: "Not yet tested",
-      request_supported: "Request supported",
-      catalogued_only: "Catalogue only",
-      noncommercial: "Non-commercial",
-      permitted_with_attribution: "Attribution required",
-      conditional: "Subject to licence restrictions",
-      unknown: "Not verified",
-      unverified: "Not verified",
-      field: "Direction field",
-      inline: "Inline controls",
-      none: "Not supported",
-      documented: "Documented"
-    };
-    if (!value) return "Not verified";
-    return labels[value] ?? value.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
-  }
   function languageName(code) {
     try {
       return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
@@ -64,477 +42,259 @@ var PandratorModelGroups = (() => {
     }
   }
 
-  // src/lib/local-model-groups.ts
-  var UNKNOWN_GROUP_ID = "__unknown";
-  var MODEL_CAPABILITY_OPTIONS = [
-    { id: "voice_cloning", label: "Voice cloning" },
-    { id: "prebuilt_voices", label: "Pre-built voices" },
-    { id: "voice_design", label: "Voice design" },
-    { id: "instructions", label: "Instructions" },
-    { id: "emotion_control", label: "Emotions" },
-    { id: "vocal_events", label: "Vocal sounds" }
+  // src/lib/model-chooser.ts
+  var GIB = 1024 ** 3;
+  var CARD_SIZES = [4, 6, 8, 12, 16, 24, 32, 48];
+  var DESKTOP_BYTES = GIB;
+  var SYSTEM_BYTES = 2 * GIB;
+  var PURPOSES = [
+    { id: "", label: "Everything", phrase: "" },
+    {
+      id: "voices",
+      label: "Ready-made voices",
+      phrase: "with ready-made voices"
+    },
+    { id: "clone", label: "To clone a voice", phrase: "for cloning a voice" },
+    { id: "design", label: "To design a voice", phrase: "for designing a voice" },
+    { id: "music", label: "Music and sound", phrase: "for music and sound" },
+    { id: "text", label: "Transcription", phrase: "for transcription" }
   ];
-  function umbrellaFamily(family) {
-    if (family === "chatterbox" || family === "chatterbox_turbo")
-      return "chatterbox";
-    if (family === "firered_audio" || /^fireredtts\d*$/.test(family))
-      return "firered";
-    return family;
-  }
-  var VOICE_MODE_LABELS = {
-    cloning: "Voice cloning",
-    prebuilt: "Built-in voices",
-    hybrid: "Built-in + cloning",
-    optional_cloning: "Optional cloning",
-    design: "Voice design",
-    none: "No voice use"
-  };
-  function voiceModeLabel(mode) {
-    const normalized = mode.trim().toLowerCase();
-    if (!normalized || normalized === "unknown") return "Unknown mode";
-    return VOICE_MODE_LABELS[normalized] ?? readable(normalized);
-  }
-  function badgeLabelFor(badge) {
-    if (badge === "loaded") return "Loaded";
-    if (badge === "installed") return "Installed";
-    if (badge === "unknown") return "Unknown";
-    return readable(badge);
-  }
-  var FAMILY_LABEL_OVERRIDES = {
-    qwen3_tts: "Qwen3-TTS",
-    qwen3_asr: "Qwen3-ASR",
-    pocket_tts: "PocketTTS",
-    voxcpm1: "VoxCPM1",
-    voxcpm2: "VoxCPM2",
-    magpie_tts: "MagpieTTS",
-    fireredtts3: "FireRedTTS3",
-    breeze_tts: "BreezeTTS",
-    cosyvoice3: "CosyVoice3",
-    dots_tts: "DotTTS",
-    f5_tts: "F5-TTS",
-    glm_tts: "GLM-TTS",
-    index_tts2: "IndexTTS2",
-    neutts: "NeuTTS",
-    omnivoice: "OmniVoice",
-    outetts: "OuteTTS",
-    miotts: "MioTTS",
-    mira_tts: "MiraTTS",
-    fish_audio: "Fish Audio S2",
-    fish_audio_s2: "Fish Audio S2",
-    chatterbox_turbo: "Chatterbox Turbo",
-    kokoro_tts: "Kokoro",
-    gradium_phonon: "Phonon",
-    libra_tts: "Libra-TTS",
-    reverb: "Reverb-TTS",
-    gigaedge_tts: "GigaEdge TTS",
-    chotu_tts: "Chotu-TTS",
-    irodori_tts_v5: "Irodori-TTS v5",
-    longcat_audiodit2: "LongCat-AudioDiT2",
-    ming3_tts: "Ming 3.0 TTS",
-    ming3_audio: "Ming 3.0 Audio",
-    xtts_v2: "XTTS v2",
-    higgs_audio_tts: "Higgs Audio TTS",
-    vibevoice: "VibeVoice",
-    moonshine_asr: "Moonshine ASR",
-    parakeet_tdt: "Parakeet-TDT",
-    sortformer_diar: "Sortformer Diarization",
-    sortformer_diar_v2: "Sortformer Diarization v2.1"
-  };
-  var FAMILY_TOKEN_LABELS = {
-    tts: "TTS",
-    tts2: "TTS2",
-    asr: "ASR",
-    stt: "STT",
-    vc: "VC",
-    vad: "VAD",
-    midi: "MIDI",
-    s2: "S2",
-    s2s: "S2S",
-    ai: "AI"
-  };
-  function prettifyFamily(family) {
-    const label = family.split(/[_-]+/).filter(Boolean).map(
-      (token) => FAMILY_TOKEN_LABELS[token.toLowerCase()] ?? token.charAt(0).toUpperCase() + token.slice(1)
-    ).join(" ");
-    return label || family;
-  }
-  function familyDisplayName(family, metadataLabel = "", overrides = {}) {
-    if (metadataLabel.trim()) return metadataLabel.trim();
-    return overrides[family] ?? FAMILY_LABEL_OVERRIDES[family] ?? prettifyFamily(family);
-  }
-  var PRECISION_TOKENS = [
-    { pattern: /(^|[_-])q8dit($|[_-])/, label: "Q8 DiT" },
-    { pattern: /(^|[_-])q8_0($|[_-])/, label: "Q8_0" },
-    { pattern: /(^|[_-])q4_0($|[_-])/, label: "Q4_0" },
-    { pattern: /(^|[_-])q4_1($|[_-])/, label: "Q4_1" },
-    { pattern: /(^|[_-])q5_0($|[_-])/, label: "Q5_0" },
-    { pattern: /(^|[_-])q5_1($|[_-])/, label: "Q5_1" },
-    { pattern: /(^|[_-])bf16($|[_-])/, label: "BF16" },
-    { pattern: /(^|[_-])f16($|[_-])/, label: "F16" },
-    { pattern: /(^|[_-])f32($|[_-])/, label: "F32" },
-    { pattern: /(^|[_-])safetensors($|[_-])/, label: "Safetensors" },
-    { pattern: /(^|[_-])orig(inal)?($|[_-])/, label: "Original" }
+  var PRECISION = /_(q\d_[0-9k](?:_[a-z])?|q\ddit|q\d|bf16|f16|f32|orig|gguf|safetensors|ptq)(?=_|$)/g;
+  var VERSION_LABELS = [
+    [/_q8/, "Standard (Q8)"],
+    [/_q[2-6]/, "Smaller"],
+    [/_(bf16|f16)/, "Half precision"],
+    [/_(f32|orig|safetensors)/, "Full precision"]
   ];
-  var PRECISION_LABELS = {
-    q8_0: "Q8_0",
-    q8dit: "Q8 DiT",
-    q4_0: "Q4_0",
-    q4_1: "Q4_1",
-    q5_0: "Q5_0",
-    q5_1: "Q5_1",
-    bf16: "BF16",
-    f16: "F16",
-    f32: "F32",
-    safetensors: "Safetensors",
-    orig: "Original",
-    original: "Original"
+  function versionLabel(id) {
+    const smaller = id.match(/_q([2-6])/);
+    if (smaller) return `Smaller (Q${smaller[1]})`;
+    return VERSION_LABELS.find(([pattern]) => pattern.test(id))?.[1] ?? "";
+  }
+  function displayName(label) {
+    const name = label.replace(/\s+(GGUF|safetensors)\b/gi, "").replace(/\s+(Q\d_[0-9K](_[A-Z])?|Q\d|BF16|F16|F32|12Hz|original)\b/gi, "").replace(/\s*\(\s*\)/g, "").trim();
+    return name || label;
+  }
+  var COMMERCIAL_USE = {
+    permitted: "May be sold",
+    permitted_with_attribution: "May be sold, name the authors",
+    conditional: "Conditions apply",
+    noncommercial: "Not for sale"
   };
-  function precisionFromId(modelId) {
-    const haystack = modelId.toLowerCase();
-    for (const token of PRECISION_TOKENS) {
-      if (token.pattern.test(haystack)) return token.label;
-    }
-    return "";
+  function licencePhrase(commercialUse) {
+    return COMMERCIAL_USE[commercialUse] ?? "Licence unclear";
   }
-  function precisionLabelFor(raw) {
-    const normalized = raw.trim().toLowerCase();
-    if (!normalized) return "";
-    return PRECISION_LABELS[normalized] ?? raw.trim();
+  function purposePhrase(row) {
+    const can = new Set(row.capabilities);
+    if (row.category === "asr") return "Transcription";
+    if (can.has("music_generation")) return "Music";
+    if (can.has("sound_generation")) return "Sound effects";
+    if (can.has("voice_design"))
+      return can.has("voice_cloning") ? "Designed or cloned voices" : "Voices from a description";
+    if (can.has("prebuilt_voices"))
+      return can.has("voice_cloning") ? "Ready-made and cloned voices" : "Ready-made voices";
+    if (can.has("voice_cloning")) return "Cloned voices";
+    return "Audio tools";
   }
-  var SIZE_TOKENS = [
-    { pattern: /(^|[_-])1_7b($|[_-])/, label: "1.7B", rank: 0 },
-    { pattern: /(^|[_-])0_6b($|[_-])/, label: "0.6B", rank: 1 }
-  ];
-  var QWEN_VARIANT_ORDER = ["Base", "CustomVoice", "VoiceDesign", "Other"];
-  function qwenVariant(voiceMode, modelId) {
-    const mode = voiceMode.trim().toLowerCase();
-    if (mode === "cloning") return "Base";
-    if (mode === "prebuilt") return "CustomVoice";
-    if (mode === "design") return "VoiceDesign";
-    const haystack = `_${modelId.toLowerCase()}_`;
-    if (haystack.includes("_voicedesign_")) return "VoiceDesign";
-    if (haystack.includes("_customvoice_")) return "CustomVoice";
-    if (haystack.includes("_base_")) return "Base";
-    return "Other";
+  function serves(row, purpose) {
+    const can = (capability) => row.capabilities.includes(capability);
+    if (purpose === "text") return row.category === "asr";
+    if (purpose === "music")
+      return can("music_generation") || can("sound_generation");
+    if (purpose === "voices") return can("prebuilt_voices");
+    if (purpose === "clone") return can("voice_cloning");
+    if (purpose === "design") return can("voice_design");
+    return true;
   }
-  var POCKET_LANGUAGE_TOKENS = {
-    english: "en",
-    german: "de",
-    italian: "it",
-    portuguese: "pt",
-    spanish: "es",
-    french: "fr"
+  var PURPOSE_WORDS = {
+    prebuilt_voices: "ready-made preset voices narration audiobook",
+    voice_cloning: "clone cloning own voice reference",
+    voice_design: "design describe voice",
+    music_generation: "music song singing",
+    sound_generation: "sound effects noise foley",
+    emotion_control: "emotion feeling",
+    instructions: "instructions direction"
   };
-  function pocketLanguageCode(languages, modelId) {
-    if (languages.length) return languages[0].toLowerCase();
-    const haystack = `_${modelId.toLowerCase()}_`;
-    for (const [token, code] of Object.entries(POCKET_LANGUAGE_TOKENS)) {
-      if (haystack.includes(`_${token}_`)) return code;
-    }
-    return "";
-  }
-  function asString(value) {
-    return typeof value === "string" ? value : "";
-  }
-  function asRecord(value) {
-    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-  }
-  function asStringList(value) {
-    if (!Array.isArray(value)) return [];
-    const codes = [];
-    for (const item of value) {
-      if (typeof item === "string" && item.trim()) codes.push(item.trim());
-      else if (item && typeof item === "object") {
-        const record = item;
-        const code = asString(record.code ?? record.id ?? record.language);
-        if (code.trim()) codes.push(code.trim());
+  var baseLanguage = (code) => code.toLowerCase().split(/[-_]/)[0];
+  function modelRows(packages) {
+    const rows = /* @__PURE__ */ new Map();
+    for (const item of packages) {
+      const info = item.model_info ?? {};
+      const id = item.id.replace(PRECISION, "");
+      let row = rows.get(id);
+      if (!row) {
+        const licence = info.license ?? {};
+        const languages = [
+          ...new Set((info.supported_languages ?? []).map(baseLanguage))
+        ];
+        const capabilities = item.capabilities ?? info.capabilities ?? [];
+        const category = info.category ?? "";
+        row = {
+          id,
+          name: displayName(item.label ?? item.id),
+          family: info.family_label ?? "",
+          description: item.description ?? "",
+          recommendedFor: info.recommended_for ?? "",
+          capabilities,
+          category,
+          languages,
+          licence: licence.commercial_use ?? "unknown",
+          licenceName: licence.name ?? "",
+          licenceUrl: licence.url ?? "",
+          versions: [],
+          searchText: [
+            item.label,
+            info.family_label,
+            item.description,
+            info.recommended_for,
+            licence.name,
+            licencePhrase(licence.commercial_use ?? ""),
+            category === "asr" ? "transcription speech to text recognition" : "",
+            ...capabilities.map((name) => PURPOSE_WORDS[name] ?? ""),
+            ...languages,
+            ...languages.map((code) => languageName(code))
+          ].join(" ").toLowerCase()
+        };
+        rows.set(id, row);
       }
+      row.recommendedFor ||= info.recommended_for ?? "";
+      row.searchText += ` ${item.id.toLowerCase()}`;
+      row.versions.push({
+        id: item.id,
+        label: versionLabel(item.id),
+        bytes: item.estimated_download_bytes ?? 0,
+        measured: info.measured
+      });
     }
-    return [...new Set(codes)];
+    for (const row of rows.values()) carryMeasurements(row);
+    return [...rows.values()];
   }
-  function installedFlag(value) {
-    const record = asRecord(value);
-    if (typeof record.installed === "boolean") return record.installed;
-    return null;
+  function carryMeasurements(row) {
+    const known = row.versions.find((version) => version.measured);
+    if (!known?.measured) return;
+    for (const version of row.versions) {
+      if (version.measured) continue;
+      const carried = (memory) => memory && known.bytes && version.bytes ? Math.max(memory + version.bytes - known.bytes, version.bytes) : void 0;
+      version.measured = {
+        ...known.measured,
+        graphics_memory_bytes: carried(known.measured.graphics_memory_bytes),
+        processor_memory_bytes: carried(known.measured.processor_memory_bytes),
+        estimated: true
+      };
+    }
   }
-  function availabilityOf(value) {
-    if (typeof value === "string")
-      return { status: value.trim().toLowerCase(), reason: "" };
-    const record = asRecord(value);
+  function cardNeeded(measured) {
+    const bytes = measured?.graphics_memory_bytes;
+    if (!bytes) return null;
+    const spare = bytes + DESKTOP_BYTES;
+    return CARD_SIZES.find((size) => size * GIB >= spare) ?? CARD_SIZES[CARD_SIZES.length - 1];
+  }
+  function cardFactor(bytes) {
+    if (bytes >= 20 * GIB) return 1;
+    return bytes >= 7.5 * GIB ? 3 : 5;
+  }
+  var rounded = (value) => value >= 10 ? String(Math.round(value)) : String(Math.round(value * 10) / 10);
+  function duration(speed) {
+    const minutes = 60 / speed;
+    if (minutes < 1.5) return "about a minute";
+    if (minutes < 90) return `about ${Math.round(minutes)} minutes`;
+    return `about ${rounded(minutes / 60)} hours`;
+  }
+  var gigabytes = (bytes) => `${rounded(bytes / GIB)} GB`;
+  function verdictFor(measured, computer, card = "NVIDIA GeForce RTX 3090") {
+    const memory = measured?.graphics_memory_bytes;
+    const onCard = measured?.graphics_speed;
+    const onProcessor = measured?.processor_speed;
+    if (!measured || !memory && !onProcessor)
+      return { level: "unmeasured", text: "Not measured yet", detail: "" };
+    const about = measured.estimated ? "about " : "";
+    const threads = Math.min(1, (computer.processorThreads || 8) / 8);
+    const processorDetail = onProcessor ? `An hour of audio takes ${duration(onProcessor)} on 8 processor threads` : "";
+    const ordinary = measured.processor_memory_bytes ?? 0;
+    const installed = computer.memoryBytes ?? 0;
+    const tooLittle = Boolean(
+      ordinary && installed && installed * 1.03 < ordinary + SYSTEM_BYTES
+    );
+    const processorSpeed = onProcessor && !tooLittle ? onProcessor * threads : 0;
+    if (processorSpeed >= 1)
+      return {
+        level: "well",
+        text: "Runs well here, no graphics card needed",
+        detail: processorDetail
+      };
+    const own = computer.processorOnly ? 0 : computer.graphicsBytes ?? 0;
+    const fits = Boolean(memory && own * 1.03 >= memory + DESKTOP_BYTES);
+    if (fits && memory) {
+      const speed = onCard ? onCard / cardFactor(own) : 0;
+      const uses = `uses ${about}${gigabytes(memory)} of your ${gigabytes(own)}`;
+      const said = onCard ? `${about}${rounded(onCard)} times as fast as speech on an ${card.replace("NVIDIA GeForce ", "")}; ${uses}` : uses;
+      const detail = said.charAt(0).toUpperCase() + said.slice(1);
+      return speed >= 1.5 ? { level: "well", text: "Runs well here", detail } : { level: "slow", text: "Should run, slowly", detail };
+    }
+    if (processorSpeed >= 0.1)
+      return {
+        level: "slow",
+        text: "Should run, slowly",
+        detail: processorDetail
+      };
+    const needed = cardNeeded(measured);
+    const yours = computer.processorOnly ? "Models work on the processor here" : computer.graphicsBytes === null ? "The memory of your graphics card is not known" : own ? `Yours has ${gigabytes(own)}` : "No separate graphics card found";
     return {
-      status: asString(record.status).trim().toLowerCase(),
-      reason: asString(record.reason)
+      level: "card",
+      text: needed ? `Needs a graphics card with ${needed} GB` : tooLittle ? "Needs more memory" : "Too slow without a graphics card",
+      detail: tooLittle ? `${yours}. Without one it takes ${about}${gigabytes(ordinary)} of ordinary memory, and this computer has ${gigabytes(installed)}` : (
+        // The larger models were not tried on a processor.
+        onProcessor ? yours : `${yours}. Not measured without one`
+      )
     };
   }
-  function availabilityBadge(status) {
-    if (status === "installable") return "installable";
-    if (status === "gated") return "gated";
-    if (status === "unavailable") return "unavailable";
-    if (status === "catalogued_only" || status === "catalogued-only")
-      return "catalogue_only";
-    return "unknown";
+  function cautionFor(measured, language = "") {
+    const misread = measured?.misread_languages ?? [];
+    if (language)
+      return misread.includes(baseLanguage(language)) ? `Added or lost words in a test recording in ${languageName(baseLanguage(language))}` : "";
+    if (!misread.length) return "";
+    const names = misread.map((code) => languageName(code));
+    const last = names.pop();
+    return `Added or lost words in test recordings in ${names.length ? `${names.join(", ")} and ${last}` : last}`;
   }
-  function resolveLocalModels(catalog, listedIds = [], extraIds = [], options = {}) {
-    const listed = new Set(
-      [...listedIds].map((id) => String(id)).filter(Boolean)
+  var LEVELS = ["well", "slow", "unmeasured", "card"];
+  function versionFor(row, computer) {
+    const preference = (version) => LEVELS.indexOf(verdictFor(version.measured, computer).level) * 10 + (/_q8/.test(version.id) ? 0 : version.measured?.estimated ? 2 : 1);
+    return [...row.versions].sort(
+      (a, b) => preference(a) - preference(b) || a.bytes - b.bytes
+    )[0];
+  }
+  function suits(row, filters) {
+    const words = filters.search.toLowerCase().split(/\s+/).filter(Boolean);
+    return serves(row, filters.purpose) && (!filters.language || row.languages.includes(baseLanguage(filters.language))) && (!filters.commercial || row.licence.startsWith("permitted")) && words.every((word) => row.searchText.includes(word));
+  }
+  function chooseModels(rows, filters, computer, keep = /* @__PURE__ */ new Set()) {
+    const hidden = { slow: 0, card: 0 };
+    const chosen = [];
+    for (const row of rows) {
+      const kept = row.versions.find((version2) => keep.has(version2.id));
+      if (!kept && !suits(row, filters)) continue;
+      const version = kept ?? versionFor(row, computer);
+      const verdict = verdictFor(version.measured, computer);
+      const shown = Boolean(kept) || filters.runs === "all" || Boolean(filters.search.trim()) || verdict.level === "well" || filters.runs === "slow" && verdict.level !== "card";
+      const caution = cautionFor(version.measured, filters.language);
+      if (shown) chosen.push({ row, version, verdict, caution });
+      else hidden[verdict.level === "card" ? "card" : "slow"] += 1;
+    }
+    chosen.sort(
+      (a, b) => LEVELS.indexOf(a.verdict.level) - LEVELS.indexOf(b.verdict.level) || Number(Boolean(a.caution)) - Number(Boolean(b.caution)) || Number(!a.row.recommendedFor) - Number(!b.row.recommendedFor) || a.version.bytes - b.version.bytes || a.row.name.localeCompare(b.row.name)
     );
-    const loaded = new Set(
-      [...options.loadedIds ?? []].map((id) => String(id)).filter(Boolean)
+    return { rows: chosen, hidden };
+  }
+  function chooserLanguages(rows, preferred = []) {
+    const first = [...new Set(preferred.map(baseLanguage))];
+    const rank = (code) => {
+      const index = first.indexOf(code);
+      return index < 0 ? first.length : index;
+    };
+    return [...new Set(rows.flatMap((row) => row.languages))].map((code) => ({ code, label: languageName(code) })).sort(
+      (a, b) => rank(a.code) - rank(b.code) || a.label.localeCompare(b.label, "en")
     );
-    const installed = new Set(
-      [...options.installedIds ?? []].map((id) => String(id)).filter(Boolean)
-    );
-    const voiceModes = options.voiceModes ?? {};
-    const byId = /* @__PURE__ */ new Map();
-    for (const entry of catalog ?? []) {
-      const id = String(entry?.id ?? "").trim();
-      if (id && !byId.has(id)) byId.set(id, entry);
-    }
-    const orderedIds = [...byId.keys()];
-    for (const id of [...listed, ...extraIds].map(String)) {
-      if (id && !byId.has(id)) orderedIds.push(id);
-    }
-    return orderedIds.map((id) => {
-      const entry = byId.get(id);
-      const info = asRecord(entry?.catalogue_info);
-      const label = asString(entry?.label) || asString(entry?.display_name) || asString(entry?.name) || asString(info.label) || id;
-      const family = asString(entry?.family) || asString(info.family) || "";
-      const familyLabel = familyDisplayName(
-        family,
-        asString(entry?.family_label) || asString(info.family_label),
-        options.familyLabels ?? {}
-      );
-      const voiceMode = asString(entry?.voice_mode) || asString(voiceModes[id]) || asString(info.voice_mode) || "";
-      const languages = [
-        .../* @__PURE__ */ new Set([
-          ...asStringList(entry?.supported_languages),
-          ...asStringList(entry?.languages),
-          ...asStringList(info.supported_languages)
-        ])
-      ];
-      const precisionRaw = asString(entry?.precision) || asString(info.precision);
-      const precision = precisionRaw || precisionFromId(id);
-      const loadedSignal = entry?.loaded === true || info.loaded === true || loaded.has(id);
-      const installedSignal = installedFlag(entry?.status) ?? installedFlag(info.status) ?? installed.has(id);
-      const availability = availabilityOf(
-        entry?.package_availability ?? info.package_availability
-      );
-      const badge = loadedSignal ? "loaded" : installedSignal ? "installed" : availabilityBadge(availability.status);
-      return {
-        id,
-        label,
-        family,
-        familyLabel,
-        voiceMode: voiceMode.trim().toLowerCase(),
-        capabilities: asStringList(entry?.capabilities ?? info.capabilities),
-        languages,
-        precision,
-        precisionLabel: precisionLabelFor(precision),
-        recommendedFor: asString(entry?.recommended_for) || asString(info.recommended_for),
-        description: asString(entry?.description) || asString(info.description),
-        badge,
-        badgeReason: availability.reason,
-        listed: listed.has(id),
-        custom: !entry
-      };
-    });
   }
-  function subgroupFor(family, members) {
-    if (family === "chatterbox" || family === "firered") {
-      const buckets = /* @__PURE__ */ new Map();
-      for (const model of members) {
-        const variant = model.family === "fireredtts3" ? /instruct/i.test(model.id) ? "Instruct" : "Base" : "";
-        const key = `${model.family}:${variant}`;
-        let bucket = buckets.get(key);
-        if (!bucket) {
-          bucket = {
-            id: key,
-            label: [model.familyLabel, variant].filter(Boolean).join(" \xB7 "),
-            detail: voiceModeLabel(model.voiceMode),
-            voiceMode: model.voiceMode,
-            models: []
-          };
-          buckets.set(key, bucket);
-        }
-        bucket.models.push(model);
-      }
-      return [...buckets.values()].sort((a, b) => a.label.localeCompare(b.label));
-    }
-    if (family === "qwen3_tts") {
-      const impliedMode = {
-        Base: "cloning",
-        CustomVoice: "prebuilt",
-        VoiceDesign: "design",
-        Other: ""
-      };
-      const buckets = /* @__PURE__ */ new Map();
-      for (const model of members) {
-        const size = SIZE_TOKENS.find(
-          (token) => token.pattern.test(model.id.toLowerCase())
-        ) ?? null;
-        const variant = qwenVariant(model.voiceMode, model.id);
-        const key = `${size?.label ?? "Other size"}:${variant}`;
-        let bucket = buckets.get(key);
-        if (!bucket) {
-          bucket = {
-            id: `qwen:${key}`,
-            label: `${size?.label ?? "Other size"} ${variant}`,
-            detail: voiceModeLabel(model.voiceMode || impliedMode[variant] || ""),
-            voiceMode: model.voiceMode,
-            models: []
-          };
-          buckets.set(key, bucket);
-        }
-        bucket.models.push(model);
-      }
-      return [...buckets.values()].sort((left, right) => {
-        const leftSize = SIZE_TOKENS.find(
-          (token) => left.id.includes(token.label)
-        )?.rank;
-        const rightSize = SIZE_TOKENS.find(
-          (token) => right.id.includes(token.label)
-        )?.rank;
-        const sizeRank = (leftSize ?? 99) - (rightSize ?? 99);
-        if (sizeRank !== 0) return sizeRank;
-        return QWEN_VARIANT_ORDER.indexOf(left.label.split(" ").slice(-1)[0]) - QWEN_VARIANT_ORDER.indexOf(right.label.split(" ").slice(-1)[0]);
-      });
-    }
-    if (family === "pocket_tts") {
-      const buckets = /* @__PURE__ */ new Map();
-      for (const model of members) {
-        const code = pocketLanguageCode(model.languages, model.id);
-        const key = code || "other";
-        let bucket = buckets.get(key);
-        if (!bucket) {
-          bucket = {
-            id: `language:${key}`,
-            label: code ? languageName(code) : "Other language",
-            detail: voiceModeLabel(model.voiceMode),
-            voiceMode: model.voiceMode,
-            models: []
-          };
-          buckets.set(key, bucket);
-        }
-        bucket.models.push(model);
-      }
-      return [...buckets.values()].sort(
-        (left, right) => left.label.localeCompare(right.label)
-      );
-    }
-    const modes = [...new Set(members.map((model) => model.voiceMode))];
-    if (modes.length > 1) {
-      return modes.map((mode2) => ({
-        id: `mode:${mode2 || "unknown"}`,
-        label: voiceModeLabel(mode2),
-        detail: "",
-        voiceMode: mode2,
-        models: members.filter((model) => model.voiceMode === mode2)
-      })).sort((left, right) => left.label.localeCompare(right.label));
-    }
-    const mode = modes[0] ?? "";
-    return [
-      {
-        id: "all",
-        label: "",
-        detail: mode ? voiceModeLabel(mode) : "",
-        voiceMode: mode,
-        models: [...members]
-      }
-    ];
-  }
-  function groupLocalModels(models) {
-    const buckets = /* @__PURE__ */ new Map();
-    for (const model of models ?? []) {
-      const key = umbrellaFamily(model.family) || UNKNOWN_GROUP_ID;
-      const bucket = buckets.get(key);
-      if (bucket) bucket.push(model);
-      else buckets.set(key, [model]);
-    }
-    const groups = [];
-    for (const [family, members] of buckets) {
-      const known = family !== UNKNOWN_GROUP_ID;
-      groups.push({
-        id: known ? `family:${family}` : UNKNOWN_GROUP_ID,
-        label: family === "chatterbox" ? "Chatterbox" : family === "firered" ? "FireRed" : known ? members[0]?.familyLabel || family : "Other models",
-        family: known ? family : "",
-        total: members.length,
-        subgroups: known ? subgroupFor(family, members) : [
-          {
-            id: "all",
-            label: "",
-            detail: "",
-            voiceMode: "",
-            models: [...members]
-          }
-        ]
-      });
-    }
-    return groups.sort((left, right) => {
-      if (left.id === UNKNOWN_GROUP_ID) return 1;
-      if (right.id === UNKNOWN_GROUP_ID) return -1;
-      return left.label.localeCompare(right.label);
-    });
-  }
-  function haystackFor(group, subgroup, model) {
-    return [
-      model.id,
-      model.label,
-      group.label,
-      subgroup.label,
-      subgroup.detail,
-      voiceModeLabel(model.voiceMode),
-      model.precisionLabel,
-      model.precision,
-      badgeLabelFor(model.badge),
-      ...model.languages,
-      ...model.languages.map((code) => languageName(code)),
-      model.recommendedFor
-    ].join(" ").toLowerCase();
-  }
-  function filterLocalGroups(groups, query, capability = "") {
-    const needle = query.trim().toLowerCase();
-    if (!needle && !capability) return groups;
-    const pruned = [];
-    for (const group of groups ?? []) {
-      const subgroups = [];
-      for (const subgroup of group.subgroups) {
-        const models = subgroup.models.filter(
-          (model) => haystackFor(group, subgroup, model).includes(needle) && (!capability || model.capabilities.includes(capability))
-        );
-        if (models.length) subgroups.push({ ...subgroup, models });
-      }
-      if (subgroups.length)
-        pruned.push({
-          ...group,
-          total: subgroups.reduce(
-            (count, subgroup) => count + subgroup.models.length,
-            0
-          ),
-          subgroups
-        });
-    }
-    return pruned;
-  }
-  function findLocalModel(groups, id) {
-    if (!id) return null;
-    for (const group of groups ?? []) {
-      for (const subgroup of group.subgroups) {
-        const model = subgroup.models.find((leaf) => leaf.id === id);
-        if (model) return { group, subgroup, model };
-      }
-    }
-    return null;
-  }
-  function summarizeLocalModel(groups, id, emptyLabel = "Choose a model") {
-    if (!id) return emptyLabel;
-    const found = findLocalModel(groups, id);
-    if (!found) return id;
-    const { group, subgroup, model } = found;
-    if (group.id === UNKNOWN_GROUP_ID) return model.label;
-    const parts = [group.label];
-    if (subgroup.label) parts.push(subgroup.label);
-    parts.push(model.precisionLabel || model.label);
-    return parts.join(" \xB7 ");
-  }
-  return __toCommonJS(local_model_groups_exports);
+  return __toCommonJS(model_chooser_exports);
 })();

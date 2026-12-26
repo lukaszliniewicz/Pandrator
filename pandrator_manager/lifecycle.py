@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,6 +24,9 @@ from .models import (
     PreflightCheck,
     TaskSpec,
 )
+
+# Longest the size of the user data is counted for a plan that deletes it.
+_COUNT_SECONDS = 3.0
 
 
 def external_cleanup_runtime_available(
@@ -71,14 +76,43 @@ def resolve_export_destination(
     return selected
 
 
-def _tree_size(root: Path) -> tuple[int, int]:
+def _project_count(database: Path) -> int | None:
+    """Projects in Pandrator's database, read without changing it."""
+
+    if not database.is_file():
+        return None
+    try:
+        connection = sqlite3.connect(
+            f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=1
+        )
+        try:
+            # The web interface calls a session a project.
+            return int(connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0])
+        finally:
+            connection.close()
+    except (sqlite3.Error, OSError, ValueError):
+        return None
+
+
+def _tree_size(root: Path, *, seconds: float | None = None) -> tuple[int, int, bool]:
+    """Bytes and files below ``root``; True when ``seconds`` ran out first."""
+
+    deadline = None if seconds is None else time.monotonic() + seconds
+
+    def late() -> bool:
+        return deadline is not None and time.monotonic() >= deadline
+
     total = 0
     files = 0
     if not root.is_dir():
-        return 0, 0
+        return 0, 0, False
     for directory, names, filenames in os.walk(root, followlinks=False):
         current = Path(directory)
+        if late():
+            return total, files, True
         for name in (*names, *filenames):
+            if late():
+                return total, files, True
             selected = current / name
             junction = getattr(selected, "is_junction", None)
             if selected.is_symlink() or bool(
@@ -91,6 +125,8 @@ def _tree_size(root: Path) -> tuple[int, int]:
                     409,
                 )
         for name in filenames:
+            if late():
+                return total, files, True
             selected = current / name
             try:
                 total += selected.stat().st_size
@@ -105,7 +141,7 @@ def _tree_size(root: Path) -> tuple[int, int]:
                     409,
                 ) from error
             files += 1
-    return total, files
+    return total, files, False
 
 
 class LifecyclePlanner:
@@ -144,7 +180,12 @@ class LifecyclePlanner:
             self.context,
             export_data,
         )
-        data_bytes, data_files = _tree_size(self.context.layout.data)
+        # An export needs the exact size. A deletion only has to say roughly how
+        # much goes, so it does not keep the person waiting for a large folder.
+        data_bytes, data_files, cut_short = _tree_size(
+            self.context.layout.data,
+            seconds=_COUNT_SECONDS if purge_data and destination is None else None,
+        )
         legacy_inventory = legacy_data_inventory(self.context.layout)
         reconcile_legacy = bool(
             legacy_inventory.items
@@ -330,7 +371,7 @@ class LifecyclePlanner:
         )
         expires_at = created_at + timedelta(seconds=self.plan_ttl_seconds)
         plan_id = str(uuid.uuid4())
-        impacts = {
+        impacts: dict[str, dict[str, Any]] = {
             "uninstall": {
                 "purge_data": bool(purge_data),
                 "preserve_data": not purge_data,
@@ -348,6 +389,14 @@ class LifecyclePlanner:
                 "package_distribution_retained": True,
             }
         }
+        if purge_data:
+            user_data: dict[str, Any] = {"path": str(self.context.layout.data), "bytes": data_bytes}
+            if cut_short:
+                user_data["bytes_at_least"] = True
+            projects = _project_count(self.context.layout.data / "pandrator.sqlite3")
+            if projects is not None:
+                user_data["projects"] = projects
+            impacts["uninstall"]["user_data"] = user_data
         digest_payload: dict[str, Any] = {
             "id": plan_id,
             "kind": OperationKind.UNINSTALL.value,

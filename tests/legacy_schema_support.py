@@ -43,6 +43,8 @@ LATER_ORM_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("upload_sessions", "attach_to_session", "BOOLEAN NOT NULL DEFAULT 1"),
     # 0089_job_progress_state
     ("jobs", "progress_state_json", "JSON"),
+    # 0100_job_quick
+    ("jobs", "quick", "BOOLEAN NOT NULL DEFAULT 0"),
 )
 
 

@@ -509,6 +509,41 @@ test('failed, stale, running and unreliable alignment stages never collapse', as
   expect(errors).toEqual([]);
 });
 
+test('a stage that is being cancelled says so until its work has ended', async ({
+  page
+}) => {
+  await login(page);
+  const id = await createSession(page, 'Cancelling a stage');
+  let state: 'running' | 'canceling' | 'ended' = 'running';
+  await mockWorkflow(page, id, () => [
+    state === 'ended'
+      ? stage('prepare_text', 'Prepare text', 1, 'ready')
+      : stage('prepare_text', 'Prepare text', 1, 'running', {
+          job_id: 'job-7',
+          progress: 0.2,
+          canceling: state === 'canceling',
+          detail: 'Downloading the model that finds sentences (100 of 556 MB).'
+        })
+  ]);
+  await page.route('**/api/v1/jobs/job-7/cancel', (route) => {
+    state = 'canceling';
+    return route.fulfill({
+      json: { id: 'job-7', kind: 'prepare_text', status: 'cancel_requested' }
+    });
+  });
+  await page.goto(`/sessions/${id}`);
+  const prepare = card(page, 'Prepare text');
+  await prepare.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const waiting = prepare.getByRole('button', { name: 'Canceling...' });
+  await expect(waiting).toBeDisabled();
+  await page.reload();
+  await expect(waiting).toBeDisabled();
+  state = 'ended';
+  await page.reload();
+  await expect(prepare).toBeVisible();
+  await expect(waiting).toHaveCount(0);
+});
+
 test('main surfaces, artifact-less and toggle-enabled stages never collapse', async ({
   page
 }) => {

@@ -17,7 +17,7 @@ from .components.host import (
     require_compute_available,
     resolve_auto_compute,
 )
-from .components.slots import component_container
+from .components.slots import active_component_path, component_container
 from .context import ManagerContext
 from .environments import pixi_asset_for
 from .errors import ManagerError
@@ -28,10 +28,15 @@ from .models import (
     SizeProvenance,
     TaskSpec,
 )
+from .sizes import _approximate_size
 from .tls import CA_ENVIRONMENT_KEYS, select_ca_bundle
 
 _RESERVED_DISK_BYTES = 512 * 1024 * 1024
 _REVISION_LENGTH = 40
+
+
+def _size(value: int) -> str:
+    return _approximate_size(value) if value else "0 B"
 
 
 def long_for_windows(versions: str, *, own_python: bool) -> bool:
@@ -68,6 +73,64 @@ class HostPreflight:
                 return False
         return True
 
+    def _headroom(
+        self,
+        tasks: tuple[TaskSpec, ...],
+        estimate: int,
+        free: int,
+    ) -> PreflightCheck:
+        """Refuse what cannot fit, and warn when it only just does.
+
+        An installed engine that is built from source is estimated at its whole
+        size although much of it is there already, so such a plan only warns.
+        """
+
+        replaces_engine = any(
+            task.kind in {"stage_component", "stage_crispasr"}
+            and task.component_id is not None
+            and active_component_path(self.context.layout, task.component_id) is not None
+            for task in tasks
+        )
+        choosable = any(
+            task.kind == "stage_audio_cpp" and task.estimated_download_bytes for task in tasks
+        )
+        folder = self.context.layout.root
+        missing = max(0, estimate - free)
+        wanted = max(int(estimate * 1.15), estimate + _RESERVED_DISK_BYTES)
+        needs = f"this needs about {_size(estimate)} and {_size(free)} is free."
+        remedy = f"Free up about {_size(missing)}" + (
+            " or choose a smaller model." if choosable else ", then try again."
+        )
+        if missing and not replaces_engine:
+            status, message = "error", f"Not enough space in {folder}: {needs} {remedy}"
+        elif missing:
+            status, message = "warning", (
+                f"Space may run out in {folder}: {needs} An update often needs less, "
+                f"because part of it is installed already."
+            )
+        elif free < wanted:
+            status, message = "warning", f"Space is tight in {folder}: {needs}"
+        else:
+            status, message = "pass", "There is enough free disk space."
+        return PreflightCheck(
+            code="disk.headroom",
+            status=status,
+            message=message,
+            details={
+                "free_bytes": free,
+                "estimated_operation_bytes": estimate,
+                "reserved_bytes": _RESERVED_DISK_BYTES,
+                "estimate_is_approximate": any(
+                    self.registry.definition(str(task.component_id)).size_provenance
+                    == SizeProvenance.ESTIMATE
+                    for task in tasks
+                    if task.component_id
+                ),
+                "workspace": str(folder),
+                "missing_bytes": missing,
+            },
+        )
+
     def evaluate(
         self,
         *,
@@ -90,38 +153,8 @@ class HostPreflight:
                 )
             )
         else:
-            required = estimated_disk + _RESERVED_DISK_BYTES
-            approximate = any(
-                self.registry.definition(component_id).size_provenance == SizeProvenance.ESTIMATE
-                for component_id in mutating_components
-            )
-            sufficient = free_disk >= required
-            checks.append(
-                PreflightCheck(
-                    code="disk.headroom",
-                    status=("pass" if sufficient else ("warning" if approximate else "error")),
-                    message=(
-                        "Workspace disk headroom is sufficient."
-                        if sufficient
-                        else (
-                            "Available disk space is below the approximate "
-                            "installation estimate. The estimate includes "
-                            "variant/model uncertainty, so review it before "
-                            "continuing."
-                            if approximate
-                            else "The workspace does not have enough free disk "
-                            "space for the operation and safety reserve."
-                        )
-                    ),
-                    details={
-                        "free_bytes": free_disk,
-                        "estimated_operation_bytes": estimated_disk,
-                        "reserved_bytes": _RESERVED_DISK_BYTES,
-                        "estimate_is_approximate": approximate,
-                    },
-                )
-            )
-        if any(task.kind in {"stage_component", "stage_audio_cpp"} for task in tasks) and not any(
+            checks.append(self._headroom(tasks, estimated_disk, free_disk))
+        if any(task.kind == "stage_component" for task in tasks) and not any(
             task.estimated_download_bytes or task.estimated_disk_bytes for task in tasks
         ):
             checks.append(
@@ -289,27 +322,28 @@ class HostPreflight:
             if definition.default_port and definition.default_port not in checked_ports:
                 checked_ports.add(definition.default_port)
                 available = self._port_available(definition.default_port)
+                port = definition.default_port
                 checks.append(
                     PreflightCheck(
-                        code=f"port.{definition.default_port}",
+                        code=f"port.{port}",
                         status=("pass" if available else "warning"),
                         message=(
-                            f"Port {definition.default_port} is available."
+                            f"Port {port} is available."
                             if available
                             else (
-                                f"Port {definition.default_port} is currently in "
-                                "use. The operation will stop a positively owned "
-                                "service first and will otherwise fail without "
-                                "terminating the occupant."
+                                f"Port {port}, which {definition.label} uses, is in use. "
+                                "Pandrator Manager stops its own program there first. If "
+                                "another program has the port, close it or restart the "
+                                "computer, then try again."
                                 if component_id in stopped_components
                                 else (
-                                    f"Port {definition.default_port} is currently "
-                                    "in use; service validation will refuse to "
-                                    "terminate an unrecognized occupant."
+                                    f"Port {port}, which {definition.label} uses, is in use "
+                                    "by another program. Close that program or restart the "
+                                    "computer, then try again."
                                 )
                             )
                         ),
-                        details={"port": definition.default_port},
+                        details={"port": port},
                     )
                 )
 
@@ -379,12 +413,29 @@ class HostPreflight:
                     },
                 )
             )
+            if task.inputs.get("tools_skipped"):
+                checks.append(
+                    PreflightCheck(
+                        code=f"tools.{task.component_id}",
+                        status="warning",
+                        message=(
+                            "Music, voice separation and word timing need a newer "
+                            "Linux on this card's version. Speech is installed "
+                            "without them; Ubuntu 24.04, Debian 13 or Fedora 39 or "
+                            "newer can have them."
+                        ),
+                    )
+                )
             floors = []
             if isinstance(assets, list):
+                # The floor is the server's; the tools archive is left out on
+                # a system that cannot run it.
                 floors = [
                     str(item["minimum_glibc"])
                     for item in assets
-                    if isinstance(item, dict) and item.get("minimum_glibc")
+                    if isinstance(item, dict)
+                    and item.get("minimum_glibc")
+                    and item.get("kind") != "tools"
                 ]
             if not floors:
                 # Windows archives carry no C library floor, so no check.
@@ -542,7 +593,9 @@ class HostPreflight:
             return
         raise ManagerError(
             "preflight_failed",
-            "The host failed one or more operation preflight checks.",
+            " ".join(
+                ["This computer is not ready for this.", *(check.message for check in failures)]
+            ),
             {"checks": [check.model_dump(mode="json") for check in failures]},
             409,
         )

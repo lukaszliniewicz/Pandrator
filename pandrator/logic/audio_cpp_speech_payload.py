@@ -1,5 +1,8 @@
 """Own audio.cpp speech request preparation and model language metadata."""
 
+import base64
+import io
+import wave
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol, TypeAlias
 
@@ -145,6 +148,21 @@ _AUK_GENERATOR_MODEL_IDS = frozenset(
 )
 
 
+# Its makers advise about ten seconds. With 13 and 15 s it read the last words
+# of the recording before every passage; with up to 11.4 s it did not, or rarely.
+_OUTETTS_REFERENCE_SECONDS = 12.0
+
+# Supertonic's indexer has no entry for these (it fails the whole passage).
+# Only the request changes: the project's text and captions keep theirs.
+_SUPERTONIC_CHARACTERS = str.maketrans(
+    {
+        **dict.fromkeys("\u201e\u201c\u201d\u00ab\u00bb", '"'),
+        **dict.fromkeys("\u201a\u2018\u2019\u2039\u203a", "'"),
+        "\u7156": "\u6696",
+    }
+)
+
+
 def _missing_transcript_remedy(tts_settings: Mapping[str, Any]) -> str:
     """Name the voice as the library shows it when the project's saved copy knows."""
     binding = tts_settings.get("_project_speech_binding")
@@ -233,6 +251,17 @@ def _has_managed_wav_reference(reference: Any) -> bool:
         and isinstance(data, str)
         and data.casefold().startswith("data:audio/wav;base64,")
     )
+
+
+def _managed_wav_seconds(reference: Any) -> float | None:
+    if not _has_managed_wav_reference(reference):
+        return None
+    try:
+        content = base64.b64decode(reference["data"].split(",", 1)[1])
+        with wave.open(io.BytesIO(content), "rb") as recording:
+            return recording.getnframes() / recording.getframerate()
+    except (ValueError, EOFError, ZeroDivisionError, wave.Error):
+        return None
 
 
 def _omit_neutral_speed(fields: dict[str, Any], family_name: str) -> None:
@@ -538,6 +567,14 @@ def _build_audio_cpp_audio_payload(
         raise ValueError("IndexTTS2 requires a linked WAV reference audio file.")
     if family == "xtts_v2" and not _has_managed_wav_reference(raw_voice_ref):
         raise ValueError("XTTS v2 requires a linked WAV reference audio file.")
+    if family == "outetts":
+        seconds = _managed_wav_seconds(raw_voice_ref)
+        if seconds is not None and seconds > _OUTETTS_REFERENCE_SECONDS:
+            raise ValueError(
+                f"OuteTTS needs a voice recording of about ten seconds; this one has "
+                f"{seconds:.0f}. With a longer one it reads the end of the recording "
+                "before your text. Use a shorter recording with its transcript."
+            )
     if family == "vibevoice" and not linked_reference:
         # No built-in voices: audio.cpp refuses a voice name, and with no
         # reference at all the voice would change from block to block.
@@ -913,6 +950,8 @@ def _build_audio_cpp_audio_payload(
             options["voice_id"] = selected
         if str(native_language or language or "en").startswith("en"):
             payload["input"] = prepare_english_for_espeak(str(payload["input"]))
+    if family == "supertonic":
+        payload["input"] = str(payload["input"]).translate(_SUPERTONIC_CHARACTERS)
     if family == "reverb":
         payload["input"] = spell_out_numbers(
             str(payload["input"]), str(language or voice or "en")[:2]

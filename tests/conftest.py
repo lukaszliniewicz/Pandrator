@@ -1,6 +1,8 @@
 import functools
 import os
+import shutil
 import sys
+import types
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -89,3 +91,26 @@ def host_model_acquisition() -> Iterator[None]:
 
     with host_model_acquisition_scope():
         yield
+
+
+@pytest.fixture(autouse=True)
+def _room_for_the_manager(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Manager refuses what does not fit; a test must not depend on this disk."""
+    preflight = sys.modules.get("pandrator_manager.preflight")
+    if preflight is None:
+        return
+
+    def disk_usage(path):
+        usage = shutil.disk_usage(path)
+        return usage._replace(free=max(usage.free, 200 * 1024**3))
+
+    roomy = types.ModuleType("shutil")
+    roomy.__dict__.update({**vars(shutil), "disk_usage": disk_usage})
+    monkeypatch.setattr(preflight, "shutil", roomy)
+
+
+@pytest.fixture
+def home_without_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CrispASR's own cache may hold models on the computer that runs the tests."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: home))

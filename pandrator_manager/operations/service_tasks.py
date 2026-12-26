@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..components.slots import active_component_path
+from ..errors import CancellationRequested
 from ..models import HealthState, ManagedProcessSpec, TaskSpec, TaskState
 from ..network import load_network_configuration
 from ..runtime_specs import (
@@ -36,6 +38,24 @@ class _ServiceValidationJournal:
     target_spec: ManagedProcessSpec
     previous_spec: ManagedProcessSpec | None
     kept_running: bool
+
+
+def _first_start(
+    execution: OperationTaskContext, task: TaskSpec
+) -> Callable[[str, int], None]:
+    """Tell how far a first start is by what it has written of the estimate."""
+
+    definition = execution.registry.definition(str(task.component_id))
+    expected = (definition.estimated_download_bytes or 0) + (
+        definition.estimated_installed_bytes or 0
+    )
+
+    def report(detail: str, written: int) -> None:
+        # An estimate may be low: the end is said by the start itself.
+        fraction = min(0.95, written / expected) if expected else None
+        execution.report_progress(fraction, detail)
+
+    return report
 
 
 class ServiceTasks(ComponentSourceTasks):
@@ -209,7 +229,11 @@ class ServiceTasks(ComponentSourceTasks):
             previous_spec = journal.previous_spec
             keep_running = journal.kept_running
         try:
-            service = execution.supervisor.start(spec.service_id)
+            service = execution.supervisor.start(
+                spec.service_id,
+                cancellation=execution.cancellation,
+                report=_first_start(execution, task),
+            )
         except Exception:
             if previous_spec is not None:
                 execution.supervisor.replace_spec(previous_spec)
@@ -384,10 +408,16 @@ class ServiceTasks(ComponentSourceTasks):
                 for service_id in PANDRATOR_SERVICE_START_ORDER:
                     if service_id in journal.target:
                         execution.supervisor.replace_spec(journal.target[service_id])
-                service = execution.supervisor.start(PANDRATOR_WORKER_SERVICE)
+                service = execution.supervisor.start(
+                    PANDRATOR_WORKER_SERVICE,
+                    cancellation=execution.cancellation,
+                    report=_first_start(execution, task),
+                )
                 for service_id in PANDRATOR_WORKER_SERVICES[1:]:
                     if service_id in selected_ids:
-                        execution.supervisor.start(service_id)
+                        execution.supervisor.start(
+                            service_id, cancellation=execution.cancellation
+                        )
                 mcp_error = None
                 if PANDRATOR_MCP_SERVICE in selected_ids:
                     try:
@@ -408,6 +438,8 @@ class ServiceTasks(ComponentSourceTasks):
                             execution.supervisor.stop(service_id)
                     except Exception:
                         pass
+                if isinstance(error, CancellationRequested):
+                    raise
                 return self._application_autostart_failed(execution, error)
         execution.context.event_sink.emit(
             "application.started",

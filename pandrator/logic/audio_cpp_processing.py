@@ -44,6 +44,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from . import audio_cpp_assets as assets
+from . import audio_cpp_cli
 from .audio_cpp_execution import native_audio_cpp_guard
 from .cancellable_process import ProcessCancelled, run_cancellable
 from .media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
@@ -435,6 +436,7 @@ def isolate_vocals(
             progress("isolate", 0, 1)
         out_dir = root / "stems"
         out_dir.mkdir(exist_ok=True)
+        backend = audio_cpp_cli.usable_backend(executable, _backend(values))
         command = [
             str(executable),
             "--task",
@@ -444,7 +446,7 @@ def isolate_vocals(
             "--model",
             str(model),
             "--backend",
-            _backend(values),
+            backend,
             "--device",
             str(_int_setting(values, "audio_cpp_device", 0, 0)),
             "--threads",
@@ -483,7 +485,7 @@ def isolate_vocals(
         "sha256": model_spec["sha256"],
         "size_bytes": model_spec["size_bytes"],
         "requested_backend": _backend(values),
-        **({"backend": _backend(values)} if _backend(values) != "best" else {}),
+        **({"backend": backend} if backend != "best" else {}),
         "threads": _int_setting(values, "audio_cpp_threads", 4, 1),
         "source_duration_s": model_input["duration_s"],
         "output_duration_s": output_info["duration_s"],
@@ -540,7 +542,7 @@ def clean_voice_sample(
             "--load-option",
             "utility=deepfilternet2",
             "--backend",
-            _backend(values),
+            audio_cpp_cli.usable_backend(executable, _backend(values)),
             "--device",
             str(_int_setting(values, "audio_cpp_device", 0, 0)),
             "--threads",

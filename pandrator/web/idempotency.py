@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
+from flask import has_request_context, request
 from sqlalchemy import delete, select
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
@@ -158,6 +159,58 @@ class IdempotencyService:
             legacy_payload=legacy_payload,
         )
 
+    def lookup(
+        self,
+        session: Session,
+        *,
+        principal: Principal,
+        idempotency_key: object,
+    ) -> dict[str, Any]:
+        """Say what became of one of this principal's keyed requests.
+
+        Read only, and nothing of the request or its answer: the caller sends
+        the same request with the same key again for that, so the current
+        access and the payload are checked. A key that names no request, an
+        expired one, or more than one request (the same key used for two
+        different operations) is "unknown".
+        """
+        key = self.validate_key(idempotency_key)
+        now = utcnow()
+        records = [
+            record
+            for record in session.scalars(
+                select(ApiIdempotency)
+                .where(
+                    ApiIdempotency.principal_subject == principal.subject,
+                    ApiIdempotency.idempotency_key == key,
+                    ApiIdempotency.expires_at > now,
+                )
+                .limit(2)
+            )
+        ]
+        answer: dict[str, Any] = {
+            "key": key,
+            "state": "unknown",
+            "created_at": None,
+            "expires_at": None,
+        }
+        if len(records) != 1:
+            return answer
+        record = records[0]
+        state = "completed"
+        if record.state not in {"completed", "failed"}:
+            # A stale reservation without a resource is run again on retry.
+            stale_after = _aware(record.created_at) + timedelta(minutes=self.in_progress_minutes)
+            if not record.resource_id and stale_after <= now:
+                return answer
+            state = "running"
+        answer.update(
+            state=state,
+            created_at=_aware(record.created_at).isoformat(),
+            expires_at=_aware(record.expires_at).isoformat(),
+        )
+        return answer
+
     def begin(
         self,
         session: Session,
@@ -184,6 +237,9 @@ class IdempotencyService:
         )
         if replay is not None:
             return replay
+        if has_request_context() and request.headers.get("Idempotency-Answer-Only") == "1":
+            # The caller lost an answer and asks for that one, not for the work.
+            raise IdempotencyInProgress("There is no stored answer for this request.")
         if existing is not None:
             session.delete(existing)
             session.flush()

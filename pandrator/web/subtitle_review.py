@@ -76,6 +76,42 @@ def cleanup_review_publications(paths: Sequence[Path]) -> None:
             )
 
 
+def stage_subtitle_file(destination: Path, content: str) -> Path:
+    """Write and flush a subtitle file beside its destination."""
+
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent
+    )
+    staged = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        cleanup_review_publications([staged])
+        raise
+    return staged
+
+
+def publish_staged_subtitle(staged: Path, destination: Path) -> None:
+    """Move a staged subtitle file into place so that it survives a power loss."""
+
+    # Same-directory replacement also works on data roots without hard links.
+    os.replace(staged, destination)
+    # File fsync during preparation does not persist the renamed directory
+    # entry. Keep the previous publication's best-effort crash durability.
+    try:
+        directory_fd = os.open(destination.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except OSError:
+        # Directory fsync is not supported on every platform/filesystem.
+        pass
+
+
 @dataclass(frozen=True, slots=True)
 class PreparedSubtitleReview:
     """Detached review data; preparation owns no database writes.
@@ -2257,15 +2293,8 @@ class SubtitleReviewService:
         directory = self.session_dir_resolver(session_id)
         directory.mkdir(parents=True, exist_ok=True)
         destination = directory / f"reviewed_{stage}_r{next_revision_number}_{uuid4().hex}.srt"
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{destination.name}.", suffix=".tmp", dir=directory
-        )
-        staged = Path(temporary_name)
+        staged = stage_subtitle_file(destination, content)
         try:
-            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
-                handle.write(content)
-                handle.flush()
-                os.fsync(handle.fileno())
             registration = self.artifacts.prepare_registration(staged, settings=settings)
             registration = replace(
                 registration,
@@ -2426,20 +2455,8 @@ class SubtitleReviewService:
         document.active_revision_id = revision.id
         # This UUID destination belongs only to this attempt; the explicit
         # existence guard above prevents replacing an existing publication.
-        # Same-directory replacement also works on data roots without hard links.
-        os.replace(prepared.staged_path, prepared.destination)
+        publish_staged_subtitle(prepared.staged_path, prepared.destination)
         published_paths.append(prepared.destination)
-        # File fsync during preparation does not persist the renamed directory
-        # entry. Keep the previous publication's best-effort crash durability.
-        try:
-            directory_fd = os.open(prepared.destination.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
-        except OSError:
-            # Directory fsync is not supported on every platform/filesystem.
-            pass
         artifact = self.artifacts.register_in_session(
             session, prepared.destination, kind="srt",
             role="tts_optimized" if prepared.stage == "tts_optimization" else prepared.stage,

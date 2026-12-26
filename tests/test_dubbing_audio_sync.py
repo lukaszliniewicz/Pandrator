@@ -714,6 +714,7 @@ Wrong.
         self.assertNotIn("sidechaincompress", filter_graph)
         self.assertIn("duration=first", filter_graph)
         self.assertIn("alimiter", filter_graph)
+        self.assertIn("level=disabled:latency=1,aresample=48000", filter_graph)
 
     def test_strong_ducking_is_the_default_mix_profile(self):
         filter_graph = audio_sync.build_mix_filter_complex()
@@ -860,7 +861,7 @@ Wrong.
 
             mixed = AudioSegment.from_wav(mixed_path)
             self.assertLessEqual(abs(len(mixed) - 1000), 20)
-            self.assertLessEqual(mixed.max_dBFS, -0.8)
+            self.assertLessEqual(mixed.max_dBFS, -1.8)
 
     def test_mix_audio_tracks_uses_command_builders_in_order(self):
         commands = []

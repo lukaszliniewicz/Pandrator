@@ -176,15 +176,16 @@ def test_get_generation_operation_clamps_and_suggests_within_the_ceiling(monkeyp
     # No single poll waits past the ceiling or past what is left of it, and no
     # poll starts once the ceiling has already been spent.
     deadline = 25.0
-    timeouts = application.poll_timeouts
+    # The first poll is a plain status read with the client's own timeout.
+    first, *timeouts = application.poll_timeouts
+    assert first is None
     assert timeouts and all(
         timeout is not None and 1.0 <= timeout <= 25.0 for timeout in timeouts
     )
-    assert timeouts[0] == 25.0
-    assert application.poll_starts
-    assert len(application.poll_starts) == len(timeouts)
+    assert timeouts[0] == 24.0
+    assert len(application.poll_starts) == len(application.poll_timeouts)
     for started_at, timeout in zip(
-        application.poll_starts, timeouts, strict=True
+        application.poll_starts[1:], timeouts, strict=True
     ):
         assert started_at < deadline
         assert timeout is not None

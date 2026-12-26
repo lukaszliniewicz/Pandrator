@@ -82,6 +82,9 @@ def test_asset_names_versions_digests_and_urls_are_consistent():
             assert f"/v{asset.version}/" in asset.url
             assert len(asset.sha256) == 64
             assert all(character in "0123456789abcdef" for character in asset.sha256)
+            if asset.kind == "tools":
+                # The Vulkan archive once more, for its command-line program.
+                continue
             assert asset.name not in seen_names
             seen_names.add(asset.name)
     assert AUDIO_CPP_MODEL_REVISION == "dc6fecccc2b0c6bdda0a8b2f38fa61394fee0b9c"
@@ -107,10 +110,13 @@ def test_linux_glibc_floors_match_measured_archives():
 
 
 def test_linux_cuda_uses_upstream_0_9_9_colab_asset_best_effort():
-    # Upstream v0.9.9 publishes only the cuda12.8-colab-tagged Linux binary.
-    # It is pinned best-effort: untested on local NVIDIA hardware, with the
-    # CUDA runtime supplied by the host. Staging fails closed on layout mismatch.
-    asset, = ASSETS[("linux", "x86_64", ComputeVariant.CUDA)]
+    # Upstream v0.9.9 publishes only the cuda12.8-colab-tagged Linux binary,
+    # with the CUDA runtime supplied by the host. It lacks the command-line
+    # program, which comes from the Vulkan archive.
+    asset, tools = ASSETS[("linux", "x86_64", ComputeVariant.CUDA)]
+    vulkan = ASSETS[("linux", "x86_64", ComputeVariant.VULKAN)][0]
+    assert tools.kind == "tools"
+    assert (tools.name, tools.sha256) == (vulkan.name, vulkan.sha256)
     _assert_release_pin(
         asset,
         "audio-v0.9.9-bin-ubuntu-x64-cuda12.8-colab.tar.gz",

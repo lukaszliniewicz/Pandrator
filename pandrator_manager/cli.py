@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
+import shlex
 import subprocess
 import sys
 import time
@@ -16,13 +18,19 @@ from typing import Any
 import requests
 from pydantic import ValidationError
 
+from .audio_cpp_inventory import CATALOGUE_ONLY_PACKAGES
 from .autostart import autostart_adapter
+from .cli_plan import describe_plan
 from .client import (
     ManagerApiError,
     ManagerClient,
     ManagerUnavailable,
     ProductUninstalled,
 )
+from .components import builtin_registry
+from .components.audiocpp import MODEL_PACKAGES, SUPPORTED_MODEL_IDS
+from .components.builtin import AudioCppComponentDriver
+from .components.slots import active_component_path
 from .context import WorkspaceLayout
 from .daemon import run_daemon
 from .desktop import open_desktop_url
@@ -33,7 +41,10 @@ from .models import (
     DesiredComponentState,
     OperationKind,
     OperationRecord,
+    OperationState,
 )
+from .planning import _approximate_size
+from .releases.bundles import active_release_bundle
 from .runtime_specs import application_root, runtime_python
 from .uninstall import (
     clear_uninstall_status,
@@ -87,6 +98,15 @@ def _parser() -> argparse.ArgumentParser:
     subparsers.add_parser("list", help="List component definitions and state.")
     probe = subparsers.add_parser("probe", help="Inspect component state.")
     probe.add_argument("components", nargs="*")
+
+    models = subparsers.add_parser(
+        "models", help="List the speech models that can be installed."
+    )
+    models.add_argument(
+        "--language", metavar="XX", help="Only models that speak this language code."
+    )
+    models.add_argument("--installed", action="store_true", help="Only installed ones.")
+    models.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
     daemon = subparsers.add_parser("daemon", help="Run the manager in the foreground.")
     daemon.add_argument("--port", type=int)
@@ -172,6 +192,7 @@ def _parser() -> argparse.ArgumentParser:
         release.add_argument("--idempotency-key")
         release.add_argument("--yes", action="store_true")
         release.add_argument("--wait", action="store_true")
+        release.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
     uninstall = subparsers.add_parser(
         "uninstall",
@@ -201,6 +222,7 @@ def _parser() -> argparse.ArgumentParser:
         help="Accept the exact destructive confirmations and execute.",
     )
     uninstall.add_argument("--wait", action="store_true")
+    uninstall.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
     open_command = subparsers.add_parser(
         "open",
@@ -241,6 +263,21 @@ def _parser() -> argparse.ArgumentParser:
             ),
         )
         plan.add_argument("--absent", action="append", default=[], metavar="ID")
+        if command in {"plan", "install", "update"}:
+            plan.add_argument(
+                "--model",
+                action="append",
+                default=[],
+                metavar="ID",
+                help="Speech model to have; repeat for the exact list wanted.",
+            )
+            plan.add_argument(
+                "--add-model",
+                action="append",
+                default=[],
+                metavar="ID",
+                help="Speech model to add to the installed ones; repeatable.",
+            )
         plan.add_argument("--expected-revision", type=int)
         plan.add_argument("--idempotency-key")
         plan.add_argument(
@@ -249,6 +286,7 @@ def _parser() -> argparse.ArgumentParser:
             help="Accept all listed confirmations and execute the exact plan.",
         )
         plan.add_argument("--wait", action="store_true")
+        plan.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
         plan.set_defaults(operation_kind=kind)
 
     for action in ("start", "stop", "restart"):
@@ -256,7 +294,14 @@ def _parser() -> argparse.ArgumentParser:
             f"runtime-{action}",
             help=f"{action.title()} selected managed services.",
         )
-        runtime.add_argument("services", nargs="*")
+        runtime.add_argument(
+            "services",
+            nargs="*",
+            help=(
+                "Service IDs, or component names such as pandrator or audio_cpp. "
+                "Nothing means all of them."
+            ),
+        )
         runtime.add_argument("--idempotency-key")
         runtime.set_defaults(runtime_action=action)
 
@@ -318,7 +363,15 @@ def _desired(
     ``--absent`` and ``remove`` start from nothing, as before.
     """
     desired: dict[str, DesiredComponentState] = {}
-    for value in args.component:
+    models = list(getattr(args, "model", None) or ())
+    added = list(getattr(args, "add_model", None) or ())
+    listed = list(args.component)
+    # Naming a model selects the speech server by itself.
+    if (models or added) and not any(
+        value.split(":", 2)[0].strip() == "audio_cpp" for value in listed
+    ):
+        listed.append("audio_cpp")
+    for value in listed:
         parts = value.split(":", 2)
         component_id = parts[0].strip()
         if not component_id:
@@ -339,6 +392,10 @@ def _desired(
             else current.get("quantization")
         )
         options = copy.deepcopy(current.get("options") or {})
+        if component_id == "audio_cpp" and (models or added):
+            options.pop("models", None)
+            options.pop("add_models", None)
+            options["models" if models else "add_models"] = models or added
         desired[component_id] = DesiredComponentState(
             present=listed_components_present,
             compute=compute,
@@ -356,6 +413,93 @@ def _desired(
     if not desired:
         raise ValueError("At least one --component or --absent value is required.")
     return desired
+
+
+def _check_model_arguments(args: argparse.Namespace, kind: OperationKind) -> None:
+    models = getattr(args, "model", None)
+    added = getattr(args, "add_model", None)
+    if not (models or added):
+        return
+    if models and added:
+        raise ValueError(
+            "Use --model or --add-model, not both: --model gives the exact list "
+            "of models, --add-model adds to the installed ones."
+        )
+    if kind == OperationKind.REMOVE:
+        raise ValueError("Models are not chosen when removing a component.")
+    for model_id in (*(models or ()), *(added or ())):
+        if reason := CATALOGUE_ONLY_PACKAGES.get(model_id):
+            raise ValueError(f"{model_id} is not offered: {reason}.")
+    if "audio_cpp" in (value.strip() for value in args.absent):
+        raise ValueError("Models cannot be chosen while audio_cpp is being removed.")
+
+
+_LICENCE_CLASSES = {
+    "permitted": "commercial use allowed",
+    "permitted_with_attribution": "commercial use allowed with credit",
+    "conditional": "commercial use with conditions",
+    "noncommercial": "non-commercial use only",
+}
+
+
+def _list_models(args: argparse.Namespace) -> int:
+    """Print the models from the data this Manager ships; no daemon needed."""
+
+    definition = builtin_registry().definition("audio_cpp")
+    models = [
+        model
+        for model in definition.models
+        # "gen" makes sounds and music.
+        if model.id in SUPPORTED_MODEL_IDS and MODEL_PACKAGES[model.id].task != "gen"
+    ]
+    if args.installed:
+        layout = WorkspaceLayout.from_value(args.workspace)
+        active = active_component_path(layout, "audio_cpp")
+        installed = AudioCppComponentDriver.installed_model_ids(active) if active else ()
+        models = [model for model in models if model.id in (installed or ())]
+    wanted = str(args.language or "").strip().casefold().split("-")[0]
+    rows = []
+    for model in sorted(models, key=lambda item: item.id):
+        languages = [str(code) for code in model.model_info.get("supported_languages") or ()]
+        if wanted and wanted not in {code.casefold().split("-")[0] for code in languages}:
+            continue
+        licence = (model.model_info.get("license") or {}).get("commercial_use")
+        rows.append(
+            {
+                "id": model.id,
+                "name": model.label.removesuffix(" GGUF"),
+                "download_bytes": model.estimated_download_bytes,
+                "languages": languages,
+                "licence": _LICENCE_CLASSES.get(str(licence), "licence not checked"),
+            }
+        )
+    if args.json:
+        _render(rows, as_json=True)
+        return 0
+    for row in rows:
+        print(
+            "  ".join(
+                (
+                    row["id"],
+                    row["name"],
+                    _approximate_size(row["download_bytes"] or 0),
+                    ",".join(row["languages"]) or "languages not stated",
+                    row["licence"],
+                )
+            )
+        )
+    if not rows:
+        print("No models match.", file=sys.stderr)
+    return 0
+
+
+def _unconfirmed_change(args: argparse.Namespace) -> bool:
+    """A command that would change something, run without ``--yes``."""
+
+    return (
+        args.command in {"install", "update", "repair", "remove", "uninstall", "release-update"}
+        and not args.yes
+    )
 
 
 def _render(payload: Any, *, as_json: bool) -> None:
@@ -382,7 +526,12 @@ def _wait_for_operation(
     operation: OperationRecord,
 ) -> OperationRecord | dict[str, Any]:
     uninstall_resume: subprocess.Popen | None = None
+    said: str | None = None
     while operation.state not in TERMINAL_OPERATION_STATES:
+        # What it is doing, beside the result on stdout.
+        if operation.detail and operation.detail != said:
+            said = operation.detail
+            print(said, file=sys.stderr, flush=True)
         if operation.kind == OperationKind.UNINSTALL:
             status = read_uninstall_status(
                 client.layout,
@@ -423,7 +572,29 @@ def _wait_for_operation(
                 client = ManagerClient.discover(client.layout.workspace)
             except ManagerUnavailable:
                 continue
+    if operation.explanation:
+        print(operation.explanation, file=sys.stderr)
     return operation
+
+
+def _environment_problem(layout: WorkspaceLayout) -> str | None:
+    """Why the application cannot run a command yet, if that is the reason."""
+
+    if active_release_bundle(layout) is not None:
+        return None
+    active = active_component_path(layout, "pandrator")
+    roots = [root for root in (active, layout.root / "Pandrator", layout.root) if root]
+    roots.append(layout.environments / "pandrator_installer")
+    name = ("python.exe",) if os.name == "nt" else ("bin", "python")
+    if any(root.joinpath(".pixi", "envs", "default", *name).is_file() for root in roots):
+        return None
+    # The application makes its Python environment at its first start.
+    if active is not None or (layout.root / "Pandrator" / "pixi.toml").is_file():
+        return "Start Pandrator once, then run this again."
+    return (
+        "Pandrator is not installed here yet. Install it and start it once, "
+        "then run this again."
+    )
 
 
 def _run_application_mcp(
@@ -437,7 +608,8 @@ def _run_application_mcp(
     root = application_root(layout)
     if not python.is_file():
         raise ValueError(
-            "The Pandrator application runtime is unavailable; repair the "
+            _environment_problem(layout)
+            or "The Pandrator application runtime is unavailable; repair the "
             "installation before administering MCP."
         )
     command = (str(python), "-m", "pandrator_mcp", *arguments)
@@ -457,9 +629,14 @@ def _run_application_mcp(
             "administration command."
         ) from error
     if completed.returncode != 0 or not completed.stdout.strip():
+        problem = _environment_problem(layout)
+        if problem:
+            raise ValueError(problem)
+        lines = [line.strip() for line in str(completed.stderr).splitlines() if line.strip()]
         raise ValueError(
             "The installed application runtime could not complete the MCP "
             "administration command; repair or update the installation."
+            + (f" The last message was: {lines[-1][:300]}" if lines else "")
         )
     return completed.stdout
 
@@ -486,6 +663,31 @@ def _print_mcp_host_config(
     return 0
 
 
+def _mcp_not_initialised(args: argparse.Namespace, client: ManagerClient) -> str:
+    """Say what to start so that the managed assistant target gets written."""
+
+    running: set[str] = set()
+    try:
+        for service in client.services():
+            if (service.get("health") or {}).get("state") in {"healthy", "degraded"}:
+                running.add(str(service.get("id")))
+    except (ManagerApiError, ManagerUnavailable, requests.RequestException, TypeError):
+        pass
+    if "pandrator.api" in running and "pandrator.mcp" not in running:
+        command = ["pandrator-manager"]
+        if args.workspace != str(default_workspace()):
+            command += ["--workspace", args.workspace]
+        command += ["runtime-start", "pandrator.mcp"]
+        return (
+            "Pandrator is running, but its assistant service is not. Start it with: "
+            + shlex.join(command)
+        )
+    return (
+        "The managed MCP target has not been initialized; start Pandrator "
+        "once, then configure its local paths."
+    )
+
+
 def _configure_mcp_paths(
     args: argparse.Namespace,
     client: ManagerClient,
@@ -494,10 +696,7 @@ def _configure_mcp_paths(
 
     configuration = str(client.layout.mcp_configuration)
     if not client.layout.mcp_configuration.is_file():
-        raise ValueError(
-            "The managed MCP target has not been initialized; start Pandrator "
-            "once, then configure its local paths."
-        )
+        raise ValueError(_mcp_not_initialised(args, client))
     prefix = ("target", "--config", configuration)
     if args.mcp_path_command == "list":
         source_payload: dict[str, Any] = json.loads(
@@ -594,6 +793,9 @@ def main(argv: list[str] | None = None) -> int:
                 as_json=args.json,
             )
             return 0
+
+        if args.command == "models":
+            return _list_models(args)
 
         if args.command == "mcp-config" and not args.include_credential:
             raise ValueError(
@@ -788,7 +990,9 @@ def main(argv: list[str] | None = None) -> int:
             kind = args.operation_kind or OperationKind(args.kind)
             stored: dict[str, Mapping[str, Any]] | None = None
             expected_revision = args.expected_revision
-            if kind != OperationKind.REMOVE and args.component:
+            _check_model_arguments(args, kind)
+            names_models = getattr(args, "model", None) or getattr(args, "add_model", None)
+            if kind != OperationKind.REMOVE and (args.component or names_models):
                 if expected_revision is None:
                     # Read before the settings, so a change made elsewhere
                     # after this read is a conflict, not stale settings
@@ -865,7 +1069,22 @@ def main(argv: list[str] | None = None) -> int:
         else:  # pragma: no cover - argparse prevents this
             parser.error("Unknown command.")
             return 2
+        if _unconfirmed_change(args) and not args.json:
+            print(
+                describe_plan(
+                    payload.model_dump(mode="json")
+                    if hasattr(payload, "model_dump")
+                    else payload
+                )
+            )
+            return 0
         _render(payload, as_json=args.json)
+        if isinstance(payload, OperationRecord):
+            # Only a command that waited sees an end other than success.
+            if payload.state == OperationState.RECOVERY_REQUIRED:
+                return 3
+            if payload.state in {OperationState.FAILED, OperationState.CANCELLED}:
+                return 2
         if isinstance(payload, dict):
             outcome = str(payload.get("status") or "")
             if outcome == "recovery_required":
@@ -888,6 +1107,10 @@ def main(argv: list[str] | None = None) -> int:
         ValueError,
         KeyError,
     ) as error:
+        details = error.details if isinstance(error, ManagerApiError) else {}
+        names = sorted(
+            {*details.get("known_component_ids", ()), *details.get("known_service_ids", ())}
+        )
         if args.json:
             code = (
                 error.payload.get("error", {}).get("code", "manager_error")
@@ -900,6 +1123,7 @@ def main(argv: list[str] | None = None) -> int:
                         "error": {
                             "code": code,
                             "message": str(error),
+                            **({"details": details} if details else {}),
                         }
                     },
                     ensure_ascii=False,
@@ -908,6 +1132,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             print(f"Error: {error}", file=sys.stderr)
+            if names:
+                print("Use one of these:", file=sys.stderr)
+                for name in names:
+                    print(f"  {name}", file=sys.stderr)
         return 2
 
 

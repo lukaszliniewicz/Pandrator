@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import errno
 import hashlib
-import json
 import logging
 import os
 import shutil
@@ -35,6 +34,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+from . import audio_cpp_cli
 from .cancellable_process import ProcessCancelled
 from .model_acquisition import require_model_acquisition
 
@@ -286,26 +286,7 @@ def _model_lock(path: Path, model_id: str, event: threading.Event | None):
 
 
 def resolve_executable(settings: dict) -> Path:
-    explicit = str(
-        settings.get("audio_cpp_executable") or os.environ.get("AUDIO_CPP_CLI") or ""
-    ).strip()
-    if explicit:
-        candidate: Path | None = Path(explicit).expanduser()
-    else:
-        candidate = None
-        workspace = os.environ.get("PANDRATOR_WORKSPACE", "")
-        if workspace:
-            pointer = Path(workspace) / "Pandrator/services/audio_cpp/current.json"
-            try:
-                slot = Path(json.loads(pointer.read_text(encoding="utf-8"))["path"])
-                candidate = slot / (
-                    "audiocpp_cli.exe" if os.name == "nt" else "audiocpp_cli"
-                )
-            except (OSError, ValueError, KeyError, TypeError):
-                pass
-        if candidate is None:
-            found = shutil.which("audiocpp_cli")
-            candidate = Path(found) if found else None
+    candidate = audio_cpp_cli.find_cli(str(settings.get("audio_cpp_executable") or ""))
     if candidate is None or not candidate.is_file():
         raise AudioAssetsError(
             "Vocal processing requires audio.cpp's audiocpp_cli. Install/update "

@@ -21,6 +21,12 @@ its `audiocpp_cli` executable automatically. For an unmanaged installation, set
 `AUDIO_CPP_CLI` to the executable's full path. Choose CPU, an installed GPU backend
 or Automatic in the transcription compute settings.
 
+On Linux with an NVIDIA card (CUDA), the command-line program comes from audio.cpp's
+Vulkan build, installed beside the speech server. It runs on Vulkan or the processor,
+and needs Ubuntu 24.04, Debian 13, Fedora 39 or newer; on an older system speech
+installs without it. If an installation made earlier lacks it, the Manager says an
+update is needed: choose **Review update** for audio.cpp.
+
 If Linux reports **Permission denied** when starting the aligner, update Manager
 and repair the audio.cpp component. Updating Pandrator alone does not update the
 Manager executable. For a manually installed CLI, check its executable permission:

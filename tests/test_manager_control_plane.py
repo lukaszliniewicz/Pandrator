@@ -1020,7 +1020,12 @@ class ApiContractTests(unittest.TestCase):
                 self.assertEqual(400, response.status_code)
                 error = response.get_json()["error"]
                 self.assertEqual("validation_error", error["code"])
-                self.assertIn("audio.cpp", error["message"])
+                expected = (
+                    "Unknown model: unsupported-model."
+                    if model_ids == ["unsupported-model"]
+                    else "audio.cpp"
+                )
+                self.assertIn(expected, error["message"])
 
         # An update that carries no option at all must not answer 500 with an
         # internal error: the resolver's refusal names the missing selection.
@@ -1262,7 +1267,7 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn('"/v1/diagnostics/bundle"', source)
         self.assertIn("operation.error_message", source)
         self.assertIn("Copy issue summary", html)
-        self.assertIn("Download support bundle", html)
+        self.assertIn("Save a report for support", html)
         self.assertNotIn('"gpu_required", "GPU required"', source)
         self.assertIn("sectionState", source)
         self.assertNotIn("makeCapabilityChips", source)

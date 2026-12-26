@@ -87,7 +87,9 @@ Use `action="render"` with the current revision and base assembly artifact.
 Poll work, then inspect `action="status"` for the mixed artifact. Keep dry
 speech and mixed IDs distinct. Outputs may explicitly disable `include_sounds`;
 an included unresolved cue otherwise blocks the mix. Download the returned
-current output using normal artifact tools and leave sound quality to the user.
+current output using normal artifact tools (the file is there only when the
+download's `state` is `completed`; otherwise call again) and leave sound quality
+to the user.
 
 Sound-plan records are canonical. XML markers derive from them and are stripped
 before TTS: `<sound cue="UUID" variant="UUID" placement="after"/>`. Allowed

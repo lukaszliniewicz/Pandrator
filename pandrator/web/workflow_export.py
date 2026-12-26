@@ -10,7 +10,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
-from pandrator.logic.media_input_policy import media_work_timeout_seconds
+from pandrator.logic.media_input_policy import (
+    LOCAL_MEDIA_INPUT_OPTIONS,
+    media_work_timeout_seconds,
+)
 
 from .artifact_lineage import translation_lineage
 from .export_inputs import (
@@ -20,6 +23,7 @@ from .export_inputs import (
 )
 from .export_names import export_file_stem
 from .export_subtitles import (
+    captions_exact,
     subtitle_file_diagnostics,
     subtitle_issue_summary,
     subtitle_track_details,
@@ -33,6 +37,7 @@ from .generation_subtitles import (
 from .models import Artifact, new_id
 from .output_storage import estimated_pcm_bytes, reserve_output_space
 from .sound_workflow_outputs import render_output_sounds
+from .soundtrack_export import finish_peak_levels
 from .workflow_output_context import (
     OutputWorkflowContext,
     check_output_io,
@@ -40,6 +45,50 @@ from .workflow_output_context import (
     publish_output,
     require_output_access,
 )
+
+
+def _export_speech_file(
+    context: OutputWorkflowContext,
+    source: Path,
+    destination: Path,
+    cancel_event: threading.Event,
+) -> dict[str, float]:
+    """Write standalone speech through the final limiter and report its levels."""
+    from pandrator.logic.dubbing.audio_sync import final_limiter_filter
+
+    from .soundtrack_export import AUDIO_CODECS, run_audio_command
+
+    suffix = destination.suffix.lower().removeprefix(".")
+    codec = AUDIO_CODECS.get(suffix)
+    if suffix in {"m4a", "m4b"}:
+        codec = ("-c:a", "aac", "-b:a", "192k")
+    check_output_io(context)
+    reserve_output_space(context, destination.parent, 2 * source.stat().st_size + 65536,
+                         label="generated audio export")
+    if codec is None:
+        # A format this cannot write again is copied as it is.
+        shutil.copy2(source, destination)
+        return {}
+
+    def encode(target: Path, gain_db: float = 0.0) -> None:
+        run_audio_command(
+            [
+                str(os.environ.get("PANDRATOR_FFMPEG_EXE") or shutil.which("ffmpeg") or "ffmpeg"),
+                "-nostdin", "-v", "error", "-y",
+                *LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(source),
+                "-map", "0:a:0", "-vn", "-sn", "-dn",
+                "-af", final_limiter_filter(gain_db), *codec, str(target),
+            ],
+            cancel_event,
+            **output_io_options(context),
+        )
+
+    encode(destination)
+    return finish_peak_levels(
+        destination, cancel_event,
+        encode_again=None if suffix in {"wav", "flac"} else encode,
+        **output_io_options(context),
+    )
 
 
 def export(
@@ -307,6 +356,7 @@ def export(
                             scratch,
                             {**settings, "subtitle_language": track_details(item)[1]},
                             report=clamp_report,
+                            keep_captions=captions_exact(item),
                         )
                         diagnostics = track_diagnostics(
                             item, subtitle_path, scratch, language, clamp_report
@@ -369,6 +419,7 @@ def export(
                         destination,
                         {**settings, "subtitle_language": language},
                         report=clamp_report,
+                        keep_captions=captions_exact(item),
                     )
                     diagnostics = track_diagnostics(
                         item, subtitle_path, destination, language, clamp_report
@@ -453,6 +504,7 @@ def export(
                     destination,
                     {**settings, "subtitle_language": language},
                     report=clamp_report,
+                    keep_captions=captions_exact(item),
                 )
                 diagnostics = track_diagnostics(
                     item, subtitle_path, destination, language, clamp_report
@@ -522,18 +574,29 @@ def export(
                         or shutil.which("ffmpeg")
                         or "ffmpeg"
                     )
-                    command = build_mix_audio_command(
-                        str(source_audio_path),
-                        str(item_path),
-                        str(destination),
-                        source_gain_db=settings.get("mix_source_gain_db", 0.0),
-                        voice_gain_db=settings.get("mix_voice_gain_db", 0.0),
-                        voice_lufs=settings.get("mix_voice_lufs", -16.0),
-                        ducking=str(settings.get("mix_ducking") or "strong"),
-                        attack_ms=settings.get("mix_attack_ms", 25),
-                        release_ms=settings.get("mix_release_ms", 350),
-                        ffmpeg_executable=ffmpeg_executable,
-                    )
+                    def mix(target: Path, gain_db: float = 0.0) -> None:
+                        command = build_mix_audio_command(
+                            str(source_audio_path),
+                            str(item_path),
+                            str(target),
+                            source_gain_db=settings.get("mix_source_gain_db", 0.0),
+                            voice_gain_db=settings.get("mix_voice_gain_db", 0.0),
+                            voice_lufs=settings.get("mix_voice_lufs", -16.0),
+                            ducking=str(settings.get("mix_ducking") or "strong"),
+                            attack_ms=settings.get("mix_attack_ms", 25),
+                            release_ms=settings.get("mix_release_ms", 350),
+                            output_gain_db=gain_db,
+                            ffmpeg_executable=ffmpeg_executable,
+                        )
+                        check_output_io(context)
+                        subprocess.run(
+                            command,
+                            check=True,
+                            capture_output=True,
+                            text=True,
+                            timeout=mix_timeout,
+                        )
+
                     progress(0.7, "Mixing standalone audio")
                     check_output_io(context)
                     from .soundtrack_export import probe_soundtrack_media
@@ -542,30 +605,28 @@ def export(
                         source_audio_path, **output_io_options(context)
                     )
                     speech_probe = probe_soundtrack_media(item_path, **output_io_options(context))
+                    longest = max(reference_probe["duration"], speech_probe["duration"])
+                    mix_timeout = media_work_timeout_seconds(longest)
                     reserve_output_space(context, destination.parent, 2 * estimated_pcm_bytes(
-                        max(reference_probe["duration"], speech_probe["duration"]) * 1000,
+                        longest * 1000,
                     ), label="standalone audio mix")
-                    subprocess.run(
-                        command,
-                        check=True,
-                        capture_output=True,
-                        text=True,
-                        timeout=media_work_timeout_seconds(
-                            max(reference_probe["duration"], speech_probe["duration"])
-                        ),
+                    mix(destination)
+                    levels = finish_peak_levels(
+                        destination, cancel_event,
+                        encode_again=mix if output_format in {"mp3", "opus"} else None,
+                        **output_io_options(context),
                     )
                     parents = [upload_audio.id, dubbing_audio.id]
                     role = "export_mixed_audio"
                 else:
-                    progress(0.7, "Copying generated speech audio")
+                    progress(0.7, "Writing generated speech audio")
                     audio_dir.mkdir(parents=True, exist_ok=True)
                     destination = context.artifacts.next_available_path(
                         audio_dir / f"{export_name}{item_path.suffix.lower()}"
                     )
-                    check_output_io(context)
-                    reserve_output_space(context, destination.parent, item_path.stat().st_size + 65536,
-                                         label="generated audio export")
-                    shutil.copy2(item_path, destination)
+                    levels = _export_speech_file(
+                        context, item_path, destination, cancel_event
+                    )
                     parents = [dubbing_audio.id]
                     role = f"export_{dubbing_audio.role}"
                 produced.append(
@@ -576,7 +637,7 @@ def export(
                         session_id=session_id,
                         parent_ids=parents,
                         settings=settings,
-                        metadata={**lineage_metadata(dubbing_audio)},
+                        metadata={**lineage_metadata(dubbing_audio), **levels},
                     )
                 )
                 progress(0.92, "Standalone audio export ready")

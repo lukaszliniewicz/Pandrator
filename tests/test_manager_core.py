@@ -1026,6 +1026,13 @@ class RegistryAndPlanningTests(unittest.TestCase):
             ComponentRegistry((cyclic_one, cyclic_two), (driver,))
 
     def test_plan_links_dependencies_and_rejects_stale_revision(self):
+        # Several engines are planned; the disk the tests run on does not matter.
+        disk = mock.patch(
+            "pandrator_manager.preflight.shutil.disk_usage",
+            return_value=mock.Mock(free=10**13),
+        )
+        disk.start()
+        self.addCleanup(disk.stop)
         with tempfile.TemporaryDirectory() as directory:
             # Exercise graph composition independently of the production
             # qualification gate that currently marks fine-tuning remove-only.

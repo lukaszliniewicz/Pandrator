@@ -16,6 +16,8 @@ from pandrator.logic.model_acquisition import (
     model_acquisition_scope,
 )
 
+pytestmark = pytest.mark.usefixtures("home_without_models")
+
 
 def _model_file(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)

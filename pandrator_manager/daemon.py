@@ -27,8 +27,9 @@ from ._version import __version__
 from .api import create_api
 from .application import ManagerApplication, create_application
 from .auth import ensure_client_secret, protect_path
+from .components.kept_downloads import tidy as tidy_kept_downloads
 from .components.slots import active_component_path
-from .context import WorkspaceLayout
+from .context import DirectStartSignal, WorkspaceLayout
 from .models import (
     ConnectionDescriptor,
     DesiredComponentState,
@@ -452,7 +453,11 @@ def run_daemon(
             ),
         )
         application.attach_operation_queue(operation_engine)
+        # Before the operations: one that is resumed may use what is kept.
+        tidy_kept_downloads(layout, installed=False)
         operation_engine.start()
+        # Looked for now, so the first page does not have to wait.
+        application.computer.start()
 
         api = create_api(
             application,
@@ -495,7 +500,9 @@ def run_daemon(
             with application.lifecycle_lock:
                 if api_shutdown.is_set():
                     return
-                failures = supervisor.restore_desired()
+                failures = supervisor.restore_desired(
+                    cancellation=DirectStartSignal(api_shutdown)
+                )
                 for service_id, message in failures.items():
                     logging.error(
                         "Could not restore desired managed service %s: %s",

@@ -29,6 +29,10 @@ class OperationTaskContext:
     cancellation: CancellationSignal
     release_authority: ReleaseAuthority | None = None
     service_spec_factory: Callable[[str, object], ManagedProcessSpec | None] | None = None
+    # A running task may say how far it is (0 to 1 of itself) and what it is doing.
+    report_progress: Callable[[float | None, str | None], None] = (
+        lambda _fraction, _detail: None
+    )
 
     def check_cancelled(self) -> None:
         self.cancellation.raise_if_requested()

@@ -281,7 +281,19 @@ class ImportSubtitlesInput(ToolInput):
     filename: str | None = Field(
         default=None,
         max_length=255,
-        description="Relative path of an SRT file inside the workspace exports or source root.",
+        description=(
+            "Relative path of an SRT file inside the workspace exports or source root; "
+            "stage translation reads WebVTT too."
+        ),
+    )
+    translation_of_artifact_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description=(
+            "Stage translation only: the source-language captions this file translates. "
+            "Default: the project's current correction, or else transcription."
+        ),
     )
     idempotency_key: str = Field(min_length=1, max_length=120)
 

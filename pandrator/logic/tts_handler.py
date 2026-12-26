@@ -16,7 +16,7 @@ from contextlib import ExitStack, contextmanager
 from functools import wraps
 from threading import Event, Lock, RLock, Thread
 from typing import Any
-from urllib.parse import quote, urljoin, urlparse, urlunparse
+from urllib.parse import quote, urljoin, urlparse, urlsplit, urlunparse
 from xml.sax.saxutils import escape as escape_xml
 
 import requests
@@ -51,7 +51,12 @@ from . import native_speech_http as _native_speech_http
 from . import silero_catalogue_http as _silero_catalogue_http
 from . import voxcpm_speech_http as _voxcpm_speech_http
 from . import xtts_catalogue_http as _xtts_catalogue_http
-from .audio_cpp_execution import local_tts_audio_cpp_guard
+from .audio_cpp_catalogue import package_metadata
+from .audio_cpp_execution import (
+    is_local_host,
+    local_tts_audio_cpp_guard,
+    unload_loaded_models,
+)
 from .audio_cpp_parameters import validate_audio_cpp_model_options
 from .audio_cpp_speech_payload import (
     _AUDIO_CPP_FIRERED_DIALECTS as _AUDIO_CPP_FIRERED_DIALECTS,
@@ -62,6 +67,7 @@ from .audio_cpp_speech_payload import (
 from .audio_cpp_speech_payload import (
     _AUDIO_CPP_QWEN_LANGUAGE_NAMES as _AUDIO_CPP_QWEN_LANGUAGE_NAMES,
 )
+from .cancellable_process import ProcessCancelled
 from .elevenlabs_speech_contracts import (
     ELEVENLABS_V4_HTTP_MODEL as _ELEVENLABS_V4_HTTP_MODEL,
 )
@@ -185,11 +191,15 @@ from .tts_provider_profiles import (
     AZURE_SPEECH_VOICE_CATALOGUES as AZURE_SPEECH_VOICE_CATALOGUES,
 )
 from .tts_retry import (
+    AUDIO_CPP_DRAW_ATTEMPTS,
+    AUDIO_CPP_DRAW_RETRY_SECONDS,
+    AUDIO_CPP_MAX_RETRY_DELAY_SECONDS,
     DEFAULT_TTS_MAX_ATTEMPTS,
     DEFAULT_TTS_RETRY_TIMEOUT_SECONDS,
     NO_AUDIO_MAX_ATTEMPTS,
     TtsRetryBudgetExceeded,
     TtsRetryGate,
+    classify_audio_cpp_error,
     current_retry_budget,
     make_retry_scope_key,
     request_timeout,
@@ -626,15 +636,72 @@ def _tts_error_detail(error: Exception) -> str:
     return " ".join(redact_tts_diagnostic(detail).split())[:1000]
 
 
-def _audio_cpp_permanent_error(detail: str) -> bool:
-    """audio.cpp 0.7.2 reports these request-contract failures as HTTP 500."""
-    return bool(
-        re.search(r"unsupported .+ language tag:", detail, re.IGNORECASE)
-        or re.search(r"unknown .+ request option:", detail, re.IGNORECASE)
-        or "audiovae encoder sample capacity exceeded" in detail.casefold()
-        or "requires speaker reference audio, not a cached voice id" in detail
-        or re.search(r"\brequires reference_text\b", detail, re.IGNORECASE)
+def _audio_cpp_server(tts_settings: dict) -> str:
+    """The address of the audio.cpp server being spoken to, or nothing."""
+    endpoint, _error = resolve_openai_audio_endpoint(tts_settings)
+    if endpoint is None:
+        return ""
+    speech_url = _configured_endpoint_url(
+        str(endpoint.get("base_url") or ""),
+        str(endpoint.get("speech_path") or "/v1/audio/speech"),
     )
+    return _configured_endpoint_url(speech_url, "/").rstrip("/")
+
+
+def _on_this_computer(server: str) -> bool:
+    return is_local_host(urlsplit(server).hostname or "")
+
+
+def _release_audio_cpp_models(tts_settings: dict, cancel_event=None, time_left=None) -> None:
+    """Free the graphics memory of the server being spoken to, if it can.
+
+    The caller holds the endpoint lock. A server on another computer may be
+    working for others, so its models stay. One without the unload route, or
+    one that fails at it, is left alone: the next attempt says what happens.
+    """
+    server = _audio_cpp_server(tts_settings)
+    if not _on_this_computer(server):
+        return
+    try:
+        unload_loaded_models(
+            server,
+            cancel_event=cancel_event,
+            before_request=check_tts_io,
+            time_left=time_left,
+        )
+    except TtsIoDenied:
+        raise
+    except ProcessCancelled:
+        pass  # The wait before the next attempt notices the cancellation.
+    except Exception as error:
+        logging.info(
+            "Could not unload audio.cpp models: %s", redact_tts_diagnostic(error)
+        )
+
+
+def _audio_cpp_failure_message(
+    kind: str, tts_settings: dict, detail: str, attempts: int
+) -> str:
+    model = str(tts_settings.get("xtts_model") or tts_settings.get("model") or "").strip()
+    label = str(package_metadata(model).get("family_label") or model)
+    if kind == "draw":
+        count = {1: "one attempt", 2: "two attempts"}.get(attempts, "three attempts")
+        message = (
+            f"{label or 'The model'} did not find the end of this passage in {count}. "
+            "Try a shorter passage, another reference recording or another model."
+        )
+    else:
+        card = (
+            "This computer's graphics card"
+            if _on_this_computer(_audio_cpp_server(tts_settings))
+            else "The graphics card of the speech server"
+        )
+        message = (
+            f"{card} does not have enough free memory for "
+            f"{label or 'this model'}. Close other programs that use the card, or "
+            "choose a smaller model."
+        )
+    return f"{message} The speech service said: {detail}"
 
 
 def _import_litellm_speech_client():
@@ -4748,6 +4815,10 @@ def text_to_audio(
     last_error: Exception | None = None
     last_retryable = False
     empty_audio_failures = 0
+    uses_audio_cpp = False
+    audio_cpp_kind = ""
+    draw_failures = 0
+    memory_retried = False
     while attempt < max_attempts:
         if cancel_event is not None and cancel_event.is_set():
             logging.info(
@@ -4798,6 +4869,7 @@ def text_to_audio(
                 OPENAI_COMPAT_SERVICE,
                 LEGACY_OPENAI_COMPAT_SERVICE,
             }:
+                uses_audio_cpp = _audio_cpp_lock_held
                 response = _request_openai_compatible_audio(
                     text,
                     tts_settings,
@@ -4892,12 +4964,14 @@ def text_to_audio(
         except (TtsIoDenied, ModelAcquisitionDenied):
             raise
         except TtsRetryBudgetExceeded as e:
+            audio_cpp_kind = ""
             last_error = _retry_budget_failure(e, last_error)
             last_retryable = True
             break
         except ValueError as e:
             # Invalid service, model, voice, or configuration will not improve
             # with another identical request.
+            audio_cpp_kind = ""
             logging.error("TTS configuration error: %s", redact_tts_diagnostic(e))
             last_error = e
             last_retryable = False
@@ -4913,11 +4987,18 @@ def text_to_audio(
                 f" (HTTP {status})" if status else "",
                 detail,
             )
-            last_retryable = retryable_error(e) and not (
-                _audio_cpp_lock_held
-                and status == 500
-                and _audio_cpp_permanent_error(detail)
+            audio_cpp_kind = (
+                classify_audio_cpp_error(detail)
+                if uses_audio_cpp and status == 500
+                else ""
             )
+            last_retryable = retryable_error(e) and audio_cpp_kind != "unchanging"
+            if audio_cpp_kind == "draw":
+                draw_failures += 1
+                if draw_failures >= AUDIO_CPP_DRAW_ATTEMPTS:
+                    last_retryable = False
+            elif audio_cpp_kind == "memory" and memory_retried:
+                last_retryable = False
             if isinstance(e, _google_tts_audio.TtsNoAudioError):
                 empty_audio_failures += 1
                 if e.refusal_reason or empty_audio_failures >= NO_AUDIO_MAX_ATTEMPTS:
@@ -4940,6 +5021,10 @@ def text_to_audio(
                 )
             except (TypeError, ValueError):
                 maximum_retry_delay = 90.0
+            if uses_audio_cpp and status:
+                maximum_retry_delay = min(
+                    maximum_retry_delay, AUDIO_CPP_MAX_RETRY_DELAY_SECONDS
+                )
             # Google documents Vertex 429s as transient shared-capacity pressure
             # and recommends truncated exponential backoff with jitter. A 0.5 s
             # base exhausted the earlier five-attempt runs too quickly to recover.
@@ -4961,6 +5046,17 @@ def text_to_audio(
                 base_delay=max(0.1, min(60.0, configured_base_delay)),
                 maximum_delay=maximum_retry_delay,
             )
+            if audio_cpp_kind in {"draw", "memory"}:
+                delay = AUDIO_CPP_DRAW_RETRY_SECONDS
+            if (
+                audio_cpp_kind == "memory"
+                and attempt < max_attempts
+                and budget.remaining_seconds() > 0
+            ):
+                memory_retried = True
+                _release_audio_cpp_models(
+                    tts_settings, cancel_event, budget.remaining_seconds
+                )
             if status == 429:
                 _TTS_RETRY_GATE.publish_429(retry_scope_key, delay)
 
@@ -4971,6 +5067,7 @@ def text_to_audio(
                 )
                 last_error = _retry_budget_failure(exhausted, e)
                 last_retryable = retryable_error(e)
+                audio_cpp_kind = ""
                 break
 
             if service == "Qwen3 TTS" and recovery_cycles < maximum_recovery_cycles:
@@ -5054,6 +5151,14 @@ def text_to_audio(
 
         if attempt >= max_attempts:
             break
+        announced_total = max_attempts
+        if audio_cpp_kind == "draw":
+            announced_total = min(
+                max_attempts,
+                provider_attempts + AUDIO_CPP_DRAW_ATTEMPTS - draw_failures,
+            )
+        elif audio_cpp_kind == "memory":
+            announced_total = min(max_attempts, provider_attempts + 1)
         remaining = budget.remaining_seconds()
         if delay >= remaining:
             exhausted = TtsRetryBudgetExceeded(
@@ -5066,12 +5171,13 @@ def text_to_audio(
             )
             last_error = _retry_budget_failure(exhausted, last_error)
             last_retryable = True
+            audio_cpp_kind = ""
             break
         if retry_callback is not None:
             _announce_retry(
                 retry_callback,
                 provider_attempts + 1,
-                max_attempts,
+                announced_total,
                 delay,
                 tts_failure_reason(last_error),
             )
@@ -5079,7 +5185,7 @@ def text_to_audio(
             "Retrying TTS generation in %.1f seconds (attempt %d/%d).",
             delay,
             provider_attempts + 1,
-            max_attempts,
+            announced_total,
         )
         if not wait_for_retry(delay, cancel_event):
             logging.info("TTS generation canceled while waiting to retry.")
@@ -5091,6 +5197,7 @@ def text_to_audio(
             )
             last_error = _retry_budget_failure(exhausted, last_error)
             last_retryable = True
+            audio_cpp_kind = ""
             break
 
     model = str(tts_settings.get("xtts_model") or tts_settings.get("model") or "").strip()
@@ -5109,6 +5216,12 @@ def text_to_audio(
         lifecycle = selected_tts_model_lifecycle(tts_settings)
         if lifecycle is not None and lifecycle["status"] == "shut_down":
             message = f"{message} {lifecycle_warning(lifecycle)}"
+    if audio_cpp_kind in {"draw", "memory"}:
+        message = _audio_cpp_failure_message(
+            audio_cpp_kind, tts_settings, detail, draw_failures
+        )
+        # The attempts above were all this failure gets.
+        last_retryable = False
     raise TtsGenerationError(
         message, retryable=last_retryable, reason=tts_failure_reason(last_error)
     ) from last_error

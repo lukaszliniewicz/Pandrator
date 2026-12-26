@@ -41,6 +41,30 @@ class ApplicationProjectMethods(ApplicationRequests):
             idempotency_key=idempotency_key,
         )
 
+    def patch_translation_project_settings(
+        self,
+        project_id: str,
+        section: str,
+        *,
+        patch: dict[str, Any],
+        languages: list[str] | None,
+        exceptions: dict[str, dict[str, Any]],
+        expected_revisions: dict[str, int] | None,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"patch": patch, "exceptions": exceptions}
+        if languages is not None:
+            body["languages"] = languages
+        if expected_revisions is not None:
+            body["expected_revisions"] = expected_revisions
+        return self._request_json(
+            f"/api/v1/translation-projects/{quote(project_id, safe='')}"
+            f"/settings/{quote(section, safe='')}",
+            method="PATCH",
+            body=body,
+            idempotency_key=idempotency_key,
+        )
+
     def create_translation_branches(
         self,
         project_id: str,

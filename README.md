@@ -29,22 +29,24 @@ opens Pandrator in your browser. Older workspace data can still be imported.
 For the retired Qt desktop interface, use an
 [older release](https://github.com/lukaszliniewicz/Pandrator/releases).
 
-[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.20.8/PandratorManager-0.9.37-windows-x86_64.exe)
-[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.20.8/PandratorManager-0.9.37-x86_64.AppImage)
+[![Download for Windows (.exe)](https://img.shields.io/badge/Download_for_Windows-.exe-2563eb?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.21.0/PandratorManager-0.9.38-windows-x86_64.exe)
+[![Download for Linux (.AppImage)](https://img.shields.io/badge/Download_for_Linux-.AppImage-168572?style=for-the-badge)](https://github.com/lukaszliniewicz/Pandrator/releases/download/v.0.21.0/PandratorManager-0.9.38-x86_64.AppImage)
 
-Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.20.8 / Manager 0.9.37
+Windows 10/11 and Linux desktop · x86-64 · Pandrator 0.21.0 / Manager 0.9.38
 
 [All downloads & release notes](https://github.com/lukaszliniewicz/Pandrator/releases/latest)
 · [Installation help](docs/getting-started/installation.md)
 · [User guides](docs/README.md)
 
-## New in 0.20.8
+## New in 0.21.0
 
-- **Subtitles of a voiceover trail far less.** Timing repair now reaches passages that start late and splits each one where it helps most. An export planned with the voiceover from before the repair says so.
-- **New voices with audio.cpp 0.9.9**, among them Libra-TTS in sixteen languages and Reverb-TTS in seven. Kokoro now works through audio.cpp on Windows, and needs no graphics card.
-- **Installing on Windows works again** where it ended in "Access is denied" or asked for a C++ compiler. **Download Manager 0.9.37** from the links above: it does not update itself.
+- **See which voice models suit your computer.** The Manager and Pandrator sort them by what runs well on your graphics card or processor, from my measurements of more than 60 models.
+- **The Manager says what it is doing**, whether there is something newer, and what went wrong. Models that had arrived are kept when an installation fails.
+- **Bring in a translation you have already approved** as a file. It is kept exactly as it is.
+- **Finished dubs no longer reach full scale**, and short work goes before long work that waits.
+- **Music, voice separation and word timing work on Linux with an NVIDIA card.** New: Phonon 40M in fifteen languages.
 
-See the [0.20.8 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.8) and [detailed changes](docs/release-changes-0.20.8.md). [0.20.7](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.7) keeps an assistant's corrections and translations as they were written. [0.20.6](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.6) keeps working when the disk is busy. [0.20.5](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.5) keeps your corrections when narration is prepared again. [0.20.4](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.4) marks voices that still need a reviewed transcript before you start a run. [0.20.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.3) warns about speech models a provider shuts down: **OpenAI's stop on 6 January 2027**, and [this page](docs/reference/provider-lifecycle.md) lists what to use instead. [0.20.2](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.2) made the speech plan load faster and upgrades the database on its first start.
+The first start changes the database, so 0.20.8 and older cannot open the data folder afterwards. See the [0.21.0 release notes](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.21.0) and [detailed changes](docs/release-changes-0.21.0.md). [0.20.8](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.8) keeps a voiceover closer to its subtitles and installs on Windows without a C++ compiler. [0.20.7](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.7) keeps an assistant's corrections and translations as they were written. [0.20.6](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.6) keeps working when the disk is busy. [0.20.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.20.3) warns about speech models a provider shuts down: **OpenAI's stop on 6 January 2027**, and [this page](docs/reference/provider-lifecycle.md) lists what to use instead.
 
 ## Try your first workflow
 
@@ -238,7 +240,7 @@ settings. You can switch models or add more later. Available families include:
 | **PocketTTS** | Preset voices and reference-voice cloning. | Separate English, French, German, Italian, Portuguese, and Spanish checkpoints; choose the one for your text. |
 | **FireRedTTS3 Base** | Experimental reference-voice cloning. | 24 listed languages, including English, Mandarin Chinese, Cantonese, Japanese, Korean, Polish, and Dutch. |
 | **BreezeTTS 2** | Voice design, generation from saved designs, and reference-voice cloning. | English and Mandarin Chinese; open weights and self-hosted outputs are for non-commercial use. |
-| **Phonon** | Preset voices; no reference cloning. | English. |
+| **Phonon** | One preset voice per model; no reference cloning. Very small and light; the 40M models are for non-commercial projects. | English (31M); Arabic, Dutch, Finnish, French, Hindi, Italian, Japanese, Korean, Norwegian, Polish, Swedish, and one model for English, French, German, Spanish and Portuguese (40M). |
 | **Ming 3.0 TTS** | Presets, directions and model-specific delivery controls. | Seven languages; the separate experimental Ming Audio route covers English and Chinese. |
 | **Libra-TTS** | Eight ready-made voices, each speaking every language. | English, German, French, Spanish, Italian, Portuguese, Russian, Arabic, Hindi, Punjabi, Bengali, Urdu, Indonesian, Mandarin Chinese, Japanese, Korean. |
 | **Reverb-TTS** | Very fast ready-made voices, and cloning with a matching transcript, for non-commercial projects. | English, German, French, Spanish, Italian, Polish, Portuguese. |
@@ -247,9 +249,8 @@ settings. You can switch models or add more later. Available families include:
 | **Drama 3** | Reference voices, delivery directions and vocal events. | Coverage and quality depend on the checkpoint. Even the small package is large; check its memory requirements and licence. |
 
 The Manager supplies model packages with their supported compute options.
-CPU, Vulkan, and CUDA builds are available; the Linux CUDA build is currently
-best-effort and has not been verified on NVIDIA hardware. Available voices and
-languages depend on the selected model.
+CPU, Vulkan, and CUDA builds are available. Available voices and languages
+depend on the selected model.
 
 These dedicated providers also remain available:
 
@@ -263,7 +264,7 @@ These dedicated providers also remain available:
 Existing workspaces keep their saved defaults and provider selections.
 Standalone Qwen3 TTS, Fish S2 Pro, VoxCPM2, Chatterbox, and Magpie providers
 remain supported for compatibility. Installed components stay manageable;
-uninstalled ones appear under **Compatibility backends**. In a saved session,
+uninstalled ones appear under **Older engines**. In a saved session,
 **Switch to audio.cpp** proposes a matching model family for review. Voices and
 engine settings are not assumed interchangeable, and existing takes remain
 intact. See [switching providers](docs/guides/providers-and-voices.md#switching-from-a-compatibility-provider).
@@ -336,6 +337,14 @@ and the [privacy guide](docs/security/privacy-and-security.md) for data flows.
 | Supported output formats | [Formats and exports](docs/reference/formats-and-exports.md) |
 | Installation, updates, and repair | [Manager guide](pandrator_manager/README.md) |
 | MCP connection and workflow skill setup | [MCP guide](pandrator_mcp/README.md) |
+
+## Removing Pandrator
+
+Open the Manager, choose **Maintenance**, then **Uninstall Pandrator**. It
+stops everything first. Your projects stay unless you choose to delete them.
+Deleting the folder by hand often fails on Windows: speech engines keep running
+after the Manager is closed, and hold their folder.
+[What stays behind](docs/operations/updates-data-and-repair.md#uninstall-choices)
 
 ## Help and feedback
 

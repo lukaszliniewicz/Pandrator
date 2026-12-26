@@ -435,6 +435,7 @@ class McpArchitectureTests(unittest.TestCase):
                 "pandrator_create_text_source",
                 "pandrator_generate_sound",
                 "pandrator_create_translation_branches",
+                "pandrator_patch_translation_project_settings",
                 "pandrator_create_translation_branch_hold",
                 "pandrator_release_translation_branch_hold",
                 "pandrator_create_translation_project",

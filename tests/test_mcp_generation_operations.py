@@ -323,17 +323,31 @@ def test_each_operation_poll_is_bounded_by_the_remaining_wait(monkeypatch):
     assert outcome.result["timed_out"] is True
     assert outcome.result["poll_count"] == len(application.poll_timeouts)
     assert sleeps
-    # No poll starts once the wait budget is spent, and none asks for more
-    # time than that poll's own start still had available.
+    # No poll starts once the wait budget is spent, and none after the first
+    # asks for more time than that poll's own start still had available.
     assert application.poll_starts
+    assert application.poll_timeouts[0] is None
     for started_at, timeout in zip(
-        application.poll_starts, application.poll_timeouts, strict=True
+        application.poll_starts[1:], application.poll_timeouts[1:], strict=True
     ):
         assert started_at < deadline
         assert timeout is not None
         # Never more than the budget in hand, never below the client's floor.
         assert timeout <= max(1.0, deadline - started_at)
         assert timeout >= 1.0
+
+
+def test_a_single_status_read_gets_the_ordinary_timeout():
+    application = FakeApplication([operation_payload(state="running")])
+
+    outcome = get_generation_operation(
+        make_runtime(application),
+        GetGenerationOperationInput(operation_id="stable-root-id", wait_seconds=0),
+    )
+
+    assert outcome.result["poll_count"] == 1
+    # None leaves the client's own read timeout (15 s), not a one-second wait.
+    assert application.poll_timeouts == [None]
 
 
 def test_a_later_timeout_keeps_the_earlier_running_snapshot(monkeypatch):

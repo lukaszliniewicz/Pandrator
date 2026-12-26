@@ -115,7 +115,36 @@ pandrator-manager --workspace /path/to/workspace ACTION \
   --component ID[:COMPUTE[:QUANTIZATION]] --yes --wait
 ```
 
-The first command is read-only. The action is available only when the
+The first command is read-only. `install`, `update`, `repair`, `remove` and
+`uninstall` without `--yes` print a short summary (what changes, models with
+sizes, folder, free space, warnings) and change nothing; with `--json` they
+print the whole plan. With `--wait`, what the Manager is doing is printed to
+standard error as it changes.
+
+An installation is refused when the disk has less free space than the plan
+needs. Downloading a model is tried three times when the connection drops and
+given up after ten minutes without new data. If an installation fails, the
+models that had arrived are kept in `Pandrator/downloads` and used by the next
+attempt; they are removed once installed, or after 14 days.
+
+For speech models, `models` lists what can be
+installed, with the download size, languages and licence class:
+
+```bash
+pandrator-manager models --language pl
+pandrator-manager --workspace /path/to/workspace install \
+  --model qwen3_tts_1_7b_base_q8_0 --yes --wait
+pandrator-manager --workspace /path/to/workspace update \
+  --add-model kitten_tts2_q8_0 --yes --wait
+```
+
+`--model` gives the exact list of models to have (repeat it), and
+`--add-model` adds to the installed ones; use one or the other. Both select
+`audio_cpp` if no `--component` names it, so the first installation on a new
+computer needs `--component audio_cpp:cuda` only to choose the graphics
+backend. `models --installed` shows what is there now.
+
+The action is available only when the
 Manager's component definition has a supported recipe; see
 [Current component coverage](#current-component-coverage).
 
@@ -142,18 +171,24 @@ pandrator-manager --workspace /path/to/workspace mcp-paths output-set /home/me/P
 pandrator-manager --workspace /path/to/workspace mcp-paths list
 ```
 
-Start Pandrator once before configuring paths. The full transport and host
+Start Pandrator once before configuring paths, and start its assistant service
+if it is not running (`runtime-start pandrator.mcp`). The full transport and host
 guide is [Connect an agent to Pandrator](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/operations/agent-connections.md).
 
 Runtime and recovery examples:
 
 ```bash
 pandrator-manager --workspace /path/to/workspace runtime-start tts.xtts
+pandrator-manager --workspace /path/to/workspace runtime-restart pandrator
 pandrator-manager --workspace /path/to/workspace operations --active
 pandrator-manager --workspace /path/to/workspace cancel OPERATION_ID
 pandrator-manager --workspace /path/to/workspace doctor
 pandrator-manager --workspace /path/to/workspace autostart enable
 ```
+
+`runtime-start`, `runtime-stop` and `runtime-restart` take service IDs or a
+component's name such as `pandrator` or `audio_cpp`, which means all of its
+services. An unknown name is answered with the valid ones.
 
 Use `--json` for automation. The manager API and operation records are
 versioned; clients should use stable component and service IDs rather than
@@ -311,12 +346,21 @@ pandrator-manager --workspace /path/to/workspace uninstall \
   --purge-data --yes --wait
 ```
 
-Preservation is the default. Export refuses to overwrite an existing
+A plan that deletes user data says how many projects and how many bytes it
+deletes. Preservation is the default. Export refuses to overwrite an existing
 destination and verifies the ZIP before removal. Purge has a distinct
 destructive confirmation. The launcher performs final cleanup after the
 Manager exits and removes only files owned by the selected installation.
 
 ## Surfaces
+
+Beside `/v1/status`, `GET /v1/computer` says what the computer has (graphics
+cards and their memory, processor, memory, free space) with the figures the
+model measurements were made on, and `GET /v1/updates` says whether a newer
+Pandrator, Manager or local component is available. Updates are looked for only
+when asked, the answer is kept for twelve hours and `?refresh=1` asks again.
+"Open Pandrator" in the tray starts Pandrator first when it is installed and
+stopped.
 
 - The Pandrator WebUI shows provider installation and runtime actions where
   they are relevant.
@@ -340,7 +384,7 @@ again later. Every other change is undone as a whole when a part of it fails.
 
 - Kokoro supports CPU, CUDA, ROCm on supported modern AMD hardware, and Metal.
   On Windows its Japanese part comes ready-made, so no C++ compiler is needed.
-- VoxCPM currently requires CUDA.
+- VoxCPM is made for CUDA; it also runs on the processor, slowly.
 - CrispASR offers Whisper, Parakeet, and MOSS choices; MOSS diarization with Q8
   precision is the default.
 - Qwen3 TTS defaults to the 1.7B model. Automatic hardware selection sends

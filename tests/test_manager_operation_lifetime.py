@@ -318,20 +318,20 @@ class OperationLifetimeTests(unittest.TestCase):
                         raise RuntimeError("Fixture stop gate expired")
                 return super().stop(service_id)
 
-            def start(self, service_id: str) -> ManagedService:
+            def start(self, service_id: str, **options) -> ManagedService:
                 if threading.current_thread().name == "manager-restore-desired-services":
                     selected.set()
                     if not allow_start.wait(5):
                         raise RuntimeError("Fixture restoration gate expired")
-                service = super().start(service_id)
+                service = super().start(service_id, **options)
                 process = self._runtime[service_id].process
                 if process is not None and process not in children:
                     children.append(process)
                 return service
 
-            def restore_desired(self) -> dict[str, str]:
+            def restore_desired(self, **options) -> dict[str, str]:
                 try:
-                    return super().restore_desired()
+                    return super().restore_desired(**options)
                 finally:
                     restored.set()
 
@@ -563,7 +563,7 @@ class OperationLifetimeTests(unittest.TestCase):
             witness.write_text("finished", encoding="utf-8")
             finished.set()
 
-        def restore() -> dict[str, str]:
+        def restore(**_options) -> dict[str, str]:
             if owner == "restoration":
                 action()
             return {}

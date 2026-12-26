@@ -6,7 +6,15 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 API_VERSION = "v1"
 SCHEMA_VERSION = 1
@@ -358,12 +366,50 @@ class OperationRecord(StrictModel):
     state: OperationState
     progress: float = Field(default=0.0, ge=0.0, le=1.0)
     current_task_id: str | None = None
+    # What the running task is doing, in words.
+    detail: str | None = None
     error_code: str | None = None
     error_message: str | None = None
     recovery: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
     finished_at: datetime | None = None
+
+    # Programs older than ``detail`` refuse a record with fields they do not
+    # know, stored or answered. So it travels inside ``recovery``, which has no
+    # fixed form, beside the ``failure`` that ``explanation`` and ``retry`` read.
+    @model_validator(mode="before")
+    @classmethod
+    def _unpack_detail(cls, data: Any) -> Any:
+        recovery = data.get("recovery") if isinstance(data, dict) else None
+        if not isinstance(recovery, dict) or "detail" not in recovery:
+            return data
+        others = {key: value for key, value in recovery.items() if key != "detail"}
+        return {"detail": recovery["detail"], **data, "recovery": others}
+
+    @model_serializer(mode="wrap")
+    def _pack_detail(self, handler: SerializerFunctionWrapHandler):
+        data = handler(self)
+        detail = data.pop("detail", None)
+        if detail:
+            data["recovery"] = {**data["recovery"], "detail": detail}
+        return data
+
+    def _failure(self) -> dict[str, Any]:
+        failure = self.recovery.get("failure")
+        return failure if isinstance(failure, dict) else {}
+
+    @property
+    def explanation(self) -> str | None:
+        """What went wrong, for a person, when the cause is known."""
+
+        return self._failure().get("explanation")
+
+    @property
+    def retry(self) -> bool:
+        """Whether trying the same again makes sense."""
+
+        return bool(self._failure().get("retry"))
 
 
 class OperationTaskRecord(StrictModel):

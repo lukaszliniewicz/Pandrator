@@ -67,6 +67,9 @@ def _long_crisp_json(seconds=240):
     }
 
 
+pytestmark = pytest.mark.usefixtures("home_without_models")
+
+
 class CrispASRTranscriptionTests(unittest.TestCase):
     def test_vad_export_command_passes_raw_output_as_flag_value(self):
         command = crispasr.build_vad_export_command(
@@ -1518,6 +1521,26 @@ class CrispASRTranscriptionTests(unittest.TestCase):
 
             self.assertEqual(result.output_path, transcribed_path)
             native_correction.assert_not_called()
+
+
+@pytest.mark.parametrize("in_configured_cache", [True, False])
+def test_a_missing_home_folder_does_not_stop_the_cache_lookup(
+    tmp_path, monkeypatch, in_configured_cache
+):
+    artifact = crispasr.CrispASRArtifact("model.bin", "https://example.invalid/model.bin")
+    if in_configured_cache:
+        (tmp_path / artifact.filename).write_bytes(b"model")
+    monkeypatch.setattr(Path, "home", Mock(side_effect=RuntimeError("no home folder")))
+
+    found = crispasr._cached_artifact_path({"crispasr_cache_dir": str(tmp_path)}, artifact)
+
+    assert found == (tmp_path / artifact.filename if in_configured_cache else None)
+
+
+def test_a_home_folder_that_may_not_be_read_holds_no_models(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "is_file", Mock(side_effect=PermissionError("not yours")))
+    artifact = crispasr.CrispASRArtifact("model.bin", "https://example.invalid/model.bin")
+    assert crispasr._cached_artifact_path({}, artifact) is None
 
 
 if __name__ == "__main__":

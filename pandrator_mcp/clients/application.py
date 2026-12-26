@@ -10,7 +10,8 @@ import re
 import threading
 import time
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote
@@ -56,6 +57,31 @@ _DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS = 120.0
 # Longer than the application waits for its database (30 s), so that a blocked
 # change gets the application's own answer in place of an unknown outcome.
 _WRITE_REQUEST_TIMEOUT_SECONDS = 45.0
+# A keyed write whose answer was lost is looked up, and sent once more when the
+# application says it was completed, for this long before its outcome is
+# reported as unknown, and for less after an already long wait. With the write
+# itself it stays under the minute many hosts allow a tool.
+_OUTCOME_LOOKUP_SECONDS = 12.0
+_OUTCOME_LOOKUP_AFTER_LONG_WRITE_SECONDS = 10.0
+# What a completed write that is sent again may meet without this saying
+# anything about the write itself.
+_ANSWER_STILL_MISSING = frozenset(
+    {
+        "application_response_timeout",
+        "application_unavailable",
+        "downstream_unavailable",
+        "idempotency_in_progress",
+        "rate_limited",
+        "revision_conflict",
+        "state_conflict",
+    }
+)
+_LONG_WRITE_SECONDS = 120.0
+_OUTCOME_LOOKUP_INTERVAL_SECONDS = 2.0
+# Failures of a lookup that a later attempt can outlast.
+_OUTCOME_LOOKUP_RETRY_CODES = frozenset(
+    {"application_unavailable", "application_response_timeout", "rate_limited"}
+)
 _PASSTHROUGH_ERROR_CODES = frozenset(
     {
         "batch_completed",
@@ -261,6 +287,83 @@ def _unmodelled_conflict(downstream: dict[str, Any], status_code: int) -> Pandra
     )
 
 
+def _lookup_details(found: dict[str, Any] | None) -> dict[str, Any]:
+    """Say in an error's details what looking up a lost write found."""
+
+    return {} if found is None else {"lookup": {"state": found.get("state")}}
+
+
+def _raise_for_response(
+    status_code: int,
+    payload: dict[str, Any],
+    retry_policy: str,
+    retry_details: dict[str, Any],
+) -> None:
+    """Raise what an application answer with this status and body means."""
+
+    raw_downstream_error = payload.get("error")
+    downstream_error: dict[str, Any] = (
+        raw_downstream_error if isinstance(raw_downstream_error, dict) else {}
+    )
+    downstream_code = str(downstream_error.get("code") or "").strip()
+    if downstream_code in _PASSTHROUGH_ERROR_CODES:
+        details = downstream_error.get("details")
+        if not isinstance(details, dict):
+            details = {}
+        raise PandratorMcpError(
+            cast(FailureCode, downstream_code),
+            str(downstream_error.get("message") or "Pandrator rejected the request.")[:2_000],
+            details={
+                **{str(key)[:120]: value for key, value in list(details.items())[:20]},
+                "status": status_code,
+            },
+            retryable=bool(details.get("retryable")),
+        )
+    if status_code == 403:
+        raise PandratorMcpError(
+            "scope_denied",
+            "The enrolled application principal lacks the required scope.",
+        )
+    if status_code == 404:
+        raise PandratorMcpError("not_found", "The Pandrator resource was not found.")
+    if status_code == 409:
+        raise _unmodelled_conflict(downstream_error, status_code)
+    if status_code == 422:
+        raise PandratorMcpError(
+            "validation_error",
+            "Pandrator rejected one or more request fields.",
+            details={"status": status_code},
+        )
+    if status_code == 429:
+        raise PandratorMcpError(
+            "rate_limited",
+            "Pandrator is rate limiting this principal.",
+            details={"status": status_code},
+            retryable=True,
+        )
+    if status_code == 503 and downstream_code == APPLICATION_STARTING_CODE:
+        raise PandratorMcpError(
+            "application_unavailable",
+            APPLICATION_STARTING_MESSAGE,
+            details={"status": status_code},
+            retryable=True,
+        )
+    if status_code == 503 and downstream_code == "database_busy":
+        raise PandratorMcpError(
+            "application_unavailable",
+            str(downstream_error.get("message") or "Pandrator's database is busy.")[:2_000],
+            details={"status": status_code, "reason": downstream_code, **retry_details},
+            retryable=retry_policy != "inspect_state",
+        )
+    if status_code >= 400:
+        raise PandratorMcpError(
+            "downstream_unavailable",
+            "Pandrator rejected the request.",
+            details={"status": status_code, **retry_details},
+            retryable=status_code >= 500 and retry_policy != "inspect_state",
+        )
+
+
 class ApplicationClient(
     ApplicationEditorMethods,
     ApplicationSoundMethods,
@@ -350,6 +453,8 @@ class ApplicationClient(
         request_timeout_seconds: float | None = None,
         request_timeout_limit_seconds: float = _DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS,
         _allow_local_retry: bool = True,
+        _recover_lost_answer: bool = True,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         method = str(method or "GET").upper()
         is_read = method in {"GET", "HEAD"} or read_only_operation
@@ -451,8 +556,31 @@ class ApplicationClient(
             else {}
         )
         request_auth_generation = 0
+        sent = False
+
+        def replay(deadline: float) -> dict[str, Any]:
+            # The same request with the same key: the application checks the
+            # current access and the payload, then returns its stored answer.
+            # Without one it refuses, instead of doing the work now.
+            return self._request_json(
+                path,
+                method=method,
+                read_only_operation=read_only_operation,
+                authenticated=authenticated,
+                parameters=parameters,
+                body=body,
+                idempotency_key=idempotency_key,
+                if_match_revision=if_match_revision,
+                maximum_body_bytes=maximum_body_bytes,
+                request_timeout_limit_seconds=request_timeout_limit_seconds,
+                _recover_lost_answer=False,
+                _deadline=deadline,
+            )
+
         try:
-            with self._session_lock:
+            with self._session_turn(_deadline) as remaining:
+                if remaining is not None:
+                    request_timeout = max(1.0, min(request_timeout, remaining))
                 url = self._url(target, path)
                 adapter: PinnedAddressAdapter | None = None
                 prior_adapter = None
@@ -486,6 +614,8 @@ class ApplicationClient(
                         headers["Content-Type"] = "application/json"
                     if idempotency_key is not None:
                         headers["Idempotency-Key"] = idempotency_key
+                        if not _recover_lost_answer:
+                            headers["Idempotency-Answer-Only"] = "1"
                     if if_match_revision is not None:
                         headers["If-Match"] = f'"{if_match_revision}"'
                     if (
@@ -504,6 +634,7 @@ class ApplicationClient(
                         "verify": verify,
                         "proxies": proxies,
                     }
+                    sent = True
                     if method == "GET":
                         response = self.session.get(
                             url,
@@ -549,6 +680,11 @@ class ApplicationClient(
                 "The target's TLS identity could not be validated.",
             ) from error
         except requests.exceptions.Timeout as error:
+            found = None
+            if _recover_lost_answer and sent and not is_read and idempotency_key is not None:
+                answer, found = self._recover_lost_write(idempotency_key, request_timeout, replay)
+                if answer is not None:
+                    return answer
             raise PandratorMcpError(
                 "application_response_timeout",
                 (
@@ -559,14 +695,20 @@ class ApplicationClient(
                 details={
                     "timeout_seconds": request_timeout,
                     **retry_details,
+                    **_lookup_details(found),
                 },
                 retryable=retry_policy != "inspect_state",
             ) from error
         except requests.RequestException as error:
+            found = None
+            if _recover_lost_answer and sent and not is_read and idempotency_key is not None:
+                answer, found = self._recover_lost_write(idempotency_key, request_timeout, replay)
+                if answer is not None:
+                    return answer
             raise PandratorMcpError(
                 "application_unavailable",
                 "The Pandrator application is unavailable.",
-                details=retry_details,
+                details={**retry_details, **_lookup_details(found)},
                 retryable=retry_policy != "inspect_state",
             ) from error
         raw = b"".join(chunks)
@@ -598,78 +740,103 @@ class ApplicationClient(
                     request_timeout_seconds=request_timeout_seconds,
                     request_timeout_limit_seconds=request_timeout_limit_seconds,
                     _allow_local_retry=False,
+                    _recover_lost_answer=_recover_lost_answer,
+                    _deadline=_deadline,
                 )
             raise PandratorMcpError(
                 "authentication_required",
                 "The Pandrator application credential was rejected.",
             )
-        raw_downstream_error = payload.get("error")
-        downstream_error: dict[str, Any] = (
-            raw_downstream_error if isinstance(raw_downstream_error, dict) else {}
-        )
-        downstream_code = str(downstream_error.get("code") or "").strip()
-        if downstream_code in _PASSTHROUGH_ERROR_CODES:
-            details = downstream_error.get("details")
-            if not isinstance(details, dict):
-                details = {}
-            raise PandratorMcpError(
-                cast(FailureCode, downstream_code),
-                str(downstream_error.get("message") or "Pandrator rejected the request.")[:2_000],
-                details={
-                    **{str(key)[:120]: value for key, value in list(details.items())[:20]},
-                    "status": status_code,
-                },
-                retryable=bool(details.get("retryable")),
-            )
-        if status_code == 403:
-            raise PandratorMcpError(
-                "scope_denied",
-                "The enrolled application principal lacks the required scope.",
-            )
-        if status_code == 404:
-            raise PandratorMcpError("not_found", "The Pandrator resource was not found.")
-        if status_code == 409:
-            raise _unmodelled_conflict(downstream_error, status_code)
-        if status_code == 422:
-            raise PandratorMcpError(
-                "validation_error",
-                "Pandrator rejected one or more request fields.",
-                details={"status": status_code},
-            )
-        if status_code == 429:
-            raise PandratorMcpError(
-                "rate_limited",
-                "Pandrator is rate limiting this principal.",
-                details={"status": status_code},
-                retryable=True,
-            )
-        if status_code == 503 and downstream_code == APPLICATION_STARTING_CODE:
-            raise PandratorMcpError(
-                "application_unavailable",
-                APPLICATION_STARTING_MESSAGE,
-                details={"status": status_code},
-                retryable=True,
-            )
-        if status_code == 503 and downstream_code == "database_busy":
-            raise PandratorMcpError(
-                "application_unavailable",
-                str(downstream_error.get("message") or "Pandrator's database is busy.")[:2_000],
-                details={"status": status_code, "reason": downstream_code, **retry_details},
-                retryable=retry_policy != "inspect_state",
-            )
-        if status_code >= 400:
-            raise PandratorMcpError(
-                "downstream_unavailable",
-                "Pandrator rejected the request.",
-                details={"status": status_code, **retry_details},
-                retryable=status_code >= 500 and retry_policy != "inspect_state",
-            )
+        _raise_for_response(status_code, payload, retry_policy, retry_details)
         if not isinstance(payload, dict):
             raise PandratorMcpError(
                 "downstream_unavailable",
                 "Pandrator returned an unexpected JSON value.",
             )
         return payload
+
+    @contextmanager
+    def _session_turn(self, deadline: float | None) -> Iterator[float | None]:
+        """Hold the session; with a deadline, yield the time left once it is held."""
+
+        if deadline is None:
+            with self._session_lock:
+                yield None
+            return
+        if not self._session_lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            raise PandratorMcpError(
+                "application_unavailable",
+                "Other requests to Pandrator took all the time there was.",
+                retryable=True,
+            )
+        try:
+            yield deadline - time.monotonic()
+        finally:
+            self._session_lock.release()
+
+    def _recover_lost_write(
+        self,
+        idempotency_key: str,
+        write_timeout: float,
+        replay: Callable[[float], dict[str, Any]],
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """Get the answer of a keyed write whose answer never arrived.
+
+        Returns the answer, or None and the last thing learnt, so the caller
+        reports the loss. A completed request is sent once more in what is
+        left of the same budget. A refusal or another payload under the key is
+        raised. A changed revision is not: the write itself may have changed it,
+        and reporting a conflict would hide that it went through.
+        """
+
+        budget = (
+            _OUTCOME_LOOKUP_AFTER_LONG_WRITE_SECONDS
+            if write_timeout >= _LONG_WRITE_SECONDS
+            else _OUTCOME_LOOKUP_SECONDS
+        )
+        deadline = time.monotonic() + budget
+        found = self._look_up_outcome(idempotency_key, deadline)
+        if found is None or found["state"] != "completed":
+            return None, found
+        # No request is given less than a second.
+        if deadline - time.monotonic() >= 1.0:
+            try:
+                return replay(deadline), found
+            except PandratorMcpError as error:
+                if error.code not in _ANSWER_STILL_MISSING:
+                    raise
+        return None, found
+
+    def _look_up_outcome(
+        self,
+        idempotency_key: str,
+        deadline: float,
+    ) -> dict[str, Any] | None:
+        """Ask until the deadline what became of a keyed write.
+
+        Returns the last thing learnt, or None when this application cannot
+        say (an older one has no such route).
+        """
+
+        found: dict[str, Any] = {"state": "unreachable"}
+        while True:
+            try:
+                answer = self._request_json(
+                    f"/api/v1/requests/{quote(idempotency_key, safe='')}",
+                    _deadline=deadline,
+                )
+            except PandratorMcpError as error:
+                if error.code not in _OUTCOME_LOOKUP_RETRY_CODES:
+                    return None
+            else:
+                if answer.get("state") not in {"running", "completed", "unknown"}:
+                    return None
+                found = answer
+                if found["state"] == "completed":
+                    return found
+            if deadline - time.monotonic() <= _OUTCOME_LOOKUP_INTERVAL_SECONDS:
+                return found
+            time.sleep(_OUTCOME_LOOKUP_INTERVAL_SECONDS)
 
     def _request_binary_json(
         self,
@@ -1009,6 +1176,24 @@ class ApplicationClient(
             with self._download_paths_guard:
                 self._download_paths -= keys
 
+    @staticmethod
+    def _publish_download(partial: Path, destination: Path) -> None:
+        """Give a finished download its name, never over a file saved meanwhile."""
+
+        try:
+            os.link(partial, destination)
+        except OSError as error:
+            if isinstance(error, FileExistsError) or destination.exists():
+                raise PandratorMcpError(
+                    "revision_conflict",
+                    "Another file was saved at the local output path during the download. "
+                    f"The finished download is beside it as {partial.name}.",
+                ) from error
+            # A file system without hard links.
+            os.replace(partial, destination)
+        else:
+            partial.unlink()
+
     def _download_claimed(
         self,
         artifact_id: str,
@@ -1222,7 +1407,7 @@ class ApplicationClient(
                 },
                 retryable=size < expected_size,
             )
-        os.replace(partial, destination)
+        self._publish_download(partial, destination)
         return {
             "path": str(destination),
             "size_bytes": size,

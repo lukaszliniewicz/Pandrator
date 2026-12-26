@@ -101,7 +101,16 @@ The order matters, because each step pins the one before it:
    `pandrator_get_translation_project` (`view="summary"` by default,
    `view="full"` for the whole record). Add languages later with
    `pandrator_create_translation_branches`.
-5. **Work per branch.** Each branch is a voiceover session with pinned copies
+5. **Settings for all branches.** Use
+   `pandrator_patch_translation_project_settings` for a change every language
+   needs, with `exceptions` such as `{"ja": {"max_chars_per_line": 16}}`.
+   It changes all of them or none. Voice (`tts`) settings are per branch.
+6. **Approved translations.** If the translation already exists as a reviewed
+   `.srt` or `.vtt` file, import it into the branch with
+   `pandrator_import_subtitles` (`stage="translation"`): its text, times and
+   line breaks are kept and linked to the branch's source captions. Read
+   `mismatches` in the answer.
+7. **Work per branch.** Each branch is a voiceover session with pinned copies
    of the checkpoint and the edited timeline. Run translation, generation or
    export across branches with `pandrator_preview_translation_project_operation`
    and `pandrator_execute_translation_project_operation`, or work in one branch
@@ -208,7 +217,7 @@ dubbing-only audio and burned translated subtitles, plus original audio with
 corrected source subtitles. Keep them as separate export plans so each output
 contract and artifact lineage is reviewable. Finish with
 `pandrator_download_artifact`; it resumes and verifies the immutable artifact
-inside the operator-approved output root.
+inside the operator-approved output root. A large file keeps transferring after the answer. The file is there only when `state` is `completed`; otherwise call again with the same arguments.
 
 Output settings identify the effective soundtrack and caption sources. Choose
 `mixed` for source audio plus voiceover, `preserve` for source audio, or

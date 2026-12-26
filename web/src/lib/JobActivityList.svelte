@@ -394,10 +394,13 @@
             {#if allowCancel && ['running', 'queued', 'cancel_requested'].includes(job.status)}
               <button
                 onclick={() => cancel(job)}
-                disabled={canceling[job.id]}
+                disabled={canceling[job.id] ||
+                  job.status === 'cancel_requested'}
                 class="btn btn-sm border-red-400/40 text-red-500"
                 ><Ban size={14} />
-                {canceling[job.id] ? 'Canceling...' : 'Cancel'}</button
+                {canceling[job.id] || job.status === 'cancel_requested'
+                  ? 'Canceling...'
+                  : 'Cancel'}</button
               >
             {/if}
           </div>

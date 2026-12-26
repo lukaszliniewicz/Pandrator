@@ -8,11 +8,12 @@ import shutil
 from contextlib import nullcontext
 from pathlib import Path
 
+from ..components.kept_downloads import keep_packages
 from ..components.slots import component_container, component_pointer
 from ..models import TaskSpec
 from .contracts import OperationTaskContext
 from .source_tasks import ComponentSourceTasks
-from .task_files import _atomic_json
+from .task_files import _atomic_json, _sha256_file
 
 
 class ComponentActivationTasks(ComponentSourceTasks):
@@ -225,4 +226,9 @@ class ComponentActivationTasks(ComponentSourceTasks):
                         active,
                         roots=(container / "versions",),
                     )
+                    if definition.id == "audio_cpp":
+                        # A later step failed; the models it downloaded are good.
+                        keep_packages(
+                            execution.context.layout, active, digest=_sha256_file
+                        )
                     shutil.rmtree(active)

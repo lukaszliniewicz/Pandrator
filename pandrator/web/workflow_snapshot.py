@@ -1105,6 +1105,7 @@ def build_workflow_snapshot(
                     if active and status in {"running", "failed"}
                     else None
                 ),
+                "canceling": bool(active and active.status == "cancel_requested"),
                 "detail": stage_detail,
                 "usage": None,
                 "run_metrics": run_metrics,

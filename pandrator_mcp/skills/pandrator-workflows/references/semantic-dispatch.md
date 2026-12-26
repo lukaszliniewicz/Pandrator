@@ -99,6 +99,10 @@ Use `pandrator_create_dispatch_run`, then the matching
 `pandrator_release_dispatch_batch`, and `pandrator_submit_dispatch_batch`
 actions. Inspect progress with `pandrator_get_dispatch_run`.
 
+**Already approved translations** do not need a dispatch run: import the
+`.srt` or `.vtt` with `pandrator_import_subtitles` (`stage="translation"`),
+which keeps every caption's text, times and line breaks and links it to the source.
+
 **Correction:** preserve meaning and source language. Return typed `edit`,
 `delete`, `merge`, or `split` operations over the actionable cue IDs. Correct
 ASR errors and punctuation; remove fillers or repetitions only under the

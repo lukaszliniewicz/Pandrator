@@ -797,8 +797,16 @@ def build_server(runtime: McpRuntime):
         idempotency_key: Annotated[str, Field(min_length=1, max_length=120)],
         srt_content: NativeNullableString = None,
         filename: NativeNullableString = None,
+        translation_of_artifact_id: NativeNullableString = None,
     ) -> dict[str, Any]:
-        """Import reviewed subtitles from raw SRT text or file."""
+        """Import reviewed subtitles from raw SRT text or a .srt file.
+
+        For stage translation, which reads .vtt files too, the captions are
+        stored exactly as the file has them (text, times, line breaks) and linked to the source-language
+        captions named in translation_of_artifact_id (default: the current
+        correction, or else transcription). The result lists captions that match
+        no source caption and source captions left without a translation.
+        """
 
         return _call_with_input_factory(
             import_subtitles,
@@ -809,6 +817,7 @@ def build_server(runtime: McpRuntime):
                 expected_revision=expected_revision,
                 srt_content=srt_content,
                 filename=filename,
+                translation_of_artifact_id=translation_of_artifact_id,
                 idempotency_key=idempotency_key,
             ),
         )
@@ -1392,8 +1401,13 @@ def build_server(runtime: McpRuntime):
     def artifact_download_tool(
         artifact_id: Annotated[str, Field(min_length=1, max_length=80)],
         filename: Annotated[NativeNullableString, Field(max_length=255)] = None,
+        wait_seconds: Annotated[int, Field(ge=0, le=50)] = 25,
     ) -> dict[str, Any]:
-        """Resume and verify one immutable artifact without exposing server paths."""
+        """Resume and verify one immutable artifact without exposing server paths.
+
+        A large file keeps transferring after the answer. The file is there only
+        when state is completed: otherwise call again with the same arguments.
+        """
 
         return _call_with_input_factory(
             download_artifact,
@@ -1401,6 +1415,7 @@ def build_server(runtime: McpRuntime):
             lambda: DownloadArtifactInput(
                 artifact_id=artifact_id,
                 filename=filename,
+                wait_seconds=wait_seconds,
             ),
         )
 

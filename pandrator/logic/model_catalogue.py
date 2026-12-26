@@ -14,6 +14,7 @@ from typing import Any
 
 from .audio_cpp_catalogue import inventory as audio_cpp_inventory
 from .audio_cpp_catalogue import package_metadata
+from .model_measurements import measured
 from .speech_capabilities import capabilities_for_endpoint_model, capabilities_for_model
 from .tts_language_support import tts_language_support
 
@@ -577,6 +578,8 @@ def _catalogue_rows() -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
         if raw.get("entry_role") == "component":
             continue
         metadata = copy.deepcopy(raw)
+        if figures := measured(model_id):
+            metadata["measured"] = figures
         control_profile = capabilities_for_model(model_id, backend="audio_cpp",
             family=str(metadata.get("family") or ""),
             voice_mode=str(metadata.get("voice_mode") or ""),

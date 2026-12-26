@@ -29,6 +29,7 @@ from .http_serialization import job_payload
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .models import TranslationBranchHold, TranslationProjectBranch
 from .project_readiness import enrich_project_payload
+from .project_settings_policy import public_project_settings
 from .review_holds import (
     HoldRevisionConflict,
     ReviewHoldLimit,
@@ -53,6 +54,7 @@ from .translation_branch_passages import (
     resolve_branch,
 )
 from .translation_project_jobs import TRANSLATION_PROJECT_CREATE_JOB_KIND
+from .translation_project_settings import patch_project_settings
 from .translation_project_summary import get_compact_project, get_compact_session_project
 from .translation_projects import (
     TranslationProjectConflict,
@@ -113,6 +115,15 @@ class TranslationProjectRenameRequest(BaseModel):
     @classmethod
     def trim_name(cls, value: object) -> object:
         return value.strip() if isinstance(value, str) else value
+
+
+class TranslationProjectSettingsPatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    patch: dict[str, object] = Field(default_factory=dict)
+    languages: list[str] | None = Field(default=None, min_length=1, max_length=50)
+    exceptions: dict[str, dict[str, object]] = Field(default_factory=dict, max_length=50)
+    expected_revisions: dict[str, int] | None = Field(default=None, max_length=50)
 
 
 class BranchPassageWrite(BaseModel):
@@ -479,6 +490,7 @@ PROJECT_SCHEMAS = {
         TranslationBranchesCreateRequest,
         TranslationProjectSourceUpdateRequest,
         TranslationProjectRenameRequest,
+        TranslationProjectSettingsPatchRequest,
         BranchPassageWrite,
         BranchOnBehalfAcceptedBy,
         BranchOnBehalfOf,
@@ -544,6 +556,12 @@ def translation_project_paths() -> dict:
             "patch",
             "renameTranslationProject",
             TranslationProjectRenameRequest,
+        ),
+        (
+            "/api/v1/translation-projects/{projectId}/settings/{section}",
+            "patch",
+            "patchTranslationProjectSettings",
+            TranslationProjectSettingsPatchRequest,
         ),
         (
             "/api/v1/translation-projects/{projectId}/source",
@@ -1175,6 +1193,51 @@ def register_translation_project_routes(
                 return jsonify(project_response(db, project_id, session_resource=False, compact=compact))
         except (KeyError, ValueError, RevisionConflict) as error:
             return failure(error)
+
+    @app.patch("/api/v1/translation-projects/<project_id>/settings/<section>")
+    @require_auth
+    def translation_project_settings_patch(project_id, section):
+        payload = parsed(TranslationProjectSettingsPatchRequest)
+        if not isinstance(payload, dict):
+            return payload
+        try:
+            key = services.idempotency.validate_key(request.headers.get("Idempotency-Key"))
+        except ValueError as error:
+            return error_response("idempotency_key_required", str(error), 400)
+        try:
+            with services.database.immediate_session() as db:
+                authorize(db, project_id, session_resource=False, action=ProjectAction.EDIT)
+                reservation = services.idempotency.begin(
+                    db,
+                    principal=principal(),
+                    operation_id="patchTranslationProjectSettings",
+                    idempotency_key=key,
+                    payload={"project_id": project_id, "section": section, **payload},
+                )
+                replayed = reservation.response is not None
+                if replayed:
+                    result, _status = reservation.response
+                else:
+                    result = patch_project_settings(
+                        db, services.workspace_settings,
+                        project_id=project_id, section=section, **payload,
+                    )
+                    services.idempotency.complete(
+                        db, reservation, response=result, status_code=200,
+                        resource_kind="translation_project", resource_id=project_id,
+                    )
+        except (
+            KeyError,
+            ValueError,
+            RevisionConflict,
+            IdempotencyConflict,
+            IdempotencyInProgress,
+        ) as error:
+            return failure(error)
+        response = jsonify(public_project_settings(result))
+        if replayed:
+            response.headers["Idempotency-Replayed"] = "true"
+        return response
 
     @app.patch("/api/v1/translation-projects/<project_id>")
     @require_auth

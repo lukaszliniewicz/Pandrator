@@ -1,10 +1,19 @@
 """Revision-safe forks and independent multilingual translation branches."""
 
-from typing import Annotated, Literal
+import json
+from typing import Annotated, Any, Literal
 
-from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator
+from pydantic import (
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
 
 from .common import ToolInput
+from .sessions import _SETTING_SECTIONS, _guard_settings
 
 _KEY = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
 
@@ -48,6 +57,44 @@ class CreateTranslationBranchesInput(ToolInput):
         default="summary",
         description="The updated project as pandrator_get_translation_project returns it.",
     )
+
+
+class PatchTranslationProjectSettingsInput(ToolInput):
+    """One settings merge for every language, with per-language exceptions."""
+
+    project_id: str = Field(min_length=1, max_length=80)
+    section: _SETTING_SECTIONS
+    patch: dict[str, Any] = Field(default_factory=dict)
+    idempotency_key: str = Field(pattern=_KEY)
+    languages: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=50,
+        description="Target languages to change; all of the project's languages when omitted.",
+    )
+    exceptions: dict[str, dict[str, Any]] = Field(
+        default_factory=dict,
+        description="Per language: values merged over patch, for example {\"ja\": {...}}.",
+    )
+    expected_revisions: dict[str, StrictInt] | None = Field(
+        default=None,
+        description="Per language: the section revision last read. Omit to use the current ones.",
+    )
+
+    @model_validator(mode="after")
+    def validate_values(self):
+        values = [self.patch, *self.exceptions.values()]
+        for value in values:
+            _guard_settings(value)
+        try:
+            encoded = json.dumps(values, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError) as error:
+            raise ValueError("Session settings must be finite JSON values.") from error
+        if len(encoded) > 128 * 1024:
+            raise ValueError("Session settings exceed the MCP size limit.")
+        if not any(values):
+            raise ValueError("Give at least one setting in patch or exceptions.")
+        return self
 
 
 class PreviewTranslationProjectOperationInput(ToolInput):
@@ -161,6 +208,7 @@ SESSION_BRANCH_INPUT_MODELS = (
     GetTranslationProjectInput,
     CreateTranslationProjectInput,
     CreateTranslationBranchesInput,
+    PatchTranslationProjectSettingsInput,
     PreviewTranslationProjectOperationInput,
     GetTranslationProjectOperationInput,
     ExecuteTranslationProjectOperationInput,

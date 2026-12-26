@@ -14,7 +14,8 @@ async function fixture(page: Page) {
     ['', 'text/html'],
     ['/styles.css', 'text/css'],
     ['/app.js', 'text/javascript'],
-    ['/model-groups.js', 'text/javascript']
+    ['/model-groups.js', 'text/javascript'],
+    ['/models.js', 'text/javascript']
   ]) {
     await page.route(`**/recovery${suffix}`, (route) =>
       route.fulfill({
@@ -68,6 +69,7 @@ async function fixture(page: Page) {
     estimated_disk_bytes: 0
   };
   const payloads: unknown[] = [];
+  const accepted: unknown[] = [];
   let rejectNext = true;
   let release: () => void = () => {};
   let gate = Promise.resolve();
@@ -122,10 +124,10 @@ async function fixture(page: Page) {
         });
         return;
       }
-      body = { id: 'accepted-update', kind: 'update', state: 'queued' };
-    } else if (
-      ['/v1/operations', '/v1/activity', '/v1/releases'].includes(path)
-    )
+      accepted.push({ id: 'accepted-update', kind: 'update', state: 'queued' });
+      body = accepted[0];
+    } else if (path === '/v1/operations') body = { items: accepted };
+    else if (['/v1/activity', '/v1/releases'].includes(path))
       body = { items: [] };
     await route.fulfill({ json: body });
   });
@@ -177,7 +179,7 @@ for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 950 });
       const f = await fixture(page);
       const confirm = f.dialog.getByRole('button', {
-        name: 'Apply reviewed update'
+        name: 'Apply the changes'
       });
       f.hold();
       await confirm.click();
@@ -213,7 +215,7 @@ for (const width of [1280, 390]) {
       });
       await confirm.click();
       await expect(f.dialog).not.toBeVisible();
-      await expect(page.locator('#message')).toContainText('Plan accepted.');
+      await expect(page.locator('#active-operation')).toBeVisible();
       expect(f.payloads).toEqual([expectedRequest, expectedRequest]);
       expect(f.errors).toEqual([]);
       expect(
@@ -228,14 +230,12 @@ for (const width of [1280, 390]) {
   }, info) => {
     await page.setViewportSize({ width, height: 950 });
     const f = await fixture(page);
-    await f.dialog
-      .getByRole('button', { name: 'Apply reviewed update' })
-      .click();
+    await f.dialog.getByRole('button', { name: 'Apply the changes' }).click();
     await expect(f.dialog.getByRole('alert')).toHaveText(
       'The update could not be accepted yet.'
     );
     await expect(
-      f.dialog.getByRole('button', { name: 'Apply reviewed update' })
+      f.dialog.getByRole('button', { name: 'Apply the changes' })
     ).toBeEnabled();
     await page.screenshot({
       path: info.outputPath('idle-reviewed-plan.png'),
@@ -256,9 +256,7 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 950 });
     const f = await fixture(page);
     f.hold();
-    await f.dialog
-      .getByRole('button', { name: 'Apply reviewed update' })
-      .click();
+    await f.dialog.getByRole('button', { name: 'Apply the changes' }).click();
     await expect.poll(() => f.payloads.length).toBe(1);
     try {
       await page.route('**/v1/status', (route) =>
@@ -335,7 +333,7 @@ for (const width of [1280, 390]) {
       }
     });
     const confirm = f.dialog.getByRole('button', {
-      name: 'Apply reviewed update'
+      name: 'Apply the changes'
     });
     await confirm.click();
     await expect(f.dialog.getByRole('alert')).toBeVisible();
@@ -358,7 +356,6 @@ for (const width of [1280, 390]) {
       expectedRequest
     ]);
     await expect(f.dialog).not.toBeVisible();
-    await expect(page.locator('#message')).toContainText('Plan accepted.');
     await expect(page.locator('#active-operation')).toBeVisible();
     await page.screenshot({
       path: info.outputPath('recovered-acceptance.png'),
@@ -399,9 +396,7 @@ for (const width of [1280, 390]) {
       operations.push(operation);
       await route.fulfill({ status: 202, json: operation });
     });
-    await f.dialog
-      .getByRole('button', { name: 'Apply reviewed update' })
-      .click();
+    await f.dialog.getByRole('button', { name: 'Apply the changes' }).click();
     await expect(f.dialog).not.toBeVisible();
     await page.locator('#refresh').click();
     await expect(f.review).toBeEnabled();
@@ -428,9 +423,7 @@ for (const width of [1280, 390]) {
     );
     await f.review.click();
     await expect(f.dialog).toBeVisible();
-    await f.dialog
-      .getByRole('button', { name: 'Apply reviewed update' })
-      .click();
+    await f.dialog.getByRole('button', { name: 'Apply the changes' }).click();
     await expect(f.dialog).not.toBeVisible();
     expect(attempts).toHaveLength(2);
     expect(attempts[0].key).toBeTruthy();
@@ -561,7 +554,7 @@ for (const width of [1280, 390]) {
         await expect(page.locator('#session-menu')).toBeVisible();
         await expect(f.dialog).toBeVisible();
         await expect(
-          f.dialog.getByRole('button', { name: 'Apply reviewed update' })
+          f.dialog.getByRole('button', { name: 'Apply the changes' })
         ).toBeEnabled();
         await page.keyboard.press('Escape');
         await expect(f.dialog).not.toBeVisible();

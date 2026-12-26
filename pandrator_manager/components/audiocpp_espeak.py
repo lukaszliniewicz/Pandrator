@@ -158,6 +158,11 @@ def _data_members(archive: zipfile.ZipFile) -> list[tuple[zipfile.ZipInfo, PureP
     return members
 
 
+def espeak_download_bytes(system: str) -> int:
+    asset = ESPEAK_ASSETS.get(system.casefold())
+    return int(asset.artifact.size_bytes or 0) if asset else 0
+
+
 def prepare_espeak(
     slot: Path,
     *,

@@ -1,5 +1,9 @@
 """New speech packages and Pandrator-owned segmentation contracts."""
 
+import base64
+import io
+import wave
+
 import pytest
 
 from pandrator.logic.audio_cpp_catalogue import package_metadata
@@ -253,3 +257,32 @@ def test_korean_chatterbox_uses_its_shorter_output_budget():
     assert limits["runtime_output_budget"] == {
         "value": 384, "unit": "speech_tokens", "multilingual_token_duration_ms": 40,
     }
+
+
+def test_outetts_refuses_a_recording_it_would_read_from():
+    def payload(seconds):
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as recording:
+            recording.setnchannels(1)
+            recording.setsampwidth(2)
+            recording.setframerate(8000)
+            recording.writeframes(b"\0\0" * int(8000 * seconds))
+        data = "data:audio/wav;base64," + base64.b64encode(buffer.getvalue()).decode()
+        return _build_audio_cpp_audio_payload(
+            "“Humbug!”",
+            {
+                "model": "outetts_1_0_1b_q8_0",
+                "audio_cpp_voice_ref": {"type": "base64", "data": data},
+                "audio_cpp_reference_text": "The words of the recording.",
+            },
+            {},
+        )
+
+    assert "max_tokens" not in payload(11.4).get("options", {})
+    with pytest.raises(ValueError, match="about ten seconds; this one has 13"):
+        payload(13.4)
+
+
+def test_xtts_offers_only_languages_it_can_speak():
+    languages = package_metadata("xtts_v2_gguf")["supported_languages"]
+    assert "pl" in languages and not {"zh", "zh-hans", "ja", "ko"} & set(languages)

@@ -458,6 +458,18 @@ def register_manager_routes(
     def manager_services():
         return forward("GET", "/v1/services")
 
+    @app.get("/api/v1/manager/computer")
+    @require_auth
+    def manager_computer():
+        return forward("GET", "/v1/computer")
+
+    @app.get("/api/v1/manager/updates")
+    @require_auth
+    def manager_updates():
+        refresh = "?refresh=1" if request.args.get("refresh") == "1" else ""
+        # The Manager may wait 20 seconds for the release channels.
+        return forward("GET", f"/v1/updates{refresh}", timeout=45)
+
     @app.get("/api/v1/manager/releases")
     @require_auth
     def manager_releases():

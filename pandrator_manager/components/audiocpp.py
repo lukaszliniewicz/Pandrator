@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 from ..audio_cpp_packages import (
     AUDIO_CPP_MODEL_REPOSITORY as AUDIO_CPP_MODEL_REPOSITORY,
@@ -16,7 +18,12 @@ from ..audio_cpp_packages import (
 )
 from ..context import ManagerContext
 from ..models import ComputeVariant
-from .host import compute_choices, normalized_architecture, resolve_auto_compute
+from .host import (
+    compute_choices,
+    host_meets_glibc,
+    normalized_architecture,
+    resolve_auto_compute,
+)
 
 AUDIO_CPP_VERSION = "0.9.9"
 AUDIO_CPP_RELEASE_BASE = (
@@ -29,6 +36,19 @@ AUDIO_CPP_PORT = 8060
 # narration UI caps authored segments at 8192 characters; allow compiled text
 # and normalization to grow without a second native sentence-splitting pass.
 AUDIO_CPP_SINGLE_SEGMENT_SESSION_CHARACTERS = 65536
+TOOLS_KIND = "tools"
+# The folder of a slot that holds the command-line program from the tools archive.
+TOOLS_DIRECTORY = "cli"
+# Session options every installed model of a family is given. Both values are
+# still being measured on real hardware; keep this table small and say why.
+FAMILY_SESSION_OPTIONS: dict[str, dict[str, str]] = {
+    # DramaBox used 23.2 GB of a 24 GB card and then failed for want of more;
+    # this releases each part's memory after its step.
+    "dramabox": {"dramabox.mem_saver": "true"},
+    # With a copied voice Higgs could reach its step limit on every attempt at
+    # one passage; upstream names this setting for that fault.
+    "higgs_audio_tts": {"higgs_audio_tts.reference_prefill_mode": "exact"},
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +58,8 @@ class AudioCppAsset:
     name: str
     sha256: str
     runtime_variant: ComputeVariant
+    # "tools" is a second archive of which only the command-line program and its
+    # libraries are taken, into their own folder inside the slot.
     kind: str = "runtime"
     release_base: str = AUDIO_CPP_RELEASE_BASE
     # Some platforms intentionally retain a separately pinned older runtime.
@@ -45,6 +67,10 @@ class AudioCppAsset:
     version: str = AUDIO_CPP_VERSION
     # Oldest glibc a Linux archive runs against. None for non-Linux archives.
     minimum_glibc: str | None = None
+    # Published download size; for estimates and progress, not verification.
+    size_bytes: int = 0
+    # Bytes this archive adds to the slot when only part of it is installed.
+    installed_bytes: int = 0
 
     @property
     def url(self) -> str:
@@ -233,6 +259,7 @@ ASSETS: dict[tuple[str, str, ComputeVariant], tuple[AudioCppAsset, ...]] = {
             "a5bd44b4b24f59fd2ad04f9ae9910c53ed6212cfda90ccdf045bad4fc2ad388f",
             ComputeVariant.CPU,
             minimum_glibc="2.38",
+            size_bytes=81_688_095,
         ),
     ),
     ("linux", "x86_64", ComputeVariant.VULKAN): (
@@ -241,6 +268,7 @@ ASSETS: dict[tuple[str, str, ComputeVariant], tuple[AudioCppAsset, ...]] = {
             "6c01ed5f6a6a6add1d15978ed91f4e229f0f10bbaa7f4a7eb1dd98f7ad8a4564",
             ComputeVariant.VULKAN,
             minimum_glibc="2.38",
+            size_bytes=95_517_504,
         ),
     ),
     # Best-effort Linux CUDA: upstream publishes only the
@@ -255,6 +283,20 @@ ASSETS: dict[tuple[str, str, ComputeVariant], tuple[AudioCppAsset, ...]] = {
             ComputeVariant.CUDA,
             kind="cuda_binary",
             minimum_glibc="2.35",
+            size_bytes=238_870_287,
+        ),
+        # The CUDA archive holds only the server. The command-line program that
+        # music, voice separation and word timing use comes from the portable
+        # Vulkan build (it can also run on the processor). It needs a newer C
+        # library than the server, so older systems do without it.
+        AudioCppAsset(
+            "audio-v0.9.9-bin-ubuntu-x64-vulkan-portable.tar.gz",
+            "6c01ed5f6a6a6add1d15978ed91f4e229f0f10bbaa7f4a7eb1dd98f7ad8a4564",
+            ComputeVariant.CUDA,
+            kind=TOOLS_KIND,
+            minimum_glibc="2.38",
+            size_bytes=95_517_504,
+            installed_bytes=137_424_493,
         ),
     ),
     ("windows", "x86_64", ComputeVariant.CPU): (
@@ -262,6 +304,7 @@ ASSETS: dict[tuple[str, str, ComputeVariant], tuple[AudioCppAsset, ...]] = {
             "audio-v0.9.9-bin-windows-x64-cpu-portable.zip",
             "ff5bd6f59d5ab11b765f0b1253df74da63b4edf153845d68064ddfa2decc410f",
             ComputeVariant.CPU,
+            size_bytes=42_075_187,
         ),
     ),
     ("windows", "x86_64", ComputeVariant.VULKAN): (
@@ -269,6 +312,7 @@ ASSETS: dict[tuple[str, str, ComputeVariant], tuple[AudioCppAsset, ...]] = {
             "audio-v0.9.9-bin-windows-x64-vulkan-portable.zip",
             "99e8a05111441e504b9c3df7a4f8c4a3d79abc3fd2c4ea14e50d09e11718295f",
             ComputeVariant.VULKAN,
+            size_bytes=59_411_087,
         ),
     ),
     ("windows", "x86_64", ComputeVariant.CUDA): (
@@ -277,12 +321,14 @@ ASSETS: dict[tuple[str, str, ComputeVariant], tuple[AudioCppAsset, ...]] = {
             "76410953f6097e766d4d2c7898839da9de444da4ce47e0853f9caeca9c512645",
             ComputeVariant.CUDA,
             kind="cuda_binary",
+            size_bytes=479_185_945,
         ),
         AudioCppAsset(
             "audio-v0.9.9-cudart-windows-x64-cuda12.4.zip",
             "e395a4bbbb25222abc8af420d5cc29f8dedd0795a23ee3bd675c737572338dc4",
             ComputeVariant.CUDA,
             kind="cuda_runtime",
+            size_bytes=607_273_675,
         ),
     ),
 }
@@ -369,6 +415,32 @@ def resolve_asset(
     return resolve_assets(context, requested, definition)
 
 
+def host_runs_tools(asset: AudioCppAsset) -> bool:
+    """Whether this computer's C library is new enough for the tools archive."""
+
+    return host_meets_glibc(asset.minimum_glibc)
+
+
+def tools_missing(context: ManagerContext, active: Path) -> bool:
+    """Whether an installed slot lacks the command-line program it could have."""
+
+    if context.system.strip().lower() != "linux":
+        return False
+    try:
+        receipt = json.loads((active / "install.json").read_text(encoding="utf-8"))
+        compute = ComputeVariant(receipt["effective_backend"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    key = ("linux", normalized_architecture(context.architecture), compute)
+    tools = [asset for asset in ASSETS.get(key, ()) if asset.kind == TOOLS_KIND]
+    if not tools or not all(host_runs_tools(asset) for asset in tools):
+        return False
+    return not any(
+        (folder / "audiocpp_cli").is_file()
+        for folder in (active, active / TOOLS_DIRECTORY)
+    )
+
+
 def source_markers_for(system: str) -> tuple[str, ...]:
     """Return platform-specific marker paths used by inspection and verify."""
 
@@ -411,6 +483,7 @@ def server_config(
         if package.load_options:
             entry["load_options"] = dict(package.load_options)
         session_options: dict[str, object] = dict(package.session_options or {})
+        session_options.update(FAMILY_SESSION_OPTIONS.get(package.family, {}))
         if package.family == "fish_drama3" and drama3_memory == "disk":
             session_options.update(
                 {

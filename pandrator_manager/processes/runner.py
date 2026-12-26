@@ -10,12 +10,13 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO, Mapping
+from typing import BinaryIO, Callable, Mapping
 
 import psutil
 
 from ..context import CancellationSignal, CancellationToken
 from ..errors import CancellationRequested
+from ..failures import CommandStalled
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +28,8 @@ class CommandSpec:
     output_limit_bytes: int = 2 * 1024 * 1024
     label: str = "command"
     redacted_arguments: frozenset[int] = frozenset()
+    # Stop when what ``on_tick`` returns has not changed for this long.
+    stall_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if not self.argv or not all(isinstance(value, str) and value for value in self.argv):
@@ -86,9 +89,15 @@ class CommandRunner:
         *,
         cancellation: CancellationSignal | None = None,
         base_environment: Mapping[str, str] | None = None,
+        on_tick: Callable[[], object] | None = None,
+        tick_seconds: float = 2.0,
     ) -> None:
         self.cancellation = cancellation or CancellationToken()
         self.base_environment = dict(base_environment or os.environ)
+        # Called on the calling thread while a command runs, so it needs no
+        # thread of its own and cannot outlive the command.
+        self.on_tick = on_tick
+        self.tick_seconds = tick_seconds
 
     @staticmethod
     def _popen_options() -> dict:
@@ -182,10 +191,29 @@ class CommandRunner:
         stderr_thread.start()
         deadline = started + spec.timeout_seconds
         failure: BaseException | None = None
+        next_tick = started + self.tick_seconds
+        activity: object = None
+        active_at = started
         try:
             while process.poll() is None:
+                if self.on_tick is not None and time.monotonic() >= next_tick:
+                    next_tick = time.monotonic() + self.tick_seconds
+                    try:
+                        current = self.on_tick()
+                    except Exception:
+                        logging.exception("Progress check for %s failed", spec.label)
+                    else:
+                        if current != activity:
+                            activity, active_at = current, time.monotonic()
                 if self.cancellation.requested:
                     failure = CancellationRequested()
+                    break
+                if (
+                    spec.stall_seconds is not None
+                    and self.on_tick is not None
+                    and time.monotonic() - active_at >= spec.stall_seconds
+                ):
+                    failure = CommandStalled(spec.argv, spec.stall_seconds)
                     break
                 if time.monotonic() >= deadline:
                     failure = subprocess.TimeoutExpired(

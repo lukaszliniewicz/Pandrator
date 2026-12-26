@@ -21,6 +21,7 @@ from .dubbing.text_units import (
     strip_latin_diacritics,
 )
 from .narration_packing import preserve_sentence_boundaries
+from .preparation_control import report_share
 
 CHUNK_SIZE = 20000
 CHAPTER_MARKER = "[[Chapter]]"
@@ -456,7 +457,13 @@ def preprocess_text(text: str, settings: dict, progress_callback=None) -> list[d
     if settings.get("enable_nemo_normalization", True):
         if progress_callback:
             progress_callback(0.05, "Normalizing narration text")
-        text = nemo_normalizer.normalize_text_for_tts(text, settings.get("language", "en"))
+        text = nemo_normalizer.normalize_text_for_tts(
+            text,
+            settings.get("language", "en"),
+            report=(lambda message: progress_callback(0.05, message))
+            if progress_callback
+            else None,
+        )
     if progress_callback:
         progress_callback(0.2, "Splitting narration into processing chunks")
 
@@ -691,6 +698,7 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
     chunk_contains_cjk = contains_cjk(chunk)
 
     processed_sentences = []
+    characters_done = 0
 
     for block in _split_structural_text_blocks(chunk):
         if block["type"] == "chapter":
@@ -735,6 +743,10 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
         # can return a single list for text spanning blank lines, which makes
         # the boundary impossible to recover reliably after sentence appending.
         for paragraph_index, paragraph_text in enumerate(paragraph_texts):
+            report_share(
+                characters_done / max(1, len(chunk)), "Splitting narration into processing chunks"
+            )
+            characters_done += len(paragraph_text)
             if paragraph_text.strip() == scene_gap_marker:
                 continue
 
@@ -1003,17 +1015,10 @@ def split_into_sentences(text, language, tts_service):
     # also covers audio.cpp/Qwen/Fish providers and offline Sat fallback.
     if normalized_language.startswith("zh"):
         return split_chinese_sentences(text)
-    if normalized_language == "ja":
+    if normalized_language.split("-")[0] == "ja":
         return hasami.segment_sentences(text)
 
-    if tts_service in {"XTTS", "Voxtral", "Kokoro", "Magpie", "OpenAI", "Google Gemini", "Gemini", "Custom", "OpenAI-Compatible"}:
-        if normalized_language in {"zh", "zh-cn"}:
-            return split_chinese_sentences(text)
-        elif normalized_language.startswith("ja"):
-            return hasami.segment_sentences(text)
-        else:
-            return _split_with_sentence_splitter(text, normalized_language)
-    elif tts_service == "Silero":
+    if tts_service == "Silero":
         from .tts_handler import normalize_silero_language_code
 
         normalized_silero = normalize_silero_language_code(language)
@@ -1027,7 +1032,7 @@ def split_into_sentences(text, language, tts_service):
         )
         return _split_with_sentence_splitter(text, simple_lang)
 
-    return _split_with_sentence_splitter(text, "en")
+    return _split_with_sentence_splitter(text, normalized_language)
 
 def split_chinese_sentences(text):
     positions = sorted({offset for offset, kind in natural_split_candidates(text, "zh") if kind == "sentence"})

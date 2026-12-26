@@ -159,6 +159,7 @@ from .session_branches import (
     GetTranslationProjectInput,
     ListTranslationBranchHoldsInput,
     ListTranslationBranchOutputsInput,
+    PatchTranslationProjectSettingsInput,
     ReleaseTranslationBranchHoldInput,
     RequestTranslationProjectExportBundleInput,
 )
@@ -477,6 +478,7 @@ __all__ = [
     "ReleaseTranslationBranchHoldInput",
     "ListTranslationBranchHoldsInput",
     "ListTranslationBranchOutputsInput",
+    "PatchTranslationProjectSettingsInput",
     "RequestTranslationProjectExportBundleInput",
     "SESSION_BRANCH_INPUT_MODELS",
     "GetSubtitleEvidenceRoutesInput",

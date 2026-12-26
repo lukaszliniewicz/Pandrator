@@ -60,6 +60,9 @@ token belongs to one batch and cannot submit another.
 
 ## Subtitle correction and translation
 
+A translation already approved as a file needs no run: import it as described
+in [correction and translation](correction-and-translation.md#importing-an-approved-translation).
+
 A subtitle claim identifies correction or translation and provides:
 
 - one-based `batch_ordinal` for presentation;

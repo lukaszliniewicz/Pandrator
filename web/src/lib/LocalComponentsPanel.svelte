@@ -18,18 +18,13 @@
   import ManagerPlanDialog, {
     type ManagerPlan
   } from './ManagerPlanDialog.svelte';
-  import AudioCppModelDetails from './AudioCppModelDetails.svelte';
   import type { AudioCppModelInfo } from './audio-cpp-catalogue';
-  import {
-    badgeLabelFor,
-    filterLocalGroups,
-    MODEL_CAPABILITY_OPTIONS,
-    groupLocalModels,
-    resolveLocalModels
-  } from './local-model-groups';
+  import ModelChooser from './ModelChooser.svelte';
+  import { computerFrom } from './this-computer';
   import {
     MANAGER_TERMINAL_STATES,
     managerOperationStore,
+    operationNote,
     type ManagerOperation
   } from './manager-operation-store.svelte';
 
@@ -94,6 +89,7 @@
       options?: Record<string, unknown>;
     } | null;
     inspection: Inspection;
+    compute_choices?: Array<{ value: string; resolved?: string | null }>;
   };
   type Service = {
     id: string;
@@ -158,88 +154,7 @@
   let installOptionValues = $state<Record<string, Record<string, string>>>({});
   let selectedModelIds = $state<Record<string, string[]>>({});
   let compatibilityOpen = $state(false);
-  let audioModelQuery = $state('');
-  let audioCapability = $state('');
-  let audioRecommendedOnly = $state(true);
-  let audioExpandedGroups = $state<string[]>([]);
-  let audioExpandedSubgroups = $state<string[]>([]);
-  function audioEntries(component: Component) {
-    const selected = selectedModels(component);
-    return (component.definition.models ?? [])
-      .filter(
-        (model) =>
-          !audioRecommendedOnly ||
-          !model.model_info ||
-          model.model_info.recommended_for ||
-          selected.includes(model.id)
-      )
-      .map((model) => ({ ...(model.model_info ?? {}), ...model }));
-  }
-  function audioGroups(component: Component) {
-    const installedIds = component.inspection.installed_model_ids ?? [];
-    const groups = groupLocalModels(
-      resolveLocalModels(
-        audioEntries(component),
-        selectedModels(component),
-        [],
-        {
-          installedIds
-        }
-      )
-    );
-    const query = audioModelQuery.trim();
-    return filterLocalGroups(groups, query, audioCapability);
-  }
-  function audioLeafCount(component: Component) {
-    return audioGroups(component).reduce(
-      (count, group) =>
-        count +
-        group.subgroups.reduce(
-          (inner, subgroup) => inner + subgroup.models.length,
-          0
-        ),
-      0
-    );
-  }
-  function audioSelectedKeys(component: Component) {
-    const selected = new Set(selectedModels(component));
-    const keys = new Set<string>();
-    for (const group of audioGroups(component)) {
-      for (const subgroup of group.subgroups) {
-        if (subgroup.models.some((model) => selected.has(model.id))) {
-          keys.add(`group:${group.id}`);
-          keys.add(`subgroup:${group.id}/${subgroup.id}`);
-        }
-      }
-    }
-    return keys;
-  }
-  function isAudioOpen(
-    component: Component,
-    kind: 'group' | 'subgroup',
-    key: string
-  ) {
-    if (audioModelQuery.trim() || audioCapability) return true;
-    const toggled =
-      kind === 'group' ? audioExpandedGroups : audioExpandedSubgroups;
-    const selected = audioSelectedKeys(component);
-    const selectedKey = kind === 'group' ? `group:${key}` : `subgroup:${key}`;
-    if (toggled.includes(key)) return !selected.has(selectedKey);
-    return selected.has(selectedKey);
-  }
-  function toggleAudio(kind: 'group' | 'subgroup', key: string) {
-    if (kind === 'group')
-      audioExpandedGroups = audioExpandedGroups.includes(key)
-        ? audioExpandedGroups.filter((item) => item !== key)
-        : [...audioExpandedGroups, key];
-    else
-      audioExpandedSubgroups = audioExpandedSubgroups.includes(key)
-        ? audioExpandedSubgroups.filter((item) => item !== key)
-        : [...audioExpandedSubgroups, key];
-  }
-  function audioRecord(component: Component, id: string) {
-    return (component.definition.models ?? []).find((model) => model.id === id);
-  }
+  const computer = $derived(computerFrom(appState.capabilities));
   let pendingPlan = $state<ManagerPlan | null>(null);
   const operation = $derived(managerOperationStore.operation);
   let error = $state('');
@@ -250,6 +165,9 @@
   let doctor = $state<DoctorReport | null>(null);
   let doctorBusy = $state(false);
   let releases = $state<ReleaseInventory>({ current: {}, items: [] });
+  let newerVersions = $state<Record<string, { newer: boolean | null }> | null>(
+    null
+  );
   let releaseManifest = $state<File | null>(null);
   let releaseOffline = $state(false);
   let releaseKeepStopped = $state(false);
@@ -281,7 +199,7 @@
       )
     },
     {
-      label: 'Compatibility backends',
+      label: 'Older engines',
       collapsed: true,
       muted: true,
       items: components.filter(
@@ -291,12 +209,23 @@
       )
     }
   ]);
+  // An older Manager does not say what is newer; then every installed one
+  // counts. Null is an engine taken from the newest state of its project.
   const updateCandidates = $derived(
     components.filter(
       (component) =>
         component.inspection.state === 'present' &&
-        component.definition.supported_actions.includes('update')
+        component.definition.supported_actions.includes('update') &&
+        (!newerVersions ||
+          (component.definition.id in newerVersions &&
+            newerVersions[component.definition.id].newer !== false))
     )
+  );
+  const updateKnown = $derived(
+    !newerVersions ||
+      updateCandidates.some(
+        (component) => newerVersions?.[component.definition.id]?.newer
+      )
   );
   const operationBusy = $derived(
     Boolean(operation && !MANAGER_TERMINAL_STATES.has(operation.state))
@@ -314,6 +243,13 @@
     return `${amount >= 10 || unit === 0 ? amount.toFixed(0) : amount.toFixed(1)} ${units[unit]}`;
   };
 
+  const computeName = (variant: ComputeVariant) =>
+    ({
+      cpu: 'processor',
+      cuda: 'NVIDIA graphics card (CUDA)',
+      vulkan: 'graphics card (Vulkan)'
+    })[variant as string] ?? variant.toUpperCase();
+
   const configuredCompute = (component: Component) =>
     component.desired?.compute ??
     (component.inspection.resolved?.compute as ComputeVariant | undefined) ??
@@ -321,6 +257,18 @@
 
   const selectedCompute = (component: Component) =>
     compute[component.definition.id] ?? configuredCompute(component);
+
+  const worksOnProcessor = (component: Component) => {
+    const selected = selectedCompute(component);
+    if (selected !== 'auto') return selected === 'cpu';
+    // What it would choose now; the installation may be set to something else.
+    const automatic = component.compute_choices?.find(
+      (choice) => choice.value === 'auto'
+    );
+    return (
+      (automatic?.resolved ?? component.inspection.resolved?.compute) === 'cpu'
+    );
+  };
 
   const normalizeInstallOptionValue = (
     component: Component,
@@ -374,13 +322,7 @@
     const configured = Array.isArray(raw)
       ? raw.map(String).filter((modelId) => supported.has(modelId))
       : [];
-    if (configured.length) return configured;
-    const preferred = 'qwen3_tts_1_7b_base_q8_0';
-    return supported.has(preferred)
-      ? [preferred]
-      : (component.definition.models ?? [])
-          .slice(0, 1)
-          .map((model) => model.id);
+    return configured;
   };
 
   const selectedModels = (component: Component) =>
@@ -409,18 +351,6 @@
       )
     };
   };
-
-  function toggleModel(component: Component, modelId: string) {
-    const selected = new Set(selectedModels(component));
-    if (selected.has(modelId)) selected.delete(modelId);
-    else selected.add(modelId);
-    selectedModelIds = {
-      ...selectedModelIds,
-      [component.definition.id]: (component.definition.models ?? [])
-        .map((model) => model.id)
-        .filter((id) => selected.has(id))
-    };
-  }
 
   const modelSelectionValid = (component: Component) =>
     component.definition.id !== 'audio_cpp' ||
@@ -570,6 +500,16 @@
     notice = '';
   }
 
+  async function loadNewerVersions() {
+    try {
+      newerVersions =
+        (await managerApi.updates<{ components?: typeof newerVersions }>())
+          .components ?? null;
+    } catch {
+      newerVersions = null;
+    }
+  }
+
   async function load() {
     try {
       await managerOperationStore.refresh();
@@ -592,6 +532,7 @@
       );
       services = servicePayload.items;
       releases = releasePayload;
+      void loadNewerVersions();
       const nextCompute: Record<string, ComputeVariant> = {};
       const nextInstallOptionValues: Record<
         string,
@@ -630,8 +571,7 @@
         if (current.state === 'succeeded')
           notice = 'Local component changes completed.';
         else
-          error =
-            current.error_message || `Operation ended as ${current.state}.`;
+          error = operationNote(current) || 'The changes were not completed.';
         await load();
       }
     } catch (caught) {
@@ -826,11 +766,11 @@
   async function createReleasePlan() {
     if (!appState.isAdministrator) return;
     if (!releaseManifest) {
-      error = 'Choose a signed JSON release manifest first.';
+      error = 'Choose the release file first.';
       return;
     }
     if (releaseManifest.size > 1024 * 1024) {
-      error = 'The signed release manifest exceeds the 1 MB limit.';
+      error = 'This is not a release file: it is larger than 1 MB.';
       return;
     }
     releaseBusy = true;
@@ -842,7 +782,7 @@
         Array.isArray(manifest) ||
         typeof manifest !== 'object'
       ) {
-        throw new Error('The signed release manifest must be a JSON object.');
+        throw new Error('This is not a release file.');
       }
       pendingPlan = await managerApi.releasePlan<ManagerPlan>({
         manifest: manifest as Record<string, unknown>,
@@ -948,8 +888,7 @@
       lastTerminal = terminal;
       if (current.state === 'succeeded')
         notice = 'Local component changes completed.';
-      else
-        error = current.error_message || `Operation ended as ${current.state}.`;
+      else error = operationNote(current) || 'The changes were not completed.';
       void load();
     });
     void load();
@@ -990,7 +929,9 @@
             class="animate-spin"
             size={15}
           />{:else}<RefreshCw size={15} />{/if}
-        Review updates ({updateCandidates.length})
+        {updateCandidates.length
+          ? `${updateKnown ? 'Review' : 'Look for'} updates (${updateCandidates.length})`
+          : 'Nothing to update'}
       </button>
     </div>
   </div>
@@ -1052,14 +993,9 @@
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div class="text-sm font-semibold">
-              Manager operation in progress
+              Changing your local models and services
             </div>
-            <div class="muted mt-1 text-xs">
-              {operation.state.replaceAll('_', ' ')}
-              {operation.current_task_id
-                ? ` · ${operation.current_task_id}`
-                : ''}
-            </div>
+            <div class="muted mt-1 text-xs">{operationNote(operation)}</div>
           </div>
           <button
             class="btn btn-sm btn-secondary"
@@ -1130,7 +1066,7 @@
                           {component.definition.label}
                           {#if component.definition.catalogue_role === 'compatibility'}<span
                               class="muted ml-2 text-xs font-normal"
-                              >Compatibility</span
+                              >Older engine</span
                             >{/if}
                         </div>
                         <div class="muted mt-1 text-xs">
@@ -1188,7 +1124,7 @@
 
                     {#if component.definition.compute_variants.length > 1}
                       <label class="mt-4 block text-xs font-semibold">
-                        Compute backend
+                        Use this computer's
                         <select
                           class="field"
                           value={selectedCompute(component)}
@@ -1200,28 +1136,11 @@
                           <option value="auto">Automatic</option>
                           {#each component.definition.compute_variants as variant}
                             <option value={variant}
-                              >{variant.toUpperCase()}</option
+                              >{computeName(variant)}</option
                             >
                           {/each}
                         </select>
                       </label>
-                      {#if component.definition.id === 'audio_cpp' && component.inspection.resolved?.platform === 'Linux' && selectedCompute(component) === 'cuda'}
-                        <p
-                          class="mt-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-700 dark:text-amber-300"
-                        >
-                          Pandrator's Linux CUDA archive is a best-effort build
-                          and has not yet been validated on NVIDIA hardware. If
-                          it fails, please
-                          <a
-                            href="https://github.com/lukaszliniewicz/Pandrator/issues/new"
-                            target="_blank"
-                            rel="noreferrer"
-                            class="font-semibold underline decoration-dotted underline-offset-2"
-                            >open an issue</a
-                          >
-                          with Manager diagnostics and the audio.cpp service log.
-                        </p>
-                      {/if}
                     {/if}
 
                     {#if component.definition.install_options?.length}
@@ -1264,12 +1183,10 @@
 
                     {#if component.definition.id === 'audio_cpp' && component.definition.models?.length}
                       <fieldset class="mt-4">
-                        <legend class="text-xs font-semibold">
-                          Model packages
-                        </legend>
+                        <legend class="text-xs font-semibold"> Models </legend>
                         <p class="muted mt-1 text-xs leading-relaxed">
                           Install only what you expect to use. You can add or
-                          remove packages later without changing the backend.
+                          remove models later.
                           <a
                             href="/models"
                             class="font-semibold text-[var(--accent)]"
@@ -1317,209 +1234,23 @@
                             {/if}
                           </div>
                         {/if}
-                        <div
-                          class="mt-3 flex flex-wrap items-center gap-3 text-xs"
-                        >
-                          <label
-                            >Find a package
-                            <input
-                              type="search"
-                              class="ml-2 rounded border border-[var(--line)] bg-[var(--paper)] p-2"
-                              bind:value={audioModelQuery}
-                              placeholder="Model or family"
-                            />
-                          </label>
-                          <label
-                            >Capability
-                            <select
-                              class="ml-2 rounded border border-[var(--line)] bg-[var(--paper)] p-2"
-                              bind:value={audioCapability}
-                            >
-                              <option value="">All capabilities</option>
-                              {#each MODEL_CAPABILITY_OPTIONS as option}<option
-                                  value={option.id}>{option.label}</option
-                                >{/each}
-                            </select>
-                          </label>
-                          <label class="flex items-center gap-2"
-                            ><input
-                              type="checkbox"
-                              bind:checked={audioRecommendedOnly}
-                            /> Recommended and selected packages</label
-                          >
-                          <span class="muted"
-                            >{audioLeafCount(component)} of {component
-                              .definition.models.length} packages</span
-                          >
-                        </div>
-                        <div class="mt-3 grid gap-2">
-                          {#each audioGroups(component) as group (group.id)}
-                            <section
-                              class="rounded-xl border border-[var(--line)] bg-[var(--paper)]"
-                            >
-                              <button
-                                type="button"
-                                class="flex w-full items-center gap-2 p-3 text-left text-xs font-semibold"
-                                aria-expanded={isAudioOpen(
-                                  component,
-                                  'group',
-                                  group.id
-                                )}
-                                onclick={() => toggleAudio('group', group.id)}
-                              >
-                                <ChevronDown
-                                  size={14}
-                                  class={isAudioOpen(
-                                    component,
-                                    'group',
-                                    group.id
-                                  )
-                                    ? 'rotate-180'
-                                    : ''}
-                                />
-                                <span class="min-w-0 flex-1 truncate"
-                                  >{group.label}</span
-                                >
-                                <span class="muted font-normal"
-                                  >{group.total}</span
-                                >
-                              </button>
-                              {#if isAudioOpen(component, 'group', group.id)}
-                                <div class="grid gap-2 px-3 pb-3">
-                                  {#each group.subgroups as subgroup (subgroup.id)}
-                                    {@const subgroupKey = `${group.id}/${subgroup.id}`}
-                                    {#if subgroup.label}
-                                      <button
-                                        type="button"
-                                        class="flex w-full items-center gap-2 pt-1 text-left text-xs font-semibold"
-                                        aria-expanded={isAudioOpen(
-                                          component,
-                                          'subgroup',
-                                          subgroupKey
-                                        )}
-                                        onclick={() =>
-                                          toggleAudio('subgroup', subgroupKey)}
-                                      >
-                                        <ChevronDown
-                                          size={13}
-                                          class={isAudioOpen(
-                                            component,
-                                            'subgroup',
-                                            subgroupKey
-                                          )
-                                            ? 'rotate-180'
-                                            : ''}
-                                        />
-                                        <span class="min-w-0 flex-1 truncate"
-                                          >{subgroup.label}</span
-                                        >
-                                        {#if subgroup.detail}<span
-                                            class="muted truncate font-normal"
-                                            >{subgroup.detail}</span
-                                          >{/if}
-                                      </button>
-                                    {/if}
-                                    {#if !subgroup.label || isAudioOpen(component, 'subgroup', subgroupKey)}
-                                      {#each subgroup.models as leaf (leaf.id)}
-                                        {@const model = audioRecord(
-                                          component,
-                                          leaf.id
-                                        )}
-                                        {#if model}<div
-                                            class="rounded-xl border border-[var(--line)] bg-[var(--paper)] p-3"
-                                          >
-                                            <label
-                                              class="flex items-start gap-3"
-                                            >
-                                              <input
-                                                type="checkbox"
-                                                class="mt-1"
-                                                checked={selectedModels(
-                                                  component
-                                                ).includes(model.id)}
-                                                disabled={busy}
-                                                onchange={() =>
-                                                  toggleModel(
-                                                    component,
-                                                    model.id
-                                                  )}
-                                              />
-                                              <span class="min-w-0 flex-1">
-                                                <span
-                                                  class="block text-xs font-semibold"
-                                                >
-                                                  {model.label}
-                                                  <span
-                                                    class="ml-1 rounded-full border border-[var(--line)] px-1.5 py-px text-[.62rem] font-bold uppercase"
-                                                    title={leaf.badgeReason ||
-                                                      `Package state: ${badgeLabelFor(leaf.badge)}`}
-                                                    >{badgeLabelFor(
-                                                      leaf.badge
-                                                    )}</span
-                                                  >
-                                                  {#if model.model_info?.recommended_for}<span
-                                                      class="mt-1 block font-normal text-[var(--accent)]"
-                                                      >{model.model_info
-                                                        .recommended_for}</span
-                                                    >{/if}
-                                                  {#if model.estimated_download_bytes}
-                                                    <span
-                                                      class="muted font-normal"
-                                                    >
-                                                      · {formatBytes(
-                                                        model.estimated_download_bytes
-                                                      )}
-                                                    </span>
-                                                  {/if}
-                                                </span>
-                                                {#if model.description}
-                                                  <span
-                                                    class="muted mt-1 block text-xs leading-relaxed"
-                                                  >
-                                                    {model.description}
-                                                  </span>
-                                                {/if}
-                                                {#if model.license_name}
-                                                  <span
-                                                    class="muted mt-1 block text-[.68rem] leading-relaxed"
-                                                  >
-                                                    License:
-                                                    {#if model.license_url}
-                                                      <a
-                                                        href={model.license_url}
-                                                        target="_blank"
-                                                        rel="noreferrer"
-                                                        class="underline decoration-dotted underline-offset-2"
-                                                        >{model.license_name}</a
-                                                      >
-                                                    {:else}
-                                                      {model.license_name}
-                                                    {/if}
-                                                    {#if model.usage_note}
-                                                      · {model.usage_note}{/if}
-                                                  </span>
-                                                {/if}
-                                              </span>
-                                            </label>
-                                            {#if model.model_info}<div
-                                                class="mt-3 border-t border-[var(--line)] pt-3"
-                                              >
-                                                <AudioCppModelDetails
-                                                  model={model.model_info}
-                                                />
-                                              </div>{/if}
-                                          </div>{/if}
-                                      {/each}
-                                    {/if}
-                                  {/each}
-                                </div>
-                              {/if}
-                            </section>
-                          {/each}
-                        </div>
+                        <ModelChooser
+                          packages={component.definition.models}
+                          installed={component.inspection.installed_model_ids ??
+                            []}
+                          selected={selectedModels(component)}
+                          detected={{
+                            ...computer,
+                            processorOnly: worksOnProcessor(component)
+                          }}
+                          disabled={busy}
+                          onselect={(ids) => {
+                            selectedModelIds[component.definition.id] = ids;
+                          }}
+                        />
                         {#if !modelSelectionValid(component)}
                           <p class="mt-2 text-xs font-semibold text-amber-600">
-                            Select at least one model package.
+                            Choose at least one model.
                           </p>
                         {/if}
                       </fieldset>
@@ -1600,12 +1331,11 @@
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 class="mt-1 text-xl font-semibold">
-            Diagnostics, signed updates, and uninstall
+            Checks, import and uninstall
           </h3>
           <p class="muted mt-2 max-w-3xl text-sm">
-            Diagnostics are read-only. Release manifests are verified against
-            manager-embedded project keys; this page cannot provide a trust key.
-            Host mutations remain local-only by default.
+            Check the installation, bring over an older Pandrator folder, or
+            remove Pandrator from this computer.
           </p>
         </div>
         <button
@@ -1617,7 +1347,7 @@
               class="animate-spin"
               size={15}
             />{:else}<RotateCcw size={15} />{/if}
-          Run diagnostics
+          Check the installation
         </button>
       </div>
 
@@ -1626,12 +1356,11 @@
           <div class="flex flex-wrap items-center justify-between gap-2">
             <strong
               >{doctor.healthy
-                ? 'No diagnostic errors'
-                : `${doctor.summary.error} diagnostic error(s)`}</strong
+                ? 'Nothing is broken'
+                : `${doctor.summary.error} ${doctor.summary.error === 1 ? 'problem' : 'problems'} to repair`}</strong
             >
             <span class="muted text-xs"
-              >{doctor.summary.pass} passed · {doctor.summary.warning} warnings ·
-              {doctor.summary.error} errors</span
+              >{doctor.summary.pass} checks passed</span
             >
           </div>
           <div class="mt-3 space-y-2">
@@ -1643,7 +1372,10 @@
                       class={check.status === 'error'
                         ? 'text-red-500'
                         : 'text-amber-600'}
-                      >{check.status.toUpperCase()} · {check.id}</strong
+                      title={check.id}
+                      >{check.status === 'error'
+                        ? 'Problem'
+                        : 'Worth knowing'}</strong
                     >
                     <p class="muted mt-1 text-xs">{check.message}</p>
                   </div>
@@ -1664,11 +1396,10 @@
 
       <div class="mt-4 grid gap-4 lg:grid-cols-2">
         <div class="rounded-xl border border-[var(--line)] p-4">
-          <h4 class="font-semibold">Legacy workspace migration</h4>
+          <h4 class="font-semibold">Import from the old desktop version</h4>
           <p class="muted mt-1 text-xs">
-            Inspect Qt-era state and known embedded data without changing it.
-            Only positively identified components are imported; unknown paths
-            remain untouched.
+            Finds what an older Pandrator installed and takes it over. Your
+            projects, voices and files stay where they are.
           </p>
           <button
             class="btn btn-secondary mt-4"
@@ -1679,29 +1410,24 @@
                 class="animate-spin"
                 size={15}
               />{:else}<RotateCcw size={15} />{/if}
-            Inspect legacy workspace
+            Look for an older installation
           </button>
           {#if legacy}
             <div
               class="mt-3 rounded-xl border border-[var(--line)] p-3 text-xs"
             >
               {#if !legacy.available || !legacy.report}
-                <span class="muted"
-                  >No legacy installer configuration was found.</span
-                >
+                <span class="muted">No older installation was found.</span>
               {:else}
                 <strong>
                   {legacy.report.valid
-                    ? `${legacy.report.positively_identified.length} component(s) positively identified`
-                    : 'Malformed configuration; quarantine only'}
+                    ? `Recognised: ${legacy.report.positively_identified.length} ${legacy.report.positively_identified.length === 1 ? 'component' : 'components'}`
+                    : 'Its settings file is damaged and can only be set aside'}
                 </strong>
-                <div class="muted mt-1 break-all">
-                  Digest: {legacy.report.source_digest}
-                </div>
                 {#if !legacy.report.legacy_data?.error}
                   <div class="muted mt-1">
-                    Known mutable data: {legacy.report.legacy_data
-                      ?.file_count ?? 0} file(s),
+                    Your files there: {legacy.report.legacy_data?.file_count ??
+                      0},
                     {formatBytes(legacy.report.legacy_data?.size_bytes ?? 0)}
                   </div>
                 {:else}
@@ -1711,7 +1437,7 @@
                 {/if}
                 {#if legacy.report.unknown_paths.length}
                   <div class="mt-1 text-amber-600">
-                    Unknown paths retained: {legacy.report.unknown_paths.join(
+                    Not recognised, left as they are: {legacy.report.unknown_paths.join(
                       ', '
                     )}
                   </div>
@@ -1721,7 +1447,7 @@
                 {/each}
                 {#if legacy.report.already_imported}
                   <div class="muted mt-2">
-                    This exact configuration was already imported.
+                    This installation has already been imported.
                   </div>
                 {:else}
                   <button
@@ -1730,8 +1456,8 @@
                     onclick={importLegacy}
                   >
                     {legacy.report.valid
-                      ? 'Import reviewed state'
-                      : 'Quarantine reviewed configuration'}
+                      ? 'Import it'
+                      : 'Set the damaged file aside'}
                   </button>
                 {/if}
               {/if}
@@ -1740,14 +1466,14 @@
         </div>
 
         <div class="rounded-xl border border-[var(--line)] p-4">
-          <h4 class="font-semibold">Signed product update</h4>
+          <h4 class="font-semibold">Update from a file</h4>
           <p class="muted mt-1 text-xs">
-            Current: Pandrator {releases.current.pandrator?.version ??
-              'not recorded'} · Manager {releases.current['pandrator-manager']
-              ?.version ?? 'not recorded'}
+            For a computer without a connection. Installed now: Pandrator {releases
+              .current.pandrator?.version ?? 'unknown'}, Manager {releases
+              .current['pandrator-manager']?.version ?? 'unknown'}.
           </p>
           <label class="mt-4 block text-xs font-semibold">
-            Signed JSON manifest
+            Release file (JSON, signed by the project)
             <input
               class="field"
               type="file"
@@ -1762,7 +1488,7 @@
               bind:checked={releaseOffline}
               class="mt-0.5"
             />
-            Require the exact artifact in the verified local cache
+            Use only what has already been downloaded
           </label>
           <label class="mt-2 flex items-start gap-2 text-xs">
             <input
@@ -1770,7 +1496,7 @@
               bind:checked={releaseKeepStopped}
               class="mt-0.5"
             />
-            Leave Pandrator stopped after application activation
+            Leave Pandrator stopped afterwards
           </label>
           <button
             class="btn btn-primary mt-4"
@@ -1781,18 +1507,19 @@
                 class="animate-spin"
                 size={15}
               />{:else}<Download size={15} />{/if}
-            Review signed update
+            Review this update
           </button>
         </div>
 
         <div class="rounded-xl border border-red-400/30 p-4">
           <h4 class="font-semibold">Uninstall Pandrator</h4>
           <p class="muted mt-1 text-xs">
-            Managed software and autostart are removed. User data is preserved
-            by default. The Python wheel remains controlled by pipx, uv, or pip.
+            Removes the program and what the Manager installed. Your projects
+            and recordings stay unless you choose otherwise below. If you
+            installed the Manager with pipx, uv or pip, remove it there too.
           </p>
           <label class="mt-4 block text-xs font-semibold">
-            Optional new ZIP export path on this computer
+            First save my projects as a ZIP file here (optional)
             <input
               class="field"
               bind:value={uninstallExport}
@@ -1806,7 +1533,7 @@
               bind:checked={uninstallPurge}
               class="mt-0.5"
             />
-            Permanently purge user data after any requested export
+            Also delete my projects and recordings for good
           </label>
           <button
             class="btn btn-secondary mt-4 text-red-500"

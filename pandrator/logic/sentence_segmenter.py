@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 from . import text_pipeline_cache
 from .model_acquisition import ModelAcquisitionDenied
+from .preparation_control import PreparationStopped, raise_if_stopped
 from .sentence_segmenter_assets import (
     WTPSPLIT_MODEL as WTPSPLIT_MODEL,
 )
@@ -83,6 +84,8 @@ def _get_segmenter():
 
         try:
             _SEGMENTER = _create_segmenter()
+        except PreparationStopped:
+            raise
         except ModelAcquisitionDenied as exc:
             logging.debug("wtpsplit-lite sentence segmentation is unavailable: %s", exc)
             return None
@@ -165,7 +168,10 @@ def split_text(text: str) -> list[str] | None:
             for paragraph in _PARAGRAPH_BOUNDARY_RE.split(text):
                 if not paragraph.strip():
                     continue
+                raise_if_stopped()
                 segments.extend(segment.strip() for segment in split(paragraph) if segment.strip())
+    except PreparationStopped:
+        raise
     except _SegmenterUnavailable:
         return None
     except Exception as exc:

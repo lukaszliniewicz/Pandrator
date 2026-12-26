@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 from pandrator.runtime import DataPaths
 from pandrator.web.capabilities import crispasr_install_preferences
 from pandrator.web.cli import command_serve, serve_network_profile
+from pandrator_manager.api import app as api_module
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.context import WorkspaceLayout
@@ -400,30 +401,43 @@ class RemoteRecoveryBoundaryTests(unittest.TestCase):
                 directory,
                 EndpointExposure(port=0),
             ).test_client()
+            access = {
+                "exposure": {
+                    "mode": "local",
+                    "bind_host": "127.0.0.1",
+                    "port": 18197,
+                    "public_url": None,
+                    "trusted_hosts": [],
+                    "proxy_hops": 0,
+                    "allow_insecure_remote": False,
+                }
+            }
             response = client.put(
                 "/v1/network/application",
                 headers={
                     "Authorization": f"Bearer {'n' * 43}",
                     "Idempotency-Key": "local-before-install",
                 },
-                json={
-                    "exposure": {
-                        "mode": "local",
-                        "bind_host": "127.0.0.1",
-                        "port": 18197,
-                        "public_url": None,
-                        "trusted_hosts": [],
-                        "proxy_hops": 0,
-                        "allow_insecure_remote": False,
-                    }
-                },
+                json=access,
             )
             persisted = load_network_configuration(
                 WorkspaceLayout.from_value(directory),
                 environment={},
             )
+            # The same access again is no reason to write, or to restart Pandrator.
+            with mock.patch.object(api_module, "save_network_configuration") as saved:
+                again = client.put(
+                    "/v1/network/application",
+                    headers={
+                        "Authorization": f"Bearer {'n' * 43}",
+                        "Idempotency-Key": "local-again",
+                    },
+                    json=access,
+                )
+            saved.assert_not_called()
 
         self.assertEqual(200, response.status_code, response.get_json())
+        self.assertEqual(200, again.status_code, again.get_json())
         self.assertEqual(18197, persisted.application.port)
 
 

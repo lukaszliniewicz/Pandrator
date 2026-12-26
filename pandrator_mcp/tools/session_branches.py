@@ -19,6 +19,7 @@ from ..schemas.session_branches import (
     GetTranslationProjectOperationInput,
     ListTranslationBranchHoldsInput,
     ListTranslationBranchOutputsInput,
+    PatchTranslationProjectSettingsInput,
     PreviewTranslationProjectOperationInput,
     ReleaseTranslationBranchHoldInput,
     RequestTranslationProjectExportBundleInput,
@@ -27,7 +28,7 @@ from ..schemas.session_branches import (
 from ..waits import bounded_suggestion
 from ..work_mapping import application_work_reference
 from .session_purge import _register_tool
-from .sessions import _session_projection
+from .sessions import _safe_setting_value, _session_projection
 
 
 def fork_session(runtime: McpRuntime, arguments: ForkSessionInput) -> ToolOutcome:
@@ -374,6 +375,26 @@ def list_translation_branch_outputs(
     return ToolOutcome(result={"schema_version": "1", **result})
 
 
+def patch_translation_project_settings(
+    runtime: McpRuntime,
+    arguments: PatchTranslationProjectSettingsInput,
+) -> ToolOutcome:
+    result = runtime.require_application().patch_translation_project_settings(
+        **arguments.model_dump()
+    )
+    return ToolOutcome(
+        result={
+            "schema_version": "1",
+            "project_id": arguments.project_id,
+            "section": arguments.section,
+            "languages": [
+                {**item, "changed": _safe_setting_value(item.get("changed") or {})}
+                for item in result.get("languages") or []
+            ],
+        }
+    )
+
+
 def register_session_branch_tools(
     server,
     runtime,
@@ -426,6 +447,17 @@ def register_session_branch_tools(
             "carry_source_subtitle_settings to true to copy the source's current effective settings. "
             "Run translation, voice review and generation independently in each returned session; "
             "branch runs can proceed in parallel.",
+            write_action,
+        ),
+        (
+            PatchTranslationProjectSettingsInput,
+            patch_translation_project_settings,
+            "pandrator_patch_translation_project_settings",
+            "Change settings in every language of a project",
+            "Merge one settings section into all (or the named) language projects in one step, "
+            "with exceptions per language; if one language is refused, none changes. "
+            "The answer lists per language what changed, what was already so and the new "
+            "revision. Voice (tts) settings must be changed in each language project.",
             write_action,
         ),
         (

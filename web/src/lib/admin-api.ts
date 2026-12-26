@@ -247,6 +247,11 @@ export const managerApi = {
       '/api/v1/manager/services',
       'get'
     ),
+  updates: <T>() =>
+    typedApiJson<'/api/v1/manager/updates', 'get', T>(
+      '/api/v1/manager/updates',
+      'get'
+    ),
   releases: <T>() =>
     typedApiJson<'/api/v1/manager/releases', 'get', T>(
       '/api/v1/manager/releases',

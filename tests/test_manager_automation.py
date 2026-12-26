@@ -170,13 +170,11 @@ class ManagerAutomationApiTests(unittest.TestCase):
             "Authorization": f"Bearer {access_token}",
         }
 
-        self.assertEqual(
-            200,
-            self.client.get(
-                "/v1/status",
-                headers=authorization,
-            ).status_code,
-        )
+        for path in ("/v1/status", "/v1/computer"):
+            self.assertEqual(
+                200,
+                self.client.get(path, headers=authorization).status_code,
+            )
         inspected = self.client.get(
             "/v1/automation/principal",
             headers=authorization,

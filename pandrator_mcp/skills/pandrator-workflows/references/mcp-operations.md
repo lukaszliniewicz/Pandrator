@@ -107,7 +107,9 @@ subtitles session, with pinned copies of the source text and timeline.
    returns a work handle, not the project. Poll `pandrator_get_work` to
    terminal, then read `pandrator_get_translation_project` (summary by
    default, `view="full"` on request). Add languages with
-   `pandrator_create_translation_branches`.
+   `pandrator_create_translation_branches`. Change settings in every language
+   with `pandrator_patch_translation_project_settings` (exceptions per language;
+   voice settings stay per branch).
 4. Translate, generate or export several branches at once with
    `pandrator_preview_translation_project_operation` and
    `pandrator_execute_translation_project_operation`, or work in one branch.
@@ -198,7 +200,9 @@ instead of substituting current settings. Returned origins make this explicit.
    `pandrator_update_generation_segment` for actual text, voice, or language changes,
    `pandrator_regenerate_segments` for new takes, and `pandrator_select_take`
    for selection. Timing/block changes may require
-   `pandrator_revise_speech_block_plan`; inspect its contract first.
+   `pandrator_revise_speech_block_plan`; inspect its contract first. Review a
+   speech plan with `view="review"` (times, pauses, the reason each block starts
+   there) and `doubtful_only=true` for the doubtful blocks only.
 4. Assemble the selected completed run with
    `pandrator_assemble_generation_run` and wait for it to finish.
 5. Create one `pandrator_plan_export_variant` per requested output, inspect
@@ -239,7 +243,8 @@ instead of substituting current settings. Returned origins make this explicit.
    Pass the run's `generation_run_id`; without it the export uses the
    assembly made from the active speech plan. Poll again.
 6. Locate outputs with `pandrator_list_artifacts` and deliver them with
-   `pandrator_download_artifact`. Lists return 100 rows at most; pass
+   `pandrator_download_artifact`. A large file keeps transferring after the answer. The file is there only when `state` is `completed`; otherwise call again with the same arguments.
+   Lists return 100 rows at most; pass
    `next_offset` back as `offset` for the next page. Supply an optional plain
    `filename`, not a destination path. The configured output root determines
    the destination; without one, ask the operator to set it on the MCP host.
@@ -265,7 +270,8 @@ using current audio. Keep one idempotency key and poll the returned work.
 The output preserves loudness, uses an explicit `gap_ms`, and creates audio plus
 a manifest recording chosen takes, hashes, clip boundaries and settings origins.
 It compares speech takes; separately rendered environmental SFX are excluded.
-Use the returned artifact IDs with the checked downloader for delivery.
+Use the returned artifact IDs with `pandrator_download_artifact` for delivery.
+A file is there only when its `state` is `completed`; otherwise call again.
 
 ## Automatic timing repair and history (0.14.2)
 

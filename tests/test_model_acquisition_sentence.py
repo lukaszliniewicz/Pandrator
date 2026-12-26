@@ -135,12 +135,19 @@ def test_each_missing_file_requires_a_fresh_grant_and_pins_config_to_model_snaps
     def authorize() -> None:
         authorization_calls.append(None)
 
-    def download(*, repo_id: str, filename: str, revision: str | None = None) -> str:
+    def download(
+        *,
+        repo_id: str,
+        filename: str,
+        revision: str | None = None,
+        cache_dir: Path | None = None,
+    ) -> str:
         downloads.append((repo_id, filename, revision))
         if (repo_id, filename) == (MODEL_REPOSITORY, MODEL_FILENAME):
             return str(_write(model_directory / MODEL_FILENAME))
         if (repo_id, filename) == (MODEL_REPOSITORY, "config.json"):
             assert revision == MODEL_COMMIT
+            assert cache_dir == tmp_path
             return str(_write(model_directory / "config.json"))
         if (repo_id, filename) == (TOKENIZER_REPOSITORY, TOKENIZER_FILENAME):
             return str(_write(tokenizer_path))
@@ -176,7 +183,13 @@ def test_revocation_after_first_fetch_denies_the_next_missing_file(
         if not allowed[0]:
             raise PermissionError("authorization was revoked")
 
-    def download(*, repo_id: str, filename: str, revision: str | None = None) -> str:
+    def download(
+        *,
+        repo_id: str,
+        filename: str,
+        revision: str | None = None,
+        cache_dir: Path | None = None,
+    ) -> str:
         downloads.append((repo_id, filename))
         assert revision is None
         allowed[0] = False
@@ -203,7 +216,13 @@ def test_missing_config_is_fetched_at_the_onnx_commit_and_wrong_snapshot_is_reje
         tmp_path / "models--segment-any-text--sat-12l-sm" / "snapshots" / ("c" * 40) / "config.json"
     )
 
-    def download(*, repo_id: str, filename: str, revision: str | None = None) -> str:
+    def download(
+        *,
+        repo_id: str,
+        filename: str,
+        revision: str | None = None,
+        cache_dir: Path | None = None,
+    ) -> str:
         downloads.append((repo_id, filename, revision))
         return str(_write(other_config))
 

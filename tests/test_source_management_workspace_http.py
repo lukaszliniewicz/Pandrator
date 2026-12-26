@@ -265,6 +265,10 @@ def test_llm_plan_receipt_rechecks_run_after_model_resolution(library, monkeypat
         "pandrator.web.speech_plan_preparation.resolve_speech_model",
         lambda *_a, **_kw: "synthetic/model",
     )
+    monkeypatch.setattr(
+        "pandrator.web.speech_plan_preparation.speech_preparation_resource_keys",
+        lambda *_a, **_kw: [f"session:{sid}", "service:llm"],
+    )
     accepted = body(client.post(url, json=values, headers=request_headers))
     assert accepted["status"] == "queued" and accepted["synthesis_started"] is False
 

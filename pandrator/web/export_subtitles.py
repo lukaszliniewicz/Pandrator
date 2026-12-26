@@ -21,6 +21,11 @@ _SUBTITLE_OVERLAP_LIMIT = 100
 _SUBTITLE_ISSUE_LIMIT = 50
 
 
+def captions_exact(item: Any) -> bool:
+    """Whether a subtitle file was approved as it is and must not be laid out again."""
+    return bool((item.metadata_json or {}).get("captions_exact"))
+
+
 def subtitle_profile(
     settings: dict[str, Any], provenance: dict[str, Any] | None,
     *, language: str = "", language_origin: str = "unknown/historical_snapshot",

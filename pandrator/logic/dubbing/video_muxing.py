@@ -553,6 +553,7 @@ def build_replace_video_audio_command(
     audio_bitrate: str = "192k",
     shortest: bool = True,
     audio_language: str = "",
+    audio_filters: str = "",
 ) -> list[str]:
     """Build the FFmpeg command for replacing a video's audio stream.
 
@@ -581,6 +582,8 @@ def build_replace_video_audio_command(
     ]
     if str(audio_codec or "aac").strip().lower() == "aac":
         command.extend(["-b:a", str(audio_bitrate or "192k")])
+    if audio_filters:
+        command.extend(["-af", audio_filters])
     command.extend(audio_language_metadata(audio_language))
     command.extend(["-movflags", "+faststart"])
     if shortest:

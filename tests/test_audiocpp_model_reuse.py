@@ -91,6 +91,17 @@ def test_cross_device_fallback_is_a_private_copy(package):
         assert digest(source) == digest(copied)
 
 
+def test_a_disposable_source_is_moved_where_links_are_refused(package):
+    kept, target, definition = package
+    with mock.patch("pandrator_manager.components.audiocpp_reuse.os.link",
+                    side_effect=OSError(errno.EPERM, "no links here")):
+        assert reuse_verified_package(
+            kept, target, definition, digest, lambda: None, disposable=True
+        ) == "move"
+    assert all(path.is_file() for path in definition.required_paths(target))
+    assert not any(path.exists() for path in definition.required_paths(kept / "models"))
+
+
 def test_unexpected_link_failure_is_not_silently_ignored(package):
     active, target, definition = package
     with mock.patch("pandrator_manager.components.audiocpp_reuse.os.link",
@@ -112,3 +123,37 @@ def test_first_install_does_not_try_to_reuse(package):
     _, target, definition = package
     assert reuse(None, target, definition) is None
     assert not target.exists()
+
+
+def test_two_versions_that_share_a_file_are_both_reused(package):
+    active, target, definition = package
+    other = replace(
+        definition,
+        id="fixture_small",
+        files=("small.gguf", definition.files[1]),
+        sha256=(hashlib.sha256(b"small model").hexdigest(), definition.sha256[1]),
+    )
+    other.required_paths(active / "models")[0].write_bytes(b"small model")
+    assert reuse(active, target, definition) == "hardlink"
+    assert reuse(active, target, other) == "hardlink"
+    assert all(path.is_file() for path in other.required_paths(target))
+
+
+def test_an_interrupted_move_leaves_the_kept_download_whole(package):
+    active, target, definition = package
+    asked = []
+
+    def check_cancelled():
+        asked.append(1)
+        if len(asked) == 4:  # Two looks at the files, then one move.
+            raise InterruptedError
+
+    with (
+        mock.patch.object(os, "link", side_effect=OSError(errno.EPERM, "no links here")),
+        pytest.raises(InterruptedError),
+    ):
+        reuse_verified_package(
+            active, target, definition, digest, check_cancelled, disposable=True
+        )
+    assert all(path.is_file() for path in definition.required_paths(active / "models"))
+    assert not any(path.exists() for path in definition.required_paths(target))

@@ -5,12 +5,14 @@ import logging
 import multiprocessing
 import os
 import re
+import tempfile
 import threading
 import time
 from collections.abc import Callable
 from importlib import metadata
 
 from . import text_pipeline_cache
+from .preparation_control import PreparationStopped, raise_if_stopped
 
 NEMO_TEXT_NORMALIZATION_LANGUAGES = frozenset(
     {
@@ -51,6 +53,21 @@ NEMO_LANGUAGE_ALIASES = {
     "spanish (v3)": "es",
     "french (v3)": "fr",
     "indic (v3)": "hi",
+}
+
+_LANGUAGE_NAMES = {
+    "ar": "Arabic",
+    "de": "German",
+    "en": "English",
+    "es": "Spanish",
+    "fr": "French",
+    "hi": "Hindi",
+    "hu": "Hungarian",
+    "hy": "Armenian",
+    "it": "Italian",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "pt": "Portuguese",
 }
 
 _CHAPTER_MARKER = "[[Chapter]]"
@@ -119,7 +136,13 @@ def is_nemo_normalization_supported(language: str) -> bool:
     return normalize_nemo_language(language) is not None
 
 
-def _get_cache_dir() -> str:
+def _get_cache_dir(language: str) -> str:
+    """The folder with one language's grammars.
+
+    NeMo gives some of them another language's file names: Hindi's verbalizer
+    is called English, Japanese's tagger Chinese. In a shared folder one
+    language would read by the other's rules.
+    """
     configured = str(os.environ.get("PANDRATOR_NEMO_CACHE_DIR") or "").strip()
     if configured:
         cache_dir = os.path.abspath(os.path.expanduser(configured))
@@ -128,6 +151,7 @@ def _get_cache_dir() -> str:
         if not cache_root:
             cache_root = os.path.join(os.path.expanduser("~"), ".cache")
         cache_dir = os.path.join(cache_root, "nemo_text_processing")
+    cache_dir = os.path.join(cache_dir, language)
 
     os.makedirs(cache_dir, exist_ok=True)
     return cache_dir
@@ -140,13 +164,79 @@ def _create_normalizer(language: str):
         input_case=_NORMALIZER_OPTIONS["input_case"],
         lang=language,
         deterministic=_NORMALIZER_OPTIONS["deterministic"],
-        cache_dir=_get_cache_dir(),
+        cache_dir=_get_cache_dir(language),
         overwrite_cache=False,
         post_process=_NORMALIZER_OPTIONS["post_process"],
     )
 
 
-def _get_normalizer(language: str):
+def _grammars_built(language: str) -> bool:
+    """Whether the cache folder already holds this language's grammars."""
+    return any(
+        name.endswith(".far")
+        and not name.endswith(("_verbalizer.far", "_post_processing.far"))
+        for name in os.listdir(_get_cache_dir(language))
+    )
+
+
+def _write_grammars(language: str, directory: str) -> None:
+    """The child process's work: build a language's grammars into a folder."""
+    _exit_with_parent()
+    os.environ["PANDRATOR_NEMO_CACHE_DIR"] = directory
+    _create_normalizer(language)
+
+
+def _build_grammars_in_child(language: str) -> None:
+    """Build grammars in another process, so this one keeps running.
+
+    NeMo's compilation holds the interpreter lock for most of its half minute,
+    which stalls every other thread, database writes included. The files appear
+    in the cache folder only when the child has finished them all. If the child
+    fails, the caller builds them itself.
+    """
+    try:
+        cache_dir = _get_cache_dir(language)
+        with tempfile.TemporaryDirectory(prefix=".building-", dir=cache_dir) as staging:
+            child = multiprocessing.get_context("spawn").Process(
+                target=_write_grammars, args=(language, staging)
+            )
+            child.start()
+            try:
+                while child.exitcode is None:
+                    child.join(0.5)
+                    raise_if_stopped()
+            except PreparationStopped:
+                child.terminate()
+                child.join()
+                raise
+            if child.exitcode != 0:
+                logging.warning(
+                    "Building the '%s' reading rules in another process failed "
+                    "(exit code %s); building them here.",
+                    language,
+                    child.exitcode,
+                )
+                return
+            built = os.path.join(staging, language)
+            for name in os.listdir(built):
+                os.replace(os.path.join(built, name), os.path.join(cache_dir, name))
+    except PreparationStopped:
+        raise
+    except Exception as exc:
+        logging.warning(
+            "Could not build the '%s' reading rules in another process (%s); "
+            "building them here.",
+            language,
+            exc,
+        )
+
+
+def _get_normalizer(language: str, report: Callable[[str], None] | None = None):
+    """The loaded normaliser for a language, or ``None`` when NeMo cannot load.
+
+    ``report`` is told when the grammars have to be built first, and again
+    when that is over.
+    """
     with _NORMALIZER_LOCK:
         if language in _NORMALIZER_CACHE:
             return _NORMALIZER_CACHE[language]
@@ -155,7 +245,19 @@ def _get_normalizer(language: str):
             return None
 
         try:
+            first_build = not _grammars_built(language)
+            if first_build:
+                if report is not None:
+                    report(
+                        f"Preparing the reading rules for {_LANGUAGE_NAMES[language]}. "
+                        "This happens once and takes up to a minute."
+                    )
+                _build_grammars_in_child(language)
             normalizer = _create_normalizer(language)
+            if first_build and report is not None:
+                report("Normalizing narration text")
+        except PreparationStopped:
+            raise
         except Exception as exc:
             _FAILED_AT[language] = time.monotonic()
             logging.warning(
@@ -211,6 +313,8 @@ def _normalize_body_segment(normalize_core: Callable[[str], str], body: str) -> 
 
     try:
         normalized = normalize_core(core)
+    except PreparationStopped:
+        raise
     except _NormalizerUnavailable:
         return body
     except Exception as exc:
@@ -347,15 +451,29 @@ def _answers_in_workers(
     ]
     answers: dict[str, tuple[bool, str]] = {}
     try:
-        with concurrent.futures.ProcessPoolExecutor(
+        pool = concurrent.futures.ProcessPoolExecutor(
             max_workers=workers,
             mp_context=multiprocessing.get_context("spawn"),
             initializer=_worker_start,
             initargs=(language,),
-        ) as pool:
+        )
+        finished = False
+        try:
             futures = {pool.submit(_worker_normalize, task): task for task in tasks}
-            for future in concurrent.futures.as_completed(futures):
-                answers.update(zip(futures[future], future.result(), strict=True))
+            waiting = set(futures)
+            while waiting:
+                done, waiting = concurrent.futures.wait(
+                    waiting, timeout=0.5, return_when=concurrent.futures.FIRST_COMPLETED
+                )
+                for future in done:
+                    answers.update(zip(futures[future], future.result(), strict=True))
+                raise_if_stopped()
+            finished = True
+        finally:
+            # A cancelled preparation does not wait for passages under way.
+            pool.shutdown(wait=finished, cancel_futures=True)
+    except PreparationStopped:
+        raise
     except Exception as exc:
         logging.warning(
             "NeMo text normalization could not use worker processes (%s); "
@@ -379,7 +497,10 @@ def _cache_identity(language: str) -> dict[str, object] | None:
 
 
 def _core_normalizer(
-    language: str, answered: dict[str, tuple[bool, str]], normalizer=None
+    language: str,
+    answered: dict[str, tuple[bool, str]],
+    normalizer=None,
+    report: Callable[[str], None] | None = None,
 ) -> Callable[[str], str]:
     """NeMo's answer for a core: a worker's, or computed here.
 
@@ -401,7 +522,7 @@ def _core_normalizer(
             raise _WorkerFailure(value)
         if not looked_up:
             looked_up = True
-            loaded = _get_normalizer(language)
+            loaded = _get_normalizer(language, report)
         if loaded is None:
             raise _NormalizerUnavailable(language)
         return _call_normalizer(loaded, core)
@@ -409,12 +530,15 @@ def _core_normalizer(
     return compute
 
 
-def normalize_text_for_tts(text: str, language: str) -> str:
+def normalize_text_for_tts(
+    text: str, language: str, report: Callable[[str], None] | None = None
+) -> str:
     """Convert written text to spoken form while preserving Pandrator structure.
 
     The cores the cache does not hold are normalised in worker processes
     when there are many of them; the pass that builds the text is the same
-    either way, and so is its answer.
+    either way, and so is its answer. ``report`` hears about a first build
+    of the language's grammars.
     """
     nemo_language = normalize_nemo_language(language)
     if not text or nemo_language is None:
@@ -436,7 +560,7 @@ def normalize_text_for_tts(text: str, language: str) -> str:
         if cache is not None and digest is not None:
             missing = [core for core in missing if not cache.holds(digest, core)]
         else:
-            normalizer = _get_normalizer(nemo_language)
+            normalizer = _get_normalizer(nemo_language, report)
             if normalizer is None:
                 return text
         answered: dict[str, tuple[bool, str]] = {}
@@ -445,10 +569,10 @@ def normalize_text_for_tts(text: str, language: str) -> str:
             # The grammars are loaded (and on the first run compiled into the
             # cache folder) here first, so the workers only read them.
             if normalizer is None:
-                normalizer = _get_normalizer(nemo_language)
+                normalizer = _get_normalizer(nemo_language, report)
             if normalizer is not None:
                 answered = _answers_in_workers(nemo_language, missing, workers)
-        compute = _core_normalizer(nemo_language, answered, normalizer)
+        compute = _core_normalizer(nemo_language, answered, normalizer, report)
         normalize_core = compute
         if cache is not None and digest is not None:
             kept, kept_digest = cache, digest
@@ -459,6 +583,7 @@ def normalize_text_for_tts(text: str, language: str) -> str:
             normalize_core = cached
 
         for protected_piece in pieces:
+            raise_if_stopped()
             if protected_piece == _CHAPTER_MARKER or protected_piece.lstrip("\r\n") == "":
                 output.append(protected_piece)
                 continue

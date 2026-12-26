@@ -380,3 +380,140 @@ def test_scoped_mcp_configuration_reaches_backend_without_unrelated_discovery(ap
     assert saved["idempotency_key"] == "scoped-configuration"
     assert saved["value"]["speed"] == 0.9
     assert saved["value"]["provider_switch_reviewed"] is True
+
+
+def managed_audio_cpp(services, monkeypatch, installed, *, default):
+    """A managed audio.cpp whose Manager reports these models on disk."""
+    catalogue = services["tts_catalogue"]
+    monkeypatch.setattr(catalogue.manager_bridge, "descriptor_path", "present")
+    monkeypatch.setattr(
+        catalogue.manager_bridge,
+        "inventory",
+        lambda: {
+            "components": [
+                {
+                    "definition": {"id": "audio_cpp"},
+                    "inspection": {"state": "present", "installed_model_ids": installed},
+                }
+            ],
+            "services": [{"id": "tts.audio_cpp", "endpoint": "http://127.0.0.1:8060"}],
+        },
+    )
+    with services["database"].session() as session:
+        workspace_id = initial_personal_workspace(session).id
+        session.add(
+            WorkspaceSetting(
+                workspace_id=workspace_id,
+                key="services.tts",
+                value_json={
+                    "provider_configs": [
+                        {
+                            "id": "audio_cpp",
+                            "adapter": "audio_cpp",
+                            "connection_mode": "managed_local",
+                            "default_model": default,
+                            "models": [default],
+                        }
+                    ]
+                },
+                revision=1,
+            )
+        )
+    return catalogue
+
+
+INSTALLED = ["supertonic_3_orig", "higgs_audio_tts_4b_q8_0"]
+MUSIC = "stable_audio_3_small_sfx_q8_0"
+
+
+def configure_through_app(client, model):
+    from pandrator_mcp.errors import PandratorMcpError
+    from pandrator_mcp.schemas import ConfigureTtsInput
+    from pandrator_mcp.tools.e2e import configure_tts
+
+    class Accepted(Exception):
+        """The model passed the check; the settings are read after it."""
+
+    application = Mock()
+    application.get_session_settings.side_effect = Accepted
+
+    def tts_catalog(**kwargs):
+        payload = client.get(f"/api/v1/services/tts/audio_cpp?model={kwargs['model']}").get_json()
+        return {**{k: v for k, v in payload.items() if k != "service"}, "services": [payload["service"]]}
+
+    application.tts_catalog.side_effect = tts_catalog
+    application.list_voices.return_value = {"items": []}
+    runtime = SimpleNamespace(require_application=lambda: application)
+    try:
+        configure_tts(
+            runtime,
+            ConfigureTtsInput(
+                session_id="session-1",
+                service_id="audio_cpp",
+                model=model,
+                expected_revision=1,
+                idempotency_key="installed-model-1",
+            ),
+        )
+    except PandratorMcpError as error:
+        return error
+    except Accepted:
+        return None
+    raise AssertionError("the settings were never read")
+
+
+def test_installed_models_are_known_without_a_refresh(app_case, monkeypatch):
+    client, _headers, services = app_case
+    catalogue = managed_audio_cpp(
+        services, monkeypatch, [*INSTALLED, MUSIC], default=INSTALLED[0]
+    )
+    monkeypatch.setattr(catalogue.providers, "enrich_catalog", Mock(side_effect=AssertionError))
+
+    for view in ("full", "compact"):
+        snapshot, _ = catalogue.snapshot(service_ids=["audio_cpp"], include_profiles=False, view=view)
+        service = snapshot["services"][0]
+        assert set(service["models"]) == set(INSTALLED)
+        assert {row["id"] for row in service["model_catalog"]} >= set(INSTALLED)
+        assert "_installed_model_ids" not in service
+    assert configure_through_app(client, INSTALLED[1]) is None
+    refused = configure_through_app(client, BREEZE)
+    assert refused is not None and "not advertised" in str(refused)
+
+
+def test_a_kept_discovery_still_wins_and_installed_models_follow_it(app_case, monkeypatch):
+    client, _headers, services = app_case
+    catalogue = managed_audio_cpp(services, monkeypatch, INSTALLED, default=INSTALLED[0])
+    clock = [100.0]
+    monkeypatch.setattr("pandrator.web.tts_catalogue_service.monotonic", lambda: clock[0])
+    monkeypatch.setattr(catalogue.providers, "health", lambda _service: TtsHealth(True, True))
+    monkeypatch.setattr(
+        tts_handler,
+        "get_audio_cpp_model_catalog",
+        Mock(return_value=[{"id": BREEZE, "task": "vdes", "loaded": False}]),
+    )
+    monkeypatch.setattr(tts_handler, "get_audio_cpp_voice_catalog", lambda *_a, **_k: [])
+
+    catalogue.snapshot(refresh=True, service_ids=["audio_cpp"], include_profiles=False)
+    kept, _ = catalogue.snapshot(service_ids=["audio_cpp"], include_profiles=False)
+    assert kept["services"][0]["models"] == [BREEZE]
+
+    clock[0] += 400.0
+    assert configure_through_app(client, INSTALLED[1]) is None
+
+
+def test_an_external_audio_cpp_ignores_the_manager_inventory(app_case, monkeypatch):
+    _client, _headers, services = app_case
+    catalogue = services["tts_catalogue"]
+    configure_old_native(services)
+    monkeypatch.setattr(
+        catalogue.manager_bridge,
+        "inventory",
+        lambda: {
+            "components": [
+                {"definition": {"id": "audio_cpp"}, "inspection": {"installed_model_ids": INSTALLED}}
+            ],
+            "services": [],
+        },
+    )
+    snapshot, _ = catalogue.snapshot(service_ids=["audio_cpp"], include_profiles=False)
+    assert snapshot["services"][0]["models"] == ["old_model"]

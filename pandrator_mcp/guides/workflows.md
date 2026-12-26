@@ -53,7 +53,9 @@ inspect-first sequence:
 10. Review generation runs and artifacts. Create one typed export plan per
     requested output variant, execute it, and poll it to terminal.
 11. Download requested immutable artifacts to the approved local output root
-    and report both artifact IDs and local paths.
+    and report both artifact IDs and local paths. A file is there only when the
+    download's `state` is `completed`; otherwise call again with the same
+    arguments.
 
 Planning and execution are separate on purpose. A plan becomes stale when a
 relevant session, source, setting, provider, or selected artifact changes.
@@ -79,7 +81,9 @@ and STT settings before suggesting exactly one next action. The procedure is
 ordered as source setup, STT settings, transcript or caption timing, media-edit
 preparation, passive whole-recording proposal, human/model review, and render;
 it can optionally finish by downloading the sole current `media_edit_media`
-artifact, or by listing candidates when selection is ambiguous.
+artifact, or by listing candidates when selection is ambiguous. The file is
+there only when the download's `state` is `completed`; otherwise call again with
+the same arguments.
 
 If no suitable session exists, create one with `workflow_kind=media_edit`;
 `edit_media` is a supported included-stage value. Then either attach sources

@@ -21,6 +21,7 @@ from pandrator.logic.tts_retry import (
     TtsRetryBudget,
     TtsRetryBudgetExceeded,
     TtsRetryGate,
+    classify_audio_cpp_error,
     current_retry_budget,
     make_retry_scope_key,
     retry_budget_scope,
@@ -809,3 +810,41 @@ def test_shared_gate_wait_is_cancellation_responsive():
     )
     gate.publish_429(key, 30)
     assert gate.wait_for_admission(key, cancel_event=cancelled) is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "messages"),
+    [
+        (
+            "unchanging",
+            [
+                "unsupported FireRedTTS3 Base language tag: de",
+                "unknown FireRedTTS3 Base request option: max_tokens",
+                "AudioVAE encoder sample capacity exceeded",
+                "session requires speaker reference audio, not a cached voice id",
+                "BreezeTTS clone requires reference_text",
+                "Supertonic unicode indexer has no entry for codepoint 8222",
+            ],
+        ),
+        (
+            "memory",
+            [
+                "failed to allocate MOSS-TTS-Local backbone step graph",
+                "BWE backend buffer allocation failed",
+                "CUDA out of memory",
+                "vk::Device::allocateMemory: ErrorOutOfDeviceMemory",
+            ],
+        ),
+        (
+            "draw",
+            [
+                "generation reached max_tokens",
+                "stopped before an audio end token",
+            ],
+        ),
+        ("", ["All models are busy", ""]),
+    ],
+)
+def test_audio_cpp_error_messages_are_sorted_by_what_to_do(kind, messages):
+    for message in messages:
+        assert classify_audio_cpp_error(message) == kind, message

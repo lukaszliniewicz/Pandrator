@@ -15,9 +15,12 @@ from .idempotency import IdempotencyService
 from .schemas import SubtitlePassageReviewRequest, SubtitleReviewRequest
 from .subtitle_attribution import attribution_from_principal
 from .subtitle_review import (
-    PreparedSubtitleReview,
     SubtitleReviewService,
     cleanup_review_publications,
+)
+from .subtitle_translation_import import (
+    prepare_translation_import,
+    publish_translation_import,
 )
 
 
@@ -50,15 +53,45 @@ class SubtitleReviewMutationService:
         principal: Principal,
         idempotency_key: str | None,
     ) -> SubtitleMutationResult:
+        request_payload = {
+            "session_id": session_id,
+            "stage": stage,
+            **payload.model_dump(mode="json", exclude={"dry_run"}),
+        }
+        # Absent from older requests, whose stored retry hashes must still match.
+        if request_payload["translation_of_artifact_id"] is None:
+            del request_payload["translation_of_artifact_id"]
+        else:
+            if stage != "translation" or payload.source_artifact_id is not None:
+                raise ValueError(
+                    "translation_of_artifact_id is for importing into the translation "
+                    "stage, without source_artifact_id."
+                )
+            source_id = str(payload.translation_of_artifact_id)
+            return self._save(
+                operation_id="saveSubtitleReview",
+                principal=principal,
+                idempotency_key=idempotency_key,
+                request_payload=request_payload,
+                dry_run=payload.dry_run,
+                prepare=lambda: prepare_translation_import(
+                    self.review,
+                    session_id,
+                    [item.model_dump() for item in payload.segments],
+                    expected_revision=payload.expected_revision,
+                    source_artifact_id=source_id,
+                    dry_run=payload.dry_run,
+                    attribution=attribution_from_principal(principal),
+                ),
+                publish=lambda session, prepared, paths: publish_translation_import(
+                    self.review, session, prepared, paths
+                ),
+            )
         return self._save(
             operation_id="saveSubtitleReview",
             principal=principal,
             idempotency_key=idempotency_key,
-            request_payload={
-                "session_id": session_id,
-                "stage": stage,
-                **payload.model_dump(mode="json", exclude={"dry_run"}),
-            },
+            request_payload=request_payload,
             dry_run=payload.dry_run,
             prepare=lambda: self.review.prepare_review(
                 session_id,
@@ -132,7 +165,8 @@ class SubtitleReviewMutationService:
         idempotency_key: str | None,
         request_payload: dict[str, Any],
         dry_run: bool,
-        prepare: Callable[[], PreparedSubtitleReview | dict[str, Any]],
+        prepare: Callable[[], Any],
+        publish: Callable[[Any, Any, list[Path]], dict[str, Any]] | None = None,
     ) -> SubtitleMutationResult:
         session_id = str(request_payload["session_id"])
         if not dry_run and idempotency_key is not None:
@@ -179,9 +213,9 @@ class SubtitleReviewMutationService:
                 if reservation is not None and reservation.response is not None:
                     result, status_code = reservation.response
                     return SubtitleMutationResult(result, status_code, replayed=True)
-                result = self.review.publish_prepared_review_in_session(
-                    session, prepared, published_paths,
-                )
+                result = (
+                    publish or self.review.publish_prepared_review_in_session
+                )(session, prepared, published_paths)
                 if reservation is not None:
                     self.idempotency.complete(
                         session,

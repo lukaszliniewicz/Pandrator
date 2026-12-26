@@ -37,7 +37,7 @@ from .preflight import long_for_windows
 from .releases.bundles import validate_release_bundle
 from .state import ManagerStore
 from .state.migrations import MIGRATIONS
-from .supervisor import ProcessSupervisor
+from .supervisor import READ_WAIT_SECONDS, ProcessSupervisor
 from .tls import CA_ENVIRONMENT_KEYS, select_ca_bundle
 
 _STALE_TRANSACTION_SECONDS = 24 * 60 * 60
@@ -335,7 +335,8 @@ class ManagerDoctor:
             slots = self.store.release_slots(product)
             pointer, error = _read_json(pointer_path)
             if pointer is None:
-                status = "error" if accepted or slots else "warning"
+                # Not installed yet is a state, not a problem.
+                status = "error" if accepted or slots else "pass"
                 yield _check(
                     f"release.{product}.pointer",
                     "release",
@@ -516,7 +517,7 @@ class ManagerDoctor:
                 "Live supervisor diagnostics are unavailable in offline mode.",
             )
             return
-        services = self.supervisor.snapshot()
+        services = self.supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)
         if not services:
             yield _check(
                 "service.supervisor",
@@ -530,7 +531,11 @@ class ManagerDoctor:
             # Slow to answer is not broken: the supervisor waits for it, and a
             # repair would not help.
             slow = health is not None and health.state == HealthState.DEGRADED
-            if not slow and service.desired_running and (
+            # An engine may install itself at its first start, for many minutes.
+            starting = health is not None and health.state == HealthState.STARTING
+            if starting:
+                status = "pass"
+            elif not slow and service.desired_running and (
                 health is None or health.state != HealthState.HEALTHY
             ):
                 status = "error"
@@ -552,7 +557,9 @@ class ManagerDoctor:
                 "service",
                 status,
                 (
-                    f"Managed service {service.id} is consistent with its desired state."
+                    f"Managed service {service.id} is starting."
+                    if starting
+                    else f"Managed service {service.id} is consistent with its desired state."
                     if status == "pass"
                     else f"Managed service {service.id} is slow to answer."
                     if slow

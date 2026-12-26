@@ -242,6 +242,8 @@ def list_generation_segments(
             options[key] = value
     if arguments.view != "full":
         options["view"] = arguments.view
+    if arguments.doubtful_only:
+        options["doubtful_only"] = True
     if arguments.operation == "full":
         options["operation"] = "full"
     if arguments.around_ordinal is not None or arguments.source_cue_id is not None:

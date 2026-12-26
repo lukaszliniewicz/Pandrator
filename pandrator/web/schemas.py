@@ -409,6 +409,15 @@ class SubtitleSegmentInput(StrictModel):
 
 class SubtitleReviewRequest(StrictModel):
     source_artifact_id: str | None = None
+    translation_of_artifact_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description=(
+            "Translation stage only: the source-language captions these captions "
+            "translate. The captions are then stored exactly as given."
+        ),
+    )
     expected_source_hash: str | None = Field(default=None, min_length=1, max_length=128)
     expected_revision: int = Field(ge=0)
     segments: list[SubtitleSegmentInput] = Field(min_length=1)

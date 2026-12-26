@@ -514,3 +514,94 @@ def test_an_old_attempts_release_leaves_the_retried_attempts_claim(queue):
         claim = unit.get(ResourceClaim, "service:tts:xtts")
         assert claim is not None
         assert claim.lease_generation == retried.lease_generation
+
+
+def _projects(database, *names):
+    sessions = SessionService(database)
+    return [sessions.create(name).id for name in names]
+
+
+def _waited(database, job_id, minutes):
+    with database.immediate_session() as unit:
+        unit.get(Job, job_id).created_at = utcnow() - timedelta(minutes=minutes)
+
+
+def _claim_all(jobs, count):
+    claimed = []
+    for _ in range(count):
+        job = jobs.claim("main")
+        assert job is not None
+        claimed.append(job.id)
+        jobs.complete(job.id, "main", {}, lease_generation=job.lease_generation)
+    return claimed
+
+
+def test_quick_work_goes_before_long_work_that_is_waiting(queue):
+    jobs, database = queue
+    dutch, german, french = _projects(database, "Dutch", "German", "French")
+    jobs.enqueue("generation.run", session_id=dutch)
+    running = jobs.claim("main")
+    assert running is not None and running.session_id == dutch
+    long = jobs.enqueue("generation.run", session_id=german)
+    short = jobs.enqueue("text.prepare", session_id=french)
+    assert short.quick and not long.quick
+    # The running job keeps its place; only the waiting order changes.
+    assert jobs.get(running.id).status == "running"
+    assert _claim_all(jobs, 2) == [short.id, long.id]
+
+
+def test_a_job_that_has_waited_fifteen_minutes_is_not_overtaken(queue):
+    jobs, database = queue
+    first, second, third = _projects(database, "One", "Two", "Three")
+    long = jobs.enqueue("generation.run", session_id=first)
+    later = jobs.enqueue("generation.run", session_id=second)
+    short = jobs.enqueue("text.prepare", session_id=third)
+    _waited(database, long.id, 16)
+    assert _claim_all(jobs, 3) == [long.id, short.id, later.id]
+
+
+def test_quick_work_never_overtakes_its_own_project(queue):
+    jobs, database = queue
+    first, second = _projects(database, "Own", "Other")
+    other = jobs.enqueue("generation.run", session_id=second)
+    older = jobs.enqueue("generation.assemble", session_id=first)
+    short = jobs.enqueue("text.prepare", session_id=first)
+    assert _claim_all(jobs, 3) == [other.id, older.id, short.id]
+
+
+def test_quick_work_waits_for_an_occupied_card_without_blocking_others(queue):
+    jobs, database = queue
+    first, second = _projects(database, "Card", "No card")
+    owner = hold(jobs, ["gpu:default"])
+    long = jobs.enqueue("generation.run", session_id=first)
+    short = jobs.enqueue("text.prepare", session_id=second, resource_keys=["gpu:0"])
+    chosen = jobs.claim("main")
+    assert chosen is not None and chosen.id == long.id
+    assert jobs.get(short.id).attempts == 0
+    jobs.release_resources(owner.id, "holder", lease_generation=owner.lease_generation)
+    chosen = jobs.claim("second")
+    assert chosen is not None and chosen.id == short.id
+
+
+def test_speech_preparation_runs_beside_a_voice_run(queue):
+    from pandrator.web.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
+
+    jobs, database = queue
+    dutch, german, french = _projects(database, "Voicing", "Cloud model", "Local model")
+    owner = hold(jobs, [f"session:{dutch}", "gpu:default"])
+    local = jobs.enqueue(
+        "speech.prepare", session_id=french,
+        resource_keys=[f"session:{french}", "service:llm", "gpu:default"],
+    )
+    cloud = jobs.enqueue(
+        "speech.prepare", session_id=german,
+        resource_keys=[f"session:{german}", "service:llm"],
+    )
+    chosen = jobs.claim("main.delivery", kinds=DELIVERY_LANE_JOB_KINDS)
+    assert chosen is not None and chosen.id == cloud.id
+    jobs.complete(chosen.id, "main.delivery", {}, lease_generation=chosen.lease_generation)
+    # A model on this machine waits for the card, as speech does.
+    assert jobs.claim("main.delivery", kinds=DELIVERY_LANE_JOB_KINDS) is None
+    jobs.release_resources(owner.id, "holder", lease_generation=owner.lease_generation)
+    chosen = jobs.claim("main.delivery", kinds=DELIVERY_LANE_JOB_KINDS)
+    assert chosen is not None and chosen.id == local.id

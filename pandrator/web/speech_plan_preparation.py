@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import models as m
 from .credentials import is_sensitive_field
@@ -42,6 +43,34 @@ def resolve_speech_model(
     return model
 
 
+def speech_preparation_resource_keys(
+    services, session_id: str, model: str
+) -> list[str]:
+    """What the job holds: its project, the language model and maybe the card.
+
+    It runs beside voice generation, so a model served by this machine claims
+    the card as local speech does.
+    """
+    llm_settings, _model = build_llm_settings(
+        services.database, services.paths, requested_model=model, session_id=session_id,
+    )
+    keys = [f"session:{session_id}", "service:llm"]
+    if _model_runs_here(llm_settings, model):
+        keys.append("gpu:default")
+    return keys
+
+
+def _model_runs_here(llm_settings: Any, model: str) -> bool:
+    """Whether the provider inference would call for this model is local."""
+    from pandrator.logic import llm_handler
+
+    details = llm_handler._resolve_model_request_details(model, llm_settings)
+    host = urlsplit(str(details["request_overrides"].get("api_base") or "")).hostname
+    if host:
+        return host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+    return details["provider_key"] == "ollama"
+
+
 def enqueue_speech_preparation(
     services,
     session,
@@ -54,6 +83,7 @@ def enqueue_speech_preparation(
     model: str,
     guard: str,
     selected_artifact_id: str,
+    resource_keys: list[str],
 ) -> dict[str, Any]:
     """Reserve one worker job inside the route's idempotent write transaction."""
     from sqlalchemy import select
@@ -95,7 +125,7 @@ def enqueue_speech_preparation(
             "model": model,
         },
         session_id=session_id,
-        resource_keys=[f"session:{session_id}"],
+        resource_keys=resource_keys,
     )
     job.payload_json = {**job.payload_json, "job_id": job.id}
     session.flush()
@@ -179,6 +209,14 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
     )
     if resolved_model != model:
         raise RevisionConflict("The queued speech optimization model is no longer available.")
+    if _model_runs_here(llm_settings, model):
+        with handlers.database.session() as session:
+            claimed = session.get_one(m.Job, job_id).resource_keys_json or []
+        if "gpu:default" not in claimed:
+            raise RevisionConflict(
+                "The language model changed while the job waited and now runs on this "
+                "computer. Prepare the speech plan again."
+            )
     plans: dict[int, dict[str, Any]] = {}
     captured_usage: dict[str, dict[str, Any]] = {}
 

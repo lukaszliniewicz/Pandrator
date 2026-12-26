@@ -263,6 +263,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
             "text_field": "spoken", "boundary_flags": False,
             "audio_version_side": "before", "take_history": "selected",
             "segment_ids": ["segment-1", "segment-2"], "operation": "full",
+            "doubtful_only": True,
         }
         replacement_database, replacement_settings = object(), object()
         with patch.object(self.generation, "database", replacement_database), patch.object(

@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import ClassVar
 from unittest import mock
 
+from pandrator.logic import graphics_card
 from pandrator.web import capabilities
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
@@ -19,7 +20,7 @@ class GpuCapabilityTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertEqual(
                     expected,
-                    capabilities._device("fixture", vram_mb=raw, source="fixture")["vram_mb"],
+                    graphics_card._device("fixture", vram_mb=raw, source="fixture")["vram_mb"],
                 )
 
     def test_linux_drm_probe_reads_amd_vram(self):
@@ -31,10 +32,10 @@ class GpuCapabilityTests(unittest.TestCase):
             (device / "device").write_text("0x67df\n", encoding="ascii")
             (device / "mem_info_vram_total").write_text(str(8 * 1024 * 1024 * 1024), encoding="ascii")
 
-            with mock.patch.object(capabilities.sys, "platform", "linux"), mock.patch.object(
-                capabilities, "_linux_pci_name", return_value="AMD Radeon RX 480"
+            with mock.patch.object(graphics_card.sys, "platform", "linux"), mock.patch.object(
+                graphics_card, "_linux_pci_name", return_value="AMD Radeon RX 480"
             ):
-                devices = capabilities._probe_linux_drm(root)
+                devices = graphics_card._probe_linux_drm(root)
 
         self.assertEqual(1, len(devices))
         self.assertEqual("AMD Radeon RX 480", devices[0]["name"])
@@ -42,14 +43,14 @@ class GpuCapabilityTests(unittest.TestCase):
         self.assertEqual("0x67df", devices[0]["device_id"])
 
     def test_probe_gpu_merges_linux_drm_memory_with_vulkan_identity(self):
-        drm = capabilities._device(
+        drm = graphics_card._device(
             "AMD GPU (0x67df)",
             vendor_id="0x1002",
             device_id="0x67df",
             vram_mb=8192,
             source="linux-drm",
         )
-        vulkan = capabilities._device(
+        vulkan = graphics_card._device(
             "AMD Radeon RX 480 Graphics (RADV POLARIS10)",
             vendor_id="0x1002",
             device_id="0x67df",
@@ -57,14 +58,14 @@ class GpuCapabilityTests(unittest.TestCase):
             apis=["vulkan"],
         )
 
-        with mock.patch.object(capabilities.sys, "platform", "linux"), mock.patch.object(
-            capabilities, "_probe_nvidia_smi", return_value=[]
+        with mock.patch.object(graphics_card.sys, "platform", "linux"), mock.patch.object(
+            graphics_card, "_probe_nvidia_smi", return_value=[]
         ), mock.patch.object(
-            capabilities, "_probe_linux_drm", return_value=[drm]
-        ), mock.patch.object(capabilities, "_probe_windows_video_controllers", return_value=[]), mock.patch.object(
-            capabilities, "_probe_macos_displays", return_value=[]
-        ), mock.patch.object(capabilities, "_probe_vulkan", return_value=[vulkan]):
-            result = capabilities.probe_gpu()
+            graphics_card, "_probe_linux_drm", return_value=[drm]
+        ), mock.patch.object(graphics_card, "_probe_windows_video_controllers", return_value=[]), mock.patch.object(
+            graphics_card, "_probe_macos_displays", return_value=[]
+        ), mock.patch.object(graphics_card, "_probe_vulkan", return_value=[vulkan]):
+            result = graphics_card.probe_gpu()
 
         self.assertTrue(result["available"])
         self.assertEqual(1, len(result["devices"]))
@@ -72,6 +73,7 @@ class GpuCapabilityTests(unittest.TestCase):
         self.assertEqual("AMD Radeon RX 480 Graphics (RADV POLARIS10)", device["name"])
         self.assertEqual("AMD", device["vendor"])
         self.assertEqual(8192, device["vram_mb"])
+        self.assertIs(False, device["integrated"])
         self.assertEqual(["linux-drm", "vulkan"], device["sources"])
         self.assertEqual(["vulkan"], device["apis"])
 
@@ -89,10 +91,10 @@ GPU1:
     deviceName         = llvmpipe (LLVM 22.1.8, 256 bits)
 """
         completed = mock.Mock(stdout=summary)
-        with mock.patch.object(capabilities.shutil, "which", return_value="vulkaninfo"), mock.patch.object(
-            capabilities.subprocess, "run", return_value=completed
+        with mock.patch.object(graphics_card.shutil, "which", return_value="vulkaninfo"), mock.patch.object(
+            graphics_card.subprocess, "run", return_value=completed
         ):
-            devices = capabilities._probe_vulkan()
+            devices = graphics_card._probe_vulkan()
 
         self.assertEqual(1, len(devices))
         self.assertEqual("AMD", devices[0]["vendor"])
@@ -129,12 +131,12 @@ GPU1:
             '{"Name":"AMD Radeon RX 480","PNPDeviceID":"PCI\\\\VEN_1002&DEV_67DF","AdapterRAM":4293918720}]'
         )
         completed = mock.Mock(stdout=payload)
-        with mock.patch.object(capabilities.os, "name", "nt"), mock.patch.object(
-            capabilities, "_probe_windows_display_devices", return_value=[]
+        with mock.patch.object(graphics_card.os, "name", "nt"), mock.patch.object(
+            graphics_card, "_probe_windows_display_devices", return_value=[]
         ), mock.patch.object(
-            capabilities.shutil, "which", return_value="powershell"
-        ), mock.patch.object(capabilities.subprocess, "run", return_value=completed):
-            devices = capabilities._probe_windows_video_controllers()
+            graphics_card.shutil, "which", return_value="powershell"
+        ), mock.patch.object(graphics_card.subprocess, "run", return_value=completed):
+            devices = graphics_card._probe_windows_video_controllers()
 
         self.assertEqual(1, len(devices))
         self.assertEqual("AMD Radeon RX 480", devices[0]["name"])
@@ -163,6 +165,19 @@ class CapabilityCacheTests(unittest.TestCase):
             "transcribe_voice": False,
         },
     }
+
+    def test_an_engine_the_manager_installed_counts_as_installed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = prepare_web_test_data_root(Path(directory) / "data")
+            before = capabilities.probe_stable_capabilities(paths)["services"]
+            marker = Path(directory) / "services" / "kokoro" / "current.json"
+            marker.parent.mkdir(parents=True)
+            marker.write_text("{}", encoding="utf-8")
+            after = capabilities.probe_stable_capabilities(paths)["services"]
+
+        self.assertFalse(before["kokoro"])
+        self.assertTrue(after["kokoro"])
+        self.assertFalse(after["xtts"])
 
     def test_api_reuses_stable_probe_and_force_refreshes_explicitly(self):
         with tempfile.TemporaryDirectory() as directory:

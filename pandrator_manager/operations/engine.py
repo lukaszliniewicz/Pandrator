@@ -6,8 +6,9 @@ import logging
 import queue
 import sqlite3
 import threading
+import time
 from _thread import RLock as RLockType
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from typing import Any
 from ..components import ComponentRegistry
 from ..context import ManagerContext
 from ..errors import CancellationRequested, ManagerError
+from ..failures import explain
 from ..model_maintenance import (
     ensure_application_quiescent_for_model_maintenance,
     plan_touches_audio_cpp,
@@ -35,6 +37,94 @@ from .contracts import OperationTaskContext
 from .handlers import FilesystemTaskHandler
 
 PRODUCT_COMPONENT = "pandrator"
+# A running task's reports are stored at most this often, or per full percent.
+PROGRESS_INTERVAL_SECONDS = 2.0
+
+
+class _TaskProgress:
+    """Turn a task's own fraction into the operation's progress and store it."""
+
+    def __init__(
+        self,
+        engine: "OperationEngine",
+        operation: OperationRecord,
+        records: list[OperationTaskRecord],
+        task_id: str,
+    ) -> None:
+        self.engine = engine
+        self.operation = operation
+        weights = _task_weights(record.task for record in records)
+        total = sum(weights.values()) or 1
+        left_out = engine._left_out(operation)
+        done = sum(
+            weights[record.task.id]
+            for record in records
+            if record.task.id != task_id
+            and (
+                record.state == TaskState.SUCCEEDED
+                or record.task.component_id in left_out
+            )
+        )
+        self.base = done / total
+        self.share = weights.get(task_id, 1) / total
+        self.stored_at = 0.0
+        self.stored_percent = int(operation.progress * 100)
+        self.stored_phase = ""
+
+    def __call__(self, fraction: float | None, detail: str | None) -> None:
+        operation = self.operation
+        if fraction is not None:
+            reached = self.base + self.share * min(max(fraction, 0.0), 1.0)
+            operation.progress = max(operation.progress, min(reached, 1.0))
+        operation.detail = detail[:300] if detail else None
+        now = time.monotonic()
+        percent = int(operation.progress * 100)
+        # What is being done stands before the colon, how far it is after it.
+        # A new phase may last minutes without another report.
+        phase = (operation.detail or "").partition(":")[0]
+        if (
+            now - self.stored_at < PROGRESS_INTERVAL_SECONDS
+            and percent == self.stored_percent
+            and phase == self.stored_phase
+        ):
+            return
+        operation.updated_at = self.engine._now()
+        try:
+            self.engine.store.update_operation(operation)
+        except sqlite3.OperationalError:
+            # Showing progress is never worth failing a download for.
+            logging.warning("Could not store progress for %s", operation.id)
+            return
+        self.stored_at = now
+        self.stored_percent = percent
+        self.stored_phase = phase
+
+
+def _task_weights(tasks: Iterable[TaskSpec]) -> dict[str, int]:
+    """How much of an operation each task is, by the bytes it brings.
+
+    Pandrator and the engines with a Python of their own bring most of theirs
+    when they first start. The estimate is with the task that fetches their
+    source, which takes seconds, and the bar stood at its end from then on.
+    """
+
+    tasks = tuple(tasks)
+    weights = {
+        task.id: max(1, task.estimated_download_bytes + task.estimated_disk_bytes)
+        for task in tasks
+    }
+    starts = {
+        task.component_id: task.id
+        for task in tasks
+        if task.kind in {"validate_service", "start_application"}
+    }
+    for task in tasks:
+        start = starts.get(task.component_id)
+        if task.kind == "stage_component" and start is not None:
+            later = weights[task.id] * 9 // 10
+            weights[task.id] -= later
+            weights[start] += later
+    return weights
 
 
 class _StoreCancellation:
@@ -190,6 +280,7 @@ class OperationEngine:
                     )
             operation.state = OperationState.QUEUED
             operation.current_task_id = None
+            operation.detail = None
             operation.updated_at = self._now()
             self.store.update_operation(operation)
             self.context.event_sink.emit(
@@ -430,6 +521,9 @@ class OperationEngine:
             return False
         operation = execution.operation
         payload = self._error_payload(error)
+        explained = explain(error, folder=self.context.layout.root)
+        if explained is not None:
+            payload["explanation"] = explained.explanation
         left_out = {
             **self._left_out(operation),
             **{component_id: payload for component_id in sorted(failed)},
@@ -528,11 +622,18 @@ class OperationEngine:
             component_id=record.task.component_id,
         )
         result: dict = {}
+        execution.report_progress = _TaskProgress(
+            self,
+            operation,
+            self.store.operation_tasks(operation.id),
+            record.task.id,
+        )
         try:
             result = self.task_handler.execute(execution, record.task)
             if self.fault_injector is not None:
                 self.fault_injector(operation, record.task, result)
         except Exception as error:
+            operation.detail = None
             finished = self._now()
             self.store.update_operation_task(
                 operation.id,
@@ -554,6 +655,7 @@ class OperationEngine:
                 component_id=record.task.component_id,
             )
             raise
+        operation.detail = None
         finished = self._now()
         self.store.update_operation_task(
             operation.id,
@@ -577,14 +679,7 @@ class OperationEngine:
         original_records: list[OperationTaskRecord],
     ) -> None:
         current = self.store.operation_tasks(operation.id)
-        weights = {
-            record.task.id: max(
-                1,
-                record.task.estimated_download_bytes
-                + record.task.estimated_disk_bytes,
-            )
-            for record in original_records
-        }
+        weights = _task_weights(record.task for record in original_records)
         total = sum(weights.values()) or 1
         left_out = self._left_out(operation)
         completed = sum(
@@ -593,7 +688,7 @@ class OperationEngine:
             if record.state == TaskState.SUCCEEDED
             or record.task.component_id in left_out
         )
-        operation.progress = min(1.0, completed / total)
+        operation.progress = max(operation.progress, min(1.0, completed / total))
         operation.updated_at = self._now()
         self.store.update_operation(operation)
         self._event(
@@ -707,6 +802,13 @@ class OperationEngine:
         cancelled: bool,
     ) -> None:
         error_payload = self._error_payload(cause)
+        failure = operation.recovery.get("failure")
+        if failure is None:
+            explained = explain(cause, folder=self.context.layout.root)
+            if explained is not None:
+                failure = {"explanation": explained.explanation, "retry": explained.retry}
+        kept = {} if failure is None else {"failure": failure}
+        operation.detail = None
         operation.state = OperationState.ROLLING_BACK
         operation.error_code = (
             "cancelled" if cancelled else str(error_payload["code"])
@@ -714,6 +816,7 @@ class OperationEngine:
         operation.error_message = str(error_payload["message"])
         operation.recovery = {
             **operation.recovery,
+            **kept,
             "rollback_cause": error_payload,
             "rollback_cancelled": cancelled,
         }
@@ -779,7 +882,7 @@ class OperationEngine:
         operation.current_task_id = None
         operation.finished_at = self._now()
         operation.updated_at = operation.finished_at
-        operation.recovery = {"rollback_errors": rollback_errors}
+        operation.recovery = {**kept, "rollback_errors": rollback_errors}
         if rollback_errors:
             operation.state = OperationState.RECOVERY_REQUIRED
         else:

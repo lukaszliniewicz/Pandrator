@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import event, insert, inspect, select, text
+from sqlalchemy import MetaData, Table, event, insert, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
 from pandrator.web import storage_admission as core
@@ -44,13 +44,16 @@ def database(tmp_path: Path) -> Iterator[Database]:
 
 def _job(database: Database, job_id: str, *, seconds: float = 60) -> StorageJobLease:
     lease = StorageJobLease(job_id, f"owner-{job_id}", 1)
-    # A Core insert names only these columns, so it also works on a pinned
-    # predecessor schema that lacks columns later migrations add to jobs.
+    now = datetime.now(UTC)
+    # The table as this database has it: a pinned predecessor schema lacks the
+    # columns later migrations add to jobs, and the model would name them all.
+    jobs = Table("jobs", MetaData(), autoload_with=database.engine)
     with database.session() as unit:
-        unit.execute(insert(Job).values(
+        unit.execute(insert(jobs).values(
             id=job_id, kind="synthetic", workspace_id="workspace", status="running",
+            payload_json={}, resource_keys_json=[], progress=0.0, attempts=0, max_attempts=1,
             lease_owner=lease.owner_id, lease_generation=lease.generation,
-            lease_expires_at=datetime.now(UTC) + timedelta(seconds=seconds),
+            lease_expires_at=now + timedelta(seconds=seconds), created_at=now, updated_at=now,
         ))
     return lease
 

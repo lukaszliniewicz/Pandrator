@@ -116,7 +116,7 @@ def test_validate_request_canonical_defaults_and_resolved_seed(monkeypatch):
 def test_validate_request_requires_seed_and_rejects_unknown_or_fixed_overrides():
     with pytest.raises(ValueError, match="seed is required"):
         sfx.validate_request({"prompt": "Wind"})
-    with pytest.raises(ValueError, match="Unknown Stable Audio SFX request field"):
+    with pytest.raises(ValueError, match="field Pandrator does not know"):
         sfx.validate_request({"prompt": "Wind", "seed": 1, "device": "cuda"})
     with pytest.raises(ValueError, match="model_id must be"):
         sfx.validate_request({"prompt": "Wind", "seed": 1, "model_id": "other"})

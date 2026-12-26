@@ -71,6 +71,42 @@ def _reap(process: subprocess.Popen) -> None:
         pass
 
 
+def notify_desktop(title: str, message: str) -> bool:
+    """Show a desktop notification where the system has a program for it."""
+
+    if sys.platform == "darwin":
+        program = shutil.which("osascript")
+        command = [
+            program,
+            "-e",
+            "on run argv",
+            "-e",
+            "display notification (item 1 of argv) with title (item 2 of argv)",
+            "-e",
+            "end run",
+            message,
+            title,
+        ]
+    else:
+        program = shutil.which("notify-send")
+        command = [program, "--app-name=Pandrator", title, message]
+    if program is None:
+        return False
+    try:
+        process = subprocess.Popen(
+            [str(part) for part in command],
+            env=host_process_environment(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        return False
+    threading.Thread(target=_reap, args=(process,), daemon=True).start()
+    return True
+
+
 def open_desktop_url(url: str) -> bool:
     """Open an HTTP(S) URL without passing bundled libraries to the desktop."""
 

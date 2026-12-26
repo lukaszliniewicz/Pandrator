@@ -126,12 +126,7 @@ def test_glibc_floor_script_reports_none_for_an_archive_without_elf(tmp_path, ca
 
 EXCLUDED_PACKAGES = (
     "chotu_tts_v0_3_f32",
-    *(
-        f"gradium_phonon_40m_{language}_q8_0"
-        for language in (
-            "ar", "fi", "fr", "hi", "it", "ja", "ko", "multilingual", "nl", "no", "pl", "sv",
-        )
-    ),
+    "longcat_audiodit2_nar_3_5b_dmdr_f16",
     "qwen3_tts_0_6b_customvoice_bf16",
     "qwen3_tts_0_6b_customvoice_q8_0",
     "yue2_rs_ftw_4_6b_bf16",
@@ -196,9 +191,10 @@ def test_yue2_ftw_carries_its_makers_licence():
 
 
 def test_phonon_40m_checkpoints_carry_their_own_licence_and_languages():
-    # The catalogue lists them though they are not offered, so its licence and
-    # language filters must not inherit the English 31m checkpoint's values.
+    # The family's own values are the English 31m checkpoint's, which allows
+    # commercial use.
     from pandrator.logic.audio_cpp_catalogue import catalogue_page, package_metadata
+    from pandrator.logic.preset_voice_metadata import preset_voice_info
 
     expected = {
         "gradium_phonon_40m_fr_q8_0": ["fr"],
@@ -213,6 +209,12 @@ def test_phonon_40m_checkpoints_carry_their_own_licence_and_languages():
         assert "phonon-40m" in metadata["license"]["url"]
         assert sorted(metadata["supported_languages"]) == languages
         assert sorted(metadata["language_support"]["languages"]) == languages
+    french = preset_voice_info("gradium_phonon", "gradium_phonon_40m_fr_q8_0", "default")
+    assert (french["language_code"], french["supported_languages"]) == ("fr", ["fr"])
+    several = preset_voice_info(
+        "gradium_phonon", "gradium_phonon_40m_multilingual_q8_0", "default"
+    )
+    assert several["multilingual"] and several["language_code"] == ""
     english = package_metadata("gradium_phonon_31m_en_q8_0")
     assert english["license"]["name"] == "Apache-2.0"
     assert english["supported_languages"] == ["en"]

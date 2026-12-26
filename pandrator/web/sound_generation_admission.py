@@ -78,7 +78,7 @@ def prepare_generation(
     canonical = audio_cpp_sfx.validate_request(raw_request, resolved_seed=0)
     if request.seed is None:
         canonical.pop("seed")
-    audio_cpp_sfx.require_backend(settings, canonical["backend"])
+    audio_cpp_sfx.require_request_backend(settings, canonical)
     identity = audio_cpp_sfx.request_runtime_identity(settings, canonical)
     return PreparedSoundGeneration(
         request_template=deepcopy(canonical),

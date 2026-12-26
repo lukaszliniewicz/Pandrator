@@ -115,6 +115,16 @@ class TextPreprocessorTests(unittest.TestCase):
         self.assertEqual(result, ["One.", "Two."])
         legacy_split.assert_called_once_with("One. Two.", "en")
 
+    @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text", return_value=None)
+    def test_the_fallback_knows_the_abbreviations_of_the_text_whoever_reads_it(self, _split_text):
+        text = "Spotkał m.in. prof. Nowaka i dr. Kowalskiego. Potem wyszedł."
+        for service in ("XTTS", "audio_cpp", "Qwen3 TTS", "Azure Speech"):
+            with self.subTest(service):
+                self.assertEqual(
+                    ["Spotkał m.in. prof. Nowaka i dr. Kowalskiego.", "Potem wyszedł."],
+                    split_into_sentences(text, "pl", service),
+                )
+
     @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text")
     def test_sentence_packing_rejoins_neural_clause_cuts_before_testing_fit(self, split_text):
         first = "A lantern warmed the small kitchen while rain tapped on the old windows through the quiet evening."
@@ -538,7 +548,7 @@ class TextPreprocessorTests(unittest.TestCase):
 
         sentences = preprocess_text("It costs $12. Continue.", settings)
 
-        normalize_text.assert_called_once_with("It costs $12. Continue.", "en")
+        normalize_text.assert_called_once_with("It costs $12. Continue.", "en", report=None)
         split_text.assert_called_once_with("It costs twelve dollars. Continue.")
         self.assertEqual(sentences[0]["original_sentence"], "It costs twelve dollars.")
 

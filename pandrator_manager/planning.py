@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import difflib
 import hashlib
 import json
 import re
@@ -11,6 +12,8 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .audio_cpp_inventory import still_offered
+from .audio_cpp_packages import unknown_models_message
 from .components import ComponentRegistry
 from .components.audiocpp import SUPPORTED_MODEL_IDS
 from .context import ManagerContext
@@ -27,6 +30,7 @@ from .models import (
     TaskSpec,
 )
 from .preflight import HostPreflight
+from .sizes import _approximate_size
 
 
 class PlannerValidationError(ValueError):
@@ -35,23 +39,6 @@ class PlannerValidationError(ValueError):
     def __init__(self, message: str) -> None:
         bounded_message = " ".join(str(message).split())[:2_000]
         super().__init__(bounded_message or "The requested plan is invalid.")
-
-
-def _approximate_size(value: int) -> str:
-    """Format a byte count like the Manager page, or name an unknown size."""
-
-    if not value:
-        return "an unknown amount"
-    units = ("B", "KB", "MB", "GB", "TB")
-    amount = float(value)
-    index = 0
-    while amount >= 1024 and index < len(units) - 1:
-        amount /= 1024
-        index += 1
-    formatted = (
-        f"{amount:.0f}" if amount >= 10 or index == 0 else f"{amount:.1f}"
-    )
-    return f"{formatted} {units[index]}"
 
 
 def _model_refresh_confirmations(
@@ -141,7 +128,7 @@ class Planner:
                 self.registry.definition(component_id)
             except KeyError:
                 raise PlannerValidationError(
-                    f"Unknown component: {component_id}."
+                    self._unknown_component(component_id)
                 ) from None
         requested_present = [
             component_id
@@ -155,6 +142,30 @@ class Planner:
         except ValueError as error:
             raise PlannerValidationError(str(error)) from error
         return normalized
+
+    def _unknown_component(self, name: str) -> str:
+        """Say what was probably meant: a model's name, or a misspelt component."""
+
+        message = f"Unknown component: {name}."
+        known = [definition.id for definition in self.registry.definitions()]
+        close = difflib.get_close_matches(name.casefold(), known, n=1, cutoff=0.75)
+        if close:
+            return f"{message} Did you mean {close[0]}?"
+
+        def plain(value: str) -> str:
+            return re.sub(r"[^a-z0-9]", "", value.casefold())
+
+        wanted = plain(name)
+        if len(wanted) >= 3 and "audio_cpp" in known:
+            for model in self.registry.definition("audio_cpp").models:
+                if plain(model.id).startswith(wanted):
+                    label = model.label.removesuffix(" GGUF")
+                    return (
+                        f"{message} {label} is a model of audio_cpp: use "
+                        f"--component audio_cpp --model {model.id}."
+                    )
+        close = difflib.get_close_matches(name.casefold(), known, n=1)
+        return f"{message} Did you mean {close[0]}?" if close else message
 
     @staticmethod
     def _validated_model_ids(
@@ -184,10 +195,8 @@ class Planner:
             )
         unsupported = [item for item in value if item not in supported]
         if unsupported:
-            supported_values = ", ".join(sorted(supported))
             raise PlannerValidationError(
-                "audio.cpp only supports these model package IDs: "
-                f"{supported_values}; unsupported selection: {unsupported!r}."
+                unknown_models_message(unsupported, supported)
             )
         return list(value)
 
@@ -225,6 +234,30 @@ class Planner:
             )
         return list(value)
 
+    @staticmethod
+    def _without_withdrawn_models(
+        normalized: dict[str, DesiredComponentState], saved: list[str]
+    ) -> dict[str, DesiredComponentState]:
+        """Drop chosen models that were saved before they were withdrawn."""
+
+        state = normalized.get("audio_cpp")
+        chosen = state.options.get("models") if state is not None else None
+        withdrawn = set(saved) - set(still_offered(saved))
+        if (
+            state is None
+            or not isinstance(chosen, list)
+            or not all(isinstance(model_id, str) for model_id in chosen)
+            or not withdrawn.intersection(chosen)
+        ):
+            return normalized
+        models: list[str] = []
+        for model_id in chosen:
+            models.extend(
+                still_offered([model_id]) if model_id in withdrawn else [model_id]
+            )
+        options = {**state.options, "models": list(dict.fromkeys(models))}
+        return {**normalized, "audio_cpp": state.model_copy(update={"options": options})}
+
     def _normalize_audio_cpp_model_options(
         self,
         normalized: dict[str, DesiredComponentState],
@@ -242,6 +275,11 @@ class Planner:
         """
 
         supported: set[str] = set(SUPPORTED_MODEL_IDS)
+        persisted_state = (persisted_desired or {}).get("audio_cpp")
+        saved = persisted_state.options.get("models") if persisted_state else None
+        if isinstance(saved, list):
+            normalized = self._without_withdrawn_models(normalized, saved)
+            saved = still_offered(saved)
         for component_id, state in normalized.items():
             options = state.options
             model_keys = {"models", "add_models"}.intersection(options)
@@ -281,17 +319,11 @@ class Planner:
             source="installed",
             allow_empty=True,
         )
-        persisted_state = (
-            persisted_desired.get("audio_cpp")
-            if persisted_desired is not None
-            else None
-        )
         persisted_ids = self._validated_existing_model_ids(
-            persisted_state.options.get("models")
-            if persisted_state is not None
-            else None,
+            saved,
             supported=supported,
             source="persisted desired",
+            allow_empty=True,
         )
         combined: list[str] = []
         for model_id in (*actual_ids, *persisted_ids, *requested):
@@ -324,6 +356,16 @@ class Planner:
         options["models"] = combined
         normalized["audio_cpp"] = state.model_copy(update={"options": options})
         return normalized
+
+    @staticmethod
+    def _other_models(
+        desired: DesiredComponentState, inspection: ComponentInspection
+    ) -> bool:
+        """Whether an install names other models than those that are there."""
+
+        wanted = desired.options.get("models")
+        installed = inspection.installed_model_ids
+        return bool(wanted) and installed is not None and set(wanted) != set(installed)
 
     def create_plan(
         self,
@@ -386,7 +428,13 @@ class Planner:
                 raise PlannerValidationError(inspection.problems[0])
 
             if desired_state.present:
-                if kind == OperationKind.UPDATE and inspection.state == ComponentState.PRESENT:
+                if inspection.state == ComponentState.PRESENT and (
+                    kind == OperationKind.UPDATE
+                    or (
+                        kind == OperationKind.INSTALL
+                        and self._other_models(desired_state, inspection)
+                    )
+                ):
                     self._require_action(definition, "update")
                     tasks = driver.plan_update(
                         self.context,

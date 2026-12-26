@@ -129,7 +129,7 @@ You do not need every engine:
 - Add **RVC** only when you want speech-to-speech voice conversion.
 
 See [providers and voices](../guides/providers-and-voices.md) before choosing a
-larger local model or compute backend.
+larger local model.
 
 ## Update an existing installation
 
@@ -137,8 +137,8 @@ Download and run the newer Manager for your operating system. It takes over from
 an older one that is still running, while Pandrator keeps running. If the older
 one is installing something, let it finish, then open the new one again. It
 reuses the remembered workspace when possible; if asked, choose the same parent
-directory as before. In Manager, use **Review updates** to prepare one reviewable plan for
-available components, or review an individual component.
+directory as before. Then open **Maintenance** in the Manager: it says whether there
+is a newer Pandrator, and **Review update** shows what would change.
 
 Projects and generated media are not runtime slots and are preserved through
 ordinary updates. Keep an independent backup of important projects before a

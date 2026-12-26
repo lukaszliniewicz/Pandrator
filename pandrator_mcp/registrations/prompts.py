@@ -63,8 +63,9 @@ def register_prompts(server: Any) -> None:
             "Use pandrator_list_generation_runs before "
             "pandrator_plan_export_variant for each requested output. Execute every "
             "exact export plan, poll it to terminal, list its artifacts, and call "
-            "pandrator_download_artifact for requested outputs. Report artifact IDs "
-            "and local paths."
+            "pandrator_download_artifact for requested outputs. A file is there only "
+            "when that call's state is completed; otherwise call it again with the "
+            "same arguments. Report artifact IDs and local paths."
         )
 
     @server.prompt(name="run_passive_processing")

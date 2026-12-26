@@ -73,6 +73,7 @@ def test_native_mcp_fork_and_parallel_language_runs(tmp_path: Path):
                     "pandrator_fork_session",
                     "pandrator_create_translation_project",
                     "pandrator_create_translation_branches",
+                    "pandrator_patch_translation_project_settings",
                     "pandrator_get_translation_project",
                     "pandrator_preview_translation_project_operation",
                     "pandrator_get_translation_project_operation",

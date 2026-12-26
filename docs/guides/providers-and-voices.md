@@ -28,6 +28,10 @@ credential value.
 Installation, service advertisement, health, and a prepared voice reference are
 separate checks. A Manager-installed package may not be in a service's current
 model roster. Unknown health is reported as unknown, not as a stopped service.
+For the audio.cpp that the Manager runs, the installed models are listed without
+a refresh; a refresh replaces that list with the service's own answer for five
+minutes. An external audio.cpp server lists its configured models until it is
+refreshed.
 For audio.cpp, a required reference belongs to the selected model's request;
 Pocket's optional reference and hybrid voice mode do not mean cloning is always
 required. The separate `kokoro` engine and audio.cpp's `kokoro_82m_*` packages are
@@ -62,8 +66,6 @@ settings. XTTS, Silero, Kokoro, and Voxtral retain their dedicated providers.
 Hardware needs vary with model size, quantization, input length, and compute
 backend. Start with the smallest model that meets the task instead of
 installing the entire catalogue and hoping your SSD develops a sense of purpose.
-The Linux audio.cpp CUDA build remains best-effort without NVIDIA hardware
-verification.
 
 ## Switching from a compatibility provider
 
@@ -71,7 +73,7 @@ Standalone Qwen3 TTS, Fish S2 Pro, VoxCPM2, Chatterbox, and Magpie are
 compatibility providers. Existing installations remain manageable and saved
 projects keep their provider, model, voice, and takes. An upgrade also preserves
 an existing workspace's inherited TTS default. Uninstalled compatibility
-components are grouped under **Compatibility backends**; ordinary speech
+components are grouped under **Older engines**; ordinary speech
 pickers show a compatibility provider when it is the saved selection.
 
 To move a project, start audio.cpp with the desired model package installed,
@@ -98,9 +100,10 @@ cudart runtime archive. Linux CUDA uses the upstream
 `audio-v0.9.9-bin-ubuntu-x64-cuda12.8-colab.tar.gz` binary best-effort: the
 colab tag means it was built for Colab (CUDA 12.8), it ships without a bundled
 runtime. It needs a compatible NVIDIA driver and system CUDA 12 libraries
-(including cuBLAS and cuFFT), NCCL 2, and OpenSSL 3. It has not been tested on
-local NVIDIA hardware. Use Vulkan when those dependencies are unavailable. Staging refuses
-an unexpected archive layout instead of installing a broken slot.
+(including cuBLAS and cuFFT), NCCL 2, and OpenSSL 3. In December 2026 I made about
+280 recordings with more than 60 models on it, with an RTX 3090 and Ubuntu 24.04. Use Vulkan
+when those libraries are unavailable. Staging refuses an unexpected archive layout
+instead of installing a broken slot.
 
 The Linux archives need glibc 2.38 on CPU and Vulkan and 2.35 on CUDA, measured
 from their symbol versions. Before it downloads anything the Manager compares
@@ -171,6 +174,13 @@ Speech routes added in 0.9.3 include English Phonon, seven-language
 Ming 3.0 TTS, XTTS v2 and experimental English/Chinese Ming 3.0 Audio. XTTS needs
 a linked WAV reference and uses the non-commercial Coqui Public Model License.
 Phonon uses a preset latent voice and cannot clone a reference recording.
+Besides the English 31M there is Phonon 40M, one small download (about 0.1 GB) per
+language: Arabic, Dutch, Finnish, French, Hindi, Italian, Japanese, Korean, Norwegian,
+Polish and Swedish, and one for English, French, German, Spanish and Portuguese
+together. The 40M models are for non-commercial use (CC BY-NC 4.0). Pandrator
+downloads audio.cpp's converted copies, so you need no Hugging Face account; the
+[makers' own pages](https://huggingface.co/collections/gradium/phonon) ask you to
+sign in.
 Ming TTS accepts one conditioning mode per request: directions, a preset, basic
 controls, emotion or dialect; its pace control is categorical.
 
@@ -207,6 +217,14 @@ audio.cpp 0.9.8 and 0.9.9 add five speech families that Pandrator offers:
 | Irodori-TTS v5 | Japanese | Its own, or cloning without a transcript | MIT with ethical restrictions |
 | LongCat-AudioDiT2 | English, Mandarin | Cloning only, with an exact transcript | MIT |
 
+LongCat is offered in Q8. Its larger F16 version speaks only noise in English with
+audio.cpp 0.9.9, so it is no longer offered; an installation that has it gets the Q8
+version at the next change of models. OuteTTS copies a voice from a recording of
+about ten seconds and Pandrator refuses one longer than twelve: with a longer one the
+model reads the end of the recording before your text. XTTS v2 through audio.cpp is
+not offered for Chinese, Japanese and Korean, which it speaks as gibberish there; the
+separate XTTS service keeps them.
+
 Reverb reads digits wrongly ("1984" came out as "YN84"), so Pandrator writes the
 numbers, times and years of a request out as words in its seven languages. The
 saved text and the captions keep their digits. Libra slows down as a passage grows,
@@ -214,8 +232,7 @@ so its passages are kept to about 180 characters. Chatterbox gained Mandarin; it
 Japanese is left out because kanji need a dictionary the published package lacks.
 
 Some new packages are listed but not offered. Chotu-TTS runs on audio.cpp's CPU
-backend only, and the backend is one setting for all models of a server. The other
-languages of Phonon 40M are gated and non-commercial like the French one. The first
+backend only, and the backend is one setting for all models of a server. The first
 version of YuE2-RS-FTW-4.6B, a music model, is left out because version 2 is offered
 (see [choosing a sound or music model](../reference/sound-and-music-models.md)).
 
@@ -226,10 +243,8 @@ Mini joins the Kitten family with fifteen languages and 113 language-qualified
 voices: a voice speaks only its own language, so Pandrator refuses a mismatched
 pair, and Japanese text needs phonemes it cannot prepare. PocketTTS Greek is a
 community fine-tune with one voice, Eleni; English voices and reference clones
-from the other PocketTTS packages do not carry over. Two listed packages are not
-offered: Phonon 40M French and Multilingual are CC-BY-NC-4.0 checkpoints upstream
-gates behind access conditions, and Qwen3-TTS 0.6B CustomVoice keeps its GGUF
-files in a third party's repository.
+from the other PocketTTS packages do not carry over. Qwen3-TTS 0.6B CustomVoice is
+listed but not offered, because it keeps its GGUF files in a third party's repository.
 
 ### Drama 3
 
@@ -273,7 +288,8 @@ matching the voice language to the text for best quality.
 
 PocketTTS's English GGUF packages bundle **Alba**, and its English safetensors
 package bundles 26 voices. French GGUF packages bundle **Cosette**. Cosette also
-exists in the English safetensors package; the package determines its language.
+exists in the English safetensors package; a built-in voice speaks the language
+of the package that reads it.
 Classic Kitten Mini 0.8 exposes its eight voices with names such as **Bella**
 and **Leo**, retaining their native expression IDs. NeuTTS voices get readable
 names, with undocumented per-voice language and gender left unspecified.
@@ -308,9 +324,27 @@ checked against the pinned audio.cpp runtime and its
 [model specifications](https://github.com/0xShug0/audio.cpp/tree/v0.9.2/model_specs).
 
 Generation failures retain the provider's explanation, model, and HTTP status.
-Temporary failures still retry; known audio.cpp language, cached-voice, and
-unknown-option rejections stop immediately even when the server labels them
-HTTP 500.
+The number of attempts fits the error, and a lower limit set for the project
+still applies:
+
+- A request the model cannot take (an unsupported language tag, an unknown
+  option, a character it has no sound for) is tried once, even though audio.cpp
+  labels it HTTP 500.
+- When a model does not find the end of a passage, audio.cpp is asked three
+  times in all, a second apart.
+- When the graphics card runs out of memory, Pandrator unloads the speech
+  service's models and tries once more.
+- Other errors from a running audio.cpp get ten attempts with pauses of at most
+  ten seconds. A service that does not answer, and online services, get longer
+  and longer pauses of up to 90 seconds.
+
+Supertonic has no sound for German, French or curly quotation marks, so
+Pandrator sends it straight ones. The project's text and captions keep the
+original marks.
+
+The first preparation of narration in a language builds that language's reading
+rules (numbers, dates, abbreviations). The job says so; it happens once and takes
+up to a minute.
 
 Before a large run:
 

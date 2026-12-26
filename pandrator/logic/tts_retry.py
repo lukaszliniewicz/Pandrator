@@ -6,6 +6,7 @@ import contextvars
 import hashlib
 import json
 import math
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -31,6 +32,48 @@ DEFAULT_TTS_RETRY_TIMEOUT_SECONDS = 900
 # An empty audio response without a stated reason is retried this many times
 # at most: repeating it usually means the provider declined the text.
 NO_AUDIO_MAX_ATTEMPTS = 3
+
+# What audio.cpp says, as HTTP 500, about failures that call for different
+# handling. Every other answer gets the ordinary attempts.
+#
+# The request itself is at fault: repeating it gives the same answer.
+AUDIO_CPP_UNCHANGING_ERRORS = (
+    r"unsupported .+ language tag:",
+    r"unknown .+ request option:",
+    r"audiovae encoder sample capacity exceeded",
+    r"requires speaker reference audio, not a cached voice id",
+    r"\brequires reference_text\b",
+    r"no entry for codepoint",
+)
+# The graphics card is full: worth one more try after unloading the models.
+AUDIO_CPP_MEMORY_ERRORS = (
+    r"failed to allocate",
+    r"buffer allocation failed",
+    r"out of memory",
+    r"allocateMemory",
+)
+# The model lost its way; another attempt draws another seed and may not.
+AUDIO_CPP_DRAW_ERRORS = (
+    r"reached max_tokens",
+    r"before an audio end token",
+)
+AUDIO_CPP_DRAW_ATTEMPTS = 3
+AUDIO_CPP_DRAW_RETRY_SECONDS = 1.0
+# A server that answers is running, so there is no point in waiting long.
+AUDIO_CPP_MAX_RETRY_DELAY_SECONDS = 10.0
+
+
+def classify_audio_cpp_error(detail: str) -> str:
+    """Return "unchanging", "memory", "draw" or "" for an audio.cpp message."""
+    for kind, patterns in (
+        ("unchanging", AUDIO_CPP_UNCHANGING_ERRORS),
+        ("memory", AUDIO_CPP_MEMORY_ERRORS),
+        ("draw", AUDIO_CPP_DRAW_ERRORS),
+    ):
+        if any(re.search(pattern, detail, re.IGNORECASE) for pattern in patterns):
+            return kind
+    return ""
+
 
 TTS_FAILURE_LABELS = {
     "content_refused": "the provider declined the text",

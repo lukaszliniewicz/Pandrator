@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import threading
@@ -22,7 +23,9 @@ from urllib.request import urlopen
 
 import psutil
 
-from ..context import ManagerContext
+from ..components.audiocpp_server_options import sync_server_options
+from ..context import CancellationSignal, DirectStartSignal, ManagerContext
+from ..errors import CancellationRequested
 from ..models import (
     HealthResult,
     HealthState,
@@ -50,6 +53,19 @@ DEGRADED_PROBE_SECONDS = 5.0
 # The most that one gap between two probes adds to a silence. Starting another
 # service can hold the lock for minutes in which nobody asked this one.
 SILENCE_GAP_SECONDS = 15.0
+# How long a page waits for the live state of the services before it gets what
+# was last recorded.
+READ_WAIT_SECONDS = 1.0
+# The first start of some services installs their own packages. Past its time
+# limit such a start goes on if it has written files and still does: it ends
+# after this long with less than INSTALLING_BYTES written, or after
+# STARTUP_LIMIT_FACTOR times its limit.
+INSTALLING_STALL_SECONDS = 600.0
+INSTALLING_BYTES = 1024 * 1024
+WRITTEN_SAMPLE_SECONDS = 10.0
+STARTUP_LIMIT_FACTOR = 6
+# From this much on, a start is reported as an installation.
+INSTALLING_REPORT_BYTES = 20_000_000
 
 
 def _failure_kind(error: BaseException) -> str:
@@ -61,6 +77,48 @@ def _failure_kind(error: BaseException) -> str:
     if isinstance(reason, TimeoutError):
         return "timeout"
     return "refused" if isinstance(reason, OSError) else "invalid"
+
+
+class _WrittenBytes:
+    """What a process and its descendants write, to tell an installation from a hang."""
+
+    def __init__(self, process: psutil.Process, now: float) -> None:
+        self._process = process
+        self._seen: dict[tuple[int, float], int] = {}
+        self._pending = 0
+        self.total = 0
+        self._sampled = now
+        self._grew_at: float | None = None
+
+    def sample(self, now: float) -> bool:
+        """Look again if it is time to; True when it was."""
+
+        if now - self._sampled < WRITTEN_SAMPLE_SECONDS:
+            return False
+        self._sampled = now
+        try:
+            family = [self._process, *self._process.children(recursive=True)]
+        except (psutil.Error, OSError):
+            return False
+        for member in family:
+            try:
+                key = (member.pid, member.create_time())
+                written = int(member.io_counters().write_bytes)
+            except (psutil.Error, OSError, AttributeError, NotImplementedError):
+                continue
+            added = max(0, written - self._seen.get(key, 0))
+            self._pending += added
+            self.total += added
+            self._seen[key] = written
+        if self._pending >= INSTALLING_BYTES:
+            self._pending = 0
+            self._grew_at = now
+        return True
+
+    def going_on(self, now: float) -> bool:
+        """Whether it has written enough lately to be an installation."""
+
+        return self._grew_at is not None and now - self._grew_at < INSTALLING_STALL_SECONDS
 
 
 @dataclass(slots=True)
@@ -501,11 +559,37 @@ class ProcessSupervisor:
         runtime.last_persisted_service = service.model_copy(deep=True)
         runtime.last_persisted_monotonic = time.monotonic()
 
+    def _update_server_options(self, spec: ManagedProcessSpec) -> None:
+        """Give an installed speech server options this Manager has since added."""
+
+        if spec.service_id != "tts.audio_cpp" or not spec.cwd:
+            return
+        try:
+            changed = sync_server_options(Path(spec.cwd), self.context.system)
+        except Exception:
+            # The old file still works, so the service starts with it.
+            logging.warning("Could not update audio.cpp's server.json", exc_info=True)
+            return
+        if changed:
+            logging.info("Updated audio.cpp options for %s", ", ".join(changed))
+
+    def _empty_temporary(self, spec: ManagedProcessSpec, *, create: bool = False) -> None:
+        """Empty the service's own temporary folder, if it has one."""
+
+        folder = Path(spec.environment.get("TEMP") or "/")
+        if folder.parent != self.context.layout.temporary:
+            return
+        shutil.rmtree(folder, ignore_errors=True)
+        if create:
+            folder.mkdir(parents=True, exist_ok=True)
+
     def _start_one(
         self,
         spec: ManagedProcessSpec,
         *,
         restart_count: int = 0,
+        cancellation: CancellationSignal | None = None,
+        report: Callable[[str, int], None] | None = None,
     ) -> ManagedService:
         prior_desired_running = next(
             (
@@ -516,10 +600,14 @@ class ProcessSupervisor:
             False,
         )
         self._check_ports(spec)
+        self._update_server_options(spec)
         log_path = self.context.layout.logs / "services" / f"{spec.service_id}.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         self._rotate_log(log_path)
         log_handle = log_path.open("ab", buffering=0)
+        if cancellation is not None:
+            cancellation.raise_if_requested()
+        self._empty_temporary(spec, create=True)
         environment = self._environment_builder.environment(spec.environment)
         environment["PANDRATOR_MANAGER_INSTANCE"] = self.manager_instance_id
         ownership_token = secrets.token_urlsafe(32)
@@ -536,8 +624,9 @@ class ProcessSupervisor:
                 shell=False,
                 **self._popen_options(),
             )
+            child = psutil.Process(process.pid)
             identity = capture_identity(
-                psutil.Process(process.pid),
+                child,
                 manager_instance_id=self.manager_instance_id,
                 ownership_token=ownership_token,
             )
@@ -574,13 +663,36 @@ class ProcessSupervisor:
             component_id=spec.component_id,
             service_id=spec.service_id,
         )
-        deadline = time.monotonic() + spec.startup_timeout_seconds
+        started = time.monotonic()
+        written = _WrittenBytes(child, started)
         exit_code: int | None = None
-        while time.monotonic() < deadline:
+        while True:
+            now = time.monotonic()
+            elapsed = now - started
+            if (
+                written.sample(now)
+                and report is not None
+                and written.total >= INSTALLING_REPORT_BYTES
+            ):
+                name = "Pandrator" if spec.component_id == "pandrator" else spec.label
+                report(
+                    f"{name} is setting itself up at its first start: "
+                    f"{written.total / 1e6:,.0f} MB written so far",
+                    written.total,
+                )
+            if elapsed >= spec.startup_timeout_seconds and (
+                not written.going_on(now)
+                or elapsed >= spec.startup_timeout_seconds * STARTUP_LIMIT_FACTOR
+            ):
+                break
+            if cancellation is not None and cancellation.requested:
+                break
             exit_code = process.poll()
             if exit_code is not None:
                 break
             health = self._health(spec)
+            if cancellation is not None and cancellation.requested:
+                break  # It came while the service was being asked.
             if health.state == HealthState.HEALTHY:
                 # Readiness can be reached only after a shell launcher has
                 # exec'd the real server. Refresh the durable identity before
@@ -598,6 +710,7 @@ class ProcessSupervisor:
                 return service
             time.sleep(0.2)
         self._terminate(runtime)
+        self._empty_temporary(spec)
         self._runtime.pop(spec.service_id, None)
         service = self._service_snapshot(
             runtime,
@@ -606,6 +719,8 @@ class ProcessSupervisor:
         )
         service.process = None
         self._save_runtime_service(runtime, service, force=True)
+        if cancellation is not None:
+            cancellation.raise_if_requested()
         raise RuntimeError(
             f"{spec.label} did not become healthy before its startup timeout. "
             f"See {log_path}."
@@ -614,7 +729,20 @@ class ProcessSupervisor:
             f"(exit code {exit_code}). The reason is at the end of {log_path}."
         )
 
-    def start(self, service_id: str) -> ManagedService:
+    def start(
+        self,
+        service_id: str,
+        *,
+        cancellation: CancellationSignal | None = None,
+        report: Callable[[str, int], None] | None = None,
+    ) -> ManagedService:
+        """Start a service and its dependencies, and wait until it answers.
+
+        ``cancellation`` ends the wait and the process; the first start of an
+        engine can install packages for half an hour, and tells ``report`` how
+        far it is.
+        """
+
         with self._lock:
             self.validate_complete()
             if service_id in self._runtime:
@@ -626,9 +754,9 @@ class ProcessSupervisor:
             except KeyError:
                 raise KeyError(f"Unknown managed service: {service_id}") from None
             for dependency in spec.dependencies:
-                self.start(dependency)
+                self.start(dependency, cancellation=cancellation, report=report)
             self._pending.pop(service_id, None)
-            return self._start_one(spec)
+            return self._start_one(spec, cancellation=cancellation, report=report)
 
     @staticmethod
     def _token_processes(ownership_token: str) -> list[psutil.Process]:
@@ -841,16 +969,23 @@ class ProcessSupervisor:
             )
             return service
 
-    def restart(self, service_id: str) -> ManagedService:
+    def restart(
+        self,
+        service_id: str,
+        *,
+        cancellation: CancellationSignal | None = None,
+    ) -> ManagedService:
         with self._lock:
             self.stop(service_id)
-            return self.start(service_id)
+            return self.start(service_id, cancellation=cancellation)
 
     def start_all(self) -> list[ManagedService]:
         self.validate_complete()
         return [self.start(service_id) for service_id in self._topological_order()]
 
-    def restore_desired(self) -> dict[str, str]:
+    def restore_desired(
+        self, *, cancellation: CancellationSignal | None = None
+    ) -> dict[str, str]:
         """Restore persisted desired-running services after daemon startup.
 
         Surviving processes are adopted during registration, so this method
@@ -870,7 +1005,9 @@ class ProcessSupervisor:
             if service_id not in stored or service_id in self._runtime:
                 continue
             try:
-                self.start(service_id)
+                self.start(service_id, cancellation=cancellation)
+            except CancellationRequested:
+                break
             except Exception as error:
                 message = str(error) or type(error).__name__
                 failures[service_id] = message
@@ -903,12 +1040,21 @@ class ProcessSupervisor:
             visit(service_id)
         return tuple(result)
 
-    def snapshot(self) -> list[ManagedService]:
+    def snapshot(self, *, wait_seconds: float = -1) -> list[ManagedService]:
+        """The state of every service, asked now.
+
+        Starting a service holds the lock until it answers, half an hour when
+        it installs its own packages first. A reader that gives
+        ``wait_seconds`` gets the last recorded state after that long; what
+        decides about services has to wait for the live one.
+        """
+
         snapshots: list[ManagedService] = []
-        with self._lock:
+        live = self._lock.acquire(timeout=wait_seconds)
+        try:
             stored = {service.id: service for service in self.store.list_services()}
-            for service_id, spec in self._specs.items():
-                runtime = self._runtime.get(service_id)
+            for service_id, spec in list(self._specs.items()):
+                runtime = self._runtime.get(service_id) if live else None
                 if runtime is None:
                     service = stored.get(service_id)
                     if service is None:
@@ -940,6 +1086,9 @@ class ProcessSupervisor:
                         else self._health(spec)
                     )
                     snapshots.append(self._service_snapshot(runtime, health))
+        finally:
+            if live:
+                self._lock.release()
         return snapshots
 
     def _component_slot_removal_safe_locked(self, component_id: str) -> bool:
@@ -996,7 +1145,10 @@ class ProcessSupervisor:
                     self._start_one(
                         pending.spec,
                         restart_count=pending.restart_count,
+                        cancellation=DirectStartSignal(self._stop_event),
                     )
+                except CancellationRequested:
+                    return  # The Manager is closing.
                 except Exception as error:
                     logging.exception("Managed service restart failed: %s", service_id)
                     self._schedule_restart(

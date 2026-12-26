@@ -1177,6 +1177,26 @@ DUCKING_PROFILES = {
     "very_strong": DuckingProfile(ratio=20.0, threshold=0.012589),  # -38 dBFS
 }
 DUCKING_REFERENCE_LUFS = -16.0
+# -2 dBFS. Lossy encoding can add peaks, so the limiter leaves room for it.
+FINAL_LIMIT_AMPLITUDE = 0.794328
+
+
+def final_limiter_filter(output_gain_db: float = 0.0) -> str:
+    """The last filter of every finished soundtrack that has speech or sounds.
+
+    It works at 192 kHz so that peaks between samples are limited too, and
+    returns to 48 kHz. ``level=disabled`` stops alimiter from raising its
+    output back towards full scale. ``output_gain_db`` lowers the result when
+    an encoded file still peaked too high.
+    """
+    chain = (
+        "aresample=192000,"
+        f"alimiter=limit={FINAL_LIMIT_AMPLITUDE}:attack=5:release=100:level=disabled:latency=1,"
+        "aresample=48000"
+    )
+    if output_gain_db < 0:
+        chain += f",volume={output_gain_db:.2f}dB"
+    return chain
 
 
 def _bounded_float(value: Any, default: float, minimum: float, maximum: float) -> float:
@@ -1199,6 +1219,7 @@ def build_mix_filter_complex(
     release_ms: int = 350,
     normalize_voice: bool = True,
     pad_source: bool = False,
+    output_gain_db: float = 0.0,
 ) -> str:
     """Build a clipping-safe voiceover mix with optional source ducking."""
     source_gain = _bounded_float(source_gain_db, 0.0, -60.0, 12.0)
@@ -1229,7 +1250,7 @@ def build_mix_filter_complex(
         )
         mix = (
             "[source][voice_mix]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
-            "alimiter=limit=0.891251:attack=5:release=100:latency=1[mixed]"
+            f"{final_limiter_filter(output_gain_db)}[mixed]"
         )
     else:
         # Ducking is keyed pre-fader at a stable -16 LUFS reference. The
@@ -1245,7 +1266,7 @@ def build_mix_filter_complex(
             f"[source][voice_sidechain]sidechaincompress=threshold={profile.threshold:.6f}:ratio={ratio:.1f}:"
             f"attack={attack}:release={release}:makeup=1:knee=2.82843:link=maximum:detection=rms:mix=1[ducked];"
             "[ducked][voice_mix]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
-            "alimiter=limit=0.891251:attack=5:release=100:latency=1[mixed]"
+            f"{final_limiter_filter(output_gain_db)}[mixed]"
         )
     return f"{source};{voice};{voice_routing};{mix}"
 
@@ -1355,6 +1376,7 @@ def build_mix_audio_command(
     attack_ms: int = 25,
     release_ms: int = 350,
     normalize_voice: bool = True,
+    output_gain_db: float = 0.0,
     ffmpeg_executable: str = "ffmpeg",
 ) -> list[str]:
     mix_filter = build_mix_filter_complex(
@@ -1365,6 +1387,7 @@ def build_mix_audio_command(
         attack_ms=attack_ms,
         release_ms=release_ms,
         normalize_voice=normalize_voice,
+        output_gain_db=output_gain_db,
     )
     return [
         ffmpeg_executable,

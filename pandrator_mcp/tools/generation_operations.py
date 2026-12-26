@@ -286,10 +286,13 @@ def get_generation_operation(
         # is reported rather than a poll that can only time out again.
         if summary is not None and time.monotonic() >= deadline:
             break
-        # A hung request must not outlive the wait this call promised, so each
-        # poll is bounded by the budget that is still left (at least 1 second,
-        # the smallest timeout the client accepts).
-        remaining_seconds = max(1.0, deadline - time.monotonic())
+        # The first read is a plain status read and gets the client's ordinary
+        # timeout, even with no wait. A hung later poll must not outlive the
+        # wait this call promised, so it is bounded by the budget that is still
+        # left (at least 1 second, the smallest timeout the client accepts).
+        remaining_seconds = (
+            None if summary is None else max(1.0, deadline - time.monotonic())
+        )
         try:
             payload = application.get_generation_operation(
                 arguments.resolved_operation_id,

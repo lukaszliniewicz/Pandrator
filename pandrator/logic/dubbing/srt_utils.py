@@ -219,6 +219,43 @@ def compose_srt(segments: list[SubtitleSegment]) -> str:
     return "\n\n".join(blocks) + ("\n" if blocks else "")
 
 
+def compose_exact_srt(segments: list[SubtitleSegment]) -> str:
+    """Compose approved captions, keeping each one's text as it stands."""
+
+    blocks = [
+        f"{format_srt_timestamp(segment.start_ms)} --> "
+        f"{format_srt_timestamp(segment.end_ms)}\n{segment.text}"
+        for segment in segments
+        if segment.text.strip()
+    ]
+    numbered = [f"{number}\n{block}" for number, block in enumerate(blocks, start=1)]
+    return "\n\n".join(numbered) + ("\n" if numbered else "")
+
+
+def parse_exact_srt(srt_content: str) -> list[SubtitleSegment]:
+    """Read captions written by :func:`compose_exact_srt` without cleaning them."""
+
+    normalized = str(srt_content or "").replace("\ufeff", "")
+    normalized = normalized.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    segments: list[SubtitleSegment] = []
+    for block in re.split(r"\n[ \t]*\n+", normalized) if normalized else []:
+        lines = block.strip("\n").split("\n")
+        timing = next((index for index, line in enumerate(lines) if "-->" in line), None)
+        if timing is None:
+            raise ValueError("The approved subtitle file has a caption without a timing line.")
+        start_text, end_text = lines[timing].split("-->", 1)
+        number = lines[timing - 1].strip() if timing else ""
+        segments.append(
+            SubtitleSegment(
+                index=int(number) if number.isdigit() else len(segments) + 1,
+                start_ms=parse_srt_timestamp(start_text),
+                end_ms=parse_srt_timestamp(end_text),
+                text="\n".join(lines[timing + 1 :]),
+            )
+        )
+    return segments
+
+
 def compose_vtt(segments: list[SubtitleSegment]) -> str:
     """Compose subtitle segments as browser-compatible WebVTT."""
 
@@ -251,6 +288,17 @@ def concatenate_subtitle_text(srt_content: str) -> str:
 def renumber_subtitles(srt_content: str) -> str:
     """Renumber subtitles to consecutive indexes."""
     return compose_srt(parse_srt(srt_content, infer_speakers=False))
+
+
+def cut_speaker_label(text: str) -> tuple[str | None, str]:
+    """Take off a bracketed speaker prefix and leave the rest as it stands."""
+
+    stripped = text.lstrip(" \t\r\n")
+    match = _SPEAKER_RE.match(stripped)
+    if not match:
+        return None, text
+    lead = text[: len(text) - len(stripped)]
+    return match.group("speaker").strip(), lead + stripped[match.start("text") :]
 
 
 def split_speaker_label(text: str) -> tuple[str | None, str]:

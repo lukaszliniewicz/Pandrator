@@ -79,6 +79,18 @@ class CancellationToken:
             raise CancellationRequested()
 
 
+class DirectStartSignal(CancellationToken):
+    """Ends a start outside an operation: on request, or when the Manager closes."""
+
+    def __init__(self, closing: threading.Event) -> None:
+        super().__init__()
+        self._closing = closing
+
+    @property
+    def requested(self) -> bool:
+        return self._closing.is_set() or super().requested
+
+
 def _resolved(path: str | os.PathLike[str]) -> Path:
     return Path(path).expanduser().resolve(strict=False)
 
@@ -133,6 +145,15 @@ class WorkspaceLayout:
         return self.root / "cache"
 
     @property
+    def temporary(self) -> Path:
+        return self.cache / "temp"
+
+    @property
+    def downloads(self) -> Path:
+        """Finished downloads of an installation that did not succeed."""
+        return self.root / "downloads"
+
+    @property
     def staging(self) -> Path:
         return self.root / "state" / "staging"
 
@@ -183,6 +204,7 @@ class WorkspaceLayout:
             self.state,
             self.logs,
             self.cache,
+            self.downloads,
         )
 
     def ensure_base_directories(self) -> None:

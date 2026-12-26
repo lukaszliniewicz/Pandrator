@@ -118,9 +118,9 @@ class BackendArchitectureTests(unittest.TestCase):
 
     def test_route_contract_is_partitioned_without_losing_rules(self):
         rules = list(self.app.url_map.iter_rules())
-        self.assertEqual(424, len(rules))
+        self.assertEqual(428, len(rules))
         self.assertEqual(
-            417,
+            421,
             sum(rule.rule.startswith("/api/") for rule in rules),
         )
         self.assertTrue({
@@ -157,6 +157,7 @@ class BackendArchitectureTests(unittest.TestCase):
             "/api/v1/purge-inspections/<job_id>",
             "/api/v1/sessions/<session_id>/comparison-exports",
             "/api/v1/voices/design/google",
+            "/api/v1/requests/<idempotency_key>",
         }.issubset({rule.rule for rule in rules}))
         self.assertEqual(set(DOMAIN_ORDER), set(self.app.blueprints))
         self.assertEqual("library", route_domain("/api/v1/voice-catalog"))

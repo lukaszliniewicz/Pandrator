@@ -343,3 +343,10 @@ def test_new_boundaries_require_punctuation_and_do_not_split_german_ordinals():
         )
     assert not _ends_sentence("19.")
     assert not _ends_sentence("20.”")
+
+
+def test_lenticular_bracket_closes_a_sentence_and_a_clause():
+    from pandrator.logic.dubbing.subtitle_rebalancing import _ends_clause, _ends_sentence
+
+    assert _ends_sentence("【完了。】")
+    assert _ends_clause("【途中、】")

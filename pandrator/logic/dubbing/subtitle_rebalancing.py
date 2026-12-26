@@ -13,6 +13,7 @@ from difflib import SequenceMatcher
 from math import ceil
 from typing import Any
 
+from .natural_boundaries import CLOSING_MARKS
 from .subtitle_finalization import (
     SubtitleFinalizationConfig,
     wrap_subtitle_text,
@@ -27,7 +28,6 @@ _REVIEW_FIELDS = (
 )
 _SENTENCE_END = set(".!?\u2026\u3002\uff01\uff1f")
 _CLAUSE_END = set(",;:\u2013\u2014\u3001\uff0c\uff1b\uff1a")
-_CLOSING_MARKS = set("\"')]}”’»›」』）】｝］〉》")
 _FUNCTION_WORDS = {
     "a",
     "an",
@@ -83,14 +83,14 @@ def _lexeme(value: str) -> str:
 
 def _last_syntactic_char(value: str) -> str:
     text = _clean_text(value).rstrip()
-    while text and text[-1] in _CLOSING_MARKS:
+    while text and text[-1] in CLOSING_MARKS:
         text = text[:-1].rstrip()
     return text[-1] if text else ""
 
 
 def _ends_sentence(value: str) -> bool:
     text = _clean_text(value)
-    while text and text[-1] in _CLOSING_MARKS:
+    while text and text[-1] in CLOSING_MARKS:
         text = text[:-1].rstrip()
     # A German ordinal ("19. Jahrhundert") is not a sentence boundary.
     if len(text) > 1 and text[-1] == "." and text[-2].isdigit():

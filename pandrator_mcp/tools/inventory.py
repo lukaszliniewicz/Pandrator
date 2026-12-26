@@ -160,6 +160,12 @@ def list_artifacts(
                         for track in tracks if isinstance(track, dict)
                     ] if isinstance(tracks, list) else [],
                     **({"settings_hash": item["settings_hash"]} if item.get("settings_hash") else {}),
+                    # Finished files with speech or sounds carry their levels.
+                    **{
+                        key: metadata[key]
+                        for key in ("true_peak_db", "integrated_lufs")
+                        if isinstance(metadata.get(key), (int, float))
+                    },
                 }
             )
             if len(items) >= arguments.limit:

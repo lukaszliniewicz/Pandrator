@@ -4,7 +4,8 @@
   import { appState } from './app-state.svelte';
   import {
     MANAGER_TERMINAL_STATES,
-    managerOperationStore
+    managerOperationStore,
+    operationNote
   } from './manager-operation-store.svelte';
 
   let cancelling = $state(false);
@@ -61,13 +62,19 @@
       {/if}
       <div class="min-w-0 flex-1">
         <div class="text-sm font-semibold">
-          {terminal
-            ? `Manager operation ${operation.state.replaceAll('_', ' ')}`
-            : 'Local component operation in progress'}
+          {operation.state === 'succeeded'
+            ? 'The changes to your local models and services are done'
+            : operation.state === 'cancelled'
+              ? 'The changes to your local models and services were cancelled'
+              : operation.state === 'recovery_required'
+                ? 'The changes to your local models and services failed and could not be undone: recovery is required'
+                : terminal
+                  ? 'The changes to your local models and services failed'
+                  : 'Changing your local models and services'}
         </div>
-        <div class="muted mt-1 truncate text-xs">
-          {operation.current_task_id ?? operation.error_message ?? operation.id}
-        </div>
+        {#if operationNote(operation)}<div class="muted mt-1 text-xs">
+            {operationNote(operation)}
+          </div>{/if}
       </div>
       <a class="btn btn-sm btn-secondary" href="/providers?tab=local"
         >View details</a

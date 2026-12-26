@@ -10,7 +10,14 @@ let snapshot = {
   operations: [],
   activity: [],
   releases: { items: [], current: {} },
+  computer: null,
+  measurements: null,
 };
+// Kept apart from the snapshot: asked for every half hour, not at every poll.
+let updates = null;
+let updatesAskedAt = 0;
+const UPDATES_INTERVAL_MS = 30 * 60 * 1000;
+const WHATS_NEW = "https://github.com/lukaszliniewicz/Pandrator/releases";
 let selectedPlan = null;
 let selectedPlanTitle = "";
 let selectedPlanAttempt = null;
@@ -20,11 +27,14 @@ let refreshInFlight = null;
 let refreshQueued = false;
 let refreshTimer = null;
 let pollingStopped = false;
+/** The operation this page asked to cancel, until it has ended. */
+let cancelledOperationId = "";
 let catalogueSignature = "";
 let selectionInitialized = false;
 let setupGoal = "";
 let applicationBusy = false;
 let managerUpdateBusy = false;
+let managerUpdateAnswered = false;
 let networkBusy = false;
 let networkDirty = false;
 let networkInitialized = false;
@@ -63,9 +73,9 @@ const sectionPresentation = {
     description: "Convert an existing recording into another trained voice.",
   },
   compatibility: {
-    title: "Compatibility backends",
+    title: "Older engines",
     description:
-      "Legacy standalone Python speech engines superseded by audio.cpp.",
+      "Kept for existing projects. New projects use the models above.",
   },
   training: {
     title: "Training tools",
@@ -338,6 +348,23 @@ async function establishBrowserSession() {
   renderBrowserSession(payload);
 }
 
+/** The request got no answer at all: no connection, or it broke off. */
+const UNREACHABLE = "manager_unreachable";
+
+function unreachable(cause) {
+  const error = new Error("The Manager is not answering.", { cause });
+  error.code = UNREACHABLE;
+  return error;
+}
+
+async function send(path, options) {
+  try {
+    return await fetch(path, options);
+  } catch (cause) {
+    throw unreachable(cause);
+  }
+}
+
 async function requestJson(path, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
   const headers = new Headers(options.headers || {});
@@ -351,8 +378,12 @@ async function requestJson(path, options = {}) {
     }
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, { ...options, method, headers });
-  const payload = await response.json().catch(() => ({}));
+  const response = await send(path, { ...options, method, headers });
+  const payload = await response.json().catch((cause) => {
+    // An error page is not JSON; an answer that broke off is no answer.
+    if (cause instanceof SyntaxError && !response.ok) return {};
+    throw unreachable(cause);
+  });
   if (!response.ok) {
     const envelope = payload.error || {};
     const authenticationExpired =
@@ -550,19 +581,11 @@ function controlsFor(component) {
     }
   }
   if (component.definition.id === "audio_cpp") {
-    const supported = new Set(component.definition.models.map((m) => m.id));
     const raw =
       options.models ?? component.inspection.resolved?.options?.models;
-    let configured = Array.isArray(raw)
+    options.models = Array.isArray(raw)
       ? [...new Set(raw.map(String).filter(Boolean))]
       : [];
-    if (!configured.length) {
-      const preferred = "qwen3_tts_1_7b_customvoice_q8_0";
-      configured = supported.has(preferred)
-        ? [preferred]
-        : component.definition.models.slice(0, 1).map((model) => model.id);
-    }
-    options.models = configured;
   }
   const choices = component.compute_choices || [];
   const preferredCompute =
@@ -707,43 +730,35 @@ function makeCapabilityLine(definition) {
   );
 }
 
+// The first one that runs well on this computer is offered; if none does, the
+// last one, which asks least of it.
 const setupChoices = {
-  narrate: { component: "audio_cpp", model: "qwen3_tts_1_7b_customvoice_q8_0" },
-  clone: { component: "audio_cpp", model: "qwen3_tts_1_7b_base_q8_0" },
-  transcribe: { component: "crispasr", model: "parakeet-tdt-0.6b-v3" },
+  narrate: {
+    component: "audio_cpp",
+    models: ["qwen3_tts_1_7b_customvoice_q8_0", "kokoro_82m_q8_0"],
+  },
+  clone: {
+    component: "audio_cpp",
+    models: ["qwen3_tts_1_7b_base_q8_0", "pocket_tts_english_q8_0"],
+  },
+  transcribe: { component: "crispasr", models: ["parakeet-tdt-0.6b-v3"] },
 };
 
 function setupChoice(goal) {
-  if (!setupChoices[goal]) return null;
-  const choice = { ...setupChoices[goal] };
+  const known = setupChoices[goal];
+  if (!known) return null;
+  const { component, models } = known;
   if (goal === "transcribe")
-    choice.model = byId("setup-transcription-model").value;
-  if (goal === "narrate") {
-    // Without a graphics card Qwen3 takes far longer than the speech lasts.
-    const target = snapshot.components.find(
-      (item) => item.definition.id === choice.component,
-    );
-    const automatic = target?.compute_choices?.find(
-      (item) => item.value === "auto",
-    );
-    if (automatic?.resolved === "cpu") choice.model = "kokoro_82m_q8_0";
-  }
-  return choice;
+    return { component, model: byId("setup-transcription-model").value };
+  const model =
+    models.find((id) => modelVerdict(id).level === "well") || models.at(-1);
+  return { component, model };
 }
 
 function modelPurpose(model) {
+  const row = rowOf(model.id);
+  if (row) return PandratorModelGroups.purposePhrase(row);
   const capabilities = new Set(model.capabilities || []);
-  if (capabilities.has("voice_design"))
-    return capabilities.has("voice_cloning")
-      ? "Voice design or cloning · recording optional"
-      : "Voice design · describe a voice, no recording needed";
-  if (capabilities.has("prebuilt_voices")) {
-    return capabilities.has("voice_cloning")
-      ? "Ready-made voices or a reference recording"
-      : "Ready-made voices · no recording needed";
-  }
-  if (capabilities.has("voice_cloning"))
-    return "Voice cloning · reference recording needed";
   if (capabilities.has("speaker_diarization"))
     return "Transcription with speaker identification";
   if (capabilities.has("transcription"))
@@ -807,8 +822,16 @@ function chooseSetup(goal) {
       refreshOptionAvailability(target);
     }
   } else {
-    byId("provider-catalogue").open = true;
+    for (const component of snapshot.components) {
+      const state = controlsFor(component);
+      if (component.definition.id === "audio_cpp" && selectable(component))
+        state.options.models = [];
+      if (selectable(component))
+        state.selected = component.definition.id === "pandrator";
+    }
+    byId("models-panel").scrollIntoView({ block: "start" });
   }
+  if (choice?.component === "audio_cpp") showModelsFor(goal);
   for (const component of snapshot.components) updateComponentCard(component);
   updateSelectionSummary();
   renderApplication();
@@ -825,15 +848,21 @@ function renderGuidedSetup() {
     const model = target?.definition.models.find(
       (item) => item.id === choice?.model,
     );
-    if (model && choice.component === "audio_cpp") {
-      button.querySelector("small").textContent =
-        `${model.label} · ${target.definition.label}`;
-      let reason = button.querySelector(".setup-recommendation");
-      if (!reason) {
-        reason = text("span", "", "setup-recommendation");
-        button.append(reason);
-      }
-      reason.textContent = model.model_info?.recommended_for || "";
+    const installed = target?.inspection.state === "present";
+    let reason = button.querySelector(".setup-recommendation");
+    if (choice && !reason) {
+      reason = text("span", "", "setup-recommendation");
+      button.append(reason);
+    }
+    if (model && choice.component === "audio_cpp")
+      button.querySelector("small").textContent = namedModels([model.id]);
+    if (reason) {
+      const fit = modelVerdict(choice.model);
+      reason.textContent = installed
+        ? "Already installed"
+        : fit.level === "unmeasured"
+          ? ""
+          : fit.text;
       reason.hidden = !reason.textContent;
     }
     button.disabled =
@@ -860,51 +889,40 @@ function renderGuidedSetup() {
   clear(summary);
   summary.classList.toggle("hidden", !setupGoal);
   if (!setupGoal) return;
-  summary.append(
-    text(
-      "strong",
-      setupGoal === "manual" ? "Your selection" : "Selected for you",
-    ),
-  );
   const selected = snapshot.components.filter(
     (item) => selectable(item) && controlsFor(item).selected,
   );
-  for (const component of selected) {
-    const models = selectedModelPackages(
-      component,
-      controlsFor(component).options,
-    );
-    summary.append(text("p", component.definition.label));
-    for (const model of models) {
-      summary.append(
-        text("p", `${model.label}. ${modelPurpose(model)}.`, "meta"),
-      );
-      if (model.model_info?.recommended_for)
-        summary.append(text("p", model.model_info.recommended_for, "meta"));
-      if (model.estimated_download_bytes)
-        summary.append(
-          text(
-            "p",
-            `${component.definition.id === "crispasr" ? "Model downloaded on first use" : "Model package"}: about ${bytes(model.estimated_download_bytes)}.`,
-            "meta",
-          ),
-        );
-    }
-  }
-  if (!selected.some((item) => item.definition.id !== "pandrator")) {
+  const included = selected.map((component) => {
+    const options = controlsFor(component).options;
+    if (component.definition.id === "audio_cpp")
+      return `${namedModels(options.models || []) || "no model yet"} (with audio.cpp, the program that runs it)`;
+    const model = selectedModelPackages(component, options)[0];
+    return model
+      ? `${model.label} (with ${component.definition.label}; the model itself is downloaded at first use${model.estimated_download_bytes ? `, about ${bytes(model.estimated_download_bytes)}` : ""})`
+      : component.definition.label;
+  });
+  summary.append(
+    text(
+      "p",
+      included.length
+        ? `This installs ${included.join(", ")}.`
+        : "Nothing is selected.",
+    ),
+  );
+  if (selected.length < 2)
     summary.append(
       text(
         "p",
-        "App only. Add a local model later or connect a remote provider in Pandrator.",
+        "Choose a model below, or connect an online service in Pandrator later.",
         "meta",
       ),
     );
-  } else
+  else if (["narrate", "clone"].includes(setupGoal))
     summary.append(
-      text(
-        "p",
-        "The review includes the app and runtime download sizes. You can change these choices in the full catalogue below.",
-        "meta",
+      makeButton(
+        "Choose another model",
+        () => byId("models-panel").scrollIntoView({ block: "start" }),
+        "text-button",
       ),
     );
 }
@@ -930,104 +948,32 @@ function modelSelectionChanged(component) {
   );
 }
 
-function makeModelList(definition, component, state, nodes) {
+function makeModelList(definition) {
   const root = document.createElement("div");
   root.className = "model-list";
-  const modelCheckboxes = new Map();
-  if (nodes) {
-    nodes.modelCheckboxes = modelCheckboxes;
-    nodes.modelStatuses = new Map();
+  if (definition.id === "audio_cpp") {
+    root.append(
+      text(
+        "p",
+        "Models are chosen in the list above. This program runs them and is installed with the first one.",
+      ),
+    );
+    return root;
   }
-  const selectedModels = new Set(state?.options?.models || []);
-  const packages = definition.id === "audio_cpp";
-  const models = [...(definition.models || [])];
-  if (packages) {
-    const known = new Set(models.map((model) => model.id));
-    for (const id of selectedModels) {
-      if (!known.has(id))
-        models.push({
-          id,
-          label: id,
-          description:
-            "Saved package absent from the current catalogue. Deselect it to remove it from your selection.",
-        });
-    }
-  }
-  const rows = new Map();
-
-  for (const item of models) {
-    const row = document.createElement(packages ? "label" : "div");
-    row.className = `model-row${packages ? " model-choice" : ""}`;
-
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.value = item.id;
-    checkbox.checked = selectedModels.has(item.id);
-    checkbox.disabled = Boolean(activeOperation);
-    checkbox.addEventListener("change", () => {
-      setupGoal = "manual";
-      const current = new Set(state.options?.models || []);
-      if (checkbox.checked) {
-        current.add(item.id);
-      } else {
-        current.delete(item.id);
-      }
-      state.options.models = [...current];
-      updateComponentCard(component);
-      updateSelectionSummary();
-    });
-    modelCheckboxes.set(item.id, checkbox);
-
+  for (const item of definition.models || []) {
     const content = document.createElement("div");
-    content.className = "model-info";
+    content.className = "model-row model-info";
     if (modelPurpose(item))
       content.append(text("strong", modelPurpose(item), "model-purpose"));
     content.append(text("span", item.label, "model-name"));
-    if (packages) {
-      content.append(text("code", item.id, "model-package-id"));
-      const info = item.model_info;
-      if (info?.recommended_for)
-        content.append(
-          text(
-            "p",
-            `Recommended for: ${info.recommended_for}`,
-            "model-recommendation",
-          ),
-        );
-      if (info?.supported_languages?.length) {
-        const languageNames = new Intl.DisplayNames(["en"], {
-          type: "language",
-        });
-        content.append(
-          text(
-            "p",
-            info.supported_languages
-              .map((code) => {
-                try {
-                  return languageNames.of(code) || code;
-                } catch {
-                  return code;
-                }
-              })
-              .join(", "),
-          ),
-        );
-      }
-    }
-    if (packages && nodes) {
-      const status = text("span", "", "model-install-state");
-      nodes.modelStatuses.set(item.id, status);
-      content.append(status);
-    }
     if (item.description) content.append(text("p", item.description));
-    if (item.estimated_download_bytes) {
+    if (item.estimated_download_bytes)
       content.append(
         text(
           "p",
           `Model download: about ${bytes(item.estimated_download_bytes)}`,
         ),
       );
-    }
     if (item.license_name) {
       const copy = document.createElement("p");
       copy.append(document.createTextNode(`${item.license_name}. `));
@@ -1036,157 +982,25 @@ function makeModelList(definition, component, state, nodes) {
         link.href = item.license_url;
         link.target = "_blank";
         link.rel = "noreferrer";
-        link.addEventListener("click", (e) => e.stopPropagation());
         copy.append(link);
       }
       content.append(copy);
     }
     if (item.usage_note) content.append(text("p", item.usage_note));
-
-    if (packages) row.append(checkbox);
-    row.append(content);
-    root.append(row);
-    rows.set(item.id, row);
+    root.append(content);
   }
-  if (packages) buildModelBrowser(root, models, rows, component, state, nodes);
   return root;
 }
 
-function buildModelBrowser(root, models, rows, component, state, nodes) {
-  const {
-    resolveLocalModels,
-    groupLocalModels,
-    filterLocalGroups,
-    MODEL_CAPABILITY_OPTIONS,
-  } = PandratorModelGroups;
-  const groups = groupLocalModels(
-    resolveLocalModels(
-      models.map((model) => ({
-        ...model.model_info,
-        ...model,
-      })),
-    ),
-  );
-  clear(root);
-  const toolbar = document.createElement("div");
-  toolbar.className = "model-browser-tools";
-  const searchLabel = text("label", "Find a package");
-  const search = document.createElement("input");
-  search.type = "search";
-  search.placeholder = "Family, variant, language or quantization";
-  searchLabel.append(search);
-  const capabilityLabel = text("label", "Capability");
-  const capability = document.createElement("select");
-  capability.append(new Option("All capabilities", ""));
-  for (const option of MODEL_CAPABILITY_OPTIONS)
-    capability.append(new Option(option.label, option.id));
-  capabilityLabel.append(capability);
-  const filterLabel = document.createElement("label");
-  filterLabel.className = "model-browser-filter";
-  const recommended = document.createElement("input");
-  recommended.type = "checkbox";
-  recommended.checked = true;
-  filterLabel.append(
-    recommended,
-    document.createTextNode("Recommended and selected packages"),
-  );
-  const count = text("p", "", "meta");
-  count.setAttribute("aria-live", "polite");
-  toolbar.append(
-    searchLabel,
-    capabilityLabel,
-    filterLabel,
-    text(
-      "small",
-      "Installed packages stay visible in this filter. Clear it to browse every package.",
-    ),
-    count,
-  );
-  root.append(toolbar);
-  const branches = [];
-  function branch(label, ids, className) {
-    const details = document.createElement("details");
-    details.className = className;
-    const summary = text("summary", label);
-    const counts = text("span", "", "model-group-count");
-    summary.append(counts);
-    details.append(summary);
-    branches.push({ details, counts, ids, wasOpen: false });
-    return details;
-  }
-  for (const group of groups) {
-    const family = branch(
-      group.label,
-      group.subgroups.flatMap((subgroup) =>
-        subgroup.models.map((model) => model.id),
-      ),
-      "model-family",
-    );
-    for (const subgroup of group.subgroups) {
-      const container = subgroup.label
-        ? branch(
-            [subgroup.label, subgroup.detail].filter(Boolean).join(" · "),
-            subgroup.models.map((model) => model.id),
-            "model-variant",
-          )
-        : document.createElement("div");
-      for (const model of subgroup.models) container.append(rows.get(model.id));
-      family.append(container);
-    }
-    root.append(family);
-  }
-  const empty = text(
-    "p",
-    "No packages match. Try another search or clear the recommended filter.",
-    "meta",
-  );
-  root.append(empty);
-  let searching = false;
-  let latestComponent = component;
-  const refresh = (currentComponent = latestComponent) => {
-    latestComponent = currentComponent;
-    const selected = new Set(state.options.models || []);
-    const installed = new Set(installedModels(currentComponent));
-    const matches = new Set(
-      filterLocalGroups(groups, search.value, capability.value).flatMap(
-        (group) =>
-          group.subgroups.flatMap((subgroup) =>
-            subgroup.models.map((model) => model.id),
-          ),
-      ),
-    );
-    const visible = new Set(
-      models
-        .filter(
-          (model) =>
-            matches.has(model.id) &&
-            (!recommended.checked ||
-              !model.model_info ||
-              model.model_info.recommended_for ||
-              selected.has(model.id) ||
-              installed.has(model.id)),
-        )
-        .map((model) => model.id),
-    );
-    for (const [id, row] of rows) row.hidden = !visible.has(id);
-    const nextSearching = Boolean(search.value.trim() || capability.value);
-    for (const item of branches) {
-      const shown = item.ids.filter((id) => visible.has(id));
-      item.details.hidden = !shown.length;
-      item.counts.textContent = ` ${shown.length} ${shown.length === 1 ? "package" : "packages"} · ${item.ids.filter((id) => selected.has(id)).length} selected · ${item.ids.filter((id) => installed.has(id)).length} installed`;
-      if (nextSearching && !searching) item.wasOpen = item.details.open;
-      if (nextSearching) item.details.open = true;
-      else if (searching) item.details.open = item.wasOpen;
-    }
-    searching = nextSearching;
-    count.textContent = `${visible.size} of ${models.length} packages`;
-    empty.hidden = Boolean(visible.size);
-  };
-  search.addEventListener("input", () => refresh());
-  capability.addEventListener("change", () => refresh());
-  recommended.addEventListener("change", () => refresh());
-  if (nodes) nodes.refreshModelBrowser = refresh;
-  refresh();
+/** An option that only concerns one model is shown with that model. */
+const optionModels = {
+  drama3_memory: /^fish_drama3/,
+  kokoro_japanese: /^kokoro_82m/,
+};
+
+function optionConcerns(option, models) {
+  const pattern = optionModels[option.key];
+  return !pattern || (models || []).some((id) => pattern.test(id));
 }
 
 function buildComponentDetails(component, nodes) {
@@ -1218,10 +1032,10 @@ function buildComponentDetails(component, nodes) {
       text(
         "h4",
         definition.id === "audio_cpp"
-          ? "Choose model packages"
+          ? "Models"
           : "Available models and licences",
       ),
-      makeModelList(definition, component, state, nodes),
+      makeModelList(definition),
     );
     details.append(modelSection);
   }
@@ -1253,6 +1067,10 @@ function buildComponentDetails(component, nodes) {
     select.addEventListener("change", () => {
       state.compute = select.value;
       setupGoal = "manual";
+      if (definition.id === "audio_cpp") {
+        renderModelList();
+        renderGuidedSetup();
+      }
       updateSelectionSummary();
     });
     label.append(
@@ -1288,6 +1106,7 @@ function buildComponentDetails(component, nodes) {
     if (optionDefinition.description) {
       label.append(text("small", optionDefinition.description));
     }
+    label.dataset.optionKey = optionDefinition.key;
     optionGrid.append(label);
     optionSelects.set(optionDefinition.key, select);
   }
@@ -1295,24 +1114,21 @@ function buildComponentDetails(component, nodes) {
 
   const installMeta = document.createElement("div");
   installMeta.className = "install-meta";
-  const estimatePrefix =
-    definition.size_provenance === "estimate" ? "Estimate" : "Size";
-  installMeta.append(
-    text(
-      "span",
-      `${definition.id === "audio_cpp" ? "All model packages, not your selection" : estimatePrefix}: ${bytes(
-        definition.estimated_download_bytes,
-      )} download`,
-    ),
-    text("span", `${bytes(definition.estimated_installed_bytes)} installed`),
-  );
-  if (definition.size_note) {
-    installMeta.append(text("p", definition.size_note, "size-note"));
+  // audio.cpp's own figure is every model together; the list has the sizes.
+  if (definition.id !== "audio_cpp") {
+    installMeta.append(
+      text(
+        "span",
+        `${definition.size_provenance === "estimate" ? "Estimate" : "Size"}: ${bytes(
+          definition.estimated_download_bytes,
+        )} download`,
+      ),
+      text("span", `${bytes(definition.estimated_installed_bytes)} installed`),
+    );
+    if (definition.size_note)
+      installMeta.append(text("p", definition.size_note, "size-note"));
+    details.append(installMeta);
   }
-  details.append(installMeta);
-  const selectionEstimate = text("p", "", "guidance");
-  details.append(selectionEstimate);
-  nodes.selectionEstimate = selectionEstimate;
 
   const problem = text("div", "", "problem hidden");
   const unsupported = text(
@@ -1372,7 +1188,7 @@ function buildComponentCard(component) {
   );
   titleLine.append(text("span", definition.label, "engine-title"));
   if (definition.catalogue_role === "compatibility") {
-    titleLine.append(text("span", "Compatibility", "compatibility-badge"));
+    titleLine.append(text("span", "Older engine", "compatibility-badge"));
   }
   titleLine.append(status);
   summaryCopy.append(
@@ -1565,49 +1381,21 @@ function updateComponentCard(component) {
   );
   if (!nodes.detailsBuilt) return;
   const packages = definition.id === "audio_cpp";
-  nodes.selectionEstimate.classList.toggle("hidden", !packages);
-  if (packages) {
-    const selectedPackages = selectedModelPackages(component, state.options);
-    const size = selectedPackages.reduce(
-      (total, item) => total + (item.estimated_download_bytes || 0),
-      0,
-    );
-    nodes.selectionEstimate.textContent = selectedPackages.length
-      ? `Selected model packages: about ${bytes(size)}. The review adds runtime space and download estimates.`
-      : "No model packages selected.";
-  }
-  if (nodes.modelCheckboxes) {
-    const selected = new Set(state.options?.models || []);
-    for (const [modelId, cb] of nodes.modelCheckboxes.entries()) {
-      cb.checked = selected.has(modelId);
-      cb.disabled = Boolean(activeOperation);
-      const installed = installedModels(component).includes(modelId);
-      const unknown =
-        component.inspection.state === "present" &&
-        component.inspection.installed_model_ids == null;
-      const status = nodes.modelStatuses?.get(modelId);
-      if (status)
-        status.textContent = unknown
-          ? "Installation status unavailable"
-          : installed
-            ? cb.checked
-              ? "Installed"
-              : "Removal proposed"
-            : cb.checked
-              ? state.selected || inspection.state === "present"
-                ? "Selected for download"
-                : "Select this provider to install"
-              : "Not installed";
-    }
-  }
-  nodes.refreshModelBrowser?.(component);
+  if (packages)
+    for (const [key, select] of nodes.optionSelects)
+      select
+        .closest("label")
+        .classList.toggle(
+          "hidden",
+          !optionConcerns({ key }, state.options.models),
+        );
   const problems = [...(inspection.problems || [])];
   if (
     definition.id === "audio_cpp" &&
     (state.selected || inspection.state === "present") &&
     !(state.options?.models || []).length
   ) {
-    problems.push("Select at least one model package.");
+    problems.push("Choose at least one model in the list above.");
   }
   nodes.problem.textContent = problems.join(" ");
   nodes.problem.classList.toggle("hidden", !problems.length);
@@ -1676,38 +1464,67 @@ function updateComponentCard(component) {
   }
 }
 
-function updateSelectionSummary() {
+/** What the bar at the bottom offers: a first installation or model changes. */
+function pendingSelection() {
   const selected = snapshot.components.filter(
     (component) => selectable(component) && controlsFor(component).selected,
   );
-  const bar = byId("selection-bar");
-  bar.classList.toggle("hidden", !selected.length);
-  const includesPandrator = selected.some(
-    (component) => component.definition.id === "pandrator",
-  );
-  const engineCount = selected.length - (includesPandrator ? 1 : 0);
-  let summary = "Nothing selected";
-  if (includesPandrator && engineCount) {
-    summary = `Pandrator + ${engineCount} optional engine${
-      engineCount === 1 ? "" : "s"
-    }`;
-  } else if (includesPandrator) {
-    summary = "App only · add a local model later or connect a remote provider";
-  } else if (engineCount) {
-    summary = `${engineCount} optional engine${
-      engineCount === 1 ? "" : "s"
-    } selected`;
+  if (selected.length) {
+    const names = selected
+      .map((component) =>
+        component.definition.id === "audio_cpp"
+          ? namedModels(controlsFor(component).options.models || []) ||
+            "choose a model"
+          : component.definition.label,
+      )
+      .join(" + ");
+    return {
+      summary:
+        selected.length === 1 && selected[0].definition.id === "pandrator"
+          ? "Pandrator only. You can add a model now or later."
+          : names,
+      ready: !selected.some(
+        (component) =>
+          component.definition.id === "audio_cpp" &&
+          !(controlsFor(component).options.models || []).length,
+      ),
+      review: planSelection,
+    };
   }
-  byId("selection-count").textContent = summary;
-  const anyMissingModels = selected.some(
-    (component) =>
-      component.definition.id === "audio_cpp" &&
-      !(controlsFor(component).options?.models || []).length,
-  );
+  const audio = audioComponent();
+  if (audio && modelSelectionChanged(audio)) {
+    const wanted = controlsFor(audio).options.models || [];
+    const installed = installedModels(audio);
+    const added = wanted.filter((id) => !installed.includes(id));
+    const removed = installed.filter((id) => !wanted.includes(id));
+    return {
+      summary: [
+        added.length ? `Add ${namedModels(added)}` : "",
+        removed.length ? `Remove ${namedModels(removed)}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      ready: wanted.length > 0,
+      note: wanted.length
+        ? ""
+        : "At least one model stays. To remove them all, remove audio.cpp below.",
+      review: () => planComponent(audio, "update"),
+    };
+  }
+  return null;
+}
+
+function updateSelectionSummary() {
+  const pending = pendingSelection();
+  byId("selection-bar").classList.toggle("hidden", !pending);
+  if (pending)
+    byId("selection-count").textContent = [pending.summary, pending.note]
+      .filter(Boolean)
+      .join(". ");
   const review = byId("review-selection");
-  review.disabled =
-    !selected.length || Boolean(activeOperation) || anyMissingModels;
-  review.textContent = "Review installation";
+  review.disabled = !pending?.ready || Boolean(activeOperation);
+  review.textContent = "Review";
+  renderModelList();
   renderGuidedSetup();
 }
 
@@ -1715,6 +1532,48 @@ function pandratorComponent() {
   return snapshot.components.find(
     (component) => component.definition.id === "pandrator",
   );
+}
+
+async function readUpdates() {
+  if (Date.now() - updatesAskedAt < UPDATES_INTERVAL_MS) return;
+  updatesAskedAt = Date.now();
+  try {
+    updates = await requestJson("/v1/updates");
+  } catch {
+    // Without a connection the page simply does not say.
+    return;
+  }
+  renderApplication();
+}
+
+/** What is installed, and whether something newer exists when that is known. */
+function versionSentence(product) {
+  const known = updates?.[product];
+  if (!known?.installed) return "";
+  if (known.newer && known.available)
+    return `Version ${known.available} is available. You have ${known.installed}.`;
+  return `Version ${known.installed}${known.available && known.recent ? ", up to date" : ""}.`;
+}
+
+function whatsNewLink() {
+  const link = text("a", "What is new");
+  link.href = WHATS_NEW;
+  link.target = "_blank";
+  link.rel = "noreferrer";
+  return link;
+}
+
+function renderVersion() {
+  const line = byId("application-version");
+  const sentence = snapshot.application?.installed
+    ? versionSentence("pandrator")
+    : "";
+  line.classList.toggle("hidden", !sentence);
+  if (line.dataset.sentence === sentence) return;
+  line.dataset.sentence = sentence;
+  clear(line);
+  line.append(document.createTextNode(`${sentence} `));
+  if (updates?.pandrator?.newer) line.append(whatsNewLink());
 }
 
 function renderApplicationMaintenance() {
@@ -1725,6 +1584,19 @@ function renderApplicationMaintenance() {
   clear(actions);
   managerUpdate.disabled = managerUpdateBusy || Boolean(activeOperation);
   managerUpdate.classList.toggle("busy", managerUpdateBusy);
+  const managerNewer = Boolean(updates?.manager?.newer);
+  managerUpdate.textContent = managerNewer
+    ? "Review update"
+    : "Check for an update";
+  managerUpdate.classList.toggle("primary", managerNewer);
+  managerUpdate.classList.toggle("secondary", !managerNewer);
+  if (!managerUpdateBusy && !managerUpdateAnswered)
+    byId("manager-update-status").textContent = [
+      "This program: it installs, updates and repairs the rest.",
+      versionSentence("manager"),
+    ]
+      .filter(Boolean)
+      .join(" ");
   if (!component) {
     detail.textContent = "Checking the Pandrator installation…";
     return;
@@ -1755,14 +1627,14 @@ function renderApplicationMaintenance() {
       );
     }
   } else {
-    detail.textContent =
-      "Pandrator is installed. Review an update or verify and repair its managed files.";
+    const newer = Boolean(updates?.pandrator?.newer);
+    detail.textContent = `${versionSentence("pandrator") || "Pandrator is installed."} An update or a repair leaves your projects as they are.`;
     if (supported.has("update")) {
       actions.append(
         makeButton(
-          "Review update",
+          newer ? "Review update" : "Check for an update",
           () => planComponent(component, "update"),
-          "button primary",
+          `button ${newer ? "primary" : "secondary"}`,
         ),
       );
     }
@@ -1828,6 +1700,7 @@ function renderApplication() {
   const more = byId("application-more");
   const problem = byId("application-problem");
   renderApplicationMaintenance();
+  renderVersion();
   renderMcpAccess();
   primary.classList.toggle("busy", applicationBusy);
   primary.disabled = applicationBusy || !current || Boolean(activeOperation);
@@ -2168,6 +2041,20 @@ function leftOutMessage(operation) {
     .join(" ");
 }
 
+function joinNames(names) {
+  return names.length > 1
+    ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+    : names[0] || "";
+}
+
+/** Whether an installation went on without an engine that failed. */
+function wentOnWithout(operation) {
+  return (
+    operation?.state === "succeeded" &&
+    Object.keys(operation.recovery?.left_out || {}).length > 0
+  );
+}
+
 function renderActivity() {
   const root = byId("activity");
   clear(root);
@@ -2218,6 +2105,42 @@ function renderActivity() {
   }
 }
 
+const operationTitles = {
+  install: "Installing",
+  update: "Applying the changes",
+  repair: "Repairing",
+  remove: "Removing",
+  uninstall: "Uninstalling Pandrator",
+};
+
+const failureTitles = {
+  install: "The installation did not finish",
+  update: "The changes were not applied",
+  repair: "The repair did not finish",
+  remove: "The removal did not finish",
+  uninstall: "Pandrator was not uninstalled",
+};
+
+const cancelledTitles = {
+  install: "The installation was cancelled",
+  update: "The changes were cancelled",
+  repair: "The repair was cancelled",
+  remove: "The removal was cancelled",
+};
+
+/** Nobody can be asked about the end of a removal: the Manager goes with it. */
+function renderRemoval() {
+  setManagerHealth("connecting", "Pandrator is being removed");
+  byId("operation-title").textContent = "Pandrator is being removed";
+  byId("operation-detail").textContent =
+    "This takes a few minutes, and you can close this page. If Pandrator is still there afterwards, open the Manager again: it says what was in the way.";
+  byId("operation-progress").removeAttribute("value");
+  byId("operation-note").classList.add("hidden");
+  byId("cancel-operation").classList.add("hidden");
+  byId("operation-failure").classList.add("hidden");
+  showMessage("");
+}
+
 function renderActiveOperation() {
   const panel = byId("active-operation");
   if (!activeOperation || terminalStates.has(activeOperation.state)) {
@@ -2227,10 +2150,16 @@ function renderActiveOperation() {
   }
   panel.classList.remove("hidden");
   document.body.classList.add("operation-running");
-  byId("operation-title").textContent = stateLabel(activeOperation.kind);
-  byId("operation-detail").textContent =
-    `${stateLabel(activeOperation.state)}${activeOperation.current_task_id ? ` · ${stateLabel(activeOperation.current_task_id)}` : ""}`;
+  const cancelling = cancelledOperationId === activeOperation.id;
+  const undoing = activeOperation.state === "rolling_back";
+  byId("operation-title").textContent = cancelling
+    ? "Cancelling"
+    : operationTitles[activeOperation.kind] || stateLabel(activeOperation.kind);
+  byId("operation-detail").textContent = undoing
+    ? "Putting back what was there before."
+    : activeOperation.recovery?.detail || stateLabel(activeOperation.state);
   byId("operation-progress").value = Number(activeOperation.progress || 0);
+  byId("cancel-operation").disabled = cancelling || undoing;
 }
 
 function focusActiveOperation() {
@@ -2251,6 +2180,43 @@ function failedTask() {
     .find((task) => task.error && Object.keys(task.error).length);
 }
 
+/** What the failure panel says about a failed operation. */
+function failureOf(operation) {
+  if (wentOnWithout(operation)) {
+    const leftOut = operation.recovery.left_out;
+    const names = Object.keys(leftOut).map(
+      (id) =>
+        snapshot.components.find((item) => item.definition?.id === id)
+          ?.definition.label || stateLabel(id),
+    );
+    const errors = Object.values(leftOut);
+    const reasons = [
+      ...new Set(errors.map((error) => error?.explanation || error?.message)),
+    ].filter(Boolean);
+    return {
+      title: `${joinNames(names)} ${names.length === 1 ? "was" : "were"} not installed`,
+      message: `Everything else is installed. ${reasons.join(" ")}`.trim(),
+      original: errors.map((error) => error?.message).join("\n"),
+      code: errors[0]?.code || "",
+      retry: true,
+    };
+  }
+  const { explanation, retry } = operation.recovery?.failure || {};
+  const titles =
+    operation.state === "cancelled" ? cancelledTitles : failureTitles;
+  return {
+    title:
+      titles[operation.kind] || `${stateLabel(operation.kind)} did not finish`,
+    message:
+      explanation ||
+      operation.error_message ||
+      "The Manager stopped safely, but no error message was recorded.",
+    original: operation.error_message || "",
+    code: operation.error_code || "",
+    retry: Boolean(retry),
+  };
+}
+
 function renderOperationFailure() {
   const panel = byId("operation-failure");
   if (!failedOperation || failedOperation.id === dismissedFailureOperationId) {
@@ -2258,13 +2224,14 @@ function renderOperationFailure() {
     return;
   }
   const task = failedTask();
-  const kind = stateLabel(failedOperation.kind);
-  byId("failure-title").textContent = `${kind} did not complete`;
-  byId("failure-message").textContent =
-    failedOperation.error_message ||
-    "The manager stopped safely, but did not provide an error message.";
+  const failure = failureOf(failedOperation);
+  byId("failure-title").textContent = failure.title;
+  byId("failure-message").textContent = failure.message;
+  byId("failure-original").textContent = failure.original || "none recorded";
+  byId("retry-failed").classList.toggle("hidden", !failure.retry);
+  byId("retry-failed").disabled = Boolean(activeOperation);
   byId("failure-code").textContent =
-    failedOperation.error_code || task?.error?.code || "unknown";
+    failure.code || task?.error?.code || "unknown";
   byId("failure-operation-id").textContent = failedOperation.id;
   byId("failure-task").textContent = task
     ? `${task.task?.label || stateLabel(task.task?.id)} (${task.task?.id})`
@@ -2275,7 +2242,10 @@ function renderOperationFailure() {
 async function updateFailureContext() {
   const latest = snapshot.operations[0] || null;
   const selected =
-    latest && ["failed", "recovery_required"].includes(latest.state)
+    latest &&
+    (["failed", "recovery_required"].includes(latest.state) ||
+      (latest.state === "cancelled" && latest.recovery?.failure?.retry) ||
+      wentOnWithout(latest))
       ? latest
       : null;
   if (!selected) {
@@ -2300,6 +2270,19 @@ async function updateFailureContext() {
   }
 }
 
+async function retryFailedOperation() {
+  if (!failedOperation) return;
+  try {
+    const plan = await requestJson(
+      `/v1/operations/${encodeURIComponent(failedOperation.id)}/retry`,
+      { method: "POST", body: "{}" },
+    );
+    showPlan(plan, "Try again");
+  } catch (error) {
+    showMessage(error.message, true);
+  }
+}
+
 function focusOperationFailure() {
   renderOperationFailure();
   const panel = byId("operation-failure");
@@ -2313,13 +2296,14 @@ function focusOperationFailure() {
 function issueSummary() {
   if (!failedOperation) return "";
   const task = failedTask();
+  const failure = failureOf(failedOperation);
   return [
     `Pandrator Manager ${snapshot.status?.manager_version || "unknown"}`,
     `Operation: ${failedOperation.id}`,
     `Kind/state: ${failedOperation.kind} / ${failedOperation.state}`,
     `Task: ${task?.task?.id || "unknown"}`,
-    `Error: ${failedOperation.error_code || task?.error?.code || "unknown"}`,
-    failedOperation.error_message || task?.error?.message || "",
+    `Error: ${failure.code || task?.error?.code || "unknown"}`,
+    failure.original || task?.error?.message || "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -2358,7 +2342,7 @@ async function downloadDiagnostics(event) {
     button.classList.add("busy");
   }
   try {
-    const response = await fetch("/v1/diagnostics/bundle", {
+    const response = await send("/v1/diagnostics/bundle", {
       headers: { Accept: "application/zip" },
     });
     if (!response.ok) {
@@ -2391,6 +2375,27 @@ async function downloadDiagnostics(event) {
   }
 }
 
+/**
+ * Start Pandrator. Its first start can take minutes and the answer may get
+ * lost meanwhile: asking again with the same key starts nothing twice.
+ */
+async function launchApplication() {
+  const key = idempotencyKey();
+  const giveUp = Date.now() + 2 * 60 * 1000;
+  for (;;) {
+    try {
+      return await requestJson("/v1/application/launch", {
+        method: "POST",
+        headers: { "Idempotency-Key": key },
+        body: JSON.stringify({}),
+      });
+    } catch (error) {
+      if (error.code !== UNREACHABLE || Date.now() > giveUp) throw error;
+      await new Promise((resolve) => window.setTimeout(resolve, 3000));
+    }
+  }
+}
+
 async function finishPendingInstall() {
   if (!pendingInstallOperationId || finishingInstall) return;
   const operation = snapshot.operations.find(
@@ -2400,8 +2405,8 @@ async function finishPendingInstall() {
   if (operation.state !== "succeeded") {
     pendingInstallOperationId = "";
     pendingPostInstallAccess = null;
-    const detail = operation.error_message ? ` ${operation.error_message}` : "";
-    showMessage(`Installation ${stateLabel(operation.state)}.${detail}`, true);
+    // The panel says what happened, and offers to try again.
+    showMessage("");
     focusOperationFailure();
     return;
   }
@@ -2411,6 +2416,7 @@ async function finishPendingInstall() {
   pendingPostInstallAccess = null;
   let accessWarning = "";
   try {
+    showMessage("Starting Pandrator. The first start can take a few minutes.");
     if (access) {
       try {
         await requestJson("/v1/network/application", {
@@ -2421,17 +2427,14 @@ async function finishPendingInstall() {
         accessWarning = ` Access settings need attention: ${error.message}`;
       }
     }
-    const result = await requestJson("/v1/application/launch", {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
-    const missing = leftOutMessage(operation);
-    if (missing) {
+    const result = await launchApplication();
+    if (wentOnWithout(operation)) {
       // Stay here: this page is where it can be tried again.
       showMessage(
-        `Pandrator is installed and running. ${missing}${accessWarning}`,
-        true,
+        `Pandrator is installed and running.${accessWarning}`,
+        Boolean(accessWarning),
       );
+      focusOperationFailure();
       return;
     }
     if (result.launch_url) {
@@ -2468,6 +2471,71 @@ function renderReleaseStatus() {
   );
 }
 
+/** What the page shows, and where it is read. */
+const SOURCES = {
+  status: ["/v1/status", (answer) => answer],
+  application: ["/v1/application", (answer) => answer],
+  network: ["/v1/network", (answer) => answer],
+  components: ["/v1/components", (answer) => answer.items || []],
+  services: ["/v1/services", (answer) => answer.items || []],
+  operations: ["/v1/operations", (answer) => answer.items || []],
+  activity: ["/v1/activity?limit=80", (answer) => answer.items || []],
+  releases: ["/v1/releases", (answer) => answer],
+};
+/** After this a part of the page keeps what it showed before. */
+const READ_TIMEOUT_MS = 30_000;
+/** What the last reading failed with, taken back once one succeeds. */
+let readProblem = "";
+
+/**
+ * Read everything the page shows. A part that cannot be read keeps its last
+ * state, so one slow answer does not stop the progress of an installation.
+ */
+async function readSnapshot() {
+  const names = Object.keys(SOURCES);
+  const read = (path) =>
+    requestJson(path, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+  const [computer, ...answers] = await Promise.all([
+    // Only the verdicts need it: the page works without them.
+    read("/v1/computer").catch(() => null),
+    ...names.map((name) =>
+      read(SOURCES[name][0]).then(
+        (answer) => ({ value: SOURCES[name][1](answer) }),
+        (error) => ({ error }),
+      ),
+    ),
+  ]);
+  const failed = answers.map((answer) => answer.error).filter(Boolean);
+  const expired = failed.find(
+    (error) => error.code === "authentication_required",
+  );
+  if (expired) throw expired;
+  // Without these two there is nothing to say about the Manager or its work,
+  // and at first there is no earlier state to keep.
+  const needed = snapshot.status ? ["status", "operations"] : names;
+  for (const name of needed) {
+    const { error } = answers[names.indexOf(name)];
+    if (error) throw error;
+  }
+  const next = { ...snapshot };
+  names.forEach((name, index) => {
+    if (!answers[index].error) next[name] = answers[index].value;
+  });
+  if (computer) {
+    next.computer = computer.computer || null;
+    next.measurements = computer.measurements || null;
+  }
+  return { next, problem: failed[0]?.message || "" };
+}
+
+/** Say what cannot be read, and take it back when it can be read again. */
+function showReadProblem(problem) {
+  if (problem) showMessage(problem, true);
+  else if (readProblem && byId("message").textContent === readProblem)
+    showMessage("");
+  readProblem = problem;
+}
+
 async function refresh() {
   refreshQueued = true;
   if (refreshInFlight) return refreshInFlight;
@@ -2475,41 +2543,17 @@ async function refresh() {
     try {
       while (refreshQueued) {
         refreshQueued = false;
-        const [
-          status,
-          application,
-          network,
-          components,
-          services,
-          operations,
-          activity,
-          releases,
-        ] = await Promise.all([
-          requestJson("/v1/status"),
-          requestJson("/v1/application"),
-          requestJson("/v1/network"),
-          requestJson("/v1/components"),
-          requestJson("/v1/services"),
-          requestJson("/v1/operations"),
-          requestJson("/v1/activity?limit=80"),
-          requestJson("/v1/releases"),
-        ]);
-        snapshot = {
-          status,
-          application,
-          network,
-          components: components.items || [],
-          services: services.items || [],
-          operations: operations.items || [],
-          activity: activity.items || [],
-          releases,
-        };
+        const { next, problem } = await readSnapshot();
+        snapshot = next;
+        showReadProblem(problem);
+        const wasChanging = Boolean(activeOperation);
         activeOperation =
           snapshot.operations.find(
             (operation) => !terminalStates.has(operation.state),
           ) || null;
+        if (wasChanging && !activeOperation) updatesAskedAt = 0;
         await updateFailureContext();
-        byId("status").textContent = JSON.stringify(status, null, 2);
+        byId("status").textContent = JSON.stringify(snapshot.status, null, 2);
         setManagerHealth("ready", "Manager ready");
         renderApplication();
         renderNetwork();
@@ -2522,7 +2566,11 @@ async function refresh() {
         await finishPendingInstall();
       }
     } catch (error) {
-      showMessage(error.message, true);
+      showReadProblem(
+        error.code === UNREACHABLE
+          ? `${error.message} Trying again every few seconds.`
+          : error.message,
+      );
       if (error.code === "authentication_required") {
         pollingStopped = true;
         if (refreshTimer) window.clearTimeout(refreshTimer);
@@ -2540,6 +2588,7 @@ async function refresh() {
 async function poll() {
   if (pollingStopped) return;
   await refresh();
+  void readUpdates();
   if (!pollingStopped) {
     refreshTimer = window.setTimeout(poll, 2500);
   }
@@ -2579,6 +2628,16 @@ async function createPlan(kind, desired, title) {
   }
 }
 
+/** A component as people know it: for audio.cpp that is its model. */
+function shortName(component) {
+  const models = controlsFor(component).options?.models || [];
+  if (component.definition.id !== "audio_cpp" || !models.length)
+    return component.definition.label;
+  return models.length === 1
+    ? rowOf(models[0])?.name || models[0]
+    : `${models.length} models`;
+}
+
 async function planSelection() {
   const selected = snapshot.components.filter(
     (component) => selectable(component) && controlsFor(component).selected,
@@ -2596,9 +2655,9 @@ async function planSelection() {
   await createPlan(
     "install",
     desired,
-    selected.length > 1
-      ? `Install ${selected.length} selected items`
-      : `Install ${selected[0].definition.label}`,
+    selected.length > 2
+      ? `Install ${selected.length} programs`
+      : `Install ${selected.map(shortName).join(" and ")}`,
   );
 }
 
@@ -2747,22 +2806,30 @@ function renderPlanItems(plan) {
     const tasks = (plan.tasks || []).filter((task) => task.component_id === id);
     const item = document.createElement("section");
     item.className = "plan-item";
-    item.append(text("h3", component.definition.label));
     item.append(
       text(
-        "p",
-        !desired.present
-          ? "Remove installation"
-          : tasks.length
-            ? "Included in this operation"
-            : "Already available · no installation changes",
-        "meta",
+        "h3",
+        id === "audio_cpp"
+          ? "audio.cpp, the program that runs the models"
+          : component.definition.label,
       ),
     );
+    if (!desired.present || !tasks.length)
+      item.append(
+        text(
+          "p",
+          desired.present ? "Already installed, no changes" : "Will be removed",
+          "meta",
+        ),
+      );
     if (desired.present) {
       // Read the immutable plan, never the controls behind the dialog.
       const options = desired.options || {};
       for (const model of selectedModelPackages(component, options)) {
+        if (id === "audio_cpp") {
+          item.append(planModel(model.id));
+          continue;
+        }
         item.append(text("strong", model.label, "model-name"));
         if (modelPurpose(model))
           item.append(text("p", modelPurpose(model), "meta"));
@@ -2780,19 +2847,11 @@ function renderPlanItems(plan) {
           (model) => !(options.models || []).includes(model),
         );
         for (const modelId of removed) {
-          const model = component.definition.models.find(
-            (entry) => entry.id === modelId,
-          );
-          item.append(
-            text(
-              "p",
-              `Removed from the active installation: ${model?.label || modelId}`,
-              "meta",
-            ),
-          );
+          item.append(text("p", `Removed: ${namedModels([modelId])}`, "meta"));
         }
       }
       for (const option of component.definition.install_options || []) {
+        if (!optionConcerns(option, options.models)) continue;
         const value =
           option.state_field === "quantization"
             ? desired.quantization || option.default
@@ -2811,7 +2870,7 @@ function renderPlanItems(plan) {
         item.append(
           text(
             "p",
-            `Compute: ${compute?.label || desired.compute || "Automatic"}${effective ? ` · planned runtime: ${stateLabel(effective)}` : ""}`,
+            `Works with: ${effective ? stateLabel(effective).toUpperCase() : compute?.label || desired.compute || "Automatic"}`,
             "meta",
           ),
         );
@@ -2821,9 +2880,92 @@ function renderPlanItems(plan) {
   }
 }
 
+/** One model in the review: will it run, and may the result be sold? */
+function planModel(modelId) {
+  const row = rowOf(modelId);
+  const fit = modelVerdict(modelId);
+  const node = document.createElement("div");
+  node.className = "plan-model";
+  node.append(text("strong", namedModels([modelId]), "model-name"));
+  if (fit.level === "card")
+    node.append(
+      text(
+        "p",
+        `${fit.text}. ${fit.detail}. It will probably stop with an error here.`,
+        "problem",
+      ),
+    );
+  else
+    node.append(
+      text("p", [fit.text, fit.detail].filter(Boolean).join(". "), "meta"),
+    );
+  const caution = PandratorModelGroups.cautionFor(
+    row?.versions.find((item) => item.id === modelId)?.measured,
+  );
+  if (caution) node.append(text("p", `${caution}.`, "problem"));
+  const licence = row?.licence;
+  if (licence === "noncommercial")
+    node.append(
+      text(
+        "p",
+        `${row.name} is for non-commercial use only. Do not use it for something you sell.`,
+        "problem",
+      ),
+    );
+  else if (licence === "permitted_with_attribution")
+    node.append(
+      text(
+        "p",
+        "Its licence asks you to name the authors where you publish the result.",
+        "meta",
+      ),
+    );
+  else if (licence && licence !== "permitted")
+    node.append(
+      text(
+        "p",
+        licence === "conditional"
+          ? "Its licence has conditions. Read it before you publish or sell the result."
+          : "Its licence is unclear. Ask the authors before you publish or sell the result.",
+        "meta",
+      ),
+    );
+  return node;
+}
+
+/** Folder, need and free space in one line, red when it does not fit. */
+function planSpace(plan) {
+  const disk = (plan.preflight || []).find(
+    (check) => check.code === "disk.headroom",
+  );
+  const free = disk?.details?.free_bytes ?? snapshot.computer?.free_bytes;
+  const folder = disk?.details?.workspace || snapshot.computer?.workspace;
+  const parts = [];
+  if (plan.estimated_download_bytes)
+    parts.push(`about ${bytes(plan.estimated_download_bytes)} to download`);
+  if (plan.estimated_disk_bytes)
+    parts.push(`about ${bytes(plan.estimated_disk_bytes)} on the disk`);
+  if (free) parts.push(`${bytes(free)} free`);
+  if (folder) parts.push(`in ${folder}`);
+  if (!parts.length) return null;
+  const line = parts.join(" · ");
+  return text("div", line.charAt(0).toUpperCase() + line.slice(1));
+}
+
 function showPlanError(message) {
   byId("plan-error").textContent = message;
   byId("plan-error").classList.toggle("hidden", !message);
+}
+
+function purgeSentence(uninstall) {
+  const data = uninstall.user_data || {};
+  const what = data.projects
+    ? `${data.projects} ${data.projects === 1 ? "project" : "projects"} and all`
+    : "all projects,";
+  const size = data.bytes
+    ? ` (${data.bytes_at_least ? "more than " : ""}${bytes(data.bytes)})`
+    : "";
+  return `This deletes ${what} voices and recordings${data.path ? ` in ${data.path}` : ""}${size}. It cannot be undone.`;
 }
 
 function showPlan(plan, title = "") {
@@ -2838,16 +2980,8 @@ function showPlan(plan, title = "") {
   preparePlanAccess();
   const summary = byId("plan-summary");
   clear(summary);
-  summary.append(
-    text(
-      "div",
-      `Download: about ${bytes(selectedPlan.estimated_download_bytes)}`,
-    ),
-    text(
-      "div",
-      `Installation space: about ${bytes(selectedPlan.estimated_disk_bytes)}`,
-    ),
-  );
+  const space = planSpace(selectedPlan);
+  if (space) summary.append(space);
   const impacts = selectedPlan.impacts || {};
   if (impacts.release) {
     summary.append(
@@ -2862,8 +2996,8 @@ function showPlan(plan, title = "") {
       text(
         "div",
         impacts.uninstall.purge_data
-          ? "User data: permanently purge"
-          : "User data: preserve",
+          ? purgeSentence(impacts.uninstall)
+          : "Your projects, voices and settings stay on this computer.",
       ),
     );
     if (impacts.uninstall.export_data) {
@@ -2885,10 +3019,9 @@ function showPlan(plan, title = "") {
   const notices = new Set();
   for (const check of selectedPlan.preflight || []) {
     if (check.status === "pass") continue;
-    if (check.status === "error") {
-      confirmations.append(
-        text("div", `Needs attention · ${check.message}`, "problem"),
-      );
+    // What may stop or spoil the installation is read before the button.
+    if (check.status === "error" || check.code === "disk.headroom") {
+      confirmations.append(text("div", check.message, "problem"));
     } else if (
       !String(check.message).includes("signed, digest-pinned artifact")
     ) {
@@ -2919,7 +3052,7 @@ function showPlan(plan, title = "") {
     group.append(
       text(
         "summary",
-        `${notices.size} installation notice${notices.size === 1 ? "" : "s"}`,
+        `${notices.size} ${notices.size === 1 ? "note" : "notes"} about this installation`,
       ),
     );
     const list = document.createElement("ul");
@@ -2927,15 +3060,33 @@ function showPlan(plan, title = "") {
     group.append(list);
     confirmations.append(group);
   }
+  const purge = Boolean(impacts.uninstall?.purge_data);
+  const needsLargerCard = (
+    selectedPlan.desired?.audio_cpp?.options?.models || []
+  ).some((id) => modelVerdict(id).level === "card");
   byId("confirm-plan").textContent =
     {
-      install: "Install selected items",
-      update: "Apply reviewed update",
-      repair: "Repair selected items",
-      remove: "Remove selected items",
-      uninstall: "Uninstall Pandrator",
-    }[plan.kind] || "Apply reviewed changes";
+      install: needsLargerCard ? "Install anyway" : "Install",
+      update: "Apply the changes",
+      repair: "Repair",
+      remove: "Remove",
+      uninstall: purge ? "Delete everything" : "Uninstall Pandrator",
+    }[plan.kind] || "Apply the changes";
+  byId("confirm-plan").classList.toggle("danger", purge);
+  if (purge) {
+    const label = text("label", "Type delete to confirm");
+    const typed = document.createElement("input");
+    typed.id = "confirm-purge";
+    typed.autocomplete = "off";
+    typed.addEventListener("input", () => {
+      byId("confirm-plan").disabled =
+        typed.value.trim().toLowerCase() !== "delete";
+    });
+    label.append(typed);
+    confirmations.append(label);
+  }
   byId("confirm-plan").disabled =
+    purge ||
     !(selectedPlan.tasks || []).length ||
     (selectedPlan.preflight || []).some((check) => check.status === "error");
   byId("plan-dialog").showModal();
@@ -2988,12 +3139,10 @@ async function executePlan() {
       pollingStopped = true;
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       refreshTimer = null;
+      renderRemoval();
+    } else {
+      showMessage("");
     }
-    showMessage(
-      kind === "uninstall"
-        ? "Uninstall accepted. The manager will close after handing cleanup to its external helper."
-        : "Plan accepted. You may close this page; the manager records progress durably.",
-    );
   } catch (error) {
     showPlanError(error.message);
   } finally {
@@ -3058,10 +3207,13 @@ async function applicationAction(action) {
   applicationBusy = true;
   renderApplication();
   try {
-    const result = await requestJson(`/v1/application/${action}`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
+    const result =
+      action === "launch"
+        ? await launchApplication()
+        : await requestJson(`/v1/application/${action}`, {
+            method: "POST",
+            body: JSON.stringify({}),
+          });
     if (action === "launch" && result.launch_url) {
       // Same-tab navigation is reliable even when popup blockers reject a
       // window opened after an asynchronous start.
@@ -3130,6 +3282,9 @@ async function runtime(serviceId, action) {
 
 async function cancelOperation() {
   if (!activeOperation) return;
+  const id = activeOperation.id;
+  cancelledOperationId = id;
+  renderActiveOperation();
   try {
     await requestJson(
       `/v1/operations/${encodeURIComponent(activeOperation.id)}/cancel`,
@@ -3138,10 +3293,15 @@ async function cancelOperation() {
         body: JSON.stringify({}),
       },
     );
-    showMessage("Cancellation requested; waiting for a safe boundary.");
   } catch (error) {
+    if (cancelledOperationId === id) cancelledOperationId = "";
+    renderActiveOperation();
     showMessage(error.message, true);
   }
+}
+
+function count(number, one, many) {
+  return `${number} ${number === 1 ? one : many}`;
 }
 
 function renderDoctor(report) {
@@ -3152,8 +3312,8 @@ function renderDoctor(report) {
     text(
       "p",
       report.healthy
-        ? "No errors were found."
-        : `${report.summary?.error || 0} error(s) and ${report.summary?.warning || 0} warning(s) found.`,
+        ? "Nothing is broken."
+        : `${count(report.summary?.error || 0, "problem", "problems")} to repair.`,
     ),
   );
   const actionable = (report.checks || []).filter(
@@ -3164,7 +3324,7 @@ function renderDoctor(report) {
     row.className = `diagnostic-row ${check.status}`;
     const copy = document.createElement("div");
     copy.append(
-      text("strong", `${check.status.toUpperCase()} · ${check.id}`),
+      text("strong", check.status === "error" ? "Problem" : "Worth knowing"),
       text("p", check.message, "meta"),
     );
     row.append(copy);
@@ -3189,11 +3349,19 @@ function renderDoctor(report) {
         );
       }
     }
-    row.append(text("pre", JSON.stringify(check.details || {}, null, 2)));
+    const details = document.createElement("details");
+    details.append(
+      text("summary", "Details"),
+      text(
+        "pre",
+        `${check.id}\n${JSON.stringify(check.details || {}, null, 2)}`,
+      ),
+    );
+    row.append(details);
     root.append(row);
   }
   if (!actionable.length) {
-    root.append(text("p", "Every reported check passed.", "muted"));
+    root.append(text("p", "Every check passed.", "muted"));
   }
 }
 
@@ -3217,17 +3385,15 @@ function renderLegacy(payload) {
   clear(root);
   const report = payload?.report;
   if (!payload?.available || !report) {
-    root.append(
-      text("p", "No existing installer configuration was found.", "muted"),
-    );
+    root.append(text("p", "No older installation was found.", "muted"));
     return;
   }
   root.append(
     text(
       "p",
       report.valid
-        ? `${report.positively_identified?.length || 0} component(s) positively identified`
-        : "The configuration is malformed and can only be quarantined",
+        ? `Recognised: ${count(report.positively_identified?.length || 0, "component", "components")}`
+        : "Its settings file is damaged and can only be set aside",
     ),
   );
   const data = report.legacy_data || {};
@@ -3235,7 +3401,7 @@ function renderLegacy(payload) {
     root.append(
       text(
         "p",
-        `Known mutable data: ${data.file_count || 0} file(s), ${bytes(data.size_bytes || 0)}. Sources remain untouched.`,
+        `Your files there: ${data.file_count || 0}, ${bytes(data.size_bytes || 0)}. They stay where they are.`,
         "meta",
       ),
     );
@@ -3288,7 +3454,7 @@ function renderLegacy(payload) {
     details.className = "legacy-unknown";
     const summary = text(
       "summary",
-      `${unknown.length} unrecognized path(s) will be left untouched`,
+      `Not recognised, left as they are: ${unknown.length}`,
     );
     details.append(summary);
     const list = document.createElement("ul");
@@ -3298,13 +3464,13 @@ function renderLegacy(payload) {
   }
   if (report.already_imported) {
     root.append(
-      text("p", "This exact configuration was already imported.", "meta"),
+      text("p", "This installation has already been imported.", "meta"),
     );
     return;
   }
   root.append(
     makeButton(
-      report.valid ? "Import reviewed state" : "Quarantine configuration",
+      report.valid ? "Import it" : "Set the damaged file aside",
       () => importLegacy(report),
       "button secondary",
     ),
@@ -3320,10 +3486,11 @@ async function inspectLegacy() {
 }
 
 async function importLegacy(report) {
-  const action = report.valid ? "import" : "quarantine";
   if (
     !window.confirm(
-      `Confirm ${action} of the reviewed configuration with digest ${report.source_digest}?`,
+      report.valid
+        ? "Take over what this older installation has?"
+        : "Set the damaged settings file aside?",
     )
   ) {
     return;
@@ -3343,8 +3510,8 @@ async function importLegacy(report) {
     await refresh();
     showMessage(
       result.restart_manager_required
-        ? "Existing state imported. Restart the manager before starting imported services."
-        : "Existing configuration import completed.",
+        ? "Imported. Restart the Manager before starting what was imported."
+        : "Imported.",
     );
   } catch (error) {
     showMessage(error.message, true);
@@ -3354,17 +3521,17 @@ async function importLegacy(report) {
 async function reviewRelease() {
   const selected = byId("release-manifest").files?.[0];
   if (!selected) {
-    showMessage("Choose a signed JSON release manifest first.", true);
+    showMessage("Choose the release file first.", true);
     return;
   }
   if (selected.size > 1024 * 1024) {
-    showMessage("The signed release manifest exceeds the 1 MB limit.", true);
+    showMessage("This is not a release file: it is larger than 1 MB.", true);
     return;
   }
   try {
     const manifest = JSON.parse(await selected.text());
     if (!manifest || Array.isArray(manifest) || typeof manifest !== "object") {
-      throw new Error("The signed release manifest must be a JSON object.");
+      throw new Error("This is not a release file.");
     }
     const operationPlan = await requestJson("/v1/releases/plans", {
       method: "POST",
@@ -3385,15 +3552,16 @@ async function checkManagerUpdate() {
   const status = byId("manager-update-status");
   if (managerUpdateBusy || activeOperation) return;
   managerUpdateBusy = true;
+  managerUpdateAnswered = true;
   renderApplicationMaintenance();
-  status.textContent = "Checking the signed release channel…";
+  status.textContent = "Looking for a newer version…";
   try {
     const update = await requestJson("/v1/releases/manager-update");
     if (update.status !== "available" || !update.manifest) {
-      status.textContent = `Pandrator Manager ${update.current_version} is current.`;
+      status.textContent = `Version ${update.current_version}, up to date.`;
       return;
     }
-    status.textContent = `Pandrator Manager ${update.version} is available. Review the exact signed update before installing it.`;
+    status.textContent = `Version ${update.version} is available.`;
     const operationPlan = await requestJson("/v1/releases/plans", {
       method: "POST",
       body: JSON.stringify({
@@ -3473,7 +3641,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   byId("setup-transcription-model").addEventListener("change", () =>
     chooseSetup("transcribe"),
   );
-  byId("review-selection").addEventListener("click", planSelection);
+  byId("review-selection").addEventListener("click", () =>
+    pendingSelection()?.review(),
+  );
   byId("application-primary").addEventListener("click", applicationPrimary);
   byId("application-restart").addEventListener("click", () =>
     applicationAction("restart"),
@@ -3524,6 +3694,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     option.addEventListener("change", updatePlanAccessFields);
   }
   byId("confirm-plan").addEventListener("click", executePlan);
+  byId("retry-failed").addEventListener("click", retryFailedOperation);
+  byId("model-show-all").addEventListener("click", () => {
+    showEveryRow = true;
+    renderModelList();
+  });
   byId("plan-dialog").addEventListener("cancel", (event) => {
     event.preventDefault();
     closePlan();
@@ -3554,6 +3729,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   try {
     await establishBrowserSession();
     await refresh();
+    void readUpdates();
     refreshTimer = window.setTimeout(poll, 2500);
   } catch (error) {
     showMessage(error.message, true);

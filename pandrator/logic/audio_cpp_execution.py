@@ -12,7 +12,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -132,7 +132,7 @@ def local_audio_cpp_lock(
         _thread_lock.release()
 
 
-def _local_host(host: str) -> bool:
+def is_local_host(host: str) -> bool:
     if host.lower() == "localhost":
         return True
     try:
@@ -165,7 +165,7 @@ def _server_url(command: Sequence[str | os.PathLike[str]]) -> str:
             host = "127.0.0.1"
         elif host == "::":
             host = "::1"
-        elif not _local_host(host):
+        elif not is_local_host(host):
             raise ValueError("Nonlocal server address")
     except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
         raise AudioCppExecutionError(
@@ -186,7 +186,11 @@ def _backend(command: Sequence[str | os.PathLike[str]]) -> str:
 
 
 def _request_json(
-    url: str, *, payload: dict | None = None, allow_refused: bool = False
+    url: str,
+    *,
+    payload: dict | None = None,
+    allow_refused: bool = False,
+    timeout: float | None = None,
 ) -> object | None:
     request = (
         urllib.request.Request(
@@ -200,7 +204,7 @@ def _request_json(
     )
     try:
         with urllib.request.urlopen(
-            request, timeout=10 if payload is not None else 5
+            request, timeout=timeout or (10 if payload is not None else 5)
         ) as response:
             body = response.read(_MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as error:
@@ -250,9 +254,41 @@ def _model_rows(payload: object) -> list[dict]:
         ) from error
 
 
-def _assert_no_loaded_model(command: Sequence[str | os.PathLike[str]]) -> None:
-    base_url = _server_url(command)
-    rows_payload = _request_json(f"{base_url}/v1/models", allow_refused=True)
+def unload_loaded_models(
+    base_url: str,
+    *,
+    cancel_event: threading.Event | None = None,
+    wait_seconds: float = 10.0,
+    before_request: Callable[[], None] | None = None,
+    time_left: Callable[[], float] | None = None,
+) -> None:
+    """Unload every resident model of an audio.cpp server and see them gone.
+
+    The caller holds ``local_audio_cpp_lock``. A server that refuses the
+    connection has nothing loaded. ``wait_seconds`` is how long to keep asking
+    while the server still reports a model; 0 asks once. ``before_request``
+    may refuse a request by raising, and no request outlasts ``time_left``.
+    """
+
+    def ask(
+        path: str, *, payload: dict | None = None, allow_refused: bool = False
+    ) -> object | None:
+        _check_cancelled(cancel_event)
+        if before_request is not None:
+            before_request()
+        timeout = None
+        if time_left is not None:
+            timeout = min(time_left(), 10.0 if payload is not None else 5.0)
+            if timeout <= 0:
+                raise AudioCppExecutionError("No time is left to release audio.cpp models.")
+        return _request_json(
+            f"{base_url}{path}",
+            payload=payload,
+            allow_refused=allow_refused,
+            timeout=timeout,
+        )
+
+    rows_payload = ask("/v1/models", allow_refused=True)
     if rows_payload is None:
         return
     rows = _model_rows(rows_payload)
@@ -265,9 +301,7 @@ def _assert_no_loaded_model(command: Sequence[str | os.PathLike[str]]) -> None:
         raise AudioCppExecutionError(
             "Local audio.cpp returned invalid loaded model IDs."
         )
-    unload = _request_json(
-        f"{base_url}/v1/tasks/unload_models", payload={"model_ids": loaded_ids}
-    )
+    unload = ask("/v1/tasks/unload_models", payload={"model_ids": loaded_ids})
     if not isinstance(unload, dict) or any(
         not isinstance(unload.get(key), list)
         or any(not isinstance(value, str) for value in unload[key])
@@ -276,11 +310,22 @@ def _assert_no_loaded_model(command: Sequence[str | os.PathLike[str]]) -> None:
         raise AudioCppExecutionError(
             "Cannot verify local audio.cpp model release; stop its service or choose CPU."
         )
-    verified = _model_rows(_request_json(f"{base_url}/v1/models"))
-    if any(row["loaded"] for row in verified):
-        raise AudioCppExecutionError(
-            "Local audio.cpp still has a speech model loaded; stop its service or choose CPU."
-        )
+    deadline = time.monotonic() + max(0.0, wait_seconds)
+    while True:
+        verified = _model_rows(ask("/v1/models"))
+        if not any(row["loaded"] for row in verified):
+            return
+        if time.monotonic() >= deadline:
+            raise AudioCppExecutionError(
+                "Local audio.cpp still has a speech model loaded; stop its service or choose CPU."
+            )
+        if time_left is not None:
+            deadline = min(deadline, time.monotonic() + time_left())
+        _wait(cancel_event, deadline)
+
+
+def _assert_no_loaded_model(command: Sequence[str | os.PathLike[str]]) -> None:
+    unload_loaded_models(_server_url(command), wait_seconds=0.0)
 
 
 @contextmanager
@@ -303,7 +348,7 @@ def local_tts_audio_cpp_guard(
     """Serialize local TTS with native audio.cpp work."""
     try:
         parsed = urlsplit(base_url)
-        local = parsed.scheme in {"http", "https"} and _local_host(
+        local = parsed.scheme in {"http", "https"} and is_local_host(
             parsed.hostname or ""
         )
     except ValueError:

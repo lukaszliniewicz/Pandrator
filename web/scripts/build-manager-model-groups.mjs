@@ -10,7 +10,7 @@ const output = new URL(
 );
 const result = await build({
   absWorkingDir: fileURLToPath(root),
-  entryPoints: [fileURLToPath(new URL('src/lib/local-model-groups.ts', root))],
+  entryPoints: [fileURLToPath(new URL('src/lib/model-chooser.ts', root))],
   bundle: true,
   format: 'iife',
   globalName: 'PandratorModelGroups',
@@ -24,7 +24,7 @@ const generated = result.outputFiles[0].text;
 if (process.argv.includes('--check')) {
   if ((await readFile(output, 'utf8')) !== generated) {
     throw new Error(
-      'Manager model grouping is stale. Run npm run build:manager-models in web/.'
+      'The model rules of the Manager are stale. Run npm run build:manager-models in web/.'
     );
   }
 } else {

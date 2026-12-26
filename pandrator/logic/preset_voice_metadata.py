@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from copy import deepcopy
+from functools import lru_cache
 from typing import Any
 
 from ..constants import (
@@ -134,6 +135,76 @@ _NAMED_COMPATIBLE_PRESETS = {
 }
 
 
+def _heard(male: str, female: str) -> dict[str, str]:
+    return {**dict.fromkeys(male.split(), "male"), **dict.fromkeys(female.split(), "female")}
+
+
+# Gender heard in recordings, for voices whose makers state none: a median pitch up
+# to 140 Hz, or from 175 Hz (26 Dec 2026). What lies between, children's voices and
+# names that say otherwise are left open. The documented voices come first.
+MEASURED_VOICE_GENDER: dict[str, dict[str, str]] = {
+    "kale_tts": _heard(
+        male="earl jack magnus owen toby",
+        female="kenzie",
+    ),
+    "kitten_tts": _heard(
+        male="""
+            da.mads da.rasmus de.felix de.jonas de.otis de.vincent en.danny en.max en.otis
+            en.vincent es.diego es.javier es.otis es.vincent fi.juho fi.ville fr.antoine
+            fr.julien fr.louis hi.arjun it.luca it.marco it.otis it.vincent ko.jihoon
+            nl.bram pt.otis pt.rafael pt.thiago pt.vincent ru.dmitri ru.ivan ru.otis
+            ru.vincent sv.oskar sw.baraka sw.juma
+        """,
+        female="""
+            da.freja de.diana de.eleanor de.grace de.iris de.serena en.diana en.eleanor
+            en.grace en.iris en.serena es.carmen es.diana es.eleanor es.grace es.iris
+            es.lucia es.serena fi.aino fi.helmi fr.camille fr.chloe fr.manon hi.ananya
+            hi.priya it.chiara it.diana it.eleanor it.giulia it.grace it.iris it.serena
+            ko.seoyeon nl.fenna nl.sanne pt.beatriz pt.camila pt.diana pt.eleanor pt.grace
+            pt.iris pt.serena ru.anastasia ru.diana ru.eleanor ru.grace ru.iris ru.natasha
+            ru.serena sv.astrid sw.neema sw.zawadi tr.elif tr.zeynep
+        """,
+    ),
+    "kitten_tts2": _heard(
+        male="""
+            Alfred ArabicFalconer ArabicNews Bruno CalmHostageNegotiator ChineseNewsCctv
+            ChineseXianxiaMaster Dante DutchGrandpaStory Elliot FairytaleNarratorWhimsical
+            Frank FrenchDocumentary FrenchWaiter German GermanKneipe GriefEulogy Herbert
+            HindiBollywoodDrama HindiYogaTeacher Italian ItalianGondolier ItalianOperaTenor
+            Julian KoreanKdramaConfession Marcus Matthew NervousFirstDate Otis
+            PolishMountainGuide PolishNewsAnchor Portuguese PortugueseFado
+            PortugueseNewsAnchor PreparedBruno Reginald Russian RussianFairyTale
+            RussianSpaceControl RussianTaxiDriver SarcasticCoworker SpanishTango
+            TurkishFisherman Victor Vincent Walter
+        """,
+        female="""
+            AirportAnnouncer ArabicMother Bella Chinese ChineseLivestreamSeller Diana
+            Dolores DutchBaker DutchWeatherPresenter Edith Eleanor FrenchTeacher
+            GermanTrainAnnouncement Grace Hindi HindiCollegeFriends IndonesianNewsAnchor
+            IndonesianTourGuide ItalianFashionDesigner ItalianNonnaKitchen
+            JapaneseAnimeHeroine JapaneseGrandma Kiki KoreanNewsAnchor Luna Maeve
+            NewsAnchorFemale PolishBabciaPierogi PolishPoetryStudent PortugueseBeach Rosie
+            RussianBabushka RussianLiteratureTeacher Sable Saoirse Serena SpanishAbuela
+            SpanishBreakupSad SpanishNews TurkishGrandmaCooking TurkishNewsAnchor Victoria
+            WeatherPresenterCheerful Willow
+        """,
+    ),
+    "libra_tts": _heard(
+        male="bob jon omar sam",
+        female="",
+    ),
+}
+
+
+@lru_cache(maxsize=None)
+def _package_language(model: str) -> str:
+    """The one language a package speaks, or "" when it speaks none or many."""
+    from .audio_cpp_catalogue import package_metadata
+
+    languages = package_metadata(model).get("supported_languages") or []
+    return str(languages[0]) if len(languages) == 1 else ""
+
+
 def language_default_voice(defaults: Mapping[str, Any], language: str) -> str | None:
     """Prefer an exact locale, then its base language, preserving saved IDs."""
     normalized = language.strip().replace("_", "-").lower()
@@ -198,9 +269,25 @@ def _info(
 
 def preset_voice_info(family: str, model: str, voice: str) -> dict[str, Any]:
     """Return sourced preset metadata, or nothing for an unknown identity."""
+    info = _documented_voice_info(family, model, voice)
+    if info.get("gender"):
+        return info
+    measured = {
+        name.lower(): gender
+        for name, gender in MEASURED_VOICE_GENDER.get(family, {}).items()
+    }.get(voice.lower())
+    if not measured:
+        return info
+    if not info:
+        info = _info(voice, label="Voice language not documented")
+    return {**info, "gender": measured}
+
+
+def _documented_voice_info(family: str, model: str, voice: str) -> dict[str, Any]:
     key = voice.lower()
     if family == "gradium_phonon" and key == "default":
-        return _info("Default", language="en")
+        language = _package_language(model)
+        return _info("Default", language=language, multilingual=not language)
     if family in {"ming3_tts", "ming3_audio"}:
         if voice.startswith(("US_", "UK_")):
             return _info(
@@ -248,15 +335,11 @@ def preset_voice_info(family: str, model: str, voice: str) -> dict[str, Any]:
                 ),
                 accent={"a": "American", "b": "British", "p": "Brazilian"}.get(prefix, ""),
             )
-    if family == "pocket_tts":
-        if "english_safetensors" in model and key in _POCKET_ENGLISH_PRESETS:
-            return _info(voice.replace("_", " ").title(), language="en")
-        if key == "alba" and "english" in model:
-            return _info("Alba", language="en")
-        if key == "cosette" and "french" in model:
-            return _info("Cosette", language="fr")
-        if key == "eleni" and "greek" in model:
-            return _info("Eleni", language="el")
+    if family == "pocket_tts" and (key in _POCKET_ENGLISH_PRESETS or key == "eleni"):
+        # A built-in voice speaks the language of the package that reads it.
+        language = _package_language(model)
+        if language:
+            return _info(voice.replace("_", " ").title(), language=language)
     if family == "libra_tts":
         return _info(voice.title(), multilingual=True)
     if family == "reverb":

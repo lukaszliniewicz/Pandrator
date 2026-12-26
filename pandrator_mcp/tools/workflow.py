@@ -689,7 +689,8 @@ def plan_orchestrated_workflow(
                 },
                 "completion_condition": (
                     "Select the current export artifact, then download it with its "
-                    "returned id and a plain filename."
+                    "returned id and a plain filename. The file is there only when "
+                    "state is completed; otherwise call again with the same arguments."
                 ),
             }
         )

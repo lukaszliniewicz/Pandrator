@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlparse
 
+from pandrator.logic.audio_cpp_catalogue import package_metadata
 from pandrator.logic.tts_language_support import tts_language_support
 from pandrator.logic.tts_model_lifecycle import model_lifecycle, request_address
 from pandrator.logic.tts_provider_profiles import AUDIO_CPP_MODEL_CATALOG
@@ -670,6 +671,45 @@ def _audio_cpp_static_model_catalog(service: dict[str, Any]) -> list[dict[str, A
             continue
         result.append({**builtins.get(model_id, {}), **item, "id": model_id})
     return result
+
+
+def _speaks(model_id: str) -> bool:
+    """Whether a package makes speech; music and separation models do not."""
+    metadata = package_metadata(model_id)
+    return not metadata or (
+        metadata.get("entry_role") != "component"
+        and metadata.get("voice_mode") not in {"none", "unknown"}
+    )
+
+
+def _use_installed_audio_cpp_models(
+    service: dict[str, Any], installed: Sequence[str], *, compact: bool
+) -> None:
+    """List the models the Manager found on disk, in catalogue order.
+
+    The configured default stays listed even when its files are missing, as it
+    was before the Manager's inspection was consulted.
+    """
+
+    order = {str(item.get("id")): index for index, item in enumerate(AUDIO_CPP_MODEL_CATALOG)}
+    models = sorted(
+        _dedupe_catalogue_values(
+            [
+                *(model_id for model_id in installed if _speaks(model_id)),
+                str(service.get("default_model") or ""),
+            ]
+        ),
+        key=lambda model_id: order.get(model_id, len(order)),
+    )
+    rows = {
+        str(item.get("id") or ""): item
+        for item in service.get("model_catalog") or []
+        if isinstance(item, dict)
+    }
+    service["models"] = models
+    service["model_catalog"] = [rows.get(model_id, {"id": model_id}) for model_id in models]
+    if not compact:
+        service["model_catalog"] = _audio_cpp_static_model_catalog(service)
 
 
 def _supports_parallel_cloud_synthesis(service: Mapping[str, Any]) -> bool:

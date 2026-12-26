@@ -3,6 +3,8 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from pandrator.logic.dubbing.subtitle_finalization import (
     diagnose_srt_content,
     finalize_srt_file,
@@ -196,6 +198,25 @@ def test_clamp_leaves_a_cue_that_cannot_keep_its_minimum_duration(tmp_path: Path
     assert diagnose_srt_content(
         destination.read_text(encoding="utf-8"), settings
     )["overlapping_cues"] == 1
+
+
+@pytest.mark.parametrize("overlap", [True, False])
+def test_clamping_keeps_approved_captions_to_the_letter(tmp_path: Path, overlap: bool):
+    source, destination = tmp_path / "source.srt", tmp_path / "final.srt"
+    end = "00:00:04,500" if overlap else "00:00:03,900"
+    content = (
+        f"7\n00:00:01,000 --> {end}\n  Raz  \n- dwa\n\n"
+        "8\n00:00:04,000 --> 00:00:06,000\nANNA: trzy \n"
+    )
+    source.write_text(content, encoding="utf-8")
+    finalize_srt_file(
+        source, destination, {"subtitle_language": "pl", "clamp_overlaps": True},
+        keep_captions=True,
+    )
+    finalized = destination.read_text(encoding="utf-8")
+    assert "\n  Raz  \n- dwa\n" in finalized and "\nANNA: trzy \n" in finalized
+    assert (finalized == content) is not overlap
+    assert end not in finalized if overlap else end in finalized
 
 
 def test_clamp_is_off_by_default(tmp_path: Path):

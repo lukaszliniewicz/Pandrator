@@ -61,7 +61,7 @@ def route_domain(rule: str) -> str:
         )
     ):
         return "library"
-    if rule.startswith(("/api/v1/jobs", "/api/v1/events", "/api/v1/work")):
+    if rule.startswith(("/api/v1/jobs", "/api/v1/events", "/api/v1/work", "/api/v1/requests")):
         return "jobs"
     if rule.startswith(
         (

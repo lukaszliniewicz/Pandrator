@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -89,6 +90,63 @@ def runtime_python(layout: WorkspaceLayout) -> Path:
         layout.environments / "pandrator" / ".pixi" / "envs" / "default"
     )
     return next((candidate for candidate in candidates if candidate.is_file()), fallback)
+
+
+def pixi_environment(layout: WorkspaceLayout) -> dict[str, str]:
+    """Keep Pixi's packages in the chosen folder, not in the user's profile.
+
+    On Windows the profile is on drive C:, and Pixi can only link a package into
+    an environment on the same drive; elsewhere it copies every file. A place
+    the user has chosen stays.
+    """
+    if os.environ.get("PIXI_CACHE_DIR") or os.environ.get("RATTLER_CACHE_DIR"):
+        return {}
+    return {"PIXI_CACHE_DIR": str(layout.cache / "pixi")}
+
+
+def installation_temporary(layout: WorkspaceLayout, service_id: str) -> dict[str, str]:
+    """A folder of its own for what an engine unpacks at its first start.
+
+    Windows ends a process without letting it tidy up: a cancelled installation
+    left more than a gigabyte of pip's folders in the user's profile. The
+    supervisor empties this one before a start and after one that failed.
+    """
+    if os.name != "nt":
+        return {}
+    folder = str(layout.temporary / service_id)
+    return {"TEMP": folder, "TMP": folder}
+
+
+def _package_source(environment: Path) -> Path | None:
+    """The unpacked package that an environment's Python was installed from."""
+    for record in (environment / "conda-meta").glob("python-3*.json"):
+        try:
+            return Path(json.loads(record.read_text(encoding="utf-8"))["link"]["source"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return None
+
+
+def _on_one_drive(first: Path, second: Path) -> bool:
+    try:
+        return first.stat().st_dev == second.stat().st_dev
+    except OSError:
+        return False
+
+
+def application_pixi_environment(layout: WorkspaceLayout) -> dict[str, str]:
+    """The same for Pandrator, which used the profile until Manager 0.9.37.
+
+    Where its packages came from there and lie on the same drive, moving them
+    gains nothing and would download them all once more, so they stay.
+    """
+    for version in layout.app_versions.glob("*"):
+        source = _package_source(version / ".pixi" / "envs" / "default")
+        if source is None or source.is_relative_to(layout.cache):
+            continue
+        if _on_one_drive(source, layout.app_versions):
+            return {}
+    return pixi_environment(layout)
 
 
 def _pixi_python(layout: WorkspaceLayout, root: Path) -> tuple[str, ...]:
@@ -226,6 +284,15 @@ def pandrator_runtime_specs(
     environment = {
         "PANDRATOR_DATA_DIR": str(layout.data),
         "CRISPASR_CACHE_DIR": str(layout.cache / "crispasr"),
+        # Only the models: HF_HOME would also move a token the user has saved.
+        # A folder the user has chosen for them stays.
+        **(
+            {}
+            if os.environ.get("HF_HUB_CACHE")
+            else {"HF_HUB_CACHE": str(layout.cache / "huggingface" / "hub")}
+        ),
+        "PANDRATOR_NEMO_CACHE_DIR": str(layout.cache / "nemo_text_processing"),
+        **application_pixi_environment(layout),
         "PANDRATOR_MANAGER_DESCRIPTOR": str(layout.descriptor),
         "PANDRATOR_MANAGER_CREDENTIAL": str(layout.credential),
         "PANDRATOR_WORKSPACE": str(layout.workspace),
@@ -413,6 +480,7 @@ def silero_runtime_spec(
         cwd=str(repository),
         environment={
             "XDG_CACHE_HOME": str(layout.cache),
+            **pixi_environment(layout),
         },
         ports=(port,),
         readiness=HealthProbeSpec(
@@ -443,7 +511,7 @@ def component_runtime_spec(
         "XDG_CACHE_HOME": str(layout.cache),
         "HF_HOME": str(layout.cache / "huggingface"),
         "PIP_CACHE_DIR": str(layout.cache / "pip"),
-        "PIXI_CACHE_DIR": str(layout.cache / "pixi"),
+        **pixi_environment(layout),
         "PANDRATOR_MODELS_DIR": str(layout.data / "models"),
     }
 
@@ -475,7 +543,11 @@ def component_runtime_spec(
                 str(pixi),
             ),
             cwd=str(root),
-            environment={**common_environment, **(environment or {})},
+            environment={
+                **common_environment,
+                **installation_temporary(layout, service_id),
+                **(environment or {}),
+            },
             ports=(port,),
             readiness=readiness
             or HealthProbeSpec(

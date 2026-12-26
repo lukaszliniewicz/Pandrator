@@ -85,6 +85,20 @@ metadata, and cover art should travel with one file.
 Generation takes, assembled audio, and final exports are separate artifacts.
 Select and assemble takes before expecting an export to reflect them.
 
+### Peaks and loudness in finished dubs
+
+A finished video or audio export with generated speech or added sounds goes
+through a last limiter at -2 dB, which also catches peaks between samples. After
+encoding AAC, MP3 or Opus, Pandrator measures the true peak. If it is above
+-0.5 dB, it encodes the audio once more from the same source at a slightly lower
+level; the picture is copied, not encoded again. It never does this a second
+time. WAV and FLAC files are measured only. The export records the two results
+as `true_peak_db` and `integrated_lufs`. If the measurement fails, or the file
+is silent, the export still succeeds without them.
+
+An original recording that is exported without speech or sounds is left as it
+is. Audiobook exports are not affected.
+
 ## Video books and timed audiobook text
 
 In an audiobook project's **Output** section, select a completed **Audio version**

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from ..measurements import for_model as measured_figures
 from ..models import (
     ComponentCapability,
     ComponentInstallOption,
@@ -115,7 +116,7 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
             capability("recovery", "Manager-backed recovery"),
         ),
         estimated_download_bytes=650 * MiB,
-        estimated_installed_bytes=2 * GiB,
+        estimated_installed_bytes=3 * GiB,
         size_note=(
             "Estimate includes Pandrator's private Python runtime. Project "
             "files and generated media are stored separately."
@@ -137,9 +138,7 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
             "description. Base and cloning models need a "
             "voice reference recording. Leave the compute choice on Automatic "
             "unless you need a specific backend. CPU, Vulkan, and CUDA are "
-            "available on Windows and Linux x86_64. The best-effort Linux CUDA "
-            "build has not yet been tested on NVIDIA hardware. FireRedTTS3 Base "
-            "is experimental."
+            "available on Windows and Linux x86_64."
         ),
         languages=("Language and voice coverage depend on the selected model package.",),
         capabilities=(
@@ -309,14 +308,12 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
                 ),
             ),
         ),
-        estimated_download_bytes=31 * GiB,
-        estimated_installed_bytes=38 * GiB,
+        # The program itself; each model states its own size.
+        estimated_download_bytes=1 * GiB,
+        estimated_installed_bytes=1 * GiB,
         size_note=(
-            "Estimate includes the pinned native runtime and all eleven selectable "
-            "Q8_0 model packages. Per-model sizes were sampled from the upstream "
-            "package repository on 2026-09-08. Model files are fetched from an "
-            "immutable repository revision and verified with Pandrator-pinned "
-            "SHA-256 digests."
+            "The program that runs the models, without any model. Every model "
+            "states its own size."
         ),
     ),
     "kokoro": ComponentPresentation(
@@ -359,12 +356,13 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
                 estimated_download_bytes=350 * MiB,
             ),
         ),
-        estimated_download_bytes=1 * GiB,
-        estimated_installed_bytes=3 * GiB,
+        # Measured on Windows: 5.2 GB in its folder, 1 GB of pip's downloads and
+        # 0.35 GB for the model.
+        estimated_download_bytes=1536 * MiB,
+        estimated_installed_bytes=6656 * MiB,
         size_note=(
-            "Upstream Kokoro does not publish manager installation-size "
-            "metadata. These values are deliberately labelled estimates and "
-            "include its Python and model dependencies."
+            "Estimate from an installation measured on Windows, for the "
+            "processor. It includes Kokoro's own Python packages and the model."
         ),
     ),
     "qwen_tts": ComponentPresentation(
@@ -1033,6 +1031,8 @@ def _audio_cpp_models() -> tuple[ComponentModel, ...]:
         label = info.get("label") or (old.label if old else package.label or model_id)
         description = info.get("description", "")
         license_info = info.get("license", {})
+        if figures := measured_figures(model_id):
+            info = {**info, "measured": figures}
         models.append(
             ComponentModel(
                 id=model_id,

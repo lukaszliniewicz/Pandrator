@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from ..schemas import (
 )
 from ..waits import wait_ceiling
 from ..work_mapping import application_work_reference
+from .e2e import _open_contained_file
 
 _PRIVATE_SETTING_KEYS = frozenset(
     {
@@ -1264,6 +1266,102 @@ def _parse_srt_text(content: str) -> list[dict[str, Any]]:
     return segments
 
 
+_SUBTITLE_FILE_LIMIT = 20 * 1024 * 1024
+_CAPTION_TIMING = re.compile(
+    r"^\s*(?:(\d{1,3}):)?(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*"
+    r"(?:(\d{1,3}):)?(\d{2}):(\d{2})[,.](\d{3})"
+)
+_VTT_VOICE = re.compile(r"^<v(?:\.[^\s>]+)?\s+([^>]+)>(.*?)(?:</v>([ \t]*))?$", re.DOTALL)
+
+
+def _read_subtitle_file(root: Path, resolved: Path) -> str:
+    descriptor = _open_contained_file(root, resolved.relative_to(root).parts)
+    with os.fdopen(descriptor, "rb") as handle:
+        data = handle.read(_SUBTITLE_FILE_LIMIT + 1)
+    if len(data) > _SUBTITLE_FILE_LIMIT:
+        raise PandratorMcpError(
+            "validation_error", "Subtitle files must be 20 MB or smaller."
+        )
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise PandratorMcpError(
+            "validation_error", "Save the subtitle file as UTF-8 and import it again."
+        ) from error
+
+
+def _parse_exact_captions(content: str) -> list[dict[str, Any]]:
+    """Read every caption of an approved SRT or WebVTT file, repairing nothing."""
+
+    normalized = (
+        content.replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
+    )
+    webvtt = normalized.lstrip().startswith("WEBVTT")
+    captions: list[dict[str, Any]] = []
+    for block in re.split(r"\n[ \t]*\n+", normalized.strip("\n")):
+        lines = block.strip("\n").split("\n")
+        first = lines[0].split(maxsplit=1)
+        if webvtt and first and first[0] in {"WEBVTT", "NOTE", "STYLE", "REGION"}:
+            continue
+        if not block.strip():
+            continue
+        number = len(captions) + 1
+        timing = next((index for index, line in enumerate(lines) if "-->" in line), None)
+        match = None if timing is None else _CAPTION_TIMING.match(lines[timing])
+        if timing is None or match is None:
+            raise PandratorMcpError(
+                "validation_error",
+                f"Caption {number} has no readable timing line. Look for an empty line "
+                f"inside caption {max(1, number - 1)}, or a mistyped time.",
+            )
+        parts = [int(value or 0) for value in match.groups()]
+        start_ms, end_ms = (
+            h * 3600_000 + m * 60_000 + s * 1000 + ms
+            for h, m, s, ms in (parts[:4], parts[4:])
+        )
+        if end_ms <= start_ms:
+            raise PandratorMcpError(
+                "validation_error",
+                f"Caption {number} does not end after it starts. "
+                "Correct its times in the file and import it again.",
+            )
+        text = "\n".join(lines[timing + 1 :]).strip("\n")
+        voice = _VTT_VOICE.match(text) if webvtt else None
+        speaker = None
+        if voice:
+            speaker = voice.group(1).strip()
+            text = (voice.group(2) + (voice.group(3) or "")).strip("\n")
+        if not text.strip():
+            raise PandratorMcpError(
+                "validation_error",
+                f"Caption {number} has no text. Add its text or remove it from the file.",
+            )
+        captions.append(
+            {"start_ms": start_ms, "end_ms": end_ms, "text": text, "speaker": speaker}
+        )
+    return captions
+
+
+def _current_source_captions(application: Any, session_id: str) -> str | None:
+    """The one current correction, or else transcription; None when there is neither."""
+
+    for role in ("correction", "transcription"):
+        listed = application.list_artifacts(session_id=session_id, role=role, limit=100)
+        current = [
+            item["id"] for item in listed.get("items") or [] if item.get("state") == "current"
+        ]
+        if len(current) > 1:
+            raise PandratorMcpError(
+                "validation_error",
+                f"This project has {len(current)} current {role} files. Say which one the "
+                "captions translate with translation_of_artifact_id.",
+                details={"candidates": current},
+            )
+        if current:
+            return current[0]
+    return None
+
+
 def import_subtitles(
     runtime: McpRuntime,
     arguments: ImportSubtitlesInput,
@@ -1291,52 +1389,60 @@ def import_subtitles(
             for root in target.local_source_roots:
                 allowed_roots.append(Path(root.path).resolve())
 
-        resolved_file: Path | None = None
+        found: tuple[Path, Path] | None = None  # (approved root, resolved file)
         candidate = Path(arguments.filename)
-        if candidate.is_absolute():
+        for allowed_root in allowed_roots:
             try:
-                resolved_candidate = candidate.resolve(strict=True)
-            except (OSError, RuntimeError):
-                resolved_candidate = None
-            if resolved_candidate is not None and resolved_candidate.is_file():
-                for allowed_root in allowed_roots:
-                    try:
-                        resolved_candidate.relative_to(allowed_root)
-                        resolved_file = resolved_candidate
-                        break
-                    except ValueError:
-                        continue
-        else:
-            for allowed_root in allowed_roots:
-                check = (allowed_root / candidate).resolve()
-                try:
-                    check.relative_to(allowed_root)
-                    if check.is_file():
-                        resolved_file = check
-                        break
-                except ValueError:
-                    continue
+                resolved_candidate = (
+                    candidate if candidate.is_absolute() else allowed_root / candidate
+                ).resolve(strict=True)
+                resolved_candidate.relative_to(allowed_root)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if resolved_candidate.is_file():
+                found = (allowed_root, resolved_candidate)
+                break
 
-        if resolved_file is None:
+        if found is None:
             raise PandratorMcpError(
                 "not_found",
                 f"File '{arguments.filename}' was not found in approved workspace or source roots.",
             )
-        content = resolved_file.read_text(encoding="utf-8")
+        content = _read_subtitle_file(*found)
 
-    parsed_segments = _parse_srt_text(content)
+    translation_of = arguments.translation_of_artifact_id
+    if translation_of and stage_key != "translation":
+        raise PandratorMcpError(
+            "validation_error",
+            "translation_of_artifact_id is only for importing into the translation stage.",
+        )
+    if stage_key == "translation" and not translation_of:
+        translation_of = _current_source_captions(application, session_id)
+    if translation_of and arguments.filename and not arguments.srt_content:
+        if Path(arguments.filename).suffix.lower() not in {".srt", ".vtt"}:
+            raise PandratorMcpError(
+                "validation_error", "Choose a .srt or .vtt subtitle file."
+            )
+
+    parsed_segments = (
+        _parse_exact_captions(content) if translation_of else _parse_srt_text(content)
+    )
     if not parsed_segments:
         raise PandratorMcpError(
             "validation_error",
             "Could not parse any valid subtitle cues from the provided SRT content.",
         )
 
+    linked: dict[str, Any] = (
+        {"translation_of_artifact_id": translation_of} if translation_of else {}
+    )
     saved = application.save_subtitle_review(
         session_id,
         stage_key,
         expected_revision=arguments.expected_revision,
         segments=parsed_segments,
         idempotency_key=arguments.idempotency_key,
+        **linked,
     )
 
     return ToolOutcome(
@@ -1348,6 +1454,14 @@ def import_subtitles(
             "artifact_id": saved.get("artifact_id"),
             "document_id": saved.get("document_id"),
             "imported_cues": len(parsed_segments),
+            **(
+                {
+                    "translation_of_artifact_id": translation_of,
+                    "mismatches": saved.get("mismatches"),
+                }
+                if translation_of
+                else {}
+            ),
         },
         next_actions=[
             NextAction(

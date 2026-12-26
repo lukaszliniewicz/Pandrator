@@ -725,6 +725,45 @@ def build_openapi_document() -> dict:
                     },
                 }
             },
+            "/api/v1/requests/{idempotencyKey}": {
+                "get": {
+                    "operationId": "getRequestOutcome",
+                    "description": (
+                        "Says only whether one of the caller's keyed requests is "
+                        "running, completed or unknown. To get the answer of a "
+                        "completed request, send the same request with the same "
+                        "Idempotency-Key again: current access and the payload are "
+                        "checked before the stored answer is returned."
+                    ),
+                    "parameters": [
+                        {
+                            "name": "idempotencyKey",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "string", "minLength": 8, "maxLength": 200},
+                        },
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "What became of one of the caller's keyed requests",
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "required": ["key", "state", "created_at", "expires_at"],
+                                        "properties": {
+                                            "key": {"type": "string"},
+                                            "state": {"type": "string", "enum": ["running", "completed", "unknown"]},
+                                            "created_at": {"type": ["string", "null"], "format": "date-time"},
+                                            "expires_at": {"type": ["string", "null"], "format": "date-time"},
+                                        },
+                                    }
+                                }
+                            },
+                        }
+                    },
+                }
+            },
             "/api/v1/work/{jobId}": {
                 "get": {
                     "operationId": "getWork",
@@ -3147,6 +3186,12 @@ def build_openapi_document() -> dict:
             "/api/v1/manager/services": {
                 "get": operation("listManagerServices", "Manager service inventory")
             },
+            "/api/v1/manager/computer": {
+                "get": operation("getManagerComputer", "What this computer has")
+            },
+            "/api/v1/manager/updates": {
+                "get": operation("getManagerUpdates", "Whether something newer is available")
+            },
             "/api/v1/manager/releases": {
                 "get": operation(
                     "listManagerReleases",
@@ -4097,6 +4142,7 @@ def build_openapi_document() -> dict:
             "post",
             "app.write",
         ),
+        ("/api/v1/requests/{idempotencyKey}", "get", "app.read"),
         ("/api/v1/work", "get", "app.read"),
         ("/api/v1/work/{jobId}", "get", "app.read"),
         ("/api/v1/work/{jobId}/events", "get", "app.read"),
@@ -4134,6 +4180,8 @@ def build_openapi_document() -> dict:
         ("/api/v1/manager/components", "get", "manager.read"),
         ("/api/v1/manager/doctor", "get", "manager.read"),
         ("/api/v1/manager/services", "get", "manager.read"),
+        ("/api/v1/manager/computer", "get", "manager.read"),
+        ("/api/v1/manager/updates", "get", "manager.read"),
         ("/api/v1/manager/releases", "get", "manager.read"),
         ("/api/v1/manager/plans", "post", "manager.read"),
         (

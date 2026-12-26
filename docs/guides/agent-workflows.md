@@ -101,6 +101,13 @@ narration, restrained emphasis, natural pauses, and faithful pronunciation.
 It should generate and review representative takes before committing time and
 cost to a long run.
 
+Before generating, check the speech plan with
+`pandrator_list_generation_segments` and `view: "review"`: times, pauses and why
+each block starts there; `doubtful_only` keeps the doubtful blocks. In a
+translation project, `pandrator_patch_translation_project_settings` changes one
+settings section in every language at once, with exceptions; voice settings stay
+per language.
+
 ### 5. Export each deliverable explicitly
 
 After generation, the agent lists generation runs and selects a completed run

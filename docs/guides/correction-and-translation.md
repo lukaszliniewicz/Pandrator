@@ -157,6 +157,28 @@ dependencies are still preserved when the chosen subtitles cite them, so
 those references remain valid. The original recording stays attached as a
 shared library source.
 
+## Importing an approved translation
+
+A translation reviewed outside Pandrator can be imported as a `.srt` or `.vtt`
+file from an approved folder, using `pandrator_import_subtitles` with
+`stage: "translation"`. Every caption keeps its text, times and line breaks
+(the files Pandrator writes are numbered from 1), and exports write it unchanged (overlap clamping, if you switch it on,
+still shortens end times). The captions are linked to the project's current
+correction, or else transcription; name another with
+`translation_of_artifact_id`. The answer lists captions with no source caption
+at their time and source captions without a translation. A file is refused if a
+caption does not end after it starts, has no text, or if no caption is on screen
+at the same time as any source caption. Editing the result later in Pandrator
+makes an ordinary revision, which exports lay out again. A caption reworded in the
+speech plan is laid out on its own; the others stay as approved.
+
+## Changing settings in every language
+
+`pandrator_patch_translation_project_settings` merges one settings section into
+all language versions of a project, or the ones you name, with `exceptions` per
+language (for example shorter lines for Japanese). If one language is refused,
+none changes. Voice (`tts`) settings are saved in each language project.
+
 ## DeepL differences
 
 DeepL starts from the same deterministic cue mapping and safely repacks text

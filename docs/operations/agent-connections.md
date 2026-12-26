@@ -59,6 +59,12 @@ pandrator-manager --workspace /path/to/parent mcp-config claude-code --include-c
 pandrator-manager --workspace /path/to/parent mcp-config antigravity --include-credential
 ```
 
+Start Pandrator once before asking for the fragment; it needs the application's
+own Python environment, which the first start creates. If `mcp-paths` says the
+target is not initialised while Pandrator is running, start the assistant
+service with `pandrator-manager --workspace /path/to/parent runtime-start
+pandrator.mcp`.
+
 The workspace is the parent selected in the launcher, not its inner
 `Pandrator` directory. Merge the generated entry into the host's private user
 configuration and keep that file owner-readable. Do not paste the fragment

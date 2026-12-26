@@ -98,6 +98,65 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             job.status = "running"
         return payload
 
+    def test_job_claims_the_card_only_for_a_model_on_this_machine(self):
+        from pandrator.web.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
+
+        self.assertIn("speech.prepare", DELIVERY_LANE_JOB_KINDS)
+        project = [f"session:{self.sid}", "service:llm"]
+        for api_base, extra in (
+            ("https://api.example.invalid/v1", []),
+            ("http://127.0.0.1:1234/v1", ["gpu:default"]),
+        ):
+            with self.subTest(api_base=api_base):
+                settings = SimpleNamespace(
+                    provider_configs=[{
+                        "id": "fake", "provider": "openai", "api_base": api_base, "is_custom": True,
+                    }]
+                )
+                self._set_optimization(True)
+                with patch(
+                    "pandrator.web.speech_plan_preparation.build_llm_settings",
+                    return_value=(settings, "custom:fake/model"),
+                ):
+                    response = self._prepare()
+                self.assertEqual(response.status_code, 200, response.get_json())
+                with self.services.database.session() as session:
+                    job = session.get(m.Job, response.get_json()["job_id"])
+                    self.assertEqual(job.resource_keys_json, sorted(project + extra))
+                    job.status = "cancelled"
+
+    def test_the_card_claim_follows_the_provider_inference_would_call(self):
+        from pandrator.web.speech_plan_preparation import _model_runs_here
+
+        local, remote = "http://localhost:1234/v1", "https://api.example.invalid/v1"
+        settings = SimpleNamespace(provider_configs=[
+            {"id": "mine", "provider": "openai", "api_base": remote, "is_custom": True},
+            {"id": "openai", "provider": "openai", "api_base": local},
+            {"id": "there", "provider": "openai", "api_base": local, "is_custom": True},
+        ])
+        # A built-in selector skips the custom configurations created before it.
+        self.assertTrue(_model_runs_here(settings, "openai/model"))
+        self.assertFalse(_model_runs_here(settings, "custom:mine/model"))
+        self.assertTrue(_model_runs_here(settings, "custom:there/model"))
+
+    def test_a_model_that_became_local_while_the_job_waited_is_not_run(self):
+        payload = self._queue()
+
+        def moved(*args, **kwargs):
+            return SimpleNamespace(
+                provider_configs=[{"id": "ollama", "provider": "ollama", "api_base": "http://localhost:11434"}],
+                default_model="fake/model", request_timeout_seconds=1,
+            ), "ollama/model"
+
+        payload["model"] = payload["settings"]["tts_optimization_model"] = "ollama/model"
+        with (
+            patch("pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=moved),
+            patch("pandrator.web.tts_optimization.optimize_texts") as optimize,
+            self.assertRaisesRegex(RevisionConflict, "language model changed while the job waited"),
+        ):
+            run_speech_preparation(self.services.workflow_handlers, payload, lambda *_: None, Event())
+        optimize.assert_not_called()
+
     def test_optimizes_before_selecting_new_plan_and_keeps_source_fields(self):
         initial = self._prepare().get_json()
         self.assertIn("selected_revision_id", initial)

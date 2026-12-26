@@ -7,6 +7,7 @@
     <title>Pandrator setup and recovery</title>
     <link rel="stylesheet" href="/recovery/styles.css" />
     <script src="/recovery/model-groups.js" defer></script>
+    <script src="/recovery/models.js" defer></script>
     <script src="/recovery/app.js" defer></script>
   </head>
   <body>
@@ -117,6 +118,9 @@
           value="0"
           aria-label="Operation progress"
         ></progress>
+        <p id="operation-note" class="meta">
+          You can close this page. The work goes on without it.
+        </p>
       </section>
 
       <section
@@ -127,7 +131,7 @@
       >
         <div class="row">
           <div>
-            <h2 id="failure-title">Installation did not complete</h2>
+            <h2 id="failure-title">The installation did not finish</h2>
             <p id="failure-message"></p>
           </div>
           <button id="dismiss-failure" class="button secondary" type="button">
@@ -137,6 +141,10 @@
         <details class="failure-details">
           <summary>Technical details for an issue report</summary>
           <dl>
+            <div>
+              <dt>Original message</dt>
+              <dd id="failure-original"></dd>
+            </div>
             <div>
               <dt>Error code</dt>
               <dd id="failure-code"></dd>
@@ -152,9 +160,12 @@
           </dl>
         </details>
         <div class="actions failure-actions">
+          <button id="retry-failed" class="button primary hidden" type="button">
+            Try again
+          </button>
           <button
             id="download-failure-diagnostics"
-            class="button primary"
+            class="button secondary"
             type="button"
           >
             Download diagnostics
@@ -225,8 +236,8 @@
         >
           <h2 id="setup-title">What would you like to do?</h2>
           <p class="muted">
-            Choose a starting point. We will select the app and a local model
-            for you. Nothing downloads until you review and confirm.
+            Each choice comes with a model that suits this computer. Nothing is
+            downloaded before you have seen the whole list and confirmed it.
           </p>
           <div
             id="setup-goals"
@@ -274,12 +285,12 @@
               data-goal="manual"
               aria-pressed="false"
             >
-              <strong>Choose everything myself</strong>
+              <strong>Choose for myself</strong>
               <span
-                >Browse all providers, use a remote provider, or install just
-                the app.</span
+                >Pick models from the list, use an online service, or install
+                just the app.</span
               >
-              <small>Full catalogue and advanced choices</small>
+              <small>All models and options</small>
             </button>
           </div>
           <div id="setup-transcription" class="setup-selection hidden">
@@ -320,6 +331,7 @@
             <p id="application-detail" class="muted">
               The manager is inspecting the application.
             </p>
+            <p id="application-version" class="meta hidden"></p>
             <div id="application-problem" class="problem hidden"></div>
           </div>
           <div class="application-actions">
@@ -383,20 +395,85 @@
           </button>
         </div>
 
-        <section id="component-panel" class="panel component-panel">
-          <div class="setup-heading">
-            <h2>Local speech providers</h2>
-            <p class="muted">
-              Expand a provider to see its models, voices, languages, and
-              download sizes. Select only what you want to install; you can add
-              more later. audio.cpp offers several local speech models through
-              one provider.
-            </p>
+        <section
+          id="models-panel"
+          class="panel models-panel hidden"
+          aria-labelledby="models-title"
+        >
+          <h2 id="models-title">Models</h2>
+          <p class="computer-line">
+            This computer: <span id="computer-line">checking…</span>
+          </p>
+          <p id="computer-unknown" class="problem hidden">
+            Your graphics card does not say how much memory it has. Choose it
+            here, so that the list shows what will run.
+          </p>
+          <div class="model-filters">
+            <label
+              >I want
+              <select id="model-purpose"></select>
+            </label>
+            <label
+              >Language
+              <select id="model-language"></select>
+            </label>
+            <label
+              >On this computer
+              <select id="model-runs">
+                <option value="well">Runs well</option>
+                <option value="slow" selected>Runs, even slowly</option>
+                <option value="all">All models</option>
+              </select>
+            </label>
+            <label
+              >Graphics memory
+              <select id="computer-memory">
+                <option value="">As detected</option>
+                <option value="0">No graphics card</option>
+                <option value="4">4 GB</option>
+                <option value="6">6 GB</option>
+                <option value="8">8 GB</option>
+                <option value="12">12 GB</option>
+                <option value="16">16 GB</option>
+                <option value="24">24 GB or more</option>
+              </select>
+            </label>
+            <label class="model-search"
+              >Search all models
+              <input
+                id="model-search"
+                type="search"
+                placeholder="Name, language, licence, music…"
+              />
+            </label>
+            <label class="model-check"
+              ><input id="model-commercial" type="checkbox" /> I will sell the
+              result</label
+            >
           </div>
-          <details id="provider-catalogue" open>
-            <summary>Browse all providers and models</summary>
+          <p id="model-count" class="model-count" aria-live="polite"></p>
+          <ul id="model-rows" class="model-rows"></ul>
+          <button
+            id="model-show-all"
+            class="button secondary hidden"
+            type="button"
+          >
+            Show more
+          </button>
+        </section>
+
+        <section id="component-panel" class="panel component-panel">
+          <details id="provider-catalogue">
+            <summary>
+              <h2>Programs that run the models</h2>
+            </summary>
+            <p class="muted">
+              Pandrator installs what a model needs by itself. Come here to
+              choose the processor or graphics card, to repair or remove a
+              program, or to add transcription and voice conversion.
+            </p>
             <div id="components" class="component-sections" aria-live="polite">
-              <p class="muted">Loading the engine catalogue…</p>
+              <p class="muted">Loading…</p>
             </div>
           </details>
         </section>
@@ -455,8 +532,7 @@
             >
               <h3 id="manager-maintenance-title">Pandrator Manager</h3>
               <p id="manager-update-status" class="muted">
-                Check the signed release channel for a newer setup and recovery
-                manager.
+                This program: it installs, updates and repairs the rest.
               </p>
               <div class="actions maintenance-product-actions">
                 <button
@@ -475,7 +551,6 @@
           <details id="network-details">
             <summary>
               <span>
-                <span class="section-label">Access and network</span>
                 <strong>Use Pandrator from another device</strong>
               </span>
               <span id="network-maintenance-summary" class="meta">
@@ -599,10 +674,10 @@
         <section class="panel">
           <div class="row">
             <div>
-              <h2>Diagnostics, migration, and uninstall</h2>
+              <h2>Checks, import and uninstall</h2>
               <p class="muted">
-                Check the installation, import a positively identified legacy
-                workspace, or use advanced recovery controls.
+                Check the installation, bring over an older Pandrator folder, or
+                remove Pandrator from this computer.
               </p>
             </div>
             <div class="actions">
@@ -611,45 +686,43 @@
                 class="button secondary"
                 type="button"
               >
-                Download support bundle
+                Save a report for support
               </button>
               <button id="run-doctor" class="button secondary" type="button">
-                Run diagnostics
+                Check the installation
               </button>
             </div>
           </div>
 
           <div id="doctor-summary" class="maintenance-result muted">
-            Diagnostics have not been run in this session.
+            Not checked since this page was opened.
           </div>
 
           <div class="maintenance-grid">
             <div class="maintenance-block">
-              <h3>Existing Qt-era installation</h3>
+              <h3>Import from the old desktop version</h3>
               <p class="muted">
-                Inspect and import positively identified components without
-                deleting unknown files, projects, voices, models, or databases.
+                Finds what an older Pandrator installed and takes it over. Your
+                projects, voices and files stay where they are.
               </p>
               <button
                 id="inspect-legacy"
                 class="button secondary"
                 type="button"
               >
-                Inspect existing installation
+                Look for an older installation
               </button>
               <div id="legacy-status" class="meta"></div>
             </div>
 
             <details class="maintenance-block advanced-update">
-              <summary>Advanced or offline signed update</summary>
+              <summary>Update from a file</summary>
               <p class="muted">
-                Select a project-signed Pandrator or manager manifest only when
-                using an offline/recovery release. This Ed25519 release
-                signature is independent of Windows executable publisher
-                signing.
+                For a computer without a connection. The file must be signed by
+                the Pandrator project.
               </p>
               <label>
-                Signed JSON manifest
+                Release file (JSON)
                 <input
                   id="release-manifest"
                   type="file"
@@ -658,18 +731,18 @@
               </label>
               <label class="check-row">
                 <input id="release-offline" type="checkbox" />
-                Require the exact artifact to already be in the verified cache
+                Use only what has already been downloaded
               </label>
               <label class="check-row">
                 <input id="release-keep-stopped" type="checkbox" />
-                Leave Pandrator stopped after activation
+                Leave Pandrator stopped afterwards
               </label>
               <button
                 id="review-release"
                 class="button secondary"
                 type="button"
               >
-                Review signed update
+                Review this update
               </button>
               <div id="release-status" class="meta"></div>
             </details>
@@ -677,12 +750,11 @@
             <details class="maintenance-block danger-zone">
               <summary>Uninstall Pandrator</summary>
               <p class="muted">
-                Managed software and services are removed. Projects and
-                generated media are preserved unless you explicitly choose to
-                purge them.
+                Removes the program and what the Manager installed. Your
+                projects and recordings stay unless you choose otherwise below.
               </p>
               <label>
-                Optional new ZIP export path
+                First save my projects as a ZIP file here (optional)
                 <input
                   id="uninstall-export"
                   type="text"
@@ -692,7 +764,7 @@
               </label>
               <label class="check-row danger-text">
                 <input id="uninstall-purge" type="checkbox" />
-                Permanently purge user data after any export
+                Also delete my projects and recordings for good
               </label>
               <button
                 id="review-uninstall"

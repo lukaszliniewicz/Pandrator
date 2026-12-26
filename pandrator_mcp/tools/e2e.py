@@ -27,7 +27,9 @@ from ..schemas.e2e import (
     TtsCatalogInput,
     TtsCatalogRefreshInput,
 )
+from ..waits import effective_wait_seconds
 from ..workflow_results import workflow_plan_outcome
+from .downloads import Transfers
 
 
 def _current_profile(runtime: McpRuntime):
@@ -1236,14 +1238,44 @@ def download_artifact(
             "network_policy_denied",
             "The local output filename escapes the configured output root.",
         ) from error
-    result = application.download_artifact(
-        arguments.artifact_id,
+    expected_hash = str(artifact.get("content_hash")) if artifact.get("content_hash") else None
+    result = _transfers.wait(
         destination,
-        expected_size=expected_size,
-        expected_hash=(str(artifact.get("content_hash")) if artifact.get("content_hash") else None),
+        (arguments.artifact_id, expected_size, expected_hash),
+        lambda: application.download_artifact(
+            arguments.artifact_id,
+            destination,
+            expected_size=expected_size,
+            expected_hash=expected_hash,
+        ),
+        effective_wait_seconds(runtime, arguments.wait_seconds),
     )
-    return {
+    answer: dict[str, Any] = {
         "schema_version": "1",
         "artifact_id": arguments.artifact_id,
-        **result,
     }
+    if result is not None:
+        return {**answer, "state": "completed", **result}
+    return {
+        **answer,
+        "state": "downloading",
+        "path": str(destination),
+        "bytes_written": _bytes_written(destination),
+        "total_bytes": expected_size,
+        "next_step": (
+            "The download goes on. Call pandrator_download_artifact again with the "
+            "same arguments to wait for it."
+        ),
+    }
+
+
+_transfers = Transfers()
+
+
+def _bytes_written(destination: Path) -> int:
+    for path in (destination.with_name(f".{destination.name}.part"), destination):
+        try:
+            return path.stat().st_size
+        except FileNotFoundError:
+            continue
+    return 0

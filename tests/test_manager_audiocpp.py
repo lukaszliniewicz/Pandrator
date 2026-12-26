@@ -272,8 +272,7 @@ class AudioCppManagerTests(unittest.TestCase):
             assets, effective = resolve_assets(context, ComputeVariant.CUDA, definition)
 
         self.assertEqual(ComputeVariant.CUDA, effective)
-        self.assertEqual(1, len(assets))
-        self.assertEqual("cuda_binary", assets[0].kind)
+        self.assertEqual(["cuda_binary", "tools"], [asset.kind for asset in assets])
         self.assertEqual(
             "audio-v0.9.9-bin-ubuntu-x64-cuda12.8-colab.tar.gz",
             assets[0].name,

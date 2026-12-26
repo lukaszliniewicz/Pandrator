@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -15,7 +16,10 @@ from typing import Any, Callable
 
 from sqlalchemy import select
 
-from pandrator.logic.dubbing.audio_sync import build_mix_filter_complex
+from pandrator.logic.dubbing.audio_sync import (
+    build_mix_filter_complex,
+    final_limiter_filter,
+)
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
 
 from .models import Artifact, new_id
@@ -27,7 +31,13 @@ from .workflow_output_context import (
     require_output_access,
 )
 
+logger = logging.getLogger(__name__)
+
 SAMPLE_RATE = 48_000
+# A finished file above this true peak is encoded once more, this much
+# further down than the excess.
+TRUE_PEAK_CEILING_DBTP = -0.5
+TRUE_PEAK_MARGIN_DB = 0.3
 MIX_KEYS = (
     "mix_source_gain_db",
     "mix_voice_gain_db",
@@ -145,6 +155,12 @@ def probe_soundtrack_media(
 
 
 OVERRUN_TOLERANCE_SECONDS = 0.05
+AUDIO_CODECS = {
+    "wav": ("-c:a", "pcm_s24le"),
+    "flac": ("-c:a", "flac"),
+    "mp3": ("-c:a", "libmp3lame", "-b:a", "320k"),
+    "opus": ("-c:a", "libopus", "-b:a", "160k"),
+}
 
 
 def ceil_tail_extension_seconds(overrun_seconds: float, fps: float | None) -> float:
@@ -190,7 +206,8 @@ def resolve_video_tail_extension_ms(
 def run_audio_command(
     command: list[str], cancel_event: threading.Event, *,
     before_io: Callable[[], None] | None = None,
-) -> None:
+) -> str:
+    """Run one cancellable FFmpeg audio command and return what it logged."""
     if cancel_event.is_set():
         raise InterruptedError("Soundtrack export cancelled.")
     if before_io is not None:
@@ -213,6 +230,70 @@ def run_audio_command(
                     raise InterruptedError("Soundtrack export cancelled.") from error
         if process.returncode:
             raise ValueError(f"Soundtrack rendering failed: {stderr[-1800:]}")
+    return stderr
+
+
+def measure_audio_levels(
+    path: Path, cancel_event: threading.Event, *,
+    before_io: Callable[[], None] | None = None,
+) -> dict[str, float]:
+    """True peak and integrated loudness of the first audio stream.
+
+    Returns nothing when FFmpeg cannot say, which includes silence: an export
+    must not fail because it could not be measured.
+    """
+    if before_io is not None:
+        before_io()
+    try:
+        log = run_audio_command(
+            [
+                _executable("ffmpeg"), "-nostdin", "-hide_banner", "-nostats",
+                *LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(path),
+                "-map", "0:a:0", "-vn", "-sn", "-dn",
+                # framelog=verbose keeps the per-frame lines out of the log.
+                "-af", "ebur128=peak=true:framelog=verbose", "-f", "null", "-",
+            ],
+            cancel_event,
+        )
+        summary = log[log.rindex("Summary:"):]
+        loudness = re.search(r"I:\s*(-?[\d.]+) LUFS", summary)
+        peak = re.search(r"Peak:\s*(-?[\d.]+) dBFS", summary)
+        if loudness is None or peak is None:
+            raise ValueError("FFmpeg reported no true peak or loudness.")
+        return {
+            "true_peak_db": float(peak.group(1)),
+            "integrated_lufs": float(loudness.group(1)),
+        }
+    except InterruptedError:
+        raise
+    except (OSError, TypeError, ValueError):
+        logger.warning("Could not measure the audio level of %s", path.name, exc_info=True)
+        return {}
+
+
+def finish_peak_levels(
+    path: Path, cancel_event: threading.Event, *,
+    encode_again: Callable[[Path, float], None] | None = None,
+    before_io: Callable[[], None] | None = None,
+) -> dict[str, float]:
+    """Measure a finished file and, if it peaks too high, encode it once more.
+
+    ``encode_again(target, gain_db)`` writes the file again from the same
+    master with its level lowered; lossless files are given none.
+    """
+    levels = measure_audio_levels(path, cancel_event, before_io=before_io)
+    if encode_again is None or not levels:
+        return levels
+    excess = levels["true_peak_db"] - TRUE_PEAK_CEILING_DBTP
+    if excess <= 0:
+        return levels
+    quieter = path.with_name(f"{path.stem}.quieter{path.suffix}")
+    try:
+        encode_again(quieter, -(excess + TRUE_PEAK_MARGIN_DB))
+        quieter.replace(path)
+    finally:
+        quieter.unlink(missing_ok=True)
+    return measure_audio_levels(path, cancel_event, before_io=before_io)
 
 
 def ensure_soundtrack_master(
@@ -321,7 +402,7 @@ def ensure_soundtrack_master(
         )
     samples = round(duration * SAMPLE_RATE)
     definition = {
-        "version": 2,
+        "version": 3,
         "source_id": source.id if source else None,
         "source_hash": source.content_hash if source else None,
         "speech_id": speech.id if speech else None,
@@ -455,12 +536,7 @@ def export_soundtrack_file(
 ) -> Artifact:
     source_path = handler._resolve_input(master.id)[1]
     format_name = str(settings.get("format") or "wav").lower()
-    codecs = {
-        "wav": ["-c:a", "pcm_s24le"],
-        "flac": ["-c:a", "flac"],
-        "mp3": ["-c:a", "libmp3lame", "-b:a", "320k"],
-        "opus": ["-c:a", "libopus", "-b:a", "160k"],
-    }
+    codecs = {name: list(AUDIO_CODECS[name]) for name in ("wav", "flac", "mp3", "opus")}
     if format_name in {"mp3", "opus"}:
         bitrate = str(
             settings.get("bitrate") or ("320k" if format_name == "mp3" else "160k")
@@ -480,10 +556,9 @@ def export_soundtrack_file(
     metadata = dict(master.metadata_json or {})
     from .output_storage import reserve_output_space
 
-    soundtrack_mode = str((metadata.get("soundtrack") or {}).get("audio_mode") or "")
     audio_language = str(metadata.get("language") or "")
     audio_language_origin = "soundtrack_master" if audio_language else "none"
-    if not audio_language and soundtrack_mode in {"dubbed", "mixed"}:
+    if not audio_language and (metadata.get("soundtrack") or {}).get("audio_mode") in {"dubbed", "mixed"}:
         # A translation branch keeps the speech language on the session record,
         # so the master's settings-derived tag is often empty there.
         from .export_subtitles import speech_track_language
@@ -492,41 +567,58 @@ def export_soundtrack_file(
             handler._session_record(session_id), settings
         )
 
+    soundtrack_mode = str((metadata.get("soundtrack") or {}).get("audio_mode") or "dubbed")
+    with_sounds = master.role == "sound_mix.audio"
+    # A mixed master is already limited by its graph, and a source master
+    # without sounds is the original recording, which stays as it is.
+    needs_limit = with_sounds or soundtrack_mode == "dubbed"
+    finished = with_sounds or soundtrack_mode != "source"
+    language = metadata.get("language") or audio_language
+
+    def encode(target: Path, *, limit: bool, gain_db: float = 0.0) -> None:
+        command = [
+            _executable("ffmpeg"),
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            *LOCAL_MEDIA_INPUT_OPTIONS,
+            "-i",
+            str(source_path),
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-sn",
+            "-dn",
+            *(["-af", final_limiter_filter(gain_db)] if limit else []),
+            *codecs[format_name],
+        ]
+        if language:
+            command += ["-metadata:s:a:0", f"language={language}"]
+        command += [str(target)]
+        run_audio_command(command, cancel_event, **output_io_options(handler))
+
     check_output_io(handler)
     # Encoded audio may be slightly larger than PCM for very short inputs;
     # a second complete input-size allowance covers supported output formats.
     reserve_output_space(handler, destination.parent, 2 * source_path.stat().st_size + 65536,
                          label="audio export", preserve_existing=True)
     try:
-        if format_name == "wav":
+        if format_name == "wav" and not needs_limit:
             if cancel_event.is_set():
                 raise InterruptedError("Soundtrack export cancelled.")
             check_output_io(handler)
             shutil.copyfile(source_path, temporary)
         else:
-            command = [
-                _executable("ffmpeg"),
-                "-nostdin",
-                "-v",
-                "error",
-                "-y",
-                *LOCAL_MEDIA_INPUT_OPTIONS,
-                "-i",
-                str(source_path),
-                "-map",
-                "0:a:0",
-                "-vn",
-                "-sn",
-                "-dn",
-                *codecs[format_name],
-            ]
-            language = metadata.get("language")
-            if not language and audio_language:
-                language = audio_language
-            if language:
-                command += ["-metadata:s:a:0", f"language={language}"]
-            command += [str(temporary)]
-            run_audio_command(command, cancel_event, **output_io_options(handler))
+            encode(temporary, limit=needs_limit)
+        levels = finish_peak_levels(
+            temporary, cancel_event,
+            encode_again=(
+                (lambda target, gain_db: encode(target, limit=True, gain_db=gain_db))
+                if format_name in {"mp3", "opus"} else None
+            ),
+            **output_io_options(handler),
+        ) if finished else {}
         if cancel_event.is_set():
             raise InterruptedError("Soundtrack export cancelled.")
         temporary.replace(destination)
@@ -541,6 +633,7 @@ def export_soundtrack_file(
             metadata={
                 **metadata,
                 "audio_only": True,
+                **levels,
                 "soundtrack_master_id": master.id,
                 "audio_language": audio_language or None,
                 "audio_language_origin": audio_language_origin,

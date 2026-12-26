@@ -357,7 +357,8 @@
       "reference_text": "required_with_reference",
       "upstream_features": {
         "voice_cloning": true
-      }
+      },
+      "language_note": "Upstream family coverage; quality varies by language and voice. Copy a voice from a recording of about ten seconds: with a longer one the model reads the end of the recording before your text."
     },
     "auk": {
       "voice_mode": "optional_cloning",
@@ -543,12 +544,28 @@
       "voice_mode": "cloning",
       "reference_audio": "required",
       "reference_text": "not_used",
+      "supported_languages": [
+        "ar",
+        "cs",
+        "de",
+        "en",
+        "es",
+        "fr",
+        "hi",
+        "hu",
+        "it",
+        "nl",
+        "pl",
+        "pt",
+        "ru",
+        "tr"
+      ],
       "upstream_features": {
         "voice_cloning": true,
         "voice_design": false,
         "instructions": false
       },
-      "language_note": "Seventeen documented languages, including Polish. Requires a linked WAV reference; upstream recommends 6–30 seconds. The reference transcript is not used. The converter repository licence does not replace the model-weight licence."
+      "language_note": "Fourteen languages, including Polish. The model also knows Chinese, Japanese and Korean, but audio.cpp 0.9.9 does not write them in Latin letters, as it needs, and the result is not speech. Requires a linked WAV reference; upstream recommends 6–30 seconds. The reference transcript is not used. The converter repository licence does not replace the model-weight licence."
     },
     "voxmel_tts": {
       "license": {

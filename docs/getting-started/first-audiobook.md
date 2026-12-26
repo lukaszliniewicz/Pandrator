@@ -179,7 +179,7 @@ version, then poll `pandrator_get_work`. The completed job's
 `result_summary.trailing_breath_removal` reports eligible takes, modified
 takes, total muted duration including ramps and up to ten affected ranges.
 Divide the start and end frames by the reported sample rate to locate them
-in the assembled audio. Use `pandrator_download_artifact` to inspect the result.
+in the assembled audio. Use `pandrator_download_artifact` to inspect the result; the file is there only when `state` is `completed`, so call again otherwise.
 
 For an offline acoustic check from a source checkout, run
 `python scripts/inspect_trailing_breaths.py take.wav` in the project environment.

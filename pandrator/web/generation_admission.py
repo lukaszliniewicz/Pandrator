@@ -14,6 +14,7 @@ from .access.current_session_policy import require_current_session_access
 from .database import Database
 from .generation_start_preparation import snapshot_guard
 from .job_execution import current_job_lease
+from .job_lane_kinds import is_quick_selection
 from .jobs import JobQueue
 from .models import (
     GenerationPlan,
@@ -164,6 +165,8 @@ def admit_generation_in_session(
         max_attempts=2,
         resource_keys=[f"session:{session_id}"],
     )
+    # Preparing a few named passages must not wait where their run would not.
+    job.quick = is_quick_selection(explicit_segment_ids)
     job.payload_json = {**job.payload_json, "admission_id": job.id}
     session.flush()
     return {

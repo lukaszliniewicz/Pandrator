@@ -178,11 +178,14 @@ class ApplicationSessionMethods(ApplicationRequests):
         idempotency_key: str | None = None,
         dry_run: bool = False,
         expected_source_hash: str | None = None,
+        translation_of_artifact_id: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "expected_revision": expected_revision,
             "segments": segments,
         }
+        if translation_of_artifact_id:
+            payload["translation_of_artifact_id"] = translation_of_artifact_id
         if source_artifact_id:
             payload["source_artifact_id"] = source_artifact_id
         if expected_source_hash:

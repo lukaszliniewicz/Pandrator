@@ -10,11 +10,12 @@ import os
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from typing import NotRequired, TypedDict
 
 from ..client import ManagerClient
 from ..context import WorkspaceLayout
-from ..desktop import host_process_environment, open_desktop_url
+from ..desktop import host_process_environment, notify_desktop, open_desktop_url
 from ..tray_autostart import _tray_command as _tray_command
 from ..tray_autostart import configure_tray_autostart as configure_tray_autostart
 from ..tray_lifecycle import (
@@ -117,6 +118,7 @@ class TrayApplication:
         self.icon = None
         self._engine_snapshot = unavailable_engine_snapshot("Loading engine status")
         self._menu_refresh_stop = threading.Event()
+        self._busy = threading.Lock()
 
     def _image(self):
         from .icon import load_tray_icon
@@ -284,16 +286,54 @@ class TrayApplication:
                 break
 
     def open_pandrator(self, _icon=None, _item=None) -> None:
-        for service in self.client.services():
-            if service["id"] == "pandrator.api" and service.get("endpoint"):
-                open_desktop_url(service["endpoint"])
+        self._in_background("Pandrator could not be opened", self._open_pandrator)
+
+    def _open_pandrator(self) -> None:
+        """Start Pandrator if it is installed and stopped, then open it."""
+
+        if not self.client.application().get("installed"):
+            self.open_recovery()
+            return
+        open_desktop_url(self.client.launch())
+
+    def _in_background(self, failure: str, action: Callable[[], None]) -> None:
+        """Keep the menu answering while Pandrator starts, one request at a time."""
+
+        if not self._busy.acquire(blocking=False):
+            return
+
+        def run() -> None:
+            try:
+                action()
+            except Exception as error:
+                logging.exception("Desktop tray: %s.", failure)
+                self.notify(failure, str(error))
+                try:
+                    self.open_recovery()
+                except Exception:
+                    logging.exception("Desktop tray could not open the Manager.")
+            finally:
+                self._busy.release()
+
+        threading.Thread(target=run, name="pandrator-tray-action", daemon=True).start()
+
+    def notify(self, title: str, message: str) -> None:
+        # pystray shows notifications itself where its backend can.
+        if self.icon is not None and getattr(self.icon, "HAS_NOTIFICATION", False):
+            try:
+                self.icon.notify(message, title)
                 return
-        self.open_recovery()
+            except Exception:
+                logging.exception("Desktop tray could not show a notification.")
+        notify_desktop(title, message)
 
     def open_recovery(self, _icon=None, _item=None) -> None:
         open_desktop_url(self.client.recovery_url())
 
     def start_pandrator(self, _icon=None, _item=None) -> None:
+        self._in_background("Pandrator could not be started", self._start_pandrator)
+
+    def _start_pandrator(self) -> None:
         self.client.application("start")
 
     def stop_pandrator(self, _icon=None, _item=None) -> None:

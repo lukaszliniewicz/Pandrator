@@ -26,6 +26,14 @@ from pandrator.web.transcription_readiness_routes import (
 from tests.web_test_support import prepare_web_test_data_root
 
 
+@pytest.fixture(autouse=True)
+def _empty_home(tmp_path_factory, monkeypatch):
+    """CrispASR's default cache lives in the home folder; hide the real one."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setattr(Path, "home", lambda: home)
+    return home
+
+
 def _settings(**values):
     return {
         "stt_engine": "whisper",
@@ -49,6 +57,22 @@ def _asset(result, kind: str, asset_id: str):
         for item in result["assets"]
         if item["kind"] == kind and item["id"] == asset_id
     )
+
+
+def test_a_companion_in_crispasr_own_folder_counts_as_present(
+    tmp_path, monkeypatch, _empty_home
+):
+    monkeypatch.setenv("CRISPASR_CACHE_DIR", str(tmp_path))
+    _write(tmp_path / "ggml-large-v3.bin")
+    _write(_empty_home / ".cache" / "crispasr" / "ggml-silero-v6.2.0.bin")
+
+    result = diagnose_transcription_readiness(
+        _settings(crispasr_vad_enabled=True, crispasr_vad_model="silero")
+    )
+
+    assert _asset(result, "vad", "silero")["status"] == "cached"
+    assert transcription_readiness_warnings(result) == []
+    assert not (tmp_path / "ggml-silero-v6.2.0.bin").exists()
 
 
 def test_cached_asr_with_missing_default_silero_reports_an_on_demand_download(

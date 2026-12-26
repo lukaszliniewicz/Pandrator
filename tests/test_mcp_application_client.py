@@ -1,15 +1,18 @@
 import hashlib
 import ipaddress
 import json
+import os
 import re
 import ssl
 import tempfile
 import threading
+import time
 import unittest
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import requests
 from cryptography import x509
@@ -96,6 +99,59 @@ class RaisingSession(requests.Session):
     def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:
         self.calls.append({"method": method, "url": url, **kwargs})
         raise self.error
+
+
+class LostAnswerSession(requests.Session):
+    """A write whose answer is lost, the lookups after it, and any replays."""
+
+    def __init__(
+        self,
+        error: requests.RequestException,
+        lookups: list[FakeResponse | requests.RequestException],
+        replays: list[FakeResponse | requests.RequestException] | None = None,
+    ) -> None:
+        super().__init__()
+        self.error = error
+        self.lookups = lookups
+        self.replays = replays or []
+        self.writes: list[dict[str, Any]] = []
+        self.reads: list[dict[str, Any]] = []
+
+    def get(self, url: str, **kwargs: Any) -> FakeResponse:
+        self.reads.append({"url": url, **kwargs})
+        answer = self.lookups.pop(0) if len(self.lookups) > 1 else self.lookups[0]
+        if isinstance(answer, requests.RequestException):
+            raise answer
+        return answer
+
+    def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:
+        self.writes.append({"method": method, "url": url, **kwargs})
+        if len(self.writes) == 1:
+            raise self.error
+        answer = self.replays.pop(0)
+        if isinstance(answer, requests.RequestException):
+            raise answer
+        return answer
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.slept = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        self.slept += seconds
+
+
+def lookup_answer(state: str) -> FakeResponse:
+    return FakeResponse(
+        200,
+        {"key": "lost-answer:1", "state": state, "created_at": None, "expires_at": None},
+    )
 
 
 def local_registry(origin: str) -> TargetRegistry:
@@ -1023,7 +1079,17 @@ class ApplicationClientTests(unittest.TestCase):
             )
             return client, session
 
-        client, session = client_for(requests.exceptions.Timeout("late response"))
+        # An application without the lookup route behaves as it always did.
+        session = LostAnswerSession(
+            requests.exceptions.Timeout("late response"),
+            [FakeResponse(404, {})],
+        )
+        client = ApplicationClient(
+            local_registry(origin).bind("local"),
+            CredentialResolver(()),
+            session=session,
+            local_bootstrap=lambda _target, _session: "csrf-value",
+        )
         with self.assertRaises(PandratorMcpError) as timed_out:
             client.update_generation_segments(
                 "session-1",
@@ -1041,7 +1107,7 @@ class ApplicationClientTests(unittest.TestCase):
             timed_out.exception.details,
         )
         self.assertTrue(timed_out.exception.retryable)
-        self.assertEqual(1, len(session.calls))
+        self.assertEqual((1, 1), (len(session.writes), len(session.reads)))
 
         client, session = client_for(requests.exceptions.Timeout("slow read"))
         with self.assertRaises(PandratorMcpError) as read_timeout:
@@ -1088,6 +1154,161 @@ class ApplicationClientTests(unittest.TestCase):
         self.assertFalse(uncertain_write.exception.retryable)
         self.assertEqual("inspect_state", uncertain_write.exception.details["retry_policy"])
         self.assertEqual(1, len(session.calls))
+
+    def _lost_write(self, session: LostAnswerSession, clock: FakeClock, **kwargs: Any):
+        client = ApplicationClient(
+            local_registry("http://127.0.0.1:8097").bind("local"),
+            CredentialResolver(()),
+            session=session,
+            local_bootstrap=lambda _target, _session: "csrf-value",
+        )
+        with patch("pandrator_mcp.clients.application.time", clock):
+            return client._request_json(
+                "/api/v1/test",
+                method="POST",
+                body={},
+                idempotency_key="lost-answer:1",
+                **kwargs,
+            )
+
+    def test_a_completed_lost_write_is_sent_once_more_with_the_same_key(self):
+        stored = {"id": "job-1"}
+        for error in (
+            requests.exceptions.Timeout("late"),
+            requests.exceptions.ConnectionError("dropped"),
+        ):
+            clock = FakeClock()
+            session = LostAnswerSession(
+                error,
+                [
+                    lookup_answer("unknown"),
+                    requests.exceptions.ConnectionError("still away"),
+                    lookup_answer("running"),
+                    lookup_answer("completed"),
+                ],
+                [FakeResponse(202, stored)],
+            )
+            with self.subTest(error=type(error).__name__):
+                self.assertEqual(stored, self._lost_write(session, clock))
+                self.assertEqual(2, len(session.writes))
+                first, second = session.writes
+                for name in ("method", "url", "data", "params"):
+                    self.assertEqual(first[name], second[name])
+                self.assertEqual(
+                    first["headers"]["Idempotency-Key"], second["headers"]["Idempotency-Key"]
+                )
+                # The second one asks for the answer only, never for the work.
+                self.assertNotIn("Idempotency-Answer-Only", first["headers"])
+                self.assertEqual("1", second["headers"]["Idempotency-Answer-Only"])
+                # Six seconds of lookups are spent; the replay has the rest.
+                self.assertEqual(6.0, clock.slept)
+                self.assertEqual(6.0, second["timeout"])
+                self.assertTrue(
+                    session.reads[0]["url"].endswith("/api/v1/requests/lost-answer%3A1")
+                )
+
+    def test_a_refusal_or_conflict_met_by_the_replay_is_raised(self):
+        for code, status in (("idempotency_conflict", 409), ("session_busy", 409)):
+            session = LostAnswerSession(
+                requests.exceptions.Timeout("late"),
+                [lookup_answer("completed")],
+                [FakeResponse(status, {"error": {"code": code, "message": "Refused."}})],
+            )
+            with self.subTest(code=code):
+                with self.assertRaises(PandratorMcpError) as refused:
+                    self._lost_write(session, FakeClock())
+                self.assertEqual(code, refused.exception.code)
+        session = LostAnswerSession(
+            requests.exceptions.Timeout("late"),
+            [lookup_answer("completed")],
+            [FakeResponse(404, {})],
+        )
+        with self.assertRaises(PandratorMcpError) as gone:
+            self._lost_write(session, FakeClock())
+        self.assertEqual("not_found", gone.exception.code)
+
+    def test_a_replay_that_gets_no_answer_stays_an_unknown_outcome(self):
+        moved_on = {"error": {"code": "revision_conflict", "message": "It changed."}}
+        for failure in (
+            requests.exceptions.Timeout("late again"),
+            requests.exceptions.ConnectionError("dropped again"),
+            FakeResponse(409, moved_on),
+            FakeResponse(409, {"error": {"code": "idempotency_in_progress", "message": "None."}}),
+            FakeResponse(429, {}),
+        ):
+            session = LostAnswerSession(
+                requests.exceptions.Timeout("late"), [lookup_answer("completed")], [failure]
+            )
+            with self.subTest(failure=type(failure).__name__):
+                with self.assertRaises(PandratorMcpError) as unknown:
+                    self._lost_write(session, FakeClock())
+                self.assertEqual("application_response_timeout", unknown.exception.code)
+                self.assertIn("outcome is unknown", str(unknown.exception))
+                self.assertEqual({"state": "completed"}, unknown.exception.details["lookup"])
+                # Sent once, and once again: the replay looks nothing up.
+                self.assertEqual((2, 1), (len(session.writes), len(session.reads)))
+
+    def test_an_unsettled_lookup_keeps_the_unknown_outcome_and_says_what_it_found(self):
+        for timeout_seconds, budget in ((45.0, 12.0), (120.0, 10.0)):
+            clock = FakeClock()
+            session = LostAnswerSession(
+                requests.exceptions.Timeout("late"), [lookup_answer("running")]
+            )
+            with self.subTest(timeout=timeout_seconds):
+                with self.assertRaises(PandratorMcpError) as unknown:
+                    self._lost_write(session, clock, request_timeout_seconds=timeout_seconds)
+                self.assertEqual("application_response_timeout", unknown.exception.code)
+                self.assertEqual({"state": "running"}, unknown.exception.details["lookup"])
+                self.assertEqual(1, len(session.writes))
+                self.assertLessEqual(clock.slept, budget)
+                self.assertGreaterEqual(clock.slept, budget - 2.0)
+
+    def test_waiting_for_another_request_counts_against_the_time_for_the_answer(self):
+        client = ApplicationClient(
+            local_registry("http://127.0.0.1:8097").bind("local"),
+            CredentialResolver(()),
+            session=LostAnswerSession(
+                requests.exceptions.Timeout("late"), [lookup_answer("completed")]
+            ),
+            local_bootstrap=lambda _target, _session: "csrf-value",
+        )
+        held, release = threading.Event(), threading.Event()
+
+        def another_request() -> None:
+            with client._session_lock:
+                held.set()
+                release.wait(30)
+
+        worker = threading.Thread(target=another_request, daemon=True)
+        worker.start()
+        self.assertTrue(held.wait(5))
+        try:
+            with self.assertRaises(PandratorMcpError) as waited:
+                client._request_json("/api/v1/test", _deadline=time.monotonic() + 0.1)
+        finally:
+            release.set()
+            worker.join(5)
+        self.assertEqual("application_unavailable", waited.exception.code)
+        self.assertEqual([], client.session.reads)
+
+    def test_a_file_saved_during_a_download_is_not_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            partial, destination = Path(directory) / ".a.part", Path(directory) / "a"
+            for links in (True, False):
+                with self.subTest(links=links):
+                    partial.write_bytes(b"download")
+                    destination.unlink(missing_ok=True)
+                    refusal = None if links else OSError("no hard links here")
+                    with patch("pandrator_mcp.clients.application.os.link", side_effect=refusal, wraps=os.link):
+                        ApplicationClient._publish_download(partial, destination)
+                        self.assertEqual(b"download", destination.read_bytes())
+                        self.assertFalse(partial.exists())
+                        partial.write_bytes(b"another download")
+                        with self.assertRaises(PandratorMcpError) as refused:
+                            ApplicationClient._publish_download(partial, destination)
+                    self.assertEqual("revision_conflict", refused.exception.code)
+                    self.assertEqual(b"download", destination.read_bytes())
+                    self.assertEqual(b"another download", partial.read_bytes())
 
     def test_a_server_that_is_getting_ready_is_reported_as_such(self):
         origin = "http://127.0.0.1:8097"

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -22,48 +22,13 @@ COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SPEECH_TASKS = frozenset({"tts", "clone", "design", "vdes"})
 CATALOGUE_ONLY_FAMILIES = frozenset({"vevo2"})
-# Packages the inventory lists but Pandrator must not offer: a copy taken
-# outside upstream's own access gate is not ours to redistribute, or the
-# weights sit in a repository this Manager does not download from.
+# Packages the inventory lists but Pandrator must not offer, each with its reason.
 CATALOGUE_ONLY_PACKAGES: Mapping[str, str] = {
     "chotu_tts_v0_3_f32": (
         "audio.cpp runs it on the CPU backend only, which is one setting for all models"
     ),
-    "gradium_phonon_40m_ar_q8_0": (
-        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
-    ),
-    "gradium_phonon_40m_fi_q8_0": (
-        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
-    ),
-    "gradium_phonon_40m_fr_q8_0": (
-        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
-    ),
-    "gradium_phonon_40m_hi_q8_0": (
-        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
-    ),
-    "gradium_phonon_40m_it_q8_0": (
-        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
-    ),
-    "gradium_phonon_40m_ja_q8_0": (
-        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
-    ),
-    "gradium_phonon_40m_ko_q8_0": (
-        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
-    ),
-    "gradium_phonon_40m_multilingual_q8_0": (
-        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
-    ),
-    "gradium_phonon_40m_nl_q8_0": (
-        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
-    ),
-    "gradium_phonon_40m_no_q8_0": (
-        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
-    ),
-    "gradium_phonon_40m_pl_q8_0": (
-        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
-    ),
-    "gradium_phonon_40m_sv_q8_0": (
-        "a CC-BY-NC-4.0 checkpoint upstream gates behind access conditions"
+    "longcat_audiodit2_nar_3_5b_dmdr_f16": (
+        "with audio.cpp 0.9.9 it speaks noise in English, while the Q8 version reads well"
     ),
     "qwen3_tts_0_6b_customvoice_bf16": (
         "its weights live in a third party's repository"
@@ -73,6 +38,12 @@ CATALOGUE_ONLY_PACKAGES: Mapping[str, str] = {
     ),
     "yue2_rs_ftw_4_6b_bf16": "its makers replaced it with version 2, which is offered",
     "yue2_rs_ftw_4_6b_q8_0": "its makers replaced it with version 2, which is offered",
+}
+# What an installation that chose one of them gets instead.
+_REPLACEMENTS: Mapping[str, str] = {
+    "longcat_audiodit2_nar_3_5b_dmdr_f16": "longcat_audiodit2_nar_3_5b_dmdr_q8_0",
+    "yue2_rs_ftw_4_6b_bf16": "yue2_rs_ftw_4_6b_v2_bf16",
+    "yue2_rs_ftw_4_6b_q8_0": "yue2_rs_ftw_4_6b_v2_q8_0",
 }
 COMPONENT_IDS = frozenset(
     {
@@ -265,6 +236,16 @@ class InventoryPackage:
         """Remote paths to pass to model-manager's exact-file downloader."""
 
         return tuple(item.source_path for item in self.manifest)
+
+
+def still_offered(model_ids: Iterable[str]) -> list[str]:
+    """A saved choice of models, without those that are no longer offered."""
+
+    kept = (
+        _REPLACEMENTS.get(model_id) if model_id in CATALOGUE_ONLY_PACKAGES else model_id
+        for model_id in model_ids
+    )
+    return list(dict.fromkeys(model_id for model_id in kept if model_id))
 
 
 def _sequence(value: Any, field: str) -> list[Any]:
