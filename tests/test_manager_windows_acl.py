@@ -198,7 +198,8 @@ def _powershell(script: str) -> dict:
         check=True,
         capture_output=True,
         text=True,
-        timeout=30,
+        # Starting PowerShell alone has taken over 30 seconds on a loaded runner.
+        timeout=120,
         # A pwsh -> Python -> powershell.exe launch otherwise forwards Core
         # modules that Windows PowerShell cannot load (including Get-Acl).
         env={key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"},
