@@ -53,6 +53,7 @@ from .artifact_lineage import artifact_ancestor_ids
 from .artifact_selection import ROLE_TO_STAGE
 from .artifacts import ArtifactService, PreparedArtifactRegistration, sha256_file
 from .database import Database, is_sqlite_busy
+from .derived_subtitles import passage_packet, publish_derived_revision, source_links
 from .dispatch_context import (
     context_capsule_for_wave,
     execution_policy,
@@ -64,7 +65,6 @@ from .dispatch_context import (
 from .export_subtitles import subtitle_export_diagnostics
 from .filler_check import filler_check
 from .logical_passages import (
-    attach_passages,
     load_timing_reference,
     map_output_passages,
     passage_srt,
@@ -83,7 +83,6 @@ from .models import (
     Provider,
     ProviderModel,
     Segment,
-    SegmentLineage,
     SessionRecord,
     SessionStageSelection,
     SubtitleEvidence,
@@ -93,7 +92,6 @@ from .provider_identity import provider_namespace
 from .review_holds import require_no_live_review_holds
 from .settings_policy import adapt_runtime_settings
 from .subtitle_evidence import evidence_route_catalog, evidence_stt_routes
-from .temporal_overlap import overlap_indexes
 from .workflow_fingerprints import dispatch_settings_fingerprint
 from .workspace_settings import WorkspaceSettingsService
 
@@ -2801,23 +2799,15 @@ class DispatchRunService:
                 created = True
                 stream.write(srt)
             registration = self.artifacts.prepare_registration(destination)
-            parents = overlap_indexes(
-                [
-                    (parent.start_ms, parent.end_ms)
-                    if parent.start_ms is not None and parent.end_ms is not None
-                    else (0, 0)
-                    for parent in snapshot.source_segments
-                ],
-                [(int(item["start_ms"]), int(item["end_ms"])) for item in values],
-            )
+            parents = source_links(snapshot.source_segments, values)
             logical_metadata = {}
             if logical_values is not None:
                 # Reuse canonical packet construction before taking the writer.
-                transient = Artifact(
-                    content_hash=registration.content_hash, metadata_json={"revision_id": "pending"}
-                )
-                attach_passages(transient, logical_values, source=source)
-                logical_metadata = {"logical_passages": transient.metadata_json["logical_passages"]}
+                logical_metadata = {
+                    "logical_passages": passage_packet(
+                        logical_values, source, registration.content_hash
+                    )
+                }
             return _PreparedMaterialization(
                 snapshot,
                 destination,
@@ -2912,46 +2902,6 @@ class DispatchRunService:
             session.flush()
             next_revision_number = 1
             parent_revision_id = None
-        output_revision = DocumentRevision(
-            document_id=document.id,
-            parent_revision_id=parent_revision_id,
-            revision_number=next_revision_number,
-            content_hash=prepared.content_hash,
-        )
-        session.add(output_revision)
-        session.flush()
-        output_segments: list[Segment] = []
-        for ordinal, item in enumerate(values):
-            segment = Segment(
-                revision_id=output_revision.id,
-                ordinal=ordinal,
-                start_ms=int(item["start_ms"]),
-                end_ms=int(item["end_ms"]),
-                text=str(item["text"]),
-                speaker=str(item.get("speaker") or "").strip() or None,
-                metadata_json={
-                    "review_state": str(item.get("review_state") or "clear"),
-                    "review_note": str(item.get("review_note") or ""),
-                    "evidence_ids": list(item.get("evidence_ids") or []),
-                    "uncertain_source_cue_ids": list(item.get("uncertain_source_cue_ids") or []),
-                },
-            )
-            session.add(segment)
-            output_segments.append(segment)
-        session.flush()
-        document.active_revision_id = output_revision.id
-        session.add_all(
-            [
-                SegmentLineage(
-                    parent_segment_id=prepared.snapshot.source_segments[parent_index].id,
-                    child_segment_id=child.id,
-                    relation="temporal_overlap",
-                    sequence=sequence,
-                )
-                for child, indexes in zip(output_segments, prepared.parent_indexes, strict=True)
-                for sequence, parent_index in enumerate(indexes)
-            ]
-        )
         # Passage outputs are patched by logical passage, so name those; the
         # display cues in ``values`` carry no patchable passage ID.
         filler = filler_check(
@@ -2961,15 +2911,22 @@ class DispatchRunService:
             settings=run.settings_json,
             logical=prepared.logical_values is not None,
         )
-        artifact = self.artifacts.register_in_session(
+        artifact, output_revision = publish_derived_revision(
             session,
-            prepared.destination,
-            _prepared=prepared.registration,
-            kind="srt",
-            role=run.output_role,
+            self.artifacts,
             session_id=run.session_id,
-            parent_ids=[source.id],
-            metadata={
+            role=run.output_role,
+            document=document,
+            revision_number=next_revision_number,
+            parent_revision_id=parent_revision_id,
+            content_hash=prepared.content_hash,
+            values=values,
+            source=source,
+            source_segments=prepared.snapshot.source_segments,
+            parent_indexes=prepared.parent_indexes,
+            destination=prepared.destination,
+            registration=prepared.registration,
+            metadata=lambda output_revision: {
                 "dispatch_run_id": run.id,
                 "source_artifact_id": source.id,
                 "source_revision_id": revision.id,
@@ -2993,16 +2950,6 @@ class DispatchRunService:
                 "language": document.language,
                 **prepared.metadata,
                 **({"filler_check": filler} if filler is not None else {}),
-                **(
-                    {
-                        "logical_passages": {
-                            **prepared.metadata["logical_passages"],
-                            "display_revision_id": output_revision.id,
-                        }
-                    }
-                    if "logical_passages" in prepared.metadata
-                    else {}
-                ),
             },
         )
         run.result_artifact_id = artifact.id

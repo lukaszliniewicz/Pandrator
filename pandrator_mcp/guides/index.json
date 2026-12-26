@@ -377,13 +377,14 @@
         "pandrator_create_translation_project",
         "pandrator_get_translation_project",
         "pandrator_create_translation_branches",
+        "pandrator_patch_translation_project_settings",
         "pandrator_preview_translation_project_operation",
         "pandrator_execute_translation_project_operation",
         "pandrator_patch_subtitle_passages",
         "pandrator_repair_generation_timing"
       ],
       "minimum_application_version": "0.8.17",
-      "revision": 7,
+      "revision": 8,
       "file": "dubbing-voiceover.md"
     },
     {

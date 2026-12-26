@@ -13,10 +13,11 @@ from .generation_fields import GenerationSegmentField
 class ListGenerationSegmentsInput(ToolInput):
     session_id: str = Field(min_length=1, max_length=80)
     cursor: int = Field(default=0, ge=0)
-    limit: int = Field(default=50, ge=1, le=100)
+    limit: int = Field(default=50, ge=1, le=200)
     generation_run_id: str | None = Field(default=None, max_length=80)
     plan_revision_id: str | None = Field(default=None, max_length=80)
-    view: Literal["full", "compact", "provenance"] = "full"
+    view: Literal["full", "compact", "provenance", "review"] = "full"
+    doubtful_only: bool = False
     fields: list[GenerationSegmentField] | None = Field(default=None, min_length=1, max_length=40)
     segment_ids: list[str] | None = Field(default=None, min_length=1, max_length=100)
     end_ordinal: int | None = Field(default=None, ge=0)
@@ -28,6 +29,12 @@ class ListGenerationSegmentsInput(ToolInput):
 
     @model_validator(mode="after")
     def validate_projection(self):
+        if self.view != "review" and self.limit > 100:
+            raise ValueError("limit is at most 100, except with view=review.")
+        if self.view != "review" and self.doubtful_only:
+            raise ValueError("doubtful_only needs view=review.")
+        if self.view == "review" and self.fields is not None:
+            raise ValueError("The review view has its own fields; leave out fields.")
         if self.fields is not None and len(set(self.fields)) != len(self.fields):
             raise ValueError("Projection fields must be unique.")
         if self.segment_ids is not None:

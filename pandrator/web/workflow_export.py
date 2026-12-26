@@ -20,6 +20,7 @@ from .export_inputs import (
 )
 from .export_names import export_file_stem
 from .export_subtitles import (
+    captions_exact,
     subtitle_file_diagnostics,
     subtitle_issue_summary,
     subtitle_track_details,
@@ -307,6 +308,7 @@ def export(
                             scratch,
                             {**settings, "subtitle_language": track_details(item)[1]},
                             report=clamp_report,
+                            keep_captions=captions_exact(item),
                         )
                         diagnostics = track_diagnostics(
                             item, subtitle_path, scratch, language, clamp_report
@@ -369,6 +371,7 @@ def export(
                         destination,
                         {**settings, "subtitle_language": language},
                         report=clamp_report,
+                        keep_captions=captions_exact(item),
                     )
                     diagnostics = track_diagnostics(
                         item, subtitle_path, destination, language, clamp_report
@@ -453,6 +456,7 @@ def export(
                     destination,
                     {**settings, "subtitle_language": language},
                     report=clamp_report,
+                    keep_captions=captions_exact(item),
                 )
                 diagnostics = track_diagnostics(
                     item, subtitle_path, destination, language, clamp_report

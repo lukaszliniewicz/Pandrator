@@ -105,10 +105,11 @@ def register_generation_plan_tools(
     def generation_segments_tool(
         session_id: Annotated[str, Field(min_length=1, max_length=80)],
         cursor: Annotated[int, Field(ge=0)] = 0,
-        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
         generation_run_id: Annotated[NativeNullableString, Field(max_length=80)] = None,
         plan_revision_id: NativeNullableString = None,
-        view: Literal["full", "compact", "provenance"] = "full",
+        view: Literal["full", "compact", "provenance", "review"] = "full",
+        doubtful_only: bool = False,
         fields: list[GenerationSegmentField] | None = None,
         segment_ids: Annotated[list[str] | None, Field(min_length=1, max_length=100)] = None,
         end_ordinal: int | None = None,
@@ -120,6 +121,11 @@ def register_generation_plan_tools(
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
         """List generation segments, assigned voices, takes, and text.
+
+        view="review" is the short list for reviewing a speech plan: times, text,
+        the pauses before, inside and after each block, why it starts there and
+        its doubts (up to 200 per page). doubtful_only keeps the blocks with at
+        least one doubt.
 
         operation_json leaves out values over 4 KB (such as a restore's per-segment
         mapping and lineage) and names them in operation_json_omitted; pass
@@ -136,6 +142,7 @@ def register_generation_plan_tools(
                 generation_run_id=generation_run_id,
                 plan_revision_id=plan_revision_id,
                 view=view,
+                doubtful_only=doubtful_only,
                 fields=fields,
                 segment_ids=segment_ids,
                 end_ordinal=end_ordinal,

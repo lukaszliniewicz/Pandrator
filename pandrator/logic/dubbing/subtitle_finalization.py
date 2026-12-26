@@ -852,10 +852,20 @@ def finalize_srt_file(
     settings: dict[str, Any] | None = None,
     *, preserve_timing: bool = True,
     report: dict[str, int] | None = None,
+    keep_captions: bool = False,
 ) -> str:
+    """Lay out a subtitle file for delivery.
+
+    ``keep_captions`` writes an approved file as it is, without reflowing or
+    splitting; only overlap clamping, when asked for, still changes end times.
+    """
     source_path, destination_path = Path(source), Path(destination)
     content = source_path.read_text(encoding="utf-8-sig")
-    finalized = finalize_srt_content(content, settings, preserve_timing=preserve_timing)
+    finalized = (
+        content
+        if keep_captions
+        else finalize_srt_content(content, settings, preserve_timing=preserve_timing)
+    )
     if not subtitle_text_integrity(content, finalized)["matches"]:
         raise ValueError(
             "Subtitle finalization failed text preservation verification: "

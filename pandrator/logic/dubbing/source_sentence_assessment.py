@@ -37,11 +37,12 @@ from .natural_boundaries import (
     ABBREVIATIONS as _SHARED_ABBREVIATIONS,
 )
 from .natural_boundaries import (
-    CONJUNCTIONS as _SHARED_CONJUNCTIONS,
-)
-from .natural_boundaries import (
+    CLOSING_MARKS,
     SUPPORTED_SYNTHESIS_LANGUAGES,
     starts_with_safe_conjunction,
+)
+from .natural_boundaries import (
+    CONJUNCTIONS as _SHARED_CONJUNCTIONS,
 )
 
 #: Explicit SOURCE policy version.  Stored per row in
@@ -70,7 +71,6 @@ _LATIN_ABBREVIATION_LANGUAGES = frozenset({
 
 _COMPLETE_TERMINALS = frozenset(".!?。！？")
 _ELLIPSIS_CHARS = frozenset("…‥")
-_CLOSING_MARKS = frozenset("\"'”’“‘»›«‹)]}」』》〟〕）］｝〉")
 _ALNUM_TAIL_RE = re.compile(r"[^\W_]+", re.UNICODE)
 _INITIAL_RE = re.compile(r"^[A-Za-z]$")
 
@@ -108,7 +108,7 @@ def is_supported_source_language(language_code: object) -> bool:
 
 def _strip_closings(value: str) -> str:
     result = value.rstrip()
-    while result and result[-1] in _CLOSING_MARKS:
+    while result and result[-1] in CLOSING_MARKS:
         result = result[:-1].rstrip()
     return result
 
@@ -123,7 +123,7 @@ def token_ends_ellipsis(tokens, position: int) -> bool:
     """
     index = position - 1
     while index >= 0 and tokens[index] and all(
-        char in _CLOSING_MARKS for char in tokens[index]
+        char in CLOSING_MARKS for char in tokens[index]
     ):
         index -= 1
     if index < 0:

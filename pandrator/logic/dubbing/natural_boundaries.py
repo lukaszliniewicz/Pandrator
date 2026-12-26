@@ -318,9 +318,9 @@ SENTENCE_TERMINALS = frozenset(".!?…。！？।॥")
 STRONG_CLAUSE_MARKS = frozenset(";:\u2014\u2013；：")
 WEAK_CLAUSE_MARKS = frozenset(",\u060c\uff0c\u3001")
 
-_CLOSING_MARKS = frozenset("\"'”’“‘»›«‹)]}」』》〟〕）］｝〉")
+CLOSING_MARKS = frozenset("\"'”’“‘»›«‹)]}」』》〟〕）］｝〉")
 
-_CLOSING_PATTERN = "[" + re.escape("".join(sorted(_CLOSING_MARKS))) + "]*"
+_CLOSING_PATTERN = "[" + re.escape("".join(sorted(CLOSING_MARKS))) + "]*"
 _SENTENCE_END_RE = re.compile(
     "[" + re.escape("".join(sorted(SENTENCE_TERMINALS))) + "]" + _CLOSING_PATTERN
 )
@@ -557,7 +557,7 @@ def _sentence_end_is_genuine(text: str, end: int) -> bool:
     """Return False when a ``.`` offset is a decimal or abbreviation."""
 
     index = end - 1
-    while index >= 0 and text[index] in _CLOSING_MARKS:
+    while index >= 0 and text[index] in CLOSING_MARKS:
         index -= 1
     if index < 0 or text[index] != ".":
         return True
@@ -573,7 +573,7 @@ def strip_closing_marks(value: str) -> str:
     """Strip trailing quotation/bracket marks to reveal terminal punctuation."""
 
     result = str(value or "").rstrip()
-    while result and result[-1] in _CLOSING_MARKS:
+    while result and result[-1] in CLOSING_MARKS:
         result = result[:-1].rstrip()
     return result
 

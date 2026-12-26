@@ -213,11 +213,14 @@ class ApplicationGenerationMethods(ApplicationRequests):
         radius: int = 2,
         audio_version_side: str = "after",
         operation: str = "summary",
+        doubtful_only: bool = False,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "cursor": max(0, int(cursor)),
-            "limit": max(1, min(int(limit), 100)),
+            "limit": max(1, min(int(limit), 200 if view == "review" else 100)),
         }
+        if doubtful_only:
+            params["doubtful_only"] = "true"
         params["audio_version_side"] = audio_version_side
         if operation != "summary":
             params["operation"] = operation

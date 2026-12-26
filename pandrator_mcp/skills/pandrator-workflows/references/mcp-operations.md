@@ -107,7 +107,9 @@ subtitles session, with pinned copies of the source text and timeline.
    returns a work handle, not the project. Poll `pandrator_get_work` to
    terminal, then read `pandrator_get_translation_project` (summary by
    default, `view="full"` on request). Add languages with
-   `pandrator_create_translation_branches`.
+   `pandrator_create_translation_branches`. Change settings in every language
+   with `pandrator_patch_translation_project_settings` (exceptions per language;
+   voice settings stay per branch).
 4. Translate, generate or export several branches at once with
    `pandrator_preview_translation_project_operation` and
    `pandrator_execute_translation_project_operation`, or work in one branch.
@@ -198,7 +200,9 @@ instead of substituting current settings. Returned origins make this explicit.
    `pandrator_update_generation_segment` for actual text, voice, or language changes,
    `pandrator_regenerate_segments` for new takes, and `pandrator_select_take`
    for selection. Timing/block changes may require
-   `pandrator_revise_speech_block_plan`; inspect its contract first.
+   `pandrator_revise_speech_block_plan`; inspect its contract first. Review a
+   speech plan with `view="review"` (times, pauses, the reason each block starts
+   there) and `doubtful_only=true` for the doubtful blocks only.
 4. Assemble the selected completed run with
    `pandrator_assemble_generation_run` and wait for it to finish.
 5. Create one `pandrator_plan_export_variant` per requested output, inspect

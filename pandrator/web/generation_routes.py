@@ -356,6 +356,7 @@ def register_generation_routes(
                 text_field=request.args.get("text_field", "text"),
                 boundary_flags=optional_bool_arg("boundary_flags"),
                 operation=request.args.get("operation", "summary"),
+                doubtful_only=optional_bool_arg("doubtful_only", default=False) is True,
             )
         except KeyError:
             return error_response(

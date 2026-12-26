@@ -425,3 +425,17 @@ def test_repair_prefers_safe_conjunction_continuation_on_tie():
     # "Because"-led seam wins over the later anchor.
     assert result.boundary_ms == 2000
     assert result.display_cursor == len(first)
+
+
+@pytest.mark.parametrize("quotation", ["「もう行きます」", "『もう行きます』"])
+def test_a_japanese_quotation_followed_by_a_pause_ends_its_sentence(quotation):
+    def blocks(second_start):
+        content = _srt([
+            ("00:00:00,000", "00:00:02,000", quotation),
+            (second_start, "00:00:05,000", "と彼は言いました。"),
+        ])
+        return create_speech_blocks(content, target_language="ja", max_chars=100)
+
+    assert len(blocks("00:00:02,400")) == 2
+    assert len(blocks("00:00:02,300")) == 1
+    assert speech_blocks._sentence_is_complete(quotation) is False

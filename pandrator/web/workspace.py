@@ -663,6 +663,7 @@ class GenerationService(GenerationHistoryReader):
         text_field: str = "text",
         boundary_flags: bool | None = None,
         operation: str = "summary",
+        doubtful_only: bool = False,
     ) -> dict[str, Any]:
         return GenerationSegmentReader(self.database, self.settings).list_segments(
             session_id,
@@ -688,6 +689,7 @@ class GenerationService(GenerationHistoryReader):
             text_field=text_field,
             boundary_flags=boundary_flags,
             operation=operation,
+            doubtful_only=doubtful_only,
         )
 
     @staticmethod

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt
 
+from .export_subtitles import captions_exact
 from .logical_passages import passage_srt, stored_passages
 from .models import (
     Artifact,
@@ -123,6 +124,7 @@ def capture_display_subtitle_snapshot(
         "display_language": (display.metadata_json or {}).get("language"),
         "source_reference_namespace": namespace,
         "logical_passage_srt": logical_srt,
+        "captions_exact": captions_exact(display),
         "segments": [
             {
                 "ordinal": row.ordinal,
@@ -197,7 +199,8 @@ def _validated_provenance_spans(
 
 def project_display_srt(source_srt: str, snapshot: dict[str, Any]) -> str:
     """Keep source cue timing, changing only display text owned by the plan."""
-    cues = parse_srt(source_srt)
+    exact = bool(snapshot.get("captions_exact"))
+    cues = parse_srt(source_srt, infer_speakers=not exact)
     cue_by_index = {cue.index: cue for cue in cues}
     if len(cue_by_index) != len(cues):
         raise ValueError("Subtitle cue numbers are ambiguous; renumber the source subtitles and export again.")
@@ -257,6 +260,13 @@ def project_display_srt(source_srt: str, snapshot: dict[str, Any]) -> str:
         owned.update(refs)
         active = [row for row in group if not row[2]]
         if not active:
+            continue
+        # Speech blocks join the lines of a caption. Approved captions nobody
+        # reworded keep their own lines and times.
+        if exact and len(active) == len(group) and "".join(
+            "".join(row[1] for row in active).split()
+        ) == "".join("".join(cue_by_index[ref].text for ref in sorted(refs)).split()):
+            replacements.extend(cue_by_index[ref] for ref in sorted(refs))
             continue
         # A still-identical multi-cue block retains its original individual
         # cue text and boundaries. Edited merged blocks use the union window.
@@ -336,6 +346,7 @@ def derive_display_subtitle_artifact(
         "original_parent_id": original.id,
         "generation_plan_revision_id": snapshot.get("revision_id"),
         "source_reference_namespace": namespace,
+        **({"captions_exact": True} if captions_exact(original) else {}),
     }
     try:
         derived = publish_output(context,

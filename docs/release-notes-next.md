@@ -23,3 +23,7 @@ Changes since [0.20.8](release-notes-0.20.8.md).
 - **Large downloads.** A file that takes long to download keeps coming after the assistant has had its answer. Asking again shows how far it is, or that it is there.
 ## Transcription
 - **A speech detector you already have is no longer announced as a download.** Pandrator also looks where CrispASR itself keeps its files.
+- **An approved translation can be brought in as a file.** Importing into the translation stage keeps every caption's text, times, number and line breaks, links it to the source captions, and says which captions have no partner. Exports write it as it is, without laying it out again.
+- **A short review list for speech plans.** Agents can list each block with its times, pauses, the reason it starts there and its doubtful places, or only the doubtful blocks.
+- **Japanese quotations.** A sentence ending in 」 or 』 without 。 is no longer run into the next one when a pause of 0.4 s or more follows.
+- **One settings change for every language** of a translation project, with exceptions per language. Voice (tts) settings are still changed in each language project.

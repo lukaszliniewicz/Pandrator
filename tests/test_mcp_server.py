@@ -79,6 +79,7 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                         "pandrator_get_translation_project",
                         "pandrator_create_translation_project",
                         "pandrator_create_translation_branches",
+                        "pandrator_patch_translation_project_settings",
                         "pandrator_create_translation_branch_hold",
                         "pandrator_release_translation_branch_hold",
                         "pandrator_list_translation_branch_holds",

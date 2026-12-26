@@ -797,8 +797,16 @@ def build_server(runtime: McpRuntime):
         idempotency_key: Annotated[str, Field(min_length=1, max_length=120)],
         srt_content: NativeNullableString = None,
         filename: NativeNullableString = None,
+        translation_of_artifact_id: NativeNullableString = None,
     ) -> dict[str, Any]:
-        """Import reviewed subtitles from raw SRT text or file."""
+        """Import reviewed subtitles from raw SRT text or a .srt/.vtt file.
+
+        For stage translation the captions are stored exactly as the file has
+        them (text, times, number, line breaks) and linked to the source-language
+        captions named in translation_of_artifact_id (default: the current
+        correction, or else transcription). The result lists captions that match
+        no source caption and source captions left without a translation.
+        """
 
         return _call_with_input_factory(
             import_subtitles,
@@ -809,6 +817,7 @@ def build_server(runtime: McpRuntime):
                 expected_revision=expected_revision,
                 srt_content=srt_content,
                 filename=filename,
+                translation_of_artifact_id=translation_of_artifact_id,
                 idempotency_key=idempotency_key,
             ),
         )

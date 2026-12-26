@@ -72,8 +72,10 @@ def parse_summary_flag(raw: str | None) -> bool:
 
 
 def project_segments(payload: dict[str, Any], *, view: str = "full", fields: list[str] | None = None) -> dict[str, Any]:
-    if view not in {"full", "compact", "provenance"}:
-        raise ValueError("Segment view must be full, compact, or provenance.")
+    if view not in {"full", "compact", "provenance", "review"}:
+        raise ValueError("Segment view must be full, compact, provenance, or review.")
+    if view == "review" and fields is not None:
+        raise ValueError("The review view has its own fields; leave out fields.")
     if fields is not None and (not fields or set(fields) - PROJECTABLE_SEGMENT_FIELDS):
         raise GenerationProjectionError(fields)
     selected = fields or (list(COMPACT_SEGMENT_FIELDS) if view == "compact" else ["id", "ordinal", "revision", "source_segment_ids", "speech_block_provenance"] if view == "provenance" else None)

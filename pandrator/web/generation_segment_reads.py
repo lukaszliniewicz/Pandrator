@@ -16,6 +16,7 @@ from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
 from .database import Database
 from .frozen_scope import frozen_block_scope, settings_beyond_scope
+from .generation_review_list import REVIEW_PAGE_LIMIT, review_blocks
 from .generation_run_selection import resolve_generation_run_take_ids
 from .models import (
     Artifact,
@@ -184,6 +185,7 @@ class GenerationSegmentReader:
         text_field: str = "text",
         boundary_flags: bool | None = None,
         operation: str = "summary",
+        doubtful_only: bool = False,
     ) -> dict[str, Any]:
         from .generation_review import project_segments, source_reference_values
         from .generation_search import literal_matches
@@ -193,6 +195,8 @@ class GenerationSegmentReader:
         if operation not in {"summary", "full"}:
             raise ValueError("operation must be 'summary' or 'full'.")
         project_segments({"items": []}, view=view, fields=fields)
+        if doubtful_only and view != "review":
+            raise ValueError("doubtful_only needs view=review.")
         if segment_ids is not None:
             if not 1 <= len(segment_ids) <= 100 or len(set(segment_ids)) != len(segment_ids):
                 raise ValueError("segment_ids must contain 1–100 unique identifiers.")
@@ -208,7 +212,7 @@ class GenerationSegmentReader:
             raise ValueError("Inspection radius must be between 0 and 25 blocks.")
         if around_ordinal is not None and source_cue_id is not None:
             raise ValueError("Choose either a block ordinal or a source cue for contextual inspection.")
-        limit = max(1, min(int(limit), 250))
+        limit = max(1, min(int(limit), REVIEW_PAGE_LIMIT if view == "review" else 250))
         if verification not in {None, "issues"}:
             raise ValueError("verification must be 'issues' when supplied.")
         if q is not None and len(q) > 4000:
@@ -368,6 +372,12 @@ class GenerationSegmentReader:
                 # count. Otherwise refreshing eight rows shrinks the header
                 # from the full plan size to eight.
                 page_filters.append(GenerationSegment.ordinal <= end_ordinal)
+            if view == "review":
+                return self._review_page(
+                    session, plan, plan_revision, speech_block_settings,
+                    filters=filters, page_filters=page_filters, limit=limit,
+                    doubtful_only=doubtful_only, operation=operation,
+                )
             rows = list(
                 session.scalars(
                     select(GenerationSegment)
@@ -894,6 +904,72 @@ class GenerationSegmentReader:
                 "operation_json_omitted": operation_json_omitted,
                 "speech_block_settings": speech_block_settings,
             }, view=view, fields=fields)
+
+    @staticmethod
+    def _review_page(
+        session,
+        plan: GenerationPlan,
+        plan_revision: GenerationPlanRevision,
+        speech_block_settings: dict[str, Any],
+        *,
+        filters: list[ColumnElement[bool] | TextClause],
+        page_filters: list[ColumnElement[bool] | TextClause],
+        limit: int,
+        doubtful_only: bool,
+        operation: str,
+    ) -> dict[str, Any]:
+        """The short review list: no takes, voices or audio identity."""
+        # Pauses and doubts need each block's neighbours, so read them all.
+        everything = session.scalars(
+            select(GenerationSegment)
+            .options(
+                load_only(
+                    GenerationSegment.ordinal,
+                    GenerationSegment.revision,
+                    GenerationSegment.text,
+                    GenerationSegment.speaker,
+                    GenerationSegment.speech_block_provenance_json,
+                )
+            )
+            .where(
+                GenerationSegment.plan_revision_id == plan_revision.id,
+                GenerationSegment.removed.is_(False),
+            )
+            .order_by(GenerationSegment.ordinal)
+        ).all()
+        blocks = {
+            block["id"]: block
+            for block in review_blocks(everything)
+            if not doubtful_only or block["doubts"]
+        }
+
+        def matching(conditions) -> list[dict[str, Any]]:
+            ids = session.scalars(
+                select(GenerationSegment.id)
+                .where(*conditions)
+                .order_by(GenerationSegment.ordinal)
+            )
+            return [blocks[item] for item in ids if item in blocks]
+
+        items = matching(page_filters)
+        page = items[:limit]
+        operation_json, operation_json_omitted = summarize_operation(
+            plan_revision.operation_json, full=operation == "full"
+        )
+        return {
+            "items": page,
+            "view": "review",
+            "next_cursor": page[-1]["ordinal"] + 1 if len(items) > limit else None,
+            "total": len(matching(filters)),
+            "plan_revision_id": plan_revision.id,
+            "active_plan_revision_id": plan.active_revision_id,
+            "is_active_revision": plan_revision.id == plan.active_revision_id,
+            "plan_revision_number": plan_revision.revision_number,
+            "parent_revision_id": plan_revision.parent_revision_id,
+            "operation_json": operation_json,
+            "operation_json_omitted": operation_json_omitted,
+            "speech_block_settings": speech_block_settings,
+        }
 
 
 OPERATION_SUMMARY_VALUE_BYTES = 4096

@@ -15,6 +15,7 @@ from typing import Callable
 from .export_inputs import ExportInputs, MediaExportSelection
 from .export_publication import publish_video_export
 from .export_subtitles import (
+    captions_exact,
     speech_track_language,
     subtitle_file_diagnostics,
     subtitle_track_details,
@@ -517,6 +518,7 @@ def render_video_export(
                 scratch,
                 {**settings, "subtitle_language": track_details(item)[1]},
                 report=clamp_report,
+                keep_captions=captions_exact(item),
             )
             finalized_subtitle_paths[item.id] = scratch
             check_output_io(context)

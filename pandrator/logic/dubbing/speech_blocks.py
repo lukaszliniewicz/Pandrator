@@ -310,7 +310,8 @@ def _should_merge_parts(
     if previous.turn_id != current.turn_id:
         return False
     if not (
-        _sentence_is_complete(previous.text) and _sentence_is_complete(current.text)
+        _sentence_is_complete(previous.text, current.start_ms - previous.end_ms)
+        and _sentence_is_complete(current.text)
     ):
         return False
     # A rescued phrase already spans a notable source hesitation. Do not then
@@ -343,8 +344,20 @@ def _should_merge_parts(
     )
 
 
-def _sentence_is_complete(text: str) -> bool:
-    return classify_boundary(str(text or ""), "") == 0
+# A Japanese quotation may end a sentence without 。 when a pause follows it.
+_QUOTATION_ENDS = ("」", "』")
+QUOTATION_PAUSE_MS = 400
+
+
+def _sentence_is_complete(text: str, pause_after_ms: int | None = None) -> bool:
+    value = str(text or "")
+    if classify_boundary(value, "") == 0:
+        return True
+    return (
+        pause_after_ms is not None
+        and pause_after_ms >= QUOTATION_PAUSE_MS
+        and value.rstrip().endswith(_QUOTATION_ENDS)
+    )
 
 
 def _repair_diarization_flicker(
@@ -368,9 +381,9 @@ def _repair_diarization_flicker(
         while end < len(repaired):
             previous = repaired[end - 1]
             current = repaired[end]
-            if _sentence_is_complete(previous.text):
-                break
             gap_ms = current.start_ms - previous.end_ms
+            if _sentence_is_complete(previous.text, gap_ms):
+                break
             if (
                 gap_ms < -SAME_SPEAKER_OVERLAP_TOLERANCE_MS
                 or gap_ms > continuation_threshold_ms
@@ -1272,8 +1285,8 @@ def create_speech_blocks(
             and gap_ms is not None
             and previous.turn_id == part.turn_id
             and previous.speaker_key == part.speaker_key
-            and not _sentence_is_complete(previous.text)
-            and not _sentence_is_complete(previous.optimized_text)
+            and not _sentence_is_complete(previous.text, gap_ms)
+            and not _sentence_is_complete(previous.optimized_text, gap_ms)
             and -SAME_SPEAKER_OVERLAP_TOLERANCE_MS <= gap_ms <= continuation_threshold
             and (gap_ms <= maximum_internal_gap or bridge_pause)
             and within_bridge_span
@@ -1339,7 +1352,7 @@ def create_speech_blocks(
                 elif previous.speaker_key != part.speaker_key:
                     reason_code = "speaker_boundary"
                     summary = "Speaker boundary retained."
-                elif not _sentence_is_complete(previous.text) and gap_ms is not None:
+                elif gap_ms is not None and not _sentence_is_complete(previous.text, gap_ms):
                     if not within_bridge_span:
                         reason_code = "continuation_span_limit"
                         summary = "Extended hesitation would exceed the bounded phrase window."
