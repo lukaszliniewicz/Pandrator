@@ -4815,6 +4815,7 @@ def text_to_audio(
     last_error: Exception | None = None
     last_retryable = False
     empty_audio_failures = 0
+    uses_audio_cpp = False
     audio_cpp_kind = ""
     draw_failures = 0
     memory_retried = False
@@ -4868,6 +4869,7 @@ def text_to_audio(
                 OPENAI_COMPAT_SERVICE,
                 LEGACY_OPENAI_COMPAT_SERVICE,
             }:
+                uses_audio_cpp = _audio_cpp_lock_held
                 response = _request_openai_compatible_audio(
                     text,
                     tts_settings,
@@ -4987,7 +4989,7 @@ def text_to_audio(
             )
             audio_cpp_kind = (
                 classify_audio_cpp_error(detail)
-                if _audio_cpp_lock_held and status == 500
+                if uses_audio_cpp and status == 500
                 else ""
             )
             last_retryable = retryable_error(e) and audio_cpp_kind != "unchanging"
@@ -5019,7 +5021,7 @@ def text_to_audio(
                 )
             except (TypeError, ValueError):
                 maximum_retry_delay = 90.0
-            if _audio_cpp_lock_held and status:
+            if uses_audio_cpp and status:
                 maximum_retry_delay = min(
                     maximum_retry_delay, AUDIO_CPP_MAX_RETRY_DELAY_SECONDS
                 )

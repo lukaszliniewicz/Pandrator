@@ -32,7 +32,11 @@ from ..components.audiocpp_kokoro import (
     prepare_kokoro_japanese,
 )
 from ..components.audiocpp_reuse import reuse_verified_package
-from ..components.audiocpp_server_options import written_options
+from ..components.audiocpp_server_options import (
+    keep_user_settings,
+    written_options,
+    written_settings,
+)
 from ..components.crispasr import CRISPASR_VERSION
 from ..components.slots import active_component_path
 from ..models import TaskSpec
@@ -657,6 +661,10 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 entry["path"] = prepared["path"]
             if options := espeak_session_options(entry["family"], execution.context.system):
                 entry["session_options"] = {**options, **entry.get("session_options", {})}
+        own_options = written_options(config["models"])
+        own_settings = written_settings(config)
+        if active_slot is not None:
+            keep_user_settings(config, active_slot, execution.context.system)
         _atomic_json(target / "server.json", config)
         execution.report_progress(1.0, "Finishing the installation")
         _atomic_json(
@@ -674,7 +682,8 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 ),
                 # What the Manager wrote, so a later version can tell its own
                 # settings from ones the user changed (B7).
-                "server_options": written_options(config["models"]),
+                "server_options": own_options,
+                "server_settings": own_settings,
                 "models": [package.id for package in packages],
                 "components": [package.id for package in components],
                 "model_revisions": {

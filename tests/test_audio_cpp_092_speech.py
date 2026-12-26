@@ -1,5 +1,9 @@
 """New speech packages and Pandrator-owned segmentation contracts."""
 
+import base64
+import io
+import wave
+
 import pytest
 
 from pandrator.logic.audio_cpp_catalogue import package_metadata
@@ -255,20 +259,30 @@ def test_korean_chatterbox_uses_its_shorter_output_budget():
     }
 
 
-def test_outetts_gets_a_limit_that_a_short_passage_fits_in():
-    model = "outetts_1_0_1b_q8_0"
-    limit = request_parameters_for_model("outetts", model)["max_tokens"]
-    assert limit["default"] == 4096
-    payload = _build_audio_cpp_audio_payload("“Humbug!”", {"model": model}, {})
-    assert payload["options"]["max_tokens"] == 4096
-    scalar = _build_audio_cpp_audio_payload(
-        "“Humbug!”", {"model": model, "audio_cpp_max_tokens": 900}, {}
-    )
-    assert scalar["max_tokens"] == 900
-    assert "max_tokens" not in scalar["options"]
-    custom = _build_audio_cpp_audio_payload(
-        "“Humbug!”",
-        {"model": model, "audio_cpp_model_settings": {model: {"max_tokens": 900}}},
-        {},
-    )
-    assert custom["options"]["max_tokens"] == 900
+def test_outetts_refuses_a_recording_it_would_read_from():
+    def payload(seconds):
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as recording:
+            recording.setnchannels(1)
+            recording.setsampwidth(2)
+            recording.setframerate(8000)
+            recording.writeframes(b"\0\0" * int(8000 * seconds))
+        data = "data:audio/wav;base64," + base64.b64encode(buffer.getvalue()).decode()
+        return _build_audio_cpp_audio_payload(
+            "“Humbug!”",
+            {
+                "model": "outetts_1_0_1b_q8_0",
+                "audio_cpp_voice_ref": {"type": "base64", "data": data},
+                "audio_cpp_reference_text": "The words of the recording.",
+            },
+            {},
+        )
+
+    assert "max_tokens" not in payload(11.4).get("options", {})
+    with pytest.raises(ValueError, match="about ten seconds; this one has 13"):
+        payload(13.4)
+
+
+def test_xtts_offers_only_languages_it_can_speak():
+    languages = package_metadata("xtts_v2_gguf")["supported_languages"]
+    assert "pl" in languages and not {"zh", "zh-hans", "ja", "ko"} & set(languages)

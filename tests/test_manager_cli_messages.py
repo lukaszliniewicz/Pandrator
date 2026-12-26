@@ -159,6 +159,8 @@ def test_models_lists_the_shipped_data_without_a_manager(tmp_path):
     line = next(line for line in output.splitlines() if line.startswith("chatterbox_q8_0 "))
     assert "Chatterbox Q8_0" in line and "pl" in line and "commercial use" in line
     assert "GB" in line
+    _, everything, _ = _run(["--workspace", str(tmp_path), "models"])
+    assert "stable_audio" not in everything and "yue2" not in everything
     code, output, errors = _run(["--workspace", str(tmp_path), "models", "--installed"])
     assert code == 0 and not output and "No models match." in errors
     assert not (tmp_path / "Pandrator").exists()

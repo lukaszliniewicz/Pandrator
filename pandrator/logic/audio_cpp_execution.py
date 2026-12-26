@@ -319,6 +319,8 @@ def unload_loaded_models(
             raise AudioCppExecutionError(
                 "Local audio.cpp still has a speech model loaded; stop its service or choose CPU."
             )
+        if time_left is not None:
+            deadline = min(deadline, time.monotonic() + time_left())
         _wait(cancel_event, deadline)
 
 

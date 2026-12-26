@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .audio_cpp_inventory import still_offered
 from .audio_cpp_packages import unknown_models_message
 from .components import ComponentRegistry
 from .components.audiocpp import SUPPORTED_MODEL_IDS
@@ -224,6 +225,27 @@ class Planner:
             )
         return list(value)
 
+    @staticmethod
+    def _without_withdrawn_models(
+        normalized: dict[str, DesiredComponentState], saved: list[str]
+    ) -> dict[str, DesiredComponentState]:
+        """Drop chosen models that were saved before they were withdrawn."""
+
+        state = normalized.get("audio_cpp")
+        chosen = state.options.get("models") if state is not None else None
+        withdrawn = set(saved) - set(still_offered(saved))
+        if state is None or not isinstance(chosen, list) or not any(
+            model_id in withdrawn for model_id in chosen if isinstance(model_id, str)
+        ):
+            return normalized
+        models: list[str] = []
+        for model_id in chosen:
+            models.extend(
+                still_offered([model_id]) if model_id in withdrawn else [model_id]
+            )
+        options = {**state.options, "models": list(dict.fromkeys(models))}
+        return {**normalized, "audio_cpp": state.model_copy(update={"options": options})}
+
     def _normalize_audio_cpp_model_options(
         self,
         normalized: dict[str, DesiredComponentState],
@@ -241,6 +263,11 @@ class Planner:
         """
 
         supported: set[str] = set(SUPPORTED_MODEL_IDS)
+        persisted_state = (persisted_desired or {}).get("audio_cpp")
+        saved = persisted_state.options.get("models") if persisted_state else None
+        if isinstance(saved, list):
+            normalized = self._without_withdrawn_models(normalized, saved)
+            saved = still_offered(saved)
         for component_id, state in normalized.items():
             options = state.options
             model_keys = {"models", "add_models"}.intersection(options)
@@ -280,17 +307,11 @@ class Planner:
             source="installed",
             allow_empty=True,
         )
-        persisted_state = (
-            persisted_desired.get("audio_cpp")
-            if persisted_desired is not None
-            else None
-        )
         persisted_ids = self._validated_existing_model_ids(
-            persisted_state.options.get("models")
-            if persisted_state is not None
-            else None,
+            saved,
             supported=supported,
             source="persisted desired",
+            allow_empty=True,
         )
         combined: list[str] = []
         for model_id in (*actual_ids, *persisted_ids, *requested):

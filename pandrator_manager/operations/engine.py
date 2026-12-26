@@ -70,6 +70,7 @@ class _TaskProgress:
         self.share = weights.get(task_id, 1) / total
         self.stored_at = 0.0
         self.stored_percent = int(operation.progress * 100)
+        self.stored_phase = ""
 
     def __call__(self, fraction: float | None, detail: str | None) -> None:
         operation = self.operation
@@ -79,9 +80,13 @@ class _TaskProgress:
         operation.detail = detail[:300] if detail else None
         now = time.monotonic()
         percent = int(operation.progress * 100)
+        # What is being done stands before the colon, how far it is after it.
+        # A new phase may last minutes without another report.
+        phase = (operation.detail or "").partition(":")[0]
         if (
             now - self.stored_at < PROGRESS_INTERVAL_SECONDS
             and percent == self.stored_percent
+            and phase == self.stored_phase
         ):
             return
         operation.updated_at = self.engine._now()
@@ -93,6 +98,7 @@ class _TaskProgress:
             return
         self.stored_at = now
         self.stored_percent = percent
+        self.stored_phase = phase
 
 
 def _task_weight(task: TaskSpec) -> int:

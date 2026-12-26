@@ -399,7 +399,7 @@ class NeMoFirstBuildTests(unittest.TestCase):
             self.addCleanup(patched.stop)
 
     def _write_tagger(self, language: str) -> MagicMock:
-        folder = Path(os.environ["PANDRATOR_NEMO_CACHE_DIR"])
+        folder = Path(nemo_normalizer._get_cache_dir(language))
         (folder / f"_cased_{language}_tn_True_deterministic.far").write_bytes(b"far")
         return MagicMock()
 
@@ -422,7 +422,7 @@ class NeMoFirstBuildTests(unittest.TestCase):
             messages,
         )
         self.assertEqual(
-            ["_cased_de_tn_True_deterministic.far"], sorted(os.listdir(self.folder))
+            ["_cased_de_tn_True_deterministic.far"], os.listdir(self.folder / "de")
         )
 
     def test_built_grammars_are_loaded_without_a_message_or_a_child(self):
@@ -441,7 +441,7 @@ class NeMoFirstBuildTests(unittest.TestCase):
             "de_tn_True_deterministic_verbalizer.far",
             "en_tn_post_processing.far",
         ):
-            (self.folder / name).write_bytes(b"far")
+            Path(nemo_normalizer._get_cache_dir(name[:2]), name).write_bytes(b"far")
         self.assertFalse(nemo_normalizer._grammars_built("de"))
         self.assertFalse(nemo_normalizer._grammars_built("en"))
         for name, language in (
@@ -450,14 +450,34 @@ class NeMoFirstBuildTests(unittest.TestCase):
             ("ko_tn_True_tokenize.far", "ko"),
             ("_hy_tn_cased.far", "hy"),
         ):
-            (self.folder / name).write_bytes(b"far")
+            Path(nemo_normalizer._get_cache_dir(language), name).write_bytes(b"far")
             self.assertTrue(nemo_normalizer._grammars_built(language), language)
+
+    def test_a_language_cannot_replace_anothers_rules(self):
+        # NeMo writes Hindi's verbalizer under the English one's name.
+        name = "en_tn_True_deterministic_verbalizer.far"
+        english = Path(nemo_normalizer._get_cache_dir("en"), name)
+        english.write_bytes(b"English")
+
+        def build(language: str) -> None:
+            Path(nemo_normalizer._get_cache_dir(language), name).write_bytes(b"Hindi")
+
+        context = MagicMock()
+        context.Process.side_effect = _InlineProcess
+        with (
+            patch.object(nemo_normalizer.multiprocessing, "get_context", return_value=context),
+            patch.object(nemo_normalizer, "_create_normalizer", side_effect=build),
+        ):
+            nemo_normalizer._build_grammars_in_child("hi")
+
+        self.assertEqual(b"English", english.read_bytes())
+        self.assertEqual(b"Hindi", (self.folder / "hi" / name).read_bytes())
 
     def test_a_child_that_fails_leaves_the_build_to_this_process(self):
         with self.assertLogs(level="WARNING") as logs:
             nemo_normalizer._build_grammars_in_child("xx")
         self.assertIn("building them here", "\n".join(logs.output))
-        self.assertEqual([], os.listdir(self.folder))
+        self.assertEqual([], os.listdir(self.folder / "xx"))
 
 
 class NeMoNormalizerWorkerTests(unittest.TestCase):

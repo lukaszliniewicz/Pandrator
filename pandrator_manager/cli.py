@@ -26,7 +26,7 @@ from .client import (
     ProductUninstalled,
 )
 from .components import builtin_registry
-from .components.audiocpp import SUPPORTED_MODEL_IDS
+from .components.audiocpp import MODEL_PACKAGES, SUPPORTED_MODEL_IDS
 from .components.builtin import AudioCppComponentDriver
 from .components.slots import active_component_path
 from .context import WorkspaceLayout
@@ -437,7 +437,12 @@ def _list_models(args: argparse.Namespace) -> int:
     """Print the models from the data this Manager ships; no daemon needed."""
 
     definition = builtin_registry().definition("audio_cpp")
-    models = [model for model in definition.models if model.id in SUPPORTED_MODEL_IDS]
+    models = [
+        model
+        for model in definition.models
+        # "gen" makes sounds and music.
+        if model.id in SUPPORTED_MODEL_IDS and MODEL_PACKAGES[model.id].task != "gen"
+    ]
     if args.installed:
         layout = WorkspaceLayout.from_value(args.workspace)
         active = active_component_path(layout, "audio_cpp")

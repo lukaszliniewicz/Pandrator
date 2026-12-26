@@ -218,6 +218,14 @@ audio.cpp 0.9.8 and 0.9.9 add five speech families that Pandrator offers:
 | Irodori-TTS v5 | Japanese | Its own, or cloning without a transcript | MIT with ethical restrictions |
 | LongCat-AudioDiT2 | English, Mandarin | Cloning only, with an exact transcript | MIT |
 
+LongCat is offered in Q8. Its larger F16 version speaks only noise in English with
+audio.cpp 0.9.9, so it is no longer offered; an installation that has it gets the Q8
+version at the next change of models. OuteTTS copies a voice from a recording of
+about ten seconds and Pandrator refuses one longer than twelve: with a longer one the
+model reads the end of the recording before your text. XTTS v2 through audio.cpp is
+not offered for Chinese, Japanese and Korean, which it speaks as gibberish there; the
+separate XTTS service keeps them.
+
 Reverb reads digits wrongly ("1984" came out as "YN84"), so Pandrator writes the
 numbers, times and years of a request out as words in its seven languages. The
 saved text and the captions keep their digits. Libra slows down as a passage grows,

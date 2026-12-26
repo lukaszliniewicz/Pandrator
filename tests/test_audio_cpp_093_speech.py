@@ -74,7 +74,7 @@ def test_xtts_requires_managed_wav(reference):
 
 @pytest.mark.parametrize(
     ("language", "native"),
-    [("zh", "zh-cn"), ("zh-cn", "zh-cn"), ("pt-BR", "pt")]
+    [("pt-BR", "pt")]
     + [
         (code, code)
         for code in (
@@ -91,8 +91,6 @@ def test_xtts_requires_managed_wav(reference):
             "cs",
             "ar",
             "hu",
-            "ko",
-            "ja",
             "hi",
         )
     ],

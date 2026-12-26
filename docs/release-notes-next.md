@@ -2,9 +2,12 @@
 
 Changes since [0.20.8](release-notes-0.20.8.md).
 
-- **An assistant can choose any installed speech model at any time.** The models the Manager installed are listed without refreshing the speech service first.
+- **An assistant can choose the installed speech models without a refresh.** The models the Manager installed are listed when the speech service has not been asked lately. After installing one more, its list may take up to five minutes to show it.
 - **A speech model that fails is no longer tried ten times over.** An error that cannot change is tried once, a passage whose end the model cannot find three times, and a full graphics card gets one more try after the models are unloaded, with a message that says what to do.
-- **OuteTTS reads very short passages.** With a copied voice, a line such as “Humbug!” took longer than audio.cpp allowed for its length and failed.
+- **OuteTTS no longer reads your voice recording aloud.** With a recording longer than about ten seconds it read the recording's last words before every passage, and short passages such as “Humbug!” failed. Pandrator now asks for a shorter recording.
+- **Three things that did not work are no longer offered:** the F16 version of LongCat, which speaks noise in English (the Q8 version reads well and takes its place), and XTTS v2 through audio.cpp in Chinese, Japanese and Korean, where it speaks gibberish.
+- **Your own settings of the speech server stay when you add or remove a model.** What you changed in `server.json` used to be lost with the next change of models.
+- **Hindi and Japanese no longer spoil English and Chinese numbers.** The rules that turn numbers into words were kept in one folder where some languages overwrite each other's files. Each language has its own now, so the rules are prepared once more, which takes up to a minute.
 - **Supertonic reads German, French and curly quotation marks** instead of failing on them. Your text and captions keep their marks.
 - **The first preparation in a new language says what it is doing:** it is building the reading rules, which happens once.
 - **Built-in Pocket TTS voices show the language of their package,** and 191 voices of KittenTTS, Kale and Libra now say whether they sound male or female. Their makers do not state it; I measured it from recordings and left the unclear ones open.

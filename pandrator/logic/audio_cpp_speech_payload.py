@@ -1,5 +1,8 @@
 """Own audio.cpp speech request preparation and model language metadata."""
 
+import base64
+import io
+import wave
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol, TypeAlias
 
@@ -145,7 +148,9 @@ _AUK_GENERATOR_MODEL_IDS = frozenset(
 )
 
 
-_OUTETTS_MAX_TOKENS = 4096
+# Its makers advise about ten seconds. With 13 and 15 s it read the last words
+# of the recording before every passage; with up to 11.4 s it did not, or rarely.
+_OUTETTS_REFERENCE_SECONDS = 12.0
 
 # Supertonic's indexer has no entry for these (it fails the whole passage).
 # Only the request changes: the project's text and captions keep theirs.
@@ -246,6 +251,17 @@ def _has_managed_wav_reference(reference: Any) -> bool:
         and isinstance(data, str)
         and data.casefold().startswith("data:audio/wav;base64,")
     )
+
+
+def _managed_wav_seconds(reference: Any) -> float | None:
+    if not _has_managed_wav_reference(reference):
+        return None
+    try:
+        content = base64.b64decode(reference["data"].split(",", 1)[1])
+        with wave.open(io.BytesIO(content), "rb") as recording:
+            return recording.getnframes() / recording.getframerate()
+    except (ValueError, EOFError, ZeroDivisionError, wave.Error):
+        return None
 
 
 def _omit_neutral_speed(fields: dict[str, Any], family_name: str) -> None:
@@ -551,6 +567,14 @@ def _build_audio_cpp_audio_payload(
         raise ValueError("IndexTTS2 requires a linked WAV reference audio file.")
     if family == "xtts_v2" and not _has_managed_wav_reference(raw_voice_ref):
         raise ValueError("XTTS v2 requires a linked WAV reference audio file.")
+    if family == "outetts":
+        seconds = _managed_wav_seconds(raw_voice_ref)
+        if seconds is not None and seconds > _OUTETTS_REFERENCE_SECONDS:
+            raise ValueError(
+                f"OuteTTS needs a voice recording of about ten seconds; this one has "
+                f"{seconds:.0f}. With a longer one it reads the end of the recording "
+                "before your text. Use a shorter recording with its transcript."
+            )
     if family == "vibevoice" and not linked_reference:
         # No built-in voices: audio.cpp refuses a voice name, and with no
         # reference at all the voice would change from block to block.
@@ -905,11 +929,6 @@ def _build_audio_cpp_audio_payload(
     ):
         # Kyutai v3.3.0 uses .3; audio.cpp's sidecar-free French fallback is .7.
         options.setdefault("temperature", 0.3)
-    if family == "outetts" and "max_tokens" not in payload:
-        # audio.cpp allows a passage as much audio as its length suggests: 4 s
-        # for a short exclamation that a copied voice reads for 9 s. It then
-        # refuses the passage.
-        options.setdefault("max_tokens", _OUTETTS_MAX_TOKENS)
     if family == "kokoro_tts":
         configured = (endpoint.get("default_voices_by_language") or {}).get(model) or {}
         selected = (

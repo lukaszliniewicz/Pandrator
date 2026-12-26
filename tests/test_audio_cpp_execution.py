@@ -416,6 +416,21 @@ def test_speech_unload_keeps_to_the_time_that_is_left(monkeypatch):
     assert [call[1] for call in calls] == [2.5, 2.5, 2.5]
 
 
+def test_speech_unload_waits_no_longer_than_the_time_that_is_left(monkeypatch):
+    loaded = {"data": [{"id": "active", "loaded": True}]}
+    _responses(monkeypatch, loaded, {"unloaded": ["active"], "not_found": []}, loaded)
+    deadlines = []
+
+    def wait(_cancel, deadline):
+        deadlines.append(deadline - time.monotonic())
+        raise guard.AudioCppExecutionError("over")
+
+    monkeypatch.setattr(guard, "_wait", wait)
+    with pytest.raises(guard.AudioCppExecutionError, match="over"):
+        guard.unload_loaded_models("http://127.0.0.1:8060", time_left=lambda: 0.005)
+    assert deadlines[0] <= 0.005
+
+
 def test_speech_unload_leaves_a_server_without_the_route_alone(monkeypatch):
     calls = _responses(
         monkeypatch,

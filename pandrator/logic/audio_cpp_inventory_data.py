@@ -15,6 +15,9 @@ CATALOGUE_ONLY_PACKAGES = {
     "chotu_tts_v0_3_f32": (
         "audio.cpp runs it on the CPU backend only, which is one setting for all models"
     ),
+    "longcat_audiodit2_nar_3_5b_dmdr_f16": (
+        "with audio.cpp 0.9.9 it speaks noise in English, while the Q8 version reads well"
+    ),
     "qwen3_tts_0_6b_customvoice_bf16": (
         "its weights live in a third party's repository"
     ),

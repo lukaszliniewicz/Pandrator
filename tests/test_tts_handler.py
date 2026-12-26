@@ -2446,6 +2446,30 @@ class TTSHandlerTests(unittest.TestCase):
         self.assertEqual(2, requests_made)
         self.assertIn("in two attempts.", str(outcome))
 
+    def test_another_services_full_card_does_not_unload_audio_cpp(self):
+        # Its settings may still hold the address of an audio.cpp server.
+        settings = {
+            "service": "Silero",
+            "xtts_model": "v5_cis_base_nostress",
+            "speaker": "ukr_igor",
+            "language": "uk",
+            "audio_cpp_base_url": "http://127.0.0.1:8060",
+        }
+        with (
+            patch(
+                "pandrator.logic.tts_handler._native_speech_http.post_prepared_speech",
+                return_value=self._audio_cpp_failure("CUDA out of memory"),
+            ) as request,
+            patch("pandrator.logic.tts_handler.wait_for_retry", return_value=True),
+            patch("pandrator.logic.tts_handler._release_audio_cpp_models") as unload,
+            self.assertRaises(tts_handler.TtsGenerationError),
+        ):
+            tts_handler.text_to_audio(
+                "Test.", settings, max_attempts=2, _audio_cpp_lock_held=True
+            )
+        self.assertEqual(2, request.call_count)
+        unload.assert_not_called()
+
     def test_audio_cpp_out_of_memory_unloads_once_then_says_so(self):
         said = "failed to allocate MOSS-TTS-Local backbone step graph"
         failure = self._audio_cpp_failure(said)

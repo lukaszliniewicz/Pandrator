@@ -61,6 +61,16 @@ def test_task_fraction_moves_the_operation_forward_only_and_is_throttled():
     assert stored[-1].progress == 0.6
 
 
+def test_a_new_phase_is_stored_at_once():
+    stored = []
+    report = _TaskProgress(_engine(stored), _operation(), [_record("a", 1000)], "a")
+    report(0.5, "Downloading the speech program, file 1 of 2: 1.2 GB of 1.3 GB")
+    report(0.501, "Downloading the speech program, file 1 of 2: 1.3 GB of 1.3 GB")
+    assert len(stored) == 1
+    report(0.501, "Unpacking the speech program")
+    assert [record.detail for record in stored[1:]] == ["Unpacking the speech program"]
+
+
 def test_an_empty_detail_is_left_out_of_the_record():
     operation = _operation()
     assert "detail" not in operation.model_dump(mode="json")

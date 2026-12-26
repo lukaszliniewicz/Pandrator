@@ -159,6 +159,7 @@ def test_staging_keeps_the_tools_apart_from_the_server(application, tmp_path, mo
     receipt = json.loads((slot / "install.json").read_text())
     assert receipt["tools"]["directory"] == "cli"
     assert MODEL in receipt["server_options"]
+    assert receipt["server_settings"]["threads"] == 4
     assert not tools_missing(application.context, slot)
 
     details = [detail for _, detail in reports]
@@ -287,3 +288,89 @@ def test_a_broken_server_json_does_not_stop_the_service(tmp_path, caplog):
     ProcessSupervisor._update_server_options(supervisor, spec)
     assert "server.json" in caplog.text
     assert (tmp_path / "server.json").read_text() == "{not json"
+
+
+def _slot_with(tmp_path, config, receipt):
+    (tmp_path / "server.json").write_text(json.dumps(config))
+    (tmp_path / "install.json").write_text(json.dumps(receipt))
+
+
+def test_another_choice_of_models_keeps_what_the_user_changed(tmp_path):
+    higgs, dots = "higgs_audio_tts_4b_q8_0", "dramabox_q8_0"
+    old = server_config(ComputeVariant.CPU, [higgs, dots])
+    old["models"][0]["session_options"]["written_by_an_older_manager"] = "1"
+    receipt = {
+        "server_options": audiocpp_server_options.written_options(old["models"]),
+        "server_settings": {**audiocpp_server_options.written_settings(old), "ui": True},
+    }
+    old.update(threads=12, ui=True, port=9000, device=1)
+    old["models"][0]["session_options"]["mine"] = "2"
+    old["models"][1]["session_options"]["dramabox.mem_saver"] = "false"
+    old["models"][1]["path"] = "elsewhere.gguf"
+    _slot_with(tmp_path, old, receipt)
+
+    config = server_config(ComputeVariant.CPU, [higgs, dots, MODEL])
+    fresh = json.loads(json.dumps(config))
+    audiocpp_server_options.keep_user_settings(config, tmp_path, "linux")
+    assert (config["threads"], config["device"]) == (12, 1)
+    # Its own port and an old default of the Manager do not come along.
+    assert (config["port"], config["ui"]) == (fresh["port"], False)
+    assert config["models"][0]["session_options"] == {
+        **fresh["models"][0]["session_options"], "mine": "2"
+    }
+    assert config["models"][1]["session_options"]["dramabox.mem_saver"] == "false"
+    assert config["models"][1]["path"] == fresh["models"][1]["path"]
+    assert config["models"][2] == fresh["models"][2]
+
+    # The number of a graphics card means nothing to another backend.
+    config = server_config(ComputeVariant.VULKAN, [higgs])
+    audiocpp_server_options.keep_user_settings(config, tmp_path, "linux")
+    assert (config["threads"], config["device"]) == (12, 0)
+
+
+def test_an_installation_without_notes_keeps_only_what_the_manager_cannot_have_written(
+    tmp_path,
+):
+    drama = "fish_drama3_q4_experts_q8_backbone"
+    old = server_config(ComputeVariant.CUDA, [drama], drama3_memory="disk")
+    old["models"][0]["session_options"]["mine"] = "1"
+    _slot_with(tmp_path, old, {})
+    config = server_config(ComputeVariant.CUDA, [drama])
+    expected = {**config["models"][0].get("session_options", {}), "mine": "1"}
+    audiocpp_server_options.keep_user_settings(config, tmp_path, "linux")
+    assert config["models"][0]["session_options"] == expected
+
+    (tmp_path / "server.json").write_text("not json")
+    fresh = json.loads(json.dumps(config))
+    audiocpp_server_options.keep_user_settings(config, tmp_path, "linux")
+    assert config == fresh
+
+
+def test_a_saved_choice_survives_a_model_that_is_no_longer_offered(application):
+    longcat = "longcat_audiodit2_nar_3_5b_dmdr"
+    saved = {
+        "audio_cpp": DesiredComponentState(
+            compute=ComputeVariant.CPU,
+            options={"models": [f"{longcat}_f16", "chotu_tts_v0_3_f32", MODEL]},
+        )
+    }
+
+    def models(options, persisted=saved):
+        plan = application.planner.create_plan(
+            kind=OperationKind.INSTALL,
+            desired={
+                "audio_cpp": DesiredComponentState(compute=ComputeVariant.CPU, options=options)
+            },
+            expected_revision=1,
+            actual_revision=1,
+            persisted_desired=persisted,
+        )
+        return plan.desired["audio_cpp"].options["models"]
+
+    assert models({"add_models": ["supertonic_3_q8_0"]}) == [
+        f"{longcat}_q8_0", MODEL, "supertonic_3_q8_0"
+    ]
+    assert models(saved["audio_cpp"].options) == [f"{longcat}_q8_0", MODEL]
+    # Asked for by name, it is refused.
+    with pytest.raises(PlannerValidationError, match="Unknown model"):
+        models({"models": [f"{longcat}_f16"]}, None)

@@ -126,6 +126,7 @@ def test_glibc_floor_script_reports_none_for_an_archive_without_elf(tmp_path, ca
 
 EXCLUDED_PACKAGES = (
     "chotu_tts_v0_3_f32",
+    "longcat_audiodit2_nar_3_5b_dmdr_f16",
     "qwen3_tts_0_6b_customvoice_bf16",
     "qwen3_tts_0_6b_customvoice_q8_0",
     "yue2_rs_ftw_4_6b_bf16",

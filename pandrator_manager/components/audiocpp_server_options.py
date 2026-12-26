@@ -1,8 +1,9 @@
-"""Keep an installed audio.cpp server's model options up to date.
+"""Keep what users change in audio.cpp's ``server.json``.
 
-``server.json`` is written at installation and users edit it, so this only
+The Manager writes the file at installation and users edit it. A start only
 adds options that are missing and updates those the Manager itself wrote and
-has since changed. It never removes anything.
+has since changed. An update or another choice of models writes a new file,
+which takes over what the user changed in the old one.
 """
 
 from __future__ import annotations
@@ -18,6 +19,15 @@ from .audiocpp import MODEL_PACKAGES, server_config
 from .audiocpp_espeak import espeak_ready, espeak_session_options
 
 _SECTIONS = ("session_options", "load_options")
+# The Manager starts and checks the server by these.
+_MANAGED_SETTINGS = ("host", "port", "backend", "models")
+_MANAGED_MODEL_KEYS = ("id", "family", "path", "task", "mode", *_SECTIONS)
+
+
+def written_settings(config: dict[str, Any]) -> dict[str, Any]:
+    """The server's own settings as the Manager wrote them."""
+
+    return {key: value for key, value in config.items() if key not in _MANAGED_SETTINGS}
 
 
 def written_options(models: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -30,11 +40,16 @@ def written_options(models: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def _current_options(
-    model_id: str, backend: str, system: str, slot: Path, espeak: bool
+    model_id: str,
+    backend: str,
+    system: str,
+    slot: Path,
+    espeak: bool,
+    drama3_memory: str = "native",
 ) -> dict[str, dict[str, Any]]:
     """What this version of the Manager would write for one installed model."""
 
-    entry = server_config(backend, [model_id])["models"][0]
+    entry = server_config(backend, [model_id], drama3_memory=drama3_memory)["models"][0]
     family = MODEL_PACKAGES[model_id].family
     if espeak and (options := espeak_session_options(family, system)):
         entry["session_options"] = {**options, **entry.get("session_options", {})}
@@ -54,6 +69,73 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _read_object(path: Path) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _possibly_written(
+    model_id: str, backend: str, system: str, slot: Path, receipt: dict[str, Any]
+) -> list[dict[str, dict[str, Any]]]:
+    """What the Manager wrote for a model, or may have where it kept no note."""
+
+    recorded = (receipt.get("server_options") or {}).get(model_id)
+    if recorded is not None:
+        return [recorded]
+    try:
+        return [
+            _current_options(model_id, backend, system, slot, True, memory)
+            for memory in ("native", "disk")
+        ]
+    except ValueError:
+        return []
+
+
+def keep_user_settings(config: dict[str, Any], slot: Path, system: str) -> None:
+    """Take over into a new configuration what the user changed in ``slot``."""
+
+    old = _read_object(slot / "server.json")
+    receipt = _read_object(slot / "install.json")
+    baseline = receipt.get("server_settings") or written_settings(config)
+    same_backend = old.get("backend") == config["backend"]
+    for key, value in old.items():
+        if key in _MANAGED_SETTINGS or (key == "device" and not same_backend):
+            continue
+        if key not in baseline or value != baseline[key]:
+            config[key] = value
+    rows = old.get("models")
+    entries = {
+        entry["id"]: entry
+        for entry in (rows if isinstance(rows, list) else [])
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+    }
+    for entry in config["models"]:
+        stored = entries.get(entry["id"])
+        if stored is None:
+            continue
+        written = _possibly_written(
+            entry["id"], str(old.get("backend") or ""), system, slot, receipt
+        )
+        for key, value in stored.items():
+            if key not in _MANAGED_MODEL_KEYS:
+                entry[key] = value
+        for section in _SECTIONS:
+            options = stored.get(section)
+            if not isinstance(options, dict):
+                continue
+            defaults = [item.get(section, {}) for item in written]
+            own = {
+                key: value
+                for key, value in options.items()
+                if not any(key in known and known[key] == value for known in defaults)
+            }
+            if own:
+                entry[section] = {**entry.get(section, {}), **own}
+
+
 def sync_server_options(slot: Path, system: str) -> list[str]:
     """Bring ``server.json`` in one slot up to date; return the changed models."""
 
@@ -61,10 +143,7 @@ def sync_server_options(slot: Path, system: str) -> list[str]:
     before_change = path.read_text(encoding="utf-8")
     config = json.loads(before_change)
     receipt_path = slot / "install.json"
-    try:
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        receipt = {}
+    receipt = _read_object(receipt_path)
     previous = receipt.get("server_options") or {}
     backend = str(config.get("backend") or "")
     espeak = espeak_ready(slot, system)

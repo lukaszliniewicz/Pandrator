@@ -135,7 +135,13 @@ def is_nemo_normalization_supported(language: str) -> bool:
     return normalize_nemo_language(language) is not None
 
 
-def _get_cache_dir() -> str:
+def _get_cache_dir(language: str) -> str:
+    """The folder with one language's grammars.
+
+    NeMo gives some of them another language's file names: Hindi's verbalizer
+    is called English, Japanese's tagger Chinese. In a shared folder one
+    language would read by the other's rules.
+    """
     configured = str(os.environ.get("PANDRATOR_NEMO_CACHE_DIR") or "").strip()
     if configured:
         cache_dir = os.path.abspath(os.path.expanduser(configured))
@@ -144,6 +150,7 @@ def _get_cache_dir() -> str:
         if not cache_root:
             cache_root = os.path.join(os.path.expanduser("~"), ".cache")
         cache_dir = os.path.join(cache_root, "nemo_text_processing")
+    cache_dir = os.path.join(cache_dir, language)
 
     os.makedirs(cache_dir, exist_ok=True)
     return cache_dir
@@ -156,7 +163,7 @@ def _create_normalizer(language: str):
         input_case=_NORMALIZER_OPTIONS["input_case"],
         lang=language,
         deterministic=_NORMALIZER_OPTIONS["deterministic"],
-        cache_dir=_get_cache_dir(),
+        cache_dir=_get_cache_dir(language),
         overwrite_cache=False,
         post_process=_NORMALIZER_OPTIONS["post_process"],
     )
@@ -164,13 +171,10 @@ def _create_normalizer(language: str):
 
 def _grammars_built(language: str) -> bool:
     """Whether the cache folder already holds this language's grammars."""
-    # NeMo files the Japanese tagger under "zh".
-    code = "zh" if language == "ja" else language
     return any(
-        (name.startswith(f"{code}_tn_") or f"_{code}_tn_" in name)
-        and name.endswith(".far")
+        name.endswith(".far")
         and not name.endswith(("_verbalizer.far", "_post_processing.far"))
-        for name in os.listdir(_get_cache_dir())
+        for name in os.listdir(_get_cache_dir(language))
     )
 
 
@@ -190,7 +194,7 @@ def _build_grammars_in_child(language: str) -> None:
     fails, the caller builds them itself.
     """
     try:
-        cache_dir = _get_cache_dir()
+        cache_dir = _get_cache_dir(language)
         with tempfile.TemporaryDirectory(prefix=".building-", dir=cache_dir) as staging:
             child = multiprocessing.get_context("spawn").Process(
                 target=_write_grammars, args=(language, staging)
@@ -205,8 +209,9 @@ def _build_grammars_in_child(language: str) -> None:
                     child.exitcode,
                 )
                 return
-            for name in os.listdir(staging):
-                os.replace(os.path.join(staging, name), os.path.join(cache_dir, name))
+            built = os.path.join(staging, language)
+            for name in os.listdir(built):
+                os.replace(os.path.join(built, name), os.path.join(cache_dir, name))
     except Exception as exc:
         logging.warning(
             "Could not build the '%s' reading rules in another process (%s); "
