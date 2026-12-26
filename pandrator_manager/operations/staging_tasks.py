@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -46,6 +47,7 @@ from ..components.crispasr import CRISPASR_VERSION
 from ..components.kept_downloads import drop as drop_kept_download
 from ..components.kept_downloads import keep_packages, kept_slot
 from ..components.slots import active_component_path
+from ..computer import free_bytes
 from ..failures import RETRY_DELAYS, is_transient, name_download
 from ..models import TaskSpec
 from ..planning import _approximate_size
@@ -359,18 +361,17 @@ class ComponentStagingTasks(ComponentSourceTasks):
         return digest.hexdigest()
 
     @staticmethod
-    def _download_model_package(
+    def _run_download(
         execution: OperationTaskContext,
         command: CommandSpec,
-        package: AudioCppModelPackage,
-        models_root: Path,
         progress: Callable[[], int],
         name: str,
+        *,
+        clean: Callable[[], None] = lambda: None,
     ) -> None:
-        """Run the model installer, three times in all if the connection drops.
+        """Run a command that downloads, three times in all if the connection drops.
 
-        The installer starts every file again from nothing, so what a killed
-        attempt left in its hidden folder is removed.
+        ``clean`` removes what a killed attempt left behind.
         """
 
         runner = CommandRunner(
@@ -387,8 +388,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
                 if not is_transient(error):
                     raise
-                for folder in _partial_folders(models_root, package):
-                    shutil.rmtree(folder, ignore_errors=True)
+                clean()
                 if delay is None:
                     name_download(error, name)
                     raise
@@ -400,6 +400,38 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 while time.monotonic() < deadline:
                     execution.check_cancelled()
                     time.sleep(min(0.2, max(0.0, deadline - time.monotonic())))
+
+    def _prepare_python(
+        self, execution: OperationTaskContext, environment: dict[str, str], reached: float
+    ) -> None:
+        """Make Pandrator's Python before a model download that needs it.
+
+        In a first installation Pixi downloads its packages here. That writes
+        nothing into the model's folder, so on a slow line it was taken for a
+        model download that stands still.
+        """
+
+        command = python_command(execution.context.layout)
+        if len(command) == 1:
+            return  # An interpreter that is there.
+
+        def progress() -> int:
+            execution.report_progress(
+                reached, "Downloading Pandrator's Python packages, which happens once"
+            )
+            return 0
+
+        self._run_download(
+            execution,
+            CommandSpec(
+                argv=(*command, "-c", "pass"),
+                env=environment,
+                timeout_seconds=_MODEL_LIMIT_SECONDS,
+                label="pandrator-python",
+            ),
+            progress,
+            "Pandrator's Python packages",
+        )
 
     def _execute_stage_audio_cpp(
         self,
@@ -631,6 +663,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
             **application_pixi_environment(execution.context.layout),
             "SSL_CERT_FILE": str(select_ca_bundle(execution.context.environment).path)
         }
+        python_ready = False
         for index, package in enumerate(installed, 1):
             execution.check_cancelled()
             label, bytes_expected = labels.get(package.id, (package.id, 0))
@@ -661,6 +694,15 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 # Meant to be reused, but its files are damaged.
                 expected[package.id] = bytes_expected
                 total_bytes += bytes_expected
+            # The plan counted a kept download as one that needs no more room.
+            free = free_bytes(target)
+            if free is not None and free < bytes_expected:
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(target))
+            if not python_ready:
+                python_ready = True
+                self._prepare_python(
+                    execution, model_installer_environment, done_bytes / total_bytes
+                )
             invocation = [
                 *python_command(execution.context.layout),
                 str(target / "tools" / "model_manager_v2.py"),
@@ -684,7 +726,12 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 )
                 return written
 
-            self._download_model_package(
+            def remove_partial(*, package: AudioCppModelPackage = package) -> None:
+                # The installer starts every file again from nothing.
+                for folder in _partial_folders(models_root, package):
+                    shutil.rmtree(folder, ignore_errors=True)
+
+            self._run_download(
                 execution,
                 CommandSpec(
                     argv=tuple(invocation),
@@ -694,10 +741,9 @@ class ComponentStagingTasks(ComponentSourceTasks):
                     stall_seconds=_MODEL_STALL_SECONDS,
                     label=f"audio-cpp-model-{package.id}",
                 ),
-                package,
-                models_root,
                 model_progress,
                 name,
+                clean=remove_partial,
             )
             missing_outputs = [
                 path for path in package.required_paths(models_root) if not path.is_file()

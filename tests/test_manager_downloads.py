@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import zipfile
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -36,7 +37,7 @@ from pandrator_manager.models import (
     OperationState,
 )
 from pandrator_manager.operations import staging_tasks
-from pandrator_manager.operations.engine import OperationEngine
+from pandrator_manager.operations.engine import OperationEngine, _TaskProgress
 
 MODELS = ["qwen3_tts_1_7b_base_q8_0", "voxcpm2_q8_0", "chatterbox_q8_0"]
 
@@ -362,10 +363,10 @@ def test_a_connection_that_drops_twice_is_retried_and_leaves_no_partial_files(in
 def test_a_download_that_stops_is_given_up_and_said_in_words(install):
     install.server.behave = lambda path: "stop" if MODELS[1] in path else "serve"
     started = time.monotonic()
-    with mock.patch.object(staging_tasks, "_MODEL_STALL_SECONDS", 1.0):
+    with mock.patch.object(staging_tasks, "_MODEL_STALL_SECONDS", 4.0):
         failed = install.run(install.plan())
 
-    assert time.monotonic() - started < 30
+    assert time.monotonic() - started < 60
     assert failed.state == OperationState.FAILED
     assert install.asked() == [MODELS[0]] + [MODELS[1]] * 3
     assert failed.retry is True
@@ -377,6 +378,10 @@ def test_a_download_that_stops_is_given_up_and_said_in_words(install):
     with install.application.store.transaction() as connection:
         record = connection.execute("SELECT record_json FROM operations").fetchone()[0]
     assert json.loads(record)["recovery"]["failure"]["retry"] is True
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _kept(layout, package_id):
@@ -435,3 +440,72 @@ def test_old_kept_downloads_are_removed_when_an_operation_finishes(tmp_path):
     os.utime(path, (old, old))
     kept_downloads.tidy(layout, installed=False)
     assert not kept_downloads.kept_slot(layout, package.id).exists()
+
+
+def test_versions_that_share_a_file_are_both_kept(tmp_path):
+    layout = create_application(tmp_path / "workspace").context.layout
+    slot = tmp_path / "slot"
+    packages = {}
+    for name in ("kitten_tts2_q4", "kitten_tts2_q8_v2"):
+        package = MODEL_PACKAGES[name]
+        for path in package.required_paths(slot / "models"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(path.name.encode())
+        packages[name] = replace(
+            package, sha256=tuple(_digest(path) for path in package.required_paths(slot / "models"))
+        )
+        staging_tasks.ComponentStagingTasks._merge_model_package_provenance(
+            packages[name].marker_path(slot / "models"), packages[name]
+        )
+    first, second = (set(item.required_paths(slot)) for item in packages.values())
+    assert first & second
+
+    with mock.patch.dict(MODEL_PACKAGES, packages):
+        kept_downloads.keep_packages(layout, slot, digest=_digest)
+        assert all(kept_downloads.is_kept(layout, name) for name in packages)
+
+
+def test_a_damaged_kept_model_is_replaced_only_if_there_is_room(install):
+    install.server.behave = lambda path: "missing" if MODELS[2] in path else "serve"
+    install.run(install.plan())
+    _kept(install.layout, MODELS[0]).write_bytes(b"damaged")
+    plan = install.plan()
+    install.server.requests.clear()
+    with mock.patch.object(staging_tasks, "free_bytes", return_value=1024):
+        failed = install.run(plan)
+    assert failed.state == OperationState.FAILED
+    assert install.asked() == []
+    assert "disk" in failed.explanation
+
+
+def test_the_packages_of_python_do_not_count_as_a_model_that_stands_still(install, tmp_path):
+    # Stands in for "pixi run", which first installs its environment.
+    pixi = tmp_path / "pixi.py"
+    pixi.write_text(
+        "import subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        "ready = Path(__file__).with_suffix('.ready')\n"
+        "if not ready.exists():\n"
+        "    time.sleep(6)\n"
+        "    ready.touch()\n"
+        "raise SystemExit(subprocess.call([sys.executable, *sys.argv[1:]]))\n",
+        encoding="utf-8",
+    )
+    said = []
+    report = _TaskProgress.__call__
+
+    def listen(self, fraction, detail):
+        said.append(detail)
+        return report(self, fraction, detail)
+
+    with (
+        mock.patch.object(
+            staging_tasks, "python_command", lambda _layout: [sys.executable, str(pixi)]
+        ),
+        mock.patch.object(staging_tasks, "_MODEL_STALL_SECONDS", 4.0),
+        mock.patch.object(_TaskProgress, "__call__", listen),
+    ):
+        operation = install.run(install.plan())
+    assert operation.state == OperationState.SUCCEEDED, operation.error_message
+    assert install.asked() == MODELS
+    assert "Downloading Pandrator's Python packages, which happens once" in said

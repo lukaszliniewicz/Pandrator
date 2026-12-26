@@ -42,21 +42,35 @@ def reuse_verified_package(
             return None
 
     mode = "hardlink"
-    for source, target in zip(sources, package.required_paths(models_root), strict=True):
-        check_cancelled()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.link(source.resolve(), target)
-        except OSError as error:
-            if error.errno not in {errno.EXDEV, errno.EPERM, errno.EACCES,
-                                   errno.ENOTSUP, errno.EMLINK}:
-                raise
-            if disposable and error.errno != errno.EXDEV:
-                os.replace(source.resolve(), target)
-                mode = "move"
+    moved: list[tuple[Path, Path]] = []
+    try:
+        for source, target, expected in zip(
+            sources, package.required_paths(models_root), package.sha256, strict=True
+        ):
+            check_cancelled()
+            # Two versions of a model can share files; the first one brought them.
+            if target.is_file() and digest(target) == expected:
                 continue
-            # Do not overwrite an existing path, especially a shared inode.
-            with source.open("rb") as reader, target.open("xb") as writer:
-                shutil.copyfileobj(reader, writer, length=1024 * 1024)
-            mode = "copy"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.link(source.resolve(), target)
+            except OSError as error:
+                if error.errno not in {errno.EXDEV, errno.EPERM, errno.EACCES,
+                                       errno.ENOTSUP, errno.EMLINK}:
+                    raise
+                if disposable and error.errno != errno.EXDEV:
+                    origin = source.resolve()
+                    os.replace(origin, target)
+                    moved.append((target, origin))
+                    mode = "move"
+                    continue
+                # Do not overwrite an existing path, especially a shared inode.
+                with source.open("rb") as reader, target.open("xb") as writer:
+                    shutil.copyfileobj(reader, writer, length=1024 * 1024)
+                mode = "copy"
+    except BaseException:
+        # Half a package is of no use to the next attempt: put it together again.
+        for target, origin in moved:
+            os.replace(target, origin)
+        raise
     return mode

@@ -12,6 +12,7 @@ import logging
 import os
 import shutil
 import time
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
@@ -90,22 +91,35 @@ def keep_packages(
     """
 
     active = active_component_path(layout, "audio_cpp")
+    keeping: list[tuple[AudioCppModelPackage, tuple[Path, ...]]] = []
     for package in MODEL_PACKAGES.values():
         try:
             if not _verified(slot, package) or not _complete(slot, package):
                 continue
-            sources = package.required_paths(slot / "models")
+            sources = tuple(package.required_paths(slot / "models"))
             if (
                 active is not None
                 and active != slot
                 and _holds(active, package, sources, digest)
             ):
                 continue
+        except OSError:
+            logging.warning("Could not check the download of %s", package.id, exc_info=True)
+            continue
+        keeping.append((package, sources))
+    # Two versions of a model can share files, such as the licence.
+    needed = Counter(source for _, sources in keeping for source in sources)
+    for package, sources in keeping:
+        try:
             targets = package.required_paths(kept_slot(layout, package.id) / "models")
             for source, target in zip(sources, targets, strict=True):
+                needed[source] -= 1
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if not (target.is_file() and target.samefile(source)):
-                    os.replace(source, target)
+                    if needed[source]:
+                        shutil.copy2(source, target)
+                    else:
+                        os.replace(source, target)
                 # The fourteen days count from now, not from the download.
                 os.utime(target)
         except OSError:
