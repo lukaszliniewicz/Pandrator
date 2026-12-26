@@ -56,6 +56,17 @@ _DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS = 120.0
 # Longer than the application waits for its database (30 s), so that a blocked
 # change gets the application's own answer in place of an unknown outcome.
 _WRITE_REQUEST_TIMEOUT_SECONDS = 45.0
+# A keyed write whose answer was lost is looked up for this long before its
+# outcome is reported as unknown, and for less after an already long wait. With
+# the write itself it stays under the minute many hosts allow a tool.
+_OUTCOME_LOOKUP_SECONDS = 12.0
+_OUTCOME_LOOKUP_AFTER_LONG_WRITE_SECONDS = 10.0
+_LONG_WRITE_SECONDS = 120.0
+_OUTCOME_LOOKUP_INTERVAL_SECONDS = 2.0
+# Failures of a lookup that a later attempt can outlast.
+_OUTCOME_LOOKUP_RETRY_CODES = frozenset(
+    {"application_unavailable", "application_response_timeout", "rate_limited"}
+)
 _PASSTHROUGH_ERROR_CODES = frozenset(
     {
         "batch_completed",
@@ -261,6 +272,90 @@ def _unmodelled_conflict(downstream: dict[str, Any], status_code: int) -> Pandra
     )
 
 
+def _lookup_details(found: dict[str, Any] | None) -> dict[str, Any]:
+    """Say in an error's details what looking up a lost write found."""
+
+    if found is None:
+        return {}
+    state = found.get("state")
+    lookup = {"state": "completed" if state == "done_without_answer" else state}
+    for name in ("status_code", "resource_id", "earlier_request"):
+        if found.get(name) is not None:
+            lookup[name] = found[name]
+    return {"lookup": lookup}
+
+
+def _raise_for_response(
+    status_code: int,
+    payload: dict[str, Any],
+    retry_policy: str,
+    retry_details: dict[str, Any],
+) -> None:
+    """Raise what an application answer with this status and body means."""
+
+    raw_downstream_error = payload.get("error")
+    downstream_error: dict[str, Any] = (
+        raw_downstream_error if isinstance(raw_downstream_error, dict) else {}
+    )
+    downstream_code = str(downstream_error.get("code") or "").strip()
+    if downstream_code in _PASSTHROUGH_ERROR_CODES:
+        details = downstream_error.get("details")
+        if not isinstance(details, dict):
+            details = {}
+        raise PandratorMcpError(
+            cast(FailureCode, downstream_code),
+            str(downstream_error.get("message") or "Pandrator rejected the request.")[:2_000],
+            details={
+                **{str(key)[:120]: value for key, value in list(details.items())[:20]},
+                "status": status_code,
+            },
+            retryable=bool(details.get("retryable")),
+        )
+    if status_code == 403:
+        raise PandratorMcpError(
+            "scope_denied",
+            "The enrolled application principal lacks the required scope.",
+        )
+    if status_code == 404:
+        raise PandratorMcpError("not_found", "The Pandrator resource was not found.")
+    if status_code == 409:
+        raise _unmodelled_conflict(downstream_error, status_code)
+    if status_code == 422:
+        raise PandratorMcpError(
+            "validation_error",
+            "Pandrator rejected one or more request fields.",
+            details={"status": status_code},
+        )
+    if status_code == 429:
+        raise PandratorMcpError(
+            "rate_limited",
+            "Pandrator is rate limiting this principal.",
+            details={"status": status_code},
+            retryable=True,
+        )
+    if status_code == 503 and downstream_code == APPLICATION_STARTING_CODE:
+        raise PandratorMcpError(
+            "application_unavailable",
+            APPLICATION_STARTING_MESSAGE,
+            details={"status": status_code},
+            retryable=True,
+        )
+    if status_code == 503 and downstream_code == "database_busy":
+        raise PandratorMcpError(
+            "application_unavailable",
+            str(downstream_error.get("message") or "Pandrator's database is busy.")[:2_000],
+            details={"status": status_code, "reason": downstream_code, **retry_details},
+            retryable=retry_policy != "inspect_state",
+        )
+    if status_code >= 400:
+        raise PandratorMcpError(
+            "downstream_unavailable",
+            "Pandrator rejected the request.",
+            details={"status": status_code, **retry_details},
+            retryable=status_code >= 500 and retry_policy != "inspect_state",
+        )
+
+
 class ApplicationClient(
     ApplicationEditorMethods,
     ApplicationSoundMethods,
@@ -451,6 +546,7 @@ class ApplicationClient(
             else {}
         )
         request_auth_generation = 0
+        sent_at: float | None = None
         try:
             with self._session_lock:
                 url = self._url(target, path)
@@ -504,6 +600,7 @@ class ApplicationClient(
                         "verify": verify,
                         "proxies": proxies,
                     }
+                    sent_at = time.monotonic()
                     if method == "GET":
                         response = self.session.get(
                             url,
@@ -549,6 +646,13 @@ class ApplicationClient(
                 "The target's TLS identity could not be validated.",
             ) from error
         except requests.exceptions.Timeout as error:
+            found = None
+            if not is_read and idempotency_key is not None and sent_at is not None:
+                found = self._look_up_outcome(
+                    idempotency_key, parameters, sent_at, request_timeout
+                )
+                if found is not None and found["state"] == "completed":
+                    return self._stored_outcome(found, retry_policy, retry_details)
             raise PandratorMcpError(
                 "application_response_timeout",
                 (
@@ -559,14 +663,22 @@ class ApplicationClient(
                 details={
                     "timeout_seconds": request_timeout,
                     **retry_details,
+                    **_lookup_details(found),
                 },
                 retryable=retry_policy != "inspect_state",
             ) from error
         except requests.RequestException as error:
+            found = None
+            if not is_read and idempotency_key is not None and sent_at is not None:
+                found = self._look_up_outcome(
+                    idempotency_key, parameters, sent_at, request_timeout
+                )
+                if found is not None and found["state"] == "completed":
+                    return self._stored_outcome(found, retry_policy, retry_details)
             raise PandratorMcpError(
                 "application_unavailable",
                 "The Pandrator application is unavailable.",
-                details=retry_details,
+                details={**retry_details, **_lookup_details(found)},
                 retryable=retry_policy != "inspect_state",
             ) from error
         raw = b"".join(chunks)
@@ -603,72 +715,80 @@ class ApplicationClient(
                 "authentication_required",
                 "The Pandrator application credential was rejected.",
             )
-        raw_downstream_error = payload.get("error")
-        downstream_error: dict[str, Any] = (
-            raw_downstream_error if isinstance(raw_downstream_error, dict) else {}
-        )
-        downstream_code = str(downstream_error.get("code") or "").strip()
-        if downstream_code in _PASSTHROUGH_ERROR_CODES:
-            details = downstream_error.get("details")
-            if not isinstance(details, dict):
-                details = {}
-            raise PandratorMcpError(
-                cast(FailureCode, downstream_code),
-                str(downstream_error.get("message") or "Pandrator rejected the request.")[:2_000],
-                details={
-                    **{str(key)[:120]: value for key, value in list(details.items())[:20]},
-                    "status": status_code,
-                },
-                retryable=bool(details.get("retryable")),
-            )
-        if status_code == 403:
-            raise PandratorMcpError(
-                "scope_denied",
-                "The enrolled application principal lacks the required scope.",
-            )
-        if status_code == 404:
-            raise PandratorMcpError("not_found", "The Pandrator resource was not found.")
-        if status_code == 409:
-            raise _unmodelled_conflict(downstream_error, status_code)
-        if status_code == 422:
-            raise PandratorMcpError(
-                "validation_error",
-                "Pandrator rejected one or more request fields.",
-                details={"status": status_code},
-            )
-        if status_code == 429:
-            raise PandratorMcpError(
-                "rate_limited",
-                "Pandrator is rate limiting this principal.",
-                details={"status": status_code},
-                retryable=True,
-            )
-        if status_code == 503 and downstream_code == APPLICATION_STARTING_CODE:
-            raise PandratorMcpError(
-                "application_unavailable",
-                APPLICATION_STARTING_MESSAGE,
-                details={"status": status_code},
-                retryable=True,
-            )
-        if status_code == 503 and downstream_code == "database_busy":
-            raise PandratorMcpError(
-                "application_unavailable",
-                str(downstream_error.get("message") or "Pandrator's database is busy.")[:2_000],
-                details={"status": status_code, "reason": downstream_code, **retry_details},
-                retryable=retry_policy != "inspect_state",
-            )
-        if status_code >= 400:
-            raise PandratorMcpError(
-                "downstream_unavailable",
-                "Pandrator rejected the request.",
-                details={"status": status_code, **retry_details},
-                retryable=status_code >= 500 and retry_policy != "inspect_state",
-            )
+        _raise_for_response(status_code, payload, retry_policy, retry_details)
         if not isinstance(payload, dict):
             raise PandratorMcpError(
                 "downstream_unavailable",
                 "Pandrator returned an unexpected JSON value.",
             )
+        return payload
+
+    def _look_up_outcome(
+        self,
+        idempotency_key: str,
+        parameters: dict[str, Any] | list[tuple[str, Any]] | None,
+        sent_at: float,
+        write_timeout: float,
+    ) -> dict[str, Any] | None:
+        """Ask what became of a keyed write whose answer never arrived.
+
+        Returns the last thing learnt, or None when this application cannot
+        say (an older one has no such route), so the caller reports the loss
+        as before. A "completed" answer is returned only when its request is
+        the one just sent: a stored answer older than this call belongs to an
+        earlier use of the same key.
+        """
+
+        budget = (
+            _OUTCOME_LOOKUP_AFTER_LONG_WRITE_SECONDS
+            if write_timeout >= _LONG_WRITE_SECONDS
+            else _OUTCOME_LOOKUP_SECONDS
+        )
+        view = parameters.get("view") if isinstance(parameters, dict) else None
+        deadline = time.monotonic() + budget
+        found: dict[str, Any] = {"state": "unreachable"}
+        while True:
+            try:
+                answer = self._request_json(
+                    f"/api/v1/requests/{quote(idempotency_key, safe='')}",
+                    parameters={"view": view} if view else None,
+                    request_timeout_seconds=min(
+                        self.timeout_seconds, deadline - time.monotonic()
+                    ),
+                )
+            except PandratorMcpError as error:
+                if error.code not in _OUTCOME_LOOKUP_RETRY_CODES:
+                    return None
+            else:
+                if answer.get("state") not in {"running", "completed", "unknown"}:
+                    return None
+                found = answer
+                if found["state"] == "completed":
+                    age = found.get("age_seconds")
+                    if not isinstance(age, (int, float)) or age > (
+                        time.monotonic() - sent_at + 0.05
+                    ):
+                        return {**found, "state": "unknown", "earlier_request": True}
+                    if found.get("response") is None:
+                        # Done, but the answer is not one the route stores.
+                        return {**found, "state": "done_without_answer"}
+                    return found
+            if deadline - time.monotonic() <= _OUTCOME_LOOKUP_INTERVAL_SECONDS:
+                return found
+            time.sleep(_OUTCOME_LOOKUP_INTERVAL_SECONDS)
+
+    @staticmethod
+    def _stored_outcome(
+        found: dict[str, Any],
+        retry_policy: str,
+        retry_details: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Turn a looked-up answer into what the lost response would have been."""
+
+        payload = found["response"]
+        _raise_for_response(
+            int(found.get("status_code") or 200), payload, retry_policy, retry_details
+        )
         return payload
 
     def _request_binary_json(

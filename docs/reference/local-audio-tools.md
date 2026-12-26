@@ -29,7 +29,8 @@ model supports it, and undocumented coverage stays unverified.
 In transcription settings, **Local model files** checks the selected model and
 its companions separately from engine availability. A cached recognizer does
 not establish that Silero or a word aligner is present. These checks inspect
-files without downloading anything; compatibility and full integrity checks
+files without downloading anything, in Pandrator's CrispASR folder and in
+CrispASR's own (`~/.cache/crispasr`); compatibility and full integrity checks
 still run when the model is used. Automatic selection can remain unresolved
 until the source language is known.
 

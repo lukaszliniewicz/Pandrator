@@ -1392,8 +1392,13 @@ def build_server(runtime: McpRuntime):
     def artifact_download_tool(
         artifact_id: Annotated[str, Field(min_length=1, max_length=80)],
         filename: Annotated[NativeNullableString, Field(max_length=255)] = None,
+        wait_seconds: Annotated[int, Field(ge=0, le=50)] = 25,
     ) -> dict[str, Any]:
-        """Resume and verify one immutable artifact without exposing server paths."""
+        """Resume and verify one immutable artifact without exposing server paths.
+
+        A large file keeps transferring after the answer: call again with the
+        same arguments while state is downloading.
+        """
 
         return _call_with_input_factory(
             download_artifact,
@@ -1401,6 +1406,7 @@ def build_server(runtime: McpRuntime):
             lambda: DownloadArtifactInput(
                 artifact_id=artifact_id,
                 filename=filename,
+                wait_seconds=wait_seconds,
             ),
         )
 

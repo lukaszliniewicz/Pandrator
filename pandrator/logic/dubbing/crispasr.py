@@ -442,16 +442,24 @@ def _cache_dir(settings: dict[str, Any]) -> str:
 def _cached_artifact_path(
     settings: dict[str, Any], artifact: CrispASRArtifact
 ) -> Path | None:
-    """Return an already downloaded CrispASR companion without network I/O."""
+    """Return an already downloaded CrispASR companion without network I/O.
 
+    CrispASR also finds its companions in its own default folder when
+    Pandrator names another one, so a copy there counts as present.
+    """
+
+    default_cache = Path.home() / ".cache" / "crispasr"
     configured_cache = _cache_dir(settings)
-    cache_dir = (
-        Path(configured_cache).expanduser()
+    cache_dirs = (
+        (Path(configured_cache).expanduser(), default_cache)
         if configured_cache
-        else Path.home() / ".cache" / "crispasr"
+        else (default_cache,)
     )
-    candidate = cache_dir / artifact.filename
-    return candidate if candidate.is_file() and candidate.stat().st_size > 0 else None
+    for cache_dir in cache_dirs:
+        candidate = cache_dir / artifact.filename
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate
+    return None
 
 
 def _model_download_url(model: CrispASRModel, filename: str) -> str:

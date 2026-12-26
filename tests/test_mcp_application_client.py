@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import requests
 from cryptography import x509
@@ -96,6 +97,59 @@ class RaisingSession(requests.Session):
     def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:
         self.calls.append({"method": method, "url": url, **kwargs})
         raise self.error
+
+
+class LostAnswerSession(requests.Session):
+    """A write whose answer is lost, followed by the given lookup answers."""
+
+    def __init__(
+        self,
+        error: requests.RequestException,
+        lookups: list[FakeResponse | requests.RequestException],
+    ) -> None:
+        super().__init__()
+        self.error = error
+        self.lookups = lookups
+        self.writes: list[str] = []
+        self.reads: list[dict[str, Any]] = []
+
+    def get(self, url: str, **kwargs: Any) -> FakeResponse:
+        self.reads.append({"url": url, **kwargs})
+        answer = self.lookups.pop(0) if len(self.lookups) > 1 else self.lookups[0]
+        if isinstance(answer, requests.RequestException):
+            raise answer
+        return answer
+
+    def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:
+        self.writes.append(url)
+        raise self.error
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.slept = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        self.slept += seconds
+
+
+def lookup_answer(state: str, **fields: Any) -> FakeResponse:
+    return FakeResponse(
+        200,
+        {
+            "state": state,
+            "status_code": None,
+            "resource_id": None,
+            "response": None,
+            "age_seconds": None,
+            **fields,
+        },
+    )
 
 
 def local_registry(origin: str) -> TargetRegistry:
@@ -1023,7 +1077,17 @@ class ApplicationClientTests(unittest.TestCase):
             )
             return client, session
 
-        client, session = client_for(requests.exceptions.Timeout("late response"))
+        # An application without the lookup route behaves as it always did.
+        session = LostAnswerSession(
+            requests.exceptions.Timeout("late response"),
+            [FakeResponse(404, {})],
+        )
+        client = ApplicationClient(
+            local_registry(origin).bind("local"),
+            CredentialResolver(()),
+            session=session,
+            local_bootstrap=lambda _target, _session: "csrf-value",
+        )
         with self.assertRaises(PandratorMcpError) as timed_out:
             client.update_generation_segments(
                 "session-1",
@@ -1041,7 +1105,7 @@ class ApplicationClientTests(unittest.TestCase):
             timed_out.exception.details,
         )
         self.assertTrue(timed_out.exception.retryable)
-        self.assertEqual(1, len(session.calls))
+        self.assertEqual((1, 1), (len(session.writes), len(session.reads)))
 
         client, session = client_for(requests.exceptions.Timeout("slow read"))
         with self.assertRaises(PandratorMcpError) as read_timeout:
@@ -1088,6 +1152,104 @@ class ApplicationClientTests(unittest.TestCase):
         self.assertFalse(uncertain_write.exception.retryable)
         self.assertEqual("inspect_state", uncertain_write.exception.details["retry_policy"])
         self.assertEqual(1, len(session.calls))
+
+    def _lost_write(self, session: LostAnswerSession, clock: FakeClock, **kwargs: Any):
+        client = ApplicationClient(
+            local_registry("http://127.0.0.1:8097").bind("local"),
+            CredentialResolver(()),
+            session=session,
+            local_bootstrap=lambda _target, _session: "csrf-value",
+        )
+        with patch("pandrator_mcp.clients.application.time", clock):
+            return client._request_json(
+                "/api/v1/test",
+                method="POST",
+                body={},
+                idempotency_key="lost-answer:1",
+                **kwargs,
+            )
+
+    def test_a_lost_answer_is_looked_up_and_returned_as_the_result(self):
+        stored = {"id": "job-1"}
+        for error in (
+            requests.exceptions.Timeout("late"),
+            requests.exceptions.ConnectionError("dropped"),
+        ):
+            clock = FakeClock()
+            session = LostAnswerSession(
+                error,
+                [
+                    lookup_answer("unknown"),
+                    requests.exceptions.ConnectionError("still away"),
+                    lookup_answer("running"),
+                    lookup_answer(
+                        "completed", status_code=202, response=stored, age_seconds=0.0
+                    ),
+                ],
+            )
+            with self.subTest(error=type(error).__name__):
+                self.assertEqual(stored, self._lost_write(session, clock))
+                self.assertEqual(1, len(session.writes))
+                self.assertEqual(4, len(session.reads))
+                self.assertTrue(
+                    session.reads[0]["url"].endswith("/api/v1/requests/lost-answer%3A1")
+                )
+                self.assertEqual(6.0, clock.slept)
+
+    def test_a_stored_refusal_is_raised_as_that_refusal(self):
+        refusal = {"error": {"code": "session_busy", "message": "The session is busy."}}
+        session = LostAnswerSession(
+            requests.exceptions.Timeout("late"),
+            [lookup_answer("completed", status_code=409, response=refusal, age_seconds=0.0)],
+        )
+        with self.assertRaises(PandratorMcpError) as refused:
+            self._lost_write(session, FakeClock())
+        self.assertEqual("session_busy", refused.exception.code)
+        self.assertIn("The session is busy.", str(refused.exception))
+
+    def test_an_unsettled_lookup_keeps_the_unknown_outcome_and_says_what_it_found(self):
+        for timeout_seconds, budget in ((45.0, 12.0), (120.0, 10.0)):
+            clock = FakeClock()
+            session = LostAnswerSession(
+                requests.exceptions.Timeout("late"),
+                [lookup_answer("running", resource_id="job-9")],
+            )
+            with self.subTest(timeout=timeout_seconds):
+                with self.assertRaises(PandratorMcpError) as unknown:
+                    self._lost_write(session, clock, request_timeout_seconds=timeout_seconds)
+                self.assertEqual("application_response_timeout", unknown.exception.code)
+                self.assertEqual(
+                    {"state": "running", "resource_id": "job-9"},
+                    unknown.exception.details["lookup"],
+                )
+                self.assertLessEqual(clock.slept, budget)
+                self.assertGreaterEqual(clock.slept, budget - 2.0)
+
+    def test_an_answer_from_an_earlier_request_with_the_key_is_not_taken(self):
+        session = LostAnswerSession(
+            requests.exceptions.Timeout("late"),
+            [
+                lookup_answer(
+                    "completed", status_code=202, response={"id": "old"}, age_seconds=900.0
+                )
+            ],
+        )
+        with self.assertRaises(PandratorMcpError) as unknown:
+            self._lost_write(session, FakeClock())
+        self.assertEqual("unknown", unknown.exception.details["lookup"]["state"])
+        self.assertTrue(unknown.exception.details["lookup"]["earlier_request"])
+
+    def test_a_completed_request_without_a_stored_answer_stays_an_unknown_outcome(self):
+        session = LostAnswerSession(
+            requests.exceptions.Timeout("late"),
+            [lookup_answer("completed", status_code=201, resource_id="op-1", age_seconds=0.0)],
+        )
+        with self.assertRaises(PandratorMcpError) as unknown:
+            self._lost_write(session, FakeClock())
+        self.assertEqual(
+            {"state": "completed", "status_code": 201, "resource_id": "op-1"},
+            unknown.exception.details["lookup"],
+        )
 
     def test_a_server_that_is_getting_ready_is_reported_as_such(self):
         origin = "http://127.0.0.1:8097"

@@ -475,7 +475,9 @@ never encoded into an MCP tool result or model prompt.
 `pandrator_download_artifact` performs the reverse operation. It streams one
 immutable artifact into the approved output root, resumes a partial transfer
 with HTTP Range, verifies size and SHA-256 metadata, and atomically publishes
-the completed file. It never returns the remote server's storage path.
+the completed file. It never returns the remote server's storage path. A large
+file keeps transferring after the answer (`state: "downloading"` with the bytes
+written so far); calling again with the same arguments waits for the rest.
 
 ### End-to-end agent workflow
 

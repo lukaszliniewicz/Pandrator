@@ -239,7 +239,8 @@ instead of substituting current settings. Returned origins make this explicit.
    Pass the run's `generation_run_id`; without it the export uses the
    assembly made from the active speech plan. Poll again.
 6. Locate outputs with `pandrator_list_artifacts` and deliver them with
-   `pandrator_download_artifact`. Lists return 100 rows at most; pass
+   `pandrator_download_artifact`. A large file keeps transferring after the answer, so call again with the same arguments while `state` is `downloading`.
+   Lists return 100 rows at most; pass
    `next_offset` back as `offset` for the next page. Supply an optional plain
    `filename`, not a destination path. The configured output root determines
    the destination; without one, ask the operator to set it on the MCP host.

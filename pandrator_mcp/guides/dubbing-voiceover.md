@@ -208,7 +208,7 @@ dubbing-only audio and burned translated subtitles, plus original audio with
 corrected source subtitles. Keep them as separate export plans so each output
 contract and artifact lineage is reviewable. Finish with
 `pandrator_download_artifact`; it resumes and verifies the immutable artifact
-inside the operator-approved output root.
+inside the operator-approved output root. A large file keeps transferring after the answer, so call again with the same arguments while `state` is `downloading`.
 
 Output settings identify the effective soundtrack and caption sources. Choose
 `mixed` for source audio plus voiceover, `preserve` for source audio, or

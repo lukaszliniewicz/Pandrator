@@ -276,3 +276,9 @@ class DownloadArtifactInput(ToolInput):
         max_length=255,
         description="Optional local filename inside the configured output root.",
     )
+    wait_seconds: int = Field(
+        default=25,
+        ge=0,
+        le=50,
+        description="How long to wait for the transfer before answering with its progress.",
+    )

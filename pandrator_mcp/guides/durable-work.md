@@ -107,7 +107,10 @@ the wait deadline and retry guidance; the event history retains the earlier wait
 Canceling running work still waits for the worker to acknowledge the request.
 
 `application_response_timeout` means the app did not reply within the transport
-deadline. A mutation may still have committed. Follow the returned recovery
+deadline. When a keyed write loses its answer, MCP first looks the key up for up
+to 12 seconds (10 after a two-minute wait) and returns the stored answer if the
+request has finished; otherwise the error's `lookup` detail says what it found.
+A mutation may still have committed. Follow the returned recovery
 actions: inspect current state and replay the exact request with the same
 idempotency key when supported. Never invent a new key or assume failure means
 no change. A connection failure remains `application_unavailable`.

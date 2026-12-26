@@ -725,6 +725,48 @@ def build_openapi_document() -> dict:
                     },
                 }
             },
+            "/api/v1/requests/{idempotencyKey}": {
+                "get": {
+                    "operationId": "getRequestOutcome",
+                    "parameters": [
+                        {
+                            "name": "idempotencyKey",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "string", "minLength": 8, "maxLength": 200},
+                        },
+                        {
+                            "name": "view",
+                            "in": "query",
+                            "required": False,
+                            "schema": {"type": "string", "enum": ["full", "compact"]},
+                        },
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "What became of one of the caller's keyed requests",
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "required": [
+                                            "state", "status_code", "resource_id",
+                                            "response", "age_seconds",
+                                        ],
+                                        "properties": {
+                                            "state": {"type": "string", "enum": ["running", "completed", "unknown"]},
+                                            "status_code": {"type": ["integer", "null"]},
+                                            "resource_id": {"type": ["string", "null"]},
+                                            "response": {"type": ["object", "null"], "additionalProperties": True},
+                                            "age_seconds": {"type": ["number", "null"]},
+                                        },
+                                    }
+                                }
+                            },
+                        }
+                    },
+                }
+            },
             "/api/v1/work/{jobId}": {
                 "get": {
                     "operationId": "getWork",
@@ -4097,6 +4139,7 @@ def build_openapi_document() -> dict:
             "post",
             "app.write",
         ),
+        ("/api/v1/requests/{idempotencyKey}", "get", "app.read"),
         ("/api/v1/work", "get", "app.read"),
         ("/api/v1/work/{jobId}", "get", "app.read"),
         ("/api/v1/work/{jobId}/events", "get", "app.read"),

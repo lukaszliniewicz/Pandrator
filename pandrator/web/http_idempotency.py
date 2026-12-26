@@ -13,6 +13,28 @@ from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .route_context import RouteContext
 
 
+def register_request_lookup_routes(app, context: RouteContext) -> None:
+    services, guards = context.services, context.guards
+
+    @app.get("/api/v1/requests/<idempotency_key>", endpoint="get_request_outcome")
+    @guards.require_auth
+    def get_request_outcome(idempotency_key: str):
+        principal = guards.principal()
+        if principal is None:
+            return guards.error_response("authentication_required", "Authentication is required.", 401)
+        try:
+            with services.database.snapshot_session() as db_session:
+                outcome = services.idempotency.lookup(
+                    db_session,
+                    principal=principal,
+                    idempotency_key=idempotency_key,
+                    view=request.args.get("view", "full"),
+                )
+        except ValueError as error:
+            return guards.error_response("validation_error", str(error), 422)
+        return jsonify(outcome)
+
+
 class MutationIdempotency:
     def __init__(self, context: RouteContext):
         self.context = context

@@ -17,3 +17,9 @@ Changes since [0.20.8](release-notes-0.20.8.md).
 - **Models on the command line.** `install`, `plan` and `update` take `--model` or `--add-model`, and the new `models` command lists what can be installed. A wrong name is now named first, with the closest real ones.
 - **Clearer Manager messages.** `mcp-config` before the first start says to start Pandrator; `mcp-paths` says which service to start; `runtime-start pandrator` works and an unknown name is answered with the valid ones.
 - **Newer model settings reach installed servers** when audio.cpp starts, without touching settings you changed. DramaBox now releases memory after each step, and Higgs uses exact prefill for copied voices.
+## Assistants
+- **A status check answers.** Asking once for the state of a generation now allows the usual time for a reply, where it gave up after one second on a busy computer.
+- **A lost answer is looked up.** When a change times out or the connection drops, the assistant first asks Pandrator what became of it and gets the normal result if it was saved.
+- **Large downloads.** A file that takes long to download keeps coming after the assistant has had its answer. Asking again shows how far it is, or that it is there.
+## Transcription
+- **A speech detector you already have is no longer announced as a download.** Pandrator also looks where CrispASR itself keeps its files.
