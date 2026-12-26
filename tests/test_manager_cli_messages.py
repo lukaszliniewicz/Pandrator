@@ -1,6 +1,7 @@
 """What the command line says, and the names and models it accepts."""
 
 import json
+import os
 import subprocess
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
@@ -54,7 +55,8 @@ def test_mcp_config_before_the_first_start_says_to_start_pandrator(tmp_path):
 
 def test_mcp_config_of_a_broken_installation_shows_the_last_message(tmp_path):
     layout = WorkspaceLayout.from_value(tmp_path)
-    python = tmp_path / "Pandrator" / ".pixi" / "envs" / "default" / "bin" / "python"
+    name = "python.exe" if os.name == "nt" else "bin/python"
+    python = tmp_path / "Pandrator" / ".pixi" / "envs" / "default" / name
     python.parent.mkdir(parents=True)
     python.write_text("")
     failed = subprocess.CompletedProcess((), 1, "", "Traceback\nOSError: disk is full\n")
