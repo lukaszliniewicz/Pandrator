@@ -376,6 +376,9 @@ def test_yue2_compiles_instrumental_and_lyric_routes_without_generic_text():
 
     vocal = sfx.validate_request(_request("yue2_main_bf16", lyrics="A separate vocal line"))
     vocal_argv = payload.build_argv("audiocpp_cli", vocal, "/cache/yue2", "/out.wav")
+    # The larger model's values are its own.
+    assert _option_values(vocal_argv)["num_inference_steps"] == ["8"]
+    assert "semantic_penalty_window" not in _option_values(vocal_argv)
     assert vocal_argv[vocal_argv.index("--lyrics") + 1] == "A separate vocal line"
     assert "--text" not in vocal_argv
     assert _option_values(vocal_argv)["style"] == ["A bright piano melody"]
@@ -394,6 +397,8 @@ def test_yue2_ftw_runs_from_its_one_file_with_its_makers_settings():
     assert options["lyrics_guidance_scale"] == ["1.6"]
     assert options["semantic_temperature"] == ["0.92"]
     assert options["semantic_repetition_penalty"] == ["1.3"]
+    assert options["semantic_penalty_window"] == ["100"]
+    assert options["num_inference_steps"] == ["32"]
     assert options["semantic_max_tokens"] == ["300"]
 
     with pytest.raises(ValueError, match="instrumental"):

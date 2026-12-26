@@ -212,6 +212,10 @@ _PARAMETER_HELP: dict[str, dict[str, str]] = {
     },
     # Starting points from the makers' guide to RS-FTW 4.6B v2.
     "yue2_rs_ftw": {
+        "num_inference_steps": (
+            "Acoustic-flow ODE steps in the non-autoregressive stage. Its makers "
+            "recommend 32; audio.cpp's own default of 8 is faster."
+        ),
         "guidance_scale": (
             "How strongly the music follows the description. Its makers recommend 2.4."
         ),
@@ -225,6 +229,10 @@ _PARAMETER_HELP: dict[str, dict[str, str]] = {
         ),
         "semantic_repetition_penalty": (
             "Penalty on repeated semantic codec tokens. Its makers recommend 1.3."
+        ),
+        "semantic_penalty_window": (
+            "How many of the latest semantic tokens the repetition penalty looks "
+            "at. Its makers recommend 100."
         ),
     },
     "minimax_h3": {
@@ -369,6 +377,10 @@ def parameters_for_model(package_id: str, family: str) -> tuple[tuple[str, dict[
             )
             common["semantic_temperature"]["default"] = 0.92
             common["semantic_repetition_penalty"]["default"] = 1.3
+            common["semantic_penalty_window"] = _parameter(
+                "integer", "Semantic penalty window", default=100, minimum=1, maximum=1000
+            )
+            common["num_inference_steps"]["default"] = 32
     elif family == "minimax_h3":
         common = {
             "num_inference_steps": _parameter(
