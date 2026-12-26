@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import threading
 import uuid
+import wave
 from copy import deepcopy
 from datetime import timedelta
 from types import SimpleNamespace
@@ -2530,7 +2531,10 @@ def test_dub_audio_export_stamps_the_translation_lineage(case):
         record = db.get(m.SessionRecord, case.branch_session_id)
         session_dir = case.services.paths.sessions / record.storage_key
     master_path = session_dir / "master.wav"
-    master_path.write_bytes(b"master wav bytes")
+    # A real one: the finished export goes through the limiter.
+    with wave.open(str(master_path), "wb") as recording:
+        recording.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+        recording.writeframes(b"\x00\x10" * 24000)
     master = case.services.artifacts.register(
         master_path,
         kind="audio",

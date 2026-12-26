@@ -10,6 +10,7 @@ import subprocess
 import threading
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -329,6 +330,13 @@ def test_measured_figures_travel_with_the_model(application):
 
     rows = {item["id"]: item for item in catalogue_page(query=KOKORO)["items"]}
     assert rows[KOKORO]["measured"] == models[KOKORO].model_info["measured"]
+
+
+def test_both_packages_ship_the_same_figures():
+    root = Path(__file__).resolve().parents[1]
+    assert (root / "pandrator/model_measurements.json").read_bytes() == (
+        root / "pandrator_manager/model_measurements.json"
+    ).read_bytes()
 
 
 def test_a_plan_that_deletes_user_data_says_how_much(application):

@@ -71,12 +71,13 @@ def test_a_new_phase_is_stored_at_once():
     assert [record.detail for record in stored[1:]] == ["Unpacking the speech program"]
 
 
-def test_an_empty_detail_is_left_out_of_the_record():
+def test_the_detail_travels_where_an_older_manager_can_read_it():
     operation = _operation()
-    assert "detail" not in operation.model_dump(mode="json")
     assert "detail" not in operation.model_dump_json()
     operation.detail = "Unpacking"
-    assert operation.model_dump(mode="json")["detail"] == "Unpacking"
+    stored = operation.model_dump(mode="json")
+    assert "detail" not in stored
+    assert stored["recovery"]["detail"] == "Unpacking"
     assert OperationRecord.model_validate_json(operation.model_dump_json()) == operation
 
 
