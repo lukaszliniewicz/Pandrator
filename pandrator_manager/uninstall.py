@@ -34,6 +34,7 @@ from .auth import protect_path
 from .autostart import autostart_adapter
 from .context import WorkspaceLayout
 from .errors import ManagerError
+from .failures import explain_uninstall
 from .launcher_runtime import (
     current_runtime_executable,
     external_cleanup_runtime,
@@ -963,7 +964,14 @@ def _mark_failed(
     operation.error_message = str(error)[:2000]
     operation.finished_at = datetime.now(timezone.utc)
     operation.updated_at = operation.finished_at
-    operation.recovery = {"uninstall_quarantine_restored": True}
+    explained = explain_uninstall(error)
+    operation.recovery = {
+        "uninstall_quarantine_restored": True,
+        "failure": {
+            "explanation": explained.explanation if explained is not None else None,
+            "retry": True,
+        },
+    }
     store.update_operation(operation)
     for record in store.operation_tasks(payload.operation_id):
         if record.task.kind not in {

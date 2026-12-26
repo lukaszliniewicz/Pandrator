@@ -27,6 +27,8 @@ let refreshInFlight = null;
 let refreshQueued = false;
 let refreshTimer = null;
 let pollingStopped = false;
+/** The operation this page asked to cancel, until it has ended. */
+let cancelledOperationId = "";
 let catalogueSignature = "";
 let selectionInitialized = false;
 let setupGoal = "";
@@ -2119,6 +2121,26 @@ const failureTitles = {
   uninstall: "Pandrator was not uninstalled",
 };
 
+const cancelledTitles = {
+  install: "The installation was cancelled",
+  update: "The changes were cancelled",
+  repair: "The repair was cancelled",
+  remove: "The removal was cancelled",
+};
+
+/** Nobody can be asked about the end of a removal: the Manager goes with it. */
+function renderRemoval() {
+  setManagerHealth("connecting", "Pandrator is being removed");
+  byId("operation-title").textContent = "Pandrator is being removed";
+  byId("operation-detail").textContent =
+    "This takes a few minutes, and you can close this page. If Pandrator is still there afterwards, open the Manager again: it says what was in the way.";
+  byId("operation-progress").removeAttribute("value");
+  byId("operation-note").classList.add("hidden");
+  byId("cancel-operation").classList.add("hidden");
+  byId("operation-failure").classList.add("hidden");
+  showMessage("");
+}
+
 function renderActiveOperation() {
   const panel = byId("active-operation");
   if (!activeOperation || terminalStates.has(activeOperation.state)) {
@@ -2128,11 +2150,16 @@ function renderActiveOperation() {
   }
   panel.classList.remove("hidden");
   document.body.classList.add("operation-running");
-  byId("operation-title").textContent =
-    operationTitles[activeOperation.kind] || stateLabel(activeOperation.kind);
-  byId("operation-detail").textContent =
-    activeOperation.recovery?.detail || stateLabel(activeOperation.state);
+  const cancelling = cancelledOperationId === activeOperation.id;
+  const undoing = activeOperation.state === "rolling_back";
+  byId("operation-title").textContent = cancelling
+    ? "Cancelling"
+    : operationTitles[activeOperation.kind] || stateLabel(activeOperation.kind);
+  byId("operation-detail").textContent = undoing
+    ? "Putting back what was there before."
+    : activeOperation.recovery?.detail || stateLabel(activeOperation.state);
   byId("operation-progress").value = Number(activeOperation.progress || 0);
+  byId("cancel-operation").disabled = cancelling || undoing;
 }
 
 function focusActiveOperation() {
@@ -2175,10 +2202,11 @@ function failureOf(operation) {
     };
   }
   const { explanation, retry } = operation.recovery?.failure || {};
+  const titles =
+    operation.state === "cancelled" ? cancelledTitles : failureTitles;
   return {
     title:
-      failureTitles[operation.kind] ||
-      `${stateLabel(operation.kind)} did not finish`,
+      titles[operation.kind] || `${stateLabel(operation.kind)} did not finish`,
     message:
       explanation ||
       operation.error_message ||
@@ -2216,6 +2244,7 @@ async function updateFailureContext() {
   const selected =
     latest &&
     (["failed", "recovery_required"].includes(latest.state) ||
+      (latest.state === "cancelled" && latest.recovery?.failure?.retry) ||
       wentOnWithout(latest))
       ? latest
       : null;
@@ -2376,8 +2405,8 @@ async function finishPendingInstall() {
   if (operation.state !== "succeeded") {
     pendingInstallOperationId = "";
     pendingPostInstallAccess = null;
-    const detail = operation.error_message ? ` ${operation.error_message}` : "";
-    showMessage(`Installation ${stateLabel(operation.state)}.${detail}`, true);
+    // The panel says what happened, and offers to try again.
+    showMessage("");
     focusOperationFailure();
     return;
   }
@@ -2387,6 +2416,7 @@ async function finishPendingInstall() {
   pendingPostInstallAccess = null;
   let accessWarning = "";
   try {
+    showMessage("Starting Pandrator. The first start can take a few minutes.");
     if (access) {
       try {
         await requestJson("/v1/network/application", {
@@ -2397,7 +2427,6 @@ async function finishPendingInstall() {
         accessWarning = ` Access settings need attention: ${error.message}`;
       }
     }
-    showMessage("Starting Pandrator. The first start can take a few minutes.");
     const result = await launchApplication();
     if (wentOnWithout(operation)) {
       // Stay here: this page is where it can be tried again.
@@ -3110,12 +3139,10 @@ async function executePlan() {
       pollingStopped = true;
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       refreshTimer = null;
+      renderRemoval();
+    } else {
+      showMessage("");
     }
-    showMessage(
-      kind === "uninstall"
-        ? "Uninstall accepted. The manager will close after handing cleanup to its external helper."
-        : "Plan accepted. You may close this page; the manager records progress durably.",
-    );
   } catch (error) {
     showPlanError(error.message);
   } finally {
@@ -3255,6 +3282,9 @@ async function runtime(serviceId, action) {
 
 async function cancelOperation() {
   if (!activeOperation) return;
+  const id = activeOperation.id;
+  cancelledOperationId = id;
+  renderActiveOperation();
   try {
     await requestJson(
       `/v1/operations/${encodeURIComponent(activeOperation.id)}/cancel`,
@@ -3263,8 +3293,9 @@ async function cancelOperation() {
         body: JSON.stringify({}),
       },
     );
-    showMessage("Cancellation requested; waiting for a safe boundary.");
   } catch (error) {
+    if (cancelledOperationId === id) cancelledOperationId = "";
+    renderActiveOperation();
     showMessage(error.message, true);
   }
 }

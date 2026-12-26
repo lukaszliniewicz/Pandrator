@@ -1311,6 +1311,26 @@ input[type="file"]::file-selector-button {
   transition: width 200ms ease;
 }
 
+/* Work whose end nobody can tell. */
+.progress:indeterminate {
+  background-image: linear-gradient(
+    90deg,
+    transparent 0 43%,
+    var(--accent) 43% 57%,
+    transparent 57%
+  );
+  background-size: 200% 100%;
+  animation: progress-moves 2.4s linear infinite;
+}
+
+.progress:indeterminate::-webkit-progress-bar {
+  background: transparent;
+}
+
+.progress:indeterminate::-moz-progress-bar {
+  background: transparent;
+}
+
 summary {
   cursor: pointer;
   font-weight: 740;
@@ -1493,6 +1513,7 @@ dialog::backdrop {
 .plan-summary > div,
 #plan-confirmations > div {
   padding: 0.7rem;
+  overflow-wrap: anywhere;
   border: 1px solid var(--line);
   border-radius: 3px;
   background: var(--panel-raised);
@@ -1651,6 +1672,15 @@ body.operation-running [data-panel="install"] {
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@keyframes progress-moves {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
   }
 }
 

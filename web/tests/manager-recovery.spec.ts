@@ -646,6 +646,109 @@ test('a first installation says which extra it went on without', async ({
   );
 });
 
+test('a cancelled installation says so and can be tried again', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  const operation = {
+    id: 'op-cancelled',
+    kind: 'install',
+    state: 'running',
+    progress: 0.4,
+    error_message: null as string | null,
+    created_at: '2026-12-25T12:00:00Z',
+    recovery: {
+      detail: 'Kokoro is setting itself up at its first start: 508 MB written'
+    } as Record<string, unknown>
+  };
+  await page.route('**/v1/operations', (route) =>
+    fulfillJson(route, { items: [operation] })
+  );
+  let asked = 0;
+  await page.route('**/v1/operations/*/cancel', async (route) => {
+    asked += 1;
+    await fulfillJson(route, { cancel_requested: true });
+  });
+  await page.goto('/recovery');
+  const panel = page.locator('#active-operation');
+  await expect(panel).toContainText('Installing');
+  const cancel = panel.getByRole('button', { name: 'Cancel safely' });
+  await cancel.click();
+  await expect(panel.locator('#operation-title')).toHaveText('Cancelling');
+  await expect(cancel).toBeDisabled();
+  expect(asked).toBe(1);
+
+  operation.state = 'rolling_back';
+  await expect(panel).toContainText('Putting back what was there before.');
+  operation.state = 'cancelled';
+  operation.error_message = 'The operation was cancelled.';
+  operation.recovery = {
+    failure: {
+      explanation:
+        'This was stopped before it finished. You can start it again; finished downloads are kept.',
+      retry: true
+    }
+  };
+  const failure = page.locator('#operation-failure');
+  await expect(failure).toContainText('The installation was cancelled');
+  await expect(failure).toContainText('finished downloads are kept');
+  await expect(
+    failure.getByRole('button', { name: 'Try again' })
+  ).toBeEnabled();
+  await expect(panel).toBeHidden();
+});
+
+test('the page says what happens when Pandrator is removed', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  const uninstall = {
+    id: 'op-uninstall',
+    kind: 'uninstall',
+    state: 'failed',
+    progress: 0,
+    error_message: '[WinError 32] The process cannot access the file',
+    created_at: '2026-12-25T12:00:00Z',
+    recovery: {
+      failure: {
+        explanation: "Another program is using a file in Pandrator's folder.",
+        retry: true
+      }
+    }
+  };
+  await page.route('**/v1/operations', (route) =>
+    route.request().method() === 'POST'
+      ? fulfillJson(route, { ...uninstall, state: 'queued', recovery: {} })
+      : fulfillJson(route, { items: [uninstall] })
+  );
+  await page.goto('/recovery');
+  const failure = page.locator('#operation-failure');
+  await expect(failure).toContainText('Pandrator was not uninstalled');
+  await expect(failure).toContainText('Another program is using a file');
+
+  await page.evaluate(`showPlan({
+    id: 'plan', digest: 'digest', kind: 'uninstall',
+    tasks: [{ id: 'stop', label: 'Stop' }], warnings: [], confirmations: [],
+    estimated_download_bytes: 0, estimated_disk_bytes: 0,
+    impacts: { uninstall: { purge_data: false } }
+  }, 'Uninstall Pandrator')`);
+  await page
+    .locator('#plan-dialog')
+    .getByRole('button', { name: 'Uninstall Pandrator' })
+    .click();
+  const panel = page.locator('#active-operation');
+  await expect(panel).toContainText('Pandrator is being removed');
+  await expect(panel).toContainText('open the Manager again');
+  await expect(
+    panel.getByRole('button', { name: 'Cancel safely' })
+  ).toBeHidden();
+  await expect(failure).toBeHidden();
+  await expect(page.locator('#manager-health')).toHaveAttribute(
+    'aria-label',
+    'Pandrator is being removed'
+  );
+});
+
 test('the Manager page goes on when a part of it gets no answer', async ({
   page
 }) => {

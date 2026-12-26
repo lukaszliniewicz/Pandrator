@@ -1734,6 +1734,8 @@ def create_api(
                 "be sent over plain remote HTTP.",
                 http_status=409,
             )
+        if exposure == application_exposure_state["value"] and not password:
+            return jsonify(network_snapshot())
         was_running = bool(application_snapshot()["running"])
         if was_running and not payload.restart_if_running:
             raise ManagerError(

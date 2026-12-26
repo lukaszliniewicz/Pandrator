@@ -214,7 +214,7 @@ for (const width of [1280, 390]) {
       });
       await confirm.click();
       await expect(f.dialog).not.toBeVisible();
-      await expect(page.locator('#message')).toContainText('Plan accepted.');
+      await expect(page.locator('#active-operation')).toBeVisible();
       expect(f.payloads).toEqual([expectedRequest, expectedRequest]);
       expect(f.errors).toEqual([]);
       expect(
@@ -355,7 +355,6 @@ for (const width of [1280, 390]) {
       expectedRequest
     ]);
     await expect(f.dialog).not.toBeVisible();
-    await expect(page.locator('#message')).toContainText('Plan accepted.');
     await expect(page.locator('#active-operation')).toBeVisible();
     await page.screenshot({
       path: info.outputPath('recovered-acceptance.png'),

@@ -1329,6 +1329,9 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertEqual(present, [target for target in targets if target.exists()])
         self.assertTrue((self.layout.root / "app" / "software.txt").is_file())
         restart.assert_called_once()
+        failure = self.application.store.get_operation(operation.id).recovery["failure"]
+        self.assertTrue(failure["retry"])
+        self.assertIn("Another program is using a file", failure["explanation"])
 
     def test_a_folder_in_use_for_a_moment_is_moved_all_the_same(self):
         folder = Path(self.temporary.name)

@@ -166,6 +166,28 @@ def _disk_full(error: BaseException, folder: Path) -> bool:
     return False
 
 
+def _blocked(error: BaseException) -> bool:
+    return (
+        isinstance(error, OSError)
+        and (
+            error.errno in {errno.EACCES, errno.EPERM}
+            or getattr(error, "winerror", None) in {5, 32}
+        )
+    ) or bool(_BLOCKED.search(_text(error)))
+
+
+def explain_uninstall(error: BaseException) -> Failure | None:
+    """The same for a removal, which was undone when it met an open file."""
+
+    if not any(_blocked(item) for item in _chain(error)):
+        return None
+    return Failure(
+        "Another program is using a file in Pandrator's folder, such as an Explorer "
+        "window, a player or a virus scanner. Everything was put back. Close that "
+        "program, then uninstall again."
+    )
+
+
 def explain(error: BaseException, *, folder: Path) -> Failure | None:
     """One or two sentences for a person, or None when the cause is unknown."""
 
@@ -193,17 +215,7 @@ def explain(error: BaseException, *, folder: Path) -> Failure | None:
         return Failure(
             f"The download of {subject} stopped. Try again; what has been downloaded is kept."
         )
-    if any(
-        (
-            isinstance(item, OSError)
-            and (
-                item.errno in {errno.EACCES, errno.EPERM}
-                or getattr(item, "winerror", None) in {5, 32}
-            )
-        )
-        or _BLOCKED.search(_text(item))
-        for item in errors
-    ):
+    if any(_blocked(item) for item in errors):
         return Failure(
             "A file could not be written because another program is using it or a "
             "virus scanner blocks it. Close other programs, then try again."
