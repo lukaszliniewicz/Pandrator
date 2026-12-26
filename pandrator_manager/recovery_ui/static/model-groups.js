@@ -46,6 +46,7 @@ var PandratorModelGroups = (() => {
   var GIB = 1024 ** 3;
   var CARD_SIZES = [4, 6, 8, 12, 16, 24, 32, 48];
   var DESKTOP_BYTES = GIB;
+  var SYSTEM_BYTES = 2 * GIB;
   var PURPOSES = [
     { id: "", label: "Everything", phrase: "" },
     {
@@ -173,10 +174,11 @@ var PandratorModelGroups = (() => {
     if (!known?.measured) return;
     for (const version of row.versions) {
       if (version.measured) continue;
-      const memory = known.measured.graphics_memory_bytes;
+      const carried = (memory) => memory && known.bytes && version.bytes ? Math.max(memory + version.bytes - known.bytes, version.bytes) : void 0;
       version.measured = {
         ...known.measured,
-        graphics_memory_bytes: memory && known.bytes && version.bytes ? Math.max(memory + version.bytes - known.bytes, version.bytes) : void 0,
+        graphics_memory_bytes: carried(known.measured.graphics_memory_bytes),
+        processor_memory_bytes: carried(known.measured.processor_memory_bytes),
         estimated: true
       };
     }
@@ -208,7 +210,13 @@ var PandratorModelGroups = (() => {
     const about = measured.estimated ? "about " : "";
     const threads = Math.min(1, (computer.processorThreads || 8) / 8);
     const processorDetail = onProcessor ? `An hour of audio takes ${duration(onProcessor)} on 8 processor threads` : "";
-    if (onProcessor && onProcessor * threads >= 1)
+    const ordinary = measured.processor_memory_bytes ?? 0;
+    const installed = computer.memoryBytes ?? 0;
+    const tooLittle = Boolean(
+      ordinary && installed && installed * 1.03 < ordinary + SYSTEM_BYTES
+    );
+    const processorSpeed = onProcessor && !tooLittle ? onProcessor * threads : 0;
+    if (processorSpeed >= 1)
       return {
         level: "well",
         text: "Runs well here, no graphics card needed",
@@ -223,7 +231,7 @@ var PandratorModelGroups = (() => {
       const detail = said.charAt(0).toUpperCase() + said.slice(1);
       return speed >= 1.5 ? { level: "well", text: "Runs well here", detail } : { level: "slow", text: "Should run, slowly", detail };
     }
-    if (onProcessor && onProcessor * threads >= 0.1)
+    if (processorSpeed >= 0.1)
       return {
         level: "slow",
         text: "Should run, slowly",
@@ -233,9 +241,11 @@ var PandratorModelGroups = (() => {
     const yours = computer.processorOnly ? "Models work on the processor here" : computer.graphicsBytes === null ? "The memory of your graphics card is not known" : own ? `Yours has ${gigabytes(own)}` : "No separate graphics card found";
     return {
       level: "card",
-      text: needed ? `Needs a graphics card with ${needed} GB` : "Too slow without a graphics card",
-      // The larger models were not tried on a processor.
-      detail: onProcessor ? yours : `${yours}. Not measured without one`
+      text: needed ? `Needs a graphics card with ${needed} GB` : tooLittle ? "Needs more memory" : "Too slow without a graphics card",
+      detail: tooLittle ? `${yours}. Without one it takes ${about}${gigabytes(ordinary)} of ordinary memory, and this computer has ${gigabytes(installed)}` : (
+        // The larger models were not tried on a processor.
+        onProcessor ? yours : `${yours}. Not measured without one`
+      )
     };
   }
   function cautionFor(measured, language = "") {

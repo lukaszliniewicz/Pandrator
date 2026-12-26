@@ -35,12 +35,21 @@ const chip = {
 
 test('graphics that share the computer memory do not count as a card', () => {
   assert.deepEqual(
-    computerFrom({ gpu: { devices: [chip, card] }, processor_threads: 4 }),
-    { graphicsName: 'Card', graphicsBytes: 8 * 1024 ** 3, processorThreads: 4 }
+    computerFrom({
+      gpu: { devices: [chip, card] },
+      processor_threads: 4,
+      memory_bytes: 16 * 1024 ** 3
+    }),
+    {
+      graphicsName: 'Card',
+      graphicsBytes: 8 * 1024 ** 3,
+      processorThreads: 4,
+      memoryBytes: 16 * 1024 ** 3
+    }
   );
   assert.deepEqual(
     computerFrom({ gpu: { devices: [chip] }, processor_threads: 2 }),
-    { graphicsBytes: 0, processorThreads: 2 }
+    { graphicsBytes: 0, processorThreads: 2, memoryBytes: null }
   );
 });
 

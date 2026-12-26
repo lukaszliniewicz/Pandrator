@@ -14,6 +14,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+import psutil
 from sqlalchemy import delete, select
 
 from pandrator.logic.dubbing.crispasr import (
@@ -29,6 +30,13 @@ from pandrator.runtime import DataPaths
 
 from .database import Database
 from .models import CapabilitySnapshot, utcnow
+
+
+def _memory_bytes() -> int | None:
+    try:
+        return int(psutil.virtual_memory().total)
+    except (OSError, psutil.Error):
+        return None
 
 
 def _exists(paths: DataPaths, *candidates: str) -> bool:
@@ -353,6 +361,7 @@ def probe_stable_capabilities(paths: DataPaths) -> dict[str, Any]:
         },
         "gpu": gpu,
         "processor_threads": os.cpu_count(),
+        "memory_bytes": _memory_bytes(),
         "pycroppdf": {"available": _exists(paths, "PyCropPDF/run.py"), "local_only": True},
         "recording": {"browser_required": True, "normalization_available": bool(ffmpeg)},
         "stt": stt,

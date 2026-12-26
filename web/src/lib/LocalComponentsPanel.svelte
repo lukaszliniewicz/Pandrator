@@ -89,6 +89,7 @@
       options?: Record<string, unknown>;
     } | null;
     inspection: Inspection;
+    compute_choices?: Array<{ value: string; resolved?: string | null }>;
   };
   type Service = {
     id: string;
@@ -259,10 +260,13 @@
 
   const worksOnProcessor = (component: Component) => {
     const selected = selectedCompute(component);
+    if (selected !== 'auto') return selected === 'cpu';
+    // What it would choose now; the installation may be set to something else.
+    const automatic = component.compute_choices?.find(
+      (choice) => choice.value === 'auto'
+    );
     return (
-      (selected === 'auto'
-        ? component.inspection.resolved?.compute
-        : selected) === 'cpu'
+      (automatic?.resolved ?? component.inspection.resolved?.compute) === 'cpu'
     );
   };
 

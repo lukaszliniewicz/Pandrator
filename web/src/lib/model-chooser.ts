@@ -14,6 +14,8 @@ const GIB = 1024 ** 3;
 export const CARD_SIZES = [4, 6, 8, 12, 16, 24, 32, 48];
 /** Graphics memory that the desktop and other programs use. */
 const DESKTOP_BYTES = GIB;
+/** Ordinary memory that the system and other programs use. */
+const SYSTEM_BYTES = 2 * GIB;
 
 export type ChooserPackage = {
   id: string;
@@ -42,6 +44,8 @@ export type Computer = {
   /** The models work on the processor, whatever card is there. */
   processorOnly?: boolean;
   processorThreads?: number;
+  /** Ordinary memory, for work on the processor; null when it is not known. */
+  memoryBytes?: number | null;
 };
 
 type VerdictLevel = 'well' | 'slow' | 'unmeasured' | 'card';
@@ -244,13 +248,14 @@ function carryMeasurements(row: ModelRow): void {
   if (!known?.measured) return;
   for (const version of row.versions) {
     if (version.measured) continue;
-    const memory = known.measured.graphics_memory_bytes;
+    const carried = (memory: number | undefined) =>
+      memory && known.bytes && version.bytes
+        ? Math.max(memory + version.bytes - known.bytes, version.bytes)
+        : undefined;
     version.measured = {
       ...known.measured,
-      graphics_memory_bytes:
-        memory && known.bytes && version.bytes
-          ? Math.max(memory + version.bytes - known.bytes, version.bytes)
-          : undefined,
+      graphics_memory_bytes: carried(known.measured.graphics_memory_bytes),
+      processor_memory_bytes: carried(known.measured.processor_memory_bytes),
       estimated: true
     };
   }
@@ -305,7 +310,13 @@ export function verdictFor(
   const processorDetail = onProcessor
     ? `An hour of audio takes ${duration(onProcessor)} on 8 processor threads`
     : '';
-  if (onProcessor && onProcessor * threads >= 1)
+  const ordinary = measured.processor_memory_bytes ?? 0;
+  const installed = computer.memoryBytes ?? 0;
+  const tooLittle = Boolean(
+    ordinary && installed && installed * 1.03 < ordinary + SYSTEM_BYTES
+  );
+  const processorSpeed = onProcessor && !tooLittle ? onProcessor * threads : 0;
+  if (processorSpeed >= 1)
     return {
       level: 'well',
       text: 'Runs well here, no graphics card needed',
@@ -326,7 +337,7 @@ export function verdictFor(
       ? { level: 'well', text: 'Runs well here', detail }
       : { level: 'slow', text: 'Should run, slowly', detail };
   }
-  if (onProcessor && onProcessor * threads >= 0.1)
+  if (processorSpeed >= 0.1)
     return {
       level: 'slow',
       text: 'Should run, slowly',
@@ -344,9 +355,15 @@ export function verdictFor(
     level: 'card',
     text: needed
       ? `Needs a graphics card with ${needed} GB`
-      : 'Too slow without a graphics card',
-    // The larger models were not tried on a processor.
-    detail: onProcessor ? yours : `${yours}. Not measured without one`
+      : tooLittle
+        ? 'Needs more memory'
+        : 'Too slow without a graphics card',
+    detail: tooLittle
+      ? `${yours}. Without one it takes ${about}${gigabytes(ordinary)} of ordinary memory, and this computer has ${gigabytes(installed)}`
+      : // The larger models were not tried on a processor.
+        onProcessor
+        ? yours
+        : `${yours}. Not measured without one`
   };
 }
 

@@ -132,6 +132,28 @@ test('a card that the models cannot use changes nothing', () => {
   );
 });
 
+test('a model that needs more memory than there is does not run without a card', () => {
+  const needs = (memory, processor, ordinary) => ({
+    ...measured(memory, 6, processor),
+    processor_memory_bytes: ordinary * GIB
+  });
+  const small = { ...none, memoryBytes: 3.8 * GIB };
+  assert.equal(verdictFor(needs(2, 3, 1.8), small).level, 'well');
+  const large = verdictFor(needs(2, 3, 3.6), small);
+  assert.deepEqual(
+    [large.level, large.text],
+    ['card', 'Needs a graphics card with 4 GB']
+  );
+  assert.match(large.detail, /takes 3.6 GB .* this computer has 3.8 GB/);
+  assert.equal(verdictFor(needs(2, 0.5, 3.6), small).level, 'card');
+  // A card does the work instead, and an unknown memory is no obstacle.
+  assert.match(
+    verdictFor(needs(2, 3, 3.6), { ...small, graphicsBytes: 8 * GIB }).detail,
+    /uses 2 GB of your 8 GB/
+  );
+  assert.equal(verdictFor(needs(2, 3, 3.6), none).level, 'well');
+});
+
 test('figures carried over from another version are said to be about right', () => {
   const carried = { ...measured(5, 6, 0.3), estimated: true };
   assert.equal(

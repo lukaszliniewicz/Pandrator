@@ -563,6 +563,32 @@ test('audio.cpp needs a model of its own before a plan is offered', async ({
   expect(await ready(['kokoro_82m_q8_0'])).toBe(true);
 });
 
+test('clearing a model clears every version of it', async ({ page }) => {
+  await installManagerFixture(page);
+  const audio = component('audio_cpp', 'audio.cpp', 'tts.audio_cpp');
+  // An older Manager let people install two versions of one model.
+  const versions = ['kitten_tts2_q4_k', 'kitten_tts2_q8_0'];
+  audio.desired.options = { models: [...versions, 'kokoro_82m_q8_0'] };
+  audio.definition.models = [
+    ...versions.map((id) =>
+      audioModel(id, 'KittenTTS 2', { capabilities: [] })
+    ),
+    audioModel('kokoro_82m_q8_0', 'Kokoro 82M', { capabilities: [] })
+  ];
+  await page.route('**/v1/components', (route) =>
+    fulfillJson(route, {
+      items: [component('pandrator', 'Pandrator', null), audio]
+    })
+  );
+  await page.goto('/recovery');
+  await expect(page.locator('#model-rows')).toContainText('KittenTTS 2');
+  const left = await page.evaluate(`(() => {
+    setModelSelected('kitten_tts2_q8_0', false);
+    return controlsFor(audioComponent()).options.models;
+  })()`);
+  expect(left).toEqual(['kokoro_82m_q8_0']);
+});
+
 test('a first installation says which extra it went on without', async ({
   page
 }) => {

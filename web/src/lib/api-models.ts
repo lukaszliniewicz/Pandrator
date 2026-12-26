@@ -457,6 +457,7 @@ export type RuntimeCapabilities = {
     guidance?: string;
   };
   processor_threads?: number | null;
+  memory_bytes?: number | null;
   recording?: {
     browser_media_recorder?: boolean;
   };

@@ -7,6 +7,8 @@ export type Measured = {
   graphics_speed?: number;
   /** The same on eight processor threads. */
   processor_speed?: number;
+  /** Ordinary memory it took there. */
+  processor_memory_bytes?: number;
   /** Languages in which it added or lost words while reading a test passage. */
   misread_languages?: string[];
   /** Set here when a figure was carried over from another version. */

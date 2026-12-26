@@ -91,6 +91,7 @@ function computerForVerdicts() {
             : 0,
     processorOnly: chosen === null && worksOnProcessor(),
     processorThreads: snapshot.computer?.processor_threads || 8,
+    memoryBytes: snapshot.computer?.memory_bytes ?? null,
   };
 }
 
@@ -149,11 +150,10 @@ function setModelSelected(modelId, selected) {
   const state = controlsFor(component);
   const row = rowOf(modelId);
   const versions = new Set((row?.versions || []).map((item) => item.id));
-  const others = (state.options.models || []).filter((id) => id !== modelId);
-  // Another version of the same model is replaced, not added.
-  state.options.models = selected
-    ? [...others.filter((id) => !versions.has(id)), modelId]
-    : others;
+  versions.add(modelId);
+  // A row stands for all versions of its model, of which one is selected.
+  const others = (state.options.models || []).filter((id) => !versions.has(id));
+  state.options.models = selected ? [...others, modelId] : others;
   setupGoal = "manual";
   if (selectable(component))
     selectionChanged(component, state.options.models.length > 0);

@@ -69,6 +69,7 @@ async function fixture(page: Page) {
     estimated_disk_bytes: 0
   };
   const payloads: unknown[] = [];
+  const accepted: unknown[] = [];
   let rejectNext = true;
   let release: () => void = () => {};
   let gate = Promise.resolve();
@@ -123,10 +124,10 @@ async function fixture(page: Page) {
         });
         return;
       }
-      body = { id: 'accepted-update', kind: 'update', state: 'queued' };
-    } else if (
-      ['/v1/operations', '/v1/activity', '/v1/releases'].includes(path)
-    )
+      accepted.push({ id: 'accepted-update', kind: 'update', state: 'queued' });
+      body = accepted[0];
+    } else if (path === '/v1/operations') body = { items: accepted };
+    else if (['/v1/activity', '/v1/releases'].includes(path))
       body = { items: [] };
     await route.fulfill({ json: body });
   });
