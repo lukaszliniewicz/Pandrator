@@ -64,7 +64,9 @@ class _FixtureEngine(unittest.TestCase):
         )
         self.addCleanup(self.supervisor.shutdown, stop_children=True)
 
-    def _register(self, script: str, *, limit: float = 60) -> None:
+    def _register(
+        self, script: str, *, limit: float = 60, temporary: Path | None = None
+    ) -> None:
         # Port 9 answers nobody, so the service never becomes ready.
         self.supervisor.register(
             ManagedProcessSpec(
@@ -74,7 +76,11 @@ class _FixtureEngine(unittest.TestCase):
                 executable=sys.executable,
                 arguments=("-c", script),
                 cwd=str(self.folder),
-                readiness=HealthProbeSpec(kind="tcp", host="127.0.0.1", port=9),
+                environment={} if temporary is None else {"TEMP": str(temporary)},
+                # Windows takes two seconds to say that nobody is there.
+                readiness=HealthProbeSpec(
+                    kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
+                ),
                 startup_timeout_seconds=limit,
             )
         )
@@ -91,6 +97,8 @@ class LongFirstStartTests(_FixtureEngine):
                 errors.append(error)
 
         thread = threading.Thread(target=start, daemon=True)
+        # It writes to the database, which Windows does not delete meanwhile.
+        self.addCleanup(thread.join, 20)
         self.addCleanup(cancellation.request)
         thread.start()
         deadline = time.monotonic() + 10
@@ -139,7 +147,7 @@ class LongFirstStartTests(_FixtureEngine):
 
     def test_a_start_that_still_installs_may_pass_its_limit(self) -> None:
         # Three seconds of installing with a limit of one, then the end.
-        self._register("import time; time.sleep(3); raise SystemExit(7)", limit=1)
+        self._register("import time; time.sleep(4); raise SystemExit(7)", limit=1)
         with (
             _writing(20_000_000),
             mock.patch.object(runtime, "STARTUP_LIMIT_FACTOR", 60),
@@ -157,12 +165,13 @@ class LongFirstStartTests(_FixtureEngine):
         self.assertEqual(HealthState.FAILED, service.health.state)
 
     def test_a_start_that_installs_says_how_much_it_has_written(self) -> None:
-        self._register("import time; time.sleep(2)")
-        said: list[str] = []
+        self._register("import time; time.sleep(4)")
+        said: list[tuple[str, int]] = []
         with _writing(50_000_000), self.assertRaises(RuntimeError):
-            self.supervisor.start("tts.fixture", report=said.append)
+            self.supervisor.start("tts.fixture", report=lambda *what: said.append(what))
         self.assertTrue(said)
-        for line in said:
+        for line, written in said:
+            self.assertGreaterEqual(written, 20_000_000)
             phase, _, reached = line.partition(": ")
             self.assertEqual("Fixture engine is setting itself up at its first start", phase)
             self.assertGreaterEqual(int(reached.split(" MB")[0]), 20)
@@ -181,6 +190,30 @@ class LongFirstStartTests(_FixtureEngine):
             self.assertRaises(CancellationRequested),
         ):
             self.supervisor.start("tts.fixture", cancellation=cancellation)
+
+    def test_a_start_that_was_cancelled_before_launches_nothing(self) -> None:
+        self._register("import time; time.sleep(120)")
+        cancellation = CancellationToken()
+        cancellation.request()
+        with (
+            mock.patch.object(runtime.subprocess, "Popen") as launched,
+            self.assertRaises(CancellationRequested),
+        ):
+            self.supervisor.start("tts.fixture", cancellation=cancellation)
+        launched.assert_not_called()
+
+    def test_what_an_ended_installation_unpacked_goes_with_it(self) -> None:
+        folder = self.application.context.layout.temporary / "tts.fixture"
+        (folder / "left-before").mkdir(parents=True)
+        self._register("import time; time.sleep(120)", temporary=folder)
+        cancellation = CancellationToken()
+        thread, _errors = self._start(cancellation)
+        self.assertEqual([], list(folder.iterdir()))
+        (folder / "pip-unpack").mkdir()
+
+        cancellation.request()
+        thread.join(15)
+        self.assertFalse(folder.exists())
 
     def test_closing_the_manager_ends_a_restart_of_its_own(self) -> None:
         self._register("import time; time.sleep(120)")
@@ -221,7 +254,6 @@ class EndingAStartTests(_FixtureEngine):
         while not any(s.process for s in self.application.store.list_services()):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.02)
-        self.addCleanup(self.closing.set)
 
     def _post(self, key: str, path: str, body: dict | None = None) -> threading.Thread:
         def post() -> None:
@@ -234,6 +266,8 @@ class EndingAStartTests(_FixtureEngine):
 
         thread = threading.Thread(target=post, daemon=True)
         thread.start()
+        self.addCleanup(thread.join, 20)
+        self.addCleanup(self.closing.set)
         return thread
 
     def test_cancelling_and_closing_do_not_wait_for_the_start(self) -> None:

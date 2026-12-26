@@ -101,6 +101,19 @@ def pixi_environment(layout: WorkspaceLayout) -> dict[str, str]:
     return {"PIXI_CACHE_DIR": str(layout.cache / "pixi")}
 
 
+def installation_temporary(layout: WorkspaceLayout, service_id: str) -> dict[str, str]:
+    """A folder of its own for what an engine unpacks at its first start.
+
+    Windows ends a process without letting it tidy up: a cancelled installation
+    left more than a gigabyte of pip's folders in the user's profile. The
+    supervisor empties this one before a start and after one that failed.
+    """
+    if os.name != "nt":
+        return {}
+    folder = str(layout.temporary / service_id)
+    return {"TEMP": folder, "TMP": folder}
+
+
 def _package_source(environment: Path) -> Path | None:
     """The unpacked package that an environment's Python was installed from."""
     for record in (environment / "conda-meta").glob("python-3*.json"):
@@ -525,7 +538,11 @@ def component_runtime_spec(
                 str(pixi),
             ),
             cwd=str(root),
-            environment={**common_environment, **(environment or {})},
+            environment={
+                **common_environment,
+                **installation_temporary(layout, service_id),
+                **(environment or {}),
+            },
             ports=(port,),
             readiness=readiness
             or HealthProbeSpec(

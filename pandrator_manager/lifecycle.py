@@ -98,14 +98,20 @@ def _tree_size(root: Path, *, seconds: float | None = None) -> tuple[int, int, b
     """Bytes and files below ``root``; True when ``seconds`` ran out first."""
 
     deadline = None if seconds is None else time.monotonic() + seconds
+
+    def late() -> bool:
+        return deadline is not None and time.monotonic() >= deadline
+
     total = 0
     files = 0
     if not root.is_dir():
         return 0, 0, False
     for directory, names, filenames in os.walk(root, followlinks=False):
         current = Path(directory)
+        if late():
+            return total, files, True
         for name in (*names, *filenames):
-            if deadline is not None and time.monotonic() >= deadline:
+            if late():
                 return total, files, True
             selected = current / name
             junction = getattr(selected, "is_junction", None)
@@ -119,6 +125,8 @@ def _tree_size(root: Path, *, seconds: float | None = None) -> tuple[int, int, b
                     409,
                 )
         for name in filenames:
+            if late():
+                return total, files, True
             selected = current / name
             try:
                 total += selected.stat().st_size

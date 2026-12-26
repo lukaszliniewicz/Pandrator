@@ -145,6 +145,10 @@ class WorkspaceLayout:
         return self.root / "cache"
 
     @property
+    def temporary(self) -> Path:
+        return self.cache / "temp"
+
+    @property
     def downloads(self) -> Path:
         """Finished downloads of an installation that did not succeed."""
         return self.root / "downloads"

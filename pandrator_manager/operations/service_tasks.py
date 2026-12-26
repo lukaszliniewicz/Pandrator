@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,6 +38,24 @@ class _ServiceValidationJournal:
     target_spec: ManagedProcessSpec
     previous_spec: ManagedProcessSpec | None
     kept_running: bool
+
+
+def _first_start(
+    execution: OperationTaskContext, task: TaskSpec
+) -> Callable[[str, int], None]:
+    """Tell how far a first start is by what it has written of the estimate."""
+
+    definition = execution.registry.definition(str(task.component_id))
+    expected = (definition.estimated_download_bytes or 0) + (
+        definition.estimated_installed_bytes or 0
+    )
+
+    def report(detail: str, written: int) -> None:
+        # An estimate may be low: the end is said by the start itself.
+        fraction = min(0.95, written / expected) if expected else None
+        execution.report_progress(fraction, detail)
+
+    return report
 
 
 class ServiceTasks(ComponentSourceTasks):
@@ -213,7 +232,7 @@ class ServiceTasks(ComponentSourceTasks):
             service = execution.supervisor.start(
                 spec.service_id,
                 cancellation=execution.cancellation,
-                report=lambda detail: execution.report_progress(None, detail),
+                report=_first_start(execution, task),
             )
         except Exception:
             if previous_spec is not None:
@@ -392,7 +411,7 @@ class ServiceTasks(ComponentSourceTasks):
                 service = execution.supervisor.start(
                     PANDRATOR_WORKER_SERVICE,
                     cancellation=execution.cancellation,
-                    report=lambda detail: execution.report_progress(None, detail),
+                    report=_first_start(execution, task),
                 )
                 for service_id in PANDRATOR_WORKER_SERVICES[1:]:
                     if service_id in selected_ids:

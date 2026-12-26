@@ -116,7 +116,7 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
             capability("recovery", "Manager-backed recovery"),
         ),
         estimated_download_bytes=650 * MiB,
-        estimated_installed_bytes=2 * GiB,
+        estimated_installed_bytes=3 * GiB,
         size_note=(
             "Estimate includes Pandrator's private Python runtime. Project "
             "files and generated media are stored separately."
@@ -356,12 +356,13 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
                 estimated_download_bytes=350 * MiB,
             ),
         ),
-        estimated_download_bytes=1 * GiB,
-        estimated_installed_bytes=3 * GiB,
+        # Measured on Windows: 5.2 GB in its folder, 1 GB of pip's downloads and
+        # 0.35 GB for the model.
+        estimated_download_bytes=1536 * MiB,
+        estimated_installed_bytes=6656 * MiB,
         size_note=(
-            "Upstream Kokoro does not publish manager installation-size "
-            "metadata. These values are deliberately labelled estimates and "
-            "include its Python and model dependencies."
+            "Estimate from an installation measured on Windows, for the "
+            "processor. It includes Kokoro's own Python packages and the model."
         ),
     ),
     "qwen_tts": ComponentPresentation(

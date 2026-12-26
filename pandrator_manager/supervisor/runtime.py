@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import threading
@@ -572,13 +573,23 @@ class ProcessSupervisor:
         if changed:
             logging.info("Updated audio.cpp options for %s", ", ".join(changed))
 
+    def _empty_temporary(self, spec: ManagedProcessSpec, *, create: bool = False) -> None:
+        """Empty the service's own temporary folder, if it has one."""
+
+        folder = Path(spec.environment.get("TEMP") or "/")
+        if folder.parent != self.context.layout.temporary:
+            return
+        shutil.rmtree(folder, ignore_errors=True)
+        if create:
+            folder.mkdir(parents=True, exist_ok=True)
+
     def _start_one(
         self,
         spec: ManagedProcessSpec,
         *,
         restart_count: int = 0,
         cancellation: CancellationSignal | None = None,
-        report: Callable[[str], None] | None = None,
+        report: Callable[[str, int], None] | None = None,
     ) -> ManagedService:
         prior_desired_running = next(
             (
@@ -594,6 +605,9 @@ class ProcessSupervisor:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         self._rotate_log(log_path)
         log_handle = log_path.open("ab", buffering=0)
+        if cancellation is not None:
+            cancellation.raise_if_requested()
+        self._empty_temporary(spec, create=True)
         environment = self._environment_builder.environment(spec.environment)
         environment["PANDRATOR_MANAGER_INSTANCE"] = self.manager_instance_id
         ownership_token = secrets.token_urlsafe(32)
@@ -660,9 +674,11 @@ class ProcessSupervisor:
                 and report is not None
                 and written.total >= INSTALLING_REPORT_BYTES
             ):
+                name = "Pandrator" if spec.component_id == "pandrator" else spec.label
                 report(
-                    f"{spec.label} is setting itself up at its first start: "
-                    f"{written.total / 1e6:,.0f} MB written so far"
+                    f"{name} is setting itself up at its first start: "
+                    f"{written.total / 1e6:,.0f} MB written so far",
+                    written.total,
                 )
             if elapsed >= spec.startup_timeout_seconds and (
                 not written.going_on(now)
@@ -694,6 +710,7 @@ class ProcessSupervisor:
                 return service
             time.sleep(0.2)
         self._terminate(runtime)
+        self._empty_temporary(spec)
         self._runtime.pop(spec.service_id, None)
         service = self._service_snapshot(
             runtime,
@@ -717,7 +734,7 @@ class ProcessSupervisor:
         service_id: str,
         *,
         cancellation: CancellationSignal | None = None,
-        report: Callable[[str], None] | None = None,
+        report: Callable[[str, int], None] | None = None,
     ) -> ManagedService:
         """Start a service and its dependencies, and wait until it answers.
 

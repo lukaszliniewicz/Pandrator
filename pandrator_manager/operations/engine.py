@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import time
 from _thread import RLock as RLockType
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -53,9 +53,7 @@ class _TaskProgress:
     ) -> None:
         self.engine = engine
         self.operation = operation
-        weights = {
-            record.task.id: _task_weight(record.task) for record in records
-        }
+        weights = _task_weights(record.task for record in records)
         total = sum(weights.values()) or 1
         left_out = engine._left_out(operation)
         done = sum(
@@ -102,8 +100,31 @@ class _TaskProgress:
         self.stored_phase = phase
 
 
-def _task_weight(task: TaskSpec) -> int:
-    return max(1, task.estimated_download_bytes + task.estimated_disk_bytes)
+def _task_weights(tasks: Iterable[TaskSpec]) -> dict[str, int]:
+    """How much of an operation each task is, by the bytes it brings.
+
+    Pandrator and the engines with a Python of their own bring most of theirs
+    when they first start. The estimate is with the task that fetches their
+    source, which takes seconds, and the bar stood at its end from then on.
+    """
+
+    tasks = tuple(tasks)
+    weights = {
+        task.id: max(1, task.estimated_download_bytes + task.estimated_disk_bytes)
+        for task in tasks
+    }
+    starts = {
+        task.component_id: task.id
+        for task in tasks
+        if task.kind in {"validate_service", "start_application"}
+    }
+    for task in tasks:
+        start = starts.get(task.component_id)
+        if task.kind == "stage_component" and start is not None:
+            later = weights[task.id] * 9 // 10
+            weights[task.id] -= later
+            weights[start] += later
+    return weights
 
 
 class _StoreCancellation:
@@ -658,10 +679,7 @@ class OperationEngine:
         original_records: list[OperationTaskRecord],
     ) -> None:
         current = self.store.operation_tasks(operation.id)
-        weights = {
-            record.task.id: _task_weight(record.task)
-            for record in original_records
-        }
+        weights = _task_weights(record.task for record in original_records)
         total = sum(weights.values()) or 1
         left_out = self._left_out(operation)
         completed = sum(

@@ -33,10 +33,11 @@ from pandrator_manager.models import (
     ManagedService,
     OperationKind,
     OperationState,
+    TaskSpec,
     TaskState,
 )
 from pandrator_manager.operations import OperationEngine
-from pandrator_manager.operations.engine import _StoreCancellation
+from pandrator_manager.operations.engine import _StoreCancellation, _task_weights
 from pandrator_manager.operations.handlers import (
     FilesystemTaskHandler,
     OperationTaskContext,
@@ -496,6 +497,9 @@ class OperationEngineTests(unittest.TestCase):
         )
         execution = mock.Mock()
         execution.supervisor = supervisor
+        execution.registry.definition.return_value = mock.Mock(
+            estimated_download_bytes=None, estimated_installed_bytes=None
+        )
         execution.plan.desired = {}
         execution.context.layout = self.application.context.layout
         execution.context.environment = {}
@@ -593,6 +597,9 @@ class OperationEngineTests(unittest.TestCase):
         supervisor.replace_spec.side_effect = replace_spec
         supervisor.start.return_value = mock.Mock(health=None)
         validation_task = mock.Mock(component_id="fixture", id="fixture:validate-service")
+        execution.registry.definition.return_value = mock.Mock(
+            estimated_download_bytes=30_000_000, estimated_installed_bytes=70_000_000
+        )
         with mock.patch.object(handler, "_definition", return_value=definition):
             validated = handler._execute_validate_service(execution, validation_task)
 
@@ -601,8 +608,8 @@ class OperationEngineTests(unittest.TestCase):
             "fixture.service", cancellation=execution.cancellation, report=mock.ANY
         )
         # The first start of an engine is its installation: the operation shows it.
-        supervisor.start.call_args.kwargs["report"]("Fixture: 40 MB")
-        execution.report_progress.assert_called_once_with(None, "Fixture: 40 MB")
+        supervisor.start.call_args.kwargs["report"]("Fixture: 40 MB", 40_000_000)
+        execution.report_progress.assert_called_once_with(0.4, "Fixture: 40 MB")
         # The service was already absent, so validation must not stop the
         # replacement merely because the old process was transiently gone.
         supervisor.stop.assert_called_once_with("fixture.service")
@@ -624,6 +631,38 @@ class OperationEngineTests(unittest.TestCase):
                 ),
                 mock.call("fixture.service"),
             ],
+        )
+
+    def test_most_of_an_engine_arrives_when_it_first_starts(self):
+        def task(name, kind, component, download=0):
+            return TaskSpec(
+                id=f"{component}:{name}",
+                kind=kind,
+                label=name,
+                component_id=component,
+                estimated_download_bytes=download,
+            )
+
+        weights = _task_weights(
+            [
+                task("stage", "stage_component", "kokoro", 1000),
+                task("activate", "activate_component", "kokoro"),
+                task("validate", "validate_service", "kokoro"),
+                task("stage", "stage_audio_cpp", "audio_cpp", 500),
+                task("validate", "validate_service", "audio_cpp"),
+                task("stage", "stage_component", "trainer", 300),
+            ]
+        )
+        self.assertEqual(
+            {
+                "kokoro:stage": 100,
+                "kokoro:activate": 1,
+                "kokoro:validate": 901,
+                "audio_cpp:stage": 500,
+                "audio_cpp:validate": 1,
+                "trainer:stage": 300,
+            },
+            weights,
         )
 
     def test_operation_execution_holds_shared_lifecycle_lock(self):
