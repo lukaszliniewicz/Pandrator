@@ -15495,6 +15495,21 @@
             ],
             "default": null,
             "title": "Source Artifact Id"
+          },
+          "translation_of_artifact_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Translation stage only: the source-language captions these captions translate. The captions are then stored exactly as given.",
+            "title": "Translation Of Artifact Id"
           }
         },
         "required": [
@@ -16341,6 +16356,60 @@
           "name"
         ],
         "title": "TranslationProjectRenameRequest",
+        "type": "object"
+      },
+      "TranslationProjectSettingsPatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "exceptions": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxProperties": 50,
+            "title": "Exceptions",
+            "type": "object"
+          },
+          "expected_revisions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "maxProperties": 50,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Revisions"
+          },
+          "languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Languages"
+          },
+          "patch": {
+            "additionalProperties": true,
+            "title": "Patch",
+            "type": "object"
+          }
+        },
+        "title": "TranslationProjectSettingsPatchRequest",
         "type": "object"
       },
       "TranslationProjectSourceUpdateRequest": {
@@ -26298,6 +26367,102 @@
           }
         ],
         "summary": "getPurgeInspection"
+      }
+    },
+    "/api/v1/requests/{idempotencyKey}": {
+      "get": {
+        "operationId": "getRequestOutcome",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "idempotencyKey",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "enum": [
+                "full",
+                "compact"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "age_seconds": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "resource_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "response": {
+                      "additionalProperties": true,
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "state": {
+                      "enum": [
+                        "running",
+                        "completed",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
+                    "status_code": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "status_code",
+                    "resource_id",
+                    "response",
+                    "age_seconds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "What became of one of the caller's keyed requests"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ]
       }
     },
     "/api/v1/rvc/convert": {
@@ -40462,6 +40627,84 @@
         "x-required-scopes": [
           "app.read",
           "app.run"
+        ]
+      }
+    },
+    "/api/v1/translation-projects/{projectId}/settings/{section}": {
+      "patch": {
+        "operationId": "patchTranslationProjectSettings",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "section",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranslationProjectSettingsPatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Translation project state"
+          },
+          "404": {
+            "description": "Session, checkpoint, or project not found"
+          },
+          "409": {
+            "description": "Changed revision, source, or duplicate language"
+          },
+          "422": {
+            "description": "Invalid project request"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
         ]
       }
     },

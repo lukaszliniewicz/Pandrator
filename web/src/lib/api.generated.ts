@@ -2037,6 +2037,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/requests/{idempotencyKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getRequestOutcome"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/rvc/convert": {
         parameters: {
             query?: never;
@@ -5096,6 +5112,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/translation-projects/{projectId}/settings/{section}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["patchTranslationProjectSettings"];
         trace?: never;
     };
     "/api/v1/translation-projects/{projectId}/source": {
@@ -11758,6 +11790,12 @@ export interface components {
              * @default null
              */
             source_artifact_id?: string | null;
+            /**
+             * Translation Of Artifact Id
+             * @description Translation stage only: the source-language captions these captions translate. The captions are then stored exactly as given.
+             * @default null
+             */
+            translation_of_artifact_id?: string | null;
         };
         /** SubtitleSegmentInput */
         SubtitleSegmentInput: {
@@ -12077,6 +12115,31 @@ export interface components {
             expected_revision: number;
             /** Name */
             name: string;
+        };
+        /** TranslationProjectSettingsPatchRequest */
+        TranslationProjectSettingsPatchRequest: {
+            /** Exceptions */
+            exceptions?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /**
+             * Expected Revisions
+             * @default null
+             */
+            expected_revisions?: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Languages
+             * @default null
+             */
+            languages?: string[] | null;
+            /** Patch */
+            patch?: {
+                [key: string]: unknown;
+            };
         };
         /** TranslationProjectSourceUpdateRequest */
         TranslationProjectSourceUpdateRequest: {
@@ -18745,6 +18808,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    getRequestOutcome: {
+        parameters: {
+            query?: {
+                view?: "full" | "compact";
+            };
+            header?: never;
+            path: {
+                idempotencyKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What became of one of the caller's keyed requests */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        age_seconds: number | null;
+                        resource_id: string | null;
+                        response: {
+                            [key: string]: unknown;
+                        } | null;
+                        /** @enum {string} */
+                        state: "running" | "completed" | "unknown";
+                        status_code: number | null;
+                    };
+                };
             };
         };
     };
@@ -28200,6 +28296,58 @@ export interface operations {
                 content?: never;
             };
             /** @description Invalid selection or request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    patchTranslationProjectSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                projectId: string;
+                section: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TranslationProjectSettingsPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Translation project state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Session, checkpoint, or project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Changed revision, source, or duplicate language */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid project request */
             422: {
                 headers: {
                     [name: string]: unknown;
