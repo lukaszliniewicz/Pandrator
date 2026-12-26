@@ -402,6 +402,29 @@ def test_models_are_kept_when_a_later_step_fails(install, error):
     assert install.asked() == []
 
 
+def test_models_are_kept_when_a_first_installation_goes_on_without_audio_cpp(install):
+    def leave_out(engine, execution, _task, error):
+        operation = execution.operation
+        operation.recovery = {
+            **operation.recovery, "left_out": {"audio_cpp": {"message": str(error)}}
+        }
+        engine.store.update_operation(operation)
+        engine._undo_left_out(execution, engine._left_out(operation))
+        return True
+
+    with (
+        mock.patch.object(OperationEngine, "_leave_out", leave_out),
+        mock.patch.object(staging_tasks, "prepare_espeak", side_effect=OSError("no dictionaries")),
+    ):
+        assert install.run(install.plan()).state == OperationState.SUCCEEDED
+    assert all(kept_downloads.is_kept(install.layout, name) for name in MODELS)
+
+    install.server.requests.clear()
+    assert install.run(install.plan()).state == OperationState.SUCCEEDED
+    assert install.asked() == []
+    assert not any(kept_downloads.is_kept(install.layout, name) for name in MODELS)
+
+
 def test_a_damaged_kept_model_makes_room_for_its_replacement(install):
     install.server.behave = lambda path: "missing" if MODELS[2] in path else "serve"
     install.run(install.plan())

@@ -497,12 +497,13 @@ class FilesystemTaskHandler(
             # Task rollback restores launch contracts before pointer rollback.
             # Restore their running intent only after every rollback succeeds.
             self._restore_application_after_rollback(execution)
-            # Whatever stopped the installation, its finished models are good.
-            keep_packages(
-                execution.context.layout,
-                self._staging_source(execution, "audio_cpp"),
-                digest=_sha256_file,
-            )
+        # What is still here was not put into use: the installation stopped, or a
+        # first one went on without audio.cpp. Its finished models are good.
+        keep_packages(
+            execution.context.layout,
+            self._staging_source(execution, "audio_cpp"),
+            digest=_sha256_file,
+        )
         tidy_kept_downloads(execution.context.layout, installed=succeeded)
         operation_staging = execution.context.layout.staging / execution.operation.id
         if operation_staging.exists():
