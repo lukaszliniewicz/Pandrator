@@ -181,7 +181,10 @@ def get_work(
                 next_actions.append(NextAction(
                     tool="pandrator_download_artifact",
                     arguments={"artifact_id": admission_marker[field]},
-                    reason="Download the checksummed comparison audio or ordered manifest.",
+                    reason=(
+                        "Download the checksummed comparison audio or ordered manifest. "
+                        "The file is there only when state is completed; otherwise call again."
+                    ),
                 ))
     if (
         arguments.work_type == "job"

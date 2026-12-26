@@ -42,7 +42,11 @@ from .database import Database, is_sqlite_busy, write_scope
 from .generation_progress import job_progress_state
 from .job_execution import current_job_lease
 from .job_identity import job_creation_ownership
-from .job_lane_kinds import QUICK_OVERTAKE_LIMIT, SESSION_BESIDE_JOB_KINDS
+from .job_lane_kinds import (
+    DELIVERY_LANE_JOB_KINDS,
+    QUICK_OVERTAKE_LIMIT,
+    SESSION_BESIDE_JOB_KINDS,
+)
 from .model_base import as_utc
 from .model_maintenance import ensure_app_job_allowed
 from .models import (
@@ -125,6 +129,65 @@ def _request_principal_without_actor() -> bool:
     """
 
     return has_request_context() and getattr(g, "principal", None) is not None
+
+
+def _older_unfinished_in_session() -> ColumnElement[bool]:
+    """Whether the job's session has older unfinished work (correlated)."""
+
+    older = aliased(Job)
+    return (
+        select(older.id)
+        .where(
+            older.session_id == Job.session_id,
+            older.status.in_(("queued", "running", "cancel_requested")),
+            or_(
+                older.created_at < Job.created_at,
+                and_(older.created_at == Job.created_at, older.id < Job.id),
+            ),
+        )
+        .correlate(Job)
+        .exists()
+    )
+
+
+def _main_claim_rank(now: datetime) -> ColumnElement[int]:
+    """Where a queued job stands in the main lane before age; lower goes first.
+
+    A job that has waited ``QUICK_OVERTAKE_LIMIT`` is not overtaken any more,
+    and a quick job never overtakes older unfinished work of its session.
+    """
+
+    return case(
+        (Job.created_at <= now - QUICK_OVERTAKE_LIMIT, 0),
+        (and_(Job.quick.is_(True), ~_older_unfinished_in_session()), 1),
+        else_=2,
+    )
+
+
+def _delivery_session_fence() -> ColumnElement[bool]:
+    """A lane must not overtake older unfinished work in the same session.
+
+    That includes work a lapsed lease left to be reclaimed: an export queued
+    after an assembly has to see its output. A beside job is not downstream of
+    the other kinds it runs beside.
+    """
+
+    beside = SESSION_BESIDE_JOB_KINDS
+    older = aliased(Job)
+    return ~(
+        select(older.id)
+        .where(
+            older.session_id == Job.session_id,
+            older.status.in_(("queued", "running", "cancel_requested")),
+            or_(Job.kind.not_in(beside), older.kind.in_(beside)),
+            or_(
+                older.created_at < Job.created_at,
+                and_(older.created_at == Job.created_at, older.id < Job.id),
+            ),
+        )
+        .correlate(Job)
+        .exists()
+    )
 
 
 class JobQueue:
@@ -1553,48 +1616,12 @@ class JobQueue:
             )
         )
         if kinds is None:
-            # The main lane's order; ``job_lane_kinds.main_claim_rank`` is the
-            # same rule. A job that is running is never interrupted.
-            ahead = aliased(Job)
-            behind_own_session = (
-                select(ahead.id)
-                .where(
-                    ahead.session_id == Job.session_id,
-                    ahead.status.in_(("queued", "running", "cancel_requested")),
-                    or_(
-                        ahead.created_at < Job.created_at,
-                        and_(ahead.created_at == Job.created_at, ahead.id < Job.id),
-                    ),
-                )
-                .correlate(Job)
-                .exists()
-            )
-            statement = statement.order_by(
-                case(
-                    (Job.created_at <= now - QUICK_OVERTAKE_LIMIT, 0),
-                    (and_(Job.quick.is_(True), ~behind_own_session), 1),
-                    else_=2,
-                )
-            )
+            # ``queue_positions`` counts by the same order. A job that is
+            # running is never interrupted.
+            statement = statement.order_by(_main_claim_rank(now))
         statement = statement.order_by(Job.created_at.asc(), Job.id.asc())
         if kinds is not None:
-            # A lane must not overtake older unfinished work in the same
-            # session, including work a lapsed lease left to be reclaimed: an
-            # export queued after an assembly has to see its output. A beside
-            # job is not downstream of the other kinds it runs beside.
-            older = aliased(Job)
-            statement = statement.where(
-                Job.kind.in_(kinds),
-                ~select(older.id).where(
-                    older.session_id == Job.session_id,
-                    older.status.in_(("queued", "running", "cancel_requested")),
-                    or_(Job.kind.not_in(beside), older.kind.in_(beside)),
-                    or_(
-                        older.created_at < Job.created_at,
-                        and_(older.created_at == Job.created_at, older.id < Job.id),
-                    ),
-                ).exists(),
-            )
+            statement = statement.where(Job.kind.in_(kinds), _delivery_session_fence())
         occupied: dict[str, set[str]] = {}
         for key, owner_job_id in session.execute(
             select(ResourceClaim.resource_key, ResourceClaim.job_id).where(
@@ -1616,6 +1643,48 @@ class JobQueue:
         finally:
             candidates.close()
         return None
+
+    def queue_positions(
+        self, session: Session, job_ids: Collection[str]
+    ) -> dict[str, int]:
+        """Each of these jobs' place in its lane's claim order, 1 being next.
+
+        Counted over the whole queue: the jobs its lane would consider that
+        order before it, whether or not it can be claimed itself yet.
+        """
+
+        if not job_ids:
+            return {}
+        now = utcnow()
+        delivery = Job.kind.in_(DELIVERY_LANE_JOB_KINDS)
+        candidate = and_(
+            self._available_filter(now),
+            Job.attempts < Job.max_attempts,
+            or_(~delivery, _delivery_session_fence()),
+        )
+        ahead = func.coalesce(
+            func.sum(case((candidate, 1), else_=0)).over(
+                partition_by=delivery,
+                order_by=(
+                    case((delivery, 0), else_=_main_claim_rank(now)),
+                    Job.created_at,
+                    Job.id,
+                ),
+                rows=(None, -1),
+            ),
+            0,
+        )
+        ranked = (
+            select(Job.id.label("id"), ahead.label("ahead"))
+            .where(Job.status == "queued", or_(candidate, Job.id.in_(job_ids)))
+            .subquery()
+        )
+        return {
+            row.id: 1 + int(row.ahead)
+            for row in session.execute(
+                select(ranked.c.id, ranked.c.ahead).where(ranked.c.id.in_(job_ids))
+            )
+        }
 
     def claim(
         self, worker_id: str, lease_seconds: int = WORKER_LEASE_SECONDS,

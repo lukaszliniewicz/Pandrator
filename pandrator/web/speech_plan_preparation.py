@@ -55,20 +55,20 @@ def speech_preparation_resource_keys(
         services.database, services.paths, requested_model=model, session_id=session_id,
     )
     keys = [f"session:{session_id}", "service:llm"]
-    if _model_runs_here(llm_settings.provider_configs, model):
+    if _model_runs_here(llm_settings, model):
         keys.append("gpu:default")
     return keys
 
 
-def _model_runs_here(provider_configs: list[dict[str, Any]], model: str) -> bool:
-    provider_id = model.removeprefix("custom:").split("/", 1)[0]
-    for config in provider_configs:
-        if provider_id in {str(config.get("id")), str(config.get("provider"))}:
-            host = urlsplit(str(config.get("api_base") or "")).hostname
-            if host:
-                return host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
-            break
-    return provider_id == "ollama"
+def _model_runs_here(llm_settings: Any, model: str) -> bool:
+    """Whether the provider inference would call for this model is local."""
+    from pandrator.logic import llm_handler
+
+    details = llm_handler._resolve_model_request_details(model, llm_settings)
+    host = urlsplit(str(details["request_overrides"].get("api_base") or "")).hostname
+    if host:
+        return host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+    return details["provider_key"] == "ollama"
 
 
 def enqueue_speech_preparation(
@@ -209,6 +209,14 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
     )
     if resolved_model != model:
         raise RevisionConflict("The queued speech optimization model is no longer available.")
+    if _model_runs_here(llm_settings, model):
+        with handlers.database.session() as session:
+            claimed = session.get_one(m.Job, job_id).resource_keys_json or []
+        if "gpu:default" not in claimed:
+            raise RevisionConflict(
+                "The language model changed while the job waited and now runs on this "
+                "computer. Prepare the speech plan again."
+            )
     plans: dict[int, dict[str, Any]] = {}
     captured_usage: dict[str, dict[str, Any]] = {}
 

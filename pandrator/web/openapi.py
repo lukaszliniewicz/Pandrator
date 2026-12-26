@@ -728,18 +728,19 @@ def build_openapi_document() -> dict:
             "/api/v1/requests/{idempotencyKey}": {
                 "get": {
                     "operationId": "getRequestOutcome",
+                    "description": (
+                        "Says only whether one of the caller's keyed requests is "
+                        "running, completed or unknown. To get the answer of a "
+                        "completed request, send the same request with the same "
+                        "Idempotency-Key again: current access and the payload are "
+                        "checked before the stored answer is returned."
+                    ),
                     "parameters": [
                         {
                             "name": "idempotencyKey",
                             "in": "path",
                             "required": True,
                             "schema": {"type": "string", "minLength": 8, "maxLength": 200},
-                        },
-                        {
-                            "name": "view",
-                            "in": "query",
-                            "required": False,
-                            "schema": {"type": "string", "enum": ["full", "compact"]},
                         },
                     ],
                     "responses": {
@@ -749,16 +750,12 @@ def build_openapi_document() -> dict:
                                 "application/json": {
                                     "schema": {
                                         "type": "object",
-                                        "required": [
-                                            "state", "status_code", "resource_id",
-                                            "response", "age_seconds",
-                                        ],
+                                        "required": ["key", "state", "created_at", "expires_at"],
                                         "properties": {
+                                            "key": {"type": "string"},
                                             "state": {"type": "string", "enum": ["running", "completed", "unknown"]},
-                                            "status_code": {"type": ["integer", "null"]},
-                                            "resource_id": {"type": ["string", "null"]},
-                                            "response": {"type": ["object", "null"], "additionalProperties": True},
-                                            "age_seconds": {"type": ["number", "null"]},
+                                            "created_at": {"type": ["string", "null"], "format": "date-time"},
+                                            "expires_at": {"type": ["string", "null"], "format": "date-time"},
                                         },
                                     }
                                 }

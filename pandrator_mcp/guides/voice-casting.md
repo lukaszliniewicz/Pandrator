@@ -13,7 +13,8 @@ accent, voice_category, pitch, texture, use_case, collection_id, origin,
 service_id/model, ready_only, reviewed_only, sort, limit and cursor. Restart the
 query if its cursor is stale. Each result has a stable discriminated reference,
 profile, compatibility, readiness, match reasons, and an optional safe_artifact_id.
-Download that artifact through the ordinary artifact tool to listen.
+Download that artifact through the ordinary artifact tool to listen; the file is
+there only when its `state` is `completed`, so call again otherwise.
 
 Presentation is male/female/androgynous/unspecified. Pitch is low/mid/high;
 perceived age is childlike/youthful/adult/older. Texture, delivery presets, and

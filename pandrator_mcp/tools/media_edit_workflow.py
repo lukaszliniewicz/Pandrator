@@ -891,7 +891,7 @@ def plan_media_edit_workflow(
                                     next_action = _next_action(
                                         "pandrator_download_artifact",
                                         download_arguments,
-                                        "Download the sole current media-edit render to the approved local output root.",
+                                        "Download the sole current media-edit render to the approved local output root. The file is there only when state is completed; otherwise call again.",
                                     )
                                 else:
                                     list_action_arguments = {
@@ -902,7 +902,7 @@ def plan_media_edit_workflow(
                                     next_action = _next_action(
                                         "pandrator_list_artifacts",
                                         list_action_arguments,
-                                        "List current media_edit_media artifacts, then download the selected artifact with pandrator_download_artifact.",
+                                        "List current media_edit_media artifacts, then download the selected artifact with pandrator_download_artifact. The file is there only when state is completed; otherwise call again.",
                                     )
                                 phases[7]["next_action"] = next_action.model_dump(mode="json")
                             else:

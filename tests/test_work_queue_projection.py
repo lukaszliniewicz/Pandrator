@@ -996,3 +996,18 @@ def test_queue_positions_follow_quick_work(case):
         1, 2, 3, 4,
     ]
     assert case.work.get(quick.id).queue.position == 2
+
+
+def test_queue_positions_follow_the_claim_order_beyond_500_jobs(case):
+    with case.database.immediate_session() as unit:
+        waiting = [case.jobs.enqueue_in_session(unit, "generation.run") for _ in range(501)]
+    short = case.jobs.enqueue("text.prepare", session_id=case.sessions.create("Short").id)
+    last = case.jobs.enqueue("generation.run")
+
+    assert case.work.get(short.id).queue.position == 1
+    assert case.work.get(last.id).queue.position == 503
+    # Every one of the first 501 stands one place back for the quick job.
+    first = min(waiting, key=lambda job: (job.created_at, job.id))
+    assert case.work.get(first.id).queue.position == 2
+    claimed = case.jobs.claim("worker")
+    assert claimed is not None and claimed.id == short.id

@@ -18,9 +18,25 @@ from ..errors import PandratorMcpError
 MAXIMUM_RUNNING_TRANSFERS = 4
 
 
+def _stamp(path: Path) -> tuple[int, int] | None:
+    """Size and modification time of a file, to see whether it was changed."""
+
+    if not path.is_file():
+        return None
+    status = path.stat()
+    return status.st_size, status.st_mtime_ns
+
+
 class _Transfer:
-    def __init__(self, identity: tuple[object, ...], run: Callable[[], dict[str, Any]]) -> None:
+    def __init__(
+        self,
+        destination: Path,
+        identity: tuple[object, ...],
+        run: Callable[[], dict[str, Any]],
+    ) -> None:
+        self.destination = destination
         self.identity = identity
+        self.finished_stamp: tuple[int, int] | None = None
         self.result: dict[str, Any] | None = None
         self.error: Exception | None = None
         context = contextvars.copy_context()
@@ -30,7 +46,9 @@ class _Transfer:
 
     def _run(self, run: Callable[[], dict[str, Any]]) -> None:
         try:
-            self.result = run()
+            result = run()
+            self.finished_stamp = _stamp(self.destination)
+            self.result = result
         except Exception as error:  # handed to the next call that asks
             self.error = error
 
@@ -65,9 +83,13 @@ class Transfers:
                         retryable=True,
                     )
                 transfer = None
-            # A result whose file has since been removed is of no use.
-            if transfer is not None and transfer.result is not None and not destination.is_file():
-                transfer = None
+            # A saved result holds only while its file is as it was left. A
+            # removed or changed file is run again, which checks size and
+            # SHA-256 and refuses other content.
+            if transfer is not None and transfer.result is not None:
+                stamp = _stamp(destination)
+                if stamp is None or stamp != transfer.finished_stamp:
+                    transfer = None
             if transfer is None:
                 running = sum(t.thread.is_alive() for t in self._by_destination.values())
                 if running >= MAXIMUM_RUNNING_TRANSFERS:
@@ -76,7 +98,7 @@ class Transfers:
                         "Four downloads are already running. Call again when one has finished.",
                         retryable=True,
                     )
-                transfer = _Transfer(identity, run)
+                transfer = _Transfer(destination, identity, run)
                 self._by_destination[key] = transfer
                 transfer.thread.start()
         transfer.thread.join(wait_seconds)

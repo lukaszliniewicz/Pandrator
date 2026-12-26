@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
-from types import SimpleNamespace
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
-from sqlalchemy import case, exists, func, select
+from sqlalchemy import case, exists, func, or_, select
 from sqlalchemy.orm import Session, load_only, object_session
 
 from .access.contracts import AccessContext
@@ -22,7 +21,6 @@ from .credentials import SecretRedactor
 from .job_lane_kinds import (
     DELIVERY_LANE_JOB_KINDS,
     SESSION_BESIDE_JOB_KINDS,
-    main_claim_rank,
 )
 from .jobs import JobQueue
 from .model_base import as_utc, utcnow
@@ -103,66 +101,6 @@ def _stored_moment(value: Any) -> datetime | None:
         return as_utc(datetime.fromisoformat(value))
     except ValueError:
         return None
-
-
-def _lane_candidates(
-    rows: Sequence[Any],
-    lane: str,
-    delivery_kinds: frozenset[str],
-    beside_kinds: frozenset[str],
-    now: datetime,
-) -> list[Any]:
-    """The queued jobs one lane would consider; ``_claim_order`` sorts them.
-
-    This mirrors ``JobQueue._next_claimable_job_id``: availability, remaining
-    attempts, the lane's kinds, and the delivery lane's rule that an export
-    never overtakes older unfinished work in its own session.
-    """
-
-    candidates: list[Any] = []
-    for row in rows:
-        if row.status != "queued":
-            continue
-        if (str(row.kind) in delivery_kinds) != (lane == "delivery"):
-            continue
-        if int(row.attempts or 0) >= int(row.max_attempts or 1):
-            continue
-        if row.available_at is not None and as_utc(row.available_at) > now:
-            continue
-        if lane == "delivery" and any(
-            other.session_id is not None
-            and other.session_id == row.session_id
-            and other.id != row.id
-            and other.status in {"queued", "running", "cancel_requested"}
-            and (str(row.kind) not in beside_kinds or str(other.kind) in beside_kinds)
-            and (other.created_at, other.id) < (row.created_at, row.id)
-            for other in rows
-        ):
-            continue
-        candidates.append(row)
-    return candidates
-
-
-def _claim_order(
-    job: Any, lane: str, rows: Sequence[Any], now: datetime
-) -> tuple[int, datetime, str]:
-    """The sort key a lane claims by; the delivery lane goes by age alone."""
-
-    # An in-memory job carries an aware timestamp; stored rows do not.
-    created_at = as_utc(job.created_at) if job.created_at is not None else now
-    rank = 0
-    if lane == "main":
-        behind = job.session_id is not None and any(
-            other.session_id == job.session_id
-            and other.id != job.id
-            and (as_utc(other.created_at), other.id) < (created_at, job.id)
-            for other in rows
-        )
-        rank = main_claim_rank(
-            quick=bool(job.quick), created_at=created_at,
-            behind_own_session=behind, now=now,
-        )
-    return rank, created_at, job.id
 
 
 def _work_state(status: str) -> WorkState:
@@ -497,27 +435,28 @@ class WorkService:
         # Positions count the real queue; a blocker is named only when the
         # caller may see that job.
         visibility = job_visibility_clause(session, context) if context is not None else None
+        waiting_ids = {job.id for job in queued}
         with session.no_autoflush:
+            positions = self.queue.queue_positions(session, waiting_ids)
+            # Running work, and what each listed job waits for.
             rows = session.execute(
                 select(
                     Job.id,
                     Job.kind,
                     Job.session_id,
-                    Job.created_at,
                     Job.status,
-                    Job.available_at,
-                    Job.attempts,
-                    Job.max_attempts,
                     Job.progress_detail,
                     Job.lease_expires_at,
                     Job.resource_keys_json,
-                    Job.quick,
                 )
-                .where(Job.status.in_(("queued", "running", "cancel_requested")))
+                .where(
+                    or_(
+                        Job.status.in_(("running", "cancel_requested")),
+                        Job.id.in_(waiting_ids),
+                    )
+                )
                 .order_by(Job.created_at.asc(), Job.id.asc())
-                .limit(500)
             ).all()
-            waiting_ids = {job.id for job in queued}
             blocked = self.queue.blockers_for_waiters(
                 session,
                 {
@@ -547,27 +486,10 @@ class WorkService:
             and as_utc(row.lease_expires_at) > now
             and (visible_ids is None or row.id in visible_ids)
         ]
-        candidates = {
-            lane: _lane_candidates(rows, lane, delivery_kinds, beside_kinds, now)
-            for lane in ("main", "delivery")
-        }
         views: dict[str, WorkQueueView] = {}
         for job in queued:
             lane = "delivery" if str(job.kind) in delivery_kinds else "main"
-            own = next((row for row in rows if row.id == job.id), None)
-            # Past the rows read, place it by age: ``job`` may not carry ``quick``.
-            order = _claim_order(
-                own if own is not None else SimpleNamespace(
-                    id=job.id, session_id=job.session_id,
-                    created_at=job.created_at, quick=False,
-                ),
-                lane, rows, now,
-            )
-            position = 1 + sum(
-                1
-                for row in candidates[lane]
-                if _claim_order(row, lane, rows, now) < order
-            )
+            position = positions.get(job.id, 1)
             available = job.available_at is not None and as_utc(job.available_at) > now
             if available:
                 views[job.id] = WorkQueueView(

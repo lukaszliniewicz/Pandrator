@@ -243,7 +243,7 @@ instead of substituting current settings. Returned origins make this explicit.
    Pass the run's `generation_run_id`; without it the export uses the
    assembly made from the active speech plan. Poll again.
 6. Locate outputs with `pandrator_list_artifacts` and deliver them with
-   `pandrator_download_artifact`. A large file keeps transferring after the answer, so call again with the same arguments while `state` is `downloading`.
+   `pandrator_download_artifact`. A large file keeps transferring after the answer. The file is there only when `state` is `completed`; otherwise call again with the same arguments.
    Lists return 100 rows at most; pass
    `next_offset` back as `offset` for the next page. Supply an optional plain
    `filename`, not a destination path. The configured output root determines
@@ -270,7 +270,8 @@ using current audio. Keep one idempotency key and poll the returned work.
 The output preserves loudness, uses an explicit `gap_ms`, and creates audio plus
 a manifest recording chosen takes, hashes, clip boundaries and settings origins.
 It compares speech takes; separately rendered environmental SFX are excluded.
-Use the returned artifact IDs with the checked downloader for delivery.
+Use the returned artifact IDs with `pandrator_download_artifact` for delivery.
+A file is there only when its `state` is `completed`; otherwise call again.
 
 ## Automatic timing repair and history (0.14.2)
 

@@ -477,7 +477,8 @@ immutable artifact into the approved output root, resumes a partial transfer
 with HTTP Range, verifies size and SHA-256 metadata, and atomically publishes
 the completed file. It never returns the remote server's storage path. A large
 file keeps transferring after the answer (`state: "downloading"` with the bytes
-written so far); calling again with the same arguments waits for the rest.
+written so far). The file is there only when `state` is `completed`: otherwise
+call again with the same arguments to wait for the rest.
 
 ### End-to-end agent workflow
 
@@ -498,7 +499,8 @@ final variants,” the intended sequence is:
 8. create and execute one `pandrator_plan_export_variant` per requested output;
    export variants run directly from the selected completed generation run and
    assemble that run first only when the requested audio mode requires it; then
-9. list the resulting artifacts and download each requested deliverable.
+9. list the resulting artifacts and download each requested deliverable,
+   calling again until its `state` is `completed`.
 
 Service, model, and voice names mentioned by a user are preferences or
 examples. The agent must match them against the live catalog and ask for a

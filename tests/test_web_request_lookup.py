@@ -16,6 +16,7 @@ from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.models import ApiIdempotency, utcnow
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.credentials import CredentialResolver
+from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.network_policy import NetworkPolicy, TargetMode
 from pandrator_mcp.targets import TargetProfile, TargetRegistry
 from tests.web_test_support import prepare_web_test_data_root
@@ -57,17 +58,16 @@ def _change(services, **values: Any) -> None:
             setattr(record, name, value)
 
 
-def test_the_sender_reads_the_stored_answer_and_nobody_else(web):
+def test_the_sender_learns_the_state_and_nobody_else(web):
     app, services, client, headers = web
     created = _create(client, headers)
     assert created.status_code == 201
 
     found = client.get(f"/api/v1/requests/{KEY}").get_json()
-    assert found["state"] == "completed"
-    assert found["status_code"] == 201
-    assert found["resource_id"] == created.get_json()["id"]
-    assert found["response"]["id"] == created.get_json()["id"]
-    assert found["age_seconds"] >= 0
+    assert set(found) == {"key", "state", "created_at", "expires_at"}
+    assert (found["key"], found["state"]) == (KEY, "completed")
+    assert found["created_at"] < found["expires_at"]
+    assert created.get_json()["id"] not in str(found)
 
     _token, raw = services.auth.create_api_token("Another reader", scopes=("app.read",))
     other = app.test_client().get(
@@ -75,7 +75,7 @@ def test_the_sender_reads_the_stored_answer_and_nobody_else(web):
     )
     assert other.status_code == 200
     assert other.get_json()["state"] == "unknown"
-    assert other.get_json()["response"] is None
+    assert other.get_json()["created_at"] is None
     assert app.test_client().get(f"/api/v1/requests/{KEY}").status_code == 401
     assert client.get("/api/v1/requests/short").status_code == 422
 
@@ -111,18 +111,6 @@ def test_running_stale_expired_and_reused_keys(web):
     assert client.get(f"/api/v1/requests/{KEY}").get_json()["state"] == "unknown"
 
 
-def test_the_answer_never_shows_more_than_the_original_and_receipts_show_nothing(web):
-    _app, services, client, headers = web
-    assert _create(client, headers).status_code == 201
-    _change(services, response_json={"id": "x", "base_url": "http://private.invalid"})
-    assert client.get(f"/api/v1/requests/{KEY}").get_json()["response"] == {"id": "x"}
-
-    _change(services, operation_id="executeProjectOperation", response_json={"id": "x"})
-    found = client.get(f"/api/v1/requests/{KEY}").get_json()
-    assert found["state"] == "completed"
-    assert found["response"] is None
-
-
 class _LosingSession(requests.Session):
     """Send requests to the Flask application, losing the answer to each write."""
 
@@ -137,13 +125,15 @@ class _LosingSession(requests.Session):
 
     def request(self, method: str, url: str, **kwargs: Any):
         self.writes += 1
-        self.client.open(
+        answer = self.client.open(
             urlsplit(url).path,
             method=method,
             data=kwargs["data"],
             headers={**kwargs["headers"], **self.csrf},
         )
-        raise requests.exceptions.ReadTimeout("The answer was lost.")
+        if self.writes == 1:
+            raise requests.exceptions.ReadTimeout("The answer was lost.")
+        return _Response(answer)
 
 
 class _Response:
@@ -158,8 +148,7 @@ class _Response:
         pass
 
 
-def test_a_session_whose_creation_answer_was_lost_is_returned_to_the_assistant(web):
-    app, services, client, headers = web
+def _application(app, client, headers):
     origin = "http://127.0.0.1:8097"
     registry = TargetRegistry(
         [TargetProfile(name="local", mode=TargetMode.LOCAL_MANAGED, workspace="C:/Pandrator")],
@@ -173,6 +162,12 @@ def test_a_session_whose_creation_answer_was_lost_is_returned_to_the_assistant(w
         session=session,
         local_bootstrap=lambda _target, _session: headers["X-CSRF-Token"],
     )
+    return application, session
+
+
+def test_a_session_whose_creation_answer_was_lost_is_returned_to_the_assistant(web):
+    app, services, client, headers = web
+    application, session = _application(app, client, headers)
 
     result = application._request_json(
         "/api/v1/sessions",
@@ -182,5 +177,22 @@ def test_a_session_whose_creation_answer_was_lost_is_returned_to_the_assistant(w
     )
 
     assert result["name"] == "Lost answer"
-    assert session.writes == 1
+    assert session.writes == 2
     assert [row.id for row in services.sessions.list() if row.name == "Lost answer"] == [result["id"]]
+
+
+def test_a_key_used_again_with_other_arguments_never_gives_the_other_answer(web):
+    app, services, client, headers = web
+    assert _create(client, headers).status_code == 201
+    application, _session = _application(app, client, headers)
+
+    with pytest.raises(PandratorMcpError) as refused:
+        application._request_json(
+            "/api/v1/sessions",
+            method="POST",
+            body={"name": "Another", "workflow_kind": "audiobook"},
+            idempotency_key=KEY,
+        )
+
+    assert refused.value.code == "idempotency_conflict"
+    assert [row.name for row in services.sessions.list()] == ["Lookup"]

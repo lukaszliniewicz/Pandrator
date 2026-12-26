@@ -28,7 +28,6 @@ def register_request_lookup_routes(app, context: RouteContext) -> None:
                     db_session,
                     principal=principal,
                     idempotency_key=idempotency_key,
-                    view=request.args.get("view", "full"),
                 )
         except ValueError as error:
             return guards.error_response("validation_error", str(error), 422)

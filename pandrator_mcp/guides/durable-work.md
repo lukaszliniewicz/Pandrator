@@ -108,8 +108,11 @@ Canceling running work still waits for the worker to acknowledge the request.
 
 `application_response_timeout` means the app did not reply within the transport
 deadline. When a keyed write loses its answer, MCP first looks the key up for up
-to 12 seconds (10 after a two-minute wait) and returns the stored answer if the
-request has finished; otherwise the error's `lookup` detail says what it found.
+to 12 seconds (10 after a two-minute wait). The lookup says only whether the
+request is running, completed or unknown. For a completed one MCP sends the same
+request with the same key once more, within the same time: Pandrator checks the
+current access and the arguments and returns its stored answer, or refuses.
+Otherwise the error's `lookup` detail says what was found.
 A mutation may still have committed. Follow the returned recovery
 actions: inspect current state and replay the exact request with the same
 idempotency key when supported. Never invent a new key or assume failure means
@@ -133,7 +136,8 @@ that reservation expires.
 Comparison export queues `export.comparison` and publishes audio plus an ordered
 take/checksum manifest. It does not synthesize or alter active audio selections.
 Download the returned audio and manifest artifacts rather than requesting raw
-queue payloads or embedding audio in status responses.
+queue payloads or embedding audio in status responses. A downloaded file is there
+only when `state` is `completed`; otherwise call the download again.
 
 ## Passive dispatch runs
 

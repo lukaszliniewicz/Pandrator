@@ -56,11 +56,24 @@ _DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS = 120.0
 # Longer than the application waits for its database (30 s), so that a blocked
 # change gets the application's own answer in place of an unknown outcome.
 _WRITE_REQUEST_TIMEOUT_SECONDS = 45.0
-# A keyed write whose answer was lost is looked up for this long before its
-# outcome is reported as unknown, and for less after an already long wait. With
-# the write itself it stays under the minute many hosts allow a tool.
+# A keyed write whose answer was lost is looked up, and sent once more when the
+# application says it was completed, for this long before its outcome is
+# reported as unknown, and for less after an already long wait. With the write
+# itself it stays under the minute many hosts allow a tool.
 _OUTCOME_LOOKUP_SECONDS = 12.0
 _OUTCOME_LOOKUP_AFTER_LONG_WRITE_SECONDS = 10.0
+# What a completed write that is sent again may meet without this saying
+# anything about the write itself.
+_ANSWER_STILL_MISSING = frozenset(
+    {
+        "application_response_timeout",
+        "application_unavailable",
+        "downstream_unavailable",
+        "rate_limited",
+        "revision_conflict",
+        "state_conflict",
+    }
+)
 _LONG_WRITE_SECONDS = 120.0
 _OUTCOME_LOOKUP_INTERVAL_SECONDS = 2.0
 # Failures of a lookup that a later attempt can outlast.
@@ -275,14 +288,7 @@ def _unmodelled_conflict(downstream: dict[str, Any], status_code: int) -> Pandra
 def _lookup_details(found: dict[str, Any] | None) -> dict[str, Any]:
     """Say in an error's details what looking up a lost write found."""
 
-    if found is None:
-        return {}
-    state = found.get("state")
-    lookup = {"state": "completed" if state == "done_without_answer" else state}
-    for name in ("status_code", "resource_id", "earlier_request"):
-        if found.get(name) is not None:
-            lookup[name] = found[name]
-    return {"lookup": lookup}
+    return {} if found is None else {"lookup": {"state": found.get("state")}}
 
 
 def _raise_for_response(
@@ -445,6 +451,7 @@ class ApplicationClient(
         request_timeout_seconds: float | None = None,
         request_timeout_limit_seconds: float = _DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS,
         _allow_local_retry: bool = True,
+        _recover_lost_answer: bool = True,
     ) -> dict[str, Any]:
         method = str(method or "GET").upper()
         is_read = method in {"GET", "HEAD"} or read_only_operation
@@ -546,7 +553,26 @@ class ApplicationClient(
             else {}
         )
         request_auth_generation = 0
-        sent_at: float | None = None
+        sent = False
+
+        def replay(remaining_seconds: float) -> dict[str, Any]:
+            # The same request with the same key: the application checks the
+            # current access and the payload, then returns its stored answer.
+            return self._request_json(
+                path,
+                method=method,
+                read_only_operation=read_only_operation,
+                authenticated=authenticated,
+                parameters=parameters,
+                body=body,
+                idempotency_key=idempotency_key,
+                if_match_revision=if_match_revision,
+                maximum_body_bytes=maximum_body_bytes,
+                request_timeout_seconds=remaining_seconds,
+                request_timeout_limit_seconds=request_timeout_limit_seconds,
+                _recover_lost_answer=False,
+            )
+
         try:
             with self._session_lock:
                 url = self._url(target, path)
@@ -600,7 +626,7 @@ class ApplicationClient(
                         "verify": verify,
                         "proxies": proxies,
                     }
-                    sent_at = time.monotonic()
+                    sent = True
                     if method == "GET":
                         response = self.session.get(
                             url,
@@ -647,12 +673,10 @@ class ApplicationClient(
             ) from error
         except requests.exceptions.Timeout as error:
             found = None
-            if not is_read and idempotency_key is not None and sent_at is not None:
-                found = self._look_up_outcome(
-                    idempotency_key, parameters, sent_at, request_timeout
-                )
-                if found is not None and found["state"] == "completed":
-                    return self._stored_outcome(found, retry_policy, retry_details)
+            if _recover_lost_answer and sent and not is_read and idempotency_key is not None:
+                answer, found = self._recover_lost_write(idempotency_key, request_timeout, replay)
+                if answer is not None:
+                    return answer
             raise PandratorMcpError(
                 "application_response_timeout",
                 (
@@ -669,12 +693,10 @@ class ApplicationClient(
             ) from error
         except requests.RequestException as error:
             found = None
-            if not is_read and idempotency_key is not None and sent_at is not None:
-                found = self._look_up_outcome(
-                    idempotency_key, parameters, sent_at, request_timeout
-                )
-                if found is not None and found["state"] == "completed":
-                    return self._stored_outcome(found, retry_policy, retry_details)
+            if _recover_lost_answer and sent and not is_read and idempotency_key is not None:
+                answer, found = self._recover_lost_write(idempotency_key, request_timeout, replay)
+                if answer is not None:
+                    return answer
             raise PandratorMcpError(
                 "application_unavailable",
                 "The Pandrator application is unavailable.",
@@ -710,6 +732,7 @@ class ApplicationClient(
                     request_timeout_seconds=request_timeout_seconds,
                     request_timeout_limit_seconds=request_timeout_limit_seconds,
                     _allow_local_retry=False,
+                    _recover_lost_answer=_recover_lost_answer,
                 )
             raise PandratorMcpError(
                 "authentication_required",
@@ -723,20 +746,19 @@ class ApplicationClient(
             )
         return payload
 
-    def _look_up_outcome(
+    def _recover_lost_write(
         self,
         idempotency_key: str,
-        parameters: dict[str, Any] | list[tuple[str, Any]] | None,
-        sent_at: float,
         write_timeout: float,
-    ) -> dict[str, Any] | None:
-        """Ask what became of a keyed write whose answer never arrived.
+        replay: Callable[[float], dict[str, Any]],
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """Get the answer of a keyed write whose answer never arrived.
 
-        Returns the last thing learnt, or None when this application cannot
-        say (an older one has no such route), so the caller reports the loss
-        as before. A "completed" answer is returned only when its request is
-        the one just sent: a stored answer older than this call belongs to an
-        earlier use of the same key.
+        Returns the answer, or None and the last thing learnt, so the caller
+        reports the loss. A completed request is sent once more in what is
+        left of the same budget. A refusal or another payload under the key is
+        raised. A changed revision is not: the write itself may have changed it,
+        and reporting a conflict would hide that it went through.
         """
 
         budget = (
@@ -744,14 +766,36 @@ class ApplicationClient(
             if write_timeout >= _LONG_WRITE_SECONDS
             else _OUTCOME_LOOKUP_SECONDS
         )
-        view = parameters.get("view") if isinstance(parameters, dict) else None
         deadline = time.monotonic() + budget
+        found = self._look_up_outcome(idempotency_key, deadline)
+        if found is None or found["state"] != "completed":
+            return None, found
+        remaining = deadline - time.monotonic()
+        # No request is given less than a second.
+        if remaining >= 1.0:
+            try:
+                return replay(remaining), found
+            except PandratorMcpError as error:
+                if error.code not in _ANSWER_STILL_MISSING:
+                    raise
+        return None, found
+
+    def _look_up_outcome(
+        self,
+        idempotency_key: str,
+        deadline: float,
+    ) -> dict[str, Any] | None:
+        """Ask until the deadline what became of a keyed write.
+
+        Returns the last thing learnt, or None when this application cannot
+        say (an older one has no such route).
+        """
+
         found: dict[str, Any] = {"state": "unreachable"}
         while True:
             try:
                 answer = self._request_json(
                     f"/api/v1/requests/{quote(idempotency_key, safe='')}",
-                    parameters={"view": view} if view else None,
                     request_timeout_seconds=min(
                         self.timeout_seconds, deadline - time.monotonic()
                     ),
@@ -764,32 +808,10 @@ class ApplicationClient(
                     return None
                 found = answer
                 if found["state"] == "completed":
-                    age = found.get("age_seconds")
-                    if not isinstance(age, (int, float)) or age > (
-                        time.monotonic() - sent_at + 0.05
-                    ):
-                        return {**found, "state": "unknown", "earlier_request": True}
-                    if found.get("response") is None:
-                        # Done, but the answer is not one the route stores.
-                        return {**found, "state": "done_without_answer"}
                     return found
             if deadline - time.monotonic() <= _OUTCOME_LOOKUP_INTERVAL_SECONDS:
                 return found
             time.sleep(_OUTCOME_LOOKUP_INTERVAL_SECONDS)
-
-    @staticmethod
-    def _stored_outcome(
-        found: dict[str, Any],
-        retry_policy: str,
-        retry_details: dict[str, Any],
-    ) -> dict[str, Any]:
-        """Turn a looked-up answer into what the lost response would have been."""
-
-        payload = found["response"]
-        _raise_for_response(
-            int(found.get("status_code") or 200), payload, retry_policy, retry_details
-        )
-        return payload
 
     def _request_binary_json(
         self,

@@ -219,7 +219,12 @@ def test_membership_loss_precedes_settings_receipt_replay(design):
     response = f.users.alice.put(path, **options)
     assert response.status_code == 404
     assert response.headers.get("Idempotency-Replayed") != "true"
+    assert "Kore" not in response.get_data(as_text=True)
     assert counts(f) == before
+    # The lookup still says that it was done, and nothing of what it answered.
+    found = body(f.users.alice.get("/api/v1/requests/settings-membership-replay"))
+    assert set(found) == {"key", "state", "created_at", "expires_at"}
+    assert found["state"] == "completed"
 
 
 def test_membership_loss_after_preparation_blocks_run_commit(design, monkeypatch):

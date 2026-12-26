@@ -26371,6 +26371,7 @@
     },
     "/api/v1/requests/{idempotencyKey}": {
       "get": {
+        "description": "Says only whether one of the caller's keyed requests is running, completed or unknown. To get the answer of a completed request, send the same request with the same Idempotency-Key again: current access and the payload are checked before the stored answer is returned.",
         "operationId": "getRequestOutcome",
         "parameters": [
           {
@@ -26382,18 +26383,6 @@
               "minLength": 8,
               "type": "string"
             }
-          },
-          {
-            "in": "query",
-            "name": "view",
-            "required": false,
-            "schema": {
-              "enum": [
-                "full",
-                "compact"
-              ],
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -26402,24 +26391,22 @@
               "application/json": {
                 "schema": {
                   "properties": {
-                    "age_seconds": {
-                      "type": [
-                        "number",
-                        "null"
-                      ]
-                    },
-                    "resource_id": {
+                    "created_at": {
+                      "format": "date-time",
                       "type": [
                         "string",
                         "null"
                       ]
                     },
-                    "response": {
-                      "additionalProperties": true,
+                    "expires_at": {
+                      "format": "date-time",
                       "type": [
-                        "object",
+                        "string",
                         "null"
                       ]
+                    },
+                    "key": {
+                      "type": "string"
                     },
                     "state": {
                       "enum": [
@@ -26428,20 +26415,13 @@
                         "unknown"
                       ],
                       "type": "string"
-                    },
-                    "status_code": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ]
                     }
                   },
                   "required": [
+                    "key",
                     "state",
-                    "status_code",
-                    "resource_id",
-                    "response",
-                    "age_seconds"
+                    "created_at",
+                    "expires_at"
                   ],
                   "type": "object"
                 }

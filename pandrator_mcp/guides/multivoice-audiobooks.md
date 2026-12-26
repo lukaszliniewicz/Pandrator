@@ -121,7 +121,7 @@ preview remains a separate check when needed.
 Review the selected plan and generate it. Retain the returned work ID and use
 `pandrator_get_work(wait_for="terminal", wait_seconds=25)` when the transport
 permits. The server caps every wait at 25 seconds by default, so poll again
-while the result reports `timed_out`. Assemble the selected completed takes, then export and download the
+while the result reports `timed_out`. Assemble the selected completed takes, then export and download (`pandrator_download_artifact`; the file is there only when `state` is `completed`, so call again otherwise) the
 requested result. Generation, assembly, and export are distinct outcomes.
 
 If delivery analysis is wanted, run it after accepting speaker structure. Qwen

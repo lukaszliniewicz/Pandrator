@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.network_policy import TargetMode
 from pandrator_mcp.schemas.e2e import DownloadArtifactInput
@@ -37,8 +39,13 @@ class _Application:
             }
         }
 
-    def download_artifact(self, artifact_id, destination, **_kwargs):
+    _sha256_path = staticmethod(ApplicationClient._sha256_path)
+
+    def download_artifact(self, artifact_id, destination, **kwargs):
         self.started += 1
+        if destination.is_file():
+            # The client's own check of a file that is already there.
+            return ApplicationClient._download_claimed(self, artifact_id, destination, **kwargs)
         partial = destination.with_name(f".{destination.name}.part")
         partial.write_bytes(CONTENT[:2])
         assert self.release.wait(10)
@@ -114,3 +121,28 @@ def test_only_four_downloads_run_and_one_file_name_has_one(setup):
     assert taken.value.code == "state_conflict"
     application.release.set()
     assert _download(runtime, filename="0.mp4", wait_seconds=10)["state"] == "completed"
+
+
+def _finish_uncollected(runtime, application):
+    assert _download(runtime)["state"] == "downloading"
+    application.release.set()
+    (transfer,) = e2e._transfers._by_destination.values()
+    transfer.thread.join(10)
+    return Path(transfer.destination)
+
+
+def test_a_file_changed_before_its_completion_is_collected_is_refused(setup):
+    runtime, application = setup
+    path = _finish_uncollected(runtime, application)
+    path.write_bytes(b"other content")
+    with pytest.raises(PandratorMcpError) as changed:
+        _download(runtime, wait_seconds=10)
+    assert changed.value.code == "revision_conflict"
+
+
+def test_a_touched_file_with_the_same_content_is_still_completed(setup):
+    runtime, application = setup
+    path = _finish_uncollected(runtime, application)
+    os.utime(path, ns=(1, 1))
+    done = _download(runtime, wait_seconds=10)
+    assert (done["state"], done["reused"]) == ("completed", True)

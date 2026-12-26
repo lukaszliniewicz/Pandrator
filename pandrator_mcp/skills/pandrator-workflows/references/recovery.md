@@ -41,7 +41,9 @@ Do not trigger recursive repair on child runs or combine it with regroup.
 ## Lost response or reload
 
 An HTTP/MCP timeout does not prove rejection. MCP looks a keyed write up before
-reporting it, and the error's `lookup` detail says what it found. Retain and reuse the same
+reporting it, and sends the same request with the same key once more when
+Pandrator says it was completed; the error's `lookup` detail says what it found.
+Retain and reuse the same
 idempotency key for the same request. Inspect its saved work handle, or list
 recent work scoped to the session and `generation.admit`/`generation.run`, before
 starting another attempt. Never generate a fresh key solely because a request

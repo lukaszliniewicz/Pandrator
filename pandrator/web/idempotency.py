@@ -17,22 +17,9 @@ from sqlalchemy.orm import Session
 from .auth import Principal
 from .credentials import SecretRedactor
 from .database import Database
-from .generation_history_reads import project_generation_run
 from .models import ApiIdempotency, utcnow
-from .project_settings_policy import public_project_settings
 
 _KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
-
-# These operations store only the identity of what they made, and build their
-# answer from it on every replay, so the stored value is not the answer.
-_RECEIPT_ONLY_OPERATIONS = frozenset(
-    {
-        "previewProjectOperation",
-        "executeProjectOperation",
-        "cancelProjectOperation",
-        "createQuickTranscription",
-    }
-)
 
 
 class IdempotencyError(RuntimeError):
@@ -177,13 +164,14 @@ class IdempotencyService:
         *,
         principal: Principal,
         idempotency_key: object,
-        view: str = "full",
     ) -> dict[str, Any]:
         """Say what became of one of this principal's keyed requests.
 
-        Read only. A key that names no request, an expired one, or more than
-        one request (the same key used for two different operations) is
-        "unknown": no answer can then be attributed to a particular request.
+        Read only, and nothing of the request or its answer: the caller sends
+        the same request with the same key again for that, so the current
+        access and the payload are checked. A key that names no request, an
+        expired one, or more than one request (the same key used for two
+        different operations) is "unknown".
         """
         key = self.validate_key(idempotency_key)
         now = utcnow()
@@ -200,34 +188,25 @@ class IdempotencyService:
             if _aware(record.expires_at) > now
         ]
         answer: dict[str, Any] = {
+            "key": key,
             "state": "unknown",
-            "status_code": None,
-            "resource_id": None,
-            "response": None,
-            "age_seconds": None,
+            "created_at": None,
+            "expires_at": None,
         }
         if len(records) != 1:
             return answer
         record = records[0]
-        age = max(0.0, (now - _aware(record.created_at)).total_seconds())
+        state = "completed"
         if record.state not in {"completed", "failed"}:
             # A stale reservation without a resource is run again on retry.
-            if record.resource_id or age < self.in_progress_minutes * 60:
-                answer.update(state="running", resource_id=record.resource_id, age_seconds=age)
-            return answer
-        response: Any = None
-        if record.operation_id not in _RECEIPT_ONLY_OPERATIONS:
-            # The routes apply these projections when they answer, so the
-            # stored value must not show more than the original answer did.
-            response = public_project_settings(record.response_json or {})
-            if record.operation_id == "startGenerationRun" and view == "compact":
-                response = project_generation_run(response, view=view)
+            stale_after = _aware(record.created_at) + timedelta(minutes=self.in_progress_minutes)
+            if not record.resource_id and stale_after <= now:
+                return answer
+            state = "running"
         answer.update(
-            state="completed",
-            status_code=int(record.status_code or 200),
-            resource_id=record.resource_id,
-            response=response,
-            age_seconds=age,
+            state=state,
+            created_at=_aware(record.created_at).isoformat(),
+            expires_at=_aware(record.expires_at).isoformat(),
         )
         return answer
 

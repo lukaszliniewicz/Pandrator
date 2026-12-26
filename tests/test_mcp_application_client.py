@@ -100,17 +100,19 @@ class RaisingSession(requests.Session):
 
 
 class LostAnswerSession(requests.Session):
-    """A write whose answer is lost, followed by the given lookup answers."""
+    """A write whose answer is lost, the lookups after it, and any replays."""
 
     def __init__(
         self,
         error: requests.RequestException,
         lookups: list[FakeResponse | requests.RequestException],
+        replays: list[FakeResponse | requests.RequestException] | None = None,
     ) -> None:
         super().__init__()
         self.error = error
         self.lookups = lookups
-        self.writes: list[str] = []
+        self.replays = replays or []
+        self.writes: list[dict[str, Any]] = []
         self.reads: list[dict[str, Any]] = []
 
     def get(self, url: str, **kwargs: Any) -> FakeResponse:
@@ -121,8 +123,13 @@ class LostAnswerSession(requests.Session):
         return answer
 
     def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:
-        self.writes.append(url)
-        raise self.error
+        self.writes.append({"method": method, "url": url, **kwargs})
+        if len(self.writes) == 1:
+            raise self.error
+        answer = self.replays.pop(0)
+        if isinstance(answer, requests.RequestException):
+            raise answer
+        return answer
 
 
 class FakeClock:
@@ -138,17 +145,10 @@ class FakeClock:
         self.slept += seconds
 
 
-def lookup_answer(state: str, **fields: Any) -> FakeResponse:
+def lookup_answer(state: str) -> FakeResponse:
     return FakeResponse(
         200,
-        {
-            "state": state,
-            "status_code": None,
-            "resource_id": None,
-            "response": None,
-            "age_seconds": None,
-            **fields,
-        },
+        {"key": "lost-answer:1", "state": state, "created_at": None, "expires_at": None},
     )
 
 
@@ -1169,7 +1169,7 @@ class ApplicationClientTests(unittest.TestCase):
                 **kwargs,
             )
 
-    def test_a_lost_answer_is_looked_up_and_returned_as_the_result(self):
+    def test_a_completed_lost_write_is_sent_once_more_with_the_same_key(self):
         stored = {"id": "job-1"}
         for error in (
             requests.exceptions.Timeout("late"),
@@ -1182,74 +1182,80 @@ class ApplicationClientTests(unittest.TestCase):
                     lookup_answer("unknown"),
                     requests.exceptions.ConnectionError("still away"),
                     lookup_answer("running"),
-                    lookup_answer(
-                        "completed", status_code=202, response=stored, age_seconds=0.0
-                    ),
+                    lookup_answer("completed"),
                 ],
+                [FakeResponse(202, stored)],
             )
             with self.subTest(error=type(error).__name__):
                 self.assertEqual(stored, self._lost_write(session, clock))
-                self.assertEqual(1, len(session.writes))
-                self.assertEqual(4, len(session.reads))
+                self.assertEqual(2, len(session.writes))
+                first, second = session.writes
+                for name in ("method", "url", "data", "params"):
+                    self.assertEqual(first[name], second[name])
+                self.assertEqual(
+                    first["headers"]["Idempotency-Key"], second["headers"]["Idempotency-Key"]
+                )
+                # Six seconds of lookups are spent; the replay has the rest.
+                self.assertEqual(6.0, clock.slept)
+                self.assertEqual(6.0, second["timeout"])
                 self.assertTrue(
                     session.reads[0]["url"].endswith("/api/v1/requests/lost-answer%3A1")
                 )
-                self.assertEqual(6.0, clock.slept)
 
-    def test_a_stored_refusal_is_raised_as_that_refusal(self):
-        refusal = {"error": {"code": "session_busy", "message": "The session is busy."}}
+    def test_a_refusal_or_conflict_met_by_the_replay_is_raised(self):
+        for code, status in (("idempotency_conflict", 409), ("session_busy", 409)):
+            session = LostAnswerSession(
+                requests.exceptions.Timeout("late"),
+                [lookup_answer("completed")],
+                [FakeResponse(status, {"error": {"code": code, "message": "Refused."}})],
+            )
+            with self.subTest(code=code):
+                with self.assertRaises(PandratorMcpError) as refused:
+                    self._lost_write(session, FakeClock())
+                self.assertEqual(code, refused.exception.code)
         session = LostAnswerSession(
             requests.exceptions.Timeout("late"),
-            [lookup_answer("completed", status_code=409, response=refusal, age_seconds=0.0)],
+            [lookup_answer("completed")],
+            [FakeResponse(404, {})],
         )
-        with self.assertRaises(PandratorMcpError) as refused:
+        with self.assertRaises(PandratorMcpError) as gone:
             self._lost_write(session, FakeClock())
-        self.assertEqual("session_busy", refused.exception.code)
-        self.assertIn("The session is busy.", str(refused.exception))
+        self.assertEqual("not_found", gone.exception.code)
+
+    def test_a_replay_that_gets_no_answer_stays_an_unknown_outcome(self):
+        moved_on = {"error": {"code": "revision_conflict", "message": "It changed."}}
+        for failure in (
+            requests.exceptions.Timeout("late again"),
+            requests.exceptions.ConnectionError("dropped again"),
+            FakeResponse(409, moved_on),
+            FakeResponse(429, {}),
+        ):
+            session = LostAnswerSession(
+                requests.exceptions.Timeout("late"), [lookup_answer("completed")], [failure]
+            )
+            with self.subTest(failure=type(failure).__name__):
+                with self.assertRaises(PandratorMcpError) as unknown:
+                    self._lost_write(session, FakeClock())
+                self.assertEqual("application_response_timeout", unknown.exception.code)
+                self.assertIn("outcome is unknown", str(unknown.exception))
+                self.assertEqual({"state": "completed"}, unknown.exception.details["lookup"])
+                # Sent once, and once again: the replay looks nothing up.
+                self.assertEqual((2, 1), (len(session.writes), len(session.reads)))
 
     def test_an_unsettled_lookup_keeps_the_unknown_outcome_and_says_what_it_found(self):
         for timeout_seconds, budget in ((45.0, 12.0), (120.0, 10.0)):
             clock = FakeClock()
             session = LostAnswerSession(
-                requests.exceptions.Timeout("late"),
-                [lookup_answer("running", resource_id="job-9")],
+                requests.exceptions.Timeout("late"), [lookup_answer("running")]
             )
             with self.subTest(timeout=timeout_seconds):
                 with self.assertRaises(PandratorMcpError) as unknown:
                     self._lost_write(session, clock, request_timeout_seconds=timeout_seconds)
                 self.assertEqual("application_response_timeout", unknown.exception.code)
-                self.assertEqual(
-                    {"state": "running", "resource_id": "job-9"},
-                    unknown.exception.details["lookup"],
-                )
+                self.assertEqual({"state": "running"}, unknown.exception.details["lookup"])
+                self.assertEqual(1, len(session.writes))
                 self.assertLessEqual(clock.slept, budget)
                 self.assertGreaterEqual(clock.slept, budget - 2.0)
-
-    def test_an_answer_from_an_earlier_request_with_the_key_is_not_taken(self):
-        session = LostAnswerSession(
-            requests.exceptions.Timeout("late"),
-            [
-                lookup_answer(
-                    "completed", status_code=202, response={"id": "old"}, age_seconds=900.0
-                )
-            ],
-        )
-        with self.assertRaises(PandratorMcpError) as unknown:
-            self._lost_write(session, FakeClock())
-        self.assertEqual("unknown", unknown.exception.details["lookup"]["state"])
-        self.assertTrue(unknown.exception.details["lookup"]["earlier_request"])
-
-    def test_a_completed_request_without_a_stored_answer_stays_an_unknown_outcome(self):
-        session = LostAnswerSession(
-            requests.exceptions.Timeout("late"),
-            [lookup_answer("completed", status_code=201, resource_id="op-1", age_seconds=0.0)],
-        )
-        with self.assertRaises(PandratorMcpError) as unknown:
-            self._lost_write(session, FakeClock())
-        self.assertEqual(
-            {"state": "completed", "status_code": 201, "resource_id": "op-1"},
-            unknown.exception.details["lookup"],
-        )
 
     def test_a_server_that_is_getting_ready_is_reported_as_such(self):
         origin = "http://127.0.0.1:8097"

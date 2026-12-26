@@ -1405,8 +1405,8 @@ def build_server(runtime: McpRuntime):
     ) -> dict[str, Any]:
         """Resume and verify one immutable artifact without exposing server paths.
 
-        A large file keeps transferring after the answer: call again with the
-        same arguments while state is downloading.
+        A large file keeps transferring after the answer. The file is there only
+        when state is completed: otherwise call again with the same arguments.
         """
 
         return _call_with_input_factory(

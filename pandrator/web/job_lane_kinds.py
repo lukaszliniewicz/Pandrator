@@ -1,15 +1,15 @@
 """Job kinds that the worker lanes and the session fence treat specially.
 
-The sets, and the rule for which queued job the main lane takes first, live in
-this leaf module so the worker loop, the fence in ``JobQueue``, the enqueuers
-and the work projection read one definition. ``job_handler_domains``
+The sets and limits live in this leaf module so the worker loop, the claim
+order and fence in ``JobQueue``, the enqueuers and the work projection read
+one definition. ``job_handler_domains``
 re-exports them as the domain registration's public names.
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 # Jobs a person waits on briefly. Each worker process also runs a lane that
 # claims only these, so an export never queues behind a long generation in
@@ -58,16 +58,3 @@ QUICK_OVERTAKE_LIMIT = timedelta(minutes=15)
 def is_quick_selection(named_segment_ids: Collection[str] | None) -> bool:
     return 0 < len(named_segment_ids or ()) <= QUICK_PASSAGE_LIMIT
 
-
-def main_claim_rank(
-    *, quick: bool, created_at: datetime, behind_own_session: bool, now: datetime
-) -> int:
-    """Where a queued job stands before age is compared; lower goes first.
-
-    ``JobQueue._next_claimable_job_id`` spells the same rule in SQL.
-    ``behind_own_session`` says that older work of its session is unfinished,
-    which a quick job never overtakes.
-    """
-    if created_at <= now - QUICK_OVERTAKE_LIMIT:
-        return 0
-    return 1 if quick and not behind_own_session else 2
