@@ -33,7 +33,7 @@ class MemorySupervisor(ProcessSupervisor):
     def spec(self, service_id):
         return self.specs.get(service_id)
 
-    def snapshot(self):
+    def snapshot(self, *, wait_seconds=-1):
         return [
             ManagedService(
                 id=key,
@@ -50,7 +50,7 @@ class MemorySupervisor(ProcessSupervisor):
             for key in self.specs
         ]
 
-    def start(self, service_id):
+    def start(self, service_id, **_options):
         self.calls.append(("start", service_id))
         if self.fail == service_id:
             raise RuntimeError("fixture worker failed")
@@ -340,6 +340,7 @@ def test_startup_journal_accepts_legacy_and_current_capacity(tmp_path, legacy, c
 def test_install_startup_starts_all_selected_workers(tmp_path, count):
     from contextlib import nullcontext
 
+    from pandrator_manager.context import CancellationToken
     from pandrator_manager.models import TaskSpec
     from pandrator_manager.operations.handlers import FilesystemTaskHandler
 
@@ -357,6 +358,7 @@ def test_install_startup_starts_all_selected_workers(tmp_path, count):
         operation=SimpleNamespace(id="fixture"),
         plan=SimpleNamespace(desired={}),
         prior_results={},
+        cancellation=CancellationToken(),
     )
     task = TaskSpec(id="start", kind="start_application", label="fixture", component_id="pandrator")
     handler = FilesystemTaskHandler()

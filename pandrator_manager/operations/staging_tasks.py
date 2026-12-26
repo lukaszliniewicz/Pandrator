@@ -50,7 +50,7 @@ from ..failures import RETRY_DELAYS, is_transient, name_download
 from ..models import TaskSpec
 from ..planning import _approximate_size
 from ..processes.runner import CommandRunner, CommandSpec
-from ..runtime_specs import python_command
+from ..runtime_specs import application_pixi_environment, python_command
 from ..tls import select_ca_bundle
 from .contracts import OperationTaskContext, UnsupportedTask
 from .source_tasks import ComponentSourceTasks
@@ -628,6 +628,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
         active_slot = active_component_path(execution.context.layout, definition.id)
         reused_models: dict[str, str] = {}
         model_installer_environment = {
+            **application_pixi_environment(execution.context.layout),
             "SSL_CERT_FILE": str(select_ca_bundle(execution.context.environment).path)
         }
         for index, package in enumerate(installed, 1):

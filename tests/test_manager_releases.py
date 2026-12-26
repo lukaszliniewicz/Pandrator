@@ -167,7 +167,7 @@ class _ReleaseSupervisor(ProcessSupervisor):
         self.database = database
         self.fail_new_health = fail_new_health
 
-    def snapshot(self):
+    def snapshot(self, *, wait_seconds=-1):
         return [
             ManagedService(
                 id=service_id,
@@ -201,7 +201,7 @@ class _ReleaseSupervisor(ProcessSupervisor):
             service_key=service_id,
         )
 
-    def start(self, service_id):
+    def start(self, service_id, **_options):
         spec = self.specs[service_id]
         expected = spec.readiness.expected_json.get("version")
         if service_id == "pandrator.api" and expected and self.fail_new_health:

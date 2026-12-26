@@ -280,8 +280,8 @@ class ApplicationRecoveryTests(unittest.TestCase):
         ready_order = []
         start_one = self.supervisor._start_one
 
-        def record_ready(spec):
-            service = start_one(spec)
+        def record_ready(spec, **options):
+            service = start_one(spec, **options)
             ready_order.append(spec.service_id)
             return service
 
@@ -306,10 +306,10 @@ class ApplicationRecoveryTests(unittest.TestCase):
         operation = self._submit(OperationKind.INSTALL)
         start = self.supervisor.start
 
-        def fail_mcp(service_id):
+        def fail_mcp(service_id, **options):
             if service_id == PANDRATOR_MCP_SERVICE:
                 raise RuntimeError("injected optional MCP launch failure")
-            return start(service_id)
+            return start(service_id, **options)
 
         with mock.patch.object(self.supervisor, "start", side_effect=fail_mcp):
             self._engine(self.application, self.supervisor)._execute(operation.id)
@@ -329,8 +329,8 @@ class ApplicationRecoveryTests(unittest.TestCase):
         operation = self._submit(OperationKind.INSTALL)
         start = self.supervisor.start
 
-        def fail_after_core_start(service_id):
-            start(service_id)
+        def fail_after_core_start(service_id, **options):
+            start(service_id, **options)
             self._capture(self.supervisor)
             raise RuntimeError("injected core launch failure")
 
@@ -542,8 +542,8 @@ class ApplicationRecoveryTests(unittest.TestCase):
         start = supervisor.start
         restored_api = []
 
-        def cut_after_old_api(service_id):
-            service = start(service_id)
+        def cut_after_old_api(service_id, **options):
+            service = start(service_id, **options)
             if service_id == PANDRATOR_API_SERVICE:
                 runtime = supervisor._runtime[service_id]
                 self.assertEqual(runtime.spec.cwd, str(self.original_slot))
@@ -608,10 +608,10 @@ class ApplicationRecoveryTests(unittest.TestCase):
         application.store.request_cancellation(operation.id)
         start = supervisor.start
 
-        def fail_old_worker(service_id):
+        def fail_old_worker(service_id, **options):
             if service_id == PANDRATOR_WORKER_SERVICE:
                 raise RuntimeError("injected old worker restoration failure")
-            return start(service_id)
+            return start(service_id, **options)
 
         with mock.patch.object(supervisor, "start", side_effect=fail_old_worker):
             engine._execute(operation.id)

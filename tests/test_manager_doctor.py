@@ -23,7 +23,7 @@ class _DiagnosticSupervisor:
     def __init__(self, services):
         self.services = list(services)
 
-    def snapshot(self):
+    def snapshot(self, *, wait_seconds=-1):
         return [service.model_copy(deep=True) for service in self.services]
 
 

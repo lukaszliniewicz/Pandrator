@@ -79,6 +79,18 @@ class CancellationToken:
             raise CancellationRequested()
 
 
+class DirectStartSignal(CancellationToken):
+    """Ends a start outside an operation: on request, or when the Manager closes."""
+
+    def __init__(self, closing: threading.Event) -> None:
+        super().__init__()
+        self._closing = closing
+
+    @property
+    def requested(self) -> bool:
+        return self._closing.is_set() or super().requested
+
+
 def _resolved(path: str | os.PathLike[str]) -> Path:
     return Path(path).expanduser().resolve(strict=False)
 

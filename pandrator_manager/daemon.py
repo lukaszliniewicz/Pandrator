@@ -28,7 +28,7 @@ from .api import create_api
 from .application import ManagerApplication, create_application
 from .auth import ensure_client_secret, protect_path
 from .components.slots import active_component_path
-from .context import WorkspaceLayout
+from .context import DirectStartSignal, WorkspaceLayout
 from .models import (
     ConnectionDescriptor,
     DesiredComponentState,
@@ -497,7 +497,9 @@ def run_daemon(
             with application.lifecycle_lock:
                 if api_shutdown.is_set():
                     return
-                failures = supervisor.restore_desired()
+                failures = supervisor.restore_desired(
+                    cancellation=DirectStartSignal(api_shutdown)
+                )
                 for service_id, message in failures.items():
                     logging.error(
                         "Could not restore desired managed service %s: %s",

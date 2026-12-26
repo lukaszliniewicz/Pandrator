@@ -37,7 +37,7 @@ from .preflight import long_for_windows
 from .releases.bundles import validate_release_bundle
 from .state import ManagerStore
 from .state.migrations import MIGRATIONS
-from .supervisor import ProcessSupervisor
+from .supervisor import READ_WAIT_SECONDS, ProcessSupervisor
 from .tls import CA_ENVIRONMENT_KEYS, select_ca_bundle
 
 _STALE_TRANSACTION_SECONDS = 24 * 60 * 60
@@ -517,7 +517,7 @@ class ManagerDoctor:
                 "Live supervisor diagnostics are unavailable in offline mode.",
             )
             return
-        services = self.supervisor.snapshot()
+        services = self.supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)
         if not services:
             yield _check(
                 "service.supervisor",

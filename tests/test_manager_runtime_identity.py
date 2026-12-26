@@ -228,7 +228,9 @@ class RuntimeIdentityAdmissionTests(unittest.TestCase):
             ) as actions,
         ):
             for action in ("start", "stop", "restart"):
-                actions[action].side_effect = services_by_id.__getitem__
+                actions[action].side_effect = (
+                    lambda service_id, **_options: services_by_id[service_id]
+                )
                 with self.subTest(action=action):
                     response = self.post_action(action, [])
                     self.assertEqual(200, response.status_code)
@@ -237,8 +239,8 @@ class RuntimeIdentityAdmissionTests(unittest.TestCase):
                         [item["id"] for item in response.get_json()["items"]],
                     )
                     self.assertEqual(
-                        [mock.call(service_id) for service_id in service_ids],
-                        actions[action].call_args_list,
+                        service_ids,
+                        [call.args[0] for call in actions[action].call_args_list],
                     )
                     actions[action].reset_mock()
 

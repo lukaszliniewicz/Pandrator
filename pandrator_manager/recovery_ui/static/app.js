@@ -346,6 +346,23 @@ async function establishBrowserSession() {
   renderBrowserSession(payload);
 }
 
+/** The request got no answer at all: no connection, or it broke off. */
+const UNREACHABLE = "manager_unreachable";
+
+function unreachable(cause) {
+  const error = new Error("The Manager is not answering.", { cause });
+  error.code = UNREACHABLE;
+  return error;
+}
+
+async function send(path, options) {
+  try {
+    return await fetch(path, options);
+  } catch (cause) {
+    throw unreachable(cause);
+  }
+}
+
 async function requestJson(path, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
   const headers = new Headers(options.headers || {});
@@ -359,8 +376,12 @@ async function requestJson(path, options = {}) {
     }
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, { ...options, method, headers });
-  const payload = await response.json().catch(() => ({}));
+  const response = await send(path, { ...options, method, headers });
+  const payload = await response.json().catch((cause) => {
+    // An error page is not JSON; an answer that broke off is no answer.
+    if (cause instanceof SyntaxError && !response.ok) return {};
+    throw unreachable(cause);
+  });
   if (!response.ok) {
     const envelope = payload.error || {};
     const authenticationExpired =
@@ -2016,6 +2037,20 @@ function leftOutMessage(operation) {
     .join(" ");
 }
 
+function joinNames(names) {
+  return names.length > 1
+    ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+    : names[0] || "";
+}
+
+/** Whether an installation went on without an engine that failed. */
+function wentOnWithout(operation) {
+  return (
+    operation?.state === "succeeded" &&
+    Object.keys(operation.recovery?.left_out || {}).length > 0
+  );
+}
+
 function renderActivity() {
   const root = byId("activity");
   clear(root);
@@ -2093,11 +2128,9 @@ function renderActiveOperation() {
   document.body.classList.add("operation-running");
   byId("operation-title").textContent =
     operationTitles[activeOperation.kind] || stateLabel(activeOperation.kind);
-  const detail = activeOperation.recovery?.detail || "";
   byId("operation-detail").textContent =
-    detail || stateLabel(activeOperation.state);
+    activeOperation.recovery?.detail || stateLabel(activeOperation.state);
   byId("operation-progress").value = Number(activeOperation.progress || 0);
-  byId("operation-note").textContent = detail;
 }
 
 function focusActiveOperation() {
@@ -2118,6 +2151,42 @@ function failedTask() {
     .find((task) => task.error && Object.keys(task.error).length);
 }
 
+/** What the failure panel says about a failed operation. */
+function failureOf(operation) {
+  if (wentOnWithout(operation)) {
+    const leftOut = operation.recovery.left_out;
+    const names = Object.keys(leftOut).map(
+      (id) =>
+        snapshot.components.find((item) => item.definition?.id === id)
+          ?.definition.label || stateLabel(id),
+    );
+    const errors = Object.values(leftOut);
+    const reasons = [
+      ...new Set(errors.map((error) => error?.explanation || error?.message)),
+    ].filter(Boolean);
+    return {
+      title: `${joinNames(names)} ${names.length === 1 ? "was" : "were"} not installed`,
+      message: `Everything else is installed. ${reasons.join(" ")}`.trim(),
+      original: errors.map((error) => error?.message).join("\n"),
+      code: errors[0]?.code || "",
+      retry: true,
+    };
+  }
+  const { explanation, retry } = operation.recovery?.failure || {};
+  return {
+    title:
+      failureTitles[operation.kind] ||
+      `${stateLabel(operation.kind)} did not finish`,
+    message:
+      explanation ||
+      operation.error_message ||
+      "The Manager stopped safely, but no error message was recorded.",
+    original: operation.error_message || "",
+    code: operation.error_code || "",
+    retry: Boolean(retry),
+  };
+}
+
 function renderOperationFailure() {
   const panel = byId("operation-failure");
   if (!failedOperation || failedOperation.id === dismissedFailureOperationId) {
@@ -2125,20 +2194,14 @@ function renderOperationFailure() {
     return;
   }
   const task = failedTask();
-  const { explanation, retry } = failedOperation.recovery?.failure || {};
-  byId("failure-title").textContent =
-    failureTitles[failedOperation.kind] ||
-    `${stateLabel(failedOperation.kind)} did not finish`;
-  byId("failure-message").textContent =
-    explanation ||
-    failedOperation.error_message ||
-    "The Manager stopped safely, but no error message was recorded.";
-  byId("failure-original").textContent =
-    failedOperation.error_message || "none recorded";
-  byId("retry-failed").classList.toggle("hidden", !retry);
+  const failure = failureOf(failedOperation);
+  byId("failure-title").textContent = failure.title;
+  byId("failure-message").textContent = failure.message;
+  byId("failure-original").textContent = failure.original || "none recorded";
+  byId("retry-failed").classList.toggle("hidden", !failure.retry);
   byId("retry-failed").disabled = Boolean(activeOperation);
   byId("failure-code").textContent =
-    failedOperation.error_code || task?.error?.code || "unknown";
+    failure.code || task?.error?.code || "unknown";
   byId("failure-operation-id").textContent = failedOperation.id;
   byId("failure-task").textContent = task
     ? `${task.task?.label || stateLabel(task.task?.id)} (${task.task?.id})`
@@ -2149,7 +2212,9 @@ function renderOperationFailure() {
 async function updateFailureContext() {
   const latest = snapshot.operations[0] || null;
   const selected =
-    latest && ["failed", "recovery_required"].includes(latest.state)
+    latest &&
+    (["failed", "recovery_required"].includes(latest.state) ||
+      wentOnWithout(latest))
       ? latest
       : null;
   if (!selected) {
@@ -2200,13 +2265,14 @@ function focusOperationFailure() {
 function issueSummary() {
   if (!failedOperation) return "";
   const task = failedTask();
+  const failure = failureOf(failedOperation);
   return [
     `Pandrator Manager ${snapshot.status?.manager_version || "unknown"}`,
     `Operation: ${failedOperation.id}`,
     `Kind/state: ${failedOperation.kind} / ${failedOperation.state}`,
     `Task: ${task?.task?.id || "unknown"}`,
-    `Error: ${failedOperation.error_code || task?.error?.code || "unknown"}`,
-    failedOperation.error_message || task?.error?.message || "",
+    `Error: ${failure.code || task?.error?.code || "unknown"}`,
+    failure.original || task?.error?.message || "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -2245,7 +2311,7 @@ async function downloadDiagnostics(event) {
     button.classList.add("busy");
   }
   try {
-    const response = await fetch("/v1/diagnostics/bundle", {
+    const response = await send("/v1/diagnostics/bundle", {
       headers: { Accept: "application/zip" },
     });
     if (!response.ok) {
@@ -2274,6 +2340,27 @@ async function downloadDiagnostics(event) {
     if (button) {
       button.classList.remove("busy");
       button.disabled = false;
+    }
+  }
+}
+
+/**
+ * Start Pandrator. Its first start can take minutes and the answer may get
+ * lost meanwhile: asking again with the same key starts nothing twice.
+ */
+async function launchApplication() {
+  const key = idempotencyKey();
+  const giveUp = Date.now() + 2 * 60 * 1000;
+  for (;;) {
+    try {
+      return await requestJson("/v1/application/launch", {
+        method: "POST",
+        headers: { "Idempotency-Key": key },
+        body: JSON.stringify({}),
+      });
+    } catch (error) {
+      if (error.code !== UNREACHABLE || Date.now() > giveUp) throw error;
+      await new Promise((resolve) => window.setTimeout(resolve, 3000));
     }
   }
 }
@@ -2308,17 +2395,15 @@ async function finishPendingInstall() {
         accessWarning = ` Access settings need attention: ${error.message}`;
       }
     }
-    const result = await requestJson("/v1/application/launch", {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
-    const missing = leftOutMessage(operation);
-    if (missing) {
+    showMessage("Starting Pandrator. The first start can take a few minutes.");
+    const result = await launchApplication();
+    if (wentOnWithout(operation)) {
       // Stay here: this page is where it can be tried again.
       showMessage(
-        `Pandrator is installed and running. ${missing}${accessWarning}`,
-        true,
+        `Pandrator is installed and running.${accessWarning}`,
+        Boolean(accessWarning),
       );
+      focusOperationFailure();
       return;
     }
     if (result.launch_url) {
@@ -2355,6 +2440,71 @@ function renderReleaseStatus() {
   );
 }
 
+/** What the page shows, and where it is read. */
+const SOURCES = {
+  status: ["/v1/status", (answer) => answer],
+  application: ["/v1/application", (answer) => answer],
+  network: ["/v1/network", (answer) => answer],
+  components: ["/v1/components", (answer) => answer.items || []],
+  services: ["/v1/services", (answer) => answer.items || []],
+  operations: ["/v1/operations", (answer) => answer.items || []],
+  activity: ["/v1/activity?limit=80", (answer) => answer.items || []],
+  releases: ["/v1/releases", (answer) => answer],
+};
+/** After this a part of the page keeps what it showed before. */
+const READ_TIMEOUT_MS = 30_000;
+/** What the last reading failed with, taken back once one succeeds. */
+let readProblem = "";
+
+/**
+ * Read everything the page shows. A part that cannot be read keeps its last
+ * state, so one slow answer does not stop the progress of an installation.
+ */
+async function readSnapshot() {
+  const names = Object.keys(SOURCES);
+  const read = (path) =>
+    requestJson(path, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+  const [computer, ...answers] = await Promise.all([
+    // Only the verdicts need it: the page works without them.
+    read("/v1/computer").catch(() => null),
+    ...names.map((name) =>
+      read(SOURCES[name][0]).then(
+        (answer) => ({ value: SOURCES[name][1](answer) }),
+        (error) => ({ error }),
+      ),
+    ),
+  ]);
+  const failed = answers.map((answer) => answer.error).filter(Boolean);
+  const expired = failed.find(
+    (error) => error.code === "authentication_required",
+  );
+  if (expired) throw expired;
+  // Without these two there is nothing to say about the Manager or its work,
+  // and at first there is no earlier state to keep.
+  const needed = snapshot.status ? ["status", "operations"] : names;
+  for (const name of needed) {
+    const { error } = answers[names.indexOf(name)];
+    if (error) throw error;
+  }
+  const next = { ...snapshot };
+  names.forEach((name, index) => {
+    if (!answers[index].error) next[name] = answers[index].value;
+  });
+  if (computer) {
+    next.computer = computer.computer || null;
+    next.measurements = computer.measurements || null;
+  }
+  return { next, problem: failed[0]?.message || "" };
+}
+
+/** Say what cannot be read, and take it back when it can be read again. */
+function showReadProblem(problem) {
+  if (problem) showMessage(problem, true);
+  else if (readProblem && byId("message").textContent === readProblem)
+    showMessage("");
+  readProblem = problem;
+}
+
 async function refresh() {
   refreshQueued = true;
   if (refreshInFlight) return refreshInFlight;
@@ -2362,40 +2512,9 @@ async function refresh() {
     try {
       while (refreshQueued) {
         refreshQueued = false;
-        const [
-          status,
-          application,
-          network,
-          components,
-          services,
-          operations,
-          activity,
-          releases,
-          computer,
-        ] = await Promise.all([
-          requestJson("/v1/status"),
-          requestJson("/v1/application"),
-          requestJson("/v1/network"),
-          requestJson("/v1/components"),
-          requestJson("/v1/services"),
-          requestJson("/v1/operations"),
-          requestJson("/v1/activity?limit=80"),
-          requestJson("/v1/releases"),
-          // Only the verdicts need it: the page works without them.
-          requestJson("/v1/computer").catch(() => ({})),
-        ]);
-        snapshot = {
-          status,
-          application,
-          network,
-          components: components.items || [],
-          services: services.items || [],
-          operations: operations.items || [],
-          activity: activity.items || [],
-          releases,
-          computer: computer.computer || null,
-          measurements: computer.measurements || null,
-        };
+        const { next, problem } = await readSnapshot();
+        snapshot = next;
+        showReadProblem(problem);
         const wasChanging = Boolean(activeOperation);
         activeOperation =
           snapshot.operations.find(
@@ -2403,7 +2522,7 @@ async function refresh() {
           ) || null;
         if (wasChanging && !activeOperation) updatesAskedAt = 0;
         await updateFailureContext();
-        byId("status").textContent = JSON.stringify(status, null, 2);
+        byId("status").textContent = JSON.stringify(snapshot.status, null, 2);
         setManagerHealth("ready", "Manager ready");
         renderApplication();
         renderNetwork();
@@ -2416,7 +2535,11 @@ async function refresh() {
         await finishPendingInstall();
       }
     } catch (error) {
-      showMessage(error.message, true);
+      showReadProblem(
+        error.code === UNREACHABLE
+          ? `${error.message} Trying again every few seconds.`
+          : error.message,
+      );
       if (error.code === "authentication_required") {
         pollingStopped = true;
         if (refreshTimer) window.clearTimeout(refreshTimer);
@@ -3055,10 +3178,13 @@ async function applicationAction(action) {
   applicationBusy = true;
   renderApplication();
   try {
-    const result = await requestJson(`/v1/application/${action}`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
+    const result =
+      action === "launch"
+        ? await launchApplication()
+        : await requestJson(`/v1/application/${action}`, {
+            method: "POST",
+            body: JSON.stringify({}),
+          });
     if (action === "launch" && result.launch_url) {
       // Same-tab navigation is reliable even when popup blockers reject a
       // window opened after an asynchronous start.

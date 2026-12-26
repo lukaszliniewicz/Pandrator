@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..components.slots import active_component_path
+from ..errors import CancellationRequested
 from ..models import HealthState, ManagedProcessSpec, TaskSpec, TaskState
 from ..network import load_network_configuration
 from ..runtime_specs import (
@@ -209,7 +210,11 @@ class ServiceTasks(ComponentSourceTasks):
             previous_spec = journal.previous_spec
             keep_running = journal.kept_running
         try:
-            service = execution.supervisor.start(spec.service_id)
+            service = execution.supervisor.start(
+                spec.service_id,
+                cancellation=execution.cancellation,
+                report=lambda detail: execution.report_progress(None, detail),
+            )
         except Exception:
             if previous_spec is not None:
                 execution.supervisor.replace_spec(previous_spec)
@@ -384,10 +389,16 @@ class ServiceTasks(ComponentSourceTasks):
                 for service_id in PANDRATOR_SERVICE_START_ORDER:
                     if service_id in journal.target:
                         execution.supervisor.replace_spec(journal.target[service_id])
-                service = execution.supervisor.start(PANDRATOR_WORKER_SERVICE)
+                service = execution.supervisor.start(
+                    PANDRATOR_WORKER_SERVICE,
+                    cancellation=execution.cancellation,
+                    report=lambda detail: execution.report_progress(None, detail),
+                )
                 for service_id in PANDRATOR_WORKER_SERVICES[1:]:
                     if service_id in selected_ids:
-                        execution.supervisor.start(service_id)
+                        execution.supervisor.start(
+                            service_id, cancellation=execution.cancellation
+                        )
                 mcp_error = None
                 if PANDRATOR_MCP_SERVICE in selected_ids:
                     try:
@@ -408,6 +419,8 @@ class ServiceTasks(ComponentSourceTasks):
                             execution.supervisor.stop(service_id)
                     except Exception:
                         pass
+                if isinstance(error, CancellationRequested):
+                    raise
                 return self._application_autostart_failed(execution, error)
         execution.context.event_sink.emit(
             "application.started",

@@ -532,7 +532,9 @@ class OperationEngineTests(unittest.TestCase):
                 mock.call.stop("pandrator.api"),
                 mock.call.replace_spec(api_spec),
                 mock.call.replace_spec(worker_spec),
-                mock.call.start("pandrator.worker"),
+                mock.call.start(
+                    "pandrator.worker", cancellation=execution.cancellation, report=mock.ANY
+                ),
             ],
         )
 
@@ -595,7 +597,12 @@ class OperationEngineTests(unittest.TestCase):
             validated = handler._execute_validate_service(execution, validation_task)
 
         self.assertTrue(validated["kept_running"])
-        supervisor.start.assert_called_once_with("fixture.service")
+        supervisor.start.assert_called_once_with(
+            "fixture.service", cancellation=execution.cancellation, report=mock.ANY
+        )
+        # The first start of an engine is its installation: the operation shows it.
+        supervisor.start.call_args.kwargs["report"]("Fixture: 40 MB")
+        execution.report_progress.assert_called_once_with(None, "Fixture: 40 MB")
         # The service was already absent, so validation must not stop the
         # replacement merely because the old process was transiently gone.
         supervisor.stop.assert_called_once_with("fixture.service")
@@ -611,7 +618,12 @@ class OperationEngineTests(unittest.TestCase):
         )
         self.assertEqual(
             supervisor.start.call_args_list,
-            [mock.call("fixture.service"), mock.call("fixture.service")],
+            [
+                mock.call(
+                    "fixture.service", cancellation=execution.cancellation, report=mock.ANY
+                ),
+                mock.call("fixture.service"),
+            ],
         )
 
     def test_operation_execution_holds_shared_lifecycle_lock(self):

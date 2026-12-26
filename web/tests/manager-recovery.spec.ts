@@ -534,7 +534,8 @@ test('a first installation says which extra it went on without', async ({
       left_out: {
         kokoro: {
           code: 'runtimeerror',
-          message: 'Kokoro stopped while it was being set up (exit code 1).'
+          message: 'Kokoro stopped while it was being set up (exit code 1).',
+          explanation: 'The connection was interrupted during the download.'
         }
       }
     }
@@ -542,26 +543,106 @@ test('a first installation says which extra it went on without', async ({
   await page.route('**/v1/operations', (route) =>
     fulfillJson(route, { items: [operation] })
   );
-  await page.route('**/v1/application/launch', (route) =>
-    fulfillJson(route, { launch_url: 'http://127.0.0.1:9/launched' })
-  );
+  // The first answer gets lost: the page asks for the same start again.
+  const launches: Array<string | undefined> = [];
+  await page.route('**/v1/application/launch', (route) => {
+    launches.push(route.request().headers()['idempotency-key']);
+    return launches.length === 1
+      ? route.abort('connectionreset')
+      : fulfillJson(route, { launch_url: 'http://127.0.0.1:9/launched' });
+  });
+  let retried = '';
+  await page.route('**/v1/operations/*/retry', async (route) => {
+    retried = new URL(route.request().url()).pathname;
+    await fulfillJson(route, {
+      id: 'retry-plan',
+      digest: 'retry-digest',
+      kind: 'install',
+      tasks: [],
+      warnings: [],
+      confirmations: [],
+      estimated_download_bytes: 0,
+      estimated_disk_bytes: 0
+    });
+  });
   await page.goto('/recovery');
   await expect(page.locator('[data-component-id="kokoro"]')).toBeAttached();
 
   // As if this page had started that installation.
   await page.evaluate(
-    `pendingInstallOperationId = '${operation.id}'; finishPendingInstall()`
+    `pendingInstallOperationId = '${operation.id}'; void finishPendingInstall()`
   );
   const message = page.locator('#message');
+  await expect(message).toContainText('Starting Pandrator.');
   await expect(message).toContainText('Pandrator is installed and running.');
-  await expect(message).toContainText(
-    'Kokoro was not installed: Kokoro stopped while it was being set up'
+  expect(launches).toHaveLength(2);
+  expect(launches[1]).toBe(launches[0]);
+  const failure = page.locator('#operation-failure');
+  await expect(failure).toContainText('Kokoro was not installed');
+  await expect(failure).toContainText(
+    'Everything else is installed. The connection was interrupted'
   );
+  await expect(
+    failure.getByRole('button', { name: 'Download diagnostics' })
+  ).toBeVisible();
   expect(new URL(page.url()).pathname).toBe('/recovery');
+  await failure.getByRole('button', { name: 'Try again' }).click();
+  await expect
+    .poll(() => retried)
+    .toBe('/v1/operations/op-first-install/retry');
+  await page.keyboard.press('Escape');
 
   await page.getByRole('tab', { name: 'Activity' }).click();
   await expect(page.locator('#activity')).toContainText(
     'Kokoro was not installed'
+  );
+});
+
+test('the Manager page goes on when a part of it gets no answer', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  const operation = {
+    id: 'op-running',
+    kind: 'install',
+    state: 'running',
+    progress: 0.4,
+    error_message: null,
+    created_at: '2026-12-25T12:00:00Z',
+    recovery: { detail: 'Downloading Kokoro (10 of 80 MB)' }
+  };
+  let lost: 'nothing' | 'services' | 'everything' = 'nothing';
+  await page.route('**/v1/services', (route) =>
+    lost === 'nothing'
+      ? fulfillJson(route, { items: [] })
+      : route.abort('connectionreset')
+  );
+  await page.route('**/v1/operations', (route) =>
+    lost === 'everything'
+      ? route.abort('connectionreset')
+      : fulfillJson(route, { items: [operation] })
+  );
+  await page.goto('/recovery');
+  const detail = page.locator('#operation-detail');
+  await expect(detail).toHaveText('Downloading Kokoro (10 of 80 MB)');
+
+  lost = 'services';
+  operation.recovery.detail = 'Downloading Kokoro (70 of 80 MB)';
+  await expect(detail).toHaveText('Downloading Kokoro (70 of 80 MB)');
+
+  lost = 'everything';
+  const message = page.locator('#message');
+  await expect(message).toHaveText(
+    'The Manager is not answering. Trying again every few seconds.'
+  );
+  await expect(page.locator('#manager-health-text')).toHaveText(
+    'Manager unavailable'
+  );
+
+  lost = 'nothing';
+  await expect(message).toBeHidden();
+  await expect(page.locator('#manager-health-text')).toHaveText(
+    'Manager ready'
   );
 });
 

@@ -18,6 +18,7 @@ from urllib.parse import urlsplit, urlunsplit
 from ._version import __version__
 from .launcher_runtime import launcher_metadata_path
 from .network import load_network_configuration
+from .supervisor import READ_WAIT_SECONDS
 from .tls import select_ca_bundle
 
 if TYPE_CHECKING:
@@ -329,7 +330,7 @@ def build_diagnostic_bundle(
         "components": _component_payload(application),
         "services": [
             service.model_dump(mode="json")
-            for service in supervisor.snapshot()
+            for service in supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)
         ],
         "operations": _operation_payload(application),
         "releases": _release_payload(application),

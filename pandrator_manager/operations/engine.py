@@ -500,6 +500,9 @@ class OperationEngine:
             return False
         operation = execution.operation
         payload = self._error_payload(error)
+        explained = explain(error, folder=self.context.layout.root)
+        if explained is not None:
+            payload["explanation"] = explained.explanation
         left_out = {
             **self._left_out(operation),
             **{component_id: payload for component_id in sorted(failed)},

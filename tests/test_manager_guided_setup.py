@@ -289,7 +289,7 @@ class ManagedApplicationLaunchTests(unittest.TestCase):
             )
             client = api.test_client()
 
-            def start_without_spawning(service_id):
+            def start_without_spawning(service_id, **_options):
                 return next(
                     service
                     for service in supervisor.snapshot()
@@ -348,7 +348,7 @@ class ManagedApplicationLaunchTests(unittest.TestCase):
         )
         registered = supervisor.snapshot
 
-        def snapshot():
+        def snapshot(*, wait_seconds=-1):
             return [
                 service.model_copy(update={"process": identity})
                 if service.id in running
@@ -365,7 +365,7 @@ class ManagedApplicationLaunchTests(unittest.TestCase):
                 calls.append(("stop", service_id))
             return service(service_id)
 
-        def start(service_id):
+        def start(service_id, **_options):
             for dependency in supervisor.spec(service_id).dependencies:
                 start(dependency)
             if service_id in failing:
@@ -375,7 +375,7 @@ class ManagedApplicationLaunchTests(unittest.TestCase):
                 calls.append(("start", service_id))
             return service(service_id)
 
-        def restart(service_id):
+        def restart(service_id, **_options):
             stop(service_id)
             return start(service_id)
 
