@@ -11,7 +11,7 @@ Changes since [0.20.8](release-notes-0.20.8.md).
 ## Which models suit this computer
 
 - **One list, in the Manager and under Models in Pandrator.** Models that run well come first, then those that run slowly, and the ones that do not fit are folded away. Each line says why, for example "9 times as fast as speech on an RTX 3090; uses about 4.8 GB of your 8 GB".
-- **What the verdicts rest on.** I measured graphics memory and speed of 68 model packages on an RTX 3090 with audio.cpp 0.9.9, and the speed on eight processor threads for 31 of them. The memory must fit with 1 GB to spare. For the speed, a card with 8 to 16 GB counts as a third of an RTX 3090 and a smaller one as a fifth, so read it as an estimate. Another version of a measured model gets an estimate from the difference in size. A model I have not measured says so.
+- **What the verdicts rest on.** I measured graphics memory and speed of 68 model packages on an RTX 3090 with audio.cpp 0.9.9, and the speed on eight processor threads for 34 of them (three converted from a slower processor). The memory must fit with 1 GB to spare. For the speed, a card with 8 to 16 GB counts as a third of an RTX 3090 and a smaller one as a fifth, so read it as an estimate. Another version of a measured model gets an estimate from the difference in size. A model I have not measured says so, and so does one I tried only with a graphics card.
 - **Filters** by language, by voice (ready-made, copied from a recording, described in words) and by name. What you select stays selected when you change them.
 - **Gender of 191 built-in voices** of KittenTTS, Kale and Libra. Their makers do not state it, so I had each voice read a sentence and measured its pitch. The unclear ones say nothing.
 

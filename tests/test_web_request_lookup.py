@@ -111,6 +111,42 @@ def test_running_stale_expired_and_reused_keys(web):
     assert client.get(f"/api/v1/requests/{KEY}").get_json()["state"] == "unknown"
 
 
+def test_expired_records_do_not_hide_a_second_live_one(web):
+    _app, services, client, headers = web
+    assert _create(client, headers).status_code == 201
+    with services.database.immediate_session() as session:
+        first = session.get_one(ApiIdempotency, _record(services))
+        for number in range(12):
+            session.add(
+                ApiIdempotency(
+                    principal_subject=first.principal_subject,
+                    operation_id=f"operation{number:02}",
+                    idempotency_key=KEY,
+                    request_digest="0" * 64,
+                    state="completed",
+                    status_code=200,
+                    response_json={},
+                    expires_at=first.expires_at if number == 11 else utcnow() - timedelta(hours=1),
+                )
+            )
+    assert client.get(f"/api/v1/requests/{KEY}").get_json()["state"] == "unknown"
+
+
+def test_asking_for_an_answer_never_starts_the_work(web):
+    _app, services, client, headers = web
+    asking = {**headers, "Idempotency-Answer-Only": "1"}
+    refused = _create(client, asking)
+    assert refused.status_code == 409
+    assert refused.get_json()["error"]["code"] == "idempotency_in_progress"
+    assert services.sessions.list() == []
+
+    created = _create(client, headers).get_json()
+    assert _create(client, asking).get_json()["id"] == created["id"]
+    _change(services, expires_at=utcnow() - timedelta(hours=1))
+    assert _create(client, asking).status_code == 409
+    assert len(services.sessions.list()) == 1
+
+
 class _LosingSession(requests.Session):
     """Send requests to the Flask application, losing the answer to each write."""
 

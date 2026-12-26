@@ -24,6 +24,8 @@ from pandrator.web.quick_transcription_schemas import (
 )
 from pandrator_mcp.schemas.transcription import TranscribeInput
 
+pytestmark = pytest.mark.usefixtures("home_without_models")
+
 
 def _wav(path: Path, seconds: float = 2.0) -> Path:
     with wave.open(str(path), "wb") as target:

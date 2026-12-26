@@ -1,10 +1,12 @@
 import hashlib
 import ipaddress
 import json
+import os
 import re
 import ssl
 import tempfile
 import threading
+import time
 import unittest
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1195,6 +1197,9 @@ class ApplicationClientTests(unittest.TestCase):
                 self.assertEqual(
                     first["headers"]["Idempotency-Key"], second["headers"]["Idempotency-Key"]
                 )
+                # The second one asks for the answer only, never for the work.
+                self.assertNotIn("Idempotency-Answer-Only", first["headers"])
+                self.assertEqual("1", second["headers"]["Idempotency-Answer-Only"])
                 # Six seconds of lookups are spent; the replay has the rest.
                 self.assertEqual(6.0, clock.slept)
                 self.assertEqual(6.0, second["timeout"])
@@ -1228,6 +1233,7 @@ class ApplicationClientTests(unittest.TestCase):
             requests.exceptions.Timeout("late again"),
             requests.exceptions.ConnectionError("dropped again"),
             FakeResponse(409, moved_on),
+            FakeResponse(409, {"error": {"code": "idempotency_in_progress", "message": "None."}}),
             FakeResponse(429, {}),
         ):
             session = LostAnswerSession(
@@ -1256,6 +1262,53 @@ class ApplicationClientTests(unittest.TestCase):
                 self.assertEqual(1, len(session.writes))
                 self.assertLessEqual(clock.slept, budget)
                 self.assertGreaterEqual(clock.slept, budget - 2.0)
+
+    def test_waiting_for_another_request_counts_against_the_time_for_the_answer(self):
+        client = ApplicationClient(
+            local_registry("http://127.0.0.1:8097").bind("local"),
+            CredentialResolver(()),
+            session=LostAnswerSession(
+                requests.exceptions.Timeout("late"), [lookup_answer("completed")]
+            ),
+            local_bootstrap=lambda _target, _session: "csrf-value",
+        )
+        held, release = threading.Event(), threading.Event()
+
+        def another_request() -> None:
+            with client._session_lock:
+                held.set()
+                release.wait(30)
+
+        worker = threading.Thread(target=another_request, daemon=True)
+        worker.start()
+        self.assertTrue(held.wait(5))
+        try:
+            with self.assertRaises(PandratorMcpError) as waited:
+                client._request_json("/api/v1/test", _deadline=time.monotonic() + 0.1)
+        finally:
+            release.set()
+            worker.join(5)
+        self.assertEqual("application_unavailable", waited.exception.code)
+        self.assertEqual([], client.session.reads)
+
+    def test_a_file_saved_during_a_download_is_not_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            partial, destination = Path(directory) / ".a.part", Path(directory) / "a"
+            for links in (True, False):
+                with self.subTest(links=links):
+                    partial.write_bytes(b"download")
+                    destination.unlink(missing_ok=True)
+                    refusal = None if links else OSError("no hard links here")
+                    with patch("pandrator_mcp.clients.application.os.link", side_effect=refusal, wraps=os.link):
+                        ApplicationClient._publish_download(partial, destination)
+                        self.assertEqual(b"download", destination.read_bytes())
+                        self.assertFalse(partial.exists())
+                        partial.write_bytes(b"another download")
+                        with self.assertRaises(PandratorMcpError) as refused:
+                            ApplicationClient._publish_download(partial, destination)
+                    self.assertEqual("revision_conflict", refused.exception.code)
+                    self.assertEqual(b"download", destination.read_bytes())
+                    self.assertEqual(b"another download", partial.read_bytes())
 
     def test_a_server_that_is_getting_ready_is_reported_as_such(self):
         origin = "http://127.0.0.1:8097"

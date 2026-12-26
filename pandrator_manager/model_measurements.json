@@ -246,11 +246,13 @@
     },
     "pocket_tts_german_bf16": {
       "graphics_memory_bytes": 1270874112,
-      "graphics_speed": 30.6
+      "graphics_speed": 30.6,
+      "processor_speed": 2.7
     },
     "pocket_tts_small_english_18m_refl_f32": {
       "graphics_memory_bytes": 1231028224,
-      "graphics_speed": 34.1
+      "graphics_speed": 34.1,
+      "processor_speed": 11.9
     },
     "qwen3_tts_1_7b_base_q8_0": {
       "graphics_memory_bytes": 5152702464,
@@ -283,7 +285,8 @@
     },
     "supertonic_3_q8_0": {
       "graphics_memory_bytes": 689963008,
-      "graphics_speed": 72.4
+      "graphics_speed": 72.4,
+      "processor_speed": 2.9
     },
     "vibevoice_1_5b_q8_0": {
       "graphics_memory_bytes": 5083496448,

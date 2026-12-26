@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
+from flask import has_request_context, request
 from sqlalchemy import delete, select
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
@@ -182,10 +183,10 @@ class IdempotencyService:
                 .where(
                     ApiIdempotency.principal_subject == principal.subject,
                     ApiIdempotency.idempotency_key == key,
+                    ApiIdempotency.expires_at > now,
                 )
-                .limit(10)
+                .limit(2)
             )
-            if _aware(record.expires_at) > now
         ]
         answer: dict[str, Any] = {
             "key": key,
@@ -236,6 +237,9 @@ class IdempotencyService:
         )
         if replay is not None:
             return replay
+        if has_request_context() and request.headers.get("Idempotency-Answer-Only") == "1":
+            # The caller lost an answer and asks for that one, not for the work.
+            raise IdempotencyInProgress("There is no stored answer for this request.")
         if existing is not None:
             session.delete(existing)
             session.flush()

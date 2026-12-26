@@ -101,15 +101,17 @@ def patch_project_settings(
             stored = split_legacy_stt_settings(stored, reject_conflicts=False)[0]
         # Old flat subtitle fields sent as stt settings move to the subtitles
         # section, where a value already stored there wins.
-        newly_moved: dict[str, Any] = {}
+        newly_moved: list[str] = []
         if moved:
             subtitles = session.get(SessionSetting, (session_id, "subtitles"))
             kept = dict(subtitles.value_json or {}) if subtitles is not None else {}
-            newly_moved = {
-                RUNTIME_SETTING_ALIASES["subtitles"][key]: item
-                for key, item in moved.items()
-                if key not in kept
-            }
+            newly_moved = [key for key in moved if key not in kept]
+        # Only what this changes for the user counts as changed.
+        subtitles_before = (
+            workspace_settings.get_in_session(session, session_id, "subtitles")["effective"]
+            if newly_moved
+            else {}
+        )
         after = before
         if newly_moved or any(
             key not in stored or stored[key] != item for key, item in wanted.items()
@@ -117,8 +119,17 @@ def patch_project_settings(
             after = workspace_settings.patch(
                 session_id, section, revision, dict(value), db_session=session
             )
+        subtitles_after = (
+            workspace_settings.get_in_session(session, session_id, "subtitles")["effective"]
+            if newly_moved
+            else {}
+        )
         changed = {
-            **newly_moved,
+            **{
+                RUNTIME_SETTING_ALIASES["subtitles"][key]: subtitles_after.get(key)
+                for key in newly_moved
+                if subtitles_before.get(key) != subtitles_after.get(key)
+            },
             **{
                 key: after["effective"].get(key)
                 for key in wanted

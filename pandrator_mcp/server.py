@@ -799,10 +799,10 @@ def build_server(runtime: McpRuntime):
         filename: NativeNullableString = None,
         translation_of_artifact_id: NativeNullableString = None,
     ) -> dict[str, Any]:
-        """Import reviewed subtitles from raw SRT text or a .srt/.vtt file.
+        """Import reviewed subtitles from raw SRT text or a .srt file.
 
-        For stage translation the captions are stored exactly as the file has
-        them (text, times, line breaks) and linked to the source-language
+        For stage translation, which reads .vtt files too, the captions are
+        stored exactly as the file has them (text, times, line breaks) and linked to the source-language
         captions named in translation_of_artifact_id (default: the current
         correction, or else transcription). The result lists captions that match
         no source caption and source captions left without a translation.

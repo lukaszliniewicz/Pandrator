@@ -228,10 +228,12 @@ var PandratorModelGroups = (() => {
         detail: processorDetail
       };
     const needed = cardNeeded(measured);
+    const yours = computer.graphicsBytes === null ? "The memory of your graphics card is not known" : own ? `Yours has ${gigabytes(own)}` : "No separate graphics card found";
     return {
       level: "card",
       text: needed ? `Needs a graphics card with ${needed} GB` : "Too slow without a graphics card",
-      detail: computer.graphicsBytes === null ? "The memory of your graphics card is not known" : own ? `Yours has ${gigabytes(own)}` : "No separate graphics card found"
+      // The larger models were not tried on a processor.
+      detail: onProcessor ? yours : `${yours}. Not measured without one`
     };
   }
   var LEVELS = ["well", "slow", "unmeasured", "card"];

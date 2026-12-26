@@ -174,3 +174,16 @@ def test_an_alias_is_compared_as_it_is_stored(project):
         exceptions={"de": {"stt_engine": "whisper"}},
     )
     assert other["languages"][0]["changed"] == {"stt_engine": "whisper"}
+
+
+def test_a_moved_field_with_the_value_in_use_counts_as_already_set(project):
+    in_use = _get(project, "de")["effective"]["max_lines"]
+    result = _patch(
+        project, section="stt",
+        patch={"subtitle_max_lines": in_use, "subtitle_max_chars_per_line": 33},
+        languages=["de"],
+    )
+    (only,) = result["languages"]
+    assert only["changed"] == {"subtitle_max_chars_per_line": 33}
+    assert "subtitle_max_lines" in only["already_set"]
+    assert _get(project, "de")["effective"]["max_chars_per_line"] == 33

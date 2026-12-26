@@ -67,11 +67,7 @@ def _long_crisp_json(seconds=240):
     }
 
 
-@pytest.fixture(autouse=True)
-def _a_home_without_models(tmp_path_factory, monkeypatch):
-    """CrispASR's own cache may hold models on the computer that runs the tests."""
-    home = tmp_path_factory.mktemp("home")
-    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: home))
+pytestmark = pytest.mark.usefixtures("home_without_models")
 
 
 class CrispASRTranscriptionTests(unittest.TestCase):
@@ -1539,6 +1535,12 @@ def test_a_missing_home_folder_does_not_stop_the_cache_lookup(
     found = crispasr._cached_artifact_path({"crispasr_cache_dir": str(tmp_path)}, artifact)
 
     assert found == (tmp_path / artifact.filename if in_configured_cache else None)
+
+
+def test_a_home_folder_that_may_not_be_read_holds_no_models(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "is_file", Mock(side_effect=PermissionError("not yours")))
+    artifact = crispasr.CrispASRArtifact("model.bin", "https://example.invalid/model.bin")
+    assert crispasr._cached_artifact_path({}, artifact) is None
 
 
 if __name__ == "__main__":

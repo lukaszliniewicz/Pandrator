@@ -281,7 +281,10 @@ class ImportSubtitlesInput(ToolInput):
     filename: str | None = Field(
         default=None,
         max_length=255,
-        description="Relative path of an SRT or VTT file inside the workspace exports or source root.",
+        description=(
+            "Relative path of an SRT file inside the workspace exports or source root; "
+            "stage translation reads WebVTT too."
+        ),
     )
     translation_of_artifact_id: str | None = Field(
         default=None,

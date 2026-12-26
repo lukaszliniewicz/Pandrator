@@ -10,7 +10,8 @@ import re
 import threading
 import time
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote
@@ -69,6 +70,7 @@ _ANSWER_STILL_MISSING = frozenset(
         "application_response_timeout",
         "application_unavailable",
         "downstream_unavailable",
+        "idempotency_in_progress",
         "rate_limited",
         "revision_conflict",
         "state_conflict",
@@ -452,6 +454,7 @@ class ApplicationClient(
         request_timeout_limit_seconds: float = _DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS,
         _allow_local_retry: bool = True,
         _recover_lost_answer: bool = True,
+        _deadline: float | None = None,
     ) -> dict[str, Any]:
         method = str(method or "GET").upper()
         is_read = method in {"GET", "HEAD"} or read_only_operation
@@ -555,9 +558,10 @@ class ApplicationClient(
         request_auth_generation = 0
         sent = False
 
-        def replay(remaining_seconds: float) -> dict[str, Any]:
+        def replay(deadline: float) -> dict[str, Any]:
             # The same request with the same key: the application checks the
             # current access and the payload, then returns its stored answer.
+            # Without one it refuses, instead of doing the work now.
             return self._request_json(
                 path,
                 method=method,
@@ -568,13 +572,15 @@ class ApplicationClient(
                 idempotency_key=idempotency_key,
                 if_match_revision=if_match_revision,
                 maximum_body_bytes=maximum_body_bytes,
-                request_timeout_seconds=remaining_seconds,
                 request_timeout_limit_seconds=request_timeout_limit_seconds,
                 _recover_lost_answer=False,
+                _deadline=deadline,
             )
 
         try:
-            with self._session_lock:
+            with self._session_turn(_deadline) as remaining:
+                if remaining is not None:
+                    request_timeout = max(1.0, min(request_timeout, remaining))
                 url = self._url(target, path)
                 adapter: PinnedAddressAdapter | None = None
                 prior_adapter = None
@@ -608,6 +614,8 @@ class ApplicationClient(
                         headers["Content-Type"] = "application/json"
                     if idempotency_key is not None:
                         headers["Idempotency-Key"] = idempotency_key
+                        if not _recover_lost_answer:
+                            headers["Idempotency-Answer-Only"] = "1"
                     if if_match_revision is not None:
                         headers["If-Match"] = f'"{if_match_revision}"'
                     if (
@@ -733,6 +741,7 @@ class ApplicationClient(
                     request_timeout_limit_seconds=request_timeout_limit_seconds,
                     _allow_local_retry=False,
                     _recover_lost_answer=_recover_lost_answer,
+                    _deadline=_deadline,
                 )
             raise PandratorMcpError(
                 "authentication_required",
@@ -745,6 +754,25 @@ class ApplicationClient(
                 "Pandrator returned an unexpected JSON value.",
             )
         return payload
+
+    @contextmanager
+    def _session_turn(self, deadline: float | None) -> Iterator[float | None]:
+        """Hold the session; with a deadline, yield the time left once it is held."""
+
+        if deadline is None:
+            with self._session_lock:
+                yield None
+            return
+        if not self._session_lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+            raise PandratorMcpError(
+                "application_unavailable",
+                "Other requests to Pandrator took all the time there was.",
+                retryable=True,
+            )
+        try:
+            yield deadline - time.monotonic()
+        finally:
+            self._session_lock.release()
 
     def _recover_lost_write(
         self,
@@ -770,11 +798,10 @@ class ApplicationClient(
         found = self._look_up_outcome(idempotency_key, deadline)
         if found is None or found["state"] != "completed":
             return None, found
-        remaining = deadline - time.monotonic()
         # No request is given less than a second.
-        if remaining >= 1.0:
+        if deadline - time.monotonic() >= 1.0:
             try:
-                return replay(remaining), found
+                return replay(deadline), found
             except PandratorMcpError as error:
                 if error.code not in _ANSWER_STILL_MISSING:
                     raise
@@ -796,9 +823,7 @@ class ApplicationClient(
             try:
                 answer = self._request_json(
                     f"/api/v1/requests/{quote(idempotency_key, safe='')}",
-                    request_timeout_seconds=min(
-                        self.timeout_seconds, deadline - time.monotonic()
-                    ),
+                    _deadline=deadline,
                 )
             except PandratorMcpError as error:
                 if error.code not in _OUTCOME_LOOKUP_RETRY_CODES:
@@ -1151,6 +1176,24 @@ class ApplicationClient(
             with self._download_paths_guard:
                 self._download_paths -= keys
 
+    @staticmethod
+    def _publish_download(partial: Path, destination: Path) -> None:
+        """Give a finished download its name, never over a file saved meanwhile."""
+
+        try:
+            os.link(partial, destination)
+        except OSError as error:
+            if isinstance(error, FileExistsError) or destination.exists():
+                raise PandratorMcpError(
+                    "revision_conflict",
+                    "Another file was saved at the local output path during the download. "
+                    f"The finished download is beside it as {partial.name}.",
+                ) from error
+            # A file system without hard links.
+            os.replace(partial, destination)
+        else:
+            partial.unlink()
+
     def _download_claimed(
         self,
         artifact_id: str,
@@ -1364,7 +1407,7 @@ class ApplicationClient(
                 },
                 retryable=size < expected_size,
             )
-        os.replace(partial, destination)
+        self._publish_download(partial, destination)
         return {
             "path": str(destination),
             "size_bytes": size,

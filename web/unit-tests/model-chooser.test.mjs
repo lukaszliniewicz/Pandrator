@@ -116,7 +116,7 @@ test('a verdict names the measured figure, never the adjusted one', () => {
   );
   assert.equal(
     verdictFor(measured(12, 3), { graphicsBytes: null }).detail,
-    'The memory of your graphics card is not known'
+    'The memory of your graphics card is not known. Not measured without one'
   );
   assert.equal(verdictFor(undefined, card(24)).text, 'Not measured yet');
 });

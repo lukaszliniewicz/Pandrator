@@ -459,9 +459,10 @@ def _cached_artifact_path(
             return cached
     try:
         default_cache = Path.home() / ".cache" / "crispasr"
-    except RuntimeError:
+        return present(default_cache)
+    except (OSError, RuntimeError):
+        # No home folder, or one this user may not read.
         return None
-    return present(default_cache)
 
 
 def _model_download_url(model: CrispASRModel, filename: str) -> str:
