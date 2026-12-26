@@ -367,6 +367,14 @@ def request_runtime_identity(settings: dict, request: Mapping[str, Any]) -> dict
                 },
             ],
         }
+    # Up to 0.20.8 these families were sent "steps", which audio.cpp ignores, so
+    # a take that asks for another count than the default was made with the
+    # default. It must not be offered again as made with these settings.
+    model = generation_models.get_model(model_id)
+    if model.family in {"yue2", "minimax_h3"}:
+        default = dict(model.parameters)["num_inference_steps"]["default"]
+        if canonical.get("parameters", {}).get("num_inference_steps", default) != default:
+            identity = {**identity, "steps_option": "num_inference_steps"}
     return identity
 
 
