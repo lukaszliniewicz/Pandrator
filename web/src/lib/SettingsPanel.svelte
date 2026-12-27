@@ -324,14 +324,14 @@
     String(effectiveTts.model || unnamed?.model || '')
   );
   const standardVoice = $derived(
-    audioCpp && selectedTts?.default_voices?.[selectedModel]
-      ? unnamed?.voice ||
-          defaultVoiceForLanguage(
+    unnamed?.voice ||
+      (audioCpp && selectedTts?.default_voices?.[selectedModel]
+        ? defaultVoiceForLanguage(
             selectedTts,
             selectedModel,
             String(effectiveTts.language ?? '')
           )
-      : ''
+        : '')
   );
   const modelDetailKey = $derived(
     section === 'tts' && audioCpp && selectedTts?.id && selectedModel

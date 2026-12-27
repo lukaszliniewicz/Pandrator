@@ -1454,6 +1454,10 @@ class TtsCatalogueService:
             service,
         ):
             return None
+        chosen = str(default_value.get("model") or default_value.get("xtts_model") or "").strip()
+        if chosen and normalize_service_id(default_value.get("service")) == "audio_cpp":
+            # The workspace names one, as a narration would find.
+            return chosen
         installed = installed_speech_models(self.manager_bridge)
         if installed is None:
             return None

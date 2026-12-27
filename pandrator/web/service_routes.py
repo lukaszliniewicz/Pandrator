@@ -949,6 +949,11 @@ def register_service_routes(
             if not model:
                 with database.snapshot_session() as db_session:
                     workspace_id = require_preview_workspace(db_session, access, preview_workspace)
+                    replay = existing_replay(
+                        db_session, workspace_id, scoped_principal(db_session, workspace_id)
+                    )
+                if replay is not None:
+                    return replay_idempotency(replay)
                 model = tts_catalogue.audition_model(
                     service_id, has_voice=bool(payload.voice or payload.voice_id),
                     workspace_id=workspace_id,

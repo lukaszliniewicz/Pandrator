@@ -817,15 +817,26 @@ def register_generation_routes(
         if not re.fullmatch(r"[0-9a-fA-F]{2}-[0-9a-fA-F]{32}-[0-9a-fA-F]{16}-[0-9a-fA-F]{2}", traceparent):
             traceparent = ""
         try:
-            # Asked before the job exists; the worker prepares with the answer.
-            generation.keep_installed_model(
-                session_id,
-                run_override=payload.run_override,
-                selected_segment_override=payload.selected_segment_override,
-                settings_source=payload.settings_source,
-                settings_source_run_id=payload.settings_source_run_id,
-                operation=payload.operation,
-            )
+            with database.snapshot_session() as db_session:
+                require_generation_resource_access(db_session, "session", session_id, ProjectAction.RUN)
+                answered = services.idempotency.replay_if_present(
+                    db_session,
+                    principal=idempotency.principal(),
+                    operation_id="admitGenerationRun",
+                    idempotency_key=key,
+                    payload={"session_id": session_id, **request_fields},
+                )
+            if answered is None:
+                # Asked before the job exists; the worker prepares with the answer.
+                generation.keep_installed_model(
+                    session_id,
+                    run_override=payload.run_override,
+                    selected_segment_override=payload.selected_segment_override,
+                    settings_source=payload.settings_source,
+                    settings_source_run_id=payload.settings_source_run_id,
+                    generation_run_id=payload.generation_run_id,
+                    operation=payload.operation,
+                )
             with database.immediate_session() as db_session:
                 require_generation_resource_access(db_session, "session", session_id, ProjectAction.RUN)
                 reservation = services.idempotency.begin(

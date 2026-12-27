@@ -25,8 +25,10 @@ from pandrator.logic.tts_service_catalogue import (
     _audio_cpp_model_metadata,
 )
 
-from .access.contracts import ProjectAction
+from .access.contracts import AccessContext, ProjectAction
 from .access.current_session_policy import require_current_session_access
+from .access.session_policy import visible_session_ids_statement
+from .accounts.execution_actor import UserActor, current_execution_actor
 from .credential_identity import credential_namespace
 from .database import Database
 from .generation_control_schemas import CastSettings
@@ -50,7 +52,9 @@ from .tts_catalogue_projection import _speaks, normalize_service_id
 
 # Not a settings section: people do not choose it, and no settings page shows it.
 SECTION = "_installed_speech_model"
-_RECENT_RUNS = 5
+# How many of the latest narrations are looked through, and how many are enough.
+_RECENT_RUNS = 50
+_USED_MODELS = 5
 
 
 class SpeechVoiceNotChosen(ValueError):
@@ -200,7 +204,10 @@ def choose_installed_model(
 def last_used_models(
     session: Session, workspace_id: str, session_id: str | None = None
 ) -> list[UsedModel]:
-    """What the latest narrations were made with: this project's first, then the workspace's."""
+    """What the latest narrations were made with: this project's first, then the workspace's.
+
+    Only finished ones count, and only those of projects the caller may see.
+    """
     in_workspace = (
         select(GenerationRun.id)
         .join(SessionRecord, SessionRecord.id == GenerationRun.session_id)
@@ -208,11 +215,18 @@ def last_used_models(
         .where(
             Project.workspace_id == workspace_id,
             GenerationRun.operation != "rvc",
-            GenerationRun.status != "failed",
+            GenerationRun.status == "completed",
         )
         .order_by(GenerationRun.created_at.desc())
         .limit(_RECENT_RUNS)
     )
+    actor = current_execution_actor.get()
+    if type(actor) is UserActor:
+        in_workspace = in_workspace.where(
+            GenerationRun.session_id.in_(
+                visible_session_ids_statement(session, AccessContext(actor))
+            )
+        )
     run_ids: list[str] = []
     if session_id:
         run_ids.extend(
@@ -233,6 +247,8 @@ def last_used_models(
         ).one()
         if normalize_service_id(service) == "audio_cpp" and (model or xtts_model):
             used.append(UsedModel(str(xtts_model or model), voice or "", language or ""))
+            if len(used) == _USED_MODELS:
+                break
     return used
 
 

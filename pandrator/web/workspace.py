@@ -554,12 +554,15 @@ class GenerationService(GenerationHistoryReader):
         selected_segment_override: dict[str, Any] | None = None,
         settings_source: str | None = None,
         settings_source_run_id: str | None = None,
+        generation_run_id: str | None = None,
         operation: str = "generate",
     ) -> None:
         """Settle the speech model of a start that takes the project's settings.
 
         Refuses with ``SpeechVoiceNotChosen``. A start that replays an earlier
         run's settings, names its own model or makes no speech needs none.
+        A selection made again from an earlier run may still take that run's
+        settings, so it is not refused here.
         """
         if operation == "rvc" or _settings_source_mode(
             settings_source, settings_source_run_id
@@ -573,6 +576,7 @@ class GenerationService(GenerationHistoryReader):
             self.manager_bridge,
             session_id,
             run_override=_merge({}, *(value for value in overrides if isinstance(value, dict))),
+            required=settings_source == "current" or not generation_run_id,
         )
 
     def _selected_tts_provider_binding(
@@ -1412,6 +1416,7 @@ class GenerationService(GenerationHistoryReader):
                 selected_segment_override=selected_segment_override,
                 settings_source=settings_source,
                 settings_source_run_id=settings_source_run_id,
+                generation_run_id=generation_run_id,
                 operation=operation,
             )
         requested_segment_ids = list(dict.fromkeys(str(value) for value in (segment_ids or []) if str(value)))

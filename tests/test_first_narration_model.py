@@ -11,6 +11,7 @@ import io
 import json
 import threading
 import wave
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
 
@@ -19,6 +20,7 @@ from sqlalchemy import func, select
 
 from pandrator.logic import tts_handler
 from pandrator.logic.tts_service_catalogue import AUDIO_CPP_DEFAULT_MODEL as BASE
+from pandrator.web import installed_speech_model
 from pandrator.web import models as m
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
@@ -290,6 +292,102 @@ def test_the_last_used_model_decides_between_several(studio):
     assert studio.narrate(studio.project()) == (KOKORO, "bf_emma")
     # A ready-made English voice does not read French.
     assert studio.narrate(studio.project("fr")) == (KOKORO, "ff_siwis")
+
+
+def _add_run(studio, session_id, *, status="completed", **tts):
+    """One more run in the history of a project that was narrated before."""
+    with studio.database.immediate_session() as session:
+        last = session.scalar(
+            select(m.GenerationRun)
+            .where(m.GenerationRun.session_id == session_id)
+            .order_by(m.GenerationRun.created_at.desc())
+            .limit(1)
+        )
+        values = {
+            column.name: getattr(last, column.name)
+            for column in m.GenerationRun.__table__.columns
+            if column.name not in {"id", "job_id", "output_generation_run_id"}
+        }
+        snapshot = {**last.settings_snapshot_json, "tts": tts}
+        session.add(
+            m.GenerationRun(
+                **{
+                    **values,
+                    "sequence_number": last.sequence_number + 1,
+                    "status": status,
+                    "settings_snapshot_json": snapshot,
+                    "created_at": last.created_at + timedelta(seconds=1),
+                }
+            )
+        )
+
+
+def test_only_finished_narrations_with_audio_cpp_decide(studio):
+    studio.engine.models = [KOKORO, POCKET]
+    first = studio.project()
+    studio.choose(first, model=KOKORO, voice="bf_emma")
+    studio.narrate(first)
+    for _ in range(6):
+        _add_run(studio, first, service="openai", model="gpt-4o-mini-tts", voice="alloy")
+    _add_run(studio, first, status="queued", service="audio_cpp", model=POCKET, voice="alba")
+    assert studio.narrate(studio.project()) == (KOKORO, "bf_emma")
+
+
+def test_a_project_the_caller_may_not_see_does_not_decide(studio, monkeypatch):
+    studio.engine.models = [KOKORO, POCKET]
+    first = studio.project()
+    studio.choose(first, model=KOKORO, voice="bf_emma")
+    studio.narrate(first)
+    second = studio.project()
+    monkeypatch.setattr(
+        installed_speech_model,
+        "visible_session_ids_statement",
+        lambda *_args: select(m.SessionRecord.id).where(m.SessionRecord.id == second),
+    )
+    assert studio.start(second).get_json()["error"]["code"] == "speech_voice_not_chosen"
+
+
+def test_a_lost_answer_is_given_again_after_the_model_is_gone(studio):
+    studio.engine.models = [KOKORO]
+    session_id = studio.project()
+    requests = [
+        (f"/sessions/{session_id}/generation-admissions", {}, "narration-answer-0001"),
+        ("/services/tts/audio_cpp/preview", {"text": "Hello."}, "audition-answer-0001"),
+    ]
+    first = [studio.post(path, body, **{"Idempotency-Key": key}) for path, body, key in requests]
+    assert [response.status_code for response in first] == [202, 202]
+    studio.engine.models = []
+    again = [studio.post(path, body, **{"Idempotency-Key": key}) for path, body, key in requests]
+    assert [response.status_code for response in again] == [202, 202]
+    assert [response.get_json() for response in again] == [
+        response.get_json() for response in first
+    ]
+
+
+def test_a_passage_made_again_from_an_earlier_run_is_not_refused_here(studio):
+    """That run may name a speech service of its own."""
+    studio.engine.models = []
+    session_id = studio.project()
+    settle = studio.services["generation"].keep_installed_model
+    settle(session_id, generation_run_id="earlier")
+    with pytest.raises(SpeechVoiceNotChosen):
+        settle(session_id, generation_run_id="earlier", settings_source="current")
+
+
+def test_the_audition_takes_the_model_of_the_workspace(studio):
+    studio.engine.models = [KOKORO, POCKET]
+    with studio.database.immediate_session() as session:
+        workspace = initial_personal_workspace(session)
+        session.add(
+            m.WorkspaceSetting(
+                workspace_id=getattr(workspace, "id", workspace),
+                key="defaults.tts",
+                value_json={"service": "audio_cpp", "model": POCKET, "voice": "alba"},
+            )
+        )
+    assert studio.post("/services/tts/audio_cpp/preview", {"text": "Hello."}).status_code == 202
+    studio.work()
+    assert studio.engine.spoken[-1]["model"] == POCKET
 
 
 def test_a_project_keeps_its_model_when_another_is_installed(studio):
