@@ -159,6 +159,7 @@ SLIM_MODEL_LIFECYCLE_FIELDS = (
     "reviewed_on",
     "source_url",
     "shutdown_date",
+    "shutdown_is_earliest",
     "replacement_model_ids",
     "migration_kind",
 )

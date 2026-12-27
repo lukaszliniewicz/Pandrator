@@ -97,7 +97,7 @@ def test_the_warning_names_the_date_and_what_the_provider_offers(on):
     on(2026, 12, 22)
     google = lifecycle_warning(model_lifecycle("gemini", "gemini-2.5-pro-preview-tts"))
     assert google is not None
-    assert "was 17 November 2026" in google
+    assert "Google will shut gemini-2.5-pro-preview-tts down on 30 January 2027 at the earliest." in google
     assert "Google suggests gemini-3.8-flash-tts or gemini-3.8-flash-lite-tts." in google
 
 
@@ -266,3 +266,27 @@ def test_a_refused_request_says_when_the_model_was_shut_down(
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize(
+    ("day", "status"), [((2027, 1, 29), "deprecated"), ((2027, 1, 30), "shut_down")]
+)
+def test_gemini_preview_tts_dates_are_the_earliest_possible(on, day, status):
+    # Google lists 30 January 2027 as the earliest possible shutdown of these three
+    # preview voices; they keep working until then and are not called shut down before.
+    on(*day)
+    for model_id in (
+        "gemini-2.5-flash-preview-tts",
+        "gemini-2.5-pro-preview-tts",
+        "gemini-3.1-flash-tts-preview",
+    ):
+        with_status = model_lifecycle("gemini", model_id)
+        assert with_status is not None
+        assert with_status["status"] == status
+        assert with_status["shutdown_date"] == "2027-01-30"
+        assert with_status["shutdown_is_earliest"] is True
+        warning = lifecycle_warning(with_status)
+        assert warning is not None
+        assert "30 January 2027" in warning
+        assert "earliest" in warning
+        assert "17 November" not in warning

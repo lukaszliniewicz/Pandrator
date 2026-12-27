@@ -16,7 +16,7 @@ support.
 
 | Provider | Affected model IDs | Shutdown |
 | --- | --- | --- |
-| Gemini API | `gemini-2.5-flash-preview-tts`, `gemini-2.5-pro-preview-tts`, `gemini-3.1-flash-tts-preview` | 17 November 2026 |
+| Gemini API | `gemini-2.5-flash-preview-tts`, `gemini-2.5-pro-preview-tts`, `gemini-3.1-flash-tts-preview` | 30 January 2027 at the earliest |
 | OpenAI API | `tts-1`, `tts-1-hd`, `gpt-4o-mini-tts`, `gpt-4o-mini-tts-2025-03-20`, `gpt-4o-mini-tts-2025-12-15` | 6 January 2027 |
 | ElevenLabs | `eleven_turbo_v2`, `eleven_turbo_v2_5` | Deprecated; no exact shutdown date is listed |
 

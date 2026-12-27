@@ -13,7 +13,7 @@ _MODEL_LIFECYCLE: dict[tuple[str, str], dict[str, Any]] = {
         "provider_id": "openai",
         "model_id": "tts-1",
         "status": "deprecated",
-        "reviewed_on": "2026-10-13",
+        "reviewed_on": "2026-12-27",
         "source_url": "https://developers.openai.com/api/docs/deprecations",
         "shutdown_date": "2027-01-06",
         "replacement_model_ids": ["gpt-realtime-2.1-mini"],
@@ -23,7 +23,7 @@ _MODEL_LIFECYCLE: dict[tuple[str, str], dict[str, Any]] = {
         "provider_id": "openai",
         "model_id": "tts-1-hd",
         "status": "deprecated",
-        "reviewed_on": "2026-10-13",
+        "reviewed_on": "2026-12-27",
         "source_url": "https://developers.openai.com/api/docs/deprecations",
         "shutdown_date": "2027-01-06",
         "replacement_model_ids": ["gpt-realtime-2.1-mini"],
@@ -33,7 +33,7 @@ _MODEL_LIFECYCLE: dict[tuple[str, str], dict[str, Any]] = {
         "provider_id": "openai",
         "model_id": "gpt-4o-mini-tts-2025-03-20",
         "status": "deprecated",
-        "reviewed_on": "2026-10-13",
+        "reviewed_on": "2026-12-27",
         "source_url": "https://developers.openai.com/api/docs/deprecations",
         "shutdown_date": "2027-01-06",
         "replacement_model_ids": ["gpt-realtime-2.1-mini"],
@@ -43,7 +43,7 @@ _MODEL_LIFECYCLE: dict[tuple[str, str], dict[str, Any]] = {
         "provider_id": "openai",
         "model_id": "gpt-4o-mini-tts-2025-12-15",
         "status": "deprecated",
-        "reviewed_on": "2026-10-13",
+        "reviewed_on": "2026-12-27",
         "source_url": "https://developers.openai.com/api/docs/deprecations",
         "shutdown_date": "2027-01-06",
         "replacement_model_ids": ["gpt-realtime-2.1-mini"],
@@ -53,7 +53,7 @@ _MODEL_LIFECYCLE: dict[tuple[str, str], dict[str, Any]] = {
         "provider_id": "openai",
         "model_id": "gpt-4o-mini-tts",
         "status": "deprecated",
-        "reviewed_on": "2026-12-22",
+        "reviewed_on": "2026-12-27",
         "source_url": "https://developers.openai.com/api/docs/deprecations",
         "shutdown_date": "2027-01-06",
         "replacement_model_ids": ["gpt-realtime-2.1-mini"],
@@ -63,9 +63,10 @@ _MODEL_LIFECYCLE: dict[tuple[str, str], dict[str, Any]] = {
         "provider_id": "gemini",
         "model_id": "gemini-2.5-flash-preview-tts",
         "status": "deprecated",
-        "reviewed_on": "2026-10-13",
+        "reviewed_on": "2026-12-27",
         "source_url": "https://ai.google.dev/gemini-api/docs/deprecations",
-        "shutdown_date": "2026-11-17",
+        "shutdown_date": "2027-01-30",
+        "shutdown_is_earliest": True,
         "replacement_model_ids": [
             "gemini-3.8-flash-tts",
             "gemini-3.8-flash-lite-tts",
@@ -76,9 +77,10 @@ _MODEL_LIFECYCLE: dict[tuple[str, str], dict[str, Any]] = {
         "provider_id": "gemini",
         "model_id": "gemini-2.5-pro-preview-tts",
         "status": "deprecated",
-        "reviewed_on": "2026-10-13",
+        "reviewed_on": "2026-12-27",
         "source_url": "https://ai.google.dev/gemini-api/docs/deprecations",
-        "shutdown_date": "2026-11-17",
+        "shutdown_date": "2027-01-30",
+        "shutdown_is_earliest": True,
         "replacement_model_ids": [
             "gemini-3.8-flash-tts",
             "gemini-3.8-flash-lite-tts",
@@ -89,9 +91,10 @@ _MODEL_LIFECYCLE: dict[tuple[str, str], dict[str, Any]] = {
         "provider_id": "gemini",
         "model_id": "gemini-3.1-flash-tts-preview",
         "status": "deprecated",
-        "reviewed_on": "2026-10-13",
+        "reviewed_on": "2026-12-27",
         "source_url": "https://ai.google.dev/gemini-api/docs/deprecations",
-        "shutdown_date": "2026-11-17",
+        "shutdown_date": "2027-01-30",
+        "shutdown_is_earliest": True,
         "replacement_model_ids": [
             "gemini-3.8-flash-tts",
             "gemini-3.8-flash-lite-tts",
@@ -195,16 +198,19 @@ def lifecycle_warning(lifecycle: dict[str, Any] | None) -> str | None:
     model = lifecycle["model_id"]
     day = date.fromisoformat(lifecycle["shutdown_date"])
     when = f"{day.day} {day:%B %Y}"
+    earliest = bool(lifecycle.get("shutdown_is_earliest"))
     if lifecycle["migration_kind"] == "tts_model":
         choice = f"{provider} suggests {' or '.join(lifecycle['replacement_model_ids'])}."
     else:
         choice = f"{provider} has no replacement that is certain to read the text word for word."
     if lifecycle["status"] == "shut_down":
+        kind = "earliest shutdown date" if earliest else "shutdown date"
         return (
-            f"{provider}'s shutdown date for {model} was {when}, so requests to it are "
+            f"{provider}'s {kind} for {model} was {when}, so requests to it are "
             f"expected to fail. Choose another speech model or service. {choice}"
         )
+    suffix = " at the earliest" if earliest else ""
     return (
-        f"{provider} will shut {model} down on {when}. Choose another speech model or "
+        f"{provider} will shut {model} down on {when}{suffix}. Choose another speech model or "
         f"service for work that goes on after that. {choice}"
     )

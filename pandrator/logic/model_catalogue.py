@@ -672,7 +672,7 @@ def _catalogue_rows() -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
                 if "lite" in model_id:
                     metadata.setdefault("recommended_for", "Lower-cost, high-volume narration")
             elif provider_id == "gemini" and model_id in _KNOWN_GEMINI_MODELS:
-                metadata.setdefault("description", "Legacy TTS model; Google lists 17 November 2026 as its earliest possible shutdown date. Choose a 3.8 model for new work.")
+                metadata.setdefault("description", "Legacy TTS model. Choose a 3.8 model for new work.")
                 metadata["upstream_status"] = "deprecated"
             if provider_id == "openai" and model_id in {"gpt-4o-mini-tts", "gpt-4o-mini-tts-2025-12-15", "gpt-4o-mini-tts-2025-03-20", "tts-1", "tts-1-hd"}:
                 metadata["upstream_status"] = "deprecated"

@@ -230,12 +230,27 @@ def _before_every_shutdown(monkeypatch):
     monkeypatch.setattr(tts_model_lifecycle, "_today", lambda: date(2026, 10, 13))
 
 
-#: The date each entry was last checked against its provider page. The catalogue was checked on
-#: 13 October 2026; an entry re-checked later pins its own date here so the others keep theirs.
+#: The date each entry was last checked against its provider page. The OpenAI and Gemini
+#: deprecation pages were read again on 27 December 2026; ElevenLabs entries keep 13 October 2026.
 REVIEWED_ON = {
-    "gpt-4o-mini-tts": "2026-12-22",
+    model_id: "2026-12-27"
+    for model_id in (
+        "tts-1",
+        "tts-1-hd",
+        "gpt-4o-mini-tts-2025-03-20",
+        "gpt-4o-mini-tts-2025-12-15",
+        "gpt-4o-mini-tts",
+        "gemini-2.5-flash-preview-tts",
+        "gemini-2.5-pro-preview-tts",
+        "gemini-3.1-flash-tts-preview",
+    )
 }
 DEFAULT_REVIEWED_ON = "2026-10-13"
+GEMINI_PREVIEW_EARLIEST = {
+    "gemini-2.5-flash-preview-tts",
+    "gemini-2.5-pro-preview-tts",
+    "gemini-3.1-flash-tts-preview",
+}
 
 
 @pytest.mark.parametrize(
@@ -298,7 +313,7 @@ DEFAULT_REVIEWED_ON = "2026-10-13"
             "gemini",
             "gemini-2.5-flash-preview-tts",
             "https://ai.google.dev/gemini-api/docs/deprecations",
-            "2026-11-17",
+            "2027-01-30",
             True,
             ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"],
             "tts_model",
@@ -307,7 +322,7 @@ DEFAULT_REVIEWED_ON = "2026-10-13"
             "gemini",
             "gemini-2.5-pro-preview-tts",
             "https://ai.google.dev/gemini-api/docs/deprecations",
-            "2026-11-17",
+            "2027-01-30",
             True,
             ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"],
             "tts_model",
@@ -316,7 +331,7 @@ DEFAULT_REVIEWED_ON = "2026-10-13"
             "gemini",
             "gemini-3.1-flash-tts-preview",
             "https://ai.google.dev/gemini-api/docs/deprecations",
-            "2026-11-17",
+            "2027-01-30",
             True,
             ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"],
             "tts_model",
@@ -361,6 +376,8 @@ def test_model_lifecycle_returns_exact_pinned_metadata(
     }
     if include_shutdown_date:
         expected["shutdown_date"] = shutdown_date
+    if model_id in GEMINI_PREVIEW_EARLIEST:
+        expected["shutdown_is_earliest"] = True
     assert model_lifecycle(provider_id, model_id) == expected
 
 
@@ -372,9 +389,10 @@ def test_model_lifecycle_returns_fresh_nested_data_and_requires_exact_identity()
         "provider_id": "gemini",
         "model_id": "gemini-2.5-flash-preview-tts",
         "status": "deprecated",
-        "reviewed_on": "2026-10-13",
+        "reviewed_on": "2026-12-27",
         "source_url": "https://ai.google.dev/gemini-api/docs/deprecations",
-        "shutdown_date": "2026-11-17",
+        "shutdown_date": "2027-01-30",
+        "shutdown_is_earliest": True,
         "replacement_model_ids": [
             "gemini-3.8-flash-tts",
             "gemini-3.8-flash-lite-tts",
