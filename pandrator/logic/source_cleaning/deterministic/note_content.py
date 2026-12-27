@@ -19,13 +19,21 @@ def _backlink(part: dict) -> bool:
     ) == identity
 
 
-def _marker_only(block: dict) -> bool:
+def is_marker_only(block: dict) -> bool:
+    """Whether a block holds a note's number or its link back, but not its text."""
     parts = block.get("parts") or []
     visible = [part for part in parts if str(part.get("content") or "").strip()]
     return bool(visible) and all(part.get("type") == "anchor" for part in visible) and (
         all(_backlink(part) for part in visible)
         or bool(_MARKER.fullmatch(str(block.get("text") or "").strip()))
     )
+
+
+def _id_series(block: dict) -> set[str]:
+    """The IDs of a block without their numbers: fn12 and fn13 belong together."""
+    ids = [block.get("id"), *(block.get("nested_ids") or [])]
+    ids.extend(part.get("id") for part in block.get("parts") or [])
+    return {re.sub(r"\d+", "#", str(value)) for value in ids if value}
 
 
 def get_footnote_text_multi_block(
@@ -53,7 +61,7 @@ def get_footnote_text_multi_block(
             descendants |= len(following_path) > len(path)
             end += 1
     if not descendants:
-        if start_text and not _marker_only(start):
+        if start_text and not is_marker_only(start):
             return start_text, [start_idx]
         end = start_idx + 1
         parent_path = path[:-1]
@@ -64,10 +72,11 @@ def get_footnote_text_multi_block(
             if parent_path and following_path[:len(parent_path)] != parent_path:
                 closed = True
                 break
-            if following.get("id") or following.get("nested_ids"):
-                closed = True
-                break
             if str(following.get("tag") or "").lower() in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+                break
+            if following.get("id") or following.get("nested_ids"):
+                # The next note closes this one; the ID of a paragraph does not.
+                closed = bool(_id_series(start) & _id_series(following))
                 break
             end += 1
         if among_text and not closed:
@@ -82,7 +91,7 @@ def get_footnote_text_multi_block(
     consumed = list(range(start_idx, end))
     body = [
         str(blocks[index].get("text") or "").strip()
-        for index in consumed if not _marker_only(blocks[index])
+        for index in consumed if not is_marker_only(blocks[index])
     ]
     text = " ".join(part for part in body if part)
     return text or start_text, consumed

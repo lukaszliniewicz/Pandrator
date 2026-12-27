@@ -108,6 +108,11 @@ def _why_empty(filename: str, baseline_text: str, document: Any | None) -> str:
             f"{opening}, and text recognition (OCR) failed: {errors[0]}. "
             "Clean the source again to try once more."
         )
+    if not any(isinstance(page.get("ocr"), dict) for page in ingestion.get("pages", [])):
+        return (
+            f"Pandrator found no text in {filename} and no pictures on its pages, so it did not "
+            "try text recognition (OCR). Set PDF OCR to always, then clean the source again."
+        )
     return (
         f"Pandrator found no text in {filename}, and text recognition (OCR) found none on its "
         "pages either. Choose another file."

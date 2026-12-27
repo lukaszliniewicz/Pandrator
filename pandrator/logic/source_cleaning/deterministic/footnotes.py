@@ -7,6 +7,7 @@ from typing import NotRequired, TypedDict
 from urllib.parse import unquote
 
 from .note_content import get_footnote_text_multi_block as get_footnote_text_multi_block
+from .note_content import is_marker_only
 from .note_targets import NoteDocumentIndex
 from .note_targets import normalize_archive_path as _normalize_archive_path
 
@@ -254,6 +255,10 @@ _PAGE_TARGET_RE = re.compile(
 )
 
 
+# Names of files that hold notes: footnotes.xhtml, fn.html, przypisy.html.
+NOTES_FILE_PATTERN = r"note|fn|przypis|anm|jegy|prim|сноск"
+
+
 def is_note_marker(text: str) -> bool:
     return bool(_NOTE_MARKER_RE.fullmatch(str(text or "").strip()))
 
@@ -320,12 +325,11 @@ def is_footnote_ref(anchor: dict, lang: str = "en") -> bool:
         return strong_target or strong_identity
 
     frag = href.split("#", 1)[1].lower()
-    file_match_pat = r"note|fn|przypis|anm|jegy|prim|сноск"
     if _PAGE_TARGET_RE.match(frag):
         # The first note on a printed page may share the anchor of the page:
         # marker 14 leads to "notes.html#page_352". A link "352" is a page.
         return bool(
-            re.search(file_match_pat, target_file)
+            re.search(NOTES_FILE_PATTERN, target_file)
             and re.findall(r"\d+", str(anchor.get("content") or "")) != re.findall(r"\d+", frag)
         )
 
@@ -337,7 +341,7 @@ def is_footnote_ref(anchor: dict, lang: str = "en") -> bool:
         keywords_pattern = en_pattern
     
     # 1. Target file name check (e.g. przypisy.html, note.html)
-    if re.search(file_match_pat, target_file) and re.search(r"\d+", frag):
+    if re.search(NOTES_FILE_PATTERN, target_file) and re.search(r"\d+", frag):
         return True
         
     # 2. Fragment or ID patterns
@@ -361,8 +365,9 @@ def is_footnote_ref(anchor: dict, lang: str = "en") -> bool:
 def clean_footnote_text(text: str) -> str:
     """
     Cleans leading markers (e.g. [1], 1., *, etc.) from footnote text for natural TTS flow.
+    The arrow that leads back to the text goes as well.
     """
-    cleaned = text.strip()
+    cleaned = re.sub(r"\s*[↩↑⏎⤴][\ufe0e\ufe0f]?\s*$", "", text.strip())
     cleaned = re.sub(r'^(?:\[(?:fn)?\d+\]|\d+[\.)]|[*†‡])\s*', '', cleaned)
     return cleaned.strip()
 
@@ -442,7 +447,10 @@ def _resolve_fragment_index(target_doc: dict, fragment: str) -> int | None:
         return None
 
     def candidate_score(index: int) -> tuple[int, int, int]:
-        direct_text = str(blocks[index].get("text") or "").strip()
+        # The arrow behind a note carries the ID of the note as well.
+        direct_text = str(blocks[index].get("text") or "").strip() and not is_marker_only(
+            blocks[index]
+        )
         resolved_text, _ = get_footnote_text_multi_block(blocks, index)
         return (bool(direct_text), bool(resolved_text.strip()), -index)
 
@@ -550,7 +558,9 @@ _IBIDEM_RE = re.compile(
     r"tamże|tamze|ebd|ebenda|uo|uon|там\s+же|тамже|указ\.\s*соч)\b",
     re.IGNORECASE,
 )
-_PLACE_AND_YEAR_RE = re.compile(r"[(\[][^()\[\]]*[^\W\d_]{2,}[^()\[\]]*,?\s(?:1[5-9]|20)\d{2}[a-z]?[)\]]")
+# (London, 1950), looked at one bracket at a time and never across a whole note.
+_BRACKETS_RE = re.compile(r"[(\[]([^()\[\]]{3,200})[)\]]")
+_ENDS_IN_YEAR_RE = re.compile(r"\s(?:1[5-9]|20)\d{2}[a-z]?$")
 _PUBLISHER_RE = re.compile(
     r"\b(?:press|publish(?:ers?|ing)|verlag|wydawnictwo|wyd\.|éditions?|uitgeverij|editorial|"
     r"издательство|изд\.|univ\.|journal\s+of|quarterly|doi)\b|"
@@ -563,6 +573,15 @@ _COMPARE_RE = re.compile(
     r".*\b(?:1[5-9]|20)\d{2}\b",
     re.IGNORECASE | re.DOTALL,
 )
+# These abbreviations point to a source with or without a year.
+_COMPARE_ABBREVIATION_RE = re.compile(r"^cfr?\b|\b(?:cfr?|vgl|zob|por)\.(?=\s)", re.IGNORECASE)
+
+
+def _names_place_and_year(text: str) -> bool:
+    return any(
+        _ENDS_IN_YEAR_RE.search(content) and re.search(r"[^\W\d_]{2}", content)
+        for content in _BRACKETS_RE.findall(text)
+    )
 
 
 def has_citation_sign(text: str) -> bool:
@@ -571,9 +590,9 @@ def has_citation_sign(text: str) -> bool:
         pattern.search(text)
         for pattern in (
             _PAGE_REFERENCE_RE, _VOLUME_REFERENCE_RE, _LOCUS_RE, _IBIDEM_RE,
-            _PLACE_AND_YEAR_RE, _PUBLISHER_RE, _COMPARE_RE,
+            _PUBLISHER_RE, _COMPARE_RE, _COMPARE_ABBREVIATION_RE,
         )
-    )
+    ) or _names_place_and_year(text)
 
 
 def classify_footnote_improved(text: str, lang: str) -> dict:
@@ -728,8 +747,7 @@ def _cut_markers(text: str, spans: list[tuple[int, int]]) -> tuple[str, list[int
     the commas between neighbouring markers. A digit that belongs to a word,
     as in H2O, is not a link and stays.
     """
-    grown: list[tuple[int, int]] = []
-    for start, end in spans:
+    def without_brackets(start: int, end: int) -> tuple[int, int]:
         before = text[:start].rstrip()
         after = len(text) - len(text[end:].lstrip())
         if (
@@ -738,21 +756,30 @@ def _cut_markers(text: str, spans: list[tuple[int, int]]) -> tuple[str, list[int
             and text[after] in _MARKER_CLOSING
             and _MARKER_OPENING.index(before[-1]) == _MARKER_CLOSING.index(text[after])
         ):
-            start, end = len(before) - 1, after + 1
-        if grown and re.fullmatch(r"[\s,;]*", text[grown[-1][1]:start]):
-            start = grown[-1][1]
-        grown.append((start, end))
+            return len(before) - 1, after + 1
+        return start, end
+
+    # Neighbouring markers go together, [1][2] as well as [1, 2] and [1–3].
+    groups: list[tuple[int, int, int]] = []
+    for span in spans:
+        start, end = without_brackets(*span)
+        count = 1
+        if groups and re.fullmatch(r"[\s,;–-]*", text[groups[-1][1]:start]):
+            start, _end, count = groups.pop()
+            count += 1
+        groups.append((start, end, count))
 
     result = ""
     cursor = 0
-    positions = []
-    for start, end in grown:
+    positions: list[int] = []
+    for start, end, count in groups:
+        start, end = without_brackets(start, end)
         result += text[cursor:start]
         # Do not leave the space in front of a marker before a comma or a space.
         if result[-1:].isspace() and not re.match(r"[^\s,.;:!?)\]…。、，]", text[end:]):
             result = result.rstrip()
         cursor = end
-        positions.append(len(result))
+        positions.extend([len(result)] * count)
     return result + text[cursor:], positions
 
 
@@ -765,11 +792,13 @@ def _holds_heading(blocks: list[dict]) -> bool:
     )
 
 
-_NOTES_HEADING_RE = re.compile(
+_NOTES_WORDS = (
     r"(?:notes?|foot\s?notes?|end\s?notes?|przypisy?|(?:end|fuß|fuss)noten|anmerkungen|"
-    r"noten|voetnoten|eindnoten|notas?|примечания|сноски|注|註|注釈|脚注|尾注)[.:]?",
-    re.IGNORECASE,
+    r"noten|voetnoten|eindnoten|notas?|примечания|сноски|注|註|注釈|脚注|尾注)"
 )
+_NOTES_HEADING_RE = re.compile(rf"{_NOTES_WORDS}[.:]?", re.IGNORECASE)
+# "Notes — Chapter 2" over the notes of one chapter.
+_NOTES_GROUP_RE = re.compile(rf"{_NOTES_WORDS}\s*(?:[—–:-].*)?", re.IGNORECASE | re.DOTALL)
 
 
 def _chapter_words(lang: str) -> str:
@@ -808,6 +837,18 @@ def _opens_block(block: dict, anchor: dict) -> bool:
     return not before.strip(f" \t\n{_MARKER_OPENING}")
 
 
+def _leads_to_notes_file(doc_href: str, anchor: dict) -> bool:
+    """Whether a link goes from the text to a file that is named for its notes."""
+    own_file = os.path.basename(doc_href).lower()
+    target_file = os.path.basename(str(anchor.get("href") or "").partition("#")[0]).lower()
+    return bool(
+        target_file
+        and target_file != own_file
+        and re.search(NOTES_FILE_PATTERN, target_file)
+        and not re.search(NOTES_FILE_PATTERN, own_file)
+    )
+
+
 def _links_back(doc_href: str, block: dict, anchor: dict, target: list[dict]) -> bool:
     """Whether this link stands in a note and leads back to the text.
 
@@ -816,7 +857,7 @@ def _links_back(doc_href: str, block: dict, anchor: dict, target: list[dict]) ->
     """
     if not _opens_block(block, anchor):
         return False
-    if not _has_noteref_semantics(anchor):
+    if not _has_noteref_semantics(anchor) and not _leads_to_notes_file(doc_href, anchor):
         return True
     own_ids = {str(block.get("id") or ""), *map(str, block.get("nested_ids") or [])} - {""}
     own_ids.update(str(part["id"]) for part in block.get("parts", []) if part.get("id"))
@@ -974,8 +1015,9 @@ def reposition_footnotes_in_document(
             if (
                 # A note does not hold its own marker.
                 (target_doc_key_resolved == doc_href and block_idx in consumed_idxs)
-                # The start of a chapter or a section is never a note.
-                or _holds_heading(note_blocks)
+                # The start of a chapter or a section is never a note, unless
+                # the book itself calls it one.
+                or (_holds_heading(note_blocks) and not _has_noteref_semantics(anchor))
                 or any(_opens_chapter(note_block, detected_lang) for note_block in note_blocks)
                 or _links_back(doc_href, block, anchor, note_blocks)
                 # Text that came before is a note only if the book says so.
@@ -983,7 +1025,14 @@ def reposition_footnotes_in_document(
             ):
                 continue
             marker = str(anchor.get("content") or "").strip()
-            fn_text: str | None = strip_note_label(clean_footnote_text(target_block["text"]), marker)
+            note_text = str(target_block["text"])
+            for note_block in note_blocks:
+                heading = str(note_block.get("text") or "").strip()
+                if str(note_block.get("tag") or "").lower() in HEADING_TAGS and (
+                    _NOTES_GROUP_RE.fullmatch(heading)
+                ):
+                    note_text = note_text.removeprefix(heading).lstrip()
+            fn_text: str | None = strip_note_label(clean_footnote_text(note_text), marker)
             if not fn_text:
                 continue
             for c_idx in consumed_idxs:

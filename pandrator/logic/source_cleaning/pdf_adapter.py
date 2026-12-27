@@ -296,7 +296,10 @@ def build_source_document(
                     lines, ocr_report = engine.recognize(
                         page, resolved.ocr_language, resolved.ocr_dpi
                     )
-                    if _native_text_is_better(native_lines, lines, diagnostics):
+                    # Recognition that was asked for wins, unless it found nothing.
+                    if (resolved.ocr_mode == "auto" or not lines) and _native_text_is_better(
+                        native_lines, lines, diagnostics
+                    ):
                         source_method = "native"
                         lines = native_lines
                         ocr_report = {**(ocr_report or {}), "retained_native_text": True}

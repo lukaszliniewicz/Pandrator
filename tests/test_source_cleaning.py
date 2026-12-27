@@ -2,6 +2,7 @@ import json
 import os
 import re
 import tempfile
+import time
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -1988,6 +1989,20 @@ class SourceCleaningTests(unittest.TestCase):
             ["The recipe. [Footnote: Cards used for an invented game.]"],
             lines,
         )
+
+    def test_citation_checks_need_no_year_and_take_no_time(self):
+        from pandrator.logic.source_cleaning.deterministic.footnotes import (
+            classify_footnote_improved,
+        )
+
+        self.assertEqual("reference", classify_footnote_improved("Cf. Plato, Republic.", "en")["class"])
+        self.assertEqual(
+            "narrative",
+            classify_footnote_improved("In 1950 Mary Brown met John Smith and Anne Hall.", "en")["class"],
+        )
+        started = time.perf_counter()
+        classify_footnote_improved("(" + "The distant hills remained silent. " * 2000 + " 1234)", "en")
+        self.assertLess(time.perf_counter() - started, 2.0)
 
     def test_deterministic_citation_filter_keeps_editorial_apparatus_note(self):
         from pandrator.logic.source_cleaning.deterministic.footnotes import (

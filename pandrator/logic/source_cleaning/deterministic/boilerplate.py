@@ -191,28 +191,45 @@ def _is_legal_block(text: str) -> bool:
     return match.start() == 0 or not ends_sentence(text) or bool(legal_phrases(text))
 
 
+def _hints_at_imprint(text: str) -> bool:
+    """Whether a short line is worded like one of an imprint page.
+
+    In a sentence the wording must stand first: "She was cataloguing the
+    letters" belongs to the story.
+    """
+    match = IMPRINT_LINE_RE.search(text)
+    return match is not None and (match.start() == 0 or not ends_sentence(text))
+
+
 def imprint_indexes(blocks: list[dict]) -> set[int]:
     """Find the imprint lines in a document that also holds narrative.
 
     A short line without evidence of its own goes only between two imprint
-    lines, and never a heading or a sentence.
+    lines, and never a heading or a sentence. Behind a heading and a passage of
+    prose the story has begun, and only legal phrases count; prose alone may be
+    the blurb of the book.
     """
     texts = [str(block.get("text") or "").strip() for block in blocks]
     if len(texts) > 100 or sum(_is_legal_block(text) for text in texts) < 2:
         return set()
     selected: set[int] = set()
     between: list[int] | None = None
+    chapter_opened = in_story = False
     for idx, (block, text) in enumerate(zip(blocks, texts, strict=True)):
         if not text:
             continue
         heading = str(block.get("tag") or "").lower() in HEADING_TAGS
         if not heading and not is_protected_prose(text) and (
-            _is_legal_block(text) or IMPRINT_LINE_RE.search(text)
+            _is_legal_block(text) or (not in_story and _hints_at_imprint(text))
         ):
             selected.update([*(between or []), idx])
             between = []
         elif heading or ends_sentence(text) or reads_as_prose(text):
             between = None
+            chapter_opened |= heading and bool(selected)
+            in_story |= (
+                chapter_opened and is_protected_prose(text) and not is_imprint_prose(text)
+            )
         elif between is not None:
             between.append(idx)
     return selected

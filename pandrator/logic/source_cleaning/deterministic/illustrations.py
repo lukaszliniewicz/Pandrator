@@ -87,7 +87,10 @@ def is_visual_material_block(block: dict) -> bool:
 
     classes = _values_from_block(block, ("classes",))
     semantic_values = _values_from_block(block, ("role", "roles", "epub_type", "epub_types"))
-    if tag not in {"td", "th"} and CAPTION_VALUES.intersection(classes + semantic_values):
+    if tag in {"td", "th"}:
+        # A cell may be styled like a caption and is still part of the text.
+        classes = [value for value in classes if value not in CAPTION_VALUES]
+    elif CAPTION_VALUES.intersection(classes + semantic_values):
         return True
 
     # Everything else is a hint about the element, not about its text: "map"

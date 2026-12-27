@@ -548,3 +548,112 @@ def test_a_note_in_front_of_its_sentence_is_read_once_or_not_at_all(cleaner, rem
     )
     note = "" if remove else f" [Footnote: {NOTE}]"
     assert lines == ["[[Chapter]]Chapter 1", TREATY + note]
+
+
+def test_a_sentence_about_cataloguing_stays_behind_an_imprint(cleaner):
+    story = [
+        "She spent the morning cataloging the old letters.", LONDON,
+        "Printed in red, the last one lay on top.",
+    ]
+    lines = cleaner([(
+        "front.xhtml",
+        paragraphs("Copyright © 2019 Jane Writer", "ISBN 978-0-00-000000-0", "Printed in Great Britain")
+        + "<h1>Chapter 1</h1>" + paragraphs(*story) + FILL * 60,
+    )])
+    assert lines[:4] == ["[[Chapter]]Chapter 1", *story]
+
+
+def test_the_imprint_goes_on_behind_a_blurb(cleaner):
+    imprint = [
+        "Copyright © 2020 Jane Writer", "ISBN 978-0-00-000000-0",
+        "© Example Press 2020", "First published 2020",
+    ]
+    lines = cleaner([(
+        "front.xhtml",
+        paragraphs(*imprint[:2], LONDON, *imprint[2:])
+        + "<h1>Chapter 1</h1>" + FILL * 60,
+    )])
+    assert lines[:2] == [LONDON, "[[Chapter]]Chapter 1"]
+
+
+@pytest.mark.parametrize("role", ["", ' role="presentation"'])
+def test_a_layout_cell_with_the_class_caption_is_text(cleaner, role):
+    lines = cleaner([(
+        "c.xhtml",
+        f'<h1>Chapter 1</h1><table{role}><tr><td class="caption">She waited.</td>'
+        '<td>He came.</td></tr></table>',
+    )])
+    assert "She waited." in " ".join(lines)
+
+
+def test_brackets_around_several_markers_go_with_them(cleaner):
+    notes = '<p id="fn1">1. The first note.</p><p id="fn2">2. The second note.</p>'
+    for marked in (
+        '[<a href="#fn1">1</a>,<a href="#fn2">2</a>]',
+        '[<a href="#fn1">1</a>][<a href="#fn2">2</a>]',
+        ' (<a href="#fn1">1</a>–<a href="#fn2">2</a>)',
+    ):
+        lines = cleaner([("c.xhtml", f"<h1>Chapter 1</h1><p>A bold claim{marked}. He left.</p>{notes}")])
+        assert lines[1] == (
+            "A bold claim. [Footnote: The first note.] [Footnote: The second note.] He left."
+        ), marked
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_a_reference_may_open_its_paragraph(cleaner, remove):
+    lines = cleaner(
+        [
+            ("c.xhtml", f'<h1>Chapter 1</h1><p><a href="footnotes.xhtml#fn1">1</a> {TREATY}</p>'),
+            ("footnotes.xhtml", f'<p id="fn1">1. {NOTE}</p>'),
+        ],
+        settings={"remove_footnotes": remove},
+    )
+    assert lines[1].startswith("The treaty")
+    assert (NOTE in lines[1]) is not remove
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_a_note_may_have_a_heading_of_its_own(cleaner, remove):
+    lines = cleaner(
+        [
+            ("c.xhtml", f'<h1>Chapter 1</h1><p>{TREATY}<a epub:type="noteref" href="footnotes.xhtml#fn1">1</a></p>'),
+            ("footnotes.xhtml", '<aside id="fn1" epub:type="footnote"><h3>Notes — Chapter 1</h3>'
+             '<h4>Background</h4><p>The two kings had met before. <a href="c.xhtml">↩</a></p></aside>'),
+        ],
+        settings={"remove_footnotes": remove},
+    )
+    note = "" if remove else " [Footnote: Background The two kings had met before.]"
+    assert lines == ["[[Chapter]]Chapter 1", TREATY + note]
+
+
+@pytest.mark.parametrize("remove", [False, True])
+@pytest.mark.parametrize("behind", ['<h2 id="s2">The Garden</h2>', '<p id="s2">The garden was quiet.</p>'])
+def test_an_id_further_on_does_not_make_the_story_a_note(cleaner, remove, behind):
+    lines = cleaner(
+        [(
+            "c.xhtml",
+            f'<h1>Chapter 1</h1><p>{TREATY}<a id="r1" epub:type="noteref" href="#note1">1</a></p>'
+            f'<p><a id="note1" href="#r1">1</a></p><p>{NOTE}</p>' + paragraphs(LONDON, NOT_YET) + behind,
+        )],
+        settings={"remove_footnotes": remove},
+    )
+    assert lines[2:4] == [LONDON, NOT_YET]
+    assert "arden" in lines[4]
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_the_arrow_behind_a_note_is_not_the_note(cleaner, remove):
+    """As Carlina writes them: a numbered section with the arrow beside its paragraph."""
+    note = (
+        '<div><h3 id="g">Notes — Chapter 1</h3><section epub:type="footnote" id="n1"><h2 id="n1-h">1</h2>'
+        f'<p>{NOTE}</p><a epub:type="backlink" role="doc-backlink" href="c.xhtml#r1">↩</a></section></div>'
+    )
+    lines = cleaner(
+        [
+            ("c.xhtml", f'<h1>Chapter 1</h1><p>{TREATY}<a id="r1" epub:type="noteref" href="notes.xhtml#n1">[1]</a></p>'),
+            ("notes.xhtml", f'<section epub:type="endnotes" id="all"><h1 id="t">Notes</h1>{note}</section>'),
+        ],
+        settings={"remove_footnotes": remove},
+    )
+    assert lines[1] == TREATY + ("" if remove else f" [Footnote: {NOTE}]")
+    assert lines[2:] == []

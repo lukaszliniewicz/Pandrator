@@ -2361,8 +2361,34 @@ class PDFIngestionCacheTests(unittest.TestCase):
         self._assert_malformed_cache_rebuilt("bad-ingestion", bad_ingestion=True)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class RecognitionAndRomanNotesTests(unittest.TestCase):
+    def test_recognition_that_was_asked_for_wins_over_longer_hidden_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "title.pdf")
+            document = fitz.open()
+            page = document.new_page()
+            page.insert_text((72, 100), "Old hidden title from a prior edition of this book")
+            page.insert_image(
+                fitz.Rect(0, 0, 595, 842),
+                pixmap=fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 20, 20), False),
+            )
+            document.save(path)
+            document.close()
+            engine = _FakeOCREngine()
+            forced = build_pdf_source_document(
+                path, config=PDFIngestionConfig(ocr_mode="force"), ocr_engine=engine
+            )
+        text = forced.plain_text()
+        self.assertNotIn("Old hidden title", text)
+        self.assertTrue(text)
+
+    def test_long_roman_notes_and_names_that_look_like_numerals(self):
+        from pandrator.logic.source_cleaning.pdf_structure import _has_roman_note_marker
+
+        self.assertTrue(_has_roman_note_marker("ii This note explains " + "more " * 60, 0.77))
+        self.assertTrue(_has_roman_note_marker("I This note is short.", 0.77))
+        for text in ("I walked on.", "Li Wei said nothing.", "ii Body text."):
+            self.assertFalse(_has_roman_note_marker(text, 1.0 if text.startswith("ii") else 0.77))
 
 
 class SourceWithoutTextTests(unittest.TestCase):
@@ -2457,6 +2483,18 @@ class SourceWithoutTextTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "switched off"):
             self._clean(self._scan(), pdf_ocr_mode="off")
 
+    def test_recognition_that_was_not_tried_is_named(self):
+        path = self.paths.uploads / "blank.pdf"
+        document = fitz.open()
+        document.new_page()
+        document.save(path)
+        document.close()
+        with self._with_ocr() as recognize, self.assertRaisesRegex(
+            ValueError, r"did not try text recognition \(OCR\)\. Set PDF OCR to always"
+        ):
+            self._clean(self._register(path))
+        recognize.assert_not_called()
+
     def test_pages_that_were_not_read_are_in_the_report(self):
         source = self._scan(text_page=True, pages=3)
         with self._without_ocr() as load:
@@ -2529,3 +2567,7 @@ class SourceWithoutTextTests(unittest.TestCase):
         ), self.assertRaisesRegex(ValueError, "removed all the text of book.txt"):
             self._clean(source, agentic=True)
         self.assertTrue(any((self.project_dir / "source_cleaning").iterdir()))
+
+
+if __name__ == "__main__":
+    unittest.main()

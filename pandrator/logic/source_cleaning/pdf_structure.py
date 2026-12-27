@@ -1393,11 +1393,14 @@ def _font_ratio(block: SourceBlock, body_font: float) -> float:
 
 
 def _has_roman_note_marker(text: str, font_ratio: float) -> bool:
-    """A note may begin "ii Text", but so may "I walked on"."""
+    """A note may begin "ii Text", but so may "I walked on" and "Li Wei said"."""
     match = _ROMAN_NOTE_PREFIX_RE.match(text)
-    if match is None or font_ratio > 0.90 or len(text) > 160:
+    if match is None or font_ratio > 0.90:
         return False
-    return match[1] not in {"I", "i"} or match[2].isupper()
+    numeral = match[1]
+    if numeral in {"I", "i"}:
+        return match[2].isupper() and len(text) <= 160
+    return numeral in {numeral.lower(), numeral.upper()}
 
 
 def _repeats_like_a_header(
