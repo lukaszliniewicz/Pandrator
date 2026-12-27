@@ -27,7 +27,7 @@ from .speech_selection_batch_schemas import (
     SpeechSelectionBatchApplyRequest,
     SpeechSelectionBatchRequest,
 )
-from .speech_sound_cues import load_source_state, propose, visible_markers
+from .speech_sound_cues import is_behind, load_source_state, propose, visible_markers
 
 
 @dataclass(slots=True)
@@ -370,7 +370,9 @@ def apply_speech_selection_batch(
         workspace.patch_in_session(session, session_id, "tts", int(current["revision"]), patch)
     flags = workspace.get_in_session(session, session_id, "tts")["effective"]
     sound_revision = state.sound_revision
-    if state.sound_candidate != state.sound_current:
+    if state.sound_candidate != state.sound_current or is_behind(
+        state.sound_plan, state.revision_id
+    ):
         sound_revision = write_version(
             session, session_id, state.sound_plan, state.revision_id, state.sound_candidate,
         ).revision

@@ -25,7 +25,6 @@ from .models import (
     GenerationPlanRevision,
     GenerationSegment,
     SessionRecord,
-    utcnow,
 )
 from .output_assembly_lifecycle import mark_output_assemblies_stale
 from .plan_blocks import KeptBlock, NewBlock, RevisionItem
@@ -311,14 +310,11 @@ class GenerationTopologyService:
                         ),
                     )
                 )
-            plan.active_revision_id = revision.id
-            plan.updated_at = utcnow()
-            session.flush()
-            from .sound_project_revisions import rebase_sound_plan
+            from .sound_project_revisions import activate_speech_revision
 
             # Preparing a fresh speech plan has no generation-segment lineage.
             # Retain sound pins and leave its generation anchors reviewable.
-            rebase_sound_plan(session, session_id, revision.id, {})
+            activate_speech_revision(session, plan, revision.id, {})
             return {
                 "id": plan.id,
                 "active_revision_id": revision.id,
@@ -1477,19 +1473,16 @@ class GenerationTopologyService:
             ),
         )
         if activate:
-            plan.active_revision_id = revision.id
-            plan.updated_at = utcnow()
+            from .sound_project_revisions import activate_speech_revision
+
             mark_output_assemblies_stale(
                 session,
                 session_id,
                 cancel_active=True,
                 jobs=self.jobs,
             )
+            activate_speech_revision(session, plan, revision.id, boundary_mapping)
         session.flush()
-        if activate and boundary_mapping is not None:
-            from .sound_project_revisions import rebase_sound_plan
-
-            rebase_sound_plan(session, session_id, revision.id, boundary_mapping)
         return carried
 
     def topology_batch(

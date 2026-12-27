@@ -15,12 +15,12 @@ from pandrator.logic.speech_sound_markup import (
 
 from .sound_project_commands import (
     assert_revision,
-    latest_cues,
     normalize_placement,
     require_variant,
     validate_sound_cue_workspaces,
 )
 from .sound_project_queries import current_header
+from .sound_project_revisions import placed_cues
 from .sound_project_schemas import SoundAnchor, SoundPlayback
 
 
@@ -36,7 +36,13 @@ class SoundProposal:
 
     @property
     def changed(self) -> bool:
-        return self.current != self.candidate
+        return self.current != self.candidate or is_behind(self.plan, self.active_revision_id)
+
+
+def is_behind(plan: Any, active_revision_id: str | None) -> bool:
+    """Whether the sound plan was left on another speech revision."""
+
+    return plan is not None and plan.speech_plan_revision_id != active_revision_id
 
 
 def marker_for_cue(cue: dict[str, Any], segment_id: str, text: str) -> SoundMarker | None:
@@ -94,10 +100,14 @@ def _anchor_for_marker(marker: SoundMarker, segment_id: str, text: str) -> Sound
 
 
 def load_source_state(session, session_id: str) -> tuple[Any, Any, str | None, list[dict[str, Any]]]:
-    """Read the current sound header and cues once for a caller-local batch."""
+    """Read the current sound header and cues once for a caller-local batch.
+
+    The cues of a sound plan left on another speech revision are read as they
+    stand in the active one, and the next version written stores them so.
+    """
 
     record, plan, active = current_header(session, session_id)
-    cues = latest_cues(session, plan)
+    cues = placed_cues(session, plan, active)
     validate_sound_cue_workspaces(session, session_id, cues)
     return record, plan, active, cues
 
@@ -118,8 +128,8 @@ def propose(
     )
     if record.id != session_id:
         raise ValueError("Sound proposal source state belongs to another session.")
-    if active != speech_revision_id or (plan is not None and plan.speech_plan_revision_id != active):
-        raise ValueError("Sound cues need rebase to the active speech revision.")
+    if active != speech_revision_id:
+        raise ValueError("Select this speech plan before editing its sounds.")
     revision = plan.revision if plan else 0
     current = loaded_cues
     represented = visible_markers(current, segment_id, text)

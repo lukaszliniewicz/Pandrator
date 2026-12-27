@@ -55,10 +55,10 @@ from .models import (
     GenerationRun,
     GenerationSegment,
     Segment,
-    utcnow,
 )
 from .output_assembly_lifecycle import mark_output_assemblies_stale
 from .settings_policy import stable_hash
+from .sound_project_revisions import activate_speech_revision
 from .speech_plan_workspace import freeze_speech_snapshot, plan_signature
 
 logger = logging.getLogger(__name__)
@@ -1703,8 +1703,9 @@ def repair_early_blocks(
                             else ("not_applied", "selection_changed")
                         )
                         break
-                    active.active_revision_id = proposal["plan_revision_id"]
-                    active.updated_at = utcnow()
+                    activate_speech_revision(
+                        session, active, proposal["plan_revision_id"]
+                    )
                     mark_output_assemblies_stale(
                         session, session_id, cancel_active=True, jobs=handler.jobs
                     )

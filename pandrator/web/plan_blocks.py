@@ -23,7 +23,17 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any, Iterable, Mapping, Sequence, cast
 
-from sqlalchemy import Column, and_, bindparam, case, func, insert, select, update
+from sqlalchemy import (
+    Column,
+    and_,
+    bindparam,
+    case,
+    func,
+    insert,
+    literal,
+    select,
+    update,
+)
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
@@ -727,6 +737,44 @@ def add_parents(session: Session, pairs: Iterable[tuple[str, str]]) -> None:
 # How far :func:`listed_successors` follows parent links. A content edit gives
 # a block one successor; a handful of steps covers a chain of edits.
 _SUCCESSOR_STEPS = 8
+
+
+def related_blocks(session: Session, block_id: str, revision_id: str) -> list[str]:
+    """The blocks a revision lists in this block's place, in its order.
+
+    They are its descendants there; without any, the blocks it was made from;
+    without those, other blocks made from the same ones, which is how two
+    versions of an edited block are related.
+    """
+
+    parents = generation_block_parents_table
+    listing = generation_revision_blocks_table
+
+    def closure(name: str, start: Any, step_from: Any, step_to: Any) -> Any:
+        reached = start.cte(name, recursive=True)
+        return reached.union(select(step_to).join(reached, step_from == reached.c.id))
+
+    itself = select(literal(block_id).label("id"))
+    descendants = closure("descendants", itself, parents.c.parent_id, parents.c.block_id)
+    ancestors = closure("ancestors", itself, parents.c.block_id, parents.c.parent_id)
+    relatives = closure(
+        "relatives", select(ancestors.c.id), parents.c.parent_id, parents.c.block_id
+    )
+    for related in (descendants, ancestors, relatives):
+        found = list(
+            session.scalars(
+                select(listing.c.block_id)
+                .where(
+                    listing.c.revision_id == revision_id,
+                    listing.c.removed.is_(False),
+                    listing.c.block_id.in_(select(related.c.id)),
+                )
+                .order_by(listing.c.ordinal)
+            )
+        )
+        if found:
+            return found
+    return []
 
 
 def listed_successors(

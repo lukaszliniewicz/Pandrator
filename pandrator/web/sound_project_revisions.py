@@ -8,9 +8,142 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import GenerationPlan, GenerationPlanRevision, GenerationSegment
+from . import plan_blocks
+from .models import GenerationPlan, GenerationPlanRevision, utcnow
 from .sound_project_commands import latest_cues, write_version
+from .sound_project_models import ProjectSoundPlan
 from .sound_project_queries import current_header, plan_header
+
+WORD_KINDS = {"after_word", "next_pause"}
+
+
+def activate_speech_revision(
+    session: Session,
+    plan: GenerationPlan,
+    revision_id: str,
+    boundary_mapping: dict[tuple[str, str], str | None] | None = None,
+) -> None:
+    """Make this the plan's active revision and take the project's sounds along.
+
+    Every place that selects a speech plan revision goes through here: a sound
+    plan left on another revision can be neither edited nor mixed.
+    ``boundary_mapping`` is the caller's exact map of the old blocks' edges;
+    without one the recorded origins of the blocks decide.
+    """
+
+    if boundary_mapping is not None:
+        # The map starts from the revision that is active now. A sound plan
+        # an earlier version left behind has to get there first.
+        _follow_active_revision(session, plan.session_id)
+    plan.active_revision_id = revision_id
+    plan.updated_at = utcnow()
+    session.flush()
+    if boundary_mapping is None:
+        _follow_active_revision(session, plan.session_id)
+    else:
+        rebase_sound_plan(session, plan.session_id, revision_id, boundary_mapping)
+
+
+def _follow_active_revision(session: Session, session_id: str) -> None:
+    _record, sounds, active = current_header(session, session_id)
+    if sounds is None or active is None or sounds.speech_plan_revision_id == active:
+        return
+    write_version(session, session_id, sounds, active, placed_cues(session, sounds, active))
+
+
+def placed_cues(
+    session: Session, sounds: ProjectSoundPlan | None, active_revision_id: str | None
+) -> list[dict[str, Any]]:
+    """The sound plan's cues as they stand in the active speech revision.
+
+    A plan of that revision holds them as they are. The cues of one left on
+    another revision are placed on the blocks that took their blocks' place;
+    the caller's next version of the sound plan stores that.
+    """
+
+    cues = latest_cues(session, sounds)
+    if (
+        sounds is None
+        or active_revision_id is None
+        or sounds.speech_plan_revision_id == active_revision_id
+    ):
+        return cues
+    mapping = _related_edges(session, cues, sounds.speech_plan_revision_id, active_revision_id)
+    _place_cues(cues, mapping)
+    return cues
+
+
+def _related_edges(
+    session: Session,
+    cues: list[dict[str, Any]],
+    source_revision_id: str | None,
+    target_revision_id: str,
+) -> dict[tuple[str, str], str | None]:
+    """Where the edges of the cues' blocks are in another speech revision.
+
+    A block both revisions list keeps its edges. Otherwise a block's start is
+    known only when no other block shares the start of what took its place,
+    and its end likewise.
+    """
+
+    anchored = list(
+        dict.fromkeys(
+            str(cue["anchor_json"]["segment_id"])
+            for cue in cues
+            if cue["anchor_json"].get("segment_id")
+        )
+    )
+    listed = plan_blocks.blocks_in_revision(session, target_revision_id, anchored)
+    mapping: dict[tuple[str, str], str | None] = {}
+    for block_id in anchored:
+        if block_id in listed:
+            start = end = block_id
+        else:
+            there = plan_blocks.related_blocks(session, block_id, target_revision_id)
+            if not there or source_revision_id is None:
+                continue
+            opening = plan_blocks.related_blocks(session, there[0], source_revision_id)
+            closing = plan_blocks.related_blocks(session, there[-1], source_revision_id)
+            start = there[0] if opening[:1] == [block_id] else None
+            end = there[-1] if closing[-1:] == [block_id] else None
+        mapping[(block_id, "before_segment")] = start
+        mapping[(block_id, "after_segment")] = end
+    return mapping
+
+
+def _place_cues(
+    cues: list[dict[str, Any]], boundary_mapping: Mapping[tuple[str, str], str | None]
+) -> None:
+    """Move the cues' anchors in place; one without a place waits for a new one."""
+
+    for cue in cues:
+        anchor = cue["anchor_json"]
+        kind = anchor["kind"]
+        if kind == "source_time":
+            continue
+        old_segment = anchor.get("segment_id")
+        if kind in WORD_KINDS:
+            # A measured word is placed again in a recording that may differ.
+            _unplace_word(cue)
+            continue
+        mapped = (
+            None
+            if old_segment is None
+            else boundary_mapping.get((old_segment, kind))
+        )
+        if mapped is None:
+            cue["placement_status"] = "needs_placement"
+            continue
+        anchor["segment_id"] = mapped
+        cue["placement_status"] = "ready"
+
+
+def _unplace_word(cue: dict[str, Any]) -> None:
+    cue["anchor_json"].pop("start", None)
+    cue["anchor_json"].pop("end", None)
+    cue["placement_status"] = "needs_placement"
+
+
 
 
 def rebase_sound_plan(
@@ -43,37 +176,14 @@ def rebase_sound_plan(
     cues = latest_cues(session, old)
     if not cues and old.speech_plan_revision_id == new_speech_revision_id:
         return None
-    for cue in cues:
-        anchor = cue["anchor_json"]
-        kind = anchor["kind"]
-        if kind == "source_time":
-            continue
-        if kind in {"after_word", "next_pause"}:
-            anchor.pop("start", None)
-            anchor.pop("end", None)
-            cue["placement_status"] = "needs_placement"
-            continue
-        old_segment = anchor.get("segment_id")
-        mapped = (
-            None
-            if old_segment is None
-            else boundary_mapping.get((old_segment, kind))
-        )
-        if mapped is None:
-            cue["placement_status"] = "needs_placement"
-            continue
-        if (
-            session.scalar(
-                select(GenerationSegment.id).where(
-                    GenerationSegment.id == mapped,
-                    GenerationSegment.plan_revision_id == new_speech_revision_id,
-                )
-            )
-            is None
-        ):
-            raise ValueError("Mapped segment does not belong to the new speech revision.")
-        anchor["segment_id"] = mapped
-        cue["placement_status"] = "ready"
+    _place_cues(cues, boundary_mapping)
+    placed = {
+        cue["anchor_json"]["segment_id"]
+        for cue in cues
+        if cue["placement_status"] == "ready" and cue["anchor_json"].get("segment_id")
+    }
+    if len(plan_blocks.blocks_in_revision(session, new_speech_revision_id, placed)) != len(placed):
+        raise ValueError("Mapped segment does not belong to the new speech revision.")
     plan = write_version(session, session_id, old, new_speech_revision_id, cues)
     return {
         **plan_header(session_id, plan, new_speech_revision_id),
