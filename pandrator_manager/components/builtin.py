@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.error import URLError
-from urllib.request import urlopen
 
 from ..audio_cpp_packages import unknown_models_message
 from ..context import ManagerContext
+from ..errors import ManagerError
+from ..local_http import local_urlopen
 from ..models import (
     ComponentDefinition,
     ComponentInspection,
@@ -25,6 +27,7 @@ from ..models import (
     TaskSpec,
 )
 from ..provider_policy import provider_metadata_for
+from ..release_tags import is_newer, newest_release, release_of_version
 from .audiocpp import (
     AUDIO_CPP_PORT,
     AUDIO_CPP_VERSION,
@@ -47,6 +50,7 @@ from .registry import ComponentRegistry
 from .slots import active_component_metadata, active_component_path
 
 _AUDIO_CPP_MODEL_RECEIPT_MAX_BYTES = 64 * 1024
+_COMMIT_ID = re.compile(r"[0-9a-f]{7,40}")
 
 
 class MarkerComponentDriver:
@@ -288,6 +292,17 @@ class MarkerComponentDriver:
                 desired,
                 inspection,
             )
+        return self._install_tasks(context, definition, desired, inspection, repair=False)
+
+    def _install_tasks(
+        self,
+        context: ManagerContext,
+        definition: ComponentDefinition,
+        desired: DesiredComponentState,
+        inspection: ComponentInspection,
+        *,
+        repair: bool,
+    ) -> tuple[TaskSpec, ...]:
         resolved = self.resolve(context, definition, desired)
         stage = self._task(
             definition,
@@ -298,6 +313,7 @@ class MarkerComponentDriver:
                 "repo_url": definition.repo_url,
                 "source_revision": definition.source_revision,
                 "resolved": resolved.model_dump(mode="json"),
+                **self._release_inputs(context, definition, inspection, repair=repair),
             },
             expected_outputs=definition.owned_paths,
         )
@@ -354,7 +370,81 @@ class MarkerComponentDriver:
             definition,
             desired,
             inspection,
+            repair=definition.id == "pandrator",
         )
+
+    @staticmethod
+    def _release_inputs(
+        context: ManagerContext,
+        definition: ComponentDefinition,
+        inspection: ComponentInspection,
+        *,
+        repair: bool,
+    ) -> dict[str, Any]:
+        """Name the release Pandrator is staged from, and the commit to keep.
+
+        Install and update take the newest release. Repair takes what is
+        installed: the release of that version, or the installed commit when it
+        is another one. So does an update that finds no newer release, because
+        an older version could meet a database a newer one has changed.
+        """
+
+        if definition.id != "pandrator" or not definition.repo_url:
+            return {}
+        repository = str(definition.repo_url)
+        # Imported here: the update check imports the component catalogue.
+        from ..updates import checked_out_commit, installed_pandrator
+
+        revision = str(
+            inspection.installed_revision or checked_out_commit(context) or ""
+        ).casefold()
+        kept = revision if _COMMIT_ID.fullmatch(revision) else None
+        try:
+            installed = inspection.installed_version or installed_pandrator(context)
+            release = None
+            restoring = repair and bool(installed or kept)
+            if not restoring:
+                release = newest_release(context, repository)
+                restoring = bool(
+                    release and installed and not is_newer(release.version, installed)
+                )
+            if restoring:
+                release = (
+                    release_of_version(context, repository, installed) if installed else None
+                )
+                if release is None and kept is None:
+                    raise ManagerError(
+                        "no_release_for_installed",
+                        f"Pandrator {installed} is not among the released versions in "
+                        f"{repository}, so its source cannot be fetched again. Nothing was "
+                        "changed. Update once a newer version is released.",
+                        {"installed_version": installed},
+                        409,
+                    )
+            else:
+                kept = None
+                if release is None:
+                    raise ManagerError(
+                        "no_release_found",
+                        f"No released version of Pandrator is tagged in {repository}.",
+                        {"repo_url": repository},
+                        503,
+                    )
+        except ManagerError:
+            raise
+        except Exception as error:
+            raise ManagerError(
+                "release_lookup_failed",
+                f"The released versions of Pandrator could not be read from {repository}.",
+                {"error_type": type(error).__name__},
+                503,
+            ) from error
+        return {
+            "release_tag": release.name if release else None,
+            "release_version": release.version if release else installed,
+            "release_object": release.object_id if release else None,
+            "keep_installed_revision": kept,
+        }
 
     def _plan_replacement(
         self,
@@ -362,8 +452,15 @@ class MarkerComponentDriver:
         definition: ComponentDefinition,
         desired: DesiredComponentState,
         inspection: ComponentInspection,
+        *,
+        repair: bool = False,
     ) -> tuple[TaskSpec, ...]:
-        install = self.plan_install(context, definition, desired, inspection)
+        # Only Pandrator repairs to another version than it installs.
+        install = (
+            self._install_tasks(context, definition, desired, inspection, repair=True)
+            if repair
+            else self.plan_install(context, definition, desired, inspection)
+        )
         if not definition.service_key:
             return install
         stop = self._task(
@@ -428,7 +525,7 @@ class MarkerComponentDriver:
                 message="Service has no assigned endpoint.",
             )
         try:
-            with urlopen(f"{service.endpoint.rstrip('/')}/health", timeout=2) as response:
+            with local_urlopen(f"{service.endpoint.rstrip('/')}/health", timeout=2) as response:
                 state = (
                     HealthState.HEALTHY
                     if 200 <= int(response.status) < 300

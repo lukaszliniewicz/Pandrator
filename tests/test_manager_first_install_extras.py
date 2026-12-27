@@ -42,6 +42,8 @@ class FirstInstallExtrasTests(unittest.TestCase):
             author=b"Pandrator tests <tests@example.invalid>",
             committer=b"Pandrator tests <tests@example.invalid>",
         )
+        # Pandrator installs only from a release tag.
+        porcelain.tag_create(str(repository), b"v.0.1.0")
         # The order puts an extra on either side of Pandrator.
         dependencies = {
             "engine": (),

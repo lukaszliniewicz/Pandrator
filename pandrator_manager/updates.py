@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from dulwich import porcelain
+from dulwich.objects import Commit
+from dulwich.repo import Repo
 from packaging.version import InvalidVersion, Version
 
 from ._version import __version__
@@ -76,6 +78,23 @@ def installed_pandrator(context: ManagerContext) -> str | None:
     active = active_component_path(context.layout, "pandrator")
     root = active or context.layout.root / "Pandrator"
     return _read_version(root / "pyproject.toml")
+
+
+def checked_out_commit(context: ManagerContext) -> str | None:
+    """The commit of a Pandrator from before the Manager's own folders.
+
+    Its version alone does not say what is installed: the version changes only
+    at a release, and such a checkout may be from any day after it.
+    """
+
+    if active_component_path(context.layout, "pandrator") is not None:
+        return None
+    try:
+        with Repo(str(context.layout.root / "Pandrator")) as repository:
+            head = repository[repository.head()]
+            return head.id.decode("ascii") if isinstance(head, Commit) else None
+    except Exception:
+        return None
 
 
 def _component_newer(context: ManagerContext, item: dict[str, Any]) -> bool | None:
@@ -182,6 +201,11 @@ class UpdateCheck:
                     if resting and not looking:
                         continue
                 elif resting or self._recent(kept.get(name)):
+                    continue
+                overdue = timedelta(seconds=_ASK_SECONDS)
+                if looking and asked is not None and self._now() - asked > overdue:
+                    # Still running past the time a page waits: that answer is
+                    # not waited for again, or every later read waits in vain.
                     continue
                 if done is None or not looking:
                     # Daemon threads: one that hangs does not hold up the
