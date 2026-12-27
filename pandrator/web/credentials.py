@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -32,6 +33,7 @@ from pandrator.logic.dubbing.stt_provider_profiles import (
     STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5,
     list_stt_provider_profiles,
 )
+from pandrator.logic.llm_handler import refused_request_options
 from pandrator.runtime import DataPaths
 
 from .accounts.models import User, Workspace
@@ -221,19 +223,42 @@ def shared_provider_credential_key(provider_id: object) -> str:
     return f"shared:{normalized}"
 
 
+def is_custom_endpoint(options: Mapping[str, Any] | None) -> bool:
+    """Whether somebody's own server is meant, not the service the adapter is named after."""
+    metadata = options or {}
+    profile_id = str(metadata.get("profile_id") or "").strip().lower()
+    return bool(
+        metadata.get("is_custom") or profile_id in {"custom-openai", "lm-studio", "ollama"}
+    )
+
+
+def provider_environment_variable(
+    provider_key: object, options: Mapping[str, Any] | None, base_url: object
+) -> str:
+    """Name the environment variable that may hold a language model provider's key.
+
+    The usual one belongs to the service it is named after. Any other server
+    gets a variable only when somebody named it for that server.
+    """
+    named = str((options or {}).get("api_key_env") or "").strip()
+    if named or is_custom_endpoint(options):
+        return named
+    normalized = str(provider_key or "").strip().lower()
+    if normalized == "openai" and str(base_url or "").strip():
+        # This adapter also speaks to every server that is compatible with it.
+        host = (urlsplit(str(base_url).strip()).hostname or "").lower()
+        if host != "api.openai.com" and not host.endswith(".api.openai.com"):
+            return ""
+    return DEFAULT_PROVIDER_ENVS.get(normalized, "")
+
+
 def llm_provider_credential_key(
     provider_key: object,
     provider_id: object,
     options: dict[str, Any] | None = None,
 ) -> str:
     normalized = normalize_credential_id(provider_key).replace("-", "_")
-    metadata = options or {}
-    profile_id = str(metadata.get("profile_id") or "").strip().lower()
-    is_custom = bool(
-        metadata.get("is_custom")
-        or profile_id in {"custom-openai", "lm-studio", "ollama"}
-    )
-    if normalized in SHARED_PROVIDER_CREDENTIALS and not is_custom:
+    if normalized in SHARED_PROVIDER_CREDENTIALS and not is_custom_endpoint(options):
         return shared_provider_credential_key(normalized)
     return provider_credential_key(provider_id)
 
@@ -1189,6 +1214,21 @@ def validate_provider_options(options: dict[str, Any] | None) -> None:
         )
 
 
+def validate_request_options(options: dict[str, Any] | None, *, host_credentials: bool) -> None:
+    """Refuse request options that would be left out of every request."""
+    refused = refused_request_options(
+        (options or {}).get("request_options"), host_credentials=host_credentials
+    )
+    if refused:
+        raise ValueError(
+            f"Remove the request option {', '.join(refused)}. It could send your text or a key "
+            "to another service, so Pandrator does not use it."
+            if host_credentials
+            else f"Remove the request option {', '.join(refused)}. It is not available in this "
+            "workspace."
+        )
+
+
 def validate_vertex_service_account_json(value: object) -> dict[str, Any]:
     """Validate pasted Vertex service-account JSON without exposing its contents."""
 
@@ -2139,14 +2179,7 @@ class SecretRedactor:
                     references.update(_secret_references(setting))
             for setting in session.scalars(select(AppSetting.value_json)).all():
                 references.update(_secret_references(setting))
-        environment_names = (
-            set(DEFAULT_PROVIDER_ENVS.values())
-            | set(TTS_SERVICE_ENVS.values())
-            | set(STT_SERVICE_ENVS.values())
-        )
-        environment_names.update(
-            str(profile["environment_variable"]) for profile in AUXILIARY_CREDENTIALS
-        )
+        environment_names = self._environment_names()
         if original_workspace_id is not None:
             for reference in references:
                 if reference.startswith(ENVIRONMENT_REFERENCE_PREFIX):
@@ -2164,6 +2197,19 @@ class SecretRedactor:
                 except (OSError, RuntimeError, ValueError, json.JSONDecodeError):
                     continue
         values.update(os.environ.get(name, "") for name in environment_names)
+        return self._ordered(values)
+
+    @staticmethod
+    def _environment_names() -> set[str]:
+        return {
+            *DEFAULT_PROVIDER_ENVS.values(),
+            *TTS_SERVICE_ENVS.values(),
+            *STT_SERVICE_ENVS.values(),
+            *(str(profile["environment_variable"]) for profile in AUXILIARY_CREDENTIALS),
+        }
+
+    @staticmethod
+    def _ordered(values: Iterable[str]) -> tuple[str, ...]:
         return tuple(sorted({item for item in values if len(item) >= 4}, key=len, reverse=True))
 
     def values(self) -> tuple[str, ...]:
@@ -2172,14 +2218,19 @@ class SecretRedactor:
             return self._values
         with self._lock:
             if now >= self._expires_at:
+                lifetime = self.ttl_seconds
                 try:
                     self._values = self._load_values()
                 except Exception:
                     # Redaction is used while reporting failures, including
                     # database and credential-backend failures. It must never
-                    # hide the original error by raising another one.
-                    self._values = ()
-                self._expires_at = time.monotonic() + self.ttl_seconds
+                    # hide the original error by raising another one, and it
+                    # must not forget the secrets that it knows.
+                    self._values = self._values or self._ordered(
+                        os.environ.get(name, "") for name in self._environment_names()
+                    )
+                    lifetime = min(lifetime, 2.0)
+                self._expires_at = time.monotonic() + lifetime
         return self._values
 
     @contextmanager

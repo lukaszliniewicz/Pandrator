@@ -18,7 +18,6 @@ from .accounts.actor_authorization import ActorAuthorizationDenied
 from .credentials import (
     _HOST_CREDENTIAL_REQUIRED,
     AUXILIARY_CREDENTIALS,
-    DEFAULT_PROVIDER_ENVS,
     auxiliary_credential_key,
     auxiliary_profiles,
     auxiliary_reference_map,
@@ -28,13 +27,16 @@ from .credentials import (
     credential_reference_input,
     database_reference,
     delete_managed_reference,
+    is_custom_endpoint,
     llm_provider_credential_key,
     provider_credential_key,
     provider_credential_status,
+    provider_environment_variable,
     redact_inline_secrets,
     resolve_provider_credential,
     set_auxiliary_reference,
     validate_provider_options,
+    validate_request_options,
     validate_vertex_service_account_json,
 )
 from .database import Database
@@ -104,15 +106,10 @@ def _provider_payload(provider: Provider, database: Database, paths: DataPaths) 
             "revision",
         ),
     )
-    fallback_env = str(
-        (provider.options_json or {}).get("api_key_env")
-        or DEFAULT_PROVIDER_ENVS.get(provider.provider_key.lower(), "")
+    fallback_env = provider_environment_variable(
+        provider.provider_key, provider.options_json, provider.base_url
     )
-    profile_id = str((provider.options_json or {}).get("profile_id") or "").strip().lower()
-    share_credential = not bool(
-        (provider.options_json or {}).get("is_custom")
-        or profile_id in {"custom-openai", "lm-studio", "ollama"}
-    )
+    share_credential = not is_custom_endpoint(provider.options_json)
     payload.update(
         provider_credential_status(
             database,
@@ -236,6 +233,9 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                     and credential_backend(payload.secret_ref) in {"environment", "keyring", "file"}
                 ):
                     raise ValueError(_HOST_CREDENTIAL_REQUIRED)
+                validate_request_options(
+                    payload.options, host_credentials=namespace.host_credentials_allowed
+                )
                 provider = Provider(
                     workspace_id=namespace.workspace_id,
                     kind=payload.kind,
@@ -331,6 +331,9 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
             if "options" in changes:
                 try:
                     validate_provider_options(changes["options"])
+                    validate_request_options(
+                        changes["options"], host_credentials=namespace.host_credentials_allowed
+                    )
                 except ValueError as error:
                     return error_response("validation_error", str(error), 422)
                 changes["options_json"] = changes.pop("options")
@@ -749,15 +752,10 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                     select(ProviderModel.model_id).where(ProviderModel.provider_id == provider_id)
                 ).all()
             )
-            fallback_env = str(
-                (provider.options_json or {}).get("api_key_env")
-                or DEFAULT_PROVIDER_ENVS.get(provider.provider_key.lower(), "")
+            fallback_env = provider_environment_variable(
+                provider.provider_key, provider.options_json, provider.base_url
             )
-            profile_id = str((provider.options_json or {}).get("profile_id") or "").strip().lower()
-            share_credential = not bool(
-                (provider.options_json or {}).get("is_custom")
-                or profile_id in {"custom-openai", "lm-studio", "ollama"}
-            )
+            share_credential = not is_custom_endpoint(provider.options_json)
         credential = resolve_provider_credential(
             database,
             paths,

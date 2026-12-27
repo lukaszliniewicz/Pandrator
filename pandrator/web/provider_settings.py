@@ -8,14 +8,15 @@ from typing import Any
 
 from sqlalchemy import select
 
-from pandrator.logic.llm_handler import strip_output_limit_options
+from pandrator.logic.llm_handler import provider_request_options
 from pandrator.runtime import DataPaths
 
 from .credential_identity import CredentialNamespace
 from .credentials import (
     DATABASE_REFERENCE_PREFIX,
-    DEFAULT_PROVIDER_ENVS,
+    is_custom_endpoint,
     is_sensitive_field,
+    provider_environment_variable,
     reference_key,
     resolve_provider_credential,
     validate_vertex_service_account_json,
@@ -135,22 +136,13 @@ def list_llm_provider_profiles() -> list[dict[str, Any]]:
     ]
 
 
-def _request_options(options: dict[str, Any] | None) -> dict[str, Any]:
-    raw = strip_output_limit_options((options or {}).get("request_options") or {})
-    reserved = {
-        "model",
-        "messages",
-        "timeout",
-        "api_key",
-        "api_base",
-        "temperature",
-        "reasoning_effort",
-    }
-    return {
-        str(key): value
-        for key, value in raw.items()
-        if str(key) not in reserved and not is_sensitive_field(key)
-    }
+def _request_options(
+    options: dict[str, Any] | None, *, host_credentials: bool = True
+) -> dict[str, Any]:
+    allowed = provider_request_options(
+        (options or {}).get("request_options"), host_credentials=host_credentials
+    )
+    return {key: value for key, value in allowed.items() if not is_sensitive_field(key)}
 
 
 class _SecretValue(str):
@@ -264,10 +256,7 @@ def _build_scoped_settings(
         raise ValueError(_NONINITIAL_CREDENTIAL_ERROR)
 
     options = provider.options_json or {}
-    profile_id = str(options.get("profile_id") or "").strip().lower()
-    explicitly_custom = bool(
-        options.get("is_custom") or profile_id in {"custom-openai", "lm-studio", "ollama"}
-    )
+    explicitly_custom = is_custom_endpoint(options)
     credential = resolve_provider_credential(
         database,
         paths,
@@ -279,7 +268,7 @@ def _build_scoped_settings(
     if credential.source != "database" or not credential.value:
         raise ValueError(_NONINITIAL_CREDENTIAL_ERROR)
 
-    request_options = _request_options(options)
+    request_options = _request_options(options, host_credentials=False)
     credential_value = credential.value
     api_key = credential_value
     if provider_key == "vertex_ai":
@@ -417,16 +406,10 @@ def build_llm_settings(
             raise ValueError("Activate the selected model on this provider before testing it.")
         if not rows:
             continue
-        fallback_env = str((provider.options_json or {}).get("api_key_env") or "").strip()
-        if not fallback_env:
-            fallback_env = DEFAULT_PROVIDER_ENVS.get(
-                str(provider.provider_key or "").strip().lower(), ""
-            )
-        profile_id = str((provider.options_json or {}).get("profile_id") or "").strip().lower()
-        share_credential = not bool(
-            (provider.options_json or {}).get("is_custom")
-            or profile_id in {"custom-openai", "lm-studio", "ollama"}
+        fallback_env = provider_environment_variable(
+            provider.provider_key, provider.options_json, provider.base_url
         )
+        share_credential = not is_custom_endpoint(provider.options_json)
         credential = resolve_provider_credential(
             database,
             paths,
