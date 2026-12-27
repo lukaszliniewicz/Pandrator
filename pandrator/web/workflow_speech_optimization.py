@@ -23,6 +23,7 @@ from .models import (
     GenerationRun,
     GenerationSegment,
 )
+from .subtitle_sources import labels_left_in_text
 from .workflow_generation_protocols import Progress
 from .workflow_text_protocols import (
     BeginAgenticOperationProtocol,
@@ -308,7 +309,8 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
     if suffix == ".srt":
         segments = parse_srt(
             source_path.read_text(encoding="utf-8-sig") if operation is None
-            else operation.read_text(source_path, encoding="utf-8-sig")
+            else operation.read_text(source_path, encoding="utf-8-sig"),
+            infer_speakers=labels_left_in_text(source_artifact),
         )
         source_cues = segments
         source_texts = [segment.text for segment in segments]

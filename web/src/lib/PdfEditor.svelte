@@ -391,12 +391,27 @@
       dragCurrent.y - activeOffset.y
     );
     const activeInfo = metadata.pages[activePageIndex];
+    // A drag may reach past the edge of the page; keep the marked part on it.
+    const clamp = (value: number) => Math.min(1, Math.max(0, value));
     const normalized = {
-      x0: (Math.min(ax, bx) - activeInfo.media_box.x0) / activeInfo.width,
-      y0: (Math.min(ay, by) - activeInfo.media_box.y0) / activeInfo.height,
-      x1: (Math.max(ax, bx) - activeInfo.media_box.x0) / activeInfo.width,
-      y1: (Math.max(ay, by) - activeInfo.media_box.y0) / activeInfo.height
+      x0: clamp(
+        (Math.min(ax, bx) - activeInfo.media_box.x0) / activeInfo.width
+      ),
+      y0: clamp(
+        (Math.min(ay, by) - activeInfo.media_box.y0) / activeInfo.height
+      ),
+      x1: clamp(
+        (Math.max(ax, bx) - activeInfo.media_box.x0) / activeInfo.width
+      ),
+      y1: clamp(
+        (Math.max(ay, by) - activeInfo.media_box.y0) / activeInfo.height
+      )
     };
+    if (normalized.x1 <= normalized.x0 || normalized.y1 <= normalized.y0) {
+      dragStart = null;
+      dragCurrent = null;
+      return;
+    }
     const targetIds = new Set(visiblePages());
     const targets = metadata.pages.filter((page) =>
       targetIds.has(page.original_page)

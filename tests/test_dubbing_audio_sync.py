@@ -1067,7 +1067,8 @@ Wrong.
             self.assertTrue(os.path.exists(output_path))
             self.assertIn("0:v:0", captured_commands[0])
             self.assertIn("1:a:0", captured_commands[0])
-            self.assertIn("-shortest", captured_commands[0])
+            # The picture keeps its length: the old -shortest is gone.
+            self.assertNotIn("-shortest", captured_commands[0])
 
 
 class DubbingSlowdownDefaultTests(unittest.TestCase):
