@@ -739,42 +739,52 @@ def add_parents(session: Session, pairs: Iterable[tuple[str, str]]) -> None:
 _SUCCESSOR_STEPS = 8
 
 
-def related_blocks(session: Session, block_id: str, revision_id: str) -> list[str]:
+def related_blocks(
+    session: Session, block_id: str, revision_id: str, *, include_removed: bool = False
+) -> list[str]:
     """The blocks a revision lists in this block's place, in its order.
 
-    They are its descendants there; without any, the blocks it was made from;
-    without those, other blocks made from the same ones, which is how two
-    versions of an edited block are related.
+    They are its descendants there. Without any, each block it was made from is
+    asked in turn, so an edited one is found beside one that is still listed.
+    When one of them has no place there, nobody can tell where this block begins
+    and ends, and the result is empty. Removed blocks count as a place, but are
+    only returned with ``include_removed``.
     """
 
     parents = generation_block_parents_table
     listing = generation_revision_blocks_table
-
-    def closure(name: str, start: Any, step_from: Any, step_to: Any) -> Any:
-        reached = start.cte(name, recursive=True)
-        return reached.union(select(step_to).join(reached, step_from == reached.c.id))
-
-    itself = select(literal(block_id).label("id"))
-    descendants = closure("descendants", itself, parents.c.parent_id, parents.c.block_id)
-    ancestors = closure("ancestors", itself, parents.c.block_id, parents.c.parent_id)
-    relatives = closure(
-        "relatives", select(ancestors.c.id), parents.c.parent_id, parents.c.block_id
-    )
-    for related in (descendants, ancestors, relatives):
-        found = list(
-            session.scalars(
-                select(listing.c.block_id)
-                .where(
-                    listing.c.revision_id == revision_id,
-                    listing.c.removed.is_(False),
-                    listing.c.block_id.in_(select(related.c.id)),
-                )
-                .order_by(listing.c.ordinal)
-            )
+    places: dict[str, tuple[int, bool]] = {}
+    asked: set[str] = set()
+    pending = [block_id]
+    while pending:
+        current = pending.pop()
+        if current in asked:
+            continue
+        asked.add(current)
+        reached = select(literal(current).label("id")).cte("descendants", recursive=True)
+        reached = reached.union(
+            select(parents.c.block_id).join(reached, parents.c.parent_id == reached.c.id)
         )
-        if found:
-            return found
-    return []
+        here = session.execute(
+            select(listing.c.block_id, listing.c.ordinal, listing.c.removed).where(
+                listing.c.revision_id == revision_id,
+                listing.c.block_id.in_(select(reached.c.id)),
+            )
+        ).all()
+        if here:
+            places.update({found: (ordinal, removed) for found, ordinal, removed in here})
+            continue
+        made_from = session.scalars(
+            select(parents.c.parent_id).where(parents.c.block_id == current)
+        ).all()
+        if not made_from:
+            return []
+        pending.extend(made_from)
+    return [
+        found
+        for found, (_ordinal, removed) in sorted(places.items(), key=lambda item: item[1][0])
+        if include_removed or not removed
+    ]
 
 
 def listed_successors(

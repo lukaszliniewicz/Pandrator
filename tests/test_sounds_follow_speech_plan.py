@@ -158,6 +158,100 @@ def test_a_sound_inside_a_joined_passage_waits_for_a_new_place(case):
     ]
 
 
+def _listed(case, revision_id):
+    with case["services"]["database"].snapshot_session() as session:
+        return [row.id for row in plan_blocks.listed_rows(session, revision_id)]
+
+
+def _edit(case, revision_id, segment_id, **changes):
+    revision, _length = _block(case, revision_id, segment_id)
+    response = case["client"].patch(
+        f"/api/v1/generation-segments/{segment_id}",
+        json=changes,
+        headers={**case["headers"], "If-Match": str(revision)},
+    )
+    assert response.status_code == 200, response.get_json()
+    return response.get_json()
+
+
+def test_a_joined_passage_ends_where_its_edited_half_ends(case):
+    first, middle, last = case["segment_ids"]
+    # Two revisions list the middle passage, so editing it writes another one.
+    divided, _parts = _split(case, case["revision_id"], last, 10)
+    joined = case["services"]["generation"].revise_topology(
+        case["session_id"],
+        divided,
+        {"action": "merge", "left_segment_id": first, "right_segment_id": middle},
+    )
+    whole = joined["lineage"][first][0]
+    cues = place_test_sounds(
+        case["services"]["database"],
+        case["session_id"],
+        joined["plan_revision_id"],
+        [
+            {"kind": "before_segment", "segment_id": whole},
+            {"kind": "after_segment", "segment_id": whole},
+        ],
+    )
+    _select(case, case["revision_id"], joined["plan_revision_id"])
+    edited = _edit(case, case["revision_id"], middle, text="Yet this setback would be temporary.")
+    assert edited["id"] != middle
+    here = edited["plan_revision_id"]
+    assert _listed(case, here)[:2] == [first, edited["id"]]
+    _select(case, joined["plan_revision_id"], here)
+    _select(case, here, joined["plan_revision_id"])
+    assert _placed(case, cues) == [("ready", first), ("ready", edited["id"])]
+
+
+@pytest.mark.parametrize("gone", ["left", "right"])
+def test_the_edge_of_a_removed_half_is_not_the_edge_of_the_other(case, gone):
+    middle = case["segment_ids"][1]
+    divided, (left, right) = _split(case, case["revision_id"], middle, 17)
+    removed, kept = (left, right) if gone == "left" else (right, left)
+    _edit(case, divided, removed, removed=True)
+    cues = place_test_sounds(
+        case["services"]["database"],
+        case["session_id"],
+        divided,
+        [
+            {"kind": "before_segment", "segment_id": kept},
+            {"kind": "after_segment", "segment_id": kept},
+        ],
+    )
+    _select(case, case["revision_id"], divided)
+    lost, stays = ("needs_placement", kept), ("ready", middle)
+    assert _placed(case, cues) == ([lost, stays] if gone == "left" else [stays, lost])
+
+
+def test_a_selection_says_which_sounds_a_plan_left_behind_moves(case):
+    first, middle, _last = case["segment_ids"]
+    cues = _sounds(
+        case,
+        {"kind": "after_segment", "segment_id": first},
+        {"kind": "after_segment", "segment_id": middle},
+    )
+    prepared, ids = _prepare(case, FIRST, LAST)
+    _strand(case)
+    revision, length = _block(case, prepared, ids[0])
+    request = {
+        "revision_id": prepared, "segment_id": ids[0], "expected_segment_revision": revision,
+        "start": 0, "end": length, "speaker": "dialogue", "enable_casting": True,
+    }
+    base = f"/api/v1/sessions/{case['session_id']}/speech-plan"
+    preview = case["client"].post(
+        f"{base}/selection-preview", json=request, headers=case["headers"]
+    ).get_json()
+    stored = {"added": [], "removed": [], "updated": sorted(cues) if ids[0] != first else [cues[1]]}
+    assert preview["sound_changes"] == stored
+    applied = case["client"].post(
+        f"{base}/selection",
+        json={**request, "expected_preview_revision": preview["preview_revision"]},
+        headers={**case["headers"], "Idempotency-Key": "apply-left-behind"},
+    ).get_json()
+    assert applied["sound_changes"] == stored
+    assert _placed(case, cues) == [("ready", ids[0]), ("needs_placement", middle)]
+
+
 def _strand(case):
     """Leave the sound plan on the revision before, as 0.21.0 did."""
     with case["services"]["database"].immediate_session() as session:

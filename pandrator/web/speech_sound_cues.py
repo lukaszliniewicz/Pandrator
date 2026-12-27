@@ -15,6 +15,7 @@ from pandrator.logic.speech_sound_markup import (
 
 from .sound_project_commands import (
     assert_revision,
+    latest_cues,
     normalize_placement,
     require_variant,
     validate_sound_cue_workspaces,
@@ -43,6 +44,26 @@ def is_behind(plan: Any, active_revision_id: str | None) -> bool:
     """Whether the sound plan was left on another speech revision."""
 
     return plan is not None and plan.speech_plan_revision_id != active_revision_id
+
+
+def saved_changes(
+    session, plan: Any, active_revision_id: str | None,
+    candidate: list[dict[str, Any]], edited: dict[str, list[str]],
+) -> dict[str, list[str]]:
+    """What writing these cues changes in the saved sound plan.
+
+    ``edited`` is what the edit itself changes. The next version of a plan left
+    on another speech revision also stores where its other sounds went.
+    """
+
+    if not is_behind(plan, active_revision_id):
+        return edited
+    saved = {cue["logical_id"]: cue for cue in latest_cues(session, plan)}
+    moved = {
+        cue["logical_id"] for cue in candidate
+        if cue["logical_id"] in saved and saved[cue["logical_id"]] != cue
+    }
+    return {**edited, "updated": sorted(moved.union(edited["updated"]))}
 
 
 def marker_for_cue(cue: dict[str, Any], segment_id: str, text: str) -> SoundMarker | None:

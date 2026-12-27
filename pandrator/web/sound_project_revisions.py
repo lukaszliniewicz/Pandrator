@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import plan_blocks
-from .models import GenerationPlan, GenerationPlanRevision, utcnow
+from .models import AudioTake, GenerationPlan, GenerationPlanRevision, utcnow
 from .sound_project_commands import latest_cues, write_version
 from .sound_project_models import ProjectSoundPlan
 from .sound_project_queries import current_header, plan_header
@@ -71,7 +71,60 @@ def placed_cues(
         return cues
     mapping = _related_edges(session, cues, sounds.speech_plan_revision_id, active_revision_id)
     _place_cues(cues, mapping)
+    _return_words(session, sounds, active_revision_id, cues)
     return cues
+
+
+def _return_words(
+    session: Session,
+    sounds: ProjectSoundPlan,
+    revision_id: str,
+    cues: list[dict[str, Any]],
+) -> None:
+    """Give sounds at a word the place they last had in this speech revision.
+
+    That place was measured in a recording. It holds as long as the block still
+    has the recording and the words, and the sound is still at the same word.
+    """
+
+    waiting = {
+        cue["logical_id"]: cue
+        for cue in cues
+        if cue["anchor_json"]["kind"] in WORD_KINDS
+        and cue["placement_status"] == "needs_placement"
+    }
+    if not waiting:
+        return
+    last_here = session.scalar(
+        select(ProjectSoundPlan)
+        .where(
+            ProjectSoundPlan.session_id == sounds.session_id,
+            ProjectSoundPlan.speech_plan_revision_id == revision_id,
+        )
+        .order_by(ProjectSoundPlan.revision.desc())
+        .limit(1)
+    )
+    known = [
+        cue
+        for cue in latest_cues(session, last_here)
+        if cue["placement_status"] == "ready"
+        and cue["logical_id"] in waiting
+        and _same_word(cue, waiting[cue["logical_id"]])
+    ]
+    if not known:
+        return
+    rows = active_rows(session, {cue["anchor_json"]["segment_id"] for cue in known}, revision_id)
+    for cue in known:
+        if current_ready(cue, rows, revision_id, sounds.session_id):
+            waiting[cue["logical_id"]]["anchor_json"] = cue["anchor_json"]
+            waiting[cue["logical_id"]]["placement_status"] = "ready"
+
+
+def _same_word(one: dict[str, Any], other: dict[str, Any]) -> bool:
+    return one["playback_json"].get("mode") == other["playback_json"].get("mode") and all(
+        one["anchor_json"].get(key) == other["anchor_json"].get(key)
+        for key in ("kind", "segment_id", "quote", "occurrence")
+    )
 
 
 def _related_edges(
@@ -103,8 +156,13 @@ def _related_edges(
             there = plan_blocks.related_blocks(session, block_id, target_revision_id)
             if not there or source_revision_id is None:
                 continue
-            opening = plan_blocks.related_blocks(session, there[0], source_revision_id)
-            closing = plan_blocks.related_blocks(session, there[-1], source_revision_id)
+            # A passage taken out of the plan still had one of these edges.
+            opening = plan_blocks.related_blocks(
+                session, there[0], source_revision_id, include_removed=True
+            )
+            closing = plan_blocks.related_blocks(
+                session, there[-1], source_revision_id, include_removed=True
+            )
             start = there[0] if opening[:1] == [block_id] else None
             end = there[-1] if closing[-1:] == [block_id] else None
         mapping[(block_id, "before_segment")] = start
@@ -243,10 +301,11 @@ def follow_blocks(
     """Anchor this sound plan's cues to the successors of their speech blocks.
 
     A content edit of a block other revisions also list writes a successor with
-    the same content, so a cue anchored to the block stays placed on the same
-    words. Only the anchors' block IDs change, in one new version of the plan
-    however many blocks moved; every other field of every cue,
-    ``placement_status`` included, stays as it was.
+    the same content and copies of its takes, so a cue anchored to the block
+    stays placed on the same words. Only the anchors' block IDs and the takes
+    their places were measured in change, in one new version of the plan however
+    many blocks moved; every other field of every cue, ``placement_status``
+    included, stays as it was.
     """
 
     if not renamed:
@@ -255,15 +314,38 @@ def follow_blocks(
     if current is None or current.speech_plan_revision_id != speech_revision_id:
         return
     cues = latest_cues(session, current)
-    moved = False
+    moved = []
     for cue in cues:
         anchor = cue["anchor_json"]
         new_id = renamed.get(str(anchor.get("segment_id") or ""))
         if new_id is not None:
             anchor["segment_id"] = new_id
-            moved = True
+            moved.append(anchor)
     if not moved:
         return
+    measured = [
+        anchor for anchor in moved
+        if isinstance(anchor.get("resolution"), dict) and anchor["resolution"].get("take_id")
+    ]
+    if measured:
+        copies = {
+            (segment_id, copied): take_id
+            for take_id, segment_id, copied in session.execute(
+                select(
+                    AudioTake.id, AudioTake.generation_segment_id, AudioTake.parent_take_id
+                ).where(
+                    AudioTake.generation_segment_id.in_(
+                        {anchor["segment_id"] for anchor in measured}
+                    ),
+                    AudioTake.parent_take_id.is_not(None),
+                )
+            )
+        }
+        for anchor in measured:
+            resolution = anchor["resolution"]
+            resolution["take_id"] = copies.get(
+                (anchor["segment_id"], resolution["take_id"]), resolution["take_id"]
+            )
     write_version(session, session_id, current, speech_revision_id, cues)
 
 

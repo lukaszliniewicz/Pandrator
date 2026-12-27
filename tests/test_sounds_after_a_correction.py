@@ -8,6 +8,7 @@ import shutil
 import threading
 import wave
 from unittest.mock import patch
+from uuid import uuid4
 
 import numpy as np
 import pytest
@@ -60,6 +61,17 @@ class Book:
             f"/api/v1/generation-segments/{item['id']}",
             json={"text": text},
             headers={**self.project.headers, "If-Match": f'"{item["revision"]}"'},
+        )
+        assert response.status_code == 200, response.get_json()
+
+    def select(self, revision_id: str) -> None:
+        response = self.project.client.post(
+            f"/api/v1/sessions/{self.session_id}/generation-plan/select",
+            json={
+                "revision_id": revision_id,
+                "expected_plan_revision_id": self.page()["plan_revision_id"],
+            },
+            headers={**self.project.headers, "Idempotency-Key": uuid4().hex},
         )
         assert response.status_code == 200, response.get_json()
 
@@ -271,6 +283,54 @@ def test_corrections_of_several_passages_at_once_keep_the_other_sounds(book):
         ("ready", first),
         ("needs_placement", second),
     ]
+
+
+def test_a_word_has_its_place_again_when_the_earlier_plan_is_selected(book):
+    cues = book.place_sounds()
+    original = book.page()["plan_revision_id"]
+    first, second = (item["id"] for item in book.page()["items"][:2])
+    book.correct(1, "Two, corrected")
+    corrected = book.page()["plan_revision_id"]
+
+    book.select(original)
+
+    placed = [("ready", first), ("ready", second)]
+    assert placed_test_sounds(book.database, book.session_id, cues) == placed
+    # With another recording of the passage the word has to be found again.
+    book.select(corrected)
+    with book.database.session() as session:
+        take = session.scalars(
+            select(AudioTake).where(
+                AudioTake.generation_segment_id == second, AudioTake.is_active.is_(True)
+            )
+        ).one()
+        session.get(Artifact, take.artifact_id).content_hash = "another recording"
+    book.select(original)
+    assert placed_test_sounds(book.database, book.session_id, cues) == [
+        ("ready", first),
+        ("needs_placement", second),
+    ]
+
+
+def test_another_pause_after_a_passage_keeps_the_sound_at_its_word(book):
+    cues = book.place_sounds()
+    # After this correction two plans list the second passage.
+    book.correct(2, "Three, corrected")
+    item = book.page()["items"][1]
+    response = book.project.client.patch(
+        f"/api/v1/generation-segments/{item['id']}",
+        json={"silence_after_ms": 900},
+        headers={**book.project.headers, "If-Match": f'"{item["revision"]}"'},
+    )
+    assert response.status_code == 200, response.get_json()
+    first, second = (row["id"] for row in book.page()["items"][:2])
+    assert second != item["id"]
+    assert placed_test_sounds(book.database, book.session_id, cues) == [
+        ("ready", first),
+        ("ready", second),
+    ]
+    book.narrate_again(2)
+    assert book.assemble()["sound_mix_status"] == "ready"
 
 
 def test_restoring_an_older_plan_still_asks_for_every_place(book):

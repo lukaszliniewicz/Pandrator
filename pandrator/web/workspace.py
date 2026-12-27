@@ -30,6 +30,7 @@ from .generation_scheduling import (
     enqueue_generation_resume,
     generation_resource_keys,
     interrupt_generation,
+    release_interrupted_run,
     revoke_regeneration_batons,
 )
 from .generation_segment_reads import GenerationSegmentReader, updated_segment_payload
@@ -3032,6 +3033,8 @@ class GenerationService(GenerationHistoryReader):
             run.pause_requested = False
             run.cancel_requested = False
             run.updated_at = utcnow()
+            # The run it paused for its own work goes on now.
+            release_interrupted_run(session, self.jobs, run)
             return {"id": run.id, "job_id": run.job_id, "status": run.status}
         run.cancel_requested = True
         run.status = "cancel_requested"
