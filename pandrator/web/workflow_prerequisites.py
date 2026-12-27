@@ -450,14 +450,16 @@ class WorkflowPrerequisiteService:
         if (
             not settings_match
             and settings_reason is None
-            and stage_key in {"correct", "translate"}
+            and stage_key in {"correct", "translate", "transcribe"}
             and (metadata.get("reviewed") is True or metadata.get("saved_review") is True)
         ):
-            # A saved review (a passage or cue edit, or its copy in a language
-            # branch) is deliberate work, like an accepted dispatch result,
-            # whether or not a person stands behind it as reviewed work:
-            # running the stage again would discard it, so only rerun_stages
-            # replaces it. A translation must still be in today's language.
+            # A saved review (a passage or cue edit, its copy in a language
+            # branch, or captions written or imported as the transcript) is
+            # deliberate work, like an accepted dispatch result, whether or
+            # not a person stands behind it as reviewed work: running the
+            # stage again would discard it, so only rerun_stages replaces it.
+            # A transcription has no target language to compare; a
+            # translation must still be in today's language.
             expected_language = (
                 self._current_target_language(session_id, settings)
                 if stage_key == "translate"
@@ -494,6 +496,19 @@ class WorkflowPrerequisiteService:
                     source_match = _derives_from(
                         session, source.id, existing.id, existing.role
                     )
+            if (
+                not source_match
+                and stage_key in {"transcribe", "correct", "translate"}
+                and (metadata.get("reviewed") is True or metadata.get("saved_review") is True)
+                and not str(metadata.get("source_artifact_id") or "")
+                and existing.created_at is not None
+                and source.created_at is not None
+                and existing.created_at >= source.created_at
+            ):
+                # A review saved before its link to the recording was written
+                # (an older project) still belongs to the input it was made
+                # from, as long as that input has not been replaced since.
+                source_match = True
         reasons = [reason for reason in (settings_reason,) if reason]
         if not source_match:
             reasons.append("source_lineage_changed")
