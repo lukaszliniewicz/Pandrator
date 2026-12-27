@@ -27,6 +27,7 @@ from .export_contract import (
     normalize_export_mode,
 )
 from .generation_subtitles import capture_display_subtitle_snapshot
+from .installed_speech_model import ManagerInventory, keep_installed_model
 from .job_identity import job_ownership
 from .jobs import JobQueue
 from .models import (
@@ -54,6 +55,7 @@ from .workflow_inputs import workflow_transformations
 from .workflow_resolution import (
     WorkflowResolutionContext,
     resolve_workflow_stage_in_session,
+    stage_speech_choice,
 )
 from .workflow_resolution_types import ResolvedWorkflowStage as ResolvedWorkflowStage
 from .workflow_snapshot import (
@@ -564,9 +566,35 @@ def _require_idle_stage(
 
 
 class WorkflowService:
-    def __init__(self, database: Database, jobs: JobQueue):
+    def __init__(
+        self,
+        database: Database,
+        jobs: JobQueue,
+        manager_bridge: ManagerInventory | None = None,
+    ):
         self.database = database
         self.jobs = jobs
+        self.manager_bridge = manager_bridge
+
+    def keep_installed_model(
+        self, session_id: str, stage_key: str, settings: dict[str, Any] | None = None
+    ) -> None:
+        """Settle the speech model of a stage before its settings are captured.
+
+        The text is cut to the length the model speaks well, so its
+        preparation asks too; only the narration itself refuses without one.
+        """
+        if self.manager_bridge is None or stage_key not in {"prepare_text", "generate_audio"}:
+            return
+        from .workspace_settings import WorkspaceSettingsService
+
+        keep_installed_model(
+            WorkspaceSettingsService(self.database),
+            self.manager_bridge,
+            session_id,
+            run_override=stage_speech_choice(settings),
+            required=stage_key == "generate_audio",
+        )
 
     def definitions(
         self, record: SessionRecord, artifacts: list[Artifact] | None = None
@@ -936,6 +964,7 @@ class WorkflowService:
     ) -> Job:
         """Preserve the WebUI contract while sharing pure resolution."""
 
+        self.keep_installed_model(session_id, stage_key, settings)
         resolved = self.resolve_stage(
             session_id,
             stage_key,
@@ -955,6 +984,8 @@ class WorkflowService:
         """Resolve before the writer, then recheck current RUN at enqueue."""
         if type(context) is not AccessContext:
             raise TypeError("An access context is required.")
+        with execution_actor_scope(context.actor):
+            self.keep_installed_model(session_id, stage_key, settings)
         resolved = self.resolve_stage(
             session_id, stage_key, settings, access_context=context,
         )

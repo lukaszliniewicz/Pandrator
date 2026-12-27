@@ -18,9 +18,11 @@
   import { voiceApi } from './admin-api';
   import {
     needsReviewedTranscript,
-    serviceMatches
+    serviceMatches,
+    unnamedSpeech
   } from './tts-provider-policy';
   import {
+    defaultVoiceForLanguage,
     languagesForService,
     describeVoice,
     voiceSupportsLanguage
@@ -312,7 +314,25 @@
         String(effectiveTts.service).toLowerCase()
       )
   );
-  const selectedModel = $derived(String(effectiveTts.model ?? ''));
+  // The model and voice that will speak where nobody chose a model.
+  const unnamed = $derived(
+    section === 'tts' && audioCpp && !effectiveTts.model
+      ? unnamedSpeech(selectedTts, payload)
+      : null
+  );
+  const selectedModel = $derived(
+    String(effectiveTts.model || unnamed?.model || '')
+  );
+  const standardVoice = $derived(
+    unnamed?.voice ||
+      (audioCpp && selectedTts?.default_voices?.[selectedModel]
+        ? defaultVoiceForLanguage(
+            selectedTts,
+            selectedModel,
+            String(effectiveTts.language ?? '')
+          )
+        : '')
+  );
   const modelDetailKey = $derived(
     section === 'tts' && audioCpp && selectedTts?.id && selectedModel
       ? JSON.stringify([selectedTts.id, selectedModel])
@@ -540,7 +560,15 @@
     };
   }
   function changeVoice(voice: string) {
-    override = { ...override, voice, speaker: voice };
+    override = {
+      ...override,
+      // A voice belongs to the model it was chosen for.
+      ...(unnamed?.model
+        ? { model: unnamed.model, xtts_model: unnamed.model }
+        : {}),
+      voice,
+      speaker: voice
+    };
   }
   const entries = $derived(
     Object.entries(payload?.effective ?? {}).sort(([left], [right]) => {
@@ -1310,7 +1338,9 @@
                   ><option value=""
                     >{voiceMode === 'optional_cloning'
                       ? 'Use speech direction'
-                      : 'Choose a voice'}</option
+                      : standardVoice
+                        ? `Standard voice (${standardVoice})`
+                        : 'Choose a voice'}</option
                   >{#if effectiveTts.voice && !voiceChoices.some((voice) => voice.value === effectiveTts.voice)}<option
                       value={String(effectiveTts.voice)}
                       >{String(effectiveTts.voice)}</option
