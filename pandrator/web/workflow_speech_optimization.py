@@ -838,7 +838,7 @@ def optimize_generation_texts(
                     segment = load_block(session, segment_id)
                     language = (
                         pronunciation_language_override
-                        or str(segment.language if segment is not None else "").strip()
+                        or str((segment.language if segment is not None else None) or "").strip()
                         or default_language
                     )
                     entries_by_position[position] = pronunciation_library.resolve(
