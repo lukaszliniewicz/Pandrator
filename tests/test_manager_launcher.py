@@ -1,6 +1,8 @@
 import contextlib
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -8,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from pandrator_manager import __version__, launcher_runtime
+from pandrator_manager import __version__, daemon, launcher_runtime
 from pandrator_manager.autostart import LinuxSystemdAutostart, WindowsAutostart
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.errors import ManagerError
@@ -193,6 +195,48 @@ class StableLauncherTests(unittest.TestCase):
         self.assertNotEqual(first.sha256, refreshed.sha256)
         self.assertEqual(refreshed.version, "0.9.38")
         self.assertEqual(refreshed, installed_launcher(self.layout, strict=True))
+
+    def test_a_launcher_that_still_runs_is_not_refreshed(self):
+        # The helper of an update runs from it and reads its modules from the file.
+        shutil.copy2(Path(sys.executable).resolve(), self.source)
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.38"):
+            first = install_stable_launcher(self.layout, source=self.source)
+        environment = {
+            **os.environ,
+            "PYTHONHOME": sys.base_prefix,
+            "LD_LIBRARY_PATH": str(Path(sys.base_prefix) / "lib"),
+            "PATH": os.pathsep.join((sys.base_prefix, os.environ.get("PATH", ""))),
+        }
+        helper = subprocess.Popen(
+            [str(first.executable), "-S", "-c", "print('up', flush=True); input()"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            env=environment,
+        )
+        try:
+            assert helper.stdout is not None and helper.stdin is not None
+            self.assertEqual(b"up", helper.stdout.readline().strip())
+            newer = Path(self.temporary.name) / "newer.exe"
+            newer.write_bytes(b"pandrator native bootstrap, next version")
+            os.chmod(newer, 0o755)
+            with mock.patch.object(launcher_runtime, "__version__", "0.9.39"):
+                self.assertIsNone(refresh_stable_launcher(self.layout, source=newer))
+                self.assertEqual(first, installed_launcher(self.layout, strict=True))
+                helper.communicate(b"\n", timeout=30)
+                self.assertIsNotNone(refresh_stable_launcher(self.layout, source=newer))
+        finally:
+            helper.kill()
+            helper.communicate()
+
+    def test_a_manager_started_by_an_update_leaves_the_launcher_to_the_helper(self):
+        with (
+            mock.patch.object(daemon, "refresh_stable_launcher") as refresh,
+            mock.patch.object(daemon, "ManagerInstanceLock", side_effect=RuntimeError("far enough")),
+        ):
+            for child, calls in (("operation", 0), (None, 1)):
+                with self.assertRaisesRegex(RuntimeError, "far enough"):
+                    daemon.run_daemon(self.layout.workspace, handoff_child=child)
+                self.assertEqual(calls, refresh.call_count)
 
     def test_an_older_packaged_manager_leaves_a_newer_launcher_alone(self):
         with mock.patch.object(launcher_runtime, "__version__", "0.9.38"):

@@ -217,7 +217,9 @@
           onclick={onNamedShare}>Named account access</button
         >{/if}
     </nav>
-    {#if loading}<p role="status">Loading sharing…</p>{/if}
+    {#if loading && !links.length && !submissions.length}<p role="status">
+        Loading sharing…
+      </p>{/if}
     {#if tab === 'links'}
       <p class="muted text-sm">
         Anyone holding a link can use its stated access. Create a separately

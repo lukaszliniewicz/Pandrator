@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
+import psutil
 from packaging.version import InvalidVersion, Version
 
 from ._version import __version__
@@ -443,6 +444,20 @@ def _newer_than(version: str, recorded: str) -> bool:
         return False
 
 
+def _launcher_is_running(layout: WorkspaceLayout) -> bool:
+    """Whether a program was started from bin's launcher and still runs."""
+
+    destination = os.path.normcase(stable_launcher_path(layout).resolve(strict=False))
+    for process in psutil.process_iter():
+        try:
+            executable = process.exe()
+        except (psutil.Error, OSError):
+            continue
+        if executable and os.path.normcase(Path(executable).resolve(strict=False)) == destination:
+            return True
+    return False
+
+
 def refresh_stable_launcher(
     layout: WorkspaceLayout,
     *,
@@ -454,7 +469,10 @@ def refresh_stable_launcher(
     the Manager left the first one in place. That one runs the uninstall and
     the next update, and fixes in those reach people only after a new
     download is opened. It never replaces a launcher recorded by a newer
-    Manager. Nothing is installed when no launcher was installed before, or
+    Manager, nor one that still runs: a packaged program reads its modules from
+    its own file when it first needs them, so the tray, or the helper of an
+    update that waits for this Manager, would find another program there.
+    Nothing is installed when no launcher was installed before, or
     when this is not a packaged Manager. A launcher that a crash left without
     its own record is put right, because the record still names the older
     version. When a launcher cannot be replaced, the start goes on.
@@ -465,6 +483,9 @@ def refresh_stable_launcher(
     try:
         recorded = _recorded_version(layout)
         if recorded is None or not _newer_than(__version__, recorded):
+            return None
+        if _launcher_is_running(layout):
+            _LOGGER.info("The stable launcher %s is in use and stays for now.", recorded)
             return None
         return _install_launcher(layout, source, newer_than_recorded=True)
     except (OSError, RuntimeError, ManagerError) as error:
