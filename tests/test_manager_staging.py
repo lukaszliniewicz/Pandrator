@@ -352,6 +352,13 @@ class ReleasedSourceTests(unittest.TestCase):
     def test_repair_without_a_readable_version_brings_back_its_commit(self):
         self._assert_repair_brings_back_the_commit(None)
 
+    def test_repair_of_a_checkout_from_before_the_manager_keeps_its_commit(self):
+        checkout = self.application.context.layout.root / "Pandrator"
+        checkout.parent.mkdir(parents=True, exist_ok=True)
+        porcelain.clone(str(self.repository), str(checkout), checkout=True).close()
+        stage = self._stage_for(self.driver.plan_repair, version="0.21.0", revision=None)
+        self.assertEqual(stage.inputs["keep_installed_revision"], self.unreleased)
+
     def test_repair_needs_no_release_when_the_history_has_the_commit(self):
         porcelain.tag_delete(str(self.repository), b"v.0.21.0")
         plan_task = self._stage_for(

@@ -393,9 +393,11 @@ class MarkerComponentDriver:
             return {}
         repository = str(definition.repo_url)
         # Imported here: the update check imports the component catalogue.
-        from ..updates import installed_pandrator
+        from ..updates import checked_out_commit, installed_pandrator
 
-        revision = str(inspection.installed_revision or "").casefold()
+        revision = str(
+            inspection.installed_revision or checked_out_commit(context) or ""
+        ).casefold()
         kept = revision if _COMMIT_ID.fullmatch(revision) else None
         try:
             installed = inspection.installed_version or installed_pandrator(context)

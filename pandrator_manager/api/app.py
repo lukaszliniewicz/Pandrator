@@ -1835,16 +1835,27 @@ def create_api(
                 # The owner's password may have changed by now.
                 start_again(running_before)
         except Exception:
-            application_exposure_state["value"] = previous
             if was_running:
                 # Whatever the failed start left running goes first: specs are
                 # only recomposed while nothing is running.
                 try:
                     stop_application()
-                except Exception:
+                except Exception as error:
                     logging.exception(
                         "Could not stop Pandrator after a failed network change"
                     )
+                    if PANDRATOR_API_SERVICE in running_application_services():
+                        # It listens on the new address. Settings that said
+                        # otherwise would hide who can reach it.
+                        raise ManagerError(
+                            "network_change_incomplete",
+                            "Pandrator did not start completely with the new network "
+                            "access, and could not be stopped. It still uses the new "
+                            "access. Stop it, then choose the access you want.",
+                            {"mode": exposure.mode.value},
+                            409,
+                        ) from error
+            application_exposure_state["value"] = previous
             try:
                 save_network_configuration(
                     application.context.layout,

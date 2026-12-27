@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -11,6 +12,7 @@ from pandrator_manager import __version__, launcher_runtime
 from pandrator_manager.autostart import LinuxSystemdAutostart, WindowsAutostart
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.errors import ManagerError
+from pandrator_manager.file_lock import FileLock
 from pandrator_manager.launcher import (
     LauncherRuntime,
     _installed_launcher_workspace,
@@ -262,14 +264,14 @@ class StableLauncherTests(unittest.TestCase):
         real_lock = launcher_runtime._launcher_lock
 
         @contextlib.contextmanager
-        def after_the_setup(layout):
+        def after_the_setup(layout, *, timeout):
             # The setup of 0.9.39 finishes while this refresh of 0.9.38 waits.
             with (
                 mock.patch.object(launcher_runtime, "_launcher_lock", real_lock),
                 mock.patch.object(launcher_runtime, "__version__", "0.9.39"),
             ):
                 install_stable_launcher(layout, source=newer)
-            with real_lock(layout):
+            with real_lock(layout, timeout=timeout):
                 yield
 
         with (
@@ -280,6 +282,22 @@ class StableLauncherTests(unittest.TestCase):
         installed = installed_launcher(self.layout, strict=True)
         assert installed is not None
         self.assertEqual(installed.version, "0.9.39")
+
+    def test_a_start_does_not_wait_long_for_a_setup_that_installs(self):
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.37"):
+            first = install_stable_launcher(self.layout, source=self.source)
+        self.source.write_bytes(b"pandrator native bootstrap, next version")
+        setup = FileLock(self.layout.bin / ".launcher.lock")
+        self.assertTrue(setup.acquire())
+        self.addCleanup(setup.release)
+        started = time.monotonic()
+        with (
+            mock.patch.object(launcher_runtime, "__version__", "0.9.38"),
+            mock.patch.object(launcher_runtime, "_REFRESH_LOCK_SECONDS", 0.2),
+        ):
+            self.assertIsNone(refresh_stable_launcher(self.layout, source=self.source))
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(first, installed_launcher(self.layout, strict=True))
 
     def test_an_unreadable_launcher_record_does_not_stop_the_start(self):
         with mock.patch.object(launcher_runtime, "__version__", "0.9.37"):

@@ -1633,6 +1633,7 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertIn(str(export.resolve()), failure["error"])
         failed = self.application.store.get_operation(operation.id)
         self.assertEqual(failed.state, OperationState.FAILED)
+        self.assertIn(str(export.resolve()), failed.error_message or "")
         restored_service = {
             service.id: service
             for service in self.application.store.list_services()

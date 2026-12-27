@@ -975,19 +975,23 @@ def _mark_failed(
     store: ManagerStore,
     payload: UninstallHandoffPayload,
     error: Exception,
+    *,
+    note: str,
 ) -> None:
+    """Record the failure; ``note`` is what the person has to know beside it."""
+
     operation = store.get_operation(payload.operation_id)
     operation.state = OperationState.FAILED
     operation.current_task_id = None
     operation.error_code = "uninstall_handoff_failed"
-    operation.error_message = str(error)[:2000]
+    operation.error_message = str(error)[:1800] + note
     operation.finished_at = datetime.now(timezone.utc)
     operation.updated_at = operation.finished_at
     explained = explain_uninstall(error)
     operation.recovery = {
         "uninstall_quarantine_restored": True,
         "failure": {
-            "explanation": explained.explanation if explained is not None else None,
+            "explanation": explained.explanation + note if explained is not None else None,
             "retry": True,
         },
     }
@@ -1395,30 +1399,28 @@ def _run_uninstall_handoff(
             return 3
         try:
             _restore_quarantine(moved)
+            # The export is the copy the person asked for. It is kept, and
+            # named in the message, even though the removal did not happen.
+            kept_export = None
+            note = ""
+            if payload.export_data and os.path.lexists(payload.export_data):
+                kept_export = payload.export_data
+                note = f" The export you asked for is kept at {kept_export}."
             restored_database = layout.database
             if restored_database.is_file():
                 restored = ManagerStore(restored_database)
                 _restore_service_desires(restored, payload)
-                _mark_failed(restored, payload, error)
+                _mark_failed(restored, payload, error, note=note)
             if autostart_removed and payload.autostart_installed:
                 autostart_adapter(layout).restore(
                     enabled=payload.autostart_enabled
-                )
-            # The export is the copy the person asked for. It is kept, and
-            # named in the message, even though the removal did not happen.
-            failure_message = str(error)[:1800]
-            kept_export = None
-            if payload.export_data and os.path.lexists(payload.export_data):
-                kept_export = payload.export_data
-                failure_message += (
-                    f" The export you asked for is kept at {kept_export}."
                 )
             _write_status(
                 status_path,
                 {
                     "status": "failed",
                     "operation_id": operation_id,
-                    "error": failure_message,
+                    "error": str(error)[:1800] + note,
                     "export_data": kept_export,
                     "finished_at": datetime.now(timezone.utc).isoformat(),
                 },

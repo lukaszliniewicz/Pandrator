@@ -578,6 +578,35 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
         self.assertIn("the port is taken", response.get_data(as_text=True))
         self.assertEqual(running, self.supervisor.running)
 
+    def test_a_change_that_cannot_be_undone_says_what_is_reachable(self):
+        running = {PANDRATOR_API_SERVICE, *PANDRATOR_WORKER_SERVICES}
+        real_start, real_stop = _FakeSupervisor.start, _FakeSupervisor.stop
+
+        def start(supervisor, service_id, cancellation=None):
+            if service_id in PANDRATOR_WORKER_SERVICES:
+                raise RuntimeError("the worker ended")
+            real_start(supervisor, service_id, cancellation)
+
+        def stop(supervisor, service_id):
+            if ("start", PANDRATOR_API_SERVICE) in supervisor.calls:
+                raise RuntimeError("it does not end")
+            real_stop(supervisor, service_id)
+
+        with (
+            mock.patch.object(_FakeSupervisor, "start", start),
+            mock.patch.object(_FakeSupervisor, "stop", stop),
+        ):
+            response = self._change(running)
+
+        self.assertEqual(409, response.status_code)
+        self.assertEqual(
+            "network_change_incomplete", response.get_json()["error"]["code"]
+        )
+        self.assertEqual({PANDRATOR_API_SERVICE}, self.supervisor.running)
+        # The settings name the address it listens on.
+        saved = load_network_configuration(self.application.context.layout)
+        self.assertEqual(18197, saved.application.port)
+
     def test_failed_change_starts_again_what_was_running_on_the_old_access(self):
         real_save = api_module.save_network_configuration
         attempts = []

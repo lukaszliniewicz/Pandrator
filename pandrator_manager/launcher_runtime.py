@@ -36,6 +36,8 @@ LAUNCHER_SCHEMA_VERSION = 1
 MAXIMUM_LAUNCHER_BYTES = 512 * 1024 * 1024
 
 _LAUNCHER_LOCK_SECONDS = 60.0
+# The one who starts the Manager waits thirty seconds for it to answer.
+_REFRESH_LOCK_SECONDS = 2.0
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -301,7 +303,9 @@ def _install_launcher(
     layout.bin.mkdir(parents=True, exist_ok=True, mode=0o700)
     _require_real_directory(layout.bin)
     protect_path(layout.bin, directory=True)
-    with _launcher_lock(layout):
+    with _launcher_lock(
+        layout, timeout=_REFRESH_LOCK_SECONDS if newer_than_recorded else _LAUNCHER_LOCK_SECONDS
+    ):
         if newer_than_recorded and not _newer_than(
             __version__, _recorded_version(layout) or __version__
         ):
@@ -314,11 +318,11 @@ def _install_launcher(
 
 
 @contextlib.contextmanager
-def _launcher_lock(layout: WorkspaceLayout) -> Iterator[None]:
+def _launcher_lock(layout: WorkspaceLayout, *, timeout: float) -> Iterator[None]:
     """One setup or Manager at a time changes the launcher and its record."""
 
     lock = FileLock(layout.bin / ".launcher.lock")
-    if not lock.acquire(timeout=_LAUNCHER_LOCK_SECONDS):
+    if not lock.acquire(timeout=timeout):
         raise ManagerError(
             "stable_launcher_busy",
             "Another Pandrator is installing its launcher. Try again in a minute.",
@@ -347,24 +351,29 @@ def _previous_launcher_kept(
     if not destination.is_file() or not metadata.is_file():
         yield
         return
-    record = metadata.read_bytes()
-    kept = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}{_REPLACED_SUFFIX}")
+    name = f".{destination.name}.{uuid.uuid4().hex}"
+    kept = destination.with_name(name + _REPLACED_SUFFIX)
+    kept_record = destination.with_name(f"{name}.json{_REPLACED_SUFFIX}")
     try:
-        os.link(destination, kept)
-    except OSError:
-        shutil.copy2(destination, kept)
-    try:
-        yield
-    except BaseException:
-        with contextlib.suppress(OSError):
-            if _is_same_launcher(destination, size=size, digest=digest):
-                _replace_launcher(kept, destination)
-                metadata.write_bytes(record)
-        raise
+        shutil.copy2(metadata, kept_record)
+        try:
+            os.link(destination, kept)
+        except OSError:
+            shutil.copy2(destination, kept)
+        try:
+            yield
+        except BaseException:
+            with contextlib.suppress(OSError):
+                if _is_same_launcher(destination, size=size, digest=digest):
+                    _replace_launcher(kept, destination)
+                    if metadata.read_bytes() != kept_record.read_bytes():
+                        os.replace(kept_record, metadata)
+            raise
     finally:
-        # Windows keeps it while it runs; a later install deletes it.
-        with contextlib.suppress(OSError):
-            kept.unlink()
+        # Windows keeps a launcher that runs; a later install deletes it.
+        for leftover in (kept, kept_record):
+            with contextlib.suppress(OSError):
+                leftover.unlink()
 
 
 def _put_launcher(
