@@ -27,12 +27,13 @@ from .credentials import (
     credential_reference_input,
     database_reference,
     delete_managed_reference,
-    is_custom_endpoint,
+    is_own_endpoint,
     llm_provider_credential_key,
     provider_credential_key,
     provider_credential_status,
     provider_environment_variable,
     redact_inline_secrets,
+    reference_key,
     resolve_provider_credential,
     set_auxiliary_reference,
     validate_provider_options,
@@ -109,7 +110,9 @@ def _provider_payload(provider: Provider, database: Database, paths: DataPaths) 
     fallback_env = provider_environment_variable(
         provider.provider_key, provider.options_json, provider.base_url
     )
-    share_credential = not is_custom_endpoint(provider.options_json)
+    share_credential = not is_own_endpoint(
+        provider.provider_key, provider.options_json, provider.base_url
+    )
     payload.update(
         provider_credential_status(
             database,
@@ -250,7 +253,10 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                 db_session.flush()
                 if payload.credential_backend is not None or str(payload.api_key or "").strip():
                     key = llm_provider_credential_key(
-                        provider.provider_key, provider.id, provider.options_json
+                        provider.provider_key,
+                        provider.id,
+                        provider.options_json,
+                        provider.base_url,
                     )
                     credential_kind = (
                         "credentials"
@@ -356,12 +362,14 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
             previous_retained = False
             configured_reference = None
             configured_reference_changed = False
+            effective_options = changes.get("options_json", provider.options_json)
+            effective_base_url = changes.get("base_url", provider.base_url)
             if requested_backend is not None or submitted_key:
-                effective_options = changes.get("options_json", provider.options_json)
                 key = llm_provider_credential_key(
                     effective_provider_key,
                     provider.id,
                     effective_options,
+                    effective_base_url,
                 )
                 credential_kind = (
                     "credentials" if effective_provider_key == "vertex_ai" else "API key"
@@ -404,6 +412,17 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                     except RuntimeError as error:
                         db_session.rollback()
                         return error_response("credential_unavailable", str(error), 422)
+                configured_reference_changed = True
+            elif (
+                reference_key(changes.get("secret_ref", previous_secret_ref)).startswith("shared:")
+                and is_own_endpoint(effective_provider_key, effective_options, effective_base_url)
+                and not is_own_endpoint(
+                    provider.provider_key, provider.options_json, provider.base_url
+                )
+            ):
+                # The connection now leads to another server, and the key that
+                # was saved for the service must not follow it there.
+                changes.pop("secret_ref", None)
                 configured_reference_changed = True
             for key, value in changes.items():
                 setattr(provider, key, value)
@@ -755,7 +774,9 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
             fallback_env = provider_environment_variable(
                 provider.provider_key, provider.options_json, provider.base_url
             )
-            share_credential = not is_custom_endpoint(provider.options_json)
+            share_credential = not is_own_endpoint(
+                provider.provider_key, provider.options_json, provider.base_url
+            )
         credential = resolve_provider_credential(
             database,
             paths,

@@ -14,7 +14,7 @@ from pandrator.runtime import DataPaths
 from .credential_identity import CredentialNamespace
 from .credentials import (
     DATABASE_REFERENCE_PREFIX,
-    is_custom_endpoint,
+    is_own_endpoint,
     is_sensitive_field,
     provider_environment_variable,
     reference_key,
@@ -256,7 +256,7 @@ def _build_scoped_settings(
         raise ValueError(_NONINITIAL_CREDENTIAL_ERROR)
 
     options = provider.options_json or {}
-    explicitly_custom = is_custom_endpoint(options)
+    explicitly_custom = is_own_endpoint(provider_key, options, provider.base_url)
     credential = resolve_provider_credential(
         database,
         paths,
@@ -409,7 +409,9 @@ def build_llm_settings(
         fallback_env = provider_environment_variable(
             provider.provider_key, provider.options_json, provider.base_url
         )
-        share_credential = not is_custom_endpoint(provider.options_json)
+        share_credential = not is_own_endpoint(
+            provider.provider_key, provider.options_json, provider.base_url
+        )
         credential = resolve_provider_credential(
             database,
             paths,

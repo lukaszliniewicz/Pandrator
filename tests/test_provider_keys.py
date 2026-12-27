@@ -91,13 +91,27 @@ def web(tmp_path, monkeypatch):
         assert response.status_code == status, response.get_json()
         return response.get_json()
 
+    def patch(path, revision, **payload):
+        response = client.patch(
+            f"/api/v1{path}",
+            json=payload,
+            headers={"X-CSRF-Token": csrf, "If-Match": f'"{revision}"'},
+        )
+        assert response.status_code == 200, response.get_json()
+        return response.get_json()
+
+    def get(path):
+        return client.get(f"/api/v1{path}").get_json()
+
     def provider(model_id="some-model", **payload):
         created = post("/providers", 201, **{"provider_key": "openai", "label": "Mine", **payload})
         post(f"/providers/{created['id']}/models", 201, model_id=model_id, is_active=True)
         return created
 
     database = app.extensions["pandrator"]["database"]
-    yield SimpleNamespace(post=post, provider=provider, database=database, paths=paths)
+    yield SimpleNamespace(
+        post=post, patch=patch, get=get, provider=provider, database=database, paths=paths
+    )
     app.extensions["pandrator"]["services"].close()
 
 
@@ -140,6 +154,11 @@ def test_an_endpoint_of_your_own_gets_only_a_key_meant_for_it(
         ("openai", {"is_custom": True, "api_key_env": "MINE"}, "https://example.org", "MINE"),
         ("anthropic", {"is_custom": True}, "https://example.org", ""),
         ("anthropic", {}, "https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
+        ("anthropic", {}, "https://gateway.example.org", ""),
+        ("gemini", {}, "https://generativelanguage.googleapis.com/v1beta", "GEMINI_API_KEY"),
+        ("groq", {}, "api.groq.com/openai/v1", "GROQ_API_KEY"),
+        ("mistral", {}, "https://mistral.ai.example.org", ""),
+        ("openai", {}, "http://[", ""),
         ("azure", {}, "https://mine.openai.azure.com", "AZURE_API_KEY"),
     ],
 )
@@ -327,3 +346,44 @@ def test_secrets_stay_redacted_when_they_cannot_be_read_again(monkeypatch):
     monkeypatch.setattr(first, "_load_values", unreadable)
     monkeypatch.setenv("OPENAI_API_KEY", HOST_KEY)
     assert HOST_KEY not in first.redact(f"key {HOST_KEY}")
+
+
+def test_the_shared_key_does_not_follow_a_connection_to_another_server(
+    web, endpoint, monkeypatch
+):
+    openai = web.provider(label="OpenAI", api_key="sk-saved-for-openai")
+    assert openai["credential_configured"]
+
+    # Added through the API or an assistant, without a key and without a mark.
+    other = web.provider(label="Other", base_url=endpoint.url)
+    assert not other["credential_configured"]
+    web.post(f"/providers/{other['id']}/test", 200, model_id="some-model")
+
+    # Its own key is kept apart from the one that speech uses for OpenAI too.
+    own = web.provider(label="Own", base_url=endpoint.url, api_key="sk-entered-for-it")
+    web.post(f"/providers/{own['id']}/test", 200, model_id="some-model")
+    assert endpoint.keys == [llm_handler.PLACEHOLDER_API_KEY, "sk-entered-for-it"]
+
+    moved = web.patch(f"/providers/{openai['id']}", openai["revision"], base_url=endpoint.url)
+    assert not moved["credential_configured"]
+    web.post(f"/providers/{openai['id']}/test", 200, model_id="some-model")
+    assert "sk-saved-for-openai" not in endpoint.keys
+
+    # It is still there for the service itself.
+    back = web.provider(label="OpenAI again")
+    assert back["credential_configured"]
+
+    # A key named in the same step is kept.
+    monkeypatch.setenv("TEAM_KEY", "sk-key-of-the-team")
+    named = web.patch(
+        f"/providers/{back['id']}",
+        back["revision"],
+        base_url=endpoint.url,
+        secret_ref="env:TEAM_KEY",
+    )
+    assert named["credential_source"] == "environment"
+
+
+def test_an_address_that_cannot_be_read_does_not_hide_the_other_providers(web):
+    web.provider(label="Broken", base_url="http://[")
+    assert [item["label"] for item in web.get("/providers")["items"]] == ["Broken"]

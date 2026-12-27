@@ -223,13 +223,40 @@ def shared_provider_credential_key(provider_id: object) -> str:
     return f"shared:{normalized}"
 
 
-def is_custom_endpoint(options: Mapping[str, Any] | None) -> bool:
-    """Whether somebody's own server is meant, not the service the adapter is named after."""
+# Where the key of each service may go. Azure and Bedrock are missing: their
+# address belongs to the customer, so there is nothing to compare it with.
+_SERVICE_HOSTS = {
+    "anthropic": "api.anthropic.com",
+    "gemini": "googleapis.com",
+    "groq": "groq.com",
+    "mistral": "mistral.ai",
+    "openai": "api.openai.com",
+    "openrouter": "openrouter.ai",
+    "vertex_ai": "googleapis.com",
+}
+
+
+def is_own_endpoint(
+    provider_key: object, options: Mapping[str, Any] | None, base_url: object
+) -> bool:
+    """Whether somebody's own server is meant, not the service the adapter is named after.
+
+    It is marked as one when it is added on the page. One that was added in
+    another way is known by its address.
+    """
     metadata = options or {}
     profile_id = str(metadata.get("profile_id") or "").strip().lower()
-    return bool(
-        metadata.get("is_custom") or profile_id in {"custom-openai", "lm-studio", "ollama"}
-    )
+    if metadata.get("is_custom") or profile_id in {"custom-openai", "lm-studio", "ollama"}:
+        return True
+    address = str(base_url or "").strip()
+    service = _SERVICE_HOSTS.get(str(provider_key or "").strip().lower().replace("-", "_"))
+    if not address or not service:
+        return False
+    try:
+        host = (urlsplit(address if "://" in address else f"//{address}").hostname or "").lower()
+    except ValueError:
+        return True
+    return host != service and not host.endswith(f".{service}")
 
 
 def provider_environment_variable(
@@ -241,24 +268,21 @@ def provider_environment_variable(
     gets a variable only when somebody named it for that server.
     """
     named = str((options or {}).get("api_key_env") or "").strip()
-    if named or is_custom_endpoint(options):
+    if named or is_own_endpoint(provider_key, options, base_url):
         return named
-    normalized = str(provider_key or "").strip().lower()
-    if normalized == "openai" and str(base_url or "").strip():
-        # This adapter also speaks to every server that is compatible with it.
-        host = (urlsplit(str(base_url).strip()).hostname or "").lower()
-        if host != "api.openai.com" and not host.endswith(".api.openai.com"):
-            return ""
-    return DEFAULT_PROVIDER_ENVS.get(normalized, "")
+    return DEFAULT_PROVIDER_ENVS.get(str(provider_key or "").strip().lower(), "")
 
 
 def llm_provider_credential_key(
     provider_key: object,
     provider_id: object,
     options: dict[str, Any] | None = None,
+    base_url: object = None,
 ) -> str:
     normalized = normalize_credential_id(provider_key).replace("-", "_")
-    if normalized in SHARED_PROVIDER_CREDENTIALS and not is_custom_endpoint(options):
+    if normalized in SHARED_PROVIDER_CREDENTIALS and not is_own_endpoint(
+        provider_key, options, base_url
+    ):
         return shared_provider_credential_key(normalized)
     return provider_credential_key(provider_id)
 
