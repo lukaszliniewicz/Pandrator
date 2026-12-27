@@ -79,6 +79,7 @@ to stop an operation that supports it.
 
 Repair is appropriate when a managed runtime is incomplete, its environment is
 damaged, a service fails readiness checks, or an activation was interrupted.
+
 Installing and updating take the newest released version. Repair fetches the
 version that is installed, also when it came from a commit between two releases,
 so your projects never meet an older version than the one that last opened them.
