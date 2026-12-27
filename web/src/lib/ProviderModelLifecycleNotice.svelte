@@ -3,6 +3,13 @@
 
   let { lifecycle }: { lifecycle: ProviderModelLifecycle | undefined } =
     $props();
+  const mayBeGone = $derived(
+    Boolean(
+      lifecycle?.shutdown_is_earliest &&
+      lifecycle.shutdown_date &&
+      lifecycle.shutdown_date <= new Date().toISOString().slice(0, 10)
+    )
+  );
   function dateLabel(value: string) {
     return new Date(`${value}T00:00:00Z`).toLocaleDateString('en-GB', {
       day: 'numeric',
@@ -27,6 +34,10 @@
       {#if lifecycle.status === 'shut_down' && lifecycle.shutdown_date}
         Its shutdown date was {dateLabel(lifecycle.shutdown_date)}, so new
         speech is expected to fail. Finished audio is not affected.
+      {:else if mayBeGone && lifecycle.shutdown_date}
+        The provider may have shut it down already: it gave {dateLabel(
+          lifecycle.shutdown_date
+        )} as the earliest date.
       {:else if lifecycle.shutdown_date}
         Scheduled shutdown: {dateLabel(
           lifecycle.shutdown_date

@@ -265,6 +265,34 @@ def test_a_refused_request_says_when_the_model_was_shut_down(
     assert ("OpenAI's shutdown date for tts-1 was 6 January 2027" in message) is explained
 
 
+@pytest.mark.parametrize(("day", "explained"), [((2027, 1, 29), False), ((2027, 1, 30), True)])
+def test_a_refused_request_names_an_earliest_date_that_has_passed(on, day, explained):
+    on(*day)
+    response = requests.Response()
+    response.status_code = 404
+    response._content = b'{"error": {"message": "The model does not exist"}}'
+    with (
+        patch.object(
+            tts_handler,
+            "_request_gemini_native_audio",
+            Mock(side_effect=requests.HTTPError("refused", response=response)),
+        ),
+        pytest.raises(tts_handler.TtsGenerationError) as raised,
+    ):
+        tts_handler.text_to_audio(
+            "One block.",
+            {
+                "service": tts_handler.GEMINI_SERVICE,
+                "model": "gemini-2.5-flash-preview-tts",
+                "voice": "Kore",
+            },
+            max_attempts=1,
+        )
+    message = str(raised.value)
+    assert "HTTP 404" in message
+    assert ("it gave 30 January 2027 as the earliest date" in message) is explained
+
+
 if __name__ == "__main__":
     unittest.main()
 

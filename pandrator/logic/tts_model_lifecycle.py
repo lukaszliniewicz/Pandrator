@@ -243,14 +243,15 @@ def model_lifecycle(
     if metadata is None:
         return None
     result = deepcopy(metadata)
-    shutdown_date = result.get("shutdown_date")
-    if (
-        shutdown_date
-        and not result.get("shutdown_is_earliest")
-        and date.fromisoformat(shutdown_date) <= _today()
-    ):
+    if shutdown_day_has_come(result) and not result.get("shutdown_is_earliest"):
         result["status"] = "shut_down"
     return result
+
+
+def shutdown_day_has_come(lifecycle: dict[str, Any]) -> bool:
+    """Whether the day the provider gave is here, be it certain or the earliest one."""
+    day = lifecycle.get("shutdown_date")
+    return bool(day) and date.fromisoformat(day) <= _today()
 
 
 def lifecycle_warning(lifecycle: dict[str, Any] | None) -> str | None:
@@ -271,7 +272,7 @@ def lifecycle_warning(lifecycle: dict[str, Any] | None) -> str | None:
             f"{provider}'s shutdown date for {model} was {when}, so requests to it are "
             f"expected to fail. Choose another speech model or service. {choice}"
         )
-    if earliest and day <= _today():
+    if shutdown_day_has_come(lifecycle):
         return (
             f"{provider} may have shut {model} down: it gave {when} as the earliest date. "
             f"If requests to it fail, choose another speech model or service. {choice}"

@@ -212,7 +212,39 @@ function testOneServiceHoweverItsIdIsWritten() {
   sameIds(removeRecord(records, listed.id), ['other']);
 }
 
+// Two services by the server's rule, although the catalogue calls both "studio-voice".
+function testIdsThatOnlyResembleEachOtherStayApart() {
+  const records = [
+    saved('studio.voice'),
+    saved('studio_voice', { api_base: 'http://127.0.0.1:9000' })
+  ];
+  assert.equal(recordById(records, 'studio.voice').id, 'studio.voice');
+  assert.equal(recordById(records, 'studio-voice').id, 'studio_voice');
+  sameIds(removeRecord(records, 'studio-voice'), ['studio.voice']);
+  sameIds(saveRecord(records, saved('studio_voice')), [
+    'studio.voice',
+    'studio_voice'
+  ]);
+  sameIds(removeRecord([saved('studio.voice')], 'studio-voice'), []);
+}
+
+function testServersThatDifferOnlyInTheirSchemeAreFoundAgain() {
+  let records = [saved('xtts')];
+  for (const api_base of ['http://tts.example', 'https://tts.example']) {
+    const discovered = { success: true, name: 'XTTS', api_base };
+    assert.equal(replacedDiscoveryRecord(records, discovered), undefined);
+    records = saveRecord(records, discoveredRecordFrom(records, discovered));
+    assert.equal(
+      replacedDiscoveryRecord(records, discovered).api_base,
+      api_base
+    );
+  }
+  assert.equal(records.length, 3);
+}
+
 const tests = [
+  testIdsThatOnlyResembleEachOtherStayApart,
+  testServersThatDifferOnlyInTheirSchemeAreFoundAgain,
   testOneServiceHoweverItsIdIsWritten,
   testLookupIgnoresTheAddress,
   testSavingOneServiceKeepsTheOtherAndItsKey,

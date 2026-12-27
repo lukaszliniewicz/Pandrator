@@ -8,8 +8,7 @@ import type { TtsDiscovery, TtsService } from './api-models';
 
 type Identified = { id: string };
 
-// An id from a name. Ids are also compared in this form: the catalogue writes
-// them with hyphens, saved records often with underscores.
+// An id from a name.
 const slug = (value: string) =>
   value
     .toLowerCase()
@@ -97,28 +96,38 @@ export function recordFrom(
   };
 }
 
+// The rule by which the server tells saved services apart.
+const ownerKey = (id: string) => id.trim().toLowerCase().replaceAll('-', '_');
+
+// The catalogue writes every id with hyphens, so an id from there may only
+// resemble the saved one. An id that is the same comes first.
 export function recordById<T extends Identified>(
   records: readonly T[],
   id: string | undefined
 ): T | undefined {
   if (!id) return undefined;
-  const key = slug(id);
-  return records.find((record) => slug(record.id) === key);
+  return (
+    records.find((record) => ownerKey(record.id) === ownerKey(id)) ??
+    records.find((record) => slug(record.id) === slug(id))
+  );
 }
 
 export function saveRecord<T extends Identified>(
   records: readonly T[],
   record: T
 ): T[] {
-  return [...removeRecord(records, record.id), record];
+  return [
+    ...records.filter((item) => ownerKey(item.id) !== ownerKey(record.id)),
+    record
+  ];
 }
 
 export function removeRecord<T extends Identified>(
   records: readonly T[],
   id: string
 ): T[] {
-  const key = slug(id);
-  return records.filter((item) => slug(item.id) !== key);
+  const removed = recordById(records, id);
+  return records.filter((item) => item !== removed);
 }
 
 // The profile is saved under its own id; a saved record with that id keeps its
@@ -168,7 +177,7 @@ const place = (discovered: TtsDiscovery) =>
 // The id of a server whose name another one has already: with its address. A
 // number would not do, since "voxcpm-2" is another name of VoxCPM.
 const idWithPlace = (discovered: TtsDiscovery) =>
-  `${recordIdFor(discovered)}_${slug(place(discovered))}`;
+  `${slug(recordIdFor(discovered))}_${slug(place(discovered))}`;
 
 // The saved record a discovered endpoint would replace: the same service at
 // the same address. The name comes from the server that answered, so it does
@@ -177,12 +186,13 @@ export function replacedDiscoveryRecord(
   records: readonly TtsService[],
   discovered: TtsDiscovery
 ): TtsService | undefined {
-  return [recordIdFor(discovered), idWithPlace(discovered)]
-    .map((id) => recordById(records, id))
-    .find(
-      (record) =>
-        record && address(record.api_base) === address(discovered.api_base)
-    );
+  const id = slug(recordIdFor(discovered));
+  const own = idWithPlace(discovered);
+  return records.find(
+    (record) =>
+      address(record.api_base) === address(discovered.api_base) &&
+      (slug(record.id) === id || slug(record.id).startsWith(own))
+  );
 }
 
 // A server at another address is a service of its own, told apart by its
