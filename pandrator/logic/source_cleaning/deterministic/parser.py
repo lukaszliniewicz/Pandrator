@@ -181,6 +181,7 @@ class EPUBHTMLParser(HTMLParser):
                 "id": id_val,
                 "class": class_val,
                 "epub_type": epub_type,
+                "role": role_val,
                 "accumulator": []
             }
             self.anchor_stack.append(anchor_info)
@@ -240,6 +241,7 @@ class EPUBHTMLParser(HTMLParser):
                 "id": anchor_info["id"],
                 "class": anchor_info["class"],
                 "epub_type": anchor_info["epub_type"],
+                "role": anchor_info["role"],
                 "content": anchor_content
             })
             

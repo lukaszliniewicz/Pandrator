@@ -1453,12 +1453,12 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertIn("1. Invented note one.", text)
         self.assertIn("2. Invented note two.", text)
 
-    def test_deterministic_epub_chapter_marker_preserves_heading_footnote_reference(self):
+    def test_deterministic_epub_chapter_marker_keeps_the_note_of_a_heading_without_its_number(self):
         from pandrator.logic.source_cleaning.deterministic import extract_clean_epub
 
         text = extract_clean_epub(self._write_chapter_heading_footnote_epub_fixture())
 
-        self.assertIn("[[Chapter]]Chapter One1", text)
+        self.assertIn("[[Chapter]]Chapter One [Footnote:", text)
         self.assertIn("[Footnote: Invented heading note survives.]", text)
         self.assertNotIn("\n\n1. Invented heading note survives.", text)
 
@@ -1887,7 +1887,7 @@ class SourceCleaningTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            ["Invented claim1. [Footnote: Correct invented note body.]"],
+            ["Invented claim. [Footnote: Correct invented note body.]"],
             lines,
         )
 
@@ -1934,7 +1934,7 @@ class SourceCleaningTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            ["The claim1. [Footnote: A single-file invented note body.]"],
+            ["The claim. [Footnote: A single-file invented note body.]"],
             lines,
         )
 
@@ -1985,7 +1985,7 @@ class SourceCleaningTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            ["The recipe1. [Footnote: Cards used for an invented game.]"],
+            ["The recipe. [Footnote: Cards used for an invented game.]"],
             lines,
         )
 
@@ -2005,6 +2005,36 @@ class SourceCleaningTests(unittest.TestCase):
             classify_footnote_improved(bibliography, "en")["class"],
             "reference",
         )
+
+    def test_deterministic_citation_filter_needs_a_sign_of_a_citation(self):
+        from pandrator.logic.source_cleaning.deterministic.footnotes import (
+            classify_footnote_improved,
+        )
+
+        for language, note in (
+            ("en", "Born Maria Salomea Skłodowska in Warsaw, 1867."),
+            ("en", "The Battle of Hastings, 14 October 1066."),
+            ("en", "King George V, 1910."),
+            ("en", "King George V, 12 May 1910."),
+            ("pl", "Pogrzeb Fryderyka Chopina, Paryż, 30 października 1849, o 12."),
+            ("pl", "Bitwa pod Grunwaldem, 15 lipca 1410."),
+            ("de", "Schlacht bei Leipzig, 16. bis 19. Oktober 1813."),
+            ("ja", "1867年、ワルシャワ生まれ。"),
+        ):
+            with self.subTest(note=note):
+                self.assertEqual(classify_footnote_improved(note, language)["class"], "narrative")
+        for language, note in (
+            ("en", "Ibid., 12."),
+            ("en", "Smith, The Book (London, 1950)."),
+            ("en", "Rawls, A Theory of Justice, 102."),
+            ("en", "See Smith, The Book, 1950."),
+            ("pl", "Tamże, s. 45."),
+            ("pl", "Jan Kowalski, Dzieje Wisły, Warszawa 1999, s. 5."),
+            ("de", "Anna Müller, Der Fluss, Berlin 1999, S. 12."),
+            ("hu", "Kovács Anna, A folyó, Budapest 1999, 12. o."),
+        ):
+            with self.subTest(note=note):
+                self.assertEqual(classify_footnote_improved(note, language)["class"], "reference")
 
     def test_epub_internal_noteref_is_not_navigation_or_toc(self):
         from bs4 import BeautifulSoup

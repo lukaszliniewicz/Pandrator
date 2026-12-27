@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import threading
 import zipfile
 from pathlib import Path
@@ -60,14 +62,15 @@ def cleaner(tmp_path_factory):
     paths = prepare_web_test_data_root(tmp_path_factory.mktemp("books"))
     database = Database(paths.database)
 
-    def clean(documents, *, settings=None, **book) -> list[str]:
+    def clean(documents, *, settings=None, prepare=False, **book) -> list[str]:
         project = SessionService(database).create("Book")
         (paths.sessions / project.storage_key).mkdir(exist_ok=True)
         path = write_book(paths.uploads / f"{uuid4()}.epub", documents, **book)
         source = ArtifactService(database, paths).register(
             path, kind="source", role="upload", session_id=project.id
         )
-        result = WorkflowHandlers(database, paths).clean_source(
+        handlers = WorkflowHandlers(database, paths)
+        result = handlers.clean_source(
             {
                 "session_id": project.id,
                 "source_artifact_id": source.id,
@@ -76,6 +79,19 @@ def cleaner(tmp_path_factory):
             lambda *_args: None,
             threading.Event(),
         )
+        if prepare:
+            # The blocks as the narrator gets them.
+            result = handlers.prepare_text(
+                {
+                    "session_id": project.id,
+                    "source_artifact_id": result["artifact_id"],
+                    "settings": {"language": book.get("language", "en")},
+                },
+                lambda *_args: None,
+                threading.Event(),
+            )
+            rows = json.loads(paths.managed_path(result["path"]).read_text(encoding="utf-8"))
+            return [row["original_sentence"] for row in rows]
         return paths.managed_path(result["path"]).read_text(encoding="utf-8").split("\n\n")
 
     yield clean
@@ -284,3 +300,251 @@ def test_books_in_other_languages_lose_their_imprint_and_keep_their_story(
         title=title, language=language,
     )
     assert lines == [f"[[Chapter]]{chapter}", *story]
+
+
+NOTE = "It was in fact signed twice, because the first copy was lost on the way to the capital."
+SOURCE = "Smith, The Treaty, London 1950, p. 12."
+
+
+def _sphinx(number: int, text: str) -> str:
+    return (
+        f'<aside class="footnote brackets" id="id{number + 10}" role="doc-footnote">'
+        f'<span class="label"><span>[</span><a role="doc-backlink" href="#id{number}">{number}</a>'
+        f"<span>]</span></span><p>{text}</p></aside>"
+    )
+
+
+NOTE_BOOKS = {
+    "asides in the same file": [(
+        "c.xhtml",
+        '<h1>Chapter 1</h1><p>The treaty was signed in the spring.<a epub:type="noteref" href="#fn1">'
+        '<sup>1</sup></a> Nobody expected it to hold.<a epub:type="noteref" href="#fn2"><sup>2</sup></a>'
+        '</p><p>He drank H<sub>2</sub>O.</p>'
+        f'<aside epub:type="footnote" id="fn1"><p>{NOTE}</p></aside>'
+        f'<aside epub:type="footnote" id="fn2"><p>{SOURCE}</p></aside>',
+    )],
+    "endnotes in a file of their own": [
+        (
+            "c.xhtml",
+            '<h1>Chapter 1</h1><p>The treaty was signed in the spring.<sup><a id="ref1" '
+            'href="endmatter.xhtml#note1">[1]</a></sup> Nobody expected it to hold '
+            '[<a id="ref2" href="endmatter.xhtml#note2">2</a>].</p><p>He drank H<sub>2</sub>O.</p>',
+        ),
+        (
+            "endmatter.xhtml",
+            f'<h2>Notes</h2><h3>Chapter 1</h3><p id="note1"><a href="c.xhtml#ref1">1</a> {NOTE}</p>'
+            f'<p id="note2"><a href="c.xhtml#ref2">2</a> {SOURCE}</p>',
+        ),
+    ],
+    "a Sphinx book": [(
+        "c.xhtml",
+        '<h1>Chapter 1</h1><p>The treaty was signed in the spring.<a class="footnote-reference '
+        'brackets" href="#id11" id="id1" role="doc-noteref">1</a> Nobody expected it to hold.'
+        '<a class="footnote-reference brackets" href="#id12" id="id2">2</a></p>'
+        f"<p>He drank H<sub>2</sub>O.</p>{_sphinx(1, NOTE)}{_sphinx(2, SOURCE)}",
+    )],
+}
+
+
+@pytest.mark.parametrize("prepare", [False, True])
+@pytest.mark.parametrize("settings", [
+    {}, {"filter_citations": False}, {"remove_footnotes": True},
+], ids=["filtered", "read", "removed"])
+@pytest.mark.parametrize("book", NOTE_BOOKS)
+def test_notes_follow_their_sentence_without_the_number(cleaner, book, settings, prepare):
+    lines = cleaner(NOTE_BOOKS[book], settings=settings, prepare=prepare)
+    note = "" if settings.get("remove_footnotes") else f" [Footnote: {NOTE}]"
+    source = f" [Footnote: {SOURCE}]" if settings.get("filter_citations") is False else ""
+    expected = (
+        f"[[Chapter]]Chapter 1 The treaty was signed in the spring.{note} "
+        f"Nobody expected it to hold.{source} He drank H2O."
+    )
+    text = " ".join(" ".join(lines).split())
+    if not prepare:
+        assert text == expected
+        return
+    # Preparing the narration may write numbers as words and drop the markup.
+    assert not re.search(r"spring\.?\W*(?:1|one)\b|hold\.?\W*(?:2|two)\b", text)
+    assert ("signed twice" in text) == bool(note)
+    assert ("The Treaty" in text) == bool(source)
+    assert text.index("in the spring") < text.index("Nobody expected") < text.index("He drank")
+    if note:
+        assert text.index("in the spring") < text.index("signed twice") < text.index("Nobody expected")
+
+
+@pytest.mark.parametrize("remove", [False, True])
+@pytest.mark.parametrize(("language", "documents", "expected"), [
+    (
+        "pl",
+        [
+            (
+                "a.xhtml",
+                '<h1>Rozdział 1</h1><p>Jak pisałem <a href="b.xhtml#page_12">wyżej</a> (s. '
+                '<a href="b.xhtml#page_12">12</a>), to nie jest proste. Zob. '
+                '<a href="b.xhtml#part0003">rozdział trzeci</a>, czyli <a href="b.xhtml#p2">3</a>.</p>',
+            ),
+            (
+                "b.xhtml",
+                '<h1 id="part0003">Rozdział 3</h1><p id="p2">Pierwszy akapit, dość długi, aby go '
+                'czytać.</p><p id="page_12">To jest zwykły akapit z dalszej części książki.</p>',
+            ),
+        ],
+        [
+            "[[Chapter]]Rozdział 1",
+            "Jak pisałem wyżej (s. 12), to nie jest proste. Zob. rozdział trzeci, czyli 3.",
+            "[[Chapter]]Rozdział 3",
+            "Pierwszy akapit, dość długi, aby go czytać.",
+            "To jest zwykły akapit z dalszej części książki.",
+        ],
+    ),
+    (
+        "en",
+        [
+            (
+                "a.xhtml",
+                '<h1>Chapter 1</h1><p>See <a href="b.xhtml#ref-ch2">the next part</a>, chapter '
+                '<a href="b.xhtml#ref-ch2">2</a>, and <a href="b.xhtml#ref_section12">below</a>.</p>',
+            ),
+            (
+                "b.xhtml",
+                '<h1 id="ref-ch2">Chapter 2</h1><p>The second chapter begins here.</p>'
+                '<p id="ref_section12">An ordinary paragraph from a later part of the book.</p>',
+            ),
+        ],
+        [
+            "[[Chapter]]Chapter 1",
+            "See the next part, chapter 2, and below.",
+            "[[Chapter]]Chapter 2",
+            "The second chapter begins here.",
+            "An ordinary paragraph from a later part of the book.",
+        ],
+    ),
+    (
+        "de",
+        [(
+            "a.xhtml",
+            '<h1>Kapitel 1</h1><p>Mehr dazu auf Seite <a href="#seite_7">7</a>.</p>'
+            '<h2 id="note2">Am Fluss</h2><p>Siehe <a href="#note2">2</a>.</p>'
+            '<p id="seite_7">Hier steht ein gewöhnlicher Absatz.</p>',
+        )],
+        [
+            "[[Chapter]]Kapitel 1", "Mehr dazu auf Seite 7.", "Am Fluss", "Siehe 2.",
+            "Hier steht ein gewöhnlicher Absatz.",
+        ],
+    ),
+])
+def test_links_to_pages_parts_and_headings_are_not_notes(
+    cleaner, language, documents, expected, remove,
+):
+    assert cleaner(documents, language=language, settings={"remove_footnotes": remove}) == expected
+
+
+def test_notes_in_a_japanese_book_follow_their_sentence(cleaner):
+    documents = [(
+        "c.xhtml",
+        '<h1>第1章</h1><p>条約は春に結ばれた。<a epub:type="noteref" href="#n1">（注1）</a>'
+        "長く続くとは誰も思わなかった。</p>"
+        '<h2>注</h2><p id="n1">注1 実際には二度署名された。</p>',
+    )]
+    lines = cleaner(documents, language="ja")
+    assert lines == [
+        "[[Chapter]]第1章",
+        "条約は春に結ばれた。 [Footnote: 実際には二度署名された。] 長く続くとは誰も思わなかった。",
+    ]
+
+
+def test_a_heading_stays_over_notes_that_no_link_moved(cleaner):
+    lines = cleaner([(
+        "c.xhtml",
+        '<h1>Chapter 1</h1><p>One claim<a href="#note1">1</a>.</p><h2>Notes</h2>'
+        '<p id="note1">1. The first note is short.</p><p id="note2">2. Nobody points here.</p>',
+    )])
+    assert lines == [
+        "[[Chapter]]Chapter 1", "One claim. [Footnote: The first note is short.]",
+        "Notes", "2. Nobody points here.",
+    ]
+
+
+TREATY = "The treaty was signed in the spring, and nobody expected it to hold."
+
+
+@pytest.mark.parametrize("remove", [False, True])
+@pytest.mark.parametrize("documents", [
+    [("c.xhtml", f'<h1>Chapter 1</h1><p id="n1"><a href="#ref1">1</a>. {NOTE}</p>'
+      f'<p>{TREATY}<sup id="ref1"><a href="#n1">1</a></sup></p><p>He left.</p>')],
+    [("a.xhtml", f'<p id="n1"><a href="c.xhtml#ref1">1</a>. {NOTE}</p>'),
+     ("c.xhtml", f'<h1>Chapter 1</h1><p>{TREATY}<sup id="ref1"><a href="a.xhtml#n1">1</a></sup></p>'
+      "<p>He left.</p>")],
+    [("c.xhtml", f'<h1>Chapter 1</h1><p id="n1"><a class="footnote" href="#ref1">1</a>. {NOTE}</p>'
+      f'<p id="ref1">{TREATY}<a href="#n1">1</a></p><p>He left.</p>')],
+], ids=["same file", "a file of notes first", "marked like a reference"])
+def test_the_link_back_in_a_note_does_not_take_the_sentence_away(cleaner, documents, remove):
+    lines = cleaner(documents, settings={"remove_footnotes": remove})
+    assert lines[-2:] == [f"{TREATY}1", "He left."]
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_a_number_in_running_text_is_not_a_note(cleaner, remove):
+    lines = cleaner(
+        [(
+            "c.xhtml",
+            '<h1>Chapter 1</h1><p>See chapter <a href="#ref-ch2">2</a>, section <a href="#ref-s3">3</a>'
+            ' and <a href="#ref-ch2">2</a>.</p><p id="ref-ch2">Chapter 2</p><p>It begins here.</p>'
+            f'<div id="ref-s3">{paragraphs(LONDON, NOT_YET)}</div>',
+        )],
+        settings={"remove_footnotes": remove},
+    )
+    assert lines == [
+        "[[Chapter]]Chapter 1", "See chapter 2, section 3 and 2.", "[[Chapter]]Chapter 2",
+        "It begins here.", LONDON, NOT_YET,
+    ]
+
+
+def test_a_note_may_share_the_anchor_of_its_printed_page(cleaner):
+    lines = cleaner([
+        ("c.xhtml", f'<h1>Chapter 1</h1><p>{TREATY}<a id="r1" href="Notes.xhtml#page_352">14</a> See page '
+         '<a href="Notes.xhtml#page_352">352</a>.</p>'),
+        ("Notes.xhtml", f'<p><a href="c.xhtml#r1"><span id="page_352"></span>14</a>. {NOTE}</p>'),
+    ])
+    assert lines[1] == f"{TREATY} [Footnote: {NOTE}] See page 352."
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_the_story_goes_on_behind_a_note_that_nothing_closes(cleaner, remove):
+    lines = cleaner(
+        [(
+            "c.xhtml",
+            f'<h1>Chapter 1</h1><p>{TREATY}<a id="r1" href="#note1">1</a></p>'
+            f'<p><a id="note1" href="#r1">1</a></p><p>{NOTE}</p>' + paragraphs(LONDON, NOT_YET),
+        )],
+        settings={"remove_footnotes": remove},
+    )
+    note = "" if remove else f" [Footnote: {NOTE}]"
+    assert lines == ["[[Chapter]]Chapter 1", TREATY + note, LONDON, NOT_YET]
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_a_note_without_a_target_takes_no_paragraph_with_a_similar_link(cleaner, remove):
+    story = 'See the <a href="c.xhtml#ref9">ninth</a> remark, which she never forgot.'
+    lines = cleaner(
+        [
+            ("c.xhtml", f'<h1>Chapter 1</h1><p>{TREATY}<a epub:type="noteref" href="#fn9">9</a></p>'),
+            ("d.xhtml", f"<h1>Chapter 2</h1><p>{story}</p>"),
+        ],
+        settings={"remove_footnotes": remove},
+    )
+    assert lines[-1] == re.sub("<[^>]+>", "", story)
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_a_note_in_front_of_its_sentence_is_read_once_or_not_at_all(cleaner, remove):
+    lines = cleaner(
+        [(
+            "c.xhtml",
+            f'<h1>Chapter 1</h1><aside epub:type="footnote" id="fn1"><p>{NOTE}</p></aside>'
+            f'<p>{TREATY}<a epub:type="noteref" href="#fn1">1</a></p>',
+        )],
+        settings={"remove_footnotes": remove},
+    )
+    note = "" if remove else f" [Footnote: {NOTE}]"
+    assert lines == ["[[Chapter]]Chapter 1", TREATY + note]
