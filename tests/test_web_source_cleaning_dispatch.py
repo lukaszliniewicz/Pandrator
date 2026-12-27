@@ -11,6 +11,7 @@ from pandrator.logic.source_cleaning.deterministic import (
     EpubExtractionResult,
     EpubSourceProbe,
 )
+from pandrator.logic.source_cleaning.pdf_text_adapter import build_source_document_from_text
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.dispatch import DispatchError
@@ -25,8 +26,34 @@ from pandrator.web.schemas import (
     SourceCleaningDispatchBatchClaimResponse,
     SourceCleaningDispatchBatchSubmitResponse,
 )
-from pandrator.web.source_cleaning_dispatch import _build_phase_packets
+from pandrator.web.source_cleaning_dispatch import _applicable_operation, _build_phase_packets
 from tests.web_test_support import prepare_web_test_data_root
+
+
+class SourceCleaningProposalNarrowingTests(unittest.TestCase):
+    def test_passive_selector_proposal_is_dropped_unless_it_is_narrow_and_valid(self):
+        document = build_source_document_from_text(
+            "\n".join(f"Story line {number}." for number in range(1, 11)),
+            filename="sample.pdf",
+        )
+
+        self.assertIsNone(
+            _applicable_operation(
+                document,
+                {"op": "delete_by_selector", "selector": {"file": "toc.xhtml"}},
+            )
+        )
+        self.assertIsNone(
+            _applicable_operation(
+                document,
+                {"op": "delete_by_selector", "selector": {"exclude_tags": ["p"]}},
+            )
+        )
+        kept = _applicable_operation(
+            document,
+            {"op": "delete_by_selector", "selector": {"text_regex": "^Story line 1\\."}},
+        )
+        self.assertIsNotNone(kept)
 
 
 class SourceCleaningDispatchWebTests(unittest.TestCase):
@@ -674,6 +701,55 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         )
         self.assertEqual(422, response.status_code)
         self.assertEqual("invalid_model_response", response.get_json()["error"]["code"])
+
+    def test_submitted_selector_operation_is_refused_in_the_passive_path(self):
+        session_id, source_id = self._source()
+        created = self._create(session_id, source_id)
+        document = self._document("book.epub")
+        with (
+            patch(
+                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                return_value=EpubExtractionResult.success(document.plain_text()),
+            ),
+            patch(
+                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "build_cleaned_epub_source_document",
+                return_value=document,
+            ),
+            patch(
+                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "propose_embedded_chapter_operations",
+                return_value=[],
+            ),
+        ):
+            self.extension["source_cleaning_dispatch"].prepare_run(
+                created["run_id"], lambda _fraction, _message: None, Event()
+            )
+        claim = self.client.post(
+            f"/api/v1/source-cleaning-dispatch-runs/{created['run_id']}/claim",
+            json={},
+            headers=self._headers("source-cleaning-bounded-claim"),
+        ).get_json()
+        response = self.client.post(
+            f"/api/v1/source-cleaning-dispatch-batches/{claim['batch_id']}/submit",
+            json={
+                "lease_token": claim["lease_token"],
+                "result": {
+                    "kind": "source_cleaning",
+                    "phase": "metadata",
+                    "decisions": [],
+                    "operations": [
+                        {
+                            "op": "delete_by_selector",
+                            "selector": {"file": "toc.xhtml"},
+                        }
+                    ],
+                },
+            },
+            headers=self._headers("source-cleaning-bounded-submit"),
+        )
+        self.assertEqual(422, response.status_code)
+        self.assertEqual("validation_error", response.get_json()["error"]["code"])
 
     def test_chapter_packet_exposes_heading_candidates_without_proposals(self):
         document = SourceDocument(

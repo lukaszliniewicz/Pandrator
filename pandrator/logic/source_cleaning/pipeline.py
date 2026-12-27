@@ -297,6 +297,9 @@ def resolve_phase_max_iterations(
     """Return complete, clamped phase limits, optionally migrating a legacy total."""
     names = list(phase_names or PHASE_ORDER)
     distributed = _distribute_budget(int(total or 53), names)
+    # An empty mapping is what the settings store holds by default: it sets no limit,
+    # so the total still decides the phases.
+    values = values or None
     resolved: dict[str, int] = {}
     for name in names:
         fallback = DEFAULT_PHASE_MAX_ITERATIONS.get(name, distributed.get(name, 1))

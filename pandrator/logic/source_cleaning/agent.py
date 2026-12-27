@@ -15,6 +15,12 @@ from .validators import validate_cleaning_result
 
 CompletionFunc = Callable[..., Any]
 ProgressCallback = Callable[[str], None]
+
+
+class SourceCleaningModelError(RuntimeError):
+    """The model gave no usable answer, for example a rejected key or a provider outage."""
+
+
 _INSPECTION_ACTIONS = {
     "inspect_document_structure",
     "inspect_navigation",
@@ -146,8 +152,9 @@ def run_source_cleaning_agent(
             request_context_chars=sum(len(str(message.get("content") or "")) for message in request_messages),
         )
         if not response:
-            result.warnings.append("LLM returned an empty response.")
-            break
+            if stop_event is not None and stop_event.is_set():
+                break
+            raise SourceCleaningModelError(_empty_reply_message(completion_response))
 
         command, parse_error = parse_json_command(response)
         if parse_error:
@@ -170,7 +177,7 @@ def run_source_cleaning_agent(
         if action in {"finish", "propose_operations"}:
             proposed_operations = [
                 operation
-                for operation in command.get("operations", [])
+                for operation in command.get("operations") or []
                 if isinstance(operation, dict)
             ]
 
@@ -335,7 +342,7 @@ def run_source_cleaning_agent(
                 evaluation_arguments = {}
             proposed_operations = [
                 operation
-                for operation in evaluation_arguments.get("operations", [])
+                for operation in evaluation_arguments.get("operations") or []
                 if isinstance(operation, dict)
             ]
             observation = _review_finish_command(
@@ -631,6 +638,13 @@ def _coerce_confidence(value: Any) -> float:
         return max(0.0, min(1.0, float(value)))
     except (TypeError, ValueError):
         return 0.0
+
+
+def _empty_reply_message(completion_response: Any) -> str:
+    provider_error = str(getattr(completion_response, "error_message", "") or "").strip()
+    if provider_error:
+        return f"The language model did not answer: {provider_error}"
+    return "The language model returned no text."
 
 
 def _normalize_completion_response(response: Any) -> tuple[str, dict[str, Any]]:

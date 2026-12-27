@@ -2,8 +2,10 @@ import json
 import os
 import re
 import tempfile
+import threading
 import unittest
 import zipfile
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from ebooklib import epub
@@ -26,7 +28,7 @@ from pandrator.logic.source_cleaning import (
     run_source_cleaning_agent,
     validate_cleaning_result,
 )
-from pandrator.logic.source_cleaning.agent import parse_json_command
+from pandrator.logic.source_cleaning.agent import SourceCleaningModelError, parse_json_command
 from pandrator.logic.source_cleaning.pdf_text_adapter import (
     build_source_document_from_text,
 )
@@ -362,12 +364,15 @@ class SourceCleaningTests(unittest.TestCase):
         book.set_language("en")
         book.add_author("Example Author")
 
+        # A real book is much longer than its contents list; the body must be too,
+        # or deleting the whole list would take more than half of the remaining text.
+        body_filler = " ".join(["The river kept its own slow time between the mill and the bridge."] * 10)
         chapter = epub.EpubHtml(title="Body", file_name="body.xhtml", lang="en")
-        chapter.content = """
+        chapter.content = f"""
         <html>
           <body>
             <h1>Chapter One</h1>
-            <p>The story begins here.</p>
+            <p>The story begins here. {body_filler}</p>
             <h1>Chapter Two</h1>
             <p>The story continues here.</p>
           </body>
@@ -2851,7 +2856,13 @@ class SourceCleaningTests(unittest.TestCase):
                 SourceBlock("toc-2", "Chapter II", 2, 2, href="body.xhtml", classes=["toc"], role_candidates=["toc"]),
                 SourceBlock("toc-3", "Chapter III", 3, 3, href="body.xhtml", classes=["toc"], role_candidates=["toc"]),
                 SourceBlock("toc-4", "Chapter IV", 4, 4, href="body.xhtml", classes=["toc"], role_candidates=["toc"]),
-                SourceBlock("body", "The story begins.", 5, 5, href="body.xhtml"),
+                SourceBlock(
+                    "body",
+                    "The story begins here, in a long enough passage that the license is only a small part of the book.",
+                    5,
+                    5,
+                    href="body.xhtml",
+                ),
                 SourceBlock("license-1", "START: FULL LICENSE", 6, 6, href="license.xhtml"),
                 SourceBlock("license-2", "THE FULL PROJECT GUTENBERG LICENSE", 7, 7, href="license.xhtml"),
                 SourceBlock("license-3", "Project Gutenberg terms of use", 8, 8, href="license.xhtml"),
@@ -2878,7 +2889,10 @@ class SourceCleaningTests(unittest.TestCase):
         cleaned = apply_cleaning_operations(document, result.operations)
 
         self.assertEqual(len(result.finish_reviews), 2)
-        self.assertEqual(cleaned.cleaned_text, "The story begins.")
+        self.assertEqual(
+            cleaned.cleaned_text,
+            "The story begins here, in a long enough passage that the license is only a small part of the book.",
+        )
 
     def test_long_source_requires_inspection_then_auto_evaluates_finish(self):
         document = build_source_document_from_text(
@@ -3464,6 +3478,186 @@ class SourceCleaningContractTests(unittest.TestCase):
             "Chapter", _matched_toc_title("chapter.xhtml", {"id": "heading"}, ids, toc)
         )
         self.assertIsNone(_matched_toc_title("chapter.xhtml", {}, ids, toc))
+
+
+class SourceCleaningGuardTests(unittest.TestCase):
+    """A faulty model answer or a dead provider cannot empty a book."""
+
+    def _document(self, lines: list[str] | None = None):
+        return build_source_document_from_text(
+            "\n".join(lines or [f"Story line {number} with some words." for number in range(1, 41)]),
+            filename="sample.pdf",
+        )
+
+    def test_selector_without_a_known_narrowing_key_deletes_nothing(self):
+        document = self._document()
+        refused = [
+            {"file": "toc.xhtml"},
+            {"hrefs": ["toc.xhtml"]},
+            {"class_name": "toc"},
+            {"roles": []},
+            {"href": ""},
+            {"exclude_tags": ["p"]},
+        ]
+        for selector in refused:
+            with self.subTest(selector=selector):
+                result = apply_cleaning_operations(
+                    document,
+                    [{"op": "delete_by_selector", "selector": selector}],
+                )
+                self.assertEqual([], result.deleted_block_ids)
+                self.assertEqual(1, len(result.skipped_operations))
+                self.assertTrue(result.skipped_operations[0]["reason"])
+
+    def test_chapter_selector_without_a_narrowing_key_marks_nothing(self):
+        document = self._document()
+        result = apply_cleaning_operations(
+            document,
+            [{"op": "mark_chapters_by_selector", "selector": {"href": ""}}],
+        )
+        self.assertEqual(0, result.report["chapter_count"])
+        self.assertEqual(1, len(result.skipped_operations))
+
+    def test_preview_selector_explains_a_refused_selector(self):
+        tools = SourceCleaningTools(self._document())
+        observation = tools.preview_selector({"file": "toc.xhtml"})
+        self.assertEqual(0, observation["matched_blocks"])
+        self.assertIn("unknown selector key", observation["refused"])
+
+    def test_delete_covering_more_than_half_of_the_text_is_refused(self):
+        lines = [f"Alpha beta gamma {number}." for number in range(1, 11)]
+        document = self._document(lines)
+
+        too_much = apply_cleaning_operations(
+            document,
+            [{"op": "delete_range", "start_line": 1, "end_line": 6}],
+        )
+        self.assertEqual([], too_much.deleted_block_ids)
+        self.assertIn("half", too_much.skipped_operations[0]["reason"])
+
+        too_much_by_selector = apply_cleaning_operations(
+            document,
+            [{"op": "delete_by_selector", "selector": {"text_regex": "^Alpha"}}],
+        )
+        self.assertEqual([], too_much_by_selector.deleted_block_ids)
+
+        half = apply_cleaning_operations(
+            document,
+            [{"op": "delete_range", "start_line": 1, "end_line": 5}],
+        )
+        self.assertEqual(5, len(half.deleted_block_ids))
+
+    def test_malformed_operation_fields_are_skipped_not_fatal(self):
+        document = self._document(["Alpha one.", "Beta two.", "Gamma three."])
+        result = apply_cleaning_operations(
+            document,
+            [
+                {"op": "delete_range", "start_line": "L1", "end_line": 1},
+                {"op": "delete_blocks", "block_ids": None},
+                {"op": "delete_by_selector", "selector": {"page": "first"}},
+                {"op": "delete_range", "start_line": 2, "end_line": 2},
+            ],
+        )
+        self.assertEqual(3, len(result.skipped_operations))
+        self.assertEqual(1, len(result.applied_operations))
+        self.assertNotIn("Beta two.", result.cleaned_text)
+        self.assertIn("Alpha one.", result.cleaned_text)
+
+    def test_finish_with_null_operations_counts_as_none(self):
+        result = run_source_cleaning_agent(
+            self._document(),
+            config=SourceCleaningAgentConfig(
+                phase_name="navigation",
+                max_iterations=2,
+                require_verified_finish_for_long_sources=False,
+            ),
+            completion_func=lambda **_kwargs: (
+                '{"action":"finish","summary":"nothing to remove","confidence":0.5,"operations":null}'
+            ),
+        )
+        self.assertEqual([], result.operations)
+
+    def test_empty_reply_stops_the_run(self):
+        with self.assertRaisesRegex(SourceCleaningModelError, "returned no text"):
+            run_source_cleaning_agent(
+                self._document(),
+                config=SourceCleaningAgentConfig(phase_name="navigation", max_iterations=3),
+                completion_func=lambda **_kwargs: llm_handler.ChatCompletionResult(),
+            )
+
+    def test_empty_reply_after_stop_request_is_not_an_error(self):
+        stop_event = threading.Event()
+        stop_event.set()
+        result = run_source_cleaning_agent(
+            self._document(),
+            config=SourceCleaningAgentConfig(phase_name="navigation", max_iterations=3),
+            completion_func=lambda **_kwargs: llm_handler.ChatCompletionResult(),
+            stop_event=stop_event,
+        )
+        self.assertEqual([], result.operations)
+
+    def test_empty_reply_carries_the_provider_message(self):
+        with self.assertRaisesRegex(SourceCleaningModelError, "invalid API key"):
+            run_source_cleaning_agent(
+                self._document(),
+                config=SourceCleaningAgentConfig(phase_name="navigation", max_iterations=3),
+                completion_func=lambda **_kwargs: llm_handler.ChatCompletionResult(
+                    error_message="AuthenticationError: invalid API key"
+                ),
+            )
+
+    def test_rejected_key_stops_a_later_phase_of_the_pipeline(self):
+        responses = iter(
+            [
+                '{"action":"finish","summary":"nothing","confidence":0.5,"operations":[]}',
+                llm_handler.ChatCompletionResult(error_message="401 Unauthorized"),
+            ]
+        )
+
+        def completion(**_kwargs):
+            return next(responses)
+
+        with self.assertRaisesRegex(SourceCleaningModelError, "401 Unauthorized"):
+            run_cleaning_pipeline(
+                self._document(),
+                config=SourceCleaningPipelineConfig(
+                    phase_names=["navigation", "repeated_elements"],
+                ),
+                completion_func=completion,
+            )
+
+    def test_provider_error_is_kept_in_the_chat_result(self):
+        class ProviderError(Exception):
+            status_code = 401
+
+        def failing_completion(**_kwargs):
+            raise ProviderError("Invalid API key provided")
+
+        with patch(
+            "pandrator.logic.llm_handler._get_litellm_clients",
+            return_value=(failing_completion, None),
+        ), patch(
+            "pandrator.logic.llm_handler._resolve_model_request_details",
+            return_value={"model": "openai/test-model", "request_overrides": {}, "model_record": None},
+        ):
+            result = llm_handler.chat_completion_with_metadata(
+                messages=[{"role": "user", "content": "hi"}],
+                model_name="openai/test-model",
+                llm_settings=SimpleNamespace(llm_max_attempts=3),
+            )
+
+        self.assertEqual("", result.content)
+        self.assertIn("Invalid API key provided", result.error_message)
+
+    def test_phase_budget_of_an_empty_mapping_is_the_legacy_total(self):
+        self.assertEqual(
+            resolve_phase_max_iterations(total=10),
+            resolve_phase_max_iterations({}, total=10),
+        )
+        self.assertNotEqual(
+            resolve_phase_max_iterations({}, total=10),
+            resolve_phase_max_iterations({}, total=200),
+        )
 
 
 if __name__ == "__main__":

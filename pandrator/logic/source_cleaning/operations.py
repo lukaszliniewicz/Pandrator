@@ -6,7 +6,7 @@ import os
 from typing import Any
 
 from .models import CleaningResult, SourceBlock, SourceDocument
-from .selectors import blocks_matching_selector, selector_summary
+from .selectors import blocks_matching_selector, selector_refusal, selector_summary
 
 ALLOWED_METADATA_KEYS = {
     "title",
@@ -40,326 +40,359 @@ def apply_cleaning_operations(
 
     block_ids = {block.block_id for block in document.blocks}
 
-    for index, operation in enumerate(operations, start=1):
-        if not isinstance(operation, dict):
+    for index, operation in enumerate(operations or [], start=1):
+        try:
+            if not isinstance(operation, dict):
+                skipped.append(
+                    {
+                        "index": index,
+                        "operation": operation,
+                        "reason": "operation is not an object",
+                    }
+                )
+                continue
+
+            op = str(operation.get("op") or "").strip()
+            if op == "set_metadata":
+                updates = _metadata_updates(operation)
+                if not updates:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "no allowed metadata keys",
+                        }
+                    )
+                    continue
+                metadata.update(updates)
+                applied.append(
+                    _applied(index, operation, {"metadata_keys": sorted(updates)})
+                )
+                continue
+
+            if op == "delete_range":
+                start_line = operation.get("start_line")
+                end_line = operation.get("end_line")
+                if start_line is None or end_line is None:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "start_line/end_line required",
+                        }
+                    )
+                    continue
+                range_targets = document.blocks_in_line_range(
+                    int(start_line), int(end_line)
+                )
+                if not range_targets:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "line range matched no blocks",
+                        }
+                    )
+                    continue
+                refusal = _deletion_refusal(document, deleted_block_ids, range_targets)
+                if refusal:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": refusal,
+                        }
+                    )
+                    continue
+                for target_block in range_targets:
+                    deleted_block_ids.add(target_block.block_id)
+                applied.append(
+                    _applied(index, operation, {"deleted_blocks": len(range_targets)})
+                )
+                continue
+
+            if op == "delete_blocks":
+                requested_ids = [
+                    str(block_id) for block_id in operation.get("block_ids") or []
+                ]
+                target_ids = [
+                    block_id for block_id in requested_ids if block_id in block_ids
+                ]
+                missing = [
+                    block_id for block_id in requested_ids if block_id not in block_ids
+                ]
+                if not target_ids:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "no valid block_ids",
+                        }
+                    )
+                    continue
+                deleted_block_ids.update(target_ids)
+                details: dict[str, Any] = {"deleted_blocks": len(target_ids)}
+                if missing:
+                    details["missing_block_ids"] = missing
+                applied.append(_applied(index, operation, details))
+                continue
+
+            if op == "delete_by_selector":
+                selector = operation.get("selector")
+                refusal = selector_refusal(selector)
+                # selector_refusal already rejects a non-object; isinstance narrows the type.
+                if refusal or not isinstance(selector, dict):
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": refusal,
+                        }
+                    )
+                    continue
+                selector_targets = blocks_matching_selector(document.blocks, selector)
+                if not selector_targets:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "selector matched no blocks",
+                        }
+                    )
+                    continue
+                refusal = _deletion_refusal(document, deleted_block_ids, selector_targets)
+                if refusal:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": refusal,
+                        }
+                    )
+                    continue
+                for target_block in selector_targets:
+                    deleted_block_ids.add(target_block.block_id)
+                applied.append(
+                    _applied(
+                        index,
+                        operation,
+                        {
+                            "deleted_blocks": len(selector_targets),
+                            "selector": selector_summary(selector),
+                            "first_line": selector_targets[0].line_start,
+                            "last_line": selector_targets[-1].line_end,
+                        },
+                    )
+                )
+                continue
+
+            if op == "mark_chapter":
+                resolved_block = _resolve_operation_block(document, operation)
+                if resolved_block is None:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "chapter target not found",
+                        }
+                    )
+                    continue
+                title = (
+                    str(operation.get("title") or "").strip() or resolved_block.text.strip()
+                )
+                chapter_marks[resolved_block.block_id] = title
+                applied.append(
+                    _applied(
+                        index,
+                        operation,
+                        {"block_id": resolved_block.block_id, "title": title},
+                    )
+                )
+                continue
+
+            if op == "unmark_chapter":
+                resolved_block = _resolve_operation_block(document, operation)
+                if resolved_block is None:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "chapter target not found",
+                        }
+                    )
+                    continue
+                if resolved_block.block_id not in chapter_marks:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "chapter target is not currently marked",
+                        }
+                    )
+                    continue
+                chapter_marks.pop(resolved_block.block_id, None)
+                applied.append(
+                    _applied(
+                        index,
+                        operation,
+                        {"block_id": resolved_block.block_id, "unmarked_chapter": True},
+                    )
+                )
+                continue
+
+            if op == "mark_chapters_by_selector":
+                selector = operation.get("selector")
+                refusal = selector_refusal(selector)
+                # selector_refusal already rejects a non-object; isinstance narrows the type.
+                if refusal or not isinstance(selector, dict):
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": refusal,
+                        }
+                    )
+                    continue
+                selector_targets = blocks_matching_selector(document.blocks, selector)
+                if not selector_targets:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "selector matched no blocks",
+                        }
+                    )
+                    continue
+                for target_block in selector_targets:
+                    chapter_marks[target_block.block_id] = target_block.text.strip()
+                applied.append(
+                    _applied(
+                        index,
+                        operation,
+                        {
+                            "marked_chapters": len(selector_targets),
+                            "selector": selector_summary(selector),
+                            "first_line": selector_targets[0].line_start,
+                            "last_line": selector_targets[-1].line_end,
+                        },
+                    )
+                )
+                continue
+
+            if op == "replace_range":
+                start_line = operation.get("start_line")
+                end_line = operation.get("end_line")
+                replacement = str(operation.get("replacement") or "")
+                if start_line is None or end_line is None:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "start_line/end_line required",
+                        }
+                    )
+                    continue
+                range_targets = document.blocks_in_line_range(
+                    int(start_line), int(end_line)
+                )
+                if not range_targets:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "line range matched no blocks",
+                        }
+                    )
+                    continue
+                if (
+                    len(range_targets) > max_replace_lines
+                    or len(replacement) > max_replacement_chars
+                ):
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "replace_range exceeds guard limits",
+                            "matched_lines": len(range_targets),
+                            "replacement_chars": len(replacement),
+                        }
+                    )
+                    continue
+                first = range_targets[0]
+                replacements[first.block_id] = replacement.strip()
+                for target_block in range_targets[1:]:
+                    deleted_block_ids.add(target_block.block_id)
+                applied.append(
+                    _applied(
+                        index,
+                        operation,
+                        {
+                            "replaced_blocks": len(range_targets),
+                            "target_block_id": first.block_id,
+                        },
+                    )
+                )
+                continue
+
+            if op == "replace_block":
+                resolved_block = _resolve_operation_block(document, operation)
+                replacement = str(operation.get("replacement") or "")
+                if resolved_block is None:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "replacement target not found",
+                        }
+                    )
+                    continue
+                if not replacement.strip():
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "replacement text is empty",
+                        }
+                    )
+                    continue
+                if len(replacement) > max_replacement_chars:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": "replace_block exceeds guard limits",
+                            "replacement_chars": len(replacement),
+                        }
+                    )
+                    continue
+                replacements[resolved_block.block_id] = replacement.strip()
+                applied.append(
+                    _applied(
+                        index,
+                        operation,
+                        {
+                            "replaced_blocks": 1,
+                            "target_block_id": resolved_block.block_id,
+                        },
+                    )
+                )
+                continue
+
             skipped.append(
                 {
                     "index": index,
                     "operation": operation,
-                    "reason": "operation is not an object",
+                    "reason": f"unsupported operation: {op}",
                 }
             )
-            continue
-
-        op = str(operation.get("op") or "").strip()
-        if op == "set_metadata":
-            updates = _metadata_updates(operation)
-            if not updates:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "no allowed metadata keys",
-                    }
-                )
-                continue
-            metadata.update(updates)
-            applied.append(
-                _applied(index, operation, {"metadata_keys": sorted(updates)})
+        except (AttributeError, KeyError, TypeError, ValueError) as error:
+            skipped.append(
+                {
+                    "index": index,
+                    "operation": operation,
+                    "reason": f"could not read operation: {error}",
+                }
             )
-            continue
-
-        if op == "delete_range":
-            start_line = operation.get("start_line")
-            end_line = operation.get("end_line")
-            if start_line is None or end_line is None:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "start_line/end_line required",
-                    }
-                )
-                continue
-            range_targets = document.blocks_in_line_range(
-                int(start_line), int(end_line)
-            )
-            if not range_targets:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "line range matched no blocks",
-                    }
-                )
-                continue
-            for target_block in range_targets:
-                deleted_block_ids.add(target_block.block_id)
-            applied.append(
-                _applied(index, operation, {"deleted_blocks": len(range_targets)})
-            )
-            continue
-
-        if op == "delete_blocks":
-            requested_ids = [
-                str(block_id) for block_id in operation.get("block_ids", [])
-            ]
-            target_ids = [
-                block_id for block_id in requested_ids if block_id in block_ids
-            ]
-            missing = [
-                block_id for block_id in requested_ids if block_id not in block_ids
-            ]
-            if not target_ids:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "no valid block_ids",
-                    }
-                )
-                continue
-            deleted_block_ids.update(target_ids)
-            details: dict[str, Any] = {"deleted_blocks": len(target_ids)}
-            if missing:
-                details["missing_block_ids"] = missing
-            applied.append(_applied(index, operation, details))
-            continue
-
-        if op == "delete_by_selector":
-            selector = operation.get("selector")
-            if not isinstance(selector, dict) or not selector:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "selector object required",
-                    }
-                )
-                continue
-            selector_targets = blocks_matching_selector(document.blocks, selector)
-            if not selector_targets:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "selector matched no blocks",
-                    }
-                )
-                continue
-            for target_block in selector_targets:
-                deleted_block_ids.add(target_block.block_id)
-            applied.append(
-                _applied(
-                    index,
-                    operation,
-                    {
-                        "deleted_blocks": len(selector_targets),
-                        "selector": selector_summary(selector),
-                        "first_line": selector_targets[0].line_start,
-                        "last_line": selector_targets[-1].line_end,
-                    },
-                )
-            )
-            continue
-
-        if op == "mark_chapter":
-            resolved_block = _resolve_operation_block(document, operation)
-            if resolved_block is None:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "chapter target not found",
-                    }
-                )
-                continue
-            title = (
-                str(operation.get("title") or "").strip() or resolved_block.text.strip()
-            )
-            chapter_marks[resolved_block.block_id] = title
-            applied.append(
-                _applied(
-                    index,
-                    operation,
-                    {"block_id": resolved_block.block_id, "title": title},
-                )
-            )
-            continue
-
-        if op == "unmark_chapter":
-            resolved_block = _resolve_operation_block(document, operation)
-            if resolved_block is None:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "chapter target not found",
-                    }
-                )
-                continue
-            if resolved_block.block_id not in chapter_marks:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "chapter target is not currently marked",
-                    }
-                )
-                continue
-            chapter_marks.pop(resolved_block.block_id, None)
-            applied.append(
-                _applied(
-                    index,
-                    operation,
-                    {"block_id": resolved_block.block_id, "unmarked_chapter": True},
-                )
-            )
-            continue
-
-        if op == "mark_chapters_by_selector":
-            selector = operation.get("selector")
-            if not isinstance(selector, dict) or not selector:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "selector object required",
-                    }
-                )
-                continue
-            selector_targets = blocks_matching_selector(document.blocks, selector)
-            if not selector_targets:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "selector matched no blocks",
-                    }
-                )
-                continue
-            for target_block in selector_targets:
-                chapter_marks[target_block.block_id] = target_block.text.strip()
-            applied.append(
-                _applied(
-                    index,
-                    operation,
-                    {
-                        "marked_chapters": len(selector_targets),
-                        "selector": selector_summary(selector),
-                        "first_line": selector_targets[0].line_start,
-                        "last_line": selector_targets[-1].line_end,
-                    },
-                )
-            )
-            continue
-
-        if op == "replace_range":
-            start_line = operation.get("start_line")
-            end_line = operation.get("end_line")
-            replacement = str(operation.get("replacement") or "")
-            if start_line is None or end_line is None:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "start_line/end_line required",
-                    }
-                )
-                continue
-            range_targets = document.blocks_in_line_range(
-                int(start_line), int(end_line)
-            )
-            if not range_targets:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "line range matched no blocks",
-                    }
-                )
-                continue
-            if (
-                len(range_targets) > max_replace_lines
-                or len(replacement) > max_replacement_chars
-            ):
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "replace_range exceeds guard limits",
-                        "matched_lines": len(range_targets),
-                        "replacement_chars": len(replacement),
-                    }
-                )
-                continue
-            first = range_targets[0]
-            replacements[first.block_id] = replacement.strip()
-            for target_block in range_targets[1:]:
-                deleted_block_ids.add(target_block.block_id)
-            applied.append(
-                _applied(
-                    index,
-                    operation,
-                    {
-                        "replaced_blocks": len(range_targets),
-                        "target_block_id": first.block_id,
-                    },
-                )
-            )
-            continue
-
-        if op == "replace_block":
-            resolved_block = _resolve_operation_block(document, operation)
-            replacement = str(operation.get("replacement") or "")
-            if resolved_block is None:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "replacement target not found",
-                    }
-                )
-                continue
-            if not replacement.strip():
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "replacement text is empty",
-                    }
-                )
-                continue
-            if len(replacement) > max_replacement_chars:
-                skipped.append(
-                    {
-                        "index": index,
-                        "operation": operation,
-                        "reason": "replace_block exceeds guard limits",
-                        "replacement_chars": len(replacement),
-                    }
-                )
-                continue
-            replacements[resolved_block.block_id] = replacement.strip()
-            applied.append(
-                _applied(
-                    index,
-                    operation,
-                    {
-                        "replaced_blocks": 1,
-                        "target_block_id": resolved_block.block_id,
-                    },
-                )
-            )
-            continue
-
-        skipped.append(
-            {
-                "index": index,
-                "operation": operation,
-                "reason": f"unsupported operation: {op}",
-            }
-        )
 
     cleaned_lines: list[str] = []
     last_output_block_id = ""
@@ -481,6 +514,35 @@ def write_cleaning_artifacts(
     _write_json(paths["cleaning_report"], result.report)
     _write_text(paths["diff"], result.diff_text)
     return paths
+
+
+def _word_count(block: SourceBlock) -> int:
+    return len(block.text.split())
+
+
+def _deletion_refusal(
+    document: SourceDocument,
+    deleted_block_ids: set[str],
+    targets: list[SourceBlock],
+) -> str:
+    """Refuse one deletion that would take more than half of the text still left."""
+    remaining = sum(
+        _word_count(block)
+        for block in document.blocks
+        if block.block_id not in deleted_block_ids
+    )
+    removed = sum(
+        _word_count(block)
+        for block in targets
+        if block.block_id not in deleted_block_ids
+    )
+    if remaining and removed * 2 > remaining:
+        return (
+            f"deletion would remove {removed} of {remaining} remaining words, "
+            "more than half of the text; split it into smaller operations, "
+            "each confirmed by a preview"
+        )
+    return ""
 
 
 def _metadata_updates(operation: dict[str, Any]) -> dict[str, str]:
