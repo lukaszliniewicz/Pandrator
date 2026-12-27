@@ -839,12 +839,11 @@ def _give_own_endpoints_their_own_key(session: Session, key: str, workspace_id: 
     """Keep the new key of a service from connections that lead elsewhere.
 
     Up to 0.21.0 a connection to another server could store its key in the
-    place of the service. It keeps that key, now in a place of its own.
+    place of the service. It keeps that key, now in a place of its own. If the
+    key was deleted since, the connection has none.
     """
     reference = database_reference(key)
     stored = session.get(StoredCredential, (workspace_id, key))
-    if stored is None:
-        return
     for provider in session.scalars(
         select(Provider).where(
             Provider.workspace_id == workspace_id,
@@ -853,11 +852,16 @@ def _give_own_endpoints_their_own_key(session: Session, key: str, workspace_id: 
         )
     ):
         if is_own_endpoint(provider.provider_key, provider.options_json, provider.base_url):
-            own_key = provider_credential_key(provider.id)
-            upsert_credential(
-                session, own_key, provider.label, stored.secret_value, workspace_id=workspace_id
-            )
-            provider.secret_ref = database_reference(own_key)
+            if stored is None:
+                provider.secret_ref = None
+            else:
+                own_key = provider_credential_key(provider.id)
+                upsert_credential(
+                    session, own_key, provider.label, stored.secret_value, workspace_id=workspace_id
+                )
+                provider.secret_ref = database_reference(own_key)
+            provider.revision += 1
+            provider.updated_at = utcnow()
 
 
 def configure_credential_reference(

@@ -385,9 +385,10 @@ def test_the_shared_key_does_not_follow_a_connection_to_another_server(
     assert named["credential_source"] == "environment"
 
 
-def test_the_variable_of_a_service_does_not_follow_either(web, endpoint, monkeypatch):
+@pytest.mark.parametrize("stored", [{"secret_ref": "env:WORK_KEY"}, {"options": {"api_key_env": "WORK_KEY"}}])
+def test_the_variable_of_a_service_does_not_follow_either(web, endpoint, monkeypatch, stored):
     monkeypatch.setenv("WORK_KEY", "sk-of-the-service")
-    openai = web.provider(label="OpenAI", secret_ref="env:WORK_KEY")
+    openai = web.provider(label="OpenAI", **stored)
     assert openai["credential_source"] == "environment"
 
     moved = web.patch(f"/providers/{openai['id']}", openai["revision"], base_url=endpoint.url)
@@ -396,14 +397,41 @@ def test_the_variable_of_a_service_does_not_follow_either(web, endpoint, monkeyp
     assert endpoint.keys == [llm_handler.PLACEHOLDER_API_KEY]
 
 
+def _use_the_key_of_the_service(web, provider):
+    """What 0.21.0 stored for a connection that was not marked as custom."""
+    with web.database.session() as session:
+        session.get(Provider, provider["id"]).secret_ref = "db:shared:openai"
+
+
 def test_a_key_entered_for_a_server_before_0_21_1_stays_with_it(web, endpoint):
     openai = web.provider(label="OpenAI", api_key="sk-entered-for-the-server")
-    server = web.provider(label="Server", base_url=endpoint.url, secret_ref="db:shared:openai")
+    server = web.provider(label="Server", base_url=endpoint.url)
+    _use_the_key_of_the_service(web, server)
     web.post(f"/providers/{server['id']}/test", 200, model_id="some-model")
 
     web.patch(f"/providers/{openai['id']}", openai["revision"], api_key="sk-new-of-openai")
     web.post(f"/providers/{server['id']}/test", 200, model_id="some-model")
     assert endpoint.keys == ["sk-entered-for-the-server"] * 2
+    # A page that was open meanwhile must not bring the old reference back.
+    [now] = [item for item in web.get("/providers")["items"] if item["id"] == server["id"]]
+    assert now["revision"] > server["revision"]
+
+
+def test_a_new_key_of_the_service_does_not_replace_a_deleted_one_elsewhere(web, endpoint):
+    openai = web.provider(label="OpenAI", api_key="sk-first")
+    server = web.provider(label="Server", base_url=endpoint.url)
+    _use_the_key_of_the_service(web, server)
+    cleared = web.patch(f"/providers/{openai['id']}", openai["revision"], clear_api_key=True)
+
+    web.patch(f"/providers/{openai['id']}", cleared["revision"], api_key="sk-new-of-openai")
+    web.post(f"/providers/{server['id']}/test", 200, model_id="some-model")
+    assert endpoint.keys == [llm_handler.PLACEHOLDER_API_KEY]
+
+
+def test_the_key_of_the_service_cannot_be_named_for_another_server(web, endpoint):
+    web.provider(label="OpenAI", api_key="sk-saved-for-openai")
+    payload = {"provider_key": "openai", "label": "Server", "base_url": endpoint.url}
+    web.post("/providers", 422, **payload, secret_ref="db:shared:openai")
 
 
 def test_an_address_that_cannot_be_read_does_not_hide_the_other_providers(web):

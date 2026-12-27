@@ -61,6 +61,10 @@ from .schemas import (
     ProviderUpdate,
 )
 
+_KEY_OF_THE_SERVICE = (
+    "The key saved for the service is not sent to another server. Enter the key of this server."
+)
+
 
 def _provider_model_payload(record: ProviderModel) -> dict[str, Any]:
     payload = _model_dict(
@@ -236,6 +240,10 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                     and credential_backend(payload.secret_ref) in {"environment", "keyring", "file"}
                 ):
                     raise ValueError(_HOST_CREDENTIAL_REQUIRED)
+                if reference_key(payload.secret_ref).startswith("shared:") and is_own_endpoint(
+                    payload.provider_key, payload.options, payload.base_url
+                ):
+                    raise ValueError(_KEY_OF_THE_SERVICE)
                 validate_request_options(
                     payload.options, host_credentials=namespace.host_credentials_allowed
                 )
@@ -364,6 +372,18 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
             configured_reference_changed = False
             effective_options = changes.get("options_json", provider.options_json)
             effective_base_url = changes.get("base_url", provider.base_url)
+            own_endpoint = is_own_endpoint(
+                effective_provider_key, effective_options, effective_base_url
+            )
+            leaves_service = own_endpoint and not is_own_endpoint(
+                provider.provider_key, provider.options_json, provider.base_url
+            )
+            if (
+                own_endpoint
+                and changes.get("secret_ref", previous_secret_ref) != previous_secret_ref
+                and reference_key(changes["secret_ref"]).startswith("shared:")
+            ):
+                return error_response("credential_unavailable", _KEY_OF_THE_SERVICE, 422)
             if requested_backend is not None or submitted_key:
                 key = llm_provider_credential_key(
                     effective_provider_key,
@@ -413,22 +433,19 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                         db_session.rollback()
                         return error_response("credential_unavailable", str(error), 422)
                 configured_reference_changed = True
-            elif (
+            elif leaves_service and changes.get("secret_ref", previous_secret_ref) == (
                 previous_secret_ref
-                and (
-                    changes.get("secret_ref", previous_secret_ref) == previous_secret_ref
-                    or reference_key(changes["secret_ref"]).startswith("shared:")
-                )
-                and is_own_endpoint(effective_provider_key, effective_options, effective_base_url)
-                and not is_own_endpoint(
-                    provider.provider_key, provider.options_json, provider.base_url
-                )
             ):
                 # The connection now leads to another server, and the key of the
                 # service must not follow it there, wherever it is kept.
-                changes.pop("secret_ref", None)
                 configured_reference_changed = True
-                previous_retained = True
+                previous_retained = bool(previous_secret_ref)
+            if leaves_service and "options_json" not in changes:
+                changes["options_json"] = {
+                    name: value
+                    for name, value in (effective_options or {}).items()
+                    if name != "api_key_env"
+                }
             for key, value in changes.items():
                 setattr(provider, key, value)
             if configured_reference_changed:
