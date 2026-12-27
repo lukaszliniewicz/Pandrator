@@ -74,7 +74,7 @@ Changes since [0.21.0](release-notes-0.21.0.md).
 - **Kokoro on Linux** installs on a computer without a compiler and starts on one without eSpeak. Until now it needed both from the system.
 - **Changing the network access** takes effect at once, also when a part of Pandrator had stopped. If the change fails, the old access comes back.
 - **Proxies.** Behind an HTTPS proxy on this computer the Manager sees the real visitor, who then has to sign in. A proxy on another computer is not supported. Behind a company proxy, updates no longer fail.
-- **The launcher** renews itself when an updated Manager starts, so later corrections to updating and removing reach you without a new download.
+- **The launcher** renews itself when a newer Manager starts and nothing runs from it. In 0.21.1 it did so during an update as well, which made updates of the Manager from inside the program fail; [0.21.2](release-notes-0.21.2.md) corrects that. To be sure that you have the newest one, run the new download once.
 
 ## Accounts and security
 
