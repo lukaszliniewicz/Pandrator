@@ -4,6 +4,7 @@ import os
 import re
 from typing import Any
 
+from ..dubbing.text_units import join_wrapped_lines
 from .models import SourceBlock, SourceDocument
 
 _MANAGED_UPLOAD_PREFIX_RE = re.compile(
@@ -35,9 +36,7 @@ def build_source_document_from_text(
     page_lines = [page_text.split("\n") for page_text in pages]
     # Hard-wrapped text (Project Gutenberg, for one) breaks its lines at about
     # seventy columns; only its blank lines mark where paragraphs end.
-    by_paragraph = any(
-        not _normalize_pdf_line(raw_line) for lines in page_lines for raw_line in lines
-    )
+    by_paragraph = any(_has_blank_line_inside(lines) for lines in page_lines)
     for page_index, lines in enumerate(page_lines, start=1):
         for cleaned in _block_texts(lines, by_paragraph=by_paragraph):
             source_index += 1
@@ -68,11 +67,21 @@ def _normalize_pdf_line(line: str) -> str:
     return line
 
 
+def _has_blank_line_inside(lines: list[str]) -> bool:
+    """Whether a blank line parts two others; the end of a file is not one."""
+    filled = [bool(_normalize_pdf_line(line)) for line in lines]
+    if True not in filled:
+        return False
+    first = filled.index(True)
+    last = len(filled) - filled[::-1].index(True)
+    return not all(filled[first:last])
+
+
 def _block_texts(lines: list[str], *, by_paragraph: bool) -> list[str]:
     """The cleaned text of each block on one page.
 
     One block per non-blank line, or, when the file has blank lines, one block
-    per paragraph: its lines joined with a space.
+    per paragraph, with its lines joined.
     """
     if not by_paragraph:
         return [cleaned for cleaned in (_normalize_pdf_line(line) for line in lines) if cleaned]
@@ -83,10 +92,10 @@ def _block_texts(lines: list[str], *, by_paragraph: bool) -> list[str]:
         if cleaned:
             current.append(cleaned)
         elif current:
-            paragraphs.append(" ".join(current))
+            paragraphs.append(join_wrapped_lines(current))
             current = []
     if current:
-        paragraphs.append(" ".join(current))
+        paragraphs.append(join_wrapped_lines(current))
     return paragraphs
 
 

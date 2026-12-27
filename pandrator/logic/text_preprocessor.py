@@ -18,6 +18,7 @@ from .dubbing.text_units import (
     clean_text,
     contains_cjk,
     fragment_separator,
+    join_wrapped_lines,
     strip_latin_diacritics,
 )
 from .narration_packing import preserve_sentence_boundaries
@@ -308,6 +309,11 @@ def _is_all_caps_context(line: str) -> bool:
     return bool(alpha_words) and all(w.isupper() for w in alpha_words)
 
 
+def _is_known_acronym(word: str) -> bool:
+    """Whether a word is an acronym, also with an ending: USA, USA'S."""
+    return re.split("['\u2019]", word)[0] in _CAPS_KNOWN_ACRONYMS
+
+
 def _normalize_caps_run(words: list, max_len: int) -> tuple:
     """Decide how to normalize a contiguous run of ALL-CAPS tokens.
 
@@ -326,7 +332,7 @@ def _normalize_caps_run(words: list, max_len: int) -> tuple:
     for i, w in enumerate(words):
         if (
             len(w) > max_len
-            and w not in _CAPS_KNOWN_ACRONYMS
+            and not _is_known_acronym(w)
             and not _CAPS_ROMAN_RE.fullmatch(w)
         ):
             anchor_positions.add(i)
@@ -338,7 +344,7 @@ def _normalize_caps_run(words: list, max_len: int) -> tuple:
     changed = False
 
     for i, w in enumerate(words):
-        if w in _CAPS_KNOWN_ACRONYMS:
+        if _is_known_acronym(w):
             result.append(w)
             continue
         if _CAPS_ROMAN_RE.fullmatch(w):
@@ -481,13 +487,13 @@ def _join_paragraph_lines(part: str) -> str:
             continue
         if line.startswith(CHAPTER_MARKER):
             if current:
-                lines.append(" ".join(current))
+                lines.append(join_wrapped_lines(current))
                 current = []
             lines.append(line)
             continue
         current.append(line)
     if current:
-        lines.append(" ".join(current))
+        lines.append(join_wrapped_lines(current))
     return "\n".join(lines)
 
 

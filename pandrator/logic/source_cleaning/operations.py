@@ -28,8 +28,14 @@ def apply_cleaning_operations(
     output_dir: str | None = None,
     max_replace_lines: int = 5,
     max_replacement_chars: int = 1000,
+    trusted_operations: int = 0,
 ) -> CleaningResult:
-    """Applies targeted LLM-proposed operations deterministically."""
+    """Applies targeted LLM-proposed operations deterministically.
+
+    One deletion may take only a share of the text. That does not hold for the
+    first ``trusted_operations``: they come from Pandrator's own rules or were
+    checked when they were accepted.
+    """
     metadata = dict(default_metadata or {})
     deleted_block_ids: set[str] = set()
     chapter_marks: dict[str, str] = {}
@@ -94,7 +100,9 @@ def apply_cleaning_operations(
                         }
                     )
                     continue
-                refusal = _deletion_refusal(document, deleted_block_ids, range_targets)
+                refusal = "" if index <= trusted_operations else _deletion_refusal(
+                    document, deleted_block_ids, replacements, range_targets
+                )
                 if refusal:
                     skipped.append(
                         {
@@ -131,11 +139,11 @@ def apply_cleaning_operations(
                     )
                     continue
                 wanted = set(target_ids)
-                # Blocks are named one by one, by Pandrator's own cleaning as well,
-                # which may rightly take the notes that are half of a book.
-                refusal = _deletion_refusal(
+                # Blocks named one by one may be the notes, more than half of a book.
+                refusal = "" if index <= trusted_operations else _deletion_refusal(
                     document,
                     deleted_block_ids,
+                    replacements,
                     [block for block in document.blocks if block.block_id in wanted],
                     tenths=9,
                 )
@@ -178,7 +186,9 @@ def apply_cleaning_operations(
                         }
                     )
                     continue
-                refusal = _deletion_refusal(document, deleted_block_ids, selector_targets)
+                refusal = "" if index <= trusted_operations else _deletion_refusal(
+                    document, deleted_block_ids, replacements, selector_targets
+                )
                 if refusal:
                     skipped.append(
                         {
@@ -534,25 +544,26 @@ def write_cleaning_artifacts(
     return paths
 
 
-def _word_count(block: SourceBlock) -> int:
-    return len(block.text.split())
+def _word_count(block: SourceBlock, replacements: dict[str, str]) -> int:
+    return len(replacements.get(block.block_id, block.text).split())
 
 
 def _deletion_refusal(
     document: SourceDocument,
     deleted_block_ids: set[str],
+    replacements: dict[str, str],
     targets: list[SourceBlock],
     *,
     tenths: int = 5,
 ) -> str:
     """Refuse one deletion that would take more than its share of the text still left."""
     remaining = sum(
-        _word_count(block)
+        _word_count(block, replacements)
         for block in document.blocks
         if block.block_id not in deleted_block_ids
     )
     removed = sum(
-        _word_count(block)
+        _word_count(block, replacements)
         for block in targets
         if block.block_id not in deleted_block_ids
     )

@@ -1470,6 +1470,7 @@ class SourceCleaningDispatchRunService:
                 baseline_document,
                 prior_operations,
                 max_replacement_chars=50_000,
+                trusted_operations=len(prior_operations),
             )
             working_document = baseline_document.excluding_blocks(
                 set(prior_result.deleted_block_ids)
@@ -1777,6 +1778,9 @@ class SourceCleaningDispatchRunService:
             raise DispatchError(
                 "invalid_model_response", "Each operation must be an object.", 422
             )
+        self._refuse_oversized_deletions(
+            session, batch, [*prior_operations, *accepted_proposals], operations
+        )
         return {
             "kind": "source_cleaning",
             "phase": batch.phase,
@@ -1795,6 +1799,34 @@ class SourceCleaningDispatchRunService:
             "summary": str(result.get("summary") or "").strip(),
             "confidence": float(result.get("confidence") or 0.0),
         }
+
+    def _refuse_oversized_deletions(
+        self,
+        session: Session,
+        batch: SourceCleaningDispatchBatch,
+        accepted: list[dict[str, Any]],
+        operations: list[dict[str, Any]],
+    ) -> None:
+        """Say so while the batch can still be corrected, not when the run ends."""
+        if not any(str(item.get("op") or "").startswith("delete_") for item in operations):
+            return
+        run = session.get(SourceCleaningDispatchRun, batch.dispatch_run_id)
+        assert run is not None
+        document, _deterministic_operations = self._load_index(session, run)
+        result = source_cleaning.apply_cleaning_operations(
+            document,
+            [*accepted, *operations],
+            max_replacement_chars=50_000,
+            trusted_operations=len(accepted),
+        )
+        for skipped in result.skipped_operations:
+            if "deletion would remove" in str(skipped.get("reason") or ""):
+                raise DispatchError(
+                    "deletion_too_large",
+                    f"Refused: {skipped['reason']}.",
+                    422,
+                    details={"operation": skipped.get("operation")},
+                )
 
     @staticmethod
     def _submit_payload(
@@ -1968,6 +2000,7 @@ class SourceCleaningDispatchRunService:
                 document,
                 prior_operations,
                 max_replacement_chars=50_000,
+                trusted_operations=len(prior_operations),
             )
             working_document = document.excluding_blocks(
                 set(prior_result.deleted_block_ids)
@@ -2102,6 +2135,7 @@ class SourceCleaningDispatchRunService:
             document,
             operations,
             max_replacement_chars=50_000,
+            trusted_operations=len(operations),
         )
         validation = source_cleaning.validate_cleaning_result(
             document,

@@ -3562,6 +3562,39 @@ class SourceCleaningGuardTests(unittest.TestCase):
         # Notes may be more than half of a book.
         self.assertEqual(14, len(delete(ids[:14]).deleted_block_ids))
 
+    def test_the_share_counts_the_text_as_it_stands(self):
+        document = self._document([" ".join(["word"] * 100), " ".join(["other"] * 100)])
+        first, second = [block.block_id for block in document.blocks]
+        shorten = {"op": "replace_block", "block_id": first, "replacement": "Short."}
+        delete = {"op": "delete_blocks", "block_ids": [second]}
+
+        self.assertEqual(
+            [second], apply_cleaning_operations(document, [delete]).deleted_block_ids
+        )
+        refused = apply_cleaning_operations(document, [shorten, delete])
+        self.assertEqual([], refused.deleted_block_ids)
+        self.assertIn("100 of 101", refused.skipped_operations[0]["reason"])
+
+    def test_the_share_does_not_hold_for_trusted_operations(self):
+        document = self._document([f"Alpha beta gamma {number}." for number in range(1, 21)])
+        delete = {"op": "delete_range", "start_line": 1, "end_line": 19}
+
+        result = apply_cleaning_operations(document, [delete], trusted_operations=1)
+        self.assertEqual(19, len(result.deleted_block_ids))
+        later = apply_cleaning_operations(document, [{}, delete], trusted_operations=1)
+        self.assertEqual([], later.deleted_block_ids)
+
+    def test_a_newline_at_the_end_does_not_join_the_lines(self):
+        def texts(text):
+            return [block.text for block in build_source_document_from_text(text).blocks]
+
+        self.assertEqual(["Chapter One", "Story text."], texts("Chapter One\nStory text.\n"))
+        self.assertEqual(
+            ["Chapter One", "Story text goes on."],
+            texts("Chapter One\n\nStory text\ngoes on.\n"),
+        )
+        self.assertEqual(["标题", "这是北京。"], texts("标题\n\n这是北\n京。\n"))
+
     def test_malformed_operation_fields_are_skipped_not_fatal(self):
         document = self._document(["Alpha one.", "Beta two.", "Gamma three."])
         result = apply_cleaning_operations(
@@ -3602,14 +3635,19 @@ class SourceCleaningGuardTests(unittest.TestCase):
 
     def test_empty_reply_after_stop_request_is_not_an_error(self):
         stop_event = threading.Event()
-        stop_event.set()
+
+        def stopped_while_waiting(**_kwargs):
+            stop_event.set()
+            return llm_handler.ChatCompletionResult()
+
         result = run_source_cleaning_agent(
             self._document(),
             config=SourceCleaningAgentConfig(phase_name="navigation", max_iterations=3),
-            completion_func=lambda **_kwargs: llm_handler.ChatCompletionResult(),
+            completion_func=stopped_while_waiting,
             stop_event=stop_event,
         )
         self.assertEqual([], result.operations)
+        self.assertEqual(["Stopped by user request."], result.warnings)
 
     def test_empty_reply_carries_the_provider_message(self):
         with self.assertRaisesRegex(SourceCleaningModelError, "invalid API key"):
@@ -3619,6 +3657,17 @@ class SourceCleaningGuardTests(unittest.TestCase):
                 completion_func=lambda **_kwargs: llm_handler.ChatCompletionResult(
                     error_message="AuthenticationError: invalid API key"
                 ),
+            )
+
+    def test_empty_reply_as_a_dictionary_carries_the_provider_message(self):
+        with self.assertRaisesRegex(SourceCleaningModelError, "401 Unauthorized"):
+            run_source_cleaning_agent(
+                self._document(),
+                config=SourceCleaningAgentConfig(phase_name="navigation", max_iterations=3),
+                completion_func=lambda **_kwargs: {
+                    "content": "",
+                    "error_message": "401 Unauthorized",
+                },
             )
 
     def test_rejected_key_stops_a_later_phase_of_the_pipeline(self):

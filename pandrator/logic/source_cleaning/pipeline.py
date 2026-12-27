@@ -163,6 +163,7 @@ def run_cleaning_pipeline(
     baseline_cleaning = apply_cleaning_operations(
         document,
         list(resolved.baseline_operations),
+        trusted_operations=len(resolved.baseline_operations),
     )
     accumulated_deleted_ids: set[str] = set(baseline_cleaning.deleted_block_ids)
     previous_summaries: list[dict[str, Any]] = []

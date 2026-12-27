@@ -1,3 +1,4 @@
+import importlib.util
 import re
 import tempfile
 import unittest
@@ -1479,7 +1480,21 @@ class PlainTextMarksWrappedLinesAndCapsTests(unittest.TestCase):
                 self.assertNotIn("underscore", spoken)
                 self.assertNotIn("asterisk", spoken)
 
+    def test_numbers_across_a_wrapped_line_are_read_whole(self):
+        if importlib.util.find_spec("nemo_text_processing") is None:
+            self.skipTest("NeMo text processing is not installed")
         self.assertIn("five million dollars", " ".join(_prepared_sentences(WRAPPED_PLAIN_TEXT, nemo=True)))
+
+    def test_wrapped_chinese_lines_join_without_a_space(self):
+        from pandrator.logic.text_preprocessor import _prepare_plain_text_marks
+
+        self.assertEqual("这是北京。", _prepare_plain_text_marks("这是北\n京。"))
+        self.assertEqual('He said "yes" and left.', _prepare_plain_text_marks('He said "yes"\nand left.'))
+
+    def test_acronyms_keep_their_capitals_with_an_ending(self):
+        from pandrator.logic.text_preprocessor import normalize_all_caps_words
+
+        self.assertEqual("The USA'S position.", normalize_all_caps_words("The USA'S position."))
 
     def test_marks_that_are_not_emphasis_or_separators_stay(self):
         text = "Set snake_case_name to 2*3*4 and mark the note* here.\n\nPlain sentence."

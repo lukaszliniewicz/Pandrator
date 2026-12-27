@@ -153,6 +153,7 @@ def run_source_cleaning_agent(
         )
         if not response:
             if stop_event is not None and stop_event.is_set():
+                result.warnings.append("Stopped by user request.")
                 break
             raise SourceCleaningModelError(_empty_reply_message(completion_response))
 
@@ -641,7 +642,14 @@ def _coerce_confidence(value: Any) -> float:
 
 
 def _empty_reply_message(completion_response: Any) -> str:
-    provider_error = str(getattr(completion_response, "error_message", "") or "").strip()
+    provider_error = str(
+        (
+            completion_response.get("error_message")
+            if isinstance(completion_response, dict)
+            else getattr(completion_response, "error_message", "")
+        )
+        or ""
+    ).strip()
     if provider_error:
         return f"The language model did not answer: {provider_error}"
     return "The language model returned no text."
