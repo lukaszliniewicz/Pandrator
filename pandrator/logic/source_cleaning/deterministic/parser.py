@@ -116,6 +116,10 @@ class EPUBHTMLParser(HTMLParser):
             if self.block_stack:
                 self.block_stack[-1]["narration_kind"] = narration_kind
         
+        if tag == "br":
+            # A line break separates words; repeated spaces collapse later.
+            self.handle_data(" ")
+
         self.tag_stack.append((tag, class_val, id_val, role_val, epub_type, aria_label))
         
         if class_val:

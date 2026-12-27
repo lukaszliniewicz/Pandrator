@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import re
 
+from ..prose import ends_sentence, is_protected_prose
+from .chapters import HEADING_TAGS
+
 VISUAL_TAGS = {"figure", "figcaption", "img"}
+CAPTION_VALUES = {"caption", "figcaption", "image-caption", "figure-caption"}
 
 VISUAL_SEMANTIC_VALUES = {
     "caption",
@@ -81,12 +85,27 @@ def is_visual_material_block(block: dict) -> bool:
     if tag in VISUAL_TAGS:
         return True
 
+    classes = _values_from_block(block, ("classes",))
     semantic_values = _values_from_block(block, ("role", "roles", "epub_type", "epub_types"))
-    if any(_is_visual_semantic_value(value) for value in semantic_values):
+    if tag not in {"td", "th"} and CAPTION_VALUES.intersection(classes + semantic_values):
         return True
 
-    selector_values = _values_from_block(block, ("classes", "id", "nested_ids", "aria_label"))
-    return any(_is_visual_selector_value(value) for value in selector_values)
+    # Everything else is a hint about the element, not about its text: "map"
+    # may name a picture as well as the chapter called "The Map".
+    text = str(block.get("text") or "").strip()
+    if is_protected_prose(text):
+        return False
+    if any(_is_visual_semantic_value(value) for value in semantic_values):
+        return True
+    if tag in HEADING_TAGS:
+        return False
+    label = str(block.get("aria_label") or "").strip().lower()
+    whole_values = [*classes, *_values_from_block(block, ("id",)), label]
+    if any(VISUAL_SELECTOR_RE.match(value) for value in whole_values):
+        return True
+    return not ends_sentence(text) and any(
+        VISUAL_SELECTOR_VALUES.intersection(_split_value(value)) for value in classes
+    )
 
 
 def _is_visual_semantic_value(value: str) -> bool:
@@ -94,15 +113,6 @@ def _is_visual_semantic_value(value: str) -> bool:
         return True
     parts = set(_split_value(value))
     return bool(parts.intersection(VISUAL_SEMANTIC_VALUES))
-
-
-def _is_visual_selector_value(value: str) -> bool:
-    if value in VISUAL_SELECTOR_VALUES:
-        return True
-    if VISUAL_SELECTOR_RE.match(value):
-        return True
-    parts = set(_split_value(value))
-    return bool(parts.intersection(VISUAL_SELECTOR_VALUES))
 
 
 def _values_from_block(block: dict, keys: tuple[str, ...]) -> list[str]:
