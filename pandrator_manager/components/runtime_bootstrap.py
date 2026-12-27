@@ -22,6 +22,11 @@ platforms = ["win-64", "linux-64", "osx-64", "osx-arm64"]
 python = "3.11.*"
 pip = "*"
 ffmpeg = "*"
+
+# pyopenjtalk comes as source on Linux, and many computers have no compiler.
+[target.linux-64.dependencies]
+cxx-compiler = "*"
+make = "*"
 """
 
 
@@ -35,6 +40,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -46,6 +52,11 @@ STATE_DIR = Path(
     or ROOT / ".pandrator-manager"
 ).expanduser().resolve()
 STATE_FILE = STATE_DIR / "kokoro-runtime.json"
+ESPEAK_DATA_FILES = ("phontab", "phondata", "phonindex")
+# eSpeak keeps the path of its data in a buffer of this size. With a longer path
+# it looks in the folder where it was once built, and ends the process.
+ESPEAK_PATH_LIMIT = 160
+SHORT_ESPEAK_DATA = STATE_DIR / "espeak-ng-data"
 PYPI_INDEX = "https://pypi.org/simple"
 TORCH_INDEXES = {
     "cpu": "https://download.pytorch.org/whl/cpu",
@@ -165,6 +176,25 @@ def _ensure_model(model_root: Path) -> None:
     )
 
 
+def _has_espeak_data(folder: Path) -> bool:
+    return all((folder / name).is_file() for name in ESPEAK_DATA_FILES)
+
+
+def _espeak_data_it_can_open(data: Path) -> Path:
+    """Return ``data``, or a copy of it when its path is too long for eSpeak."""
+
+    if len(os.fsencode(data)) < ESPEAK_PATH_LIMIT:
+        return data
+    if len(os.fsencode(SHORT_ESPEAK_DATA)) >= ESPEAK_PATH_LIMIT:
+        raise RuntimeError(
+            "The path of Pandrator's folder is too long for eSpeak, which Kokoro "
+            f"needs. Install Pandrator in a folder with a shorter path than {STATE_DIR}."
+        )
+    # 19 MB, so it is written at every start and always belongs to the library.
+    shutil.copytree(data, SHORT_ESPEAK_DATA, dirs_exist_ok=True)
+    return SHORT_ESPEAK_DATA
+
+
 def _configure_espeak() -> None:
     """Initialize the wheel-bundled eSpeak runtime before Kokoro imports it."""
 
@@ -172,8 +202,6 @@ def _configure_espeak() -> None:
 
     import espeakng_loader
     from phonemizer.backend.espeak.wrapper import EspeakWrapper
-
-    required_data = ("phontab", "phondata", "phonindex")
 
     bundled_library = Path(espeakng_loader.get_library_path()).resolve()
     bundled_data = Path(espeakng_loader.get_data_path()).resolve()
@@ -189,7 +217,7 @@ def _configure_espeak() -> None:
         (
             candidate.resolve()
             for candidate in system_data_candidates
-            if all((candidate / name).is_file() for name in required_data)
+            if _has_espeak_data(candidate)
         ),
         None,
     )
@@ -206,11 +234,12 @@ def _configure_espeak() -> None:
     selected_library = Path(library)
     if selected_library.is_absolute() and not selected_library.is_file():
         raise RuntimeError(f"The selected eSpeak library is missing: {library}")
-    missing = [name for name in required_data if not (data / name).is_file()]
+    missing = [name for name in ESPEAK_DATA_FILES if not (data / name).is_file()]
     if missing:
         raise RuntimeError(
             "The selected eSpeak data is incomplete: " + ", ".join(missing)
         )
+    data = _espeak_data_it_can_open(data)
 
     # phonemizer-fork reads the *_LIBRARY and *_DATA_PATH spellings. Keep the
     # upstream container aliases too because Kokoro also documents them.
