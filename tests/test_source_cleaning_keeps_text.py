@@ -151,6 +151,20 @@ def test_a_book_kept_in_one_file_called_index_is_not_empty(cleaner, documents):
     assert lines == ["[[Chapter]]Chapter 1", *[FILL[3:-4]] * 40]
 
 
+def test_a_short_sentence_between_imprint_lines_stays(cleaner):
+    story = [
+        "The second edition was published by them.",
+        "The third was never printed at all, and the manuscript lay in a drawer for thirty years "
+        "until his daughter found it among the letters of her aunt.",
+    ]
+    cleaned = cleaner([
+        ("preface.xhtml", "<h2>Preface</h2>" + paragraphs(
+            "Copyright 1950 Example Press", story[0], "ISBN 978-0-00-000000-0", story[1])),
+        ("c.xhtml", "<h1>Chapter 1</h1>" + FILL * 3),
+    ])
+    assert [text for text in cleaned if text in story] == story
+
+
 def test_a_real_index_and_a_real_imprint_page_still_go(cleaner):
     index = "".join(f"<p>Harbour {number}, {number + 3}, {number + 9}</p>" for number in range(90))
     imprint = paragraphs(

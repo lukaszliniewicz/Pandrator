@@ -60,6 +60,24 @@ _LEGAL_PHRASES = {
 }
 
 
+# Further wording of imprint pages. It only tells legal prose from narrative
+# within a document that already shows other signs of being an imprint page.
+_IMPRINT_PROSE_RE = re.compile(
+    r"\bsubject to copyright\b|\bgeneral descriptive names\b|\bimprint is published by\b|"
+    r"\bpublisher remains neutral\b|"
+    r"moral\s+rights?\b|\bto\s+be\s+identified\s+as\s+the\s+(?:author|translator|editor)|"
+    r"sold\s+subject\s+to\s+the\s+condition|permission\s+(?:in\s+writing\s+)?(?:of|from)\s+the\s+(?:publisher|copyright)|"
+    r"names,\s+characters|trace\s+(?:the\s+)?copyright|berne\s+convention|"
+    r"copyright,\s+designs\s+and\s+patents|creative\s+commons|rights\s+and\s+permissions|"
+    r"permission\s+to\s+(?:quote|reprint|reproduce)|includes\s+bibliographical\s+references|"
+    r"registered\s+trademarks?|bulk\s+purchases|permissions\s+requests|"
+    r"urheberrechtlich\s+geschützt|jede\s+verwertung|deutsche\s+nationalbibliothek|"
+    r"zgody\s+(?:wydawcy|właściciela|autora)|prawa\s+autorskie|"
+    r"tous\s+droits\s+réservés|niets\s+uit\s+deze\s+uitgave|著作権|無断",
+    re.IGNORECASE,
+)
+
+
 def _cjk_count(text: str) -> int:
     return len(_CJK_RE.findall(text))
 
@@ -94,3 +112,12 @@ def legal_phrases(text: str) -> set[str]:
 def is_protected_prose(text: str) -> bool:
     """Prose is left out as legal text only on two different legal phrases."""
     return reads_as_prose(text) and len(legal_phrases(text)) < 2
+
+
+def is_imprint_prose(text: str) -> bool:
+    """Whether a passage is worded like an imprint page.
+
+    One phrase is enough here, so ask only about a page that shows other signs
+    of being an imprint page, never to delete a passage on its own.
+    """
+    return bool(legal_phrases(text) or _IMPRINT_PROSE_RE.search(text or ""))

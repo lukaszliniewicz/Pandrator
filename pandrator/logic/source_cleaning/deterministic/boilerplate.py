@@ -3,7 +3,14 @@ from __future__ import annotations
 import os
 import re
 
-from ..prose import ends_sentence, is_protected_prose, legal_phrases, reads_as_prose, word_count
+from ..prose import (
+    ends_sentence,
+    is_imprint_prose,
+    is_protected_prose,
+    legal_phrases,
+    reads_as_prose,
+    word_count,
+)
 
 HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 
@@ -57,21 +64,6 @@ TITLEPAGE_TEXT_RE = re.compile(
     r"^(?:illustrated\s+by\s+.+|translator:\s+.+|illustrator:\s+.+|"
     r"author:\s+.+|title:\s+.+|publisher:\s+.+|original\s+publication:\s+.+|"
     r"copyright\b.*|\(c\)\s*(?:19|20)\d{2}\b.*|©\s*.*)$",
-    re.IGNORECASE,
-)
-
-# Further wording of imprint pages. It only tells legal prose from narrative
-# within a document that already shows other signs of being an imprint page.
-IMPRINT_PROSE_RE = re.compile(
-    r"moral\s+rights?\b|\bto\s+be\s+identified\s+as\s+the\s+(?:author|translator|editor)|"
-    r"sold\s+subject\s+to\s+the\s+condition|permission\s+(?:in\s+writing\s+)?(?:of|from)\s+the\s+(?:publisher|copyright)|"
-    r"names,\s+characters|trace\s+(?:the\s+)?copyright|berne\s+convention|"
-    r"copyright,\s+designs\s+and\s+patents|creative\s+commons|rights\s+and\s+permissions|"
-    r"permission\s+to\s+(?:quote|reprint|reproduce)|includes\s+bibliographical\s+references|"
-    r"registered\s+trademarks?|bulk\s+purchases|permissions\s+requests|"
-    r"urheberrechtlich\s+geschützt|jede\s+verwertung|deutsche\s+nationalbibliothek|"
-    r"zgody\s+(?:wydawcy|właściciela|autora)|prawa\s+autorskie|"
-    r"tous\s+droits\s+réservés|niets\s+uit\s+deze\s+uitgave|著作権|無断",
     re.IGNORECASE,
 )
 
@@ -143,8 +135,7 @@ def narrative_words(blocks: list[dict] | None) -> int:
         text = str(block.get("text") or "").strip()
         if (
             not ends_sentence(text)
-            or legal_phrases(text)
-            or IMPRINT_PROSE_RE.search(text)
+            or is_imprint_prose(text)
             or (not reads_as_prose(text) and FRONT_LEGAL_TEXT_RE.search(text))
             or _looks_like_reference(text)
         ):
@@ -191,8 +182,13 @@ def is_front_boilerplate(
 
 def _is_legal_block(text: str) -> bool:
     if reads_as_prose(text):
-        return bool(legal_phrases(text) or IMPRINT_PROSE_RE.search(text))
-    return bool(FRONT_LEGAL_TEXT_RE.search(text))
+        return is_imprint_prose(text)
+    match = FRONT_LEGAL_TEXT_RE.search(text)
+    if match is None:
+        return False
+    # "The second edition was published by them" tells a story; an imprint
+    # line begins with its phrase, or is no sentence.
+    return match.start() == 0 or not ends_sentence(text) or bool(legal_phrases(text))
 
 
 def imprint_indexes(blocks: list[dict]) -> set[int]:
