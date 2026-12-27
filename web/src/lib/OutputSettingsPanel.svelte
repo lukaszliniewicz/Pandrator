@@ -611,7 +611,7 @@
 
 {#if confirmRevert}<ChoiceDialog
     title="Go back to the default output settings?"
-    description="The settings on this page are replaced by the defaults, titles and cover included. You cannot undo this."
+    description="Everything set on this page for this project goes back to the defaults. You cannot undo this."
     oncancel={() => (confirmRevert = false)}
     choices={[
       { label: 'Revert to defaults', primary: true, onselect: revertToDefaults }

@@ -3095,7 +3095,7 @@
 
 {#if confirmRevert}<ChoiceDialog
     title="Go back to the default settings?"
-    description="The settings in this window are replaced by the defaults, prompts included. Your other project settings stay. You cannot undo this."
+    description="The settings in this window go back to the defaults. The other settings of this project stay. You cannot undo this."
     oncancel={() => (confirmRevert = false)}
     choices={[
       {

@@ -252,7 +252,11 @@ def register_media_edit_tools(
         force: bool = False,
         view: Literal["summary", "full"] = "summary",
     ) -> dict[str, Any]:
-        """Prepare or explicitly refresh the media-edit plan for a session."""
+        """Prepare the media-edit plan for a session, or refresh it with ``force``.
+
+        A refresh keeps the cuts while the recording is the same. To begin again
+        without cuts, set the keep ranges to the whole recording.
+        """
 
         return _call_with_validated_input(
             prepare_media_edit,

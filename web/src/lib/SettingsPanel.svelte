@@ -941,7 +941,7 @@
 
 {#if confirmReset}<ChoiceDialog
     title="Go back to the default settings?"
-    description="Every setting of this section is replaced by the workspace defaults for this project. You cannot undo this."
+    description="Every setting in this section goes back to the workspace defaults for this project. You cannot undo this."
     oncancel={() => (confirmReset = false)}
     choices={[{ label: 'Revert to defaults', primary: true, onselect: reset }]}
   />{/if}
