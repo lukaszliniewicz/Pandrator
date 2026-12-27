@@ -1,6 +1,11 @@
 import { isJobStatus } from './job-status';
 import { errorMessage } from './errors';
-import { exchangeBootstrapToken, setCsrfToken } from './api';
+import {
+  ApiError,
+  exchangeBootstrapToken,
+  renewCsrfTokenWith,
+  setCsrfToken
+} from './api';
 import { appApi } from './domain-api';
 import type {
   AuthStatus,
@@ -62,6 +67,8 @@ class AppState {
   loading = $state(true);
   snapshotLoading = $state(false);
   error = $state('');
+  /** Why Pandrator could not say who is signed in; empty once it has. */
+  unreachable = $state('');
   readonly sessionsResource = new ResourceState<SessionRecord[]>([]);
   readonly jobsResource = new ResourceState<JobRecord[]>([]);
   readonly capabilitiesResource = new ResourceState<RuntimeCapabilities>({});
@@ -290,25 +297,53 @@ class AppState {
   async initialize() {
     if (this.initialized) return;
     this.loading = true;
+    this.unreachable = '';
     try {
-      const hash = new URLSearchParams(location.hash.slice(1));
-      const bootstrap = hash.get('bootstrap');
-      if (bootstrap) {
-        await exchangeBootstrapToken(bootstrap);
-        history.replaceState({}, '', location.pathname + location.search);
+      const refusal = await this.exchangeBootstrapLink();
+      let status: AuthStatus;
+      try {
+        status = await appApi.authStatus();
+      } catch (caught) {
+        this.unreachable =
+          caught instanceof ApiError
+            ? caught.message
+            : 'Check that Pandrator is running and that this computer is connected to it.';
+        return;
       }
-      const status = await appApi.authStatus();
       this.applyIdentity(status);
+      this.initialized = true;
       this.authenticationRevision += 1;
       if (this.authenticated) {
         void this.synchronizeAuthenticatedState(this.authenticationRevision);
-      }
-    } catch (caught) {
-      this.error = errorMessage(caught);
+      } else this.error = refusal;
     } finally {
       this.loading = false;
-      this.initialized = true;
     }
+  }
+
+  /**
+   * Sign in with the one-time token of a link opened by the Manager. Returns
+   * why the server refused it: the browser can be signed in all the same.
+   */
+  private async exchangeBootstrapLink(): Promise<string> {
+    const token = new URLSearchParams(location.hash.slice(1)).get('bootstrap');
+    if (!token) return '';
+    let refusal = '';
+    try {
+      await exchangeBootstrapToken(token);
+    } catch (caught) {
+      refusal = errorMessage(caught);
+      // The server has not answered for the token yet, so keep it in the
+      // address for Try again or for the reload after the start.
+      if (!(caught instanceof ApiError) || caught.status >= 500) return refusal;
+    }
+    // Keep the state: SvelteKit finds the page to go back to in it.
+    history.replaceState(
+      history.state,
+      '',
+      location.pathname + location.search
+    );
+    return refusal;
   }
 
   async login(password: string, loginName?: string) {
@@ -614,3 +649,7 @@ class AppState {
 }
 
 export const appState = new AppState();
+renewCsrfTokenWith({
+  account: () => (appState.authenticated ? appState.identityKey : ''),
+  renew: () => appState.refreshIdentity()
+});

@@ -1,5 +1,9 @@
 import type { components, paths } from './api.generated';
-import { projectLinkApiPath, projectLinkHeaders } from './project-link-context';
+import {
+  activeProjectLink,
+  projectLinkApiPath,
+  projectLinkHeaders
+} from './project-link-context';
 
 type ApiPath = keyof paths;
 type HttpMethod = 'get' | 'put' | 'post' | 'delete' | 'patch';
@@ -85,6 +89,58 @@ export class ApiMutationAttempt {
 
 export function setCsrfToken(value: string | null | undefined) {
   csrfToken = value ?? '';
+}
+
+type CsrfRenewal = {
+  /** Names the signed-in account, or is empty when nobody is signed in. */
+  account: () => string;
+  /** Ask the server who is signed in now and adopt the answer. */
+  renew: () => Promise<void>;
+};
+let csrfRenewal: CsrfRenewal | undefined;
+
+/** Let the holder of the browser identity renew a token that was replaced. */
+export function renewCsrfTokenWith(renewal: CsrfRenewal) {
+  csrfRenewal = renewal;
+}
+
+/**
+ * Another sign-in in this browser replaces the CSRF token that the open tabs
+ * share, and the server then refuses a write before it does any work. Take the
+ * new token and repeat the write once, with the same idempotency key, but only
+ * for the account that asked for it.
+ */
+async function withCurrentCsrfToken<T>(send: () => Promise<T>): Promise<T> {
+  const account = csrfRenewal?.account();
+  try {
+    return await send();
+  } catch (caught) {
+    if (
+      !csrfRenewal ||
+      !account ||
+      activeProjectLink() ||
+      !(caught instanceof ApiError) ||
+      caught.status !== 403 ||
+      caught.code !== 'csrf_failed'
+    )
+      throw caught;
+    try {
+      await csrfRenewal.renew();
+    } catch {
+      throw caught;
+    }
+    const current = csrfRenewal.account();
+    if (current === account) return send();
+    throw new ApiError(
+      caught.status,
+      caught.code,
+      current
+        ? 'Somebody else has signed in to Pandrator in this browser, so this change was not saved.'
+        : 'You are signed out of Pandrator, so this change was not saved. Sign in again.',
+      caught.details,
+      caught.requestId
+    );
+  }
 }
 
 /**
@@ -214,6 +270,11 @@ async function errorFromResponse(response: Response) {
   );
 }
 
+function authorizeRequest(headers: Headers, isMutation: boolean) {
+  if (csrfToken && isMutation) headers.set('X-CSRF-Token', csrfToken);
+  projectLinkHeaders(headers, isMutation);
+}
+
 export async function apiResponse(path: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
   const method = String(init.method ?? 'GET').toUpperCase();
@@ -221,10 +282,6 @@ export async function apiResponse(path: string, init: RequestInit = {}) {
   if (isMutation && !headers.has('Idempotency-Key')) {
     headers.set('Idempotency-Key', createId());
   }
-  if (csrfToken && isMutation) {
-    headers.set('X-CSRF-Token', csrfToken);
-  }
-  projectLinkHeaders(headers, isMutation);
   const body = serializeBody(init.body, headers);
   const url = projectLinkApiPath(
     path.startsWith('/api/v1') ? path : `/api/v1${path}`
@@ -236,24 +293,27 @@ export async function apiResponse(path: string, init: RequestInit = {}) {
     headers,
     credentials: init.credentials ?? 'same-origin'
   };
-  let response: Response;
-  try {
-    response = await fetch(url, request);
-  } catch (caught) {
-    // Chromium can interrupt localhost reads during a network change. Retry
-    // one safe read; writes and deliberate cancellation must remain explicit.
-    if (
-      !['GET', 'HEAD'].includes(method) ||
-      !(caught instanceof TypeError) ||
-      init.signal?.aborted
-    )
-      throw caught;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    init.signal?.throwIfAborted();
-    response = await fetch(url, request);
-  }
-  if (!response.ok) throw await errorFromResponse(response);
-  return response;
+  return withCurrentCsrfToken(async () => {
+    authorizeRequest(headers, isMutation);
+    let response: Response;
+    try {
+      response = await fetch(url, request);
+    } catch (caught) {
+      // Chromium can interrupt localhost reads during a network change. Retry
+      // one safe read; writes and deliberate cancellation must remain explicit.
+      if (
+        !['GET', 'HEAD'].includes(method) ||
+        !(caught instanceof TypeError) ||
+        init.signal?.aborted
+      )
+        throw caught;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      init.signal?.throwIfAborted();
+      response = await fetch(url, request);
+    }
+    if (!response.ok) throw await errorFromResponse(response);
+    return response;
+  });
 }
 
 export async function apiJson<T>(
@@ -288,67 +348,68 @@ export function apiJsonUpload<T>(
   if (isMutation && !headers.has('Idempotency-Key')) {
     headers.set('Idempotency-Key', createId());
   }
-  if (csrfToken && isMutation) {
-    headers.set('X-CSRF-Token', csrfToken);
-  }
-  projectLinkHeaders(headers, isMutation);
   const body = serializeBody(init.body, headers);
   const url = projectLinkApiPath(
     path.startsWith('/api/v1') ? path : `/api/v1${path}`
   );
 
-  return new Promise<T>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    const credentials = init.credentials ?? 'same-origin';
-    let transferComplete = false;
-    const markTransferComplete = () => {
-      if (transferComplete) return;
-      transferComplete = true;
-      onProgress?.(1);
-      onTransferComplete?.();
-    };
-    const rejectNetworkError = () =>
-      reject(new ApiError(0, 'network_error', XHR_NETWORK_ERROR_MESSAGE));
+  const send = () =>
+    new Promise<T>((resolve, reject) => {
+      authorizeRequest(headers, isMutation);
+      const xhr = new XMLHttpRequest();
+      const credentials = init.credentials ?? 'same-origin';
+      let transferComplete = false;
+      const markTransferComplete = () => {
+        if (transferComplete) return;
+        transferComplete = true;
+        onProgress?.(1);
+        onTransferComplete?.();
+      };
+      const rejectNetworkError = () =>
+        reject(new ApiError(0, 'network_error', XHR_NETWORK_ERROR_MESSAGE));
 
-    xhr.open(method, url, true);
-    xhr.withCredentials = credentials === 'include';
-    headers.forEach((value, key) => xhr.setRequestHeader(key, value));
-    xhr.upload.addEventListener('progress', (event) => {
-      if (!event.lengthComputable || event.total <= 0) return;
-      onProgress?.(Math.max(0, Math.min(1, event.loaded / event.total)));
-    });
-    xhr.upload.addEventListener('load', markTransferComplete);
-    xhr.addEventListener('load', () => {
-      if (xhr.status < 200 || xhr.status >= 300) {
-        let payload: unknown;
-        try {
-          payload = xhr.responseText ? JSON.parse(xhr.responseText) : undefined;
-        } catch {
-          payload = undefined;
+      xhr.open(method, url, true);
+      xhr.withCredentials = credentials === 'include';
+      headers.forEach((value, key) => xhr.setRequestHeader(key, value));
+      xhr.upload.addEventListener('progress', (event) => {
+        if (!event.lengthComputable || event.total <= 0) return;
+        onProgress?.(Math.max(0, Math.min(1, event.loaded / event.total)));
+      });
+      xhr.upload.addEventListener('load', markTransferComplete);
+      xhr.addEventListener('load', () => {
+        if (xhr.status < 200 || xhr.status >= 300) {
+          let payload: unknown;
+          try {
+            payload = xhr.responseText
+              ? JSON.parse(xhr.responseText)
+              : undefined;
+          } catch {
+            payload = undefined;
+          }
+          reject(
+            errorFromPayload(
+              xhr.status,
+              payload,
+              xhr.getResponseHeader('X-Request-ID') ?? ''
+            )
+          );
+          return;
         }
-        reject(
-          errorFromPayload(
-            xhr.status,
-            payload,
-            xhr.getResponseHeader('X-Request-ID') ?? ''
-          )
-        );
-        return;
-      }
-      if (xhr.status === 204) {
-        resolve(undefined as T);
-        return;
-      }
-      try {
-        resolve(JSON.parse(xhr.responseText) as T);
-      } catch (caught) {
-        reject(caught);
-      }
+        if (xhr.status === 204) {
+          resolve(undefined as T);
+          return;
+        }
+        try {
+          resolve(JSON.parse(xhr.responseText) as T);
+        } catch (caught) {
+          reject(caught);
+        }
+      });
+      xhr.addEventListener('error', rejectNetworkError);
+      xhr.addEventListener('abort', rejectNetworkError);
+      xhr.send(body as XMLHttpRequestBodyInit | null);
     });
-    xhr.addEventListener('error', rejectNetworkError);
-    xhr.addEventListener('abort', rejectNetworkError);
-    xhr.send(body as XMLHttpRequestBodyInit | null);
-  });
+  return withCurrentCsrfToken(send);
 }
 
 export async function typedApiJson<
