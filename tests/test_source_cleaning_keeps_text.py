@@ -657,3 +657,79 @@ def test_the_arrow_behind_a_note_is_not_the_note(cleaner, remove):
     )
     assert lines[1] == TREATY + ("" if remove else f" [Footnote: {NOTE}]")
     assert lines[2:] == []
+
+
+def test_an_introduction_on_rights_is_not_an_imprint_page(cleaner):
+    introduction = [
+        "The debate about moral rights continued through the evening, and the speakers stayed until "
+        "the last train had left the station.",
+        "She explained creative commons to the students that morning, using the stories they had "
+        "written together during the long winter.",
+    ]
+    lines = cleaner([
+        ("intro.xhtml", "<h1>Introduction</h1>" + paragraphs(*introduction)),
+        ("c1.xhtml", "<h1>Chapter 1</h1>" + FILL * 9),
+    ])
+    assert lines[1:3] == introduction
+
+
+def test_the_first_sentence_under_a_heading_stays_behind_an_imprint(cleaner):
+    lines = cleaner([(
+        "front.xhtml",
+        paragraphs("Copyright © 2019 Jane Writer", "ISBN 978-0-00-000000-0",
+                   "A catalogue record for this book is available from the British Library.")
+        + "<h1>Chapter 1</h1>" + paragraphs("Printed in the rain, she waited.") + FILL * 60,
+    )])
+    assert lines[:2] == ["[[Chapter]]Chapter 1", "Printed in the rain, she waited."]
+
+
+@pytest.mark.parametrize("marker", ["II", "ii", "IV."])
+def test_notes_may_have_roman_numbers(cleaner, marker):
+    lines = cleaner([
+        ("c.xhtml", f'<h1>Chapter 1</h1><p>{TREATY}<a href="footnotes.xhtml#fn2">{marker}</a></p>'
+         '<p>See chapter <a href="#ref-ch2">II</a>.</p><p id="ref-ch2">It begins here.</p>'),
+        ("footnotes.xhtml", f'<p id="fn2">{marker} {NOTE}</p>'),
+    ])
+    assert NOTE in lines[1] and f"{TREATY}{marker}" not in lines[1]
+    assert lines[2:] == ["See chapter II.", "It begins here."]
+
+
+@pytest.mark.parametrize("remove", [False, True])
+@pytest.mark.parametrize("back", ["", ' <a href="#ref1">↩</a>'])
+def test_a_reference_may_open_its_paragraph_in_the_same_file(cleaner, remove, back):
+    lines = cleaner(
+        [(
+            "c.xhtml",
+            f'<h1>Chapter 1</h1><p id="ref1"><a href="#fn1">1</a> {TREATY}</p><p>{LONDON}</p>'
+            f'<p id="fn1">1. {NOTE}{back}</p>',
+        )],
+        settings={"remove_footnotes": remove},
+    )
+    assert lines[1].startswith("The treaty")
+    assert (NOTE in lines[1]) is not remove
+    assert lines[2:] == [LONDON]
+
+
+def test_only_the_label_of_a_note_goes_and_not_its_date(cleaner):
+    date = "1 January 1900 was a Monday."
+    lines = cleaner([(
+        "c.xhtml",
+        f'<h1>Chapter 1</h1><p>{TREATY}<a epub:type="noteref" href="#fn1">1</a></p>'
+        f'<aside epub:type="footnote" id="fn1"><p class="heading">1. {date}</p></aside>',
+    )])
+    assert lines[1] == f"{TREATY} [Footnote: {date}]"
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_numbered_paragraphs_do_not_close_a_note(cleaner, remove):
+    lines = cleaner(
+        [(
+            "c.xhtml",
+            f'<h1>Chapter 1</h1><p>{TREATY}<a id="r1" epub:type="noteref" href="#p1">1</a></p>'
+            f'<p id="p1"></p><p><a epub:type="backlink" href="#r1">↩</a></p><p>{NOTE}</p>'
+            f'<p>{LONDON}</p><p id="p2">{NOT_YET}</p>',
+        )],
+        settings={"remove_footnotes": remove},
+    )
+    note = "" if remove else f" [Footnote: {NOTE}]"
+    assert lines == ["[[Chapter]]Chapter 1", TREATY + note, LONDON, NOT_YET]

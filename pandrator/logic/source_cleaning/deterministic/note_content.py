@@ -8,6 +8,9 @@ from urllib.parse import unquote
 _MARKER = re.compile(r"(?:\[?\(?\d+[.)\]]?|[A-Za-z]|[*†‡↩↑])")
 
 
+_LABEL = re.compile(r"[(\[]\d{1,4}[)\]]|\d{1,4}[.)]|[*†‡]")
+
+
 def _backlink(part: dict) -> bool:
     if "backlink" in str(part.get("epub_type") or "").split():
         return True
@@ -34,6 +37,13 @@ def _id_series(block: dict) -> set[str]:
     ids = [block.get("id"), *(block.get("nested_ids") or [])]
     ids.extend(part.get("id") for part in block.get("parts") or [])
     return {re.sub(r"\d+", "#", str(value)) for value in ids if value}
+
+
+def _opens_like_a_note(block: dict) -> bool:
+    """Whether a block is an empty anchor, a marker, or opens with one: p1 and p2
+    may as well be the paragraphs of a story."""
+    text = str(block.get("text") or "").strip()
+    return not text or is_marker_only(block) or bool(_LABEL.match(text))
 
 
 def get_footnote_text_multi_block(
@@ -76,7 +86,9 @@ def get_footnote_text_multi_block(
                 break
             if following.get("id") or following.get("nested_ids"):
                 # The next note closes this one; the ID of a paragraph does not.
-                closed = bool(_id_series(start) & _id_series(following))
+                closed = bool(
+                    _id_series(start) & _id_series(following) and _opens_like_a_note(following)
+                )
                 break
             end += 1
         if among_text and not closed:
@@ -84,6 +96,7 @@ def get_footnote_text_multi_block(
                 (
                     index + 1 for index in range(start_idx + 1, end)
                     if str(blocks[index].get("text") or "").strip()
+                    and not is_marker_only(blocks[index])
                 ),
                 end,
             )

@@ -259,8 +259,13 @@ _PAGE_TARGET_RE = re.compile(
 NOTES_FILE_PATTERN = r"note|fn|przypis|anm|jegy|prim|сноск"
 
 
+_ROMAN = r"(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+_ROMAN_MARKER_RE = re.compile(rf"(?=\w)(?:{_ROMAN}|{_ROMAN.upper()})[.:]?")
+
+
 def is_note_marker(text: str) -> bool:
-    return bool(_NOTE_MARKER_RE.fullmatch(str(text or "").strip()))
+    marker = str(text or "").strip()
+    return bool(_NOTE_MARKER_RE.fullmatch(marker) or _ROMAN_MARKER_RE.fullmatch(marker))
 
 
 def _class_tokens(anchor: dict) -> set[str]:
@@ -362,12 +367,17 @@ def is_footnote_ref(anchor: dict, lang: str = "en") -> bool:
         
     return False
 
-def clean_footnote_text(text: str) -> str:
+def clean_footnote_text(text: str, marker: str = "") -> str:
     """
     Cleans leading markers (e.g. [1], 1., *, etc.) from footnote text for natural TTS flow.
     The arrow that leads back to the text goes as well.
+
+    Only one label goes: "1. 1 January 1900 was a Monday" begins with a date.
     """
     cleaned = re.sub(r"\s*[↩↑⏎⤴][\ufe0e\ufe0f]?\s*$", "", text.strip())
+    unlabelled = strip_note_label(cleaned, marker)
+    if unlabelled != cleaned:
+        return unlabelled.strip()
     cleaned = re.sub(r'^(?:\[(?:fn)?\d+\]|\d+[\.)]|[*†‡])\s*', '', cleaned)
     return cleaned.strip()
 
@@ -820,7 +830,8 @@ def _opens_chapter(block: dict, lang: str) -> bool:
 def _is_running_text_number(block: dict, anchor: dict, lang: str) -> bool:
     """Whether a linked number belongs to its sentence: "see chapter 2"."""
     position = _anchor_position_in_block(block, anchor)
-    if position is None or not str(anchor.get("content") or "").strip().isdigit():
+    number = str(anchor.get("content") or "").strip()
+    if position is None or not (number.isdigit() or _ROMAN_MARKER_RE.fullmatch(number)):
         return False
     return bool(re.search(
         rf"(?<!\w)(?:{_chapter_words(lang)}|chapters|sections|parts|pages?|figures?|fig|tables?|notes?)\.?\s+$",
@@ -857,8 +868,6 @@ def _links_back(doc_href: str, block: dict, anchor: dict, target: list[dict]) ->
     """
     if not _opens_block(block, anchor):
         return False
-    if not _has_noteref_semantics(anchor) and not _leads_to_notes_file(doc_href, anchor):
-        return True
     own_ids = {str(block.get("id") or ""), *map(str, block.get("nested_ids") or [])} - {""}
     own_ids.update(str(part["id"]) for part in block.get("parts", []) if part.get("id"))
     own_file = os.path.basename(doc_href).lower()
@@ -868,10 +877,18 @@ def _links_back(doc_href: str, block: dict, anchor: dict, target: list[dict]) ->
             if (
                 unquote(fragment) in own_ids
                 and os.path.basename(target_file).lower() in {"", own_file}
-                and not _opens_block(other, part)
             ):
-                return True
-    return False
+                # In the text the number follows a word. A note opens with it, or
+                # ends with an arrow or "Back".
+                return (
+                    is_note_marker(part.get("content") or "") or _has_noteref_semantics(part)
+                ) and not _opens_block(other, part)
+    if _has_noteref_semantics(anchor) or _leads_to_notes_file(doc_href, anchor):
+        return False
+    # Nothing leads back. The target is a note only if it repeats the number.
+    note_text = " ".join(str(other.get("text") or "").strip() for other in target).strip()
+    marker = str(anchor.get("content") or "")
+    return strip_note_label(note_text, marker) == note_text
 
 
 def _emptied_note_headings(doc_href: str, blocks: list[dict], consumed: set[tuple[str, int]]) -> set[int]:
@@ -1018,7 +1035,10 @@ def reposition_footnotes_in_document(
                 # The start of a chapter or a section is never a note, unless
                 # the book itself calls it one.
                 or (_holds_heading(note_blocks) and not _has_noteref_semantics(anchor))
-                or any(_opens_chapter(note_block, detected_lang) for note_block in note_blocks)
+                or (
+                    any(_opens_chapter(note_block, detected_lang) for note_block in note_blocks)
+                    and not _has_noteref_semantics(anchor)
+                )
                 or _links_back(doc_href, block, anchor, note_blocks)
                 # Text that came before is a note only if the book says so.
                 or (lines_read and not _has_noteref_semantics(anchor))
@@ -1032,7 +1052,7 @@ def reposition_footnotes_in_document(
                     _NOTES_GROUP_RE.fullmatch(heading)
                 ):
                     note_text = note_text.removeprefix(heading).lstrip()
-            fn_text: str | None = strip_note_label(clean_footnote_text(note_text), marker)
+            fn_text: str | None = clean_footnote_text(note_text, marker)
             if not fn_text:
                 continue
             for c_idx in consumed_idxs:

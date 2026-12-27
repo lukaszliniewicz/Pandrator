@@ -1161,6 +1161,22 @@ def _is_page_prose(block: SourceBlock) -> bool:
     return len(_TOC_ENTRY_RE.findall(text)) * 10 <= word_count(text)
 
 
+def _ends_in_unfinished_prose(blocks: list[SourceBlock]) -> bool:
+    """Whether the last passage of a page breaks off where the page ends.
+
+    The address of a publisher may be as long, but most of its words have capitals.
+    """
+    texts = [_normalize_space(block.text) for block in blocks]
+    text = next((text for text in reversed(texts) if word_count(text) > 3), "")
+    words = re.findall(r"[^\W\d_]{2,}", text)
+    return (
+        is_protected_prose(text)
+        and not is_imprint_prose(text)
+        and not _TOC_ENTRY_RE.search(text)
+        and sum(word[0].isupper() for word in words) * 2 < len(words)
+    )
+
+
 def _is_toc_heading_text(text: str) -> bool:
     """Accept an actual TOC heading, not prose that merely mentions one."""
     normalized = _normalize_space(text).strip()
@@ -1207,7 +1223,7 @@ def _find_front_boilerplate_ids(
             or sum(bool(_COPYRIGHT_RE.search(block.text)) for block in blocks) < 2
         ):
             continue
-        if not any(
+        if not _ends_in_unfinished_prose(blocks) and not any(
             _is_page_prose(block) and not is_imprint_prose(block.text) for block in blocks
         ):
             result.update(block.block_id for block in blocks)

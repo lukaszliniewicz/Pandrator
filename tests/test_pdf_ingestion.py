@@ -1973,6 +1973,23 @@ class PDFKeepsTextTests(unittest.TestCase):
 
         self.assertEqual(self._clean(draw, pages=2), [" ".join(self.TOP)])
 
+    def test_a_passage_that_breaks_off_on_a_front_page_stays(self):
+        passage = [
+            "She had carried the small brown case across the whole city and",
+            "still had not told anyone what was in it, because the man at the",
+            "station had asked her not to and because she",
+        ]
+
+        def draw(page, index):
+            if index:
+                self._write(page, 100, *self.TOP)
+                return
+            self._write(page, 60, "ISBN 978-0-00-000000-0")
+            self._write(page, 90, "Copyright 2021 by the Author, Example City")
+            self._write(page, 200, *passage)
+
+        self.assertIn(" ".join(passage), " ".join(self._clean(draw, pages=2)))
+
     def test_chapter_numerals_and_short_words_in_the_margin_stay(self):
         lines = ["II", "did", "7", "mill"]
 

@@ -195,19 +195,21 @@ def _hints_at_imprint(text: str) -> bool:
     """Whether a short line is worded like one of an imprint page.
 
     In a sentence the wording must stand first: "She was cataloguing the
-    letters" belongs to the story.
+    letters" belongs to the story, "A catalogue record is available" does not.
     """
     match = IMPRINT_LINE_RE.search(text)
-    return match is not None and (match.start() == 0 or not ends_sentence(text))
+    return match is not None and (
+        text[:match.start()].strip().lower() in {"", "a"} or not ends_sentence(text)
+    )
 
 
 def imprint_indexes(blocks: list[dict]) -> set[int]:
     """Find the imprint lines in a document that also holds narrative.
 
     A short line without evidence of its own goes only between two imprint
-    lines, and never a heading or a sentence. Behind a heading and a passage of
-    prose the story has begun, and only legal phrases count; prose alone may be
-    the blurb of the book.
+    lines, and never a heading or a sentence. Behind a heading, a sentence goes
+    only for a legal phrase, and behind a passage of prose too every other line:
+    there the story has begun. Prose without a heading may be the book's blurb.
     """
     texts = [str(block.get("text") or "").strip() for block in blocks]
     if len(texts) > 100 or sum(_is_legal_block(text) for text in texts) < 2:
@@ -220,7 +222,12 @@ def imprint_indexes(blocks: list[dict]) -> set[int]:
             continue
         heading = str(block.get("tag") or "").lower() in HEADING_TAGS
         if not heading and not is_protected_prose(text) and (
-            _is_legal_block(text) or (not in_story and _hints_at_imprint(text))
+            _is_legal_block(text)
+            or (
+                not in_story
+                and _hints_at_imprint(text)
+                and not (chapter_opened and ends_sentence(text))
+            )
         ):
             selected.update([*(between or []), idx])
             between = []
@@ -253,7 +260,10 @@ def is_front_legal_document(blocks: list[dict] | None) -> bool:
     ]
     if len(text_blocks) > 100 or sum(word_count(text) for text in text_blocks) > 3_000:
         return False
-    if sum(_is_legal_block(text) for text in text_blocks) < 2:
+    legal = [text for text in text_blocks if _is_legal_block(text)]
+    # An introduction may speak of moral rights and creative commons. A page is an
+    # imprint page only with a line, or a passage of several phrases, that shows it.
+    if len(legal) < 2 or all(is_protected_prose(text) for text in legal):
         return False
     narrative = narrative_words(blocks)
     return narrative < NARRATIVE_MIN_WORDS and narrative * 2 < document_words(blocks)
