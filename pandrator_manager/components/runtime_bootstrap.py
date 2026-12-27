@@ -143,8 +143,6 @@ def _install(backend: str, fingerprint: str) -> None:
     if index:
         command.extend(["--index-url", index, "--extra-index-url", PYPI_INDEX])
     _run(command)
-    # The copy belongs to the packages that were there before.
-    shutil.rmtree(SHORT_ESPEAK_DATA, ignore_errors=True)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     temporary = STATE_FILE.with_suffix(".tmp")
     temporary.write_text(
@@ -192,12 +190,8 @@ def _espeak_data_it_can_open(data: Path) -> Path:
             "The path of Pandrator's folder is too long for eSpeak, which Kokoro "
             f"needs. Install Pandrator in a folder with a shorter path than {STATE_DIR}."
         )
-    if not _has_espeak_data(SHORT_ESPEAK_DATA):
-        partial = SHORT_ESPEAK_DATA.with_name("espeak-ng-data.partial")
-        shutil.rmtree(partial, ignore_errors=True)
-        shutil.rmtree(SHORT_ESPEAK_DATA, ignore_errors=True)
-        shutil.copytree(data, partial)
-        os.replace(partial, SHORT_ESPEAK_DATA)
+    # 19 MB, so it is written at every start and always belongs to the library.
+    shutil.copytree(data, SHORT_ESPEAK_DATA, dirs_exist_ok=True)
     return SHORT_ESPEAK_DATA
 
 

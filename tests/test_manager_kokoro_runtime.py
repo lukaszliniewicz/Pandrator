@@ -42,11 +42,11 @@ def test_espeak_gets_a_copy_of_its_data_when_the_path_is_too_long(runner, tmp_pa
     assert copy == tmp_path / "state" / "espeak-ng-data"
     assert len(os.fsencode(copy)) < limit <= len(os.fsencode(far))
     assert (copy / "phontab").read_text(encoding="ascii") == "phontab"
-    # A copy that was cut short is made again, a complete one is kept.
+    # The copy follows its source, and one that was cut short is completed.
     (copy / "phondata").unlink()
-    assert (open_data(far) / "phondata").is_file()
-    (copy / "phontab").write_text("kept", encoding="ascii")
-    assert (open_data(far) / "phontab").read_text(encoding="ascii") == "kept"
+    (far / "phontab").write_text("newer", encoding="ascii")
+    assert (open_data(far) / "phontab").read_text(encoding="ascii") == "newer"
+    assert (copy / "phondata").is_file()
 
 
 def test_a_folder_too_deep_for_espeak_is_named(runner, tmp_path):
