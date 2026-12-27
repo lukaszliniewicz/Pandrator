@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from flask import Flask
@@ -87,11 +88,11 @@ class _Guards:
         return jsonify({"error": {"code": code, "message": message}}), status
 
 
-def _client(monkeypatch):
+def _client(monkeypatch, **others):
     database = _Database()
     idempotency = _Idempotency()
     guards = _Guards()
-    services = SimpleNamespace(database=database, idempotency=idempotency)
+    services = SimpleNamespace(database=database, idempotency=idempotency, **others)
     app = Flask(__name__)
     app.testing = True
     register_audiobook_routes(
@@ -258,7 +259,10 @@ def test_setup_conflict_and_missing_key_are_standard_errors(monkeypatch):
 
 
 def test_generation_preparation_routes_explicit_prerequisite(monkeypatch):
-    client, database, _idempotency, _guards = _client(monkeypatch)
+    settled = Mock()
+    client, database, _idempotency, _guards = _client(
+        monkeypatch, generation=SimpleNamespace(keep_installed_model=settled)
+    )
     calls = []
 
     def preparation(_services, session_id, **payload):
@@ -280,6 +284,7 @@ def test_generation_preparation_routes_explicit_prerequisite(monkeypatch):
     assert calls == [
         ("session-1", {"speech_plan_revision_id": "plan", "settings_source_run_id": None})
     ]
+    settled.assert_called_once_with("session-1", settings_source_run_id=None)
     assert database.events == []
     invalid = client.post(
         "/api/v1/sessions/session-1/audiobook-generation-preparation",

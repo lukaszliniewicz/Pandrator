@@ -164,3 +164,43 @@ test('saved service aliases and unchecked availability preserve selectable proje
   );
   assert.equal(speech.ttsServiceUsable(undefined), false);
 });
+
+test('a project that names no model shows the one that will speak for it', () => {
+  const service = {
+    id: 'audio_cpp',
+    name: 'audio.cpp',
+    adapter: 'audio_cpp',
+    models: ['kokoro', 'pocket'],
+    default_model: 'kokoro'
+  };
+  const settled = (model, voice = '', route = 'audio_cpp') => ({
+    tts_route: { service: route, model, voice }
+  });
+  // The model kept for the project, with the voice it was narrated with.
+  assert.deepEqual(speech.unnamedSpeech(service, settled('pocket', 'alba')), {
+    model: 'pocket',
+    voice: 'alba'
+  });
+  // Nothing kept yet: the server still names its built-in model.
+  const fallback = { model: 'kokoro', voice: '' };
+  for (const settings of [
+    settled('qwen_base'),
+    settled('pocket', 'alba', 'xtts'),
+    {},
+    null
+  ])
+    assert.deepEqual(speech.unnamedSpeech(service, settings), fallback);
+  // Several models and no history: nothing to show.
+  assert.equal(
+    speech.unnamedSpeech({ ...service, default_model: '' }, null).model,
+    ''
+  );
+  // Other services keep the defaults they had.
+  assert.deepEqual(
+    speech.unnamedSpeech(
+      { ...service, adapter: 'xtts' },
+      settled('pocket', 'alba')
+    ),
+    fallback
+  );
+});
