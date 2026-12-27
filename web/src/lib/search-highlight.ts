@@ -67,7 +67,12 @@ function markField(
   });
   const words = document.createElement('span');
   words.textContent = field.value.slice(match.start, match.end);
-  copy.append(field.value.slice(0, match.start), words);
+  // The words after the match count too: they decide where its line breaks.
+  copy.append(
+    field.value.slice(0, match.start),
+    words,
+    field.value.slice(match.end)
+  );
   (field.closest('dialog') ?? document.body).append(copy);
   const origin = copy.getBoundingClientRect();
   const boxes = [...words.getClientRects()].map((box) => ({

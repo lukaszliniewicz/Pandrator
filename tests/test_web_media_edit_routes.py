@@ -243,7 +243,10 @@ class MediaEditProposalRouteTests(unittest.TestCase):
         with patch.object(self.extension["media_edit"], "state", return_value={"plan": None}), \
                 patch.object(self.extension["media_edit"], "prepare", return_value=result) as prepare:
             success = self.client.post(endpoint, json={}, headers=headers)
-            replay = self.client.post(endpoint, json={}, headers=headers)
+            # Saying the default aloud is the same request.
+            replay = self.client.post(endpoint, json={"keep_cuts": True}, headers=headers)
+            other = self.client.post(endpoint, json={"keep_cuts": False}, headers=headers)
+        self.assertEqual(409, other.status_code, other.get_json())
         self.assertEqual(201, success.status_code, success.get_json())
         self.assertEqual(201, replay.status_code, replay.get_json())
         self.assertEqual("true", replay.headers["Idempotency-Replayed"])

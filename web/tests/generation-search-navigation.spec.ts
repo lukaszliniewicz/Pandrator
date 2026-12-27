@@ -65,6 +65,24 @@ test('Enter in Find goes from match to match and never changes the text', async 
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('F2 opens the editor of a match whose row was not loaded yet', async ({
+  page
+}) => {
+  await openGeneration(page, 260, {
+    row: (n) => (n === 240 ? { text: 'A paper morning, far below.' } : {})
+  });
+  await showGenerationTextLayer(page, 'display');
+  await expect(page.locator('tr[data-segment-id="s240"]')).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByLabel('Find in generation segments').fill('paper morning');
+  await expect(page.getByText('1 / 1', { exact: true })).toBeVisible();
+  await page.keyboard.press('F2');
+  await expect(
+    page.getByLabel('Script text for segment 241', { exact: true })
+  ).toBeFocused();
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('a match in a long pasted text is shown where it is', async ({
   page
 }, info) => {
@@ -100,4 +118,17 @@ test('a match in a long pasted text is shown where it is', async ({
   });
   expect(place).toBeGreaterThan(0);
   expect(place).toBeLessThan(1);
+
+  // After a replacement the next match is on show, and Enter goes past it.
+  await find.fill('Line 39');
+  await expect(page.getByText('1 / 11', { exact: true })).toBeVisible();
+  await page.getByLabel('Replace in pasted source').fill('Row 39');
+  await page.getByRole('button', { name: 'Replace', exact: true }).click();
+  await expect(page.getByText('1 / 10', { exact: true })).toBeVisible();
+  await find.press('Enter');
+  await expect(page.getByText('2 / 10', { exact: true })).toBeVisible();
+  // With nothing left to find, nothing stays marked.
+  await page.getByRole('button', { name: 'Replace all' }).click();
+  await expect(field).not.toHaveValue(/Line 39/);
+  await expect(field).toHaveCSS('background-image', 'none');
 });

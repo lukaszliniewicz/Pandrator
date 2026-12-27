@@ -944,8 +944,8 @@ class MediaEditService:
     ) -> dict[str, Any]:
         """Read the current inputs into an editable plan.
 
-        A plan made anew keeps the cuts and instructions of the one before it
-        while the recording itself is the same; ``keep_cuts=False`` starts over.
+        A plan made anew keeps the instructions of the one before it, and its
+        cuts while the recording itself is the same and ``keep_cuts`` is true.
         """
 
         # Keep the write transaction short: probing media and parsing captions
@@ -1034,9 +1034,10 @@ class MediaEditService:
                     )
                 ):
                     return self._state_in_session(session, session_id)
-            if active is not None and same_recording and keep_cuts:
-                keep_ranges = deepcopy(list(active.keep_ranges_json or [])) or keep_ranges
+            if active is not None:
                 instructions = active.instructions
+                if same_recording and keep_cuts:
+                    keep_ranges = deepcopy(list(active.keep_ranges_json or [])) or keep_ranges
             if plan is None:
                 plan = MediaEditPlan(session_id=session_id)
                 session.add(plan)

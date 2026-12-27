@@ -447,6 +447,7 @@ class MediaEditServiceTests(unittest.TestCase):
         self.assertEqual([(500, 2000), (3000, 5000)], self._ranges(kept))
         cleared = service.prepare(self.session_id, force=True, keep_cuts=False)["plan"]
         self.assertEqual([(0, 5000)], self._ranges(cleared))
+        self.assertEqual("Remove the private discussion.", cleared["instructions"])
 
     def test_rebuild_for_another_recording_starts_without_cuts(self):
         from sqlalchemy import select

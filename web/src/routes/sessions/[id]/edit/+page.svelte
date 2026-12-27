@@ -65,9 +65,9 @@
   let currentMs = $state(0);
   let cutStartMs = $state<number | null>(null);
   let cutEndMs = $state<number | null>(null);
-  let instructions = $state(
-    'Remove setup chatter, screen-sharing logistics, breaks, repeated takes, and private discussion. Keep the complete public presentation and its natural opening and closing.'
-  );
+  const SUGGESTED_INSTRUCTIONS =
+    'Remove setup chatter, screen-sharing logistics, breaks, repeated takes, and private discussion. Keep the complete public presentation and its natural opening and closing.';
+  let instructions = $state(SUGGESTED_INSTRUCTIONS);
   let search = $state('');
   let timingOnly = $state(false);
   let busy = $state('');
@@ -469,7 +469,12 @@
     }
     const saved = cutsFromKeep(plan.keep_ranges, plan.duration_ms, plan);
     const text = plan.instructions || instructions;
-    savedDraft = draftOf(saved, plan.duration_ms, text);
+    // Instructions of one's own that the server does not have are unsaved.
+    savedDraft = draftOf(
+      saved,
+      plan.duration_ms,
+      plan.instructions || SUGGESTED_INSTRUCTIONS
+    );
     if (keepDraft) return;
     cuts = saved;
     instructions = text;

@@ -84,7 +84,11 @@ export const mediaEditApi = {
     apiJson<MediaEditState>(`/sessions/${sessionId}/media-edit/prepare`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ force, keep_cuts: keepCuts })
+      body: JSON.stringify({
+        force,
+        // A server from before this field refuses it, and keeping is the default.
+        ...(keepCuts ? {} : { keep_cuts: false })
+      })
     }),
   update: (
     sessionId: string,

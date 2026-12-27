@@ -628,6 +628,41 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(200, saved.status_code, saved.get_json())
         self.assertEqual("After", saved.get_json()["override"]["title"])
 
+    def test_mix_levels_stored_as_text_do_not_block_another_change(self):
+        session_id = self.client.post(
+            "/api/v1/sessions",
+            json={"name": "Text mix levels", "workflow_kind": "audiobook"},
+            headers=self.headers,
+        ).get_json()["id"]
+        with self.app.extensions["pandrator"]["database"].session() as session:
+            session.add(SessionSetting(
+                session_id=session_id,
+                section="output",
+                value_json={"mix_voice_lufs": "-18", "mix_source_gain_db": "loud"},
+                revision=1,
+            ))
+        url = f"/api/v1/sessions/{session_id}/settings/output"
+        loaded = self.client.get(url, headers=self.headers).get_json()
+        self.assertEqual({"mix_voice_lufs": -18}, loaded["override"])
+        saved = self.client.patch(
+            url,
+            json={"value": {"title": "After"}},
+            headers={**self.headers, "If-Match": '"1"'},
+        )
+        self.assertEqual(200, saved.status_code, saved.get_json())
+        self.assertEqual({"mix_voice_lufs": -18, "title": "After"}, saved.get_json()["override"])
+
+    def test_output_defaults_must_be_an_object(self):
+        for value in ([], "loud", 3):
+            with self.subTest(value=value):
+                refused = self.client.put(
+                    "/api/v1/settings/defaults.output",
+                    json={"value": value},
+                    headers={**self.headers, "If-Match": '"0"'},
+                )
+                self.assertEqual(422, refused.status_code, refused.get_json())
+                self.assertIn("must be an object", refused.get_data(as_text=True))
+
     def test_session_settings_patch_aliases_nested_values_and_literal_null(self):
         session_id = self.client.post(
             "/api/v1/sessions",

@@ -42,6 +42,10 @@ test('a refused edit names its segment and can be tried again or dropped', async
   await expect(notice).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(1);
   await page.screenshot({ path: info.outputPath('refused.png') });
+  // A second refusal says the same, and it still says it.
+  await notice.getByRole('button', { name: 'Try again' }).click();
+  await expect.poll(() => server.writes.length).toBe(2);
+  await expect(notice).toContainText('changed in another client');
 
   // The old text must not be recorded while the edit hangs in the air.
   await page.getByRole('button', { name: 'Generate', exact: true }).click();
@@ -257,6 +261,39 @@ test('search and a filter ask before they take a speech draft away', async ({
   // Nothing is left behind that would hold the page.
   await projects(page).click();
   await expect(page).toHaveURL(/\/sessions$/);
+});
+
+test('dropping a refused edit asks before it takes a speech draft away', async ({
+  page
+}) => {
+  const server = await openGeneration(page, 5, {
+    row: speechRow,
+    routes: (id) => speechRoutes(page, id)
+  });
+  server.refuse = true;
+  await page.getByLabel('Mark segment 3', { exact: true }).check();
+  const notice = page
+    .getByRole('alert')
+    .filter({ hasText: 'Segment 3 was not saved.' });
+  await expect(notice).toBeVisible();
+  await page
+    .locator('tr[data-segment-id="s2"] button[data-speech-xml]')
+    .first()
+    .click();
+  const draft = page.locator('textarea[data-speech-xml]');
+  const text = XML.replace('Block', 'Bright block');
+  await draft.fill(text);
+  const question = page.getByRole('dialog', {
+    name: 'Keep your speech changes?'
+  });
+  const drop = notice.getByRole('button', { name: 'Discard my change' });
+  await drop.click();
+  await question.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(draft).toHaveValue(text);
+  await expect(notice).toBeVisible();
+  await drop.click();
+  await question.getByRole('button', { name: 'Discard and continue' }).click();
+  await expect(notice).toHaveCount(0);
 });
 
 test('the Instruction field shows the instruction that it will replace', async ({

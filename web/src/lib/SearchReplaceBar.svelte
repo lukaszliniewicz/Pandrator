@@ -153,9 +153,10 @@
       await tick();
       if (matches.length) {
         activeIndex = Math.min(currentIndex, matches.length - 1);
+        shown = true;
         await onnavigate?.(matches[activeIndex]);
       } else {
-        activeIndex = 0;
+        resetSearchPosition();
       }
     } catch (caught) {
       error = errorMessage(caught);

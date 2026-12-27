@@ -1437,9 +1437,10 @@
       forgetFailedEdit(updated.id);
       return updated;
     } catch (caught) {
-      error = errorMessage(caught);
+      const message = errorMessage(caught);
       forgetFailedEdit(item.id);
-      failedEdits = [...failedEdits, { item, changes: all, message: error }];
+      failedEdits = [...failedEdits, { item, changes: all, message }];
+      error = message;
     }
   }
 
@@ -2424,14 +2425,22 @@
     }
   }
 
-  async function navigateSearchMatch(match: TextSearchMatch) {
+  function navigateSearchMatch(match: TextSearchMatch) {
+    return atSearchMatch(match, () => showSearchMatch(match));
+  }
+
+  /** Loading the row of a match would take an open draft with it. */
+  async function atSearchMatch(
+    match: TextSearchMatch,
+    act: () => Promise<void>
+  ) {
     const item = searchItems[match.itemIndex];
     if (!item || searchLoading) return;
-    if (payload.items.some((row) => row.id === item.id))
-      await showSearchMatch(match);
+    const loaded = payload.items.some((row) => row.id === item.id);
+    if (loaded || !(inspectorDirty || inspectorPending)) await act();
     else
       afterDraft(() => {
-        void showSearchMatch(match).catch((caught) => {
+        void act().catch((caught) => {
           error = errorMessage(caught);
         });
       });
@@ -2471,17 +2480,19 @@
   }
 
   /** Open the found words for editing, in the text that was searched. */
-  async function editSearchMatch(match: TextSearchMatch) {
-    const item = searchItems[match.itemIndex];
-    if (!item || searchLoading) return;
-    await navigateSearchMatch(match);
-    const layer = searchField === 'spoken' ? 'speech' : 'display';
-    if (layer !== textMode) {
-      changeTextMode(layer);
-      await editQueue.settle();
-      await tick();
-    }
-    if (layer === textMode) await segmentTable?.editSegmentText(item.id, match);
+  function editSearchMatch(match: TextSearchMatch) {
+    return atSearchMatch(match, async () => {
+      await showSearchMatch(match);
+      const layer = searchField === 'spoken' ? 'speech' : 'display';
+      if (layer !== textMode) {
+        changeTextMode(layer);
+        await editQueue.settle();
+        await tick();
+      }
+      const item = searchItems[match.itemIndex];
+      if (item && layer === textMode)
+        await segmentTable?.editSegmentText(item.id, match);
+    });
   }
 
   function openSearch() {
@@ -3860,14 +3871,20 @@
           <button
             type="button"
             class="action"
-            disabled={retryingEdit || pendingSegmentUpdates > 0}
-            onclick={() => void retryFailedEdit(edit)}>Try again</button
+            disabled={retryingEdit ||
+              inspectorPending ||
+              pendingSegmentUpdates > 0}
+            onclick={() => afterDraft(() => void retryFailedEdit(edit))}
+            >Try again</button
           >
           <button
             type="button"
             class="action"
-            disabled={retryingEdit || pendingSegmentUpdates > 0}
-            onclick={() => discardFailedEdit(edit)}>Discard my change</button
+            disabled={retryingEdit ||
+              inspectorPending ||
+              pendingSegmentUpdates > 0}
+            onclick={() => afterDraft(() => discardFailedEdit(edit))}
+            >Discard my change</button
           >
         </div>
       {/each}

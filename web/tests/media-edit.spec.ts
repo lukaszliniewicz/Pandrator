@@ -401,6 +401,7 @@ async function cutEditor(page: Page) {
       { id: 'keep-2', start_ms: 20000, end_ms: 60000 }
     ] as Range[],
     otherRecording: false,
+    instructions: 'Remove setup chatter.',
     run: null as { id: string; status: string } | null,
     requests: [] as { path: string; body: Record<string, unknown> }[]
   };
@@ -415,7 +416,7 @@ async function cutEditor(page: Page) {
       source_media_artifact: artifact,
       editorial_transcript_artifact: { ...artifact, id: 'cues', kind: 'srt' },
       duration_ms: 60000,
-      instructions: 'Remove setup chatter.',
+      instructions: server.instructions,
       keep_ranges: server.keep,
       cues: [],
       evidence: {},
@@ -443,7 +444,7 @@ async function cutEditor(page: Page) {
               json: { error: { code: 'conflict', message: 'Changed.' } }
             });
           server.keep = body.keep_ranges;
-        } else if (!body.keep_cuts || server.otherRecording)
+        } else if (body.keep_cuts === false || server.otherRecording)
           server.keep = whole;
         server.revision += 1;
       }
@@ -533,7 +534,7 @@ test('Rebuild asks before it touches the cuts and keeps them on request', async 
   await expect(page.getByText(/Your cuts were kept/)).toBeVisible();
   await expect(cuts).toHaveCount(1);
   expect(server.requests.map((item) => item.path)).toEqual(['', '/prepare']);
-  expect(server.requests[1].body).toEqual({ force: true, keep_cuts: true });
+  expect(server.requests[1].body).toEqual({ force: true });
 
   server.otherRecording = true;
   await button(page, 'Rebuild').click();
@@ -553,6 +554,21 @@ test('Rebuild can remove the cuts', async ({ page }) => {
   await button(page, 'Remove my cuts').click();
   await expect(cuts).toHaveCount(0);
   expect(server.requests[0].body).toEqual({ force: true, keep_cuts: false });
+  await expect(unsaved(page)).toHaveCount(0);
+
+  // Instructions that were typed and never saved are still there, and unsaved.
+  server.instructions = '';
+  await page.reload();
+  await expect(unsaved(page)).toHaveCount(0);
+  await button(page, 'Process').click();
+  await page.getByLabel('Editing instructions').fill('Keep only the talk.');
+  await page.keyboard.press('Escape');
+  await expect(unsaved(page)).toBeVisible();
+  await button(page, 'Rebuild').click();
+  await button(page, 'Remove my cuts').click();
+  await expect.poll(() => server.requests.length).toBe(2);
+  await expect(page.getByText(/timeline was rebuilt/)).toBeVisible();
+  await expect(unsaved(page)).toBeVisible();
 });
 
 test('a proposal that arrives over unsaved cuts asks before it replaces them', async ({

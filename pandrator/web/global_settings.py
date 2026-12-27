@@ -284,6 +284,8 @@ class GlobalSettingsService:
             if setting_key == "defaults.audio":
                 validate_audio_pause_settings(prepared_value)
             if setting_key == "defaults.output":
+                if not isinstance(prepared_value, dict):
+                    raise ValueError("The output defaults must be an object.")
                 validate_mix_levels(prepared_value)
             if setting_key == "defaults.source_cleaning":
                 validate_source_narration_settings(prepared_value)

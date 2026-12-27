@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping
 from copy import deepcopy
 from difflib import get_close_matches
@@ -920,17 +921,26 @@ MIX_LEVEL_RANGES: dict[str, tuple[float, float]] = {
 
 
 def clamp_mix_levels(value: dict[str, Any]) -> dict[str, Any]:
-    """Bring mix levels stored before their ranges were checked into range.
+    """Read mix levels stored before they were checked as the mix reads them.
 
-    The mix always worked with the bounded level, so the sound is the same.
+    It always worked with the bounded level, took a number written as text, and
+    used its default for anything else. The sound is therefore the same.
     """
     result = dict(value)
     for key, (lowest, highest) in MIX_LEVEL_RANGES.items():
-        level = result.get(key)
-        if isinstance(level, bool) or not isinstance(level, (int, float)):
+        stored = result.get(key)
+        if stored is None:
             continue
-        if not lowest <= level <= highest:
+        try:
+            level = float(stored)
+        except (TypeError, ValueError):
+            level = math.nan
+        if not math.isfinite(level):
+            del result[key]
+        elif not lowest <= level <= highest:
             result[key] = min(highest, max(lowest, level))
+        elif isinstance(stored, (bool, str)):
+            result[key] = int(level) if level.is_integer() else level
     return result
 
 

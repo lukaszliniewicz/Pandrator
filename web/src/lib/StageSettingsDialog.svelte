@@ -1600,8 +1600,11 @@
    * who speaks, the speech blocks and the prompts of another stage must stay.
    */
   function shownSectionKeys(stage: Stage) {
+    // Only the names are needed here. What is typed in the window must not
+    // reach the next run when the revert fails.
+    const before = stageSettings[stage.key];
     captureStageSettings(stage);
-    return stageSectionUpdates(stage.key).map(({ section, value }) => ({
+    const shown = stageSectionUpdates(stage.key).map(({ section, value }) => ({
       section,
       keys: [
         ...Object.keys(value),
@@ -1611,6 +1614,9 @@
           : [])
       ]
     }));
+    if (before) stageSettings[stage.key] = before;
+    else delete stageSettings[stage.key];
+    return shown;
   }
 
   async function revertStageToDefaults() {

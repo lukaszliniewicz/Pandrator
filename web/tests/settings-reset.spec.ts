@@ -184,6 +184,22 @@ test('reverting the generation settings asks first and keeps several voices on',
   await expect(dialog).toBeVisible();
   expect((await read('tts')).override.max_attempts).toBe(7);
 
+  // A revert that fails must not leave what was typed for the next run.
+  const settings = `**/sessions/${id}/settings/*`;
+  await page.route(settings, (route) =>
+    route.request().method() === 'GET'
+      ? route.continue()
+      : route.fulfill({
+          status: 500,
+          json: { error: { code: 'failed', message: 'The disk is full.' } }
+        })
+  );
+  await revert(page).click();
+  await question.getByRole('button', { name: 'Revert to defaults' }).click();
+  await expect(dialog.getByText('The disk is full.')).toBeVisible();
+  expect((await read('tts')).override.max_attempts).toBe(7);
+  await page.unroute(settings);
+
   await revert(page).click();
   await question.getByRole('button', { name: 'Revert to defaults' }).click();
   await expect(
