@@ -121,11 +121,13 @@ class SourceHttpContractTests(unittest.TestCase):
                 self.assertEqual(body["next_cursor"], count)
 
     def test_missing_reads_and_invalid_pagination_return_http_errors(self):
+        words = f"/api/v1/document-revisions/{self.seed_words(self.session_id, [0])}/words"
         for url, code in (
             ("/api/v1/sessions/missing/documents", "not_found"),
             ("/api/v1/document-revisions/missing/words", "not_found"),
-            ("/api/v1/document-revisions/missing/words?cursor=bad", "validation_error"),
-            ("/api/v1/document-revisions/missing/words?limit=1.5", "validation_error"),
+            ("/api/v1/document-revisions/missing/words?cursor=bad", "not_found"),
+            (f"{words}?cursor=bad", "validation_error"),
+            (f"{words}?limit=1.5", "validation_error"),
         ):
             with self.subTest(url=url):
                 response = self.client.get(url)

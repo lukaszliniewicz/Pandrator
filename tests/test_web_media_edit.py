@@ -171,6 +171,7 @@ class MediaEditServiceTests(unittest.TestCase):
         csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
         extension = app.extensions["pandrator"]
         try:
+            session_id = extension["services"].sessions.create("Media edit", workflow_kind="media_edit").id
             for words in ([], [{"text": "middle", "start_ms": 1500, "end_ms": 1800}]):
                 with self.subTest(wordless=not words), patch.object(extension["media_edit"], "state", return_value={"plan": {
                     "revision": 1, "reviewed": True,
@@ -178,7 +179,7 @@ class MediaEditServiceTests(unittest.TestCase):
                     "cues": [{"id": "incomplete", "start_ms": 1000, "end_ms": 3000,
                               "text": "leading middle trailing", "words": words}],
                 }}):
-                    response = client.post(f"/api/v1/sessions/{self.session_id}/media-edit/render",
+                    response = client.post(f"/api/v1/sessions/{session_id}/media-edit/render",
                                            json={"revision": 1, "subtitles_only": True},
                                            headers={"X-CSRF-Token": csrf})
                     self.assertEqual(422, response.status_code, response.get_json())

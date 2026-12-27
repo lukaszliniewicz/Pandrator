@@ -248,6 +248,8 @@ def test_unknown_and_wrong_session_deletes_have_the_same_404(case):
         "unknown": unknown.get_json(),
         "wrong_session": wrong_session.get_json(),
     }
-    assert api_error(unknown) == api_error(wrong_session)
+    # The first names no session of the caller's, the second no output of the session.
+    assert api_error(unknown) == {
+        **api_error(wrong_session), "message": "Session not found."}
     assert path.exists()
     assert sibling_path.exists()

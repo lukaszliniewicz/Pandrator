@@ -34157,7 +34157,9 @@
           },
           {
             "nativeOAuth": [
-              "app.write"
+              "app.read",
+              "app.write",
+              "app.run"
             ]
           }
         ]
