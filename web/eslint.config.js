@@ -54,6 +54,25 @@ export default tseslint.config(
     }
   },
   {
+    // Both are missing when Pandrator is opened over plain HTTP from another
+    // computer.
+    files: ['src/**/*.{ts,svelte}'],
+    ignores: ['src/lib/api.ts', 'src/lib/sha256.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "MemberExpression[property.name='randomUUID']",
+          message: "Use createId() from '$lib/api'."
+        },
+        {
+          selector: "MemberExpression[property.name='subtle']",
+          message: "Use sha256Hex() from '$lib/sha256'."
+        }
+      ]
+    }
+  },
+  {
     files: ['*.ts', 'tests/**/*.ts'],
     languageOptions: {
       globals: {

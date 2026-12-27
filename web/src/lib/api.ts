@@ -77,7 +77,7 @@ export class ApiMutationAttempt {
     const signature = JSON.stringify([target, body]);
     if (signature !== this.signature) {
       this.signature = signature;
-      this.key = createIdempotencyKey();
+      this.key = createId();
     }
     return { 'Idempotency-Key': this.key };
   }
@@ -87,14 +87,20 @@ export function setCsrfToken(value: string | null | undefined) {
   csrfToken = value ?? '';
 }
 
-function createIdempotencyKey() {
+/**
+ * A random UUID. Browsers offer crypto.randomUUID only over HTTPS and on
+ * localhost, and Pandrator is also opened over plain HTTP on a home network.
+ */
+export function createId(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
   }
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join(
-    ''
-  );
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  return Array.from(bytes, (value) => value.toString(16).padStart(2, '0'))
+    .join('')
+    .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
 }
 
 function interpolatePath(
@@ -213,7 +219,7 @@ export async function apiResponse(path: string, init: RequestInit = {}) {
   const method = String(init.method ?? 'GET').toUpperCase();
   const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(method);
   if (isMutation && !headers.has('Idempotency-Key')) {
-    headers.set('Idempotency-Key', createIdempotencyKey());
+    headers.set('Idempotency-Key', createId());
   }
   if (csrfToken && isMutation) {
     headers.set('X-CSRF-Token', csrfToken);
@@ -280,7 +286,7 @@ export function apiJsonUpload<T>(
   const method = String(init.method ?? 'GET').toUpperCase();
   const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(method);
   if (isMutation && !headers.has('Idempotency-Key')) {
-    headers.set('Idempotency-Key', createIdempotencyKey());
+    headers.set('Idempotency-Key', createId());
   }
   if (csrfToken && isMutation) {
     headers.set('X-CSRF-Token', csrfToken);

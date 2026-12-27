@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Check, Eye, LoaderCircle, Play, Plus, X } from '@lucide/svelte';
   import { onMount, tick, untrack } from 'svelte';
-  import { apiJson } from './api';
+  import { apiJson, createId } from './api';
   import { errorMessage } from './errors';
   import { modalFocus } from './modal-focus';
   import { notifySessionFlowChange } from './session-flow';
@@ -661,7 +661,7 @@
     pending = true;
     error = '';
     const entry = {
-      id: `c-${crypto.randomUUID()}`,
+      id: `c-${createId()}`,
       display_name: characterName.trim(),
       aliases: [],
       voice_category: newCategory,

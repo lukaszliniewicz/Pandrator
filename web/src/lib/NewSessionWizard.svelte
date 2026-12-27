@@ -17,7 +17,7 @@
     X
   } from '@lucide/svelte';
   import { untrack } from 'svelte';
-  import { ApiError, uploadManagedFile } from './api';
+  import { ApiError, createId, uploadManagedFile } from './api';
   import { sessionApi, sourceApi } from './domain-api';
   import type { SessionRecord, SourceAsset } from './api-models';
   import { appState } from './app-state.svelte';
@@ -314,7 +314,7 @@
       };
       const signature = JSON.stringify(createBody);
       if (creationRequest?.signature !== signature)
-        creationRequest = { signature, key: crypto.randomUUID() };
+        creationRequest = { signature, key: createId() };
       const session = await sessionApi.create(createBody, creationRequest.key);
       createdSessionId = session.id;
       let sessionRevision = session.revision;
