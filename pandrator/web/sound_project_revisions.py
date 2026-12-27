@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from sqlalchemy import select
@@ -13,6 +13,7 @@ from .models import GenerationPlan, GenerationPlanRevision, utcnow
 from .sound_project_commands import latest_cues, write_version
 from .sound_project_models import ProjectSoundPlan
 from .sound_project_queries import current_header, plan_header
+from .sound_resolution_freshness import active_rows, current_ready
 
 WORD_KINDS = {"after_word", "next_pause"}
 
@@ -123,8 +124,15 @@ def _place_cues(
             continue
         old_segment = anchor.get("segment_id")
         if kind in WORD_KINDS:
-            # A measured word is placed again in a recording that may differ.
+            start = boundary_mapping.get((old_segment, "before_segment"))
+            whole = start and start == boundary_mapping.get((old_segment, "after_segment"))
+            if whole and start == old_segment:
+                # The same block, with the same words and recording.
+                continue
             _unplace_word(cue)
+            if whole:
+                # The word can be looked for again in the block that has it now.
+                anchor["segment_id"] = start
             continue
         mapped = (
             None
@@ -144,6 +152,41 @@ def _unplace_word(cue: dict[str, Any]) -> None:
     cue["placement_status"] = "needs_placement"
 
 
+def unplace_edited_words(
+    session: Session, session_id: str, speech_revision_id: str, block_ids: Iterable[str]
+) -> None:
+    """Ask for a new place for sounds at a word of these blocks, just edited.
+
+    A place found in the block's current recording stays. Every other sound of
+    the project keeps its place.
+    """
+
+    edited = set(block_ids)
+    _record, sounds, _active = current_header(session, session_id)
+    if sounds is None or sounds.speech_plan_revision_id != speech_revision_id:
+        return
+    cues = latest_cues(session, sounds)
+    placed = [
+        cue
+        for cue in cues
+        if cue["anchor_json"]["kind"] in WORD_KINDS
+        and cue["placement_status"] == "ready"
+        and cue["anchor_json"].get("segment_id") in edited
+    ]
+    if not placed:
+        return
+    session.flush()
+    rows = active_rows(
+        session, {cue["anchor_json"]["segment_id"] for cue in placed}, speech_revision_id
+    )
+    lost = [
+        cue for cue in placed if not current_ready(cue, rows, speech_revision_id, session_id)
+    ]
+    if not lost:
+        return
+    for cue in lost:
+        _unplace_word(cue)
+    write_version(session, session_id, sounds, speech_revision_id, cues)
 
 
 def rebase_sound_plan(

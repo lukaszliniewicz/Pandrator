@@ -86,6 +86,7 @@ from .settings_policy import validate_stt_settings as validate_stt_settings
 from .settings_policy import (
     validate_voiceover_repair_settings as validate_voiceover_repair_settings,
 )
+from .sound_project_revisions import unplace_edited_words
 from .source_library import SourceLibraryService as SourceLibraryService
 
 # Public compatibility re-export used by source-cleaning dispatch.
@@ -1011,7 +1012,7 @@ class GenerationService(GenerationHistoryReader):
         edit made from a view of one. A block that revision no longer lists
         was replaced there since the caller read it.
         """
-        require_generation_content_write(session, "segment", segment_id)
+        session_id = require_generation_content_write(session, "segment", segment_id)
         segment = plan_blocks.block_by_id(session, segment_id)
         if segment is None:
             raise KeyError(segment_id)
@@ -1066,13 +1067,22 @@ class GenerationService(GenerationHistoryReader):
         retained = references.get(original_id)
         if retained is not None:
             result["retained_voice"] = retained_voice_projection(retained)
-        if fitted_before is not None:
+        if writes_content:
             session.flush()
-            follow_block_edits(
+            if fitted_before is not None:
+                follow_block_edits(
+                    session,
+                    targets[original_id].plan_revision_id,
+                    [targets[original_id].id],
+                    fitted_before=fitted_before,
+                )
+            # A sound measured at a word of this block may no longer be where
+            # it was heard; the sounds of every other passage stay as they are.
+            unplace_edited_words(
                 session,
+                session_id,
                 targets[original_id].plan_revision_id,
                 [targets[original_id].id],
-                fitted_before=fitted_before,
             )
         if result["id"] != original_id:
             # A new ID in the same revision is a successor in place; in another
@@ -1246,6 +1256,7 @@ class GenerationService(GenerationHistoryReader):
                 block_ids,
                 fitted_before=fitted_before[revision_id],
             )
+            unplace_edited_words(session, session_id, revision_id, block_ids)
         if assembly_changed:
             mark_output_assemblies_stale(session, session_id)
         session.flush()

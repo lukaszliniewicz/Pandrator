@@ -1840,8 +1840,9 @@ class GenerationTopologyService:
                 else set()
             )
             for source_id, children in lineage.items():
-                if action == "restore":
+                if action == "restore" and operation.get("reason") != "edit_copy":
                     # Historical generation IDs are not identities in the new revision.
+                    # The copy made for an edit holds the active plan's own passages.
                     continue
                 if action == "split" and source_id == split_segment_id:
                     boundary_mapping[(source_id, "before_segment")] = (

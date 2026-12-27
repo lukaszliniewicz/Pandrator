@@ -12,6 +12,7 @@ from typing import Any, Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import plan_blocks
 from .access.sound_execution_policy import (
     require_sound_input_access,
     require_sound_processing_session,
@@ -23,11 +24,12 @@ from .models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationSegment,
+    SoundItem,
     SoundVariant,
 )
 from .settings_policy import stable_hash
 from .sound_project_commands import latest_cues, validate_sound_cue_workspaces
-from .sound_project_queries import current_header
+from .sound_project_queries import current_header, sound_name
 
 
 def _artifact_data(artifact: Artifact | None) -> dict[str, Any] | None:
@@ -252,13 +254,15 @@ def _load_snapshot(
     variants: dict[str, dict[str, Any]] = {}
     if variant_ids:
         rows = session.execute(
-            select(SoundVariant, Artifact)
+            select(SoundVariant, Artifact, SoundItem)
             .outerjoin(Artifact, Artifact.id == SoundVariant.artifact_id)
+            .outerjoin(SoundItem, SoundItem.id == SoundVariant.item_id)
             .where(SoundVariant.id.in_(variant_ids))
         ).all()
         variants = {
             variant.id: {
                 "id": variant.id,
+                "name": sound_name(variant, item),
                 "state": variant.state,
                 "artifact_id": variant.artifact_id,
                 "sample_rate": variant.sample_rate,
@@ -267,7 +271,7 @@ def _load_snapshot(
                 "duration_seconds": variant.duration_seconds,
                 "artifact": _artifact_data(artifact),
             }
-            for variant, artifact in rows
+            for variant, artifact, item in rows
         }
     take_ids = _manifest_take_ids(anchor_metadata, included)
     speech_plan_revision_id = (
@@ -299,6 +303,17 @@ def _load_snapshot(
         "included_cues": included,
         "variants": variants,
         "take_data": take_data,
+        "passages": {
+            block.id: {"number": block.ordinal + 1, "text": block.text}
+            for block in plan_blocks.blocks_by_id(
+                session,
+                [
+                    str(cue["anchor_json"]["segment_id"])
+                    for cue in included
+                    if cue["anchor_json"].get("segment_id")
+                ],
+            ).values()
+        },
         "source_take_ids": tuple(sorted(take_ids)),
     }
 

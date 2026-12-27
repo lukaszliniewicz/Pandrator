@@ -91,14 +91,15 @@ def cue_rows(
     return [(row[0], row[1], row[2], row[3]) for row in rows]
 
 
+def sound_name(variant: SoundVariant, item: SoundItem | None) -> str:
+    if item is not None:
+        return item.name
+    provenance = variant.provenance_json if isinstance(variant.provenance_json, dict) else {}
+    return str(provenance.get("display_name") or provenance.get("prompt") or "Sound")[:255]
+
+
 def cue_summary(row: tuple[Any, ...]) -> dict[str, Any]:
     cue, variant, item, artifact = row
-    provenance = variant.provenance_json if isinstance(variant.provenance_json, dict) else {}
-    name = (
-        item.name
-        if item is not None
-        else str(provenance.get("display_name") or provenance.get("prompt") or "Sound")[:255]
-    )
     return {
         "logical_id": cue.logical_id,
         "variant_id": cue.variant_id,
@@ -107,7 +108,7 @@ def cue_summary(row: tuple[Any, ...]) -> dict[str, Any]:
         "included": bool(cue.included),
         "placement_status": cue.placement_status,
         "sound": {
-            "name": name,
+            "name": sound_name(variant, item),
             "artifact_id": variant.artifact_id,
             "duration_seconds": variant.duration_seconds,
             "content_hash": artifact.content_hash if artifact is not None else None,
