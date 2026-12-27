@@ -147,7 +147,7 @@ known to be reliable or the document is too expensive to rasterize.
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `pdf_remove_toc` | `true` | Removes high-confidence contents sections from narration. |
-| `pdf_remove_repeated_marginals` | `true` | Removes high-confidence repeated headers, footers, and page numbers. |
+| `pdf_remove_repeated_marginals` | `true` | Removes high-confidence repeated headers, footers, page numbers, and publishing details at the front of the book. |
 | `remove_footnotes` | `false` | Removes likely PDF footnotes only when explicitly enabled. |
 
 The PDF adapter also identifies likely structural headings and schedules

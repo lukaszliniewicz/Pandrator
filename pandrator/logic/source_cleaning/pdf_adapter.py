@@ -68,8 +68,8 @@ from .pdf_structure import _continuation_join_mode as _continuation_join_mode
 from .pdf_structure import _dominant_latin_language as _dominant_latin_language
 from .pdf_structure import _ends_with_sentence_terminal as _ends_with_sentence_terminal
 from .pdf_structure import _ends_with_split_hyphen as _ends_with_split_hyphen
-from .pdf_structure import _find_front_boilerplate_pages as _find_front_boilerplate_pages
-from .pdf_structure import _find_toc_pages as _find_toc_pages
+from .pdf_structure import _find_front_boilerplate_ids as _find_front_boilerplate_ids
+from .pdf_structure import _find_toc_block_ids as _find_toc_block_ids
 from .pdf_structure import _first_letter as _first_letter
 from .pdf_structure import _footnote_rule_boundaries as _footnote_rule_boundaries
 from .pdf_structure import _has_layout_separator_role as _has_layout_separator_role
@@ -81,7 +81,6 @@ from .pdf_structure import _is_ignorable_layout_separator as _is_ignorable_layou
 from .pdf_structure import _is_layout_structural_singleton as _is_layout_structural_singleton
 from .pdf_structure import _is_narrative_boundary_block as _is_narrative_boundary_block
 from .pdf_structure import _is_probable_page_boundary_header as _is_probable_page_boundary_header
-from .pdf_structure import _is_probable_running_header as _is_probable_running_header
 from .pdf_structure import _is_structural_page_separator as _is_structural_page_separator
 from .pdf_structure import _is_title_followed_by_byline as _is_title_followed_by_byline
 from .pdf_structure import _is_toc_heading_text as _is_toc_heading_text
@@ -96,6 +95,7 @@ from .pdf_structure import _matching_horizontal_directions as _matching_horizont
 from .pdf_structure import _non_narrative_page_span as _non_narrative_page_span
 from .pdf_structure import _normalized_marginal_key as _normalized_marginal_key
 from .pdf_structure import _page_continuation_details as _page_continuation_details
+from .pdf_structure import _running_header_ids as _running_header_ids
 from .pdf_structure import _share_native_text_container as _share_native_text_container
 from .pdf_structure import _starts_with_letter as _starts_with_letter
 from .pdf_structure import _starts_with_list_or_entry_marker as _starts_with_list_or_entry_marker

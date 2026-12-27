@@ -1838,6 +1838,212 @@ class PDFIngestionTests(unittest.TestCase):
             self.assertLess(roman.role_score("page_number"), 0.98)
 
 
+class PDFKeepsTextTests(unittest.TestCase):
+    """The shape of a line alone must not delete text from a page."""
+
+    TOP = (
+        "The day had been a long one and the road ran on ahead of us",
+        "past the mill and the low fields where the cattle stood.",
+    )
+
+    def _clean(self, draw, pages=1, **options):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "book.pdf")
+            document = fitz.open()
+            for index in range(pages):
+                draw(document.new_page(width=420, height=595), index)
+            document.save(path)
+            document.close()
+            structured = build_source_document(
+                path, pdf_config=PDFIngestionConfig(ocr_mode="off")
+            )
+        operations = propose_deterministic_operations(structured, **options)
+        return apply_cleaning_operations(structured, operations).cleaned_text.split("\n\n")
+
+    @staticmethod
+    def _write(page, y, *lines, x=50, size=11.0):
+        for number, line in enumerate(lines):
+            page.insert_text((x, y + number * 13.5), line, fontsize=size)
+
+    def test_an_article_keeps_its_first_page_beside_a_copyright_line(self):
+        def draw(page, index):
+            if index:
+                self._write(page, 100, "Second page body.")
+                return
+            self._write(page, 80, "Abstract. This study looks at how people read aloud and",
+                        "what they remember of it afterwards in daily life.")
+            self._write(page, 200, "Introduction text that carries the argument of the paper",
+                        "and must be narrated in full to the listener.")
+            self._write(page, 520, "(c) The Author(s) 2021. All rights reserved.", size=8)
+            self._write(page, 540, "12 Example Street", size=8)
+            self._write(page, 560, "Published by Example Press. ISBN 978-0-00-000000-0", size=8)
+
+        self.assertEqual(self._clean(draw, pages=2), [
+            "Abstract. This study looks at how people read aloud and what they remember of it "
+            "afterwards in daily life.",
+            "Introduction text that carries the argument of the paper and must be narrated in full "
+            "to the listener.",
+            "Second page body.",
+        ])
+
+    def test_an_introduction_may_tell_when_the_book_was_published(self):
+        story = [
+            "The novel was first published in 1911 by a small house in the north, after six "
+            "others had refused it.",
+            "It was the best thing he ever wrote, and he knew it.",
+            "A second impression, printed in Leeds, sold rather better.",
+        ]
+
+        def draw(page, index):
+            if index == 2:
+                self._write(page, 60, "The novel was first published in 1911 by a small house in the",
+                            "north, after six others had refused it.")
+                self._write(page, 150, story[1])
+                self._write(page, 250, story[2])
+            else:
+                self._write(page, 100, *self.TOP)
+
+        self.assertEqual(self._clean(draw, pages=4)[2:5], story)
+
+    def test_a_contents_box_leaves_the_summary_below_it(self):
+        def draw(page, index):
+            if index:
+                self._write(page, 100, "Second page body.")
+                return
+            self._write(page, 60, "Contents", size=13)
+            self._write(page, 90, "1. Scope 2", "2. Method 2")
+            self._write(page, 220, "This report opens with a summary that the listener needs",
+                        "to hear before anything else is said about the work.")
+
+        self.assertEqual(self._clean(draw, pages=2), [
+            "This report opens with a summary that the listener needs to hear before anything else "
+            "is said about the work.",
+            "Second page body.",
+        ])
+
+    def test_a_contents_page_with_spaced_dots_still_goes(self):
+        def draw(page, index):
+            if index == 2:
+                self._write(page, 100, *self.TOP)
+                return
+            if index == 0:
+                self._write(page, 60, "Contents", size=13)
+            for number, title in enumerate(("The Mill", "The River and the Long Road", "The House")):
+                self._write(page, 100 + number * 40, f"{title} {'. ' * 40}{index * 10 + number + 101}", size=8)
+
+        self.assertEqual(self._clean(draw, pages=3), [" ".join(self.TOP)])
+
+    def test_a_speaker_on_top_of_two_pages_is_no_running_header(self):
+        def draw(page, index):
+            self._write(page, 50, "HAMLET")
+            self._write(page, 72, f"Speech number {index} begins here and goes on for a little while",
+                        "so that the page has some real text on it to read.")
+
+        self.assertEqual(self._clean(draw, pages=2)[::2], ["HAMLET", "HAMLET"])
+
+    def test_a_speaker_who_returns_on_a_few_pages_is_no_running_header(self):
+        def draw(page, index):
+            if index in {1, 6, 11, 15}:
+                self._write(page, 50, "HAMLET")
+            self._write(page, 72, *self.TOP)
+
+        self.assertEqual(self._clean(draw, pages=20).count("HAMLET"), 4)
+
+    def test_a_book_title_on_some_pages_in_body_type_still_goes(self):
+        def draw(page, index):
+            if index % 4 == 0:
+                self._write(page, 40, "naoroji: pioneer of indian nationalism")
+            self._write(page, 100, *self.TOP)
+
+        self.assertEqual(self._clean(draw, pages=20), [" ".join(self.TOP)] * 20)
+
+    def test_a_long_copyright_page_still_goes_as_a_whole(self):
+        def draw(page, index):
+            if index:
+                self._write(page, 100, *self.TOP)
+                return
+            self._write(page, 60, "ISBN 978-0-00-000000-0")
+            self._write(page, 100, "This work is subject to copyright. All rights are solely and",
+                        "exclusively licensed by the Publisher, whether the whole or part",
+                        "of the material is concerned, specifically the rights of",
+                        "translation, recitation and broadcasting.")
+            self._write(page, 220, "Copyright 2021 by the Author, Example City")
+
+        self.assertEqual(self._clean(draw, pages=2), [" ".join(self.TOP)])
+
+    def test_chapter_numerals_and_short_words_in_the_margin_stay(self):
+        lines = ["II", "did", "7", "mill"]
+
+        def draw(page, index):
+            self._write(page, 70, lines[index], x=200, size=12)
+            self._write(page, 150, *self.TOP)
+            self._write(page, 570, str(index + 31), x=200, size=11)
+
+        cleaned = self._clean(draw, pages=4)
+        self.assertEqual(cleaned[::2], lines)
+        self.assertEqual(len(cleaned), 8)
+
+    def test_headers_in_body_type_and_roman_page_numbers_still_go(self):
+        titles = ["THE RIVER", "THE MILL", "THE ROAD", "THE HOUSE", "THE LETTER"]
+        numerals = ["iii", "iv", "v", "vi", "vii"]
+
+        def draw(page, index):
+            self._write(page, 40, titles[index])
+            self._write(page, 100, *self.TOP)
+            self._write(page, 570, numerals[index], x=200)
+
+        self.assertEqual(self._clean(draw, pages=5), [" ".join(self.TOP)] * 5)
+
+    def test_a_centred_rule_between_two_scenes_starts_no_footnotes(self):
+        second = "The second scene begins in the morning when the post came."
+
+        def draw(page, _index):
+            self._write(page, 100, *self.TOP)
+            page.draw_line((168, 330), (252, 330), width=0.5)
+            self._write(page, 360, second)
+
+        self.assertEqual(self._clean(draw, remove_footnotes=True), [" ".join(self.TOP), second])
+
+    def test_notes_below_a_rule_go_when_asked(self):
+        for note, size in (("A note in smaller type.", 8.5), ("1 A note in body type.", 11)):
+            with self.subTest(note=note):
+                def draw(page, _index, note=note, size=size):
+                    self._write(page, 100, *self.TOP)
+                    page.draw_line((50, 480), (130, 480), width=0.5)
+                    self._write(page, 500, note, size=size)
+
+                self.assertEqual(self._clean(draw, remove_footnotes=True), [" ".join(self.TOP)])
+
+    def test_a_first_person_paragraph_runs_on_over_the_page_break(self):
+        for word in ("I", "We", "Did he say he"):
+            with self.subTest(word=word):
+                def draw(page, index, word=word):
+                    if index == 0:
+                        self._write(page, 100, *self.TOP)
+                        self._write(page, 470, f"{word} walked on through the long and narrow streets",
+                                    "until the lamps were lit and the shops had shut their",
+                                    "doors, and still could not decide whether to go back to the")
+                    else:
+                        self._write(page, 60, "house where the letters lay or to take the last train and",
+                                    "never see it again.")
+
+                self.assertEqual(self._clean(draw, pages=2)[1:], [
+                    f"{word} walked on through the long and narrow streets until the lamps were lit "
+                    "and the shops had shut their doors, and still could not decide whether to go "
+                    "back to the house where the letters lay or to take the last train and never see "
+                    "it again.",
+                ])
+
+    def test_a_small_paragraph_that_begins_with_i_is_not_removed_as_a_note(self):
+        letter = "I walked home and said nothing of it to anybody there."
+
+        def draw(page, _index):
+            self._write(page, 100, *self.TOP)
+            self._write(page, 500, letter, size=9.5)
+
+        self.assertEqual(self._clean(draw, remove_footnotes=True), [" ".join(self.TOP), letter])
+
+
 class PDFIngestionCacheTests(unittest.TestCase):
     def _write_native_pdf(self, path: Path) -> None:
         document = fitz.open()
