@@ -6,6 +6,7 @@ import errno
 import hashlib
 import json
 import logging
+import mimetypes
 import subprocess
 import sys
 import tempfile
@@ -17,9 +18,10 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
+import ebooklib.utils
 import pytest
 from flask.testing import FlaskClient
-from sqlalchemy import event, select
+from sqlalchemy import event, select, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 from werkzeug.test import TestResponse
@@ -301,16 +303,25 @@ def test_an_audiobook_file_is_audio_without_the_type_tables_of_the_system() -> N
     assert result.stdout.strip() == "['audio/mp4', 'audio/mp4', 'audio/ogg', 'audio/flac']"
 
 
-def test_an_m4b_export_is_stored_listed_and_served_as_audio(harness: Harness) -> None:
+def test_an_m4b_export_is_stored_listed_and_served_as_audio(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The first EPUB that EbookLib reads makes Python's table of types anew.
+    monkeypatch.setattr(mimetypes, "_db", mimetypes.MimeTypes())
+    monkeypatch.setattr(ebooklib.utils, "mimetype_initialised", False)
+    ebooklib.utils.guess_type("chapter.xhtml")
     path = harness.directory / "book.m4b"
     path.write_bytes(CONTENT)
     export = harness.artifacts.register(
         path, kind="m4b", role="export", session_id=harness.session_id
     )
     assert export.mime_type == "audio/mp4"
-    with harness.client.get(f"/api/v1/artifacts/{export.id}/content") as response:
-        assert response.status_code == 200
-        assert response.mimetype == "audio/mp4"
+    for stored in ("audio/mp4", None):  # Versions before 0.21.1 stored no type.
+        with harness.database.immediate_session() as session:
+            session.execute(update(Artifact).where(Artifact.id == export.id).values(mime_type=stored))
+        with harness.client.get(f"/api/v1/artifacts/{export.id}/content") as response:
+            assert response.status_code == 200
+            assert response.mimetype == "audio/mp4"
 
 
 @pytest.mark.parametrize("route", ("content", "waveform"))

@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
-import mimetypes
 import os
 import re
 import shutil
@@ -31,6 +30,7 @@ from .access.upload_policy import (
 )
 from .artifacts import ArtifactService
 from .database import Database
+from .media_types import media_type
 from .models import UploadSessionRecord, utcnow
 from .source_library import SourceLibraryService
 from .upload_activity import UploadBusy, require_writable_upload_owner, upload_activity
@@ -455,7 +455,7 @@ class ChunkUploadService:
                 prepared = replace(
                     self.artifacts.prepare_registration(assembled, calculate_hash=False),
                     relative_path=destination.relative_to(self.paths.root).as_posix(),
-                    mime_type=mimetypes.guess_type(destination.name)[0],
+                    mime_type=media_type(destination.name),
                 )
                 with self.database.immediate_session() as session:
                     current = self._current(

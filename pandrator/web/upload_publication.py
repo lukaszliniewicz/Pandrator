@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import errno
 import logging
-import mimetypes
 import os
 import uuid
 from dataclasses import replace
@@ -17,6 +16,7 @@ from pandrator.runtime import DataPaths
 from .access.upload_policy import require_upload_creation_access
 from .artifacts import ArtifactService, sha256_file
 from .database import Database
+from .media_types import media_type
 from .models import SourceRecord
 from .source_library import SourceLibraryService
 from .upload_activity import require_writable_upload_owner, upload_activity
@@ -57,7 +57,7 @@ def publish_multipart_upload(
     prepared = replace(
         artifacts.prepare_registration(temporary, calculate_hash=False),
         relative_path=destination.relative_to(paths.root).as_posix(),
-        mime_type=mimetypes.guess_type(filename)[0],
+        mime_type=media_type(filename),
         content_hash=digest,
     )
     staged = temporary.lstat()
