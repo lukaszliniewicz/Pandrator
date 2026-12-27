@@ -101,6 +101,58 @@ _MODEL_LIFECYCLE: dict[tuple[str, str], dict[str, Any]] = {
         ],
         "migration_kind": "tts_model",
     },
+    ("vertex_ai", "gemini-2.5-flash-lite-preview-tts"): {
+        "provider_id": "vertex_ai",
+        "model_id": "gemini-2.5-flash-lite-preview-tts",
+        "status": "deprecated",
+        "reviewed_on": "2026-12-27",
+        "source_url": "https://docs.cloud.google.com/text-to-speech/docs/gemini-tts",
+        "shutdown_date": "2027-01-28",
+        "replacement_model_ids": [
+            "gemini-3.8-flash-tts",
+            "gemini-3.8-flash-lite-tts",
+        ],
+        "migration_kind": "tts_model",
+    },
+    ("vertex_ai", "gemini-3.1-flash-tts-preview"): {
+        "provider_id": "vertex_ai",
+        "model_id": "gemini-3.1-flash-tts-preview",
+        "status": "deprecated",
+        "reviewed_on": "2026-12-27",
+        "source_url": "https://docs.cloud.google.com/text-to-speech/docs/gemini-tts",
+        "shutdown_date": "2027-02-28",
+        "replacement_model_ids": [
+            "gemini-3.8-flash-tts",
+            "gemini-3.8-flash-lite-tts",
+        ],
+        "migration_kind": "tts_model",
+    },
+    ("vertex_ai", "gemini-2.5-flash-tts"): {
+        "provider_id": "vertex_ai",
+        "model_id": "gemini-2.5-flash-tts",
+        "status": "deprecated",
+        "reviewed_on": "2026-12-27",
+        "source_url": "https://docs.cloud.google.com/text-to-speech/docs/gemini-tts",
+        "shutdown_date": "2027-06-15",
+        "replacement_model_ids": [
+            "gemini-3.8-flash-tts",
+            "gemini-3.8-flash-lite-tts",
+        ],
+        "migration_kind": "tts_model",
+    },
+    ("vertex_ai", "gemini-2.5-pro-tts"): {
+        "provider_id": "vertex_ai",
+        "model_id": "gemini-2.5-pro-tts",
+        "status": "deprecated",
+        "reviewed_on": "2026-12-27",
+        "source_url": "https://docs.cloud.google.com/text-to-speech/docs/gemini-tts",
+        "shutdown_date": "2027-06-15",
+        "replacement_model_ids": [
+            "gemini-3.8-flash-tts",
+            "gemini-3.8-flash-lite-tts",
+        ],
+        "migration_kind": "tts_model",
+    },
     ("elevenlabs", "eleven_turbo_v2"): {
         "provider_id": "elevenlabs",
         "model_id": "eleven_turbo_v2",
@@ -122,11 +174,17 @@ _MODEL_LIFECYCLE: dict[tuple[str, str], dict[str, Any]] = {
 }
 
 
-_PROVIDER_NAMES = {"openai": "OpenAI", "gemini": "Google", "elevenlabs": "ElevenLabs"}
+_PROVIDER_NAMES = {
+    "openai": "OpenAI",
+    "gemini": "Google",
+    "vertex_ai": "Google",
+    "elevenlabs": "ElevenLabs",
+}
 # Regional addresses are subdomains of these.
 _PROVIDER_HOSTS = {
     "api.openai.com": "openai",
     "generativelanguage.googleapis.com": "gemini",
+    "aiplatform.googleapis.com": "vertex_ai",
     "elevenlabs.io": "elevenlabs",
 }
 

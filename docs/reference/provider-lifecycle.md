@@ -17,14 +17,17 @@ support.
 | Provider | Affected model IDs | Shutdown |
 | --- | --- | --- |
 | Gemini API | `gemini-2.5-flash-preview-tts`, `gemini-2.5-pro-preview-tts`, `gemini-3.1-flash-tts-preview` | 30 January 2027 at the earliest |
+| Vertex AI | `gemini-2.5-flash-lite-preview-tts` | 28 January 2027 |
+| Vertex AI | `gemini-3.1-flash-tts-preview` | 28 February 2027 |
+| Vertex AI | `gemini-2.5-flash-tts`, `gemini-2.5-pro-tts` | 15 June 2027 |
 | OpenAI API | `tts-1`, `tts-1-hd`, `gpt-4o-mini-tts`, `gpt-4o-mini-tts-2025-03-20`, `gpt-4o-mini-tts-2025-12-15` | 6 January 2027 |
 | ElevenLabs | `eleven_turbo_v2`, `eleven_turbo_v2_5` | Deprecated; no exact shutdown date is listed |
 
 Google recommends `gemini-3.8-flash-tts` or `gemini-3.8-flash-lite-tts` for the
-listed Gemini API models. Both are registered in Pandrator. Select a replacement
+listed Google models. Both are registered in Pandrator. Select a replacement
 and an appropriate voice, try a short passage, and listen before continuing a
-long project. These Gemini API dates do not establish retirement dates for
-different Vertex or Cloud Text-to-Speech model IDs.
+long project. The Gemini API and Vertex AI have dates of their own, also for a
+model that both offer.
 [Google lifecycle information](https://ai.google.dev/gemini-api/docs/deprecations).
 
 After 6 January 2027 OpenAI has no model for its Speech API, and it has not

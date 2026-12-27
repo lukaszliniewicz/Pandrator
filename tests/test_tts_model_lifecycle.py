@@ -112,7 +112,8 @@ def test_the_warning_names_the_date_and_what_the_provider_offers(on):
             {"service": "gemini", "model": "gemini-2.5-flash-tts"},
             "gemini-2.5-flash-preview-tts",
         ),
-        ({"service": "vertex_ai", "model": "gemini-2.5-flash-tts"}, None),
+        ({"service": "vertex_ai", "model": "gemini-2.5-flash-tts"}, "gemini-2.5-flash-tts"),
+        ({"service": "vertex_ai", "model": "gemini-3.8-flash-tts"}, None),
         ({"service": "kokoro", "model": "tts-1"}, None),
         (
             {
@@ -290,3 +291,15 @@ def test_gemini_preview_tts_dates_are_the_earliest_possible(on, day, status):
         assert "30 January 2027" in warning
         assert "earliest" in warning
         assert "17 November" not in warning
+
+
+def test_vertex_has_its_own_dates_for_a_model_that_gemini_offers_too(on):
+    on(2027, 2, 1)
+    vertex = model_lifecycle("vertex_ai", "gemini-3.1-flash-tts-preview")
+    gemini = model_lifecycle("gemini", "gemini-3.1-flash-tts-preview")
+    assert vertex is not None and gemini is not None
+    assert (vertex["status"], gemini["status"]) == ("deprecated", "shut_down")
+    assert (
+        "Google will shut gemini-3.1-flash-tts-preview down on 28 February 2027. "
+        in str(lifecycle_warning(vertex))
+    )
