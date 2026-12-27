@@ -365,9 +365,11 @@ def _previous_launcher_kept(
         except BaseException:
             with contextlib.suppress(OSError):
                 if _is_same_launcher(destination, size=size, digest=digest):
-                    _replace_launcher(kept, destination)
+                    # The record first: if this ends in between, it names the
+                    # older version, and the next start installs both again.
                     if metadata.read_bytes() != kept_record.read_bytes():
                         os.replace(kept_record, metadata)
+                    _replace_launcher(kept, destination)
             raise
     finally:
         # Windows keeps a launcher that runs; a later install deletes it.

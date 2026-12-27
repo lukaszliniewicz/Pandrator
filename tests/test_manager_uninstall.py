@@ -1634,6 +1634,11 @@ class ManagerUninstallTests(unittest.TestCase):
         failed = self.application.store.get_operation(operation.id)
         self.assertEqual(failed.state, OperationState.FAILED)
         self.assertIn(str(export.resolve()), failed.error_message or "")
+        again = self.application.retry_plan(failed.id)
+        self.assertEqual(
+            again.impacts["uninstall"]["export_data"],
+            str(export.resolve().with_name("rollback-export-2.zip")),
+        )
         restored_service = {
             service.id: service
             for service in self.application.store.list_services()

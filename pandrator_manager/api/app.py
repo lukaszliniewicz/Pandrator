@@ -1868,14 +1868,21 @@ def create_api(
                 logging.exception(
                     "Could not restore the previous network configuration"
                 )
+            specs_restored = True
             if application_installed:
                 try:
-                    refresh_application_specs()
+                    # A worker that did not end keeps its own. It listens
+                    # nowhere, and must not leave the API on the new address.
+                    still_running = running_application_services()
+                    for specification in application_runtime_specs():
+                        if specification.service_id not in still_running:
+                            supervisor.replace_spec(specification)
                 except Exception:
+                    specs_restored = False
                     logging.exception(
                         "Could not restore the previous Pandrator network spec"
                     )
-            if was_running:
+            if was_running and specs_restored:
                 # Start what was running again, on the access it had before.
                 try:
                     start_again(running_before)

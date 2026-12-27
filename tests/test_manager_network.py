@@ -607,6 +607,52 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
         saved = load_network_configuration(self.application.context.layout)
         self.assertEqual(18197, saved.application.port)
 
+    def test_a_worker_that_does_not_end_does_not_keep_the_new_address(self):
+        worker = PANDRATOR_WORKER_SERVICES[0]
+        running = {PANDRATOR_API_SERVICE, worker, PANDRATOR_MCP_SERVICE}
+        real_start, real_stop = _FakeSupervisor.start, _FakeSupervisor.stop
+        failures = [RuntimeError("the port is taken")]
+        given, addresses = [], []
+
+        def specs(_layout, *, exposure, preferences):
+            return [
+                SimpleNamespace(
+                    service_id=service_id, executable=__file__, port=exposure.port
+                )
+                for service_id in _PANDRATOR_SERVICES
+            ]
+
+        def start(supervisor, service_id, cancellation=None):
+            if service_id == PANDRATOR_MCP_SERVICE and failures:
+                raise failures.pop()
+            if service_id == PANDRATOR_API_SERVICE:
+                addresses.append(given[-1])
+            real_start(supervisor, service_id, cancellation)
+
+        def stop(supervisor, service_id):
+            if service_id == worker and ("start", worker) in supervisor.calls:
+                raise RuntimeError("it does not end")
+            real_stop(supervisor, service_id)
+
+        def replace_spec(supervisor, specification):
+            self.assertNotIn(specification.service_id, supervisor.running)
+            if specification.service_id == PANDRATOR_API_SERVICE:
+                given.append(specification.port)
+
+        with (
+            mock.patch.object(api_module, "pandrator_runtime_specs", specs),
+            mock.patch.object(_FakeSupervisor, "start", start),
+            mock.patch.object(_FakeSupervisor, "stop", stop),
+            mock.patch.object(_FakeSupervisor, "replace_spec", replace_spec),
+        ):
+            response = self._change(running)
+
+        self.assertEqual(409, response.status_code)
+        saved = load_network_configuration(self.application.context.layout)
+        self.assertNotEqual(18197, saved.application.port)
+        self.assertEqual([18197, saved.application.port], addresses)
+        self.assertEqual(running, self.supervisor.running)
+
     def test_failed_change_starts_again_what_was_running_on_the_old_access(self):
         real_save = api_module.save_network_configuration
         attempts = []
