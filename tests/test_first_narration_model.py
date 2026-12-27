@@ -13,6 +13,7 @@ import threading
 import wave
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -512,6 +513,18 @@ def test_the_audition_chooses_as_the_narration_does(studio):
     studio.work()
     assert studio.engine.spoken[-1]["model"] == KOKORO
     assert studio.engine.spoken[-1]["voice"] == "af_heart"
+
+
+def test_the_audition_of_another_workspace_asks_no_manager(studio, monkeypatch):
+    asked = []
+    catalogue = studio.services["tts_catalogue"]
+    monkeypatch.setattr(catalogue.manager_bridge, "inventory", lambda: asked.append(1) or {})
+    monkeypatch.setattr(
+        "pandrator.web.tts_catalogue_service.credential_namespace",
+        lambda *_args: SimpleNamespace(legacy_host_access=False),
+    )
+    assert catalogue.audition_model("audio_cpp", has_voice=False) is None
+    assert asked == []
 
 
 @pytest.mark.parametrize(

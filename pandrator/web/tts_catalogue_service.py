@@ -1459,13 +1459,15 @@ class TtsCatalogueService:
         if chosen and normalize_service_id(named) == "audio_cpp":
             # The workspace names one, as a narration would find.
             return chosen
+        with self.database.snapshot_session() as session:
+            scope_id = settings_workspace_id(session, workspace_id=workspace_id)
+            if not credential_namespace(session, scope_id).legacy_host_access:
+                # Only the owner's own workspace may use the managed services.
+                return None
         installed = installed_speech_models(self.manager_bridge)
         if installed is None:
             return None
         with self.database.snapshot_session() as session:
-            scope_id = settings_workspace_id(session, workspace_id=workspace_id)
-            if not credential_namespace(session, scope_id).legacy_host_access:
-                return None
             voices = service.get("default_voices")
             return choose_installed_model(
                 installed,
