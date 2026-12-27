@@ -1860,7 +1860,10 @@ class PDFKeepsTextTests(unittest.TestCase):
                 path, pdf_config=PDFIngestionConfig(ocr_mode="off")
             )
         operations = propose_deterministic_operations(structured, **options)
-        return apply_cleaning_operations(structured, operations).cleaned_text.split("\n\n")
+        cleaned = apply_cleaning_operations(
+            structured, operations, trusted_operations=len(operations)
+        )
+        return cleaned.cleaned_text.split("\n\n")
 
     @staticmethod
     def _write(page, y, *lines, x=50, size=11.0):
@@ -2595,7 +2598,22 @@ class SourceWithoutTextTests(unittest.TestCase):
             ):
                 self._clean(source, **settings)
 
-    def test_a_model_that_removes_everything_fails_and_keeps_its_audit(self):
+    def test_rules_that_remove_everything_are_named(self):
+        path = self.paths.uploads / "words.pdf"
+        document = fitz.open()
+        document.new_page().insert_text((72, 100), "Only this line is in the book.")
+        document.save(path)
+        document.close()
+
+        def everything(document, **_options):
+            return [{"op": "delete_blocks", "block_ids": [block.block_id for block in document.blocks]}]
+
+        with patch(
+            "pandrator.logic.source_cleaning.propose_deterministic_operations", side_effect=everything
+        ), self.assertRaisesRegex(ValueError, "removed all the text of words.pdf"):
+            self._clean(self._register(path))
+
+    def test_a_model_may_not_remove_everything_and_its_audit_is_kept(self):
         from pandrator.logic.source_cleaning.models import PipelineResult
 
         path = self.paths.uploads / "book.txt"
@@ -2614,8 +2632,9 @@ class SourceWithoutTextTests(unittest.TestCase):
             "pandrator.web.provider_settings.build_llm_settings", return_value=(None, "openai/test")
         ), patch(
             "pandrator.logic.source_cleaning.run_cleaning_pipeline", side_effect=remove_all
-        ), self.assertRaisesRegex(ValueError, "removed all the text of book.txt"):
-            self._clean(source, agentic=True)
+        ):
+            text = self._clean(source, agentic=True)[0]
+        self.assertIn("A beginning.", text)
         self.assertTrue(any((self.project_dir / "source_cleaning").iterdir()))
 
 
