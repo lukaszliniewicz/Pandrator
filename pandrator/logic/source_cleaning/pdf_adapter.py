@@ -17,6 +17,7 @@ from .pdf_cache import _load_cached_document as _load_cached_document
 from .pdf_cache import _provenance_fingerprint as _provenance_fingerprint
 from .pdf_cache import _source_fingerprint as _source_fingerprint
 from .pdf_cache import _write_json as _write_json
+from .pdf_cache import has_ocr_errors as has_ocr_errors
 from .pdf_native_layout import _CHAPTER_RE as _CHAPTER_RE
 from .pdf_native_layout import _MAJOR_SECTION_RE as _MAJOR_SECTION_RE
 from .pdf_native_layout import _NUMBERED_HEADING_RE as _NUMBERED_HEADING_RE
@@ -261,6 +262,8 @@ def build_source_document(
                 f"Could not read PyCropPDF provenance manifest: {error}"
             )
     engine = ocr_engine or PaddleOCRMediumEngine()
+    missing_ocr: ImportError | None = None
+    pages_without_ocr: list[int] = []
     pdf = fitz.open(normalized_path)
     line_number = 1
     source_index = 0
@@ -279,7 +282,11 @@ def build_source_document(
             source_method = "native"
             ocr_report: dict[str, Any] | None = None
             lines = native_lines
-            if use_ocr:
+            if use_ocr and missing_ocr is not None:
+                source_method = "native_fallback"
+                ocr_report = {"error": f"{type(missing_ocr).__name__}: {missing_ocr}"}
+                pages_without_ocr.append(page_index + 1)
+            elif use_ocr:
                 source_method = "ocr"
                 try:
                     _emit(
@@ -289,6 +296,18 @@ def build_source_document(
                     lines, ocr_report = engine.recognize(
                         page, resolved.ocr_language, resolved.ocr_dpi
                     )
+                    if _native_text_is_better(native_lines, lines, diagnostics):
+                        source_method = "native"
+                        lines = native_lines
+                        ocr_report = {**(ocr_report or {}), "retained_native_text": True}
+                except ImportError as error:
+                    # The same on every page, so say it once and go on without.
+                    _emit(progress_callback, "Text recognition (OCR) is not installed...")
+                    missing_ocr = error
+                    source_method = "native_fallback"
+                    lines = native_lines
+                    ocr_report = {"error": f"{type(error).__name__}: {error}"}
+                    pages_without_ocr.append(page_index + 1)
                 except Exception as error:  # noqa: BLE001 - OCR backends expose varied failures
                     document.warnings.append(
                         f"OCR failed on page {page_index + 1}; retained native extraction: {error}"
@@ -348,6 +367,13 @@ def build_source_document(
     finally:
         pdf.close()
 
+    if missing_ocr is not None:
+        document.warnings.append(
+            "Text recognition (OCR) is not installed, so these pages were left as they are: "
+            f"{', '.join(map(str, pages_without_ocr))} "
+            f"(retained native extraction; {missing_ocr})."
+        )
+
     _emit(progress_callback, "Analyzing PDF structure and layout...")
     _annotate_structural_roles(document)
     _annotate_layout_continuations(document)
@@ -391,12 +417,31 @@ def build_source_document(
     if cache_path:
         _emit(progress_callback, "Saving structured PDF ingestion cache...")
         os.makedirs(artifact_dir or "", exist_ok=True)
-        _write_json(cache_path, document.to_dict())
+        if not has_ocr_errors(document):
+            # A failure is not kept: OCR may work the next time.
+            _write_json(cache_path, document.to_dict())
         _write_json(
             os.path.join(artifact_dir or "", "ingestion_report.json"),
             document.attributes.get("pdf_ingestion", {}),
         )
     return document
+
+
+def _native_text_is_better(
+    native_lines: list[dict[str, Any]],
+    ocr_lines: list[dict[str, Any]],
+    diagnostics: dict[str, Any],
+) -> bool:
+    """Keep the text of the file where recognition found less than it holds."""
+    native = sum(char.isalnum() for line in native_lines for char in line["text"])
+    recognized = sum(char.isalnum() for line in ocr_lines for char in line["text"])
+    if not recognized:
+        return native > 0
+    # Damaged text may be longer than what the page really says.
+    return (
+        diagnostics["decision_reasons"] == ["too_little_native_text"]
+        and recognized < native
+    )
 
 
 def propose_deterministic_operations(

@@ -33,6 +33,14 @@ class PDFIngestionConfig:
         )
 
 
+def has_ocr_errors(document: SourceDocument) -> bool:
+    """Whether text recognition failed on any page of this extraction."""
+    return any(
+        isinstance(page.get("ocr"), dict) and page["ocr"].get("error")
+        for page in document.attributes.get("pdf_ingestion", {}).get("pages", [])
+    )
+
+
 def _load_cached_document(
     cache_path: str, source_fingerprint: dict[str, Any], config: PDFIngestionConfig
 ) -> SourceDocument | None:
@@ -50,6 +58,8 @@ def _load_cached_document(
         if ingestion.get("source_fingerprint") != source_fingerprint:
             return None
         if ingestion.get("config") != asdict(config):
+            return None
+        if has_ocr_errors(document):
             return None
         return document
     except (OSError, ValueError, TypeError):

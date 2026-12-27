@@ -134,9 +134,15 @@ substantive text that genuinely disappeared.
 
 Automatic OCR considers native character volume, suspicious one-token line
 patterns, replacement/bad-character ratios, and related page diagnostics.
+A page with little text is recognised only when it holds an image or a drawing,
+so blank pages and dedications are left alone, and the native text stays when
+recognition finds less.
+
 OCR runs page by page through the lazy CPU ONNX PaddleOCR integration. If OCR
 fails for one page and usable native text exists, Pandrator records a warning
-and retains the native extraction instead of discarding the page.
+and retains the native extraction instead of discarding the page. An extraction
+with a failed page is not cached, so the next run tries again. When a source
+gives no text at all, the cleaning job fails and says why.
 
 Use **Automatic** first. Use **Always OCR** for an image-only scan or a PDF with
 a consistently useless hidden text layer. Use **Never OCR** when native text is

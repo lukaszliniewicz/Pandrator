@@ -3,8 +3,10 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pymupdf as fitz
 
@@ -2361,3 +2363,169 @@ class PDFIngestionCacheTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SourceWithoutTextTests(unittest.TestCase):
+    """A source that gives no text is an error with a reason, through ``clean_source``."""
+
+    def setUp(self):
+        from pandrator.web.database import Database
+        from pandrator.web.sessions import SessionService
+        from pandrator.web.workflow_handlers import WorkflowHandlers
+        from tests.web_test_support import prepare_web_test_data_root
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.paths = prepare_web_test_data_root(directory.name)
+        self.database = Database(self.paths.database)
+        self.addCleanup(self.database.dispose)
+        self.handlers = WorkflowHandlers(self.database, self.paths)
+        self.project = SessionService(self.database).create("Scan")
+        self.project_dir = self.paths.sessions / self.project.storage_key
+        self.project_dir.mkdir()
+
+    def _register(self, path):
+        from pandrator.web.artifacts import ArtifactService
+
+        return ArtifactService(self.database, self.paths).register(
+            path, kind="source", role="upload", session_id=self.project.id
+        )
+
+    def _clean(self, source, **settings):
+        result = self.handlers.clean_source(
+            {
+                "session_id": self.project.id,
+                "source_artifact_id": source.id,
+                "settings": settings,
+            },
+            lambda *_args: None,
+            threading.Event(),
+        )
+        text = self.paths.managed_path(result["path"]).read_text(encoding="utf-8")
+        return text, result["report"]
+
+    def _scan(self, *, text_page=False, pages=1):
+        path = self.paths.uploads / "scan.pdf"
+        with fitz.open() as pdf:
+            picture = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 60, 80))
+            picture.clear_with(200)
+            for _index in range(pages):
+                page = pdf.new_page()
+                page.insert_image(page.rect, pixmap=picture)
+            if text_page:
+                pdf.new_page().insert_text((72, 110), "A printed page with a text layer of its own.")
+            pdf.save(path)
+        return self._register(path)
+
+    def _without_ocr(self):
+        error = ModuleNotFoundError("No module named 'paddleocr'", name="paddleocr")
+        return patch(
+            "pandrator.logic.source_cleaning.pdf_adapter.importlib.import_module", side_effect=error
+        )
+
+    def _with_ocr(self):
+        return patch(
+            "pandrator.logic.source_cleaning.pdf_adapter.PaddleOCRMediumEngine.recognize",
+            side_effect=_FakeOCREngine().recognize,
+        )
+
+    def test_a_scan_without_ocr_fails_and_works_once_ocr_is_there(self):
+        source = self._scan()
+        with self._without_ocr(), self.assertRaisesRegex(
+            ValueError, r"text recognition \(OCR\) is not installed\. Install PaddleOCR"
+        ):
+            self._clean(source)
+        with self._with_ocr() as recognize:
+            text, _report = self._clean(source)
+            self.assertIn("OCR narration begins here.", text)
+            recognize.assert_called_once()
+            # What worked is remembered.
+            self._clean(source)
+            recognize.assert_called_once()
+
+    def test_a_failed_recognition_is_named_and_tried_again(self):
+        source = self._scan()
+        with patch(
+            "pandrator.logic.source_cleaning.pdf_adapter.PaddleOCRMediumEngine.recognize",
+            side_effect=OSError("the models could not be downloaded"),
+        ), self.assertRaisesRegex(ValueError, "the models could not be downloaded"):
+            self._clean(source)
+        with self._with_ocr():
+            self.assertIn("OCR narration begins here.", self._clean(source)[0])
+
+    def test_a_switched_off_recognition_is_named(self):
+        with self.assertRaisesRegex(ValueError, "switched off"):
+            self._clean(self._scan(), pdf_ocr_mode="off")
+
+    def test_pages_that_were_not_read_are_in_the_report(self):
+        source = self._scan(text_page=True, pages=3)
+        with self._without_ocr() as load:
+            text, report = self._clean(source)
+        self.assertEqual(text, "A printed page with a text layer of its own.")
+        load.assert_called_once_with("paddleocr")
+        self.assertEqual(len(report["warnings"]), 1)
+        self.assertIn("not installed", report["warnings"][0])
+        self.assertIn("1, 2, 3", report["warnings"][0])
+
+    def test_a_printed_book_with_blank_and_short_pages_asks_for_no_ocr(self):
+        path = self.paths.uploads / "book.pdf"
+        with fitz.open() as pdf:
+            pdf.new_page()
+            pdf.new_page().insert_text((72, 200), "For Anna")
+            pdf.new_page().insert_text((72, 110), "The first page of the book has enough text on it.")
+            pdf.save(path)
+        with self._with_ocr() as recognize:
+            text, report = self._clean(self._register(path))
+        recognize.assert_not_called()
+        self.assertEqual(text, "For Anna\n\nThe first page of the book has enough text on it.")
+        self.assertNotIn("warnings", report)
+
+    def test_short_text_beside_a_picture_survives_an_ocr_that_finds_less(self):
+        path = self.paths.uploads / "part.pdf"
+        with fitz.open() as pdf:
+            page = pdf.new_page()
+            page.draw_line((72, 220), (200, 220))
+            page.insert_text((72, 200), "Part One: The River")
+            pdf.save(path)
+        source = self._register(path)
+        for found in ([], [{"text": "Part", "bbox": [72, 190, 90, 202], "font_size": 11}]):
+            with self.subTest(found=found), patch(
+                "pandrator.logic.source_cleaning.pdf_adapter.PaddleOCRMediumEngine.recognize",
+                return_value=(found, {"engine": "fake"}),
+            ) as recognize:
+                text, _report = self._clean(source, pdf_ocr_dpi=200 + len(found))
+                recognize.assert_called_once()
+                self.assertIn("Part One: The River", text)
+
+    def test_an_empty_text_file_fails_with_a_reason(self):
+        path = self.paths.uploads / "empty.txt"
+        path.write_text(" \n\n", encoding="utf-8")
+        source = self._register(path)
+        for settings in ({}, {"agentic": True}):
+            with self.subTest(settings=settings), self.assertRaisesRegex(
+                ValueError, r"empty\.txt holds no text"
+            ):
+                self._clean(source, **settings)
+
+    def test_a_model_that_removes_everything_fails_and_keeps_its_audit(self):
+        from pandrator.logic.source_cleaning.models import PipelineResult
+
+        path = self.paths.uploads / "book.txt"
+        path.write_text("Chapter One\n\nA beginning.", encoding="utf-8")
+        source = self._register(path)
+
+        def remove_all(document, **_options):
+            return PipelineResult(all_operations=[{
+                "op": "delete_blocks",
+                "block_ids": [block.block_id for block in document.blocks],
+                "reason": "all of it",
+                "confidence": 1.0,
+            }])
+
+        with patch(
+            "pandrator.web.provider_settings.build_llm_settings", return_value=(None, "openai/test")
+        ), patch(
+            "pandrator.logic.source_cleaning.run_cleaning_pipeline", side_effect=remove_all
+        ), self.assertRaisesRegex(ValueError, "removed all the text of book.txt"):
+            self._clean(source, agentic=True)
+        self.assertTrue(any((self.project_dir / "source_cleaning").iterdir()))

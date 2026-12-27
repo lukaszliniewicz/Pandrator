@@ -77,6 +77,43 @@ def _load_source(
         return row.id, path
 
 
+def _why_empty(filename: str, baseline_text: str, document: Any | None) -> str:
+    """Say why cleaning left nothing to narrate, and what the person can do."""
+    if baseline_text.strip():
+        return (
+            f"Cleaning removed all the text of {filename}. Switch off some of the options that "
+            "remove text, then clean the source again."
+        )
+    ingestion = document.attributes.get("pdf_ingestion") if document is not None else None
+    if not ingestion:
+        return f"{filename} holds no text that Pandrator could read. Choose another file."
+    opening = f"{filename} has no text of its own, its pages are probably pictures"
+    if ingestion.get("config", {}).get("ocr_mode") == "off":
+        return (
+            f"{opening}, and text recognition (OCR) is switched off. Set PDF OCR to automatic, "
+            "then clean the source again."
+        )
+    errors = [
+        str(page["ocr"]["error"])
+        for page in ingestion.get("pages", [])
+        if isinstance(page.get("ocr"), dict) and page["ocr"].get("error")
+    ]
+    if any(error.startswith(("ModuleNotFoundError", "ImportError")) for error in errors):
+        return (
+            f"{opening}, and text recognition (OCR) is not installed. Install PaddleOCR for "
+            "Pandrator and clean the source again, or use a PDF with text in it."
+        )
+    if errors:
+        return (
+            f"{opening}, and text recognition (OCR) failed: {errors[0]}. "
+            "Clean the source again to try once more."
+        )
+    return (
+        f"Pandrator found no text in {filename}, and text recognition (OCR) found none on its "
+        "pages either. Choose another file."
+    )
+
+
 def clean_source(
     context: SourceWorkflowContext,
     payload: dict[str, Any],
@@ -128,6 +165,8 @@ def clean_source(
                 .values(status="running", updated_at=utcnow())
             )
     from pandrator.logic import file_handler, source_cleaning
+    from pandrator.logic.source_cleaning.models import SourceDocument
+    from pandrator.logic.source_cleaning.pdf_cache import has_ocr_errors
 
     original_progress = progress
 
@@ -175,6 +214,7 @@ def clean_source(
     )
     deterministic_operations: list[dict[str, Any]] = []
     baseline_text = ""
+    pdf_document: Any | None = None
     progress(0.05, "Extracting source text")
     extension = source_path.suffix.lower()
     if extension == ".txt":
@@ -202,6 +242,7 @@ def clean_source(
             progress_callback=extraction_progress,
         )
         prove()
+        pdf_document = document
         deterministic_operations = source_cleaning.propose_deterministic_operations(
             document,
             remove_footnotes=bool(settings.get("remove_footnotes", False)),
@@ -229,8 +270,11 @@ def clean_source(
         return {}
     progress(0.38, "Source extraction complete")
     extraction = "deterministic"
-    report: dict[str, Any] = {}
-    if bool(settings.get("agentic", False)):
+    source_warnings = list(pdf_document.warnings) if pdf_document is not None else []
+    report: dict[str, Any] = {"warnings": source_warnings} if source_warnings else {}
+    validation_errors: list[str] = []
+    # Without any text there is nothing for a model to clean.
+    if baseline_text.strip() and bool(settings.get("agentic", False)):
         from .provider_settings import build_llm_settings
 
         progress(0.4, "Building source-cleaning index")
@@ -243,16 +287,21 @@ def clean_source(
             prove()
             deterministic_operations = source_cleaning.propose_embedded_chapter_operations(document)
         elif extension == ".pdf":
-            ingestion_dir = session_dir() / "source_ingestion"
-            extraction_progress = fraction(0.4, 0.45)
-            prove()
-            document = source_cleaning.build_source_document(
-                str(source_path),
-                pdf_config=pdf_config,
-                artifact_dir=str(ingestion_dir),
-                progress_callback=extraction_progress,
-            )
-            prove()
+            if pdf_document is not None and has_ocr_errors(pdf_document):
+                # An extraction with a failure is not cached. Take a copy
+                # rather than recognizing every page a second time.
+                document = SourceDocument.from_dict(pdf_document.to_dict())
+            else:
+                ingestion_dir = session_dir() / "source_ingestion"
+                extraction_progress = fraction(0.4, 0.45)
+                prove()
+                document = source_cleaning.build_source_document(
+                    str(source_path),
+                    pdf_config=pdf_config,
+                    artifact_dir=str(ingestion_dir),
+                    progress_callback=extraction_progress,
+                )
+                prove()
         else:
             from pandrator.logic.source_cleaning.pdf_text_adapter import (
                 build_source_document_from_text,
@@ -343,8 +392,12 @@ def clean_source(
             **cleaning_result.report,
             "pipeline": pipeline.to_dict(),
             "validation": validation.to_dict(),
-            "warnings": pipeline.warnings + validation.warnings + cleaning_result.warnings,
+            "warnings": source_warnings
+            + pipeline.warnings
+            + validation.warnings
+            + cleaning_result.warnings,
         }
+        validation_errors = list(validation.errors)
         audit_dir = session_dir() / "source_cleaning"
         prove()
         source_cleaning.write_cleaning_artifacts(
@@ -379,6 +432,13 @@ def clean_source(
                 bind_usage_ownership(session, event)
                 session.add(event)
         extraction = "agentic"
+    if not cleaned_text.strip():
+        raise ValueError(_why_empty(source_path.name, baseline_text, pdf_document))
+    if validation_errors:
+        raise ValueError(
+            f"The cleaned text of {source_path.name} did not pass the check: "
+            f"{' '.join(validation_errors)} Clean the source again."
+        )
     progress(0.93, "Saving source-cleaning artifacts")
     comparison_dir = session_dir() / "source_cleaning"
     prove()
