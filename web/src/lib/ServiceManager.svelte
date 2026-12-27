@@ -27,6 +27,16 @@
     TtsService,
     TtsSettingsValue
   } from './api-models';
+  import {
+    connectionModeRecord,
+    discoveredRecordFrom,
+    profileRecord,
+    recordById,
+    recordFrom,
+    removeRecord,
+    replacedDiscoveryRecord,
+    saveRecord
+  } from './tts-service-records';
   import SettingField from './SettingField.svelte';
   import ParameterLabel from './ParameterLabel.svelte';
   import { numberPresentation, settingLabel } from './settings-fields';
@@ -227,87 +237,8 @@
     await load();
   }
 
-  function recordFrom(
-    candidate: Partial<TtsService>,
-    existing: Partial<TtsService> = {}
-  ): TtsService {
-    const id =
-      existing.id ??
-      candidate.id ??
-      String(candidate.name ?? 'service')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '_');
-    return {
-      ...existing,
-      id,
-      name: candidate.name ?? existing.name ?? id,
-      kind: candidate.kind,
-      api_base: candidate.api_base,
-      provider: candidate.provider,
-      adapter: candidate.adapter,
-      profile_id: candidate.profile_id ?? existing.profile_id,
-      speech_path: candidate.speech_path,
-      models_path: candidate.models_path,
-      voices_path: candidate.voices_path,
-      request_fields: candidate.request_fields,
-      request_defaults: candidate.request_defaults,
-      connection_mode:
-        candidate.connection_mode ?? existing.connection_mode ?? 'external',
-      managed_service_id:
-        candidate.managed_service_id ?? existing.managed_service_id,
-      manager_available: candidate.manager_available,
-      manager_component_id: candidate.manager_component_id,
-      manager_component_state: candidate.manager_component_state,
-      manager_supported_actions: candidate.manager_supported_actions,
-      manager_endpoint_read_only: candidate.manager_endpoint_read_only,
-      manager_service: candidate.manager_service,
-      auth_mode: candidate.auth_mode ?? existing.auth_mode,
-      direct_http: candidate.direct_http ?? existing.direct_http,
-      vertex_project: candidate.vertex_project ?? existing.vertex_project,
-      vertex_location: candidate.vertex_location ?? existing.vertex_location,
-      models: candidate.models ?? [],
-      voices: candidate.voices ?? [],
-      default_model: candidate.default_model,
-      default_voice: candidate.default_voice,
-      voice_catalogues:
-        candidate.voice_catalogues ?? existing.voice_catalogues ?? {},
-      voice_metadata: candidate.voice_metadata ?? existing.voice_metadata ?? {},
-      model_catalog: candidate.model_catalog ?? existing.model_catalog ?? [],
-      default_voices: candidate.default_voices ?? existing.default_voices ?? {},
-      default_voices_by_language:
-        candidate.default_voices_by_language ??
-        existing.default_voices_by_language ??
-        {},
-      settings: candidate.settings ?? existing.settings ?? {},
-      generation_prompt_models:
-        candidate.generation_prompt_models ??
-        existing.generation_prompt_models ??
-        [],
-      model_voice_modes:
-        candidate.model_voice_modes ?? existing.model_voice_modes ?? {},
-      pricing: candidate.pricing ?? existing.pricing,
-      supports_prebuilt_voices: candidate.supports_prebuilt_voices,
-      credential_required:
-        candidate.credential_required ?? existing.credential_required ?? false,
-      secret_ref: existing.secret_ref ?? candidate.secret_ref,
-      api_key_env: candidate.api_key_env ?? existing.api_key_env,
-      credential_configured:
-        candidate.credential_configured ??
-        existing.credential_configured ??
-        false,
-      credential_source:
-        candidate.credential_source ?? existing.credential_source ?? 'none',
-      credential_backend:
-        candidate.credential_backend ?? existing.credential_backend,
-      credential_reference:
-        candidate.credential_reference ?? existing.credential_reference
-    };
-  }
-
   const configuredRecord = (service: TtsService) =>
-    (payload.value.provider_configs ?? []).find(
-      (item) => item.id === service.id || item.api_base === service.api_base
-    );
+    recordById(payload.value.provider_configs ?? [], service.id);
   const isDefault = (service: TtsService) =>
     [service.id, service.name]
       .map((value) => String(value ?? '').toLowerCase())
@@ -456,12 +387,7 @@
     const record = { ...baseRecord, ...credential };
     await persist({
       ...payload.value,
-      provider_configs: [
-        ...(payload.value.provider_configs ?? []).filter(
-          (item) => item.id !== record.id && item.api_base !== record.api_base
-        ),
-        record
-      ]
+      provider_configs: saveRecord(payload.value.provider_configs ?? [], record)
     });
     editing = null;
   }
@@ -485,38 +411,32 @@
   }
   async function saveDiscovered() {
     if (!result?.success) return;
-    const existing = (payload.value.provider_configs ?? []).find(
-      (item) => item.api_base === result?.api_base
-    );
+    const records = payload.value.provider_configs ?? [];
+    const replaced = replacedDiscoveryRecord(records, result);
+    if (
+      replaced &&
+      !window.confirm(
+        `Replace the saved settings for ${replaced.name}? Its stored API key stays unless you enter a new one.`
+      )
+    )
+      return;
     const record = {
-      ...recordFrom(result, existing),
+      ...discoveredRecordFrom(records, result),
       ...(discoveryApiKey.trim() ? { api_key: discoveryApiKey.trim() } : {})
     };
     await persist({
       ...payload.value,
-      provider_configs: [
-        ...(payload.value.provider_configs ?? []).filter(
-          (item) => item.api_base !== result?.api_base
-        ),
-        record
-      ]
+      provider_configs: saveRecord(records, record)
     });
     discoverOpen = false;
     result = null;
     discoveryApiKey = '';
   }
   async function useProfile(profile: TtsService) {
-    const existing = (payload.value.provider_configs ?? []).find(
-      (item) => item.id === profile.id || item.api_base === profile.api_base
-    );
+    const records = payload.value.provider_configs ?? [];
     await persist({
       ...payload.value,
-      provider_configs: [
-        ...(payload.value.provider_configs ?? []).filter(
-          (item) => item.id !== profile.id && item.api_base !== profile.api_base
-        ),
-        recordFrom(profile, existing ?? { id: profile.id })
-      ]
+      provider_configs: saveRecord(records, profileRecord(records, profile))
     });
   }
   async function setDefault(service: TtsService) {
@@ -531,10 +451,17 @@
     await load();
   }
   async function removeService(service: TtsService) {
+    if (
+      !window.confirm(
+        `Remove ${service.name}? Its saved settings and stored API key are removed too.`
+      )
+    )
+      return;
     await persist({
       ...payload.value,
-      provider_configs: (payload.value.provider_configs ?? []).filter(
-        (item) => item.id !== service.id && item.api_base !== service.api_base
+      provider_configs: removeRecord(
+        payload.value.provider_configs ?? [],
+        service.id
       )
     });
   }
@@ -542,31 +469,13 @@
     service: TtsService,
     mode: 'external' | 'managed_local'
   ) {
-    const existing = configuredRecord(service) ?? {
-      id: service.id,
-      name: service.name,
-      api_base: service.api_base
-    };
-    const record = recordFrom(service, existing);
-    if (existing.api_base) record.api_base = existing.api_base;
-    delete record.manager_available;
-    delete record.manager_component_id;
-    delete record.manager_component_state;
-    delete record.manager_supported_actions;
-    delete record.manager_endpoint_read_only;
-    delete record.manager_service;
-    record.connection_mode = mode;
-    if (mode === 'managed_local')
-      record.managed_service_id = service.managed_service_id;
-    else delete record.managed_service_id;
+    const records = payload.value.provider_configs ?? [];
     await persist({
       ...payload.value,
-      provider_configs: [
-        ...(payload.value.provider_configs ?? []).filter(
-          (item) => item.id !== service.id
-        ),
-        record
-      ]
+      provider_configs: saveRecord(
+        records,
+        connectionModeRecord(records, service, mode)
+      )
     });
   }
   async function managedRuntime(
