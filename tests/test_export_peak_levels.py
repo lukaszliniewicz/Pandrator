@@ -339,16 +339,17 @@ def test_a_high_peak_is_encoded_once_more(tmp_path, monkeypatch, peaks, encodes,
     assert list(tmp_path.iterdir()) == [finished]
 
 
-def test_video_repeat_encodes_only_the_audio(tmp_path, monkeypatch):
+@pytest.mark.parametrize("speech_seconds", [4, 2])
+def test_video_repeat_encodes_only_the_audio(tmp_path, monkeypatch, speech_seconds):
     """The second encode copies the picture and keeps the track's language."""
     from pandrator.web import export_video
 
     master = tmp_path / "master.wav"
-    _square(master, 330)
+    _square(master, 330, speech_seconds)
     rendered = tmp_path / "rendered.mp4"
     _ffmpeg(
         "-f", "lavfi", "-i", "color=c=black:s=160x90:d=4", "-i", str(master),
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-af", "apad", "-t", "4",
         "-metadata:s:a:0", "language=nld", str(rendered),
     )
 
@@ -378,3 +379,7 @@ def test_video_repeat_encodes_only_the_audio(tmp_path, monkeypatch):
         check=True, capture_output=True, text=True,
     ).stdout
     assert streams.strip() == "nld"
+    # A voiceover that ends before the picture keeps its silence to the end.
+    assert _picture_and_sound_seconds(rendered) == (
+        pytest.approx(4, abs=0.1), pytest.approx(4, abs=0.1),
+    )
