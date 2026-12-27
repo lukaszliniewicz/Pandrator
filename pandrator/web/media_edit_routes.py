@@ -445,14 +445,23 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
             )
             reservation_id, replay, key_error = _begin_detached_reservation(
                 "prepareMediaEdit",
-                {"session_id": session_id, **payload.model_dump(mode="json")},
+                {
+                    "session_id": session_id,
+                    # Named only when cuts go: a request from before this field
+                    # existed still finds its recorded answer.
+                    **payload.model_dump(
+                        mode="json", exclude={"keep_cuts"} if payload.keep_cuts else None
+                    ),
+                },
             )
             if key_error is not None:
                 return key_error
             if replay is not None:
                 return replay
             had_plan = media_edit.state(session_id).get("plan") is not None
-            result = media_edit.prepare(session_id, force=payload.force)
+            result = media_edit.prepare(
+                session_id, force=payload.force, keep_cuts=payload.keep_cuts
+            )
             status_code = 200 if had_plan else 201
             _finish_detached_reservation(
                 reservation_id,

@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import ApiIdempotency, Job
+from pandrator.web.models import ApiIdempotency, Job, SessionSource, SourceAsset
 from pandrator.web.workspace import stable_hash
 
 
@@ -243,12 +243,72 @@ class MediaEditProposalRouteTests(unittest.TestCase):
         with patch.object(self.extension["media_edit"], "state", return_value={"plan": None}), \
                 patch.object(self.extension["media_edit"], "prepare", return_value=result) as prepare:
             success = self.client.post(endpoint, json={}, headers=headers)
-            replay = self.client.post(endpoint, json={}, headers=headers)
+            # Saying the default aloud is the same request.
+            replay = self.client.post(endpoint, json={"keep_cuts": True}, headers=headers)
+            other = self.client.post(endpoint, json={"keep_cuts": False}, headers=headers)
+        self.assertEqual(409, other.status_code, other.get_json())
         self.assertEqual(201, success.status_code, success.get_json())
         self.assertEqual(201, replay.status_code, replay.get_json())
         self.assertEqual("true", replay.headers["Idempotency-Replayed"])
         self.assertEqual(result, replay.get_json())
-        prepare.assert_called_once_with(self.session.id, force=False)
+        prepare.assert_called_once_with(self.session.id, force=False, keep_cuts=True)
+
+    def test_saving_changed_cuts_ends_the_review_that_a_render_needs(self):
+        endpoint = f"/api/v1/sessions/{self.session.id}/media-edit"
+        for name, content, kind, role in (
+            ("talk.mp4", b"recording", "video", "primary"),
+            ("talk.srt", b"1\n00:00:01,000 --> 00:00:02,000\nHello.\n", "srt", "transcript"),
+        ):
+            path = self.extension["paths"].root / name
+            path.write_bytes(content)
+            artifact = self.extension["artifacts"].register(
+                path, kind=kind, role="upload", session_id=self.session.id
+            )
+            with self.extension["database"].session() as db:
+                asset = SourceAsset(
+                    workspace_id=artifact.workspace_id, artifact_id=artifact.id,
+                    display_name=name, kind=kind, state="current",
+                )
+                db.add(asset)
+                db.flush()
+                db.add(SessionSource(
+                    session_id=self.session.id, source_asset_id=asset.id,
+                    role=role, is_current=True,
+                ))
+
+        def save(revision, end_ms, **review):
+            response = self.client.put(
+                endpoint,
+                json={"keep_ranges": [{"start_ms": 3000, "end_ms": end_ms}], **review},
+                headers={"X-CSRF-Token": self.csrf, "If-Match": f'"{revision}"'},
+            )
+            self.assertEqual(200, response.status_code, response.get_json())
+            return response.get_json()["plan"]
+
+        with patch.object(self.extension["media_edit"], "duration_probe", return_value=5000):
+            prepared = self.client.post(
+                f"{endpoint}/prepare", json={}, headers={"X-CSRF-Token": self.csrf}
+            )
+        self.assertEqual(201, prepared.status_code, prepared.get_json())
+        reviewed = save(prepared.get_json()["plan"]["revision"], 5000, reviewed=True)
+        self.assertTrue(reviewed["reviewed"])
+        # A plain Save in the editor says nothing about a review.
+        changed = save(reviewed["revision"], 4000)
+        self.assertFalse(changed["reviewed"])
+        refused = self.client.post(
+            f"{endpoint}/render",
+            json={"revision": changed["revision"]},
+            headers={"X-CSRF-Token": self.csrf},
+        )
+        self.assertEqual(422, refused.status_code, refused.get_json())
+        self.assertIn("must be reviewed", refused.get_json()["error"]["message"])
+        with patch.object(self.extension["media_edit"], "duration_probe", return_value=5000):
+            for body, start_ms in (({"force": True}, 3000), ({"force": True, "keep_cuts": False}, 0)):
+                rebuilt = self.client.post(
+                    f"{endpoint}/prepare", json=body, headers={"X-CSRF-Token": self.csrf}
+                )
+                self.assertEqual(200, rebuilt.status_code, rebuilt.get_json())
+                self.assertEqual(start_ms, rebuilt.get_json()["plan"]["keep_ranges"][0]["start_ms"])
 
     def test_anonymous_media_mutations_do_not_reserve_or_invoke_service(self):
         anonymous = self.app.test_client()

@@ -27,7 +27,13 @@ from .speech_selection_batch_schemas import (
     SpeechSelectionBatchApplyRequest,
     SpeechSelectionBatchRequest,
 )
-from .speech_sound_cues import load_source_state, propose, visible_markers
+from .speech_sound_cues import (
+    is_behind,
+    load_source_state,
+    propose,
+    saved_changes,
+    visible_markers,
+)
 
 
 @dataclass(slots=True)
@@ -194,11 +200,11 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
                     merged.pop(cue_id, None)
     sound_candidate = sorted(merged.values(), key=lambda cue: cue["logical_id"])
     before, after = set(current_by_id), set(merged)
-    sound_changes = {
+    sound_changes = saved_changes(session, base_sound.plan, revision_id, sound_candidate, {
         "added": sorted(after - before),
         "removed": sorted(before - after),
         "updated": sorted(key for key in before & after if current_by_id[key] != merged[key]),
-    }
+    })
     guard = stable_hash({
         "revision_id": revision_id,
         "segment_revisions": {key: segments[key].revision for key in ids},
@@ -370,7 +376,9 @@ def apply_speech_selection_batch(
         workspace.patch_in_session(session, session_id, "tts", int(current["revision"]), patch)
     flags = workspace.get_in_session(session, session_id, "tts")["effective"]
     sound_revision = state.sound_revision
-    if state.sound_candidate != state.sound_current:
+    if state.sound_candidate != state.sound_current or is_behind(
+        state.sound_plan, state.revision_id
+    ):
         sound_revision = write_version(
             session, session_id, state.sound_plan, state.revision_id, state.sound_candidate,
         ).revision

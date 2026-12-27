@@ -19,13 +19,13 @@ from http.client import HTTPException
 from pathlib import Path
 from typing import BinaryIO
 from urllib.error import HTTPError, URLError
-from urllib.request import urlopen
 
 import psutil
 
 from ..components.audiocpp_server_options import sync_server_options
 from ..context import CancellationSignal, DirectStartSignal, ManagerContext
 from ..errors import CancellationRequested
+from ..local_http import local_urlopen
 from ..models import (
     HealthResult,
     HealthState,
@@ -445,7 +445,7 @@ class ProcessSupervisor:
 
         assert probe.url is not None
         try:
-            with urlopen(probe.url, timeout=probe.timeout_seconds) as response:
+            with local_urlopen(probe.url, timeout=probe.timeout_seconds) as response:
                 if not 200 <= int(response.status) < 300:
                     raise ValueError("Health endpoint did not return success.")
                 payload = json.loads(response.read().decode("utf-8"))

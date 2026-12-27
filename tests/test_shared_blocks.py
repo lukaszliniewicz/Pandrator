@@ -7,6 +7,8 @@ here goes through the public services.
 
 from __future__ import annotations
 
+import json
+import random
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Iterator
@@ -20,7 +22,7 @@ from pandrator.web import performance_entries, performance_plans, plan_blocks
 from pandrator.web.audiobook_resegmentation import copy_unchanged_annotations
 from pandrator.web.database import Database
 from pandrator.web.generation_review import revise_topology_batch_in_session
-from pandrator.web.generation_topology import GenerationTopologyService
+from pandrator.web.generation_topology import GenerationTopologyService, TopologyBatch
 from pandrator.web.jobs import JobQueue
 from pandrator.web.models import (
     Artifact,
@@ -43,6 +45,7 @@ from pandrator.web.sound_resolution_freshness import active_rows
 from pandrator.web.speech_plan_context import plan_signature_parts
 from pandrator.web.workspace import GenerationService
 from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator_mcp.tools.generation import _topology_receipt
 from tests.web_test_support import prepare_web_test_data_root
 
 TEXTS = tuple(f"Block {number} sentence." for number in range(1, 7))
@@ -295,6 +298,87 @@ def test_a_batch_with_one_edit_lists_the_blocks_it_keeps(book) -> None:
     for block_id in untouched:
         assert lineage[block_id] == [block_id]
     assert parent_rows(book.database) == sorted([(left, split_id), (right, split_id)])
+
+
+def open_batch(book: SimpleNamespace, session: Any) -> TopologyBatch:
+    plan = session.get(GenerationPlan, book.plan_id)
+    current = session.get(GenerationPlanRevision, plan.active_revision_id)
+    return book.service.topology_batch(session, book.session_id, plan, current)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_a_batch_of_splits_and_merges_records_every_descendant(tmp_path, seed) -> None:
+    chance = random.Random(seed)
+    book = book_with(
+        tmp_path, [{"text": f"Passage {number} has a few words."} for number in range(20)]
+    )
+    with book.database.immediate_session() as session:
+        batch = open_batch(book, session)
+        operations: list[dict[str, Any]] = []
+        for _ in range(12):
+            index = chance.randrange(len(batch.rows) - 1)
+            row = batch.rows[index]
+            if chance.random() < 0.5 and len(row.text) > 6:
+                operation = {"action": "split", "segment_id": row.id, "cursor": 4}
+                batch.split(row, operation)
+            else:
+                follower = batch.rows[index + 1]
+                operation = {"action": "merge", "segment_ids": [row.id, follower.id]}
+                batch.merge(row, follower)
+            operations.append(operation)
+        rows, origins = [row.id for row in batch.rows], batch.origins
+        result = batch.commit(operations)
+        saved = result["saved_ids"]
+        # Every original block, with the saved blocks made from it, in order.
+        expected = {
+            original: [saved[row] for row in rows if original in origins[row]]
+            for original in book.block_ids
+        }
+    assert list(result["lineage"].items()) == list(expected.items())
+    assert lineage_of(book.database, result["plan_revision_id"]) == expected
+    book.database.dispose()
+
+
+class CountedOrigins(dict):
+    """The batch's record of descent, counting how often it is read."""
+
+    reads = 0
+
+    def __getitem__(self, key: str) -> Any:
+        self.reads += 1
+        return super().__getitem__(key)
+
+
+def test_one_split_in_a_long_book_reads_each_block_once(tmp_path) -> None:
+    """Blocks times blocks held the write lock for 20 seconds in a real book."""
+
+    size = 3000
+    book = book_with(tmp_path, [{"text": f"Passage {number}."} for number in range(size)])
+    with book.database.immediate_session() as session:
+        batch = open_batch(book, session)
+        batch.origins = CountedOrigins(batch.origins)
+        operation = {"action": "split", "segment_id": book.block_ids[5], "cursor": 4}
+        batch.split(batch.rows[5], operation)
+        batch.commit([operation])
+        assert batch.origins.reads <= 2 * size
+
+    # What an assistant gets back for one more edit, without asking for it all.
+    receipt = book.service.revise_topology(
+        book.session_id,
+        revision_of(book),
+        {"action": "split", "segment_id": book.block_ids[9], "cursor": 4},
+    )
+    summary = _topology_receipt(receipt, "summary")
+    assert len(json.dumps(summary)) < 5_000
+    assert "operation_json.lineage" in summary["omitted"]
+    assert len(summary["lineage"][book.block_ids[9]]) == 2
+    assert _topology_receipt(receipt, "full") == receipt
+    book.database.dispose()
+
+
+def revision_of(book: SimpleNamespace) -> str:
+    with book.database.snapshot_session() as session:
+        return session.get(GenerationPlan, book.plan_id).active_revision_id
 
 
 def test_a_kept_block_keeps_its_status_and_the_old_listing_is_not_written(book) -> None:

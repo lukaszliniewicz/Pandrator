@@ -8,13 +8,19 @@ from typing import Any, Callable
 
 from .. import llm_handler
 from .models import SourceDocument
-from .operations import apply_cleaning_operations
+from .operations import apply_cleaning_operations, oversized_deletions
 from .prompts import build_initial_user_prompt, build_system_prompt
 from .tools import SourceCleaningTools
 from .validators import validate_cleaning_result
 
 CompletionFunc = Callable[..., Any]
 ProgressCallback = Callable[[str], None]
+
+
+class SourceCleaningModelError(RuntimeError):
+    """The model gave no usable answer, for example a rejected key or a provider outage."""
+
+
 _INSPECTION_ACTIONS = {
     "inspect_document_structure",
     "inspect_navigation",
@@ -100,6 +106,7 @@ def run_source_cleaning_agent(
         source_overview["chapter_hypotheses"] = tools.analyze_chapter_structure(max_candidates=4)
 
     finish_review_attempts = 0
+    deletions_returned = False
     inspection_actions: set[str] = set()
 
     base_messages: list[dict[str, Any]] = [
@@ -146,16 +153,21 @@ def run_source_cleaning_agent(
             request_context_chars=sum(len(str(message.get("content") or "")) for message in request_messages),
         )
         if not response:
-            result.warnings.append("LLM returned an empty response.")
-            break
+            if stop_event is not None and stop_event.is_set():
+                result.warnings.append("Stopped by user request.")
+                break
+            raise SourceCleaningModelError(_empty_reply_message(completion_response))
 
         command, parse_error = parse_json_command(response)
+        correction = (
+            "Your previous response was not valid JSON. "
+            "Return exactly one JSON object using an allowed action."
+        )
+        if not parse_error:
+            parse_error = _unreadable_operations(command)
+            correction = f"{parse_error} Return the same command with a list of operation objects."
         if parse_error:
             result.warnings.append(parse_error)
-            correction = (
-                "Your previous response was not valid JSON. "
-                "Return exactly one JSON object using an allowed action."
-            )
             _append_conversation_turn(
                 conversation_turns,
                 response,
@@ -170,7 +182,7 @@ def run_source_cleaning_agent(
         if action in {"finish", "propose_operations"}:
             proposed_operations = [
                 operation
-                for operation in command.get("operations", [])
+                for operation in command.get("operations") or []
                 if isinstance(operation, dict)
             ]
 
@@ -230,6 +242,43 @@ def run_source_cleaning_agent(
                 result.raw_final_command = command
                 result.warnings.extend(workflow_gaps)
                 break
+
+            # A deletion that takes too much is skipped later; say so once, while the
+            # model can still propose something smaller.
+            refusals = [
+                {"operation": skipped["index"] - len(resolved_config.baseline_operations),
+                 "reason": skipped["reason"]}
+                for skipped in oversized_deletions(
+                    apply_cleaning_operations(
+                        document,
+                        [*resolved_config.baseline_operations, *proposed_operations],
+                        trusted_operations=len(resolved_config.baseline_operations),
+                    )
+                )
+            ]
+            if refusals and not deletions_returned and iteration < resolved_config.max_iterations:
+                deletions_returned = True
+                observation = {"accepted": False, "refused_deletions": refusals}
+                arguments = {"proposed_operation_count": len(proposed_operations)}
+                result.tool_trace.append(
+                    {
+                        "iteration": iteration,
+                        "action": "deletion_review",
+                        "arguments": arguments,
+                        "observation": observation,
+                    }
+                )
+                _append_conversation_turn(
+                    conversation_turns,
+                    response,
+                    "These deletions would be skipped (operations counted from 1):\n"
+                    + _json_dumps_truncated(observation, resolved_config.max_tool_result_chars)
+                    + "\n\nCorrect them, then finish with all operations of this phase.",
+                    action="deletion_review",
+                    arguments={**arguments, "proposed_operations": proposed_operations},
+                    observation=observation,
+                )
+                continue
 
             # For chapter_marking and the legacy full pass, run the chapter-completeness
             # review. For the boilerplate phase, run a lightweight boilerplate finish
@@ -335,7 +384,7 @@ def run_source_cleaning_agent(
                 evaluation_arguments = {}
             proposed_operations = [
                 operation
-                for operation in evaluation_arguments.get("operations", [])
+                for operation in evaluation_arguments.get("operations") or []
                 if isinstance(operation, dict)
             ]
             observation = _review_finish_command(
@@ -383,6 +432,16 @@ def run_source_cleaning_agent(
     if not result.warnings:
         result.warnings.append("The source-cleaning agent reached its iteration limit.")
     return result
+
+
+def _unreadable_operations(command: dict[str, Any]) -> str:
+    """Say what is wrong when a command's operations are something other than a list."""
+    arguments = command.get("arguments")
+    for holder in (command, arguments if isinstance(arguments, dict) else {}):
+        operations = holder.get("operations")
+        if operations and not isinstance(operations, list):
+            return "The operations of the LLM response are not a list."
+    return ""
 
 
 def parse_json_command(response: str) -> tuple[dict[str, Any], str]:
@@ -631,6 +690,20 @@ def _coerce_confidence(value: Any) -> float:
         return max(0.0, min(1.0, float(value)))
     except (TypeError, ValueError):
         return 0.0
+
+
+def _empty_reply_message(completion_response: Any) -> str:
+    provider_error = str(
+        (
+            completion_response.get("error_message")
+            if isinstance(completion_response, dict)
+            else getattr(completion_response, "error_message", "")
+        )
+        or ""
+    ).strip()
+    if provider_error:
+        return f"The language model did not answer: {provider_error}"
+    return "The language model returned no text."
 
 
 def _normalize_completion_response(response: Any) -> tuple[str, dict[str, Any]]:

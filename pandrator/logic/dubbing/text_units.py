@@ -18,9 +18,11 @@ _CJK = regex.compile(r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]")
 _UNSPACED = regex.compile(r"[\p{Han}\p{Hiragana}\p{Katakana}]")
 _HANGUL = regex.compile(r"\p{Hangul}")
 _GRAPHEMES = regex.compile(r"\X")
-_INLINE_SPACE = re.compile(r"[^\S\n\r\u3000\u00a0\u202f]+")
+_INLINE_SPACE = re.compile(r"[^\S\n\r\u00a0\u2000-\u200a\u202f\u205f\u3000]+")
 _LINE_BREAK = re.compile(r"[ \t]*[\r\n]+[ \t]*")
-
+# Caption text is laid out on ordinary white space; a no-break, narrow
+# no-break or thin space belongs to the words around it.
+_WORD_SPACE = re.compile(r"[ \t\r\n\f\v]+")
 # Conservative kinsoku guards, not a replacement for a language-specific
 # morphological analyser or a complete Unicode line-breaking implementation.
 NO_LINE_START = frozenset(
@@ -98,6 +100,20 @@ def fragment_separator(left: str, right: str) -> str:
     return " "
 
 
+def join_wrapped_lines(lines: Iterable[str]) -> str:
+    """Join the lines of one paragraph; Chinese and Japanese take no space there."""
+    result = ""
+    previous = ""
+    for line in lines:
+        if previous:
+            # Korean puts a space between its words, so Hangul alone changes nothing.
+            unspaced = _UNSPACED.search(previous + line) is not None
+            result += fragment_separator(previous, line) if unspaced else " "
+        result += line
+        previous = line
+    return result
+
+
 def word_separator(left: str, word: str, language: str = "") -> str:
     """Join a recogniser's word, which may be only the ending of the last one."""
     if (
@@ -107,6 +123,16 @@ def word_separator(left: str, word: str, language: str = "") -> str:
     ):
         return ""
     return fragment_separator(left, word)
+
+
+def split_words(text: str) -> list[str]:
+    """Split caption text on ordinary white space only.
+
+    ``str.split()`` also breaks on U+00A0, U+202F and U+2009, which French,
+    Polish and number formatting use inside words; rejoining with an ordinary
+    space then changes the text and fails the export's preservation check.
+    """
+    return [word for word in _WORD_SPACE.split(str(text or "")) if word]
 
 
 def clean_text(value: object) -> str:

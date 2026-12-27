@@ -55,6 +55,7 @@
     inheritedLanguage,
     onselect,
     onpatch,
+    onnotice,
     onreview,
     onvoices,
     onvoicelabel,
@@ -125,6 +126,8 @@
       item: GenerationSegment,
       changes: GenerationSegmentChanges
     ) => unknown;
+    /** Tell the page why a field went back to its stored value. */
+    onnotice?: (message: string) => void;
     onreview: (item: GenerationSegment) => void;
     onvoices: (item: GenerationSegment) => VoiceDescriptor[];
     onvoicelabel: (voice: VoiceDescriptor) => string;
@@ -243,6 +246,13 @@
     input.focus({ preventScroll: true });
     input.setSelectionRange(next.start, next.end);
     input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  // Fields keep what was typed or chosen in them after a refused save. A new
+  // key for the row builds them again from the stored values.
+  let restored = $state<Record<string, number>>({});
+  export function restoreSegment(segmentId: string) {
+    delete cursorBySegment[segmentId];
+    restored[segmentId] = (restored[segmentId] ?? 0) + 1;
   }
   export async function editSegmentText(
     segmentId: string,
@@ -755,7 +765,7 @@
         ></td>
       </tr>
     {/if}
-    {#each visibleIndexes as vi (items[vi].id)}
+    {#each visibleIndexes as vi (`${items[vi].id}:${restored[items[vi].id] ?? 0}`)}
       {@const item = items[vi]}
       {@const itemIndex = vi}
       {@const gapHeight = virtualEnabled ? (selection.gaps.get(vi) ?? 0) : 0}
@@ -997,6 +1007,15 @@
                 }}
                 onblur={(event) => {
                   const text = event.currentTarget.value.trim();
+                  if (!text) {
+                    // A segment without text cannot be stored; it can be
+                    // removed with its own button.
+                    event.currentTarget.value = item.text;
+                    onnotice?.(
+                      `Segment ${item.ordinal + 1} cannot be empty. Remove it instead.`
+                    );
+                    return;
+                  }
                   if (text !== item.text.trim()) onpatch(item, { text });
                 }}
                 rows="1"

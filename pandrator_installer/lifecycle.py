@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import secrets
-import shutil
 import signal
 import socket
 import sqlite3
@@ -23,7 +22,7 @@ from typing import Any
 import psutil
 
 from .catalog import COMPONENTS
-from .lifecycle_guard import LIFECYCLE_GUARD_NAME, installation_lifecycle_guard
+from .lifecycle_guard import installation_lifecycle_guard
 from .models import (
     DEFAULT_QWEN_MODEL_SIZE,
     InstallSelection,
@@ -41,7 +40,6 @@ from .runtime_metadata_files import (
     RuntimeMetadataSnapshot,
     discard_runtime_metadata,
     read_runtime_metadata,
-    runtime_metadata_guard,
 )
 from .service import HeadlessInstaller
 from .supervisor import ManagedProcessSpec, ProcessSupervisor
@@ -59,7 +57,7 @@ from .update_environment import validate_update_environment, validate_update_pac
 from .update_jobs import prepare_job_drain
 from .update_operation import UpdateOperation
 
-LIFECYCLE_COMMANDS = {"list", "probe", "plan", "install", "update", "repair", "launch", "service", "stop", "uninstall"}
+LIFECYCLE_COMMANDS = {"list", "probe", "plan", "install", "update", "repair", "launch", "service", "stop"}
 
 SERVICE_HEALTH_URLS = {
     "xtts": "http://127.0.0.1:8020/health",
@@ -767,59 +765,6 @@ def command_repair(args) -> int:
     return command_install(install_args)
 
 
-def command_uninstall(args) -> int:
-    paths = _workspace(args)
-    targets = [paths.pandrator_repo, paths.install_root / "envs"]
-    payload = {"workspace": str(paths.workspace), "remove": [str(path) for path in targets], "preserve_data": not args.purge_data}
-    if args.dry_run:
-        _emit({**payload, "dry_run": True}, args.json)
-        return 0
-    if not args.yes:
-        raise RuntimeError("Uninstall requires --yes. User data is preserved unless --purge-data is also supplied.")
-    installer = HeadlessInstaller(working_dir=str(paths.workspace))
-
-    def check_runtime() -> None:
-        if uninstall_runtime_may_be_active(paths.install_root):
-            raise RuntimeError(
-                "Pandrator may still be running. Stop it and check its runtime metadata before uninstalling."
-            )
-        if installer.get_running_installation_processes(str(paths.install_root)):
-            raise RuntimeError("Pandrator is still running. Stop it before uninstalling.")
-
-    check_runtime()
-    if paths.install_root.is_dir():
-        with installation_lifecycle_guard(paths.install_root, shared=False):
-            with runtime_metadata_guard(paths.install_root):
-                check_runtime()
-                if not args.purge_data and paths.pandrator_repo.is_dir():
-                    preserved_root = paths.install_root / "preserved-data"
-                    preserved_root.mkdir(parents=True, exist_ok=True)
-                    for name in ("Outputs", "voices", "models", "pandrator_state.sqlite3", "pandrator.sqlite3", "config.json"):
-                        source = paths.pandrator_repo / name
-                        if not source.exists():
-                            continue
-                        destination = preserved_root / name
-                        if destination.exists():
-                            raise RuntimeError(f"Cannot preserve {source}: {destination} already exists.")
-                        shutil.move(str(source), str(destination))
-                for target in targets:
-                    resolved = target.resolve()
-                    if resolved.is_dir() and resolved != paths.install_root.resolve() and paths.install_root.resolve() in resolved.parents:
-                        shutil.rmtree(resolved)
-                if args.purge_data:
-                    # Keep both lock files at stable paths while other participants may
-                    # have them open. Everything else, including user data, is removed.
-                    for target in paths.install_root.iterdir():
-                        if target.name in {LIFECYCLE_GUARD_NAME, ".runtime-metadata.guard"}:
-                            continue
-                        if target.is_dir() and not target.is_symlink():
-                            shutil.rmtree(target)
-                        else:
-                            target.unlink()
-    _emit({**payload, "status": "uninstalled"}, args.json)
-    return 0
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pandrator-installer", description="Pandrator installer lifecycle and supervisor CLI")
     parser.add_argument("--workspace")
@@ -883,14 +828,6 @@ def build_parser() -> argparse.ArgumentParser:
     service.add_argument("--component", required=True)
     service.set_defaults(handler=command_service)
     commands.add_parser("stop").set_defaults(handler=command_stop)
-    uninstall = commands.add_parser("uninstall")
-    uninstall.add_argument("--dry-run", action="store_true")
-    uninstall.add_argument("--yes", action="store_true")
-    uninstall.add_argument(
-        "--purge-data", action="store_true",
-        help="Remove application and user files; retain the folder and two empty coordination files.",
-    )
-    uninstall.set_defaults(handler=command_uninstall)
     return parser
 
 

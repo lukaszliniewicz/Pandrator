@@ -98,8 +98,10 @@ class EpubParagraphSpacingTests(unittest.TestCase):
         self.assertEqual(
             [segment["original_sentence"] for segment in segments[-3:]],
             [
+                "First ordinary paragraph cites. "
+                "[Footnote: Invented footnote target resolves once.]",
                 "Second ordinary paragraph remains separate.",
-                "***.",
+                # The ornament between the two is a gap, not three spoken asterisks.
                 "Third ordinary paragraph remains separate.",
             ],
         )

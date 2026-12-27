@@ -58,7 +58,7 @@ class CreatePerformancePlanInput(PerformanceSessionInput):
     expected_plan_revision_id: str = Field(min_length=1, max_length=80)
     mode: Literal["manual", "passive", "llm"] = "passive"
     purpose: Literal["delivery", "speakers", "combined"] = "delivery"
-    annotation_format: Literal["pssml", "xml"] = "pssml"
+    annotation_format: Literal["pssml", "xml"] = "xml"
     model_name: str = Field(default="", max_length=255)
     instructions: str = Field(default="", max_length=6000)
     context_before: int = Field(default=2, ge=0, le=20)

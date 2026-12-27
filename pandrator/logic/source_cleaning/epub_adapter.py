@@ -77,6 +77,9 @@ def build_source_document(epub_path: str) -> SourceDocument:
     spine = structure.get("spine", [])
     parsed_documents = structure.get("parsed_documents", {})
     total_spine_files = len(spine)
+    book_words = sum(
+        boilerplate.document_words(doc.get("blocks")) for doc in parsed_documents.values()
+    )
     navigation_note_hrefs = footnotes.navigation_note_section_hrefs(
         spine,
         global_toc,
@@ -127,26 +130,22 @@ def build_source_document(epub_path: str) -> SourceDocument:
                     size,
                     doc_href,
                     blocks=parsed_doc.get("blocks", []),
+                    book_words=book_words,
                 ):
                     front_bp_files.add(nh)
-                elif boilerplate.is_end_boilerplate(spine_idx, total_spine_files, doc_href):
+                elif boilerplate.is_end_boilerplate(
+                    spine_idx,
+                    total_spine_files,
+                    doc_href,
+                    parsed_doc.get("blocks", []),
+                    book_words,
+                ):
                     end_bp_files.add(nh)
             else:
                 # Out-of-spine: check name keywords for boilerplate
-                name_lower = os.path.basename(doc_href).lower()
-                clean_name = re.sub(r'[^a-z0-9]', ' ', name_lower)
-                tokens = set(clean_name.split())
-                front_keywords = {
-                    "cover", "cvi", "cvr", "title", "tp", "copyright", "cop", "cpy",
-                    "colophon", "col", "fm", "halftitle"
-                }
-                end_keywords = {
-                    "index", "biblio", "bibliography", "bib", "about", "ads", "adc", "adv",
-                    "advertisement", "colophon", "col", "copyright", "cop", "copy", "ata", "bm"
-                }
-                if tokens.intersection(front_keywords) or any(x in name_lower for x in ["cover", "title", "copyright"]):
+                if boilerplate.is_front_file_name(doc_href):
                     front_bp_files.add(nh)
-                elif tokens.intersection(end_keywords) or any(x in name_lower for x in ["index", "biblio", "copyright"]):
+                elif boilerplate.is_end_file_name(doc_href):
                     end_bp_files.add(nh)
 
     non_narrative_files = toc_files | footnote_files | front_bp_files | end_bp_files

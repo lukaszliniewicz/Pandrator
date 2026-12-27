@@ -2,7 +2,7 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { beforeNavigate, goto } from '$app/navigation';
   import { modalFocus } from './modal-focus';
-  import { apiJson } from './api';
+  import { createId, apiJson } from './api';
   import {
     getTtsCompactCatalogue,
     getVoiceLibrary,
@@ -387,7 +387,7 @@
     cast = { ...cast, [group]: entries };
   }
   function addCharacter() {
-    const id = `c-${crypto.randomUUID()}`;
+    const id = `c-${createId()}`;
     expandedCharacters = [...expandedCharacters, id];
     characters = [
       ...characters,

@@ -107,6 +107,11 @@ class ApplicationRecoveryTests(unittest.TestCase):
             author=b"Fixture <fixture@example.invalid>",
             committer=b"Fixture <fixture@example.invalid>",
         )
+        # Each commit is a release, as Pandrator's own repository tags them.
+        porcelain.tag_create(
+            str(self.repository),
+            f"v.0.1.{len(porcelain.tag_list(str(self.repository)))}".encode(),
+        )
 
     def _supervisor(self, application):
         supervisor = ProcessSupervisor(

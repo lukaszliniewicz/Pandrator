@@ -69,6 +69,31 @@ def normalize_mix_audio(
     return frames
 
 
+def fit_wav_frames(path: Path, frames: int) -> None:
+    """Cut this normalized WAV at its end, or add silence there, to hold ``frames``."""
+
+    with wave.open(str(path), "rb") as reader:
+        data_bytes = frames * reader.getnchannels() * reader.getsampwidth()
+    with path.open("r+b") as stream:
+        stream.seek(12)
+        while header := stream.read(8):
+            if len(header) != 8:
+                raise ValueError("The WAV file has no audio data.")
+            if header[:4] == b"data":
+                break
+            size = int.from_bytes(header[4:], "little")
+            stream.seek(size + size % 2, os.SEEK_CUR)
+        else:
+            raise ValueError("The WAV file has no audio data.")
+        data_start = stream.tell()
+        # Whatever a file grows by reads as zeros, which is silence.
+        stream.truncate(data_start + data_bytes)
+        stream.seek(data_start - 4)
+        stream.write(data_bytes.to_bytes(4, "little"))
+        stream.seek(4)
+        stream.write((data_start + data_bytes - 8).to_bytes(4, "little"))
+
+
 def render_sound_mix(
     base_path: Path,
     clip_paths: dict[str, Path],

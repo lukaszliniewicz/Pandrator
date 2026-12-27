@@ -21,7 +21,7 @@ const bundle = await build({
         }));
         builder.onLoad({ filter: /.*/, namespace: 'folder-fixture' }, () => ({
           contents:
-            'export const apiJson = (...args) => globalThis.folderFixture(...args);',
+            'export const apiJson = (...args) => globalThis.folderFixture(...args); export const createId = () => crypto.randomUUID();',
           loader: 'js'
         }));
         builder.onLoad({ filter: /\.svelte\.ts$/ }, (args) => ({

@@ -361,7 +361,7 @@ def test_footnotes_resolve_once_in_generated_rows(tmp_path):
     text = extract_clean_epub(path)
     assert "Row 1. Claim: Source" in text
     assert text.count("[Footnote: Real note.]") == 1
-    assert "Row 1. Claim: Source1 [Footnote: Real note.]" in text
+    assert "Row 1. Claim: Source [Footnote: Real note.]" in text
 
 
 @pytest.mark.parametrize("prefix", ["", "[[Chapter]]"])

@@ -1,6 +1,8 @@
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -18,11 +20,19 @@ from pandrator_manager.application import create_application
 from pandrator_manager.client import ManagerClient, ProductUninstalled
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.errors import ManagerError
+from pandrator_manager.file_lock import FileLock
 from pandrator_manager.launcher import install_stable_launcher
+from pandrator_manager.legacy_data import (
+    legacy_data_inventory,
+    legacy_item_copied,
+    reconcile_legacy_data,
+)
 from pandrator_manager.models import (
+    DesiredComponentState,
     HealthResult,
     HealthState,
     ManagedService,
+    OperationKind,
     OperationState,
     TaskState,
 )
@@ -32,6 +42,7 @@ from pandrator_manager.operations.handlers import FilesystemTaskHandler
 from pandrator_manager.state import ManagerStore
 from pandrator_manager.supervisor import ProcessSupervisor
 from pandrator_manager.uninstall import (
+    UninstallHandoffPayload,
     clear_uninstall_status,
     pending_uninstalls,
     read_uninstall_handoff,
@@ -1032,6 +1043,177 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertEqual(status["preserved_data"], str(self.layout.data))
         clear_uninstall_status(self.layout, operation.id)
 
+    def test_second_helper_changes_nothing_while_the_first_holds_the_lock(self):
+        export = Path(self.temporary.name) / "held-export.zip"
+        operation = self._pending_operation(
+            self._plan(purge_data=True, export_data=export)
+        )
+        lock = uninstall_module._uninstall_lock_path(self.layout, operation.id)
+        first = FileLock(lock)
+        self.assertTrue(first.acquire())
+        try:
+            with (
+                mock.patch.object(uninstall_module, "_wait_for_old_manager"),
+                mock.patch.object(uninstall_module, "_LOCK_SECONDS", 0),
+            ):
+                second = uninstall_module.run_uninstall_handoff(
+                    self.layout.workspace,
+                    operation.id,
+                )
+            self.assertEqual(second, 0)
+            self.assertTrue((self.layout.data / "user.txt").is_file())
+            self.assertTrue((self.layout.root / "app" / "software.txt").is_file())
+            self.assertTrue(export.is_file())
+            self.assertFalse(
+                uninstall_module.uninstall_status_path(
+                    self.layout,
+                    operation.id,
+                ).exists()
+            )
+            self.assertEqual(pending_uninstalls(self.layout), (operation.id,))
+        finally:
+            first.release()
+        with mock.patch.object(
+            uninstall_module,
+            "_wait_for_old_manager",
+        ):
+            result = uninstall_module.run_uninstall_handoff(
+                self.layout.workspace,
+                operation.id,
+            )
+        self.assertEqual(result, 0)
+        self.assertFalse(self.layout.data.exists())
+        self.assertFalse((self.layout.root / "app").exists())
+        self.assertTrue(export.is_file())
+        status = read_uninstall_status(self.layout, operation.id)
+        assert status is not None
+        self.assertEqual(status["status"], "succeeded")
+        self.assertFalse(lock.exists())
+        clear_uninstall_status(self.layout, operation.id)
+
+    def test_lock_left_by_a_dead_helper_does_not_block_the_uninstall(self):
+        operation = self._pending_operation(self._plan())
+        lock = uninstall_module._uninstall_lock_path(self.layout, operation.id)
+        dead = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import os, sys; from pathlib import Path;"
+                "from pandrator_manager.file_lock import FileLock;"
+                "assert FileLock(Path(sys.argv[1])).acquire(); os._exit(0)",
+                str(lock),
+            ],
+            check=False,
+        )
+        self.assertEqual(dead.returncode, 0)
+        self.assertTrue(lock.exists())
+        self.assertFalse(uninstall_module.uninstall_helper_running(self.layout, operation.id))
+        with mock.patch.object(
+            uninstall_module,
+            "_wait_for_old_manager",
+        ):
+            result = uninstall_module.run_uninstall_handoff(
+                self.layout.workspace,
+                operation.id,
+            )
+        self.assertEqual(result, 0)
+        self.assertFalse((self.layout.root / "app").exists())
+        self.assertFalse(lock.exists())
+        clear_uninstall_status(self.layout, operation.id)
+
+    def test_client_waits_for_the_helper_that_holds_the_lock(self):
+        operation = self._pending_operation(self._plan(purge_data=True))
+        lock = uninstall_module._uninstall_lock_path(self.layout, operation.id)
+        status_path = uninstall_module.uninstall_status_path(
+            self.layout,
+            operation.id,
+        )
+        held = FileLock(lock)
+        polls = 0
+
+        def helper_poll() -> int:
+            nonlocal polls
+            polls += 1
+            if polls == 1:
+                # Another helper takes the lock first; the one the client
+                # started exits without doing any work.
+                assert held.acquire()
+            if polls == 3:
+                # The working helper writes its status before it lets go.
+                uninstall_module._write_status(
+                    status_path,
+                    {
+                        "status": "succeeded",
+                        "operation_id": operation.id,
+                        "purged_data": True,
+                        "preserved_data": None,
+                        "export_data": None,
+                        "cleanup_residue": None,
+                        "message": None,
+                        "finished_at": "2026-12-27T10:00:00+00:00",
+                    },
+                )
+                held.release()
+            return 0
+
+        helper = mock.Mock()
+        helper.poll.side_effect = helper_poll
+        start = mock.Mock(return_value=helper)
+        with (
+            mock.patch.object(ManagerClient, "start_daemon", start),
+            self.assertRaises(ProductUninstalled) as raised,
+        ):
+            ManagerClient._resume_pending_uninstall(
+                self.layout,
+                timeout_seconds=10,
+            )
+        start.assert_called_once()
+        self.assertEqual(raised.exception.status["status"], "succeeded")
+        self.assertFalse(lock.exists())
+
+    def test_handoff_record_keeps_the_fields_of_schema_one(self):
+        # The Manager being replaced reads these records with unknown fields
+        # refused. A new field needs schema_version 2 and a reader for both.
+        operation = self._pending_operation(self._plan())
+        raw = json.loads(
+            uninstall_module._external_descriptor_path(
+                self.layout,
+                operation.id,
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            set(raw["payload"]),
+            {
+                "schema_version",
+                "operation_id",
+                "workspace",
+                "expected_revision",
+                "purge_data",
+                "export_data",
+                "targets",
+                "prior_services",
+                "old_python",
+                "old_runtime_mode",
+                "old_cwd",
+                "old_pid",
+                "old_create_time",
+                "cleanup_mode",
+                "cleanup_executable",
+                "cleanup_sha256",
+                "autostart_installed",
+                "autostart_enabled",
+                "status_path",
+                "quarantine_path",
+                "created_at",
+            },
+        )
+        self.assertEqual(raw["payload"]["schema_version"], 1)
+        self.assertEqual(
+            set(UninstallHandoffPayload.model_fields),
+            set(raw["payload"]),
+        )
+        UninstallHandoffPayload.model_validate(raw["payload"])
+
     def test_uninstall_reconciles_embedded_legacy_data_before_removal(self):
         legacy = self.layout.root / "Pandrator"
         output = legacy / "Outputs" / "Legacy Book"
@@ -1079,6 +1261,162 @@ class ManagerUninstallTests(unittest.TestCase):
             b"legacy audio",
         )
         clear_uninstall_status(self.layout, operation.id)
+
+    def _import_legacy_xtts_with_voices(self):
+        """Import an old desktop install with a recorded voice and a trained XTTS model."""
+
+        root = self.layout.root
+        (root / "config.json").write_text(
+            json.dumps({"xtts_support": True}),
+            encoding="utf-8",
+        )
+        xtts = root / "xtts2_api"
+        (xtts / "xtts_models" / "MyVoice").mkdir(parents=True)
+        (xtts / "xtts_models" / "MyVoice" / "model.pth").write_bytes(
+            b"hours of training"
+        )
+        stock = (
+            xtts
+            / "xtts_models"
+            / "tts_models--multilingual--multi-dataset--xtts_v2"
+        )
+        stock.mkdir(parents=True)
+        (stock / "model.pth").write_bytes(b"stock model")
+        (xtts / "run.py").write_text("x", encoding="utf-8")
+        (xtts / "pyproject.toml").write_text("x", encoding="utf-8")
+        legacy = root / "Pandrator"
+        (legacy / "pandrator" / "web").mkdir(parents=True)
+        (legacy / "pyproject.toml").write_text("x", encoding="utf-8")
+        (legacy / "pandrator" / "web" / "cli.py").write_text("x", encoding="utf-8")
+        (legacy / "tts_voices").mkdir()
+        (legacy / "tts_voices" / "my_voice.wav").write_bytes(b"recording")
+        (legacy / "tts_voices" / "voice_library.json").write_text(
+            json.dumps({"voices": ["my_voice"]}),
+            encoding="utf-8",
+        )
+        (legacy / "pandrator_settings.json").write_text("{}", encoding="utf-8")
+        report = self.application.legacy_report()
+        self.application.import_legacy(
+            source_digest=report.source_digest,
+            confirmed=True,
+        )
+        return xtts
+
+    def test_uninstall_keeping_data_keeps_legacy_voices_and_trained_xtts_models(self):
+        xtts = self._import_legacy_xtts_with_voices()
+        plan = self._plan()
+        reconcile = next(
+            task
+            for task in plan.tasks
+            if task.id == "uninstall:legacy-data"
+        )
+        self.assertGreaterEqual(
+            reconcile.estimated_disk_bytes,
+            len(b"hours of training") + len(b"recording"),
+        )
+        operation = self._pending_operation(plan)
+        with mock.patch.object(
+            uninstall_module,
+            "_wait_for_old_manager",
+        ):
+            result = uninstall_module.run_uninstall_handoff(
+                self.layout.workspace,
+                operation.id,
+            )
+        self.assertEqual(result, 0)
+        self.assertFalse(xtts.exists())
+        self.assertEqual(
+            (self.layout.data / "models" / "xtts" / "MyVoice" / "model.pth").read_bytes(),
+            b"hours of training",
+        )
+        self.assertEqual(
+            (self.layout.data / "tts_voices" / "my_voice.wav").read_bytes(),
+            b"recording",
+        )
+        self.assertTrue((self.layout.data / "tts_voices" / "voice_library.json").is_file())
+        self.assertTrue((self.layout.data / "pandrator_settings.json").is_file())
+        self.assertFalse(
+            (
+                self.layout.data
+                / "models"
+                / "xtts"
+                / "tts_models--multilingual--multi-dataset--xtts_v2"
+            ).exists()
+        )
+        clear_uninstall_status(self.layout, operation.id)
+
+    def _legacy_models(self):
+        return next(
+            item
+            for item in legacy_data_inventory(self.layout).items
+            if item.source.name == "xtts_models"
+        )
+
+    def test_a_model_trained_further_counts_as_copied_once_both_are_kept(self):
+        xtts = self._import_legacy_xtts_with_voices()
+        self.assertTrue(legacy_item_copied(self.layout, self._legacy_models()))
+        (xtts / "xtts_models" / "MyVoice" / "model.pth").write_bytes(b"trained further")
+        self.assertFalse(legacy_item_copied(self.layout, self._legacy_models()))
+        reconcile_legacy_data(self.layout)
+        self.assertTrue(legacy_item_copied(self.layout, self._legacy_models()))
+        kept = self.layout.data / "models" / "xtts" / "MyVoice" / "model.pth"
+        self.assertEqual(kept.read_bytes(), b"hours of training")
+
+    @unittest.skipIf(os.name == "nt", "Links need a privilege on Windows")
+    def test_a_link_back_to_the_old_model_is_no_copy(self):
+        xtts = self._import_legacy_xtts_with_voices()
+        copied = self.layout.data / "models" / "xtts" / "MyVoice"
+        (copied / "model.pth").unlink()
+        copied.rmdir()
+        copied.symlink_to(xtts / "xtts_models" / "MyVoice", target_is_directory=True)
+        self.assertFalse(legacy_item_copied(self.layout, self._legacy_models()))
+
+    def test_removing_xtts_of_an_import_waits_until_its_models_are_copied(self):
+        xtts = self._import_legacy_xtts_with_voices()
+        later = xtts / "xtts_models" / "LaterVoice"
+        later.mkdir()
+        (later / "model.pth").write_bytes(b"trained after the import")
+
+        def remove_xtts() -> OperationState:
+            plan = self.application.plan(
+                kind=OperationKind.REMOVE,
+                desired={"xtts": DesiredComponentState(present=False)},
+            )
+            operation, created = self.application.submit_operation(
+                plan_id=plan.id,
+                plan_digest=plan.digest,
+                accepted_confirmations=tuple(
+                    confirmation.key for confirmation in plan.confirmations
+                ),
+                idempotency_key=f"remove-xtts-{plan.id}",
+            )
+            self.assertTrue(created)
+            engine = OperationEngine(
+                self.application.context,
+                self.application.store,
+                self.application.registry,
+                supervisor=self.supervisor,
+            )
+            engine._execute(operation.id)
+            return self.application.store.get_operation(operation.id).state
+
+        self.assertEqual(remove_xtts(), OperationState.FAILED)
+        self.assertEqual(
+            (later / "model.pth").read_bytes(),
+            b"trained after the import",
+        )
+        self.assertEqual(
+            (self.layout.data / "models" / "xtts" / "LaterVoice" / "model.pth").exists(),
+            False,
+        )
+
+        reconcile_legacy_data(self.layout)
+        self.assertEqual(remove_xtts(), OperationState.SUCCEEDED)
+        self.assertFalse(xtts.exists())
+        self.assertEqual(
+            (self.layout.data / "models" / "xtts" / "LaterVoice" / "model.pth").read_bytes(),
+            b"trained after the import",
+        )
 
     def test_imported_legacy_shared_software_is_removed_but_unknown_files_remain(self):
         fish = self.layout.root / "fishs2-cpp-fastapi"
@@ -1288,9 +1626,19 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertTrue((self.layout.root / "app" / "software.txt").is_file())
         self.assertTrue((self.layout.data / "user.txt").is_file())
         self.assertTrue(self.layout.database.is_file())
-        self.assertFalse(export.exists())
+        self.assertTrue(export.is_file())
+        failure = read_uninstall_status(self.layout, operation.id)
+        assert failure is not None
+        self.assertEqual(failure["status"], "failed")
+        self.assertIn(str(export.resolve()), failure["error"])
         failed = self.application.store.get_operation(operation.id)
         self.assertEqual(failed.state, OperationState.FAILED)
+        self.assertIn(str(export.resolve()), failed.error_message or "")
+        again = self.application.retry_plan(failed.id)
+        self.assertEqual(
+            again.impacts["uninstall"]["export_data"],
+            str(export.resolve().with_name("rollback-export-2.zip")),
+        )
         restored_service = {
             service.id: service
             for service in self.application.store.list_services()

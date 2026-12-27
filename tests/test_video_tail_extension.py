@@ -130,13 +130,14 @@ class TailCommandTests(unittest.TestCase):
         self.assertIn("tpad=stop_mode=clone:stop_duration=0.440", rendered)
         self.assertNotIn("-shortest", command)
 
-    def test_replace_command_shortest_flag(self):
-        with_shortest = build_replace_video_audio_command("v.mp4", "a.wav", "o.mp4")
-        self.assertIn("-shortest", with_shortest)
-        without = build_replace_video_audio_command(
-            "v.mp4", "a.wav", "o.mp4", shortest=False
+    def test_replace_command_is_never_shortest(self):
+        command = build_replace_video_audio_command("v.mp4", "a.wav", "o.mp4")
+        self.assertNotIn("-shortest", command)
+        padded = build_replace_video_audio_command(
+            "v.mp4", "a.wav", "o.mp4", duration_seconds=42.5
         )
-        self.assertNotIn("-shortest", without)
+        self.assertNotIn("-shortest", padded)
+        self.assertEqual("42.500000", padded[padded.index("-t") + 1])
 
     def test_default_policy_asks_and_extend_ignores_legacy_cap(self):
         with self.assertRaises(VideoTailExtensionRequired):

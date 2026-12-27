@@ -35,6 +35,7 @@ from .autostart import autostart_adapter
 from .context import WorkspaceLayout
 from .errors import ManagerError
 from .failures import explain_uninstall
+from .file_lock import FileLock, is_locked
 from .launcher_runtime import (
     current_runtime_executable,
     external_cleanup_runtime,
@@ -63,11 +64,16 @@ from .tray_autostart import configure_tray_autostart
 _CONTROL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
+_LOCK_SECONDS = 2.0
+
+
 class _DetachedProcessOptions(TypedDict, total=False):
     creationflags: int
     start_new_session: bool
 
 
+# The record is read by the Manager that is being replaced, which refuses
+# unknown fields. A new field needs a new schema_version and a reader for both.
 class UninstallHandoffPayload(StrictModel):
     schema_version: Literal[1] = 1
     operation_id: str = Field(min_length=1, max_length=100)
@@ -240,6 +246,19 @@ def _write_secret(path: Path, secret: str) -> None:
 def _commit_path(layout: WorkspaceLayout, operation_id: str) -> Path:
     selected = _validated_operation_id(operation_id)
     return uninstall_control_root(layout) / f"{selected}.commit.json"
+
+
+def _uninstall_lock_path(layout: WorkspaceLayout, operation_id: str) -> Path:
+    """The lock one helper holds while it works on this uninstall."""
+
+    selected = _validated_operation_id(operation_id)
+    return uninstall_control_root(layout) / f"{selected}.helper.lock"
+
+
+def uninstall_helper_running(layout: WorkspaceLayout, operation_id: str) -> bool:
+    """Whether a live helper holds this uninstall's lock."""
+
+    return is_locked(_uninstall_lock_path(layout, operation_id))
 
 
 def _cleanup_launcher_path(
@@ -956,19 +975,23 @@ def _mark_failed(
     store: ManagerStore,
     payload: UninstallHandoffPayload,
     error: Exception,
+    *,
+    note: str,
 ) -> None:
+    """Record the failure; ``note`` is what the person has to know beside it."""
+
     operation = store.get_operation(payload.operation_id)
     operation.state = OperationState.FAILED
     operation.current_task_id = None
     operation.error_code = "uninstall_handoff_failed"
-    operation.error_message = str(error)[:2000]
+    operation.error_message = str(error)[:1800] + note
     operation.finished_at = datetime.now(timezone.utc)
     operation.updated_at = operation.finished_at
     explained = explain_uninstall(error)
     operation.recovery = {
         "uninstall_quarantine_restored": True,
         "failure": {
-            "explanation": explained.explanation if explained is not None else None,
+            "explanation": explained.explanation + note if explained is not None else None,
             "retry": True,
         },
     }
@@ -1177,9 +1200,36 @@ def run_uninstall_handoff(
     *,
     shutdown_timeout: float = 60,
 ) -> int:
+    """Run the removal, unless another helper already holds this uninstall.
+
+    A second helper, started by a second launch of Pandrator while the first
+    works, changes nothing and returns 0. The client waits for the status of
+    the helper that holds the lock (see ``ManagerClient._resume_pending_uninstall``).
+    """
+
     layout = WorkspaceLayout.from_value(workspace)
     operation_id = _validated_operation_id(operation_id)
     _safe_control_root(layout)
+    lock = FileLock(_uninstall_lock_path(layout, operation_id))
+    # A client that asks whether a helper works holds the lock for a moment.
+    if not lock.acquire(timeout=_LOCK_SECONDS):
+        return 0
+    try:
+        return _run_uninstall_handoff(
+            layout,
+            operation_id,
+            shutdown_timeout=shutdown_timeout,
+        )
+    finally:
+        lock.release()
+
+
+def _run_uninstall_handoff(
+    layout: WorkspaceLayout,
+    operation_id: str,
+    *,
+    shutdown_timeout: float,
+) -> int:
     envelope, _descriptor = read_uninstall_handoff(layout, operation_id)
     payload = envelope.payload
     status_path = Path(payload.status_path)
@@ -1349,26 +1399,29 @@ def run_uninstall_handoff(
             return 3
         try:
             _restore_quarantine(moved)
+            # The export is the copy the person asked for. It is kept, and
+            # named in the message, even though the removal did not happen.
+            kept_export = None
+            note = ""
+            if payload.export_data and os.path.lexists(payload.export_data):
+                kept_export = payload.export_data
+                note = f" The export you asked for is kept at {kept_export}."
             restored_database = layout.database
             if restored_database.is_file():
                 restored = ManagerStore(restored_database)
                 _restore_service_desires(restored, payload)
-                _mark_failed(restored, payload, error)
+                _mark_failed(restored, payload, error, note=note)
             if autostart_removed and payload.autostart_installed:
                 autostart_adapter(layout).restore(
                     enabled=payload.autostart_enabled
                 )
-            if payload.export_data:
-                try:
-                    Path(payload.export_data).unlink()
-                except FileNotFoundError:
-                    pass
             _write_status(
                 status_path,
                 {
                     "status": "failed",
                     "operation_id": operation_id,
-                    "error": str(error)[:2000],
+                    "error": str(error)[:1800] + note,
+                    "export_data": kept_export,
                     "finished_at": datetime.now(timezone.utc).isoformat(),
                 },
             )

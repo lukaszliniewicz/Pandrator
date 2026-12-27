@@ -29,7 +29,11 @@ from pandrator.web.models import (
 from pandrator.web.sessions import SessionService
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from pandrator.web.workspace import GenerationService, WorkspaceSettingsService
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import (
+    place_test_sounds,
+    placed_test_sounds,
+    prepare_web_test_data_root,
+)
 
 FIRST = "First short passage."
 SECOND = "Second short passage."
@@ -249,6 +253,36 @@ class VoiceoverRegroupTests(unittest.TestCase):
                 self.run_id,
                 (staged.settings_snapshot_json or {}).get("regroup_parent_run_id"),
             )
+
+    def test_an_accepted_group_takes_the_sounds_along(self):
+        self.plan()
+        cues = place_test_sounds(
+            self.database,
+            self.record.id,
+            self.revision_id,
+            [
+                {"kind": "before_segment", "segment_id": self.segment_ids[0]},
+                {"kind": "after_segment", "segment_id": self.segment_ids[0]},
+                {"kind": "after_segment", "segment_id": self.segment_ids[-1]},
+            ],
+        )
+        result, _calls = self.generate()
+        self.assertEqual(1, result.get("regrouped_groups"))
+        with self.database.session() as session:
+            merged = session.scalar(
+                select(GenerationSegment.id).where(
+                    GenerationSegment.plan_revision_id == self.active()
+                )
+            )
+        # The end of the first passage is now in the middle of the joined one.
+        self.assertEqual(
+            [
+                ("ready", merged),
+                ("needs_placement", self.segment_ids[0]),
+                ("ready", merged),
+            ],
+            placed_test_sounds(self.database, self.record.id, cues),
+        )
 
     def _generate_with_identity_probe(self, probe):
         """Generate, calling ``probe`` while a staged group's audio identities are computed."""

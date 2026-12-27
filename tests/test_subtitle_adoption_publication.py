@@ -218,6 +218,23 @@ class SubtitleAdoptionPublicationTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), SOURCE)
         self.assertEqual(self.snapshot(), before)
 
+    def test_a_file_that_an_older_version_left_does_not_stop_the_import(self):
+        labelled = (
+            b"1\n00:00:01,000 --> 00:00:02,000\nAnna: Come in.\n\n"
+            b"2\n00:00:03,000 --> 00:00:04,000\nAnna: Sit down.\n"
+        )
+        self.source.write_bytes(labelled)
+        left = self.destination.with_name(f"{hashlib.sha256(labelled).hexdigest()}.srt")
+        left.parent.mkdir(parents=True, exist_ok=True)
+        left.write_bytes(labelled)
+
+        adopted = self.adopt()
+
+        self.assertEqual(left.read_bytes(), labelled)
+        _artifact, path = self.services["artifacts"].resolve(adopted["artifact_id"])
+        self.assertNotIn("Anna", path.read_text(encoding="utf-8"))
+        self.assertIn("Come in.", path.read_text(encoding="utf-8"))
+
     def test_changed_preexisting_derivative_is_never_overwritten_or_removed(self):
         self.destination.parent.mkdir(parents=True, exist_ok=True)
         self.destination.write_text("A user changed this file.", encoding="utf-8")

@@ -32,8 +32,32 @@ def selector_supported_keys() -> list[str]:
     return sorted(SUPPORTED_SELECTOR_KEYS)
 
 
-def blocks_matching_selector(blocks: list[SourceBlock], selector: dict[str, Any]) -> list[SourceBlock]:
+# Keys that narrow a selector. The exclude_* keys only remove blocks that
+# another key selected, so they never count on their own.
+_NARROWING_KEYS = frozenset(key for key in SUPPORTED_SELECTOR_KEYS if not key.startswith("exclude_"))
+
+
+def selector_refusal(selector: Any) -> str:
+    """Return why a selector may not be used, or an empty string when it may."""
     if not isinstance(selector, dict) or not selector:
+        return "selector must be a non-empty object"
+    unknown = sorted(str(key) for key in selector if key not in SUPPORTED_SELECTOR_KEYS)
+    if unknown:
+        return (
+            f"unknown selector key: {', '.join(unknown)}. "
+            f"Supported keys: {', '.join(selector_supported_keys())}"
+        )
+    if not any(_has_value(selector.get(key)) for key in _NARROWING_KEYS):
+        return (
+            "selector needs at least one narrowing key with a value, for example href, "
+            "role, tag, class, element_id, text_regex, start_line or page. "
+            "exclude_* keys alone match nearly every block"
+        )
+    return ""
+
+
+def blocks_matching_selector(blocks: list[SourceBlock], selector: dict[str, Any]) -> list[SourceBlock]:
+    if selector_refusal(selector):
         return []
 
     return [
@@ -135,6 +159,16 @@ def selector_summary(selector: dict[str, Any]) -> dict[str, Any]:
         for key in selector_supported_keys()
         if selector.get(key) not in (None, "", [], {})
     }
+
+
+def _has_value(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (list, tuple, dict, set)):
+        return bool(value)
+    return True
 
 
 def _coerce_list(value: Any) -> list[Any]:

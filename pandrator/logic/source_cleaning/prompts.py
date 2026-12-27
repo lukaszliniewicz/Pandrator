@@ -3,12 +3,33 @@ from __future__ import annotations
 import json
 
 from .models import SourceDocument
+from .selectors import selector_supported_keys
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
 def build_system_prompt(remove_footnotes: bool = False, phase_name: str = "full") -> str:
+    prompt = _phase_system_prompt(remove_footnotes, phase_name)
+    if phase_name == "metadata":
+        return prompt
+    return f"{prompt}\n\n{_selector_rules()}"
+
+
+def _selector_rules() -> str:
+    keys = ", ".join(selector_supported_keys())
+    return (
+        "Selectors (preview_selector, delete_by_selector, mark_chapters_by_selector) accept only "
+        f"these keys: {keys}. Give at least one narrowing key a value: href, href_regex, tag, class, "
+        "classes, element_id, element_id_regex, role, roles, text_regex, start_line, end_line, page, "
+        "source_method or min_role_score. The exclude_* keys only narrow a selector that another key "
+        "already chose. A selector that breaks these rules is refused with the reason. A deletion that "
+        "would remove more than half of the remaining text is refused too: split it into smaller, "
+        "previewed operations."
+    )
+
+
+def _phase_system_prompt(remove_footnotes: bool, phase_name: str) -> str:
     if phase_name == "metadata":
         return _metadata_system_prompt()
     if phase_name == "navigation":

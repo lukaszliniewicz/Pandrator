@@ -29,6 +29,11 @@ SYSTEM_CA_BUNDLES = (
 )
 
 
+# Longest silence allowed on one network read. Git's own default is none, so a
+# server that accepts a connection and stays quiet would hold a lookup forever.
+HTTP_TIMEOUT_SECONDS = 30
+
+
 class CABundleDiagnostic(TypedDict):
     path: str
     source: str
@@ -113,6 +118,7 @@ def dulwich_config_with_ca(
     selection = select_ca_bundle(environment)
     override = ConfigDict()
     override.set(b"http", b"sslCAInfo", str(selection.path).encode("utf-8"))
+    override.set(b"http", b"timeout", str(HTTP_TIMEOUT_SECONDS).encode("ascii"))
     stacked_config = cast(Callable[[list[Config]], StackedConfig], StackedConfig)
     return (
         stacked_config([override, *StackedConfig.default_backends()]),

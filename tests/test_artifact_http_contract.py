@@ -6,6 +6,8 @@ import errno
 import hashlib
 import json
 import logging
+import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -286,6 +288,29 @@ def content_fixture(harness: Harness) -> tuple[Artifact, Path]:
         path, kind="text", role="extracted_text", session_id=harness.session_id
     )
     return artifact, path
+
+
+def test_an_audiobook_file_is_audio_without_the_type_tables_of_the_system() -> None:
+    # What the server and the worker see on a system that brings no table.
+    program = (
+        "import mimetypes; mimetypes.init([]); "
+        "import pandrator.web.artifacts; "
+        "print([mimetypes.guess_type('book' + end)[0] for end in ('.m4b', '.m4a', '.opus', '.flac')])"
+    )
+    result = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == "['audio/mp4', 'audio/mp4', 'audio/ogg', 'audio/flac']"
+
+
+def test_an_m4b_export_is_stored_listed_and_served_as_audio(harness: Harness) -> None:
+    path = harness.directory / "book.m4b"
+    path.write_bytes(CONTENT)
+    export = harness.artifacts.register(
+        path, kind="m4b", role="export", session_id=harness.session_id
+    )
+    assert export.mime_type == "audio/mp4"
+    with harness.client.get(f"/api/v1/artifacts/{export.id}/content") as response:
+        assert response.status_code == 200
+        assert response.mimetype == "audio/mp4"
 
 
 @pytest.mark.parametrize("route", ("content", "waveform"))

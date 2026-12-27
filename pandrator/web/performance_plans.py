@@ -688,6 +688,62 @@ def _edited_records(
     return edited
 
 
+def _names_a_voice(record: Mapping[str, Any] | None) -> bool:
+    """Whether a record's markup says who speaks, or with which voice."""
+
+    xml = record_markup(record)
+    if xml is None:
+        return False
+    return any(
+        element.tag in {"dialogue", "speaker"}
+        or (element.tag == "span" and "voice" in element.attrib)
+        for element in ET.fromstring(xml).iter()
+    )
+
+
+def _holding_records(
+    session,
+    adopted: m.PerformancePlan,
+    signature: str,
+    block_ids: list[str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """The adopted plan's records that still fit its revision's blocks."""
+
+    if signature_matches(
+        session, adopted.plan_revision_id, adopted.base_signature, live=signature
+    ):
+        return performance_entries.annotations(session, adopted, block_ids)
+    return {
+        key: entry["annotation"]
+        for key, entry in plan_validity(
+            session, adopted, adopted.plan_revision_id, block_ids=block_ids
+        ).entries.items()
+    }
+
+
+def _refuse_dropped_speakers(
+    adopted_records: Mapping[str, Mapping[str, Any]],
+    draft_records: Mapping[str, Mapping[str, Any]],
+) -> None:
+    """Refuse a pSSML draft that would take the place of a speaker plan.
+
+    Such a draft holds delivery directions only. Adopted, it would supersede
+    the plan that says who speaks, and the dialogue would be narrated.
+    """
+
+    dropped = sum(
+        _names_a_voice(record) and not _names_a_voice(draft_records.get(key))
+        for key, record in adopted_records.items()
+    )
+    if dropped:
+        raise ValueError(
+            f"The adopted plan says who speaks in {dropped} "
+            f"{'block' if dropped == 1 else 'blocks'}, and a draft with "
+            "annotation_format=pssml would drop that. Create the draft with "
+            "annotation_format=xml to keep the speakers."
+        )
+
+
 def create_plan(
     session,
     session_id: str,
@@ -843,6 +899,8 @@ def create_plan(
             for key, value in adopted_entries.items()
             if value.get("locked")
         }
+    if adopted and annotation_format != "xml":
+        _refuse_dropped_speakers(_holding_records(session, adopted, signature), seed)
     for unit in units:
         seed_record = seed.get(unit["id"])
         if seed_record is None:
@@ -1405,13 +1463,8 @@ def adopt_plan(
     # adoption can change that XML without changing the speech-plan signature.
     # Historical drafts predate this dependency marker and retain their prior
     # adoption behavior.
+    adopted = _adopted_plan(session, plan.plan_revision_id)
     if "base_adopted_plan_id" in plan.settings_json:
-        adopted = session.scalar(
-            select(m.PerformancePlan).where(
-                m.PerformancePlan.plan_revision_id == plan.plan_revision_id,
-                m.PerformancePlan.status == "adopted",
-            )
-        )
         actual = (adopted.id, adopted.version) if adopted else (None, None)
         expected = (
             plan.settings_json["base_adopted_plan_id"],
@@ -1434,12 +1487,39 @@ def adopt_plan(
         raise ValueError(
             f"{len(missing)} blocks have not been analysed. Explicitly accept them unchanged or finish analysis."
         )
+    if adopted and _annotation_format(plan) != "xml":
+        # Drafts made before their creation was refused can still be here.
+        _refuse_dropped_speakers(
+            _holding_records(session, adopted, plan.base_signature),
+            _annotations(session, plan),
+        )
     if missing:
         units = _unit_map(session, plan, missing)
+        # Accepting a block as it is keeps the adopted plan's entry for it,
+        # its protection and its reason included, unless the draft started
+        # that block from other markup.
+        holding = (
+            _holding_records(session, adopted, plan.base_signature, missing)
+            if adopted
+            else {}
+        )
         accepted: dict[str, dict[str, Any]] = {}
+        legacy: list[dict[str, Any]] = []
         for key in missing:
             unit = units[key]
-            if _annotation_format(plan) == "xml":
+            held = holding.get(key)
+            markup = record_markup(held)
+            if held is not None and markup == unit.get("speech_xml"):
+                accepted[key] = held
+            elif (
+                held is not None
+                and markup is None
+                and (held.get("locked") or held.get("decision") == "steer")
+            ):
+                # Directions of a pSSML plan, in a draft that holds markup.
+                accepted[key] = held
+                legacy.append(_copy_unit(unit, held))
+            elif _annotation_format(plan) == "xml":
                 accepted[key] = normalized_record(
                     unit["spoken_text"],
                     key,
@@ -1451,6 +1531,7 @@ def adopt_plan(
                     reason="Accepted unchanged during manual review."
                 ).model_dump(mode="json", by_alias=True)
         performance_entries.set_annotations(session, plan, accepted, manual=True)
+        performance_entries.set_units(session, plan, legacy)
     for previous in session.scalars(
         select(m.PerformancePlan).where(
             m.PerformancePlan.plan_revision_id == plan.plan_revision_id,

@@ -555,6 +555,7 @@ export class GenerationStore {
       ...this.payload,
       items: this.payload.items.map((row) => (row.id === item.id ? fresh : row))
     };
+    return fresh;
   }
 
   /** The page query narrowed to one row of the pinned plan revision. */

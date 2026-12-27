@@ -131,9 +131,8 @@ class DubbingSubtitleLogicTests(unittest.TestCase):
         self.assertEqual(segments[0].text, "Hello there.")
         self.assertNotIn("Speaker 7", srt_utils.compose_srt(segments))
 
-    def test_human_speaker_prefixes_are_normalized_without_stripping_prose(self):
-        segments = srt_utils.parse_srt(
-            """1
+    def test_repeated_human_speaker_prefixes_are_normalized_once(self):
+        content = """1
 00:00:00,000 --> 00:00:01,000
 Pascal Schilling: Welcome.
 
@@ -149,16 +148,27 @@ WYTSK: Second repeated utterance.
 00:00:03,000 --> 00:00:04,000
 Reason: explanation
 """
-        )
-
+        # A file read as it stands keeps every word, even before a colon.
+        plain = srt_utils.parse_srt(content)
+        self.assertEqual([segment.speaker for segment in plain], ["", "", "", ""])
         self.assertEqual(
-            [segment.speaker for segment in segments],
-            ["Pascal Schilling", "wytsk", "WYTSK", ""],
+            [segment.text for segment in plain],
+            [
+                "Pascal Schilling: Welcome.",
+                "wytsk: First repeated utterance.",
+                "WYTSK: Second repeated utterance.",
+                "Reason: explanation",
+            ],
+        )
+        # Reading a file from outside for its speakers needs a repeated label.
+        segments = srt_utils.parse_srt(content, infer_speakers=True)
+        self.assertEqual(
+            [segment.speaker for segment in segments], ["", "wytsk", "WYTSK", ""]
         )
         self.assertEqual(
             [segment.text for segment in segments],
             [
-                "Welcome.",
+                "Pascal Schilling: Welcome.",
                 "First repeated utterance.",
                 "Second repeated utterance.",
                 "Reason: explanation",
@@ -516,9 +526,21 @@ Alice: hello
         self.assertEqual(command[command.index("-c:v") + 1], "copy")
         self.assertEqual(command[command.index("-c:a") + 1], "aac")
         self.assertEqual(command[command.index("-b:a") + 1], "128k")
-        self.assertIn("-shortest", command)
+        self.assertNotIn("-shortest", command)
+        self.assertNotIn("-t", command)
         self.assertIn("+faststart", command)
         self.assertEqual(command[-1], "out.mp4")
+
+    def test_build_replace_video_audio_command_pads_the_sound_to_the_length(self):
+        command = video_muxing.build_replace_video_audio_command(
+            "video.mp4", "dub.wav", "out.mp4",
+            duration_seconds=60.0, audio_filters="alimiter=limit=0.97",
+        )
+
+        self.assertEqual("alimiter=limit=0.97,apad", command[command.index("-af") + 1])
+        self.assertEqual("60.000000", command[command.index("-t") + 1])
+        self.assertNotIn("-shortest", command)
+        self.assertEqual("out.mp4", command[-1])
 
     def test_web_optimized_remux_copies_video_and_moves_mp4_metadata_forward(self):
         command = video_muxing.build_web_optimized_remux_command(

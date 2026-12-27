@@ -95,7 +95,12 @@ const SERVICE = {
   voice_metadata: {}
 };
 
-async function fixture(page: Page, model: string) {
+async function fixture(
+  page: Page,
+  model: string,
+  installed: Record<string, unknown> = {}
+) {
+  const service = { ...SERVICE, ...installed };
   await page.goto('/');
   await page.getByLabel('Owner password').fill('pandrator-e2e');
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -155,7 +160,7 @@ async function fixture(page: Page, model: string) {
           view: 'detail',
           selected_models: [selected],
           service: {
-            ...SERVICE,
+            ...service,
             model_catalog: [
               {
                 id: selected,
@@ -172,7 +177,7 @@ async function fixture(page: Page, model: string) {
     await route.fulfill({
       json: {
         view: 'compact',
-        services: [SERVICE],
+        services: [service],
         default_service: 'audio_cpp'
       }
     });
@@ -189,6 +194,39 @@ async function fixture(page: Page, model: string) {
   const dialog = page.getByRole('dialog', { name: 'Model', exact: true });
   return { settingsPanel, trigger, dialog, writes };
 }
+
+test('voice settings show the model that will speak where nobody chose one', async ({
+  page
+}) => {
+  const { settingsPanel, trigger, writes } = await fixture(page, '', {
+    models: ['pocket_tts_english_q8_0'],
+    default_model: 'pocket_tts_english_q8_0',
+    default_voices: { pocket_tts_english_q8_0: 'alba' },
+    voice_catalogues: { pocket_tts_english_q8_0: ['alba', 'marius'] }
+  });
+  await expect(trigger).toContainText('pocket_tts_english_q8_0');
+  const voice = settingsPanel.getByRole('combobox', {
+    name: 'Voice',
+    exact: true
+  });
+  await expect(voice.locator('option:checked')).toHaveText(
+    'Standard voice (alba)'
+  );
+  expect(writes).toEqual([]);
+  // A voice is kept with the model it was chosen for.
+  await voice.selectOption('marius');
+  const saved = page.waitForRequest(
+    (request) =>
+      request.method() !== 'GET' && request.url().includes('/settings/tts')
+  );
+  await settingsPanel
+    .getByRole('button', { name: 'Save', exact: true })
+    .click();
+  expect((await saved).postDataJSON().value).toMatchObject({
+    model: 'pocket_tts_english_q8_0',
+    voice: 'marius'
+  });
+});
 
 test('grouped picker nests quants under variants and selects an exact Qwen id', async ({
   page

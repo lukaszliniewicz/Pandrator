@@ -194,6 +194,8 @@
       body: 'CrispASR runs Whisper, Parakeet, or native-speaker MOSS and retains word timing metadata. Nothing is saved until you review it.'
     }
   ];
+  // Browsers offer the microphone only over HTTPS and on localhost.
+  const microphoneBlocked = !globalThis.isSecureContext;
   const canTranscribe = $derived(Boolean(capabilities?.stt?.crispasr));
   const canRecord = $derived(
     Boolean(
@@ -646,6 +648,8 @@
   }
 
   async function refreshMicrophones(requestAccess = false) {
+    // Nobody asked for the microphone yet, so its absence is no error.
+    if (!requestAccess && !navigator.mediaDevices?.enumerateDevices) return;
     error = '';
     checkingMicrophone = true;
     try {
@@ -1934,6 +1938,7 @@
               {#if !microphoneReady}<button
                   onclick={() => refreshMicrophones(true)}
                   disabled={selected.bundled ||
+                    microphoneBlocked ||
                     !canRecord ||
                     checkingMicrophone}
                   class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-4 py-2 text-sm font-semibold disabled:opacity-40"
@@ -2030,6 +2035,12 @@
                   ></label
                 >
               </div>{/if}
+            {#if microphoneBlocked}<p
+                class="mt-2 text-xs text-[var(--warning)]"
+              >
+                Recording needs HTTPS or localhost. Over plain HTTP the browser
+                keeps the microphone closed. You can upload a sample instead.
+              </p>{/if}
             {#if !capabilities?.ffmpeg?.available}<p
                 class="mt-2 text-xs text-[var(--warning)]"
               >

@@ -5445,7 +5445,7 @@ A single reviewed cue.
         self.assertEqual({dubbing.id}, parent_ids)
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg qualification requires ffmpeg")
-    def test_audio_source_voiceover_uses_an_explicit_duration_bounded_controlled_mix(self):
+    def test_audio_source_voiceover_mix_keeps_the_speech_after_the_recording(self):
         voiceover = self.sessions.create("Audio source mix", workflow_kind="voiceover")
         session_dir = self.paths.sessions / voiceover.storage_key
         session_dir.mkdir()
@@ -5471,15 +5471,17 @@ A single reviewed cue.
         exported, exported_path = self.artifacts.resolve(result["artifact_ids"][-1])
 
         self.assertEqual("export_mixed_audio", exported.role)
-        self.assertLessEqual(abs(len(AudioSegment.from_wav(exported_path)) - 1000), 20)
+        self.assertLessEqual(abs(len(AudioSegment.from_wav(exported_path)) - 1400), 20)
         with self.database.session() as session:
-            parents = {
-                edge.parent_artifact_id
-                for edge in session.scalars(
-                    select(ArtifactEdge).where(ArtifactEdge.child_artifact_id == exported.id)
-                ).all()
-            }
-        self.assertEqual({source.id, dubbed.id}, parents)
+
+            def parents(artifact_id):
+                edges = select(ArtifactEdge.parent_artifact_id).where(
+                    ArtifactEdge.child_artifact_id == artifact_id
+                )
+                return set(session.scalars(edges))
+
+            [master_id] = parents(exported.id)
+            self.assertEqual({source.id, dubbed.id}, parents(master_id))
 
     def test_subtitle_plan_forwards_speech_block_settings_separately(self):
         voiceover = self.sessions.create("Speech block fixture", workflow_kind="voiceover")

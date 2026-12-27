@@ -20,7 +20,7 @@
   import { useSessionContext } from './session-context';
   import SpeechPlanSettings from './SpeechPlanSettings.svelte';
   import StageSettingsDialog from './StageSettingsDialog.svelte';
-  import { errorMessage } from './errors';
+  import { errorMessage, needsVoiceChoice } from './errors';
   import { useProjectInterface } from './project-interface.svelte';
   import { jobApi, sessionApi } from './domain-api';
   import type {
@@ -272,6 +272,8 @@
   let outcome = $derived(initialOutcome);
 
   let error = $state('');
+  // The refusal that a link to the voice settings answers.
+  let voiceChoiceError = $state('');
 
   let sourceDialog = $state(false);
 
@@ -488,6 +490,7 @@
       await load();
     } catch (caught) {
       error = errorMessage(caught);
+      if (needsVoiceChoice(caught)) voiceChoiceError = error;
     }
   }
 
@@ -1080,7 +1083,10 @@
       class="mb-5 flex items-start gap-3 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm"
     >
       <CircleAlert class="mt-0.5 shrink-0" size={17} /><span
-        >{error || workflowStore.error}</span
+        >{error || workflowStore.error}{#if error && error === voiceChoiceError}
+          <a class="underline" href={`/sessions/${session.id}/voice`}
+            >Open Voice and audio</a
+          >{/if}</span
       >
     </div>{/if}
 

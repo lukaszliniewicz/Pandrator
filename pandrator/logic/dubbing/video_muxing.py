@@ -551,15 +551,16 @@ def build_replace_video_audio_command(
     ffmpeg_executable: str = "ffmpeg",
     audio_codec: str = "aac",
     audio_bitrate: str = "192k",
-    shortest: bool = True,
+    duration_seconds: float | None = None,
     audio_language: str = "",
     audio_filters: str = "",
 ) -> list[str]:
     """Build the FFmpeg command for replacing a video's audio stream.
 
-    ``shortest`` keeps the historical fast path where the output ends with
-    the shorter input. Callers covering generated speech with an extended
-    video tail must pass ``shortest=False`` so the audio tail is preserved.
+    The picture keeps its length. When the caller knows it, ``duration_seconds``
+    pads the new sound with silence and caps the output at that length, so a
+    voiceover shorter than the video no longer cuts the video short. Callers
+    pass the longer of the picture and the sound, so nothing spoken is lost.
     ``audio_language`` tags the new audio stream so players can name it.
     """
     command = [
@@ -582,14 +583,14 @@ def build_replace_video_audio_command(
     ]
     if str(audio_codec or "aac").strip().lower() == "aac":
         command.extend(["-b:a", str(audio_bitrate or "192k")])
-    if audio_filters:
-        command.extend(["-af", audio_filters])
+    filters = [item for item in (audio_filters, "apad" if duration_seconds else "") if item]
+    if filters:
+        command.extend(["-af", ",".join(filters)])
     command.extend(audio_language_metadata(audio_language))
     command.extend(["-movflags", "+faststart"])
-    if shortest:
-        command.extend(["-shortest", temp_output_path])
-    else:
-        command.append(temp_output_path)
+    if duration_seconds is not None:
+        command.extend(["-t", f"{float(duration_seconds):.6f}"])
+    command.append(temp_output_path)
     return command
 
 
