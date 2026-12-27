@@ -332,6 +332,35 @@ test('generation waits for updated narration and previews the new revision befor
   expect(starts[0].speech_plan_revision_id).toBe(updated);
 });
 
+test('a project without a voice is sent to Voice and audio', async ({
+  page
+}) => {
+  const { sessionId } = await setupSession(page);
+  await page.route(
+    `**/api/v1/sessions/${sessionId}/audiobook-generation-preparation`,
+    (route) =>
+      route.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: 'speech_voice_not_chosen',
+            message: 'Choose a voice first.',
+            details: { settings_url: `/sessions/${sessionId}/voice` }
+          }
+        }
+      })
+  );
+  await page.goto(`/sessions/${sessionId}`);
+  const dialog = await openDialog(page);
+  await expect(dialog.getByRole('alert')).toContainText(
+    'Choose a voice first.'
+  );
+  await expect(dialog.getByTestId('generation-start-submit')).toBeDisabled();
+  await expect(
+    dialog.getByRole('link', { name: 'Open Voice and audio', exact: true })
+  ).toHaveAttribute('href', `/sessions/${sessionId}/voice`);
+});
+
 test('continue keeps completed recordings and confirms a single block', async ({
   page
 }) => {

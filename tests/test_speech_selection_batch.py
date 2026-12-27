@@ -220,14 +220,15 @@ def test_sound_xml_batch_writes_one_version_preserving_other_cues(case, monkeypa
             "expected_sound_plan_revision": 1,
         })
     loads = 0
-    original = speech_sound_cues.latest_cues
+    # The batch reads the plan's cues once for each phase.
+    original = speech_sound_cues.placed_cues
 
     def counted(*args, **kwargs):
         nonlocal loads
         loads += 1
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(speech_sound_cues, "latest_cues", counted)
+    monkeypatch.setattr(speech_sound_cues, "placed_cues", counted)
     preview = _post(case, "selection-batch-preview", {"changes": changes})
     assert preview.status_code == 200, preview.get_json()
     assert loads == 1

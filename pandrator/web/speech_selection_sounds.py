@@ -17,7 +17,7 @@ from .settings_policy import RevisionConflict, stable_hash
 from .sound_project_commands import write_version
 from .sound_project_schemas import SoundAnchor
 from .speech_selection_schemas import SpeechSelectionApplyRequest, SpeechSelectionRequest
-from .speech_sound_cues import SoundProposal, propose, visible_markers
+from .speech_sound_cues import SoundProposal, propose, saved_changes, visible_markers
 
 
 def _values(request: Mapping[str, Any] | Any) -> dict[str, Any]:
@@ -64,6 +64,12 @@ def _guard(core_guard: str, proposal: SoundProposal) -> str:
         "current_sound_cues": proposal.current,
         "candidate_sound_cues": proposal.candidate,
     })
+
+
+def _changes(session, proposal: SoundProposal) -> dict[str, list[str]]:
+    return saved_changes(
+        session, proposal.plan, proposal.active_revision_id, proposal.candidate, proposal.changes
+    )
 
 
 def _derived(speech_xml: str, proposal: SoundProposal, segment_id: str, text: str) -> str:
@@ -142,7 +148,7 @@ def preview_speech_selection(
     result["preview_revision"] = _guard(result["preview_revision"], proposal)
     result["speech_xml"] = _derived(result["speech_xml"], proposal, segment_id, text)
     result["sound_plan_revision"] = proposal.revision
-    result["sound_changes"] = proposal.changes
+    result["sound_changes"] = _changes(session, proposal)
     return result
 
 
@@ -216,7 +222,7 @@ def apply_speech_selection(
         revision = plan.revision
     result["speech_xml"] = _derived(result["speech_xml"], proposal, segment_id, text)
     result["sound_plan_revision"] = revision
-    result["sound_changes"] = proposal.changes
+    result["sound_changes"] = _changes(session, proposal)
     return result
 
 

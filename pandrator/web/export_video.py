@@ -175,12 +175,6 @@ def _prepare_video_audio(
         reference_duration = reference_info.get(
             "video_duration"
         ) or reference_info["duration"]
-        # Any true-positive speech overrun must survive the final
-        # mux: sub-tolerance overruns ride the full audio track
-        # (shortest=False, no freeze/reencode), larger ones use the
-        # shared frozen-tail extension or raise. The -shortest fast
-        # path is only kept when the audio cannot exceed the video.
-        overrun = speech_info["duration"] - reference_duration
         tail_extension_ms = 0
         if (
             reference_info["has_video"]
@@ -192,7 +186,12 @@ def _prepare_video_audio(
                 fps=reference_info.get("fps"),
                 settings=settings,
             )
-        preserve_audio_tail = tail_extension_ms > 0 or overrun > 0
+        # The picture sets the length: every mux below runs at least as long
+        # as the source video (plus any frozen tail) and pads a shorter sound
+        # track with silence, so a dub that ends before the credits or the
+        # outro can no longer shorten the video. A sound track that runs past
+        # the picture is never cut, so a frozen tail keeps its speech.
+        picture_duration = reference_duration + tail_extension_ms / 1000
         tail_extension_method: str | None = None
         check_output_io(context)
         duration_bound_ms = max(reference_duration + tail_extension_ms / 1000,
@@ -207,10 +206,10 @@ def _prepare_video_audio(
             # Single shared tail duration (frame-ceiled) feeds both the video
             # freeze and the soundtrack master below. When the final render
             # already pays for a full encode, defer tpad there (single pass,
-            # BEFORE subtitles) and keep -shortest off so the full mixed
-            # master survives. Otherwise try the fast stream-copy tail first
-            # (body copied, source resolution preserved) and only fall back to
-            # the old full tpad encode when the helper reports False.
+            # BEFORE subtitles) so the full mixed master survives. Otherwise
+            # try the fast stream-copy tail first (body copied, source
+            # resolution preserved) and only fall back to the old full tpad
+            # encode when the helper reports False.
             if _tail_defers_to_final_render(settings, selection):
                 tail_extension_method = "render_filter"
             else:
@@ -281,7 +280,7 @@ def _prepare_video_audio(
                 str(audio_video),
                 ffmpeg_executable=ffmpeg_executable,
                 audio_bitrate=video_audio_bitrate,
-                shortest=not preserve_audio_tail,
+                duration_seconds=max(picture_duration, speech_info["duration"]),
                 audio_language=speech_language,
                 audio_filters=final_limiter_filter(),
             )
@@ -302,11 +301,15 @@ def _prepare_video_audio(
             )
             _master, master_path = context._resolve_input(master.id)
             audio_parent_ids.append(master.id)
+            master_info = probe_soundtrack_media(
+                master_path, **output_io_options(context)
+            )
             command = build_replace_video_audio_command(
                 str(working_video), str(master_path), str(audio_video),
                 ffmpeg_executable=ffmpeg_executable,
                 audio_bitrate=video_audio_bitrate,
-                shortest=not preserve_audio_tail,
+                # A mix can run past the picture; keep every second of it.
+                duration_seconds=max(picture_duration, master_info["duration"]),
                 audio_language=speech_language,
                 # A mixed master is already limited; sounds come after that.
                 audio_filters=final_limiter_filter() if with_sounds else "",
@@ -344,7 +347,7 @@ def _prepare_video_audio(
             run_video_command(build_replace_video_audio_command(
                 str(working_video), str(mixed_path), str(audio_video),
                 ffmpeg_executable=ffmpeg_executable, audio_bitrate=video_audio_bitrate,
-                shortest=False, audio_filters=final_limiter_filter(),
+                audio_filters=final_limiter_filter(),
             ), cancel_event, **output_io_options(context))
             audio_master = mixed_path
             working_video = audio_video

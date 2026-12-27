@@ -56,9 +56,9 @@ from .models import (
     MediaEditPlan,
     MediaEditPlanRevision,
     Segment,
-    utcnow,
 )
 from .settings_policy import RevisionConflict, stable_hash
+from .sound_project_revisions import activate_speech_revision
 from .speech_plan_workspace import freeze_speech_snapshot, plan_signature
 from .voiceover_repair import (
     RepairCancellation,
@@ -919,8 +919,7 @@ def repair_regroup_blocks(
                         else ("not_applied", "selection_changed")
                     )
                     break
-                plan.active_revision_id = staged_revision_id
-                plan.updated_at = utcnow()
+                activate_speech_revision(session, plan, staged_revision_id)
                 mark_output_assemblies_stale(
                     session, session_id, cancel_active=True, jobs=handler.jobs
                 )

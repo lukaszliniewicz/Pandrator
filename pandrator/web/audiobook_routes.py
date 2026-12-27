@@ -18,6 +18,7 @@ from .audiobook_setup import (
     preview_audiobook_segmentation,
 )
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
+from .installed_speech_model import SpeechVoiceNotChosen
 from .settings_policy import RevisionConflict
 from .speech_plan_preview import preview_speech_segment
 from .voice_setup import configure_voice_setup, get_voice_setup
@@ -38,7 +39,13 @@ def register_audiobook_routes(app, context) -> None:
             payload = AudiobookGenerationPreparationRequest.model_validate(
                 request.get_json(silent=True) or {}
             ).model_dump(mode="json")
+            # The blocks are cut for the model that will speak them.
+            services.generation.keep_installed_model(
+                session_id, settings_source_run_id=payload["settings_source_run_id"]
+            )
             return jsonify(prepare_audiobook_generation(services, session_id, **payload))
+        except SpeechVoiceNotChosen as error:
+            return guards.error_response(error.code, str(error), 409, error.details)
         except (KeyError, ValueError, RevisionConflict) as error:
             return failure(error)
 

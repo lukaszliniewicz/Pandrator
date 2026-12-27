@@ -335,13 +335,18 @@ def _topology_receipt(receipt: dict[str, Any], view: str) -> dict[str, Any]:
             else:
                 omitted.append(key)
             continue
-        if key == "operation_json" and isinstance(value, dict) and "mapping" in value:
-            mapping = value.get("mapping")
-            result[key] = {name: item for name, item in value.items() if name != "mapping"}
-            result["operation_mapping_count"] = (
-                len(mapping) if isinstance(mapping, list) else 0
-            )
-            omitted.append("operation_json.mapping")
+        if key == "operation_json" and isinstance(value, dict):
+            # The service stores the whole lineage in the operation as well.
+            dropped = [name for name in ("mapping", "lineage") if name in value]
+            result[key] = {
+                name: item for name, item in value.items() if name not in dropped
+            }
+            if "mapping" in dropped:
+                mapping = value["mapping"]
+                result["operation_mapping_count"] = (
+                    len(mapping) if isinstance(mapping, list) else 0
+                )
+            omitted.extend(f"operation_json.{name}" for name in dropped)
             continue
         result[key] = value
     if "segment_ids" in receipt and isinstance(receipt["segment_ids"], list):

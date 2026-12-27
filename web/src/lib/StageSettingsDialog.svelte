@@ -22,7 +22,8 @@
   import {
     preferredTtsService,
     serviceMatches,
-    ttsServiceUsable
+    ttsServiceUsable,
+    unnamedSpeech
   } from './tts-provider-policy';
   import { defaultVoiceForLanguage } from './voice-catalog';
   import { errorMessage } from './errors';
@@ -683,20 +684,19 @@
         : preferredTtsService(speechCatalogues.catalogue.services)) ??
       configuredService;
     draft.ttsService = String(activeService?.id ?? configuredServiceId);
+    const savedModel = String((saved.model ?? saved.xtts_model) || '');
+    const unnamed = savedModel
+      ? null
+      : unnamedSpeech(activeService, storedSettings);
     draft.ttsModel =
       activeService?.id === configuredService?.id
-        ? String(
-            saved.model ??
-              saved.xtts_model ??
-              activeService?.default_model ??
-              ''
-          )
+        ? savedModel || String(unnamed?.model)
         : String(
             activeService?.default_model ?? activeService?.models?.[0] ?? ''
           );
     draft.voiceName =
       activeService?.id === configuredService?.id
-        ? String(saved.voice ?? saved.voice_name ?? '')
+        ? String((saved.voice ?? saved.voice_name) || unnamed?.voice || '')
         : String(activeService?.default_voice ?? '');
     draft.generationPrompt = String(saved.generation_prompt ?? '');
     draft.elevenLabsVoiceSettings =

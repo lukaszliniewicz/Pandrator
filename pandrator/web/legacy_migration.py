@@ -39,6 +39,7 @@ from .models import (
 )
 from .projects.identity import create_session_project
 from .settings_identity import settings_workspace_id
+from .sound_project_revisions import activate_speech_revision
 
 MIGRATION_VERSION = 1
 GENERATION_PROMOTION_VERSION = 1
@@ -285,7 +286,7 @@ def _import_generation(database: Database, legacy_path: Path, record: SessionRec
         )
         session.add(revision)
         session.flush()
-        plan.active_revision_id = revision.id
+        activate_speech_revision(session, plan, revision.id)
         by_number: dict[str, GenerationSegment] = {}
         for index, item in enumerate(normalized):
             number = str(item.get("sentence_number") or index + 1)

@@ -7,6 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import httpx
+
 from pandrator.logic import llm_handler
 
 
@@ -664,6 +666,75 @@ class LlmHandlerTests(unittest.TestCase):
         self.assertTrue(status.needs_api_key)
         self.assertEqual(status.provider, "openrouter")
         self.assertEqual(status.api_key_env, "OPENROUTER_API_KEY")
+
+
+class NewerClaudeModelTests(unittest.TestCase):
+    """What reaches Anthropic for models that are newer than LiteLLM's list.
+
+    The names are made up, so that no list knows them, not even one that
+    another test has let LiteLLM download.
+    """
+
+    def _request(self, model_id, **model):
+        from litellm.llms.custom_httpx.http_handler import HTTPHandler
+
+        sent = []
+
+        def answer(_client, url=None, *_args, **kwargs):
+            sent.append(json.loads(kwargs["data"]))
+            return httpx.Response(
+                200,
+                json={
+                    "id": "answer",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": model_id,
+                    "content": [{"type": "text", "text": "Done."}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 1_000_000, "output_tokens": 0},
+                },
+                request=httpx.Request("POST", url),
+            )
+
+        provider = {
+            "id": "claude",
+            "provider": "anthropic",
+            "api_key": "test-key",
+            "is_custom": True,
+            "models": [{"id": model_id, **model}],
+        }
+        with patch.object(HTTPHandler, "post", answer):
+            result = llm_handler.chat_completion_with_metadata(
+                [{"role": "user", "content": "Translate this."}],
+                model_name=f"custom:claude/{model_id}",
+                llm_settings={"provider_configs": [provider]},
+            )
+        self.assertEqual(result.content, "Done.")
+        return sent[0], result
+
+    def test_a_newer_model_may_answer_at_full_length_and_keeps_its_effort(self):
+        for model_id in ("claude-opus-9", "claude-sonnet-9-1", "claude-haiku-9-5-20291231"):
+            with self.subTest(model=model_id):
+                body, _result = self._request(
+                    model_id, default_temperature=0.3, default_reasoning_effort="high"
+                )
+                self.assertEqual(body["max_tokens"], 128_000)
+                self.assertEqual(body["output_config"], {"effort": "high"})
+                self.assertNotIn("temperature", body)
+
+    def test_a_model_that_litellm_knows_keeps_its_own_limit(self):
+        body, _result = self._request("claude-haiku-4-5", default_temperature=0.3)
+        self.assertEqual(body["max_tokens"], 64_000)
+        self.assertEqual(body["temperature"], 0.3)
+
+    def test_a_price_that_litellm_does_not_know_is_not_nothing(self):
+        _body, result = self._request("claude-sonnet-9")
+        self.assertIsNone(result.cost)
+        _body, result = self._request(
+            "claude-sonnet-9", input_cost_per_million=2.0, output_cost_per_million=10.0
+        )
+        self.assertEqual(result.cost, 2.0)
+        self.assertEqual(result.cost_source, "custom_model_pricing")
 
 
 if __name__ == "__main__":

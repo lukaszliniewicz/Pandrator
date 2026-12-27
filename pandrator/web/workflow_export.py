@@ -10,10 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
-from pandrator.logic.media_input_policy import (
-    LOCAL_MEDIA_INPUT_OPTIONS,
-    media_work_timeout_seconds,
-)
+from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
 
 from .artifact_lineage import translation_lineage
 from .export_inputs import (
@@ -35,7 +32,7 @@ from .generation_subtitles import (
     derive_display_subtitle_artifact,
 )
 from .models import Artifact, new_id
-from .output_storage import estimated_pcm_bytes, reserve_output_space
+from .output_storage import reserve_output_space
 from .sound_workflow_outputs import render_output_sounds
 from .soundtrack_export import finish_peak_levels
 from .workflow_output_context import (
@@ -98,10 +95,7 @@ def export(
     cancel_event: threading.Event,
 ) -> dict[str, Any]:
     """Create immutable, managed exports from the explicitly selected inputs."""
-    from pandrator.logic.dubbing.audio_sync import (
-        build_mix_audio_command,
-        media_has_audio_stream,
-    )
+    from pandrator.logic.dubbing.audio_sync import media_has_audio_stream
     from pandrator.logic.dubbing.srt_utils import (
         concatenate_subtitle_text,
         srt_to_vtt,
@@ -559,9 +553,18 @@ def export(
             elif dubbing_audio and audio_mode != "source":
                 _artifact, item_path = context._resolve_input(dubbing_audio.id)
                 if upload_audio and audio_mode == "mixed":
-                    _source_record, source_audio_path = context._resolve_input(
-                        upload_audio.id
+                    from .soundtrack_export import (
+                        ensure_soundtrack_master,
+                        export_soundtrack_file,
                     )
+
+                    # One mixing path for a voiceover of a recording: the same
+                    # soundtrack master a video export uses, so speech past the
+                    # end of the recording is kept, the chosen bitrate applies
+                    # and the project's sounds come with it. This target has no
+                    # "match the recording timeline" switch, so the master is
+                    # never refused for an overrun: it runs as long as the
+                    # longer of the recording and the speech.
                     output_format = str(settings.get("format") or "wav").lower()
                     if output_format not in {"wav", "mp3", "opus", "flac"}:
                         output_format = "wav"
@@ -569,55 +572,36 @@ def export(
                     destination = context.artifacts.next_available_path(
                         audio_dir / f"{export_name}_mixed.{output_format}"
                     )
-                    ffmpeg_executable = str(
-                        os.environ.get("PANDRATOR_FFMPEG_EXE")
-                        or shutil.which("ffmpeg")
-                        or "ffmpeg"
-                    )
-                    def mix(target: Path, gain_db: float = 0.0) -> None:
-                        command = build_mix_audio_command(
-                            str(source_audio_path),
-                            str(item_path),
-                            str(target),
-                            source_gain_db=settings.get("mix_source_gain_db", 0.0),
-                            voice_gain_db=settings.get("mix_voice_gain_db", 0.0),
-                            voice_lufs=settings.get("mix_voice_lufs", -16.0),
-                            ducking=str(settings.get("mix_ducking") or "strong"),
-                            attack_ms=settings.get("mix_attack_ms", 25),
-                            release_ms=settings.get("mix_release_ms", 350),
-                            output_gain_db=gain_db,
-                            ffmpeg_executable=ffmpeg_executable,
-                        )
-                        check_output_io(context)
-                        subprocess.run(
-                            command,
-                            check=True,
-                            capture_output=True,
-                            text=True,
-                            timeout=mix_timeout,
-                        )
-
                     progress(0.7, "Mixing standalone audio")
                     check_output_io(context)
-                    from .soundtrack_export import probe_soundtrack_media
-
-                    reference_probe = probe_soundtrack_media(
-                        source_audio_path, **output_io_options(context)
+                    master = ensure_soundtrack_master(
+                        context, session_id=session_id, source=upload_audio,
+                        speech=dubbing_audio, audio_mode="mixed",
+                        settings={**settings, "audio_match_source_duration": False},
+                        cancel_event=cancel_event,
                     )
-                    speech_probe = probe_soundtrack_media(item_path, **output_io_options(context))
-                    longest = max(reference_probe["duration"], speech_probe["duration"])
-                    mix_timeout = media_work_timeout_seconds(longest)
-                    reserve_output_space(context, destination.parent, 2 * estimated_pcm_bytes(
-                        longest * 1000,
-                    ), label="standalone audio mix")
-                    mix(destination)
-                    levels = finish_peak_levels(
-                        destination, cancel_event,
-                        encode_again=mix if output_format in {"mp3", "opus"} else None,
-                        **output_io_options(context),
+                    master = render_output_sounds(
+                        context, master, session_id=session_id, settings=settings,
+                        timeline_artifact_id=dubbing_audio.id,
+                        progress=lambda value, detail: progress(0.7 + 0.1 * value, detail),
+                        cancel_event=cancel_event,
                     )
-                    parents = [upload_audio.id, dubbing_audio.id]
-                    role = "export_mixed_audio"
+                    produced.append(export_soundtrack_file(
+                        context, session_id=session_id, master=master,
+                        destination=destination,
+                        settings={**settings, "format": output_format},
+                        cancel_event=cancel_event,
+                    ))
+                    # A translation refresh checks the export's own lineage, so
+                    # keep the speech's translation on it, not only the master's.
+                    lineage = lineage_metadata(dubbing_audio)
+                    if lineage:
+                        with context.database.session() as session:
+                            managed = session.get(Artifact, produced[-1].id)
+                            if managed is not None:
+                                managed.metadata_json = {
+                                    **dict(managed.metadata_json or {}), **lineage,
+                                }
                 else:
                     progress(0.7, "Writing generated speech audio")
                     audio_dir.mkdir(parents=True, exist_ok=True)
@@ -629,17 +613,17 @@ def export(
                     )
                     parents = [dubbing_audio.id]
                     role = f"export_{dubbing_audio.role}"
-                produced.append(
-                    publish_output(context,
-                        destination,
-                        kind="export",
-                        role=role,
-                        session_id=session_id,
-                        parent_ids=parents,
-                        settings=settings,
-                        metadata={**lineage_metadata(dubbing_audio), **levels},
+                    produced.append(
+                        publish_output(context,
+                            destination,
+                            kind="export",
+                            role=role,
+                            session_id=session_id,
+                            parent_ids=parents,
+                            settings=settings,
+                            metadata={**lineage_metadata(dubbing_audio), **levels},
+                        )
                     )
-                )
                 progress(0.92, "Standalone audio export ready")
             if not produced:
                 raise ValueError(

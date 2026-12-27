@@ -1220,8 +1220,17 @@ def build_mix_filter_complex(
     normalize_voice: bool = True,
     pad_source: bool = False,
     output_gain_db: float = 0.0,
+    duration: str = "first",
 ) -> str:
-    """Build a clipping-safe voiceover mix with optional source ducking."""
+    """Build a clipping-safe voiceover mix with optional source ducking.
+
+    ``duration`` is passed to FFmpeg's amix: ``first`` ends the mix with the
+    first input, the source recording, and would drop speech that goes on
+    after it; ``longest`` runs to the longer input, and a caller that knows
+    the length it wants caps the result itself.
+    """
+    if duration not in {"first", "longest"}:
+        raise ValueError("Mix duration must be first or longest.")
     source_gain = _bounded_float(source_gain_db, 0.0, -60.0, 12.0)
     voice_gain = _bounded_float(voice_gain_db, 0.0, -30.0, 12.0)
     target_lufs = _bounded_float(voice_lufs, -16.0, -30.0, -8.0)
@@ -1249,7 +1258,8 @@ def build_mix_filter_complex(
             f"[voice_base]volume={voice_gain:.2f}dB[voice_mix]"
         )
         mix = (
-            "[source][voice_mix]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            "[source][voice_mix]amix=inputs=2:duration="
+            f"{duration}:dropout_transition=0:normalize=0,"
             f"{final_limiter_filter(output_gain_db)}[mixed]"
         )
     else:
@@ -1265,7 +1275,8 @@ def build_mix_filter_complex(
         mix = (
             f"[source][voice_sidechain]sidechaincompress=threshold={profile.threshold:.6f}:ratio={ratio:.1f}:"
             f"attack={attack}:release={release}:makeup=1:knee=2.82843:link=maximum:detection=rms:mix=1[ducked];"
-            "[ducked][voice_mix]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            "[ducked][voice_mix]amix=inputs=2:duration="
+            f"{duration}:dropout_transition=0:normalize=0,"
             f"{final_limiter_filter(output_gain_db)}[mixed]"
         )
     return f"{source};{voice};{voice_routing};{mix}"

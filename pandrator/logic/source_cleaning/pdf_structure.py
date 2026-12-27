@@ -18,11 +18,22 @@ from .pdf_native_layout import (
     _is_structural_heading_text,
     _normalize_space,
 )
-
-_NOTE_PREFIX_RE = re.compile(
-    r"^(?:\[\d{1,3}\]|\d{1,3}[.)]|[*†‡]|[ivxlcdm]{1,8})\s+\S+",
-    re.IGNORECASE,
+from .prose import (
+    ends_sentence,
+    is_imprint_prose,
+    is_protected_prose,
+    legal_phrases,
+    reads_as_prose,
+    word_count,
 )
+
+_NOTE_PREFIX_RE = re.compile(r"^(?:\[\d{1,3}\]|\d{1,3}[.)]|[*†‡])\s+\S+")
+
+
+# A numeral that is spelled as one, up to 399: "xiv" but not "did" or "mill".
+_ROMAN = r"(?=[ivxlc])c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+_ROMAN_RE = re.compile(_ROMAN, re.IGNORECASE)
+_ROMAN_NOTE_PREFIX_RE = re.compile(rf"^({_ROMAN})\s+(\S)", re.IGNORECASE)
 
 
 _SINGLE_NOTE_MARKER_RE = re.compile(r"^[*†‡]$")
@@ -65,6 +76,14 @@ _LATIN_LANGUAGE_STOPWORDS = {
         "sind", "mit", "von", "zu", "auf", "für", "nicht", "ein", "eine", "einer", "als", "auch",
     },
 }
+
+
+# An imprint line begins with one of these; in a sentence they prove nothing.
+_IMPRINT_LINE_START_RE = re.compile(
+    r"^(?:copyright\b|©|\(c\)|library of congress\b|(?:a\s+)?(?:cip\s+)?catalog(?:ue|uing|ing)?\b|"
+    r"printed in\b|first published\b|published by\b)",
+    re.IGNORECASE,
+)
 
 
 def _annotate_structural_roles(document: SourceDocument) -> None:
@@ -135,6 +154,7 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
         for blocks in marginal_occurrences.values()
         if len({block.page for block in blocks}) >= repeated_threshold
         for block in blocks
+        if _repeats_like_a_header(block, blocks, body_font, repeated_threshold)
     }
     for blocks in structural_marginal_occurrences.values():
         previous_page = -100
@@ -147,8 +167,10 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
             previous_page = page
 
     front_limit = max(5, min(30, int(page_count * 0.2) + 1))
-    toc_pages = _find_toc_pages(blocks_by_page, front_limit)
-    boilerplate_pages = _find_front_boilerplate_pages(blocks_by_page, page_count)
+    toc_ids = _find_toc_block_ids(blocks_by_page, front_limit)
+    boilerplate_ids = _find_front_boilerplate_ids(blocks_by_page, page_count)
+    folio_ids = _folio_ids(document.blocks, body_font)
+    running_header_ids = _running_header_ids(document.blocks, body_font, folio_ids)
     for block in document.blocks:
         evidence: dict[str, dict[str, Any]] = {}
         text = block.text.strip()
@@ -180,14 +202,14 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
         font_ratio = font_size / max(1.0, body_font)
         short = len(text) <= 160 and len(text.split()) <= 18
         page_blocks = blocks_by_page.get(block.page or 0, [])
-        is_toc_page = (block.page or 0) in toc_pages
+        is_toc_block = block.block_id in toc_ids
         is_content_opener = _is_content_opener(block, page_blocks, body_font)
         is_title_heading = _is_title_followed_by_byline(block, page_blocks, body_font)
-        is_running_header = _is_probable_running_header(
-            text, short, y1, font_size, body_font
-        )
+        is_running_header = block.block_id in running_header_ids
         note_marker = bool(
-            _NOTE_PREFIX_RE.match(text) or _SINGLE_NOTE_MARKER_RE.fullmatch(text)
+            _NOTE_PREFIX_RE.match(text)
+            or _SINGLE_NOTE_MARKER_RE.fullmatch(text)
+            or _has_roman_note_marker(text, font_ratio)
         )
         bottom_plain_note_marker = bool(
             y0 >= 0.72 and re.match(r"^\d{1,3}\s+\S", text)
@@ -198,7 +220,7 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
             and bool(re.search(r"\s+\d{1,4}$", text))
         )
         is_toc_candidate = bool(
-            not is_toc_page
+            not is_toc_block
             and (block.page or 1) <= front_limit
             and (toc_like or _is_toc_heading_text(text))
         )
@@ -227,17 +249,7 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
             footnote_reasons.append("below_horizontal_footnote_rule")
             likely_footnote = True
 
-        page_number_shape = bool(
-            re.fullmatch(
-                r"(?:\d{1,4}|[ivxlcdm]{1,8}|[1il|]\s+\d{2,4})",
-                text,
-                re.IGNORECASE,
-            )
-        )
-        # OCR and embedded subset fonts sometimes make a folio appear slightly
-        # larger than the surrounding body even though it is physically tiny.
-        page_number_size = font_size <= body_font * 1.35
-        if page_number_shape and page_number_size and (y1 <= 0.18 or y0 >= 0.80):
+        if block.block_id in folio_ids:
             evidence["page_number"] = {
                 "score": 0.99,
                 "reasons": ["numeric_or_roman", "marginal_position"],
@@ -268,18 +280,14 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
         if is_running_header:
             evidence["running_header"] = {
                 "score": 0.98,
-                "reasons": [
-                    "top_marginal_position",
-                    "smaller_than_body_font",
-                    "variable_header_shape",
-                ],
+                "reasons": running_header_ids[block.block_id],
             }
         if is_title_heading:
             evidence["title_heading"] = {
                 "score": 0.96,
                 "reasons": ["large_front_matter_text", "followed_by_smaller_byline"],
             }
-        if (block.page or 0) in boilerplate_pages:
+        if block.block_id in boilerplate_ids:
             reasons = ["front_matter_page_with_multiple_publishing_signals"]
             if _COPYRIGHT_RE.search(text):
                 reasons.insert(0, "explicit_publishing_or_copyright_signal")
@@ -349,7 +357,7 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
             and not evidence.get("page_number")
             and not likely_footnote
             and not is_chapter_outline_entry
-            and not is_toc_page
+            and not is_toc_block
             and not is_toc_candidate
             and not non_narrative_section
             and block.block_id not in large_heading_continuation_ids
@@ -385,7 +393,7 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
                 "reasons": tabular_reasons,
             }
 
-        if is_toc_page:
+        if is_toc_block:
             evidence["toc"] = {
                 "score": 0.94,
                 "reasons": ["front_matter", "toc_heading_or_continuation_page"],
@@ -517,7 +525,35 @@ def _footnote_rule_boundaries(
                 for block in below
                 if float(block.attributes.get("font_size") or 0.0) > 0
             ]
-            if below_fonts and statistics.median(below_fonts) > body_font * 1.08:
+            # A line of this length may also part two scenes. Notes are set in
+            # smaller type or begin with a marker.
+            first_below = min(
+                below,
+                key=lambda block: float(
+                    (block.attributes.get("bbox") or [0, 0, 0, 0])[1]
+                ),
+            ).text.strip()
+            above_fonts = [
+                (
+                    float(block.attributes.get("font_size") or 0.0),
+                    int(block.attributes.get("source_lines") or 1),
+                )
+                for block in blocks
+                if float((block.attributes.get("bbox") or [0, 0, 0, 0])[1]) < y + 1.0
+                and float(block.attributes.get("font_size") or 0.0) > 0
+                and not _is_set_as_heading(block, body_font)
+            ]
+            text_font = _weighted_median(above_fonts) if above_fonts else body_font
+            smaller = below_fonts and statistics.median(below_fonts) <= 0.92 * max(
+                body_font, text_font
+            )
+            if not smaller and not (
+                _NOTE_PREFIX_RE.match(first_below)
+                or _SINGLE_NOTE_MARKER_RE.fullmatch(first_below)
+                or re.match(r"^\d{1,3}\s+\S", first_below)
+                # The rule stands for the smaller type that tells it otherwise.
+                or _has_roman_note_marker(first_below, 0.9)
+            ):
                 continue
             candidates.append(y_ratio)
         if candidates:
@@ -1076,23 +1112,82 @@ def _dominant_latin_language(text: str) -> str:
     return language if score >= 2 and score >= other_score + 2 else ""
 
 
-def _find_toc_pages(
+def _find_toc_block_ids(
     blocks_by_page: dict[int, list[SourceBlock]], front_limit: int
-) -> set[int]:
-    """Find an anchored TOC and its short, numbered continuation pages."""
-    anchors = {
-        page
-        for page, blocks in blocks_by_page.items()
-        if page <= front_limit
-        and any(_is_toc_heading_text(block.text) for block in blocks)
-    }
-    toc_pages = set(anchors)
-    for anchor in anchors:
+) -> set[str]:
+    """Find an anchored TOC and its short, numbered continuation pages.
+
+    A page that also holds prose loses only the contents heading and the
+    entries below it, up to the next passage of text.
+    """
+    toc_ids: set[str] = set()
+    for anchor, blocks in blocks_by_page.items():
+        if anchor > front_limit or not any(
+            _is_toc_heading_text(block.text) for block in blocks
+        ):
+            continue
+        if any(_is_page_prose(block) for block in blocks):
+            in_contents = False
+            for block in blocks:
+                if _is_toc_heading_text(block.text):
+                    in_contents = True
+                elif _is_page_prose(block) or (
+                    ends_sentence(block.text)
+                    and len(block.text.split()) >= 8
+                    and not _TOC_ENTRY_RE.search(block.text)
+                ):
+                    in_contents = False
+                if in_contents:
+                    toc_ids.add(block.block_id)
+            if not in_contents:
+                continue
+        else:
+            toc_ids.update(block.block_id for block in blocks)
         for page in range(anchor + 1, min(front_limit, anchor + 5) + 1):
-            if not _looks_like_toc_continuation(blocks_by_page.get(page, [])):
+            following = blocks_by_page.get(page, [])
+            if not _looks_like_toc_continuation(following):
                 break
-            toc_pages.add(page)
-    return toc_pages
+            toc_ids.update(block.block_id for block in following)
+    return toc_ids
+
+
+# The dots that lead to the page number may have spaces between them.
+_TOC_ENTRY_RE = re.compile(r"(?:(?:\.\s?){3,}|\s)\d{1,4}(?=\s|$)")
+
+
+def _is_page_prose(block: SourceBlock) -> bool:
+    """A passage of text, as opposed to an entry, an imprint line or a caption."""
+    text = _normalize_space(block.text)
+    if not ends_sentence(text) or not is_protected_prose(text):
+        return False
+    # Several entries of a table of contents can share one block.
+    return len(_TOC_ENTRY_RE.findall(text)) * 10 <= word_count(text)
+
+
+def _is_set_as_heading(block: SourceBlock, body_font: float) -> bool:
+    """Whether a block's type is too large for the text of its page.
+
+    Where notes fill most of a short document, its body type is the notes', so a
+    longer line in slightly larger type still counts as text.
+    """
+    ratio = float(block.attributes.get("font_size") or 0.0) / max(1.0, body_font)
+    return ratio >= 1.5 or (ratio >= 1.18 and word_count(block.text) <= 8)
+
+
+def _ends_in_unfinished_prose(blocks: list[SourceBlock]) -> bool:
+    """Whether the last passage of a page breaks off where the page ends.
+
+    The address of a publisher may be as long, but most of its words have capitals.
+    """
+    texts = [_normalize_space(block.text) for block in blocks]
+    text = next((text for text in reversed(texts) if word_count(text) > 3), "")
+    words = re.findall(r"[^\W\d_]{2,}", text)
+    return (
+        is_protected_prose(text)
+        and not is_imprint_prose(text)
+        and not _TOC_ENTRY_RE.search(text)
+        and sum(word[0].isupper() for word in words) * 2 < len(words)
+    )
 
 
 def _is_toc_heading_text(text: str) -> bool:
@@ -1114,7 +1209,7 @@ def _looks_like_toc_continuation(blocks: list[SourceBlock]) -> bool:
     if not texts:
         return False
     long_narration = any(len(text) > 300 or len(text.split()) > 50 for text in texts)
-    if long_narration:
+    if long_narration or any(_is_page_prose(block) for block in blocks):
         return False
     entry_count = sum(
         len(re.findall(r"(?:\.{3,}\s*|\s+)\d{1,4}(?=\s|$)", text)) for text in texts
@@ -1125,15 +1220,49 @@ def _looks_like_toc_continuation(blocks: list[SourceBlock]) -> bool:
     return page_number_column or entry_count >= 2
 
 
-def _find_front_boilerplate_pages(
+def _find_front_boilerplate_ids(
     blocks_by_page: dict[int, list[SourceBlock]], page_count: int
-) -> set[int]:
+) -> set[str]:
+    """Find publishing details near the front.
+
+    A page of nothing else goes as a whole. Where the page has prose, only the
+    imprint lines go, with the short lines that stand between two of them.
+    """
     front_limit = min(12, max(5, int(page_count * 0.05)))
-    return {
-        page
-        for page, blocks in blocks_by_page.items()
-        if page <= front_limit and sum(bool(_COPYRIGHT_RE.search(block.text)) for block in blocks) >= 2
-    }
+    result: set[str] = set()
+    for page, blocks in blocks_by_page.items():
+        if (
+            page > front_limit
+            or sum(bool(_COPYRIGHT_RE.search(block.text)) for block in blocks) < 2
+        ):
+            continue
+        if not _ends_in_unfinished_prose(blocks) and not any(
+            _is_page_prose(block) and not is_imprint_prose(block.text) for block in blocks
+        ):
+            result.update(block.block_id for block in blocks)
+            continue
+        between: list[str] | None = None
+        for block in blocks:
+            text = _normalize_space(block.text)
+            if not text:
+                continue
+            if not is_protected_prose(text) and (
+                legal_phrases(text)
+                or _IMPRINT_LINE_START_RE.match(text)
+                or (_COPYRIGHT_RE.search(text) and not ends_sentence(text))
+            ):
+                result.update([*(between or []), block.block_id])
+                between = []
+            elif (
+                reads_as_prose(text)
+                or ends_sentence(text)
+                or _is_explicit_chapter_heading_text(text)
+                or _is_major_section_heading_text(text)
+            ):
+                between = None
+            elif between is not None:
+                between.append(block.block_id)
+    return result
 
 
 def _is_content_opener(
@@ -1280,18 +1409,170 @@ def _looks_like_byline(text: str) -> bool:
     return capitalized >= len(words) - 1
 
 
-def _is_probable_running_header(
-    text: str, short: bool, y1: float, font_size: float, body_font: float
+def _vertical_place(block: SourceBlock) -> tuple[float, float]:
+    """Return the top and the bottom of a block as parts of the page height."""
+    bbox = block.attributes.get("bbox") or [0, 0, 0, 0]
+    page_size = block.attributes.get("page_size") or [1, 1]
+    height = max(1.0, float(page_size[1]))
+    return float(bbox[1]) / height, float(bbox[3]) / height
+
+
+def _font_ratio(block: SourceBlock, body_font: float) -> float:
+    return float(block.attributes.get("font_size") or body_font) / max(1.0, body_font)
+
+
+def _has_roman_note_marker(text: str, font_ratio: float) -> bool:
+    """A note may begin "ii Text", but so may "I walked on" and "Li Wei said"."""
+    match = _ROMAN_NOTE_PREFIX_RE.match(text)
+    if match is None or font_ratio > 0.90:
+        return False
+    numeral = match[1]
+    if numeral in {"I", "i"}:
+        return match[2].isupper() and len(text) <= 160
+    return numeral in {numeral.lower(), numeral.upper()}
+
+
+def _repeats_like_a_header(
+    block: SourceBlock, same_text: list[SourceBlock], body_font: float, minimum: int
 ) -> bool:
-    """Catch section/page headers whose wording varies too much to repeat exactly."""
-    return bool(
-        short
-        and y1 <= 0.14
-        and font_size <= body_font * 1.10
-        and text.isupper()
-        and re.search(r"[^\W\d_]", text)
-        and not _is_major_section_heading_text(text)
+    """Tell a header in body type from a line that happens to end up on top.
+
+    A speaker's name or a short reply comes back on some pages of a book; a
+    header stands at one height on a good part of the pages it runs through.
+    """
+    if _font_ratio(block, body_font) <= 0.92:
+        return True
+    top = _vertical_place(block)[0]
+    pages = {
+        other.page or 0
+        for other in same_text
+        if abs(_vertical_place(other)[0] - top) <= 0.02
+    }
+    if len(pages) < minimum:
+        return False
+    # A title of several words comes back often enough without filling a third.
+    title = len(block.text.split()) >= 3 and not ends_sentence(block.text)
+    return (title and len(pages) >= 5) or len(pages) * 3 >= max(pages) - min(pages) + 1
+
+
+def _roman_value(text: str) -> int:
+    values = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100}
+    numbers = [values[char] for char in text.lower()]
+    return sum(
+        -number if index + 1 < len(numbers) and number < numbers[index + 1] else number
+        for index, number in enumerate(numbers)
     )
+
+
+def _folio_ids(blocks: list[SourceBlock], body_font: float) -> set[str]:
+    """Find printed page numbers.
+
+    A chapter may be headed by a bare "II" or "7". A number in body type is a
+    page number only when it counts along with the neighbouring pages at the
+    same height; a Roman numeral needs that in any type.
+    """
+    candidates: list[tuple[SourceBlock, int, bool]] = []
+    result: set[str] = set()
+    text_pages = {block.page for block in blocks if block.text.strip()}
+    for block in blocks:
+        text = block.text.strip()
+        top, bottom = _vertical_place(block)
+        # OCR and embedded subset fonts sometimes make a folio appear slightly
+        # larger than the surrounding body even though it is physically tiny.
+        if (bottom > 0.18 and top < 0.80) or _font_ratio(block, body_font) > 1.35:
+            continue
+        if re.fullmatch(r"[1il|]\s+\d{2,4}", text, re.IGNORECASE):
+            result.add(block.block_id)
+        elif re.fullmatch(r"\d{1,4}", text):
+            candidates.append((block, int(text), False))
+            if _font_ratio(block, body_font) <= 0.92 or len(text_pages) < 3:
+                result.add(block.block_id)
+        elif text and _ROMAN_RE.fullmatch(text):
+            candidates.append((block, _roman_value(text), True))
+
+    counted: dict[int, list[SourceBlock]] = defaultdict(list)
+    for block, value, roman in candidates:
+        page, top = block.page or 0, _vertical_place(block)[0]
+        neighbours = [
+            _vertical_place(other)[0]
+            for other, other_value, other_roman in candidates
+            if other_roman == roman
+            and 0 < abs((other.page or 0) - page) <= 6
+            # Two printed pages may share one page of a scan.
+            and other_value - value in {
+                (other.page or 0) - page, 2 * ((other.page or 0) - page),
+            }
+        ]
+        # The first page of a chapter often has its number at the foot, while
+        # the pages around it have theirs at the top.
+        if any(abs(place - top) <= 0.06 for place in neighbours) or (
+            top >= 0.80 and len(neighbours) >= 2
+        ):
+            counted[page].append(block)
+
+    def edge_distance(block: SourceBlock) -> float:
+        top, bottom = _vertical_place(block)
+        return min(top, 1.0 - bottom)
+
+    for page_blocks in counted.values():
+        # Numbered poems count along too; the page number is the outer one.
+        nearest = min(edge_distance(block) for block in page_blocks)
+        result.update(
+            block.block_id
+            for block in page_blocks
+            if edge_distance(block) <= nearest + 0.02
+        )
+    return result
+
+
+def _running_header_ids(
+    blocks: list[SourceBlock], body_font: float, folio_ids: set[str]
+) -> dict[str, list[str]]:
+    """Catch headers in capitals whose wording varies too much to repeat exactly.
+
+    Capitals at the top of a page are no evidence by themselves: they may name
+    a speaker or shout. A header is set in smaller type, carries the page
+    number, or belongs to a line that nearly every page has at that height.
+    """
+    candidates: list[tuple[SourceBlock, float]] = []
+    text_pages = {block.page or 0 for block in blocks if block.text.strip()}
+    for block in blocks:
+        text = block.text.strip()
+        top, bottom = _vertical_place(block)
+        if (
+            block.block_id not in folio_ids
+            and len(text) <= 160
+            and len(text.split()) <= 18
+            and bottom <= 0.14
+            and _font_ratio(block, body_font) <= 1.10
+            and text.isupper()
+            and re.search(r"[^\W\d_]", text)
+            and not _is_major_section_heading_text(text)
+        ):
+            candidates.append((block, top))
+
+    result: dict[str, list[str]] = {}
+    for block, top in candidates:
+        level_pages = {
+            other.page or 0
+            for other, other_top in candidates
+            if abs(other_top - top) <= 0.015
+        }
+        first, last = min(level_pages), max(level_pages)
+        page_span = sum(first <= page <= last for page in text_pages)
+        numbered = bool(re.search(r"^\d{1,4}\s+\D|\D\s+\d{1,4}$", block.text.strip()))
+        if _font_ratio(block, body_font) <= 0.92:
+            if not (numbered or len(level_pages) >= 2 or len(text_pages) < 3):
+                continue
+            evidence = "smaller_than_body_font"
+        elif len(level_pages) >= 3 and len(level_pages) * 10 >= page_span * 7:
+            evidence = "header_line_on_neighbouring_pages"
+        else:
+            continue
+        result[block.block_id] = [
+            "top_marginal_position", evidence, "variable_header_shape",
+        ]
+    return result
 
 
 def _normalized_marginal_key(text: str) -> str:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +34,7 @@ from .connection_fields import (
 )
 from .database import Database
 from .host_field_trust import host_workspace_trusted, require_trusted_host_fields
+from .installed_speech_model import kept_speech_model, names_no_model
 from .models import (
     Artifact,
     GenerationPlan,
@@ -765,6 +766,7 @@ class WorkspaceSettingsService:
         session_context: dict[str, Any],
         override_value: dict[str, Any],
         selected: Mapping[str, Any] | None,
+        kept_model: Callable[[dict[str, Any]], dict[str, str]],
         service_config_cache: dict | None = None,
     ) -> dict[str, Any]:
         """Report the voice route this session resolves, with each origin.
@@ -791,7 +793,9 @@ class WorkspaceSettingsService:
         # no layer supplies is filled, and it is reported as provider-supplied.
         service_defaults = {
             key: value
-            for key, value in _tts_service_defaults(route_effective, selected).items()
+            for key, value in _tts_service_defaults(
+                {**route_effective, **kept_model(route_effective)}, selected
+            ).items()
             if value and not route_effective.get(key)
         }
         route_effective.update(service_defaults)
@@ -1174,6 +1178,9 @@ class WorkspaceSettingsService:
                 session_context=session_context,
                 override_value=override_value,
                 selected=selected_service,
+                kept_model=lambda tts: kept_speech_model(
+                    session, session_id, tts, selected_service or {}
+                ),
                 service_config_cache=_service_config_cache,
             )
         if section == "subtitles":
@@ -1590,6 +1597,35 @@ class WorkspaceSettingsService:
         with self.database.snapshot_session() as session:
             return self.resolve_in_session(session, session_id, sections, run_override)
 
+    def speech_settings_without_model(
+        self, session: Session, session_id: str, run_override: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """The speech settings, where nobody chose a model for the managed audio.cpp."""
+        snapshot = self.get_in_session(session, session_id, "tts")
+        connections = workspace_setting_in_workspace(
+            session, snapshot["workspace_id"], "services.tts"
+        )
+        connection_value = (
+            connections.value_json
+            if connections and isinstance(connections.value_json, dict)
+            else {}
+        )
+        layers = [
+            snapshot["global"],
+            connection_value,
+            snapshot["session_context"],
+            snapshot["override"],
+            run_override or {},
+        ]
+        selected, provider_defaults = _selected_service(
+            "tts", _merge(snapshot["builtin"], *layers), connection_value
+        )
+        tts = _merge(snapshot["builtin"], *layers[:2], provider_defaults, *layers[2:])
+        if selected is None or not names_no_model(tts, selected):
+            return None
+        voice = _tts_service_defaults(tts, selected)["voice"]
+        return {**tts, **({"voice": voice} if voice else {})}
+
     def resolve_in_session(
         self,
         session: Session,
@@ -1697,6 +1733,9 @@ class WorkspaceSettingsService:
                 snapshot["override"],
             )
             if selected:
+                resolved["tts"].update(
+                    kept_speech_model(session, session_id, resolved["tts"], selected)
+                )
                 for key, value in _tts_service_defaults(
                     resolved["tts"], selected
                 ).items():

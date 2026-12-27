@@ -28,6 +28,7 @@ from .models import (
 from .outcome_plans import resolve_workflow_inputs
 from .plan_revision_operations import written_by_an_edit
 from .settings_policy import RevisionConflict
+from .subtitle_sources import labels_left_in_text
 from .workflow_inputs import workflow_transformations
 
 
@@ -157,7 +158,10 @@ def subtitle_speaker_map(
         if source_path.suffix.lower() == ".srt":
             from pandrator.logic.dubbing.srt_utils import parse_srt
 
-            for segment in parse_srt(source_path.read_text(encoding="utf-8-sig")):
+            for segment in parse_srt(
+                source_path.read_text(encoding="utf-8-sig"),
+                infer_speakers=labels_left_in_text(artifact),
+            ):
                 if segment.speaker and segment.index not in mapping:
                     mapping[segment.index] = segment.speaker
     except (KeyError, OSError):

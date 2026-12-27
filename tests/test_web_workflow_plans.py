@@ -14,6 +14,7 @@ from pandrator.logic.dubbing.repair_markers import (
 )
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
+from pandrator.web.artifact_selection import choose_artifact
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_history_reads import GenerationHistoryReader
@@ -37,6 +38,7 @@ from pandrator.web.models import (
     utcnow,
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
+from pandrator.web.subtitle_sources import adopt_subtitle_source_in_session
 from pandrator.web.workflow_plans import (
     FINGERPRINT_EXPORT,
     WorkflowExecutionPlanService,
@@ -3932,6 +3934,323 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         retry = self._execute(plan, key="atomic-plan")
         self.assertEqual(202, retry.status_code, retry.get_json())
         self.assertEqual(before + 1, self._job_count())
+
+    def _caption_project(self, *, included_stages=None):
+        """A voiceover session whose recogniser and translator are stand-ins."""
+        session_id, source_id, _asset_id = self._ready_session(
+            workflow_kind="voiceover", suffix="mp4",
+            included_stages=included_stages,
+        )
+        with self.extension["database"].session() as db_session:
+            record = db_session.get(SessionRecord, session_id)
+            record.source_language = "en"
+            record.target_language = "de"
+        handlers = self.extension["workflow_handlers"]
+        artifacts = self.extension["artifacts"]
+        ran: list[str] = []
+        spoken: list[str] = []
+
+        def stand_in(role, text):
+            def handler(payload, progress, cancel_event):
+                ran.append(role)
+                path = (
+                    Path(self.temporary.name)
+                    / f"caption-stand-in-{role}-{len(ran)}.srt"
+                )
+                path.write_text(
+                    f"1\n00:00:00,000 --> 00:00:01,500\n{text}\n", encoding="utf-8"
+                )
+                artifact = artifacts.register(
+                    path, kind="srt", role=role, session_id=session_id,
+                    parent_ids=[payload["source_artifact_id"]],
+                    settings=payload.get("settings"),
+                    metadata={
+                        "source_artifact_id": payload["source_artifact_id"],
+                        "language": "en" if role == "transcription" else "de",
+                    },
+                )
+                return {"artifact_id": artifact.id}
+            return handler
+
+        registry = dict(handlers.handler_registry)
+        registry["dubbing.transcribe"] = stand_in("transcription", "MACHINE WORDS")
+        registry["dubbing.translate"] = stand_in("translation", "MACHINE WORDS DE")
+
+        def generation(payload, progress, cancel_event, **_kwargs):
+            # Nothing may reach a speech service.
+            with self.extension["database"].session() as db_session:
+                artifact = db_session.get(Artifact, payload["source_artifact_id"])
+                text = (
+                    self.extension["paths"].root / artifact.relative_path
+                ).read_text(encoding="utf-8")
+            spoken.append(
+                " ".join(
+                    line.strip()
+                    for line in text.splitlines()
+                    if line.strip()
+                    and "-->" not in line
+                    and not line.strip().isdigit()
+                )
+            )
+            return {}
+
+        original = handlers._run_reviewable_generation
+        handlers._run_reviewable_generation = generation
+        self.addCleanup(setattr, handlers, "_run_reviewable_generation", original)
+        return session_id, source_id, ran, spoken, registry
+
+    def _save_transcription_review(self, session_id, segments, expected_revision=0):
+        response = self.client.post(
+            f"/api/v1/sessions/{session_id}/subtitles/transcription/review",
+            json={"expected_revision": expected_revision, "segments": segments},
+            headers=self.headers,
+        )
+        self.assertIn(response.status_code, {200, 201}, response.get_json())
+        return response.get_json()
+
+    def _run_caption_jobs(self, registry) -> None:
+        worker = Worker(self.extension["services"].jobs, "caption-worker", registry)
+        for _ in range(12):
+            if not worker.run_once():
+                return
+        self.fail("The continuation jobs did not finish.")
+
+    def _stage_decisions(self, plan) -> dict[str, str]:
+        return {
+            str(step["stage"]): str(step["decision"])
+            for step in plan["ordered_steps"]
+        }
+
+    def test_captions_saved_as_the_transcription_are_spoken_instead_of_transcribed_again(self):
+        session_id, _source_id, ran, spoken, registry = self._caption_project(
+            included_stages=["transcribe", "generate_audio"],
+        )
+        self._save_transcription_review(
+            session_id,
+            [
+                {"start_ms": 0, "end_ms": 1500, "text": "My careful wording."},
+                {"start_ms": 2000, "end_ms": 3500, "text": "Second careful line."},
+            ],
+        )
+
+        plan = self._plan(session_id)
+
+        self.assertNotIn(
+            self._stage_decisions(plan).get("transcribe"), {"run", "rerun_explicit"}
+        )
+        response = self._execute(plan, key="captions-kept")
+        self.assertEqual(202, response.status_code, response.get_json())
+        self._run_caption_jobs(registry)
+        self.assertNotIn("transcription", ran)
+        self.assertEqual(
+            ["My careful wording. Second careful line."], spoken
+        )
+
+    def test_a_transcript_corrected_in_the_browser_is_kept(self):
+        session_id, source_id, ran, spoken, registry = self._caption_project(
+            included_stages=["transcribe", "generate_audio"],
+        )
+        # An ordinary recognition first, as a run would have left it.
+        machine = self._transcribe_once(session_id, source_id, registry)
+        self.assertEqual("transcription", machine.role)
+        ran.clear()
+        self._save_transcription_review(
+            session_id,
+            [{"start_ms": 0, "end_ms": 1500, "text": "My careful wording."}],
+        )
+
+        plan = self._plan(session_id)
+
+        self.assertNotIn(
+            self._stage_decisions(plan).get("transcribe"), {"run", "rerun_explicit"}
+        )
+        response = self._execute(plan, key="edited-transcript-kept")
+        self.assertEqual(202, response.status_code, response.get_json())
+        self._run_caption_jobs(registry)
+        self.assertNotIn("transcription", ran)
+        self.assertEqual(["My careful wording."], spoken)
+
+    def _transcribe_once(self, session_id, source_id, registry) -> Artifact:
+        """Run the recogniser stand-in once, as the transcribe stage would."""
+        registry["dubbing.transcribe"](
+            {"source_artifact_id": source_id, "settings": {}}, None, None
+        )
+        return self._latest_artifact(session_id, "transcription")
+
+    def _latest_artifact(self, session_id, role) -> Artifact:
+        with self.extension["database"].session() as db_session:
+            artifact = db_session.scalars(
+                select(Artifact)
+                .where(Artifact.session_id == session_id, Artifact.role == role)
+                .order_by(Artifact.created_at.desc())
+                .limit(1)
+            ).first()
+            self.assertIsNotNone(artifact, role)
+            return artifact
+
+    def test_an_accepted_translation_survives_the_next_plan(self):
+        session_id, _source_id, ran, spoken, registry = self._caption_project()
+        review = self._save_transcription_review(
+            session_id,
+            [{"start_ms": 0, "end_ms": 1500, "text": "My careful wording."}],
+        )
+        accepted = Path(self.temporary.name) / "accepted-translation.srt"
+        accepted.write_text(
+            "1\n00:00:00,000 --> 00:00:01,500\nAngenommen.\n", encoding="utf-8"
+        )
+        self.extension["artifacts"].register(
+            accepted, kind="srt", role="translation", session_id=session_id,
+            parent_ids=[review["artifact_id"]],
+            metadata={
+                "source_artifact_id": review["artifact_id"],
+                "dispatch_run_id": "run-1",
+                "dispatch_kind": "translation",
+                "language": "de",
+                "settings_fingerprint": {
+                    "executor": "dispatch",
+                    "dispatch_kind": "translation",
+                    "target_language": "de",
+                },
+            },
+        )
+
+        plan = self._plan(session_id)
+
+        decisions = self._stage_decisions(plan)
+        self.assertNotIn(decisions.get("transcribe"), {"run", "rerun_explicit"})
+        self.assertNotIn(decisions.get("translate"), {"run", "rerun_explicit"})
+        response = self._execute(plan, key="accepted-translation-kept")
+        self.assertEqual(202, response.status_code, response.get_json())
+        self._run_caption_jobs(registry)
+        self.assertEqual([], ran)
+        # The project reads its captions until a translation is chosen.
+        self.assertEqual(["My careful wording."], spoken)
+
+    def test_an_export_of_subtitles_only_keeps_the_captions(self):
+        session_id, _source_id, ran, spoken, registry = self._caption_project()
+        self._save_transcription_review(
+            session_id,
+            [{"start_ms": 0, "end_ms": 1500, "text": "My careful wording."}],
+        )
+
+        plan = self._plan(
+            session_id,
+            target_stage="export",
+            overrides={
+                "output": {"export_mode": "subtitles", "subtitle_format": "srt"}
+            },
+        )
+
+        decisions = self._stage_decisions(plan)
+        self.assertNotIn(decisions.get("transcribe"), {"run", "rerun_explicit"})
+        response = self._execute(plan, key="captions-exported")
+        self.assertEqual(202, response.status_code, response.get_json())
+        self._run_caption_jobs(registry)
+        self.assertNotIn("transcription", ran)
+        exported = [
+            role for role in self._export_outputs(session_id) if role.startswith("export_subtitle")
+        ]
+        self.assertTrue(exported, self._export_outputs(session_id))
+        exported_path = self._latest_artifact(session_id, exported[0])
+        self.assertIn(
+            "My careful wording.",
+            (
+                self.extension["paths"].root / exported_path.relative_path
+            ).read_text(encoding="utf-8"),
+        )
+        self.assertEqual([], spoken)
+
+    def _register_source(self, session_id, name, content):
+        path = Path(self.temporary.name) / name
+        path.write_bytes(content)
+        kind = path.suffix.lstrip(".")
+        artifact = self.extension["artifacts"].register(
+            path, kind=kind, role="upload", session_id=session_id,
+            metadata={"original_filename": name},
+        )
+        asset = self.extension["source_library"].ensure_for_artifact(
+            artifact.id, display_name=name, kind=kind
+        )
+        return artifact.id, asset.id
+
+    def test_imported_captions_are_kept(self):
+        captions = b"1\n00:00:00,000 --> 00:00:01,500\nMy careful wording.\n"
+        database = self.extension["database"]
+        for order in ("beside the recording", "by an older version", "before the recording"):
+            with self.subTest(imported=order):
+                session_id, _source_id, _ran, _spoken, _registry = self._caption_project(
+                    included_stages=["transcribe", "generate_audio"],
+                )
+                name = order.replace(" ", "-")
+                captions_id, asset_id = self._register_source(
+                    session_id, f"{name}.srt", captions
+                )
+                if order == "before the recording":
+                    library = self.extension["source_library"]
+                    library.attach(session_id, asset_id)
+                    imported = self._latest_artifact(session_id, "transcription")
+                    library.attach(
+                        session_id,
+                        self._register_source(session_id, f"{name}.mp4", b"recording")[1],
+                    )
+                    # A new recording clears the choice; the person makes it again.
+                    with database.immediate_session() as db_session:
+                        choose_artifact(db_session, session_id, "transcribe", imported.id)
+                else:
+                    with database.immediate_session() as db_session:
+                        adopted = adopt_subtitle_source_in_session(
+                            db_session, self.extension["artifacts"], session_id, captions_id
+                        )
+                        choose_artifact(
+                            db_session, session_id, "transcribe", adopted["artifact_id"]
+                        )
+                        if order == "by an older version":
+                            managed = db_session.get(Artifact, adopted["artifact_id"])
+                            managed.metadata_json = {
+                                key: value
+                                for key, value in managed.metadata_json.items()
+                                if key not in {"saved_review", "source_artifact_id"}
+                            }
+
+                decisions = self._stage_decisions(self._plan(session_id))
+                self.assertNotIn(decisions.get("transcribe"), {"run", "rerun_explicit"})
+
+    def test_a_changed_recording_is_transcribed_again(self):
+        session_id, _source_id, ran, _spoken, registry = self._caption_project()
+        self._save_transcription_review(
+            session_id,
+            [{"start_ms": 0, "end_ms": 1500, "text": "My careful wording."}],
+        )
+        replacement = Path(self.temporary.name) / "replacement-recording.mp4"
+        replacement.write_bytes(b"a different recording")
+        replacement_artifact = self.extension["artifacts"].register(
+            replacement, kind="mp4", role="upload", session_id=session_id,
+            metadata={"original_filename": replacement.name},
+        )
+        library = self.extension["source_library"]
+        asset = library.ensure_for_artifact(
+            replacement_artifact.id,
+            display_name=replacement.name,
+            kind="mp4",
+        )
+        library.attach(session_id, asset.id)
+
+        plan = self._plan(session_id)
+
+        self.assertIn(
+            self._stage_decisions(plan).get("transcribe"), {"run", "rerun_explicit"}
+        )
+
+    def test_rerun_stages_transcribes_over_saved_captions(self):
+        session_id, _source_id, _ran, _spoken, _registry = self._caption_project()
+        self._save_transcription_review(
+            session_id,
+            [{"start_ms": 0, "end_ms": 1500, "text": "My careful wording."}],
+        )
+
+        plan = self._plan(session_id, rerun_stages=["transcribe"])
+
+        self.assertEqual("rerun_explicit", self._stage_decisions(plan).get("transcribe"))
 
 
 if __name__ == "__main__":

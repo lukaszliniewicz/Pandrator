@@ -398,7 +398,7 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "pdf_ocr_language": "Selects the OCR language hint for PDF recognition, or auto to infer a suitable language.",
         "pdf_ocr_dpi": "Sets the resolution used when rendering PDF pages for OCR; higher values can improve recognition at greater memory and runtime cost.",
         "pdf_remove_toc": "Removes PDF blocks identified as table-of-contents or navigation material during source cleaning.",
-        "pdf_remove_repeated_marginals": "Removes repeated PDF headers, footers, and page-number-like marginal text detected across pages.",
+        "pdf_remove_repeated_marginals": "Removes PDF headers and footers that repeat across pages, page numbers, and publishing details at the front of the book, such as copyright and ISBN lines.",
         "remove_footnotes": "Permits deterministic and agentic source cleaning to remove footnote content instead of preserving resolved notes in narration.",
         "filter_citations": "Filters bibliographic citation references while resolving footnotes and validating the cleaned source.",
         "phase_max_iterations": "Overrides model-turn limits by source-cleaning phase; supported keys are metadata, navigation, boilerplate, repeated_elements, and chapter_marking.",
