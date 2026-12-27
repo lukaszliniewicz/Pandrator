@@ -1005,7 +1005,7 @@ def reposition_footnotes_in_document(
         # Take the markers out of the text and remember where they stood.
         spans = []
         notes_with_place: list[tuple[int, str | None]] = []
-        unplaced = []
+        unplaced: list[tuple[str, int, str]] = []
         search_start = 0
         for anchor, fn_text in resolved_footnotes:
             anchor_content = re.sub(r"\s+", " ", anchor.get("content", "")).strip()
