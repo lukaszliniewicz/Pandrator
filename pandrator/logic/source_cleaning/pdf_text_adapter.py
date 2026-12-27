@@ -32,12 +32,14 @@ def build_source_document_from_text(
     line_number = 1
     source_index = 0
     pages = re.split(r"\f+", str(text or "").replace("\r\n", "\n").replace("\r", "\n"))
-    for page_index, page_text in enumerate(pages, start=1):
-        for raw_line in page_text.split("\n"):
-            cleaned = _normalize_pdf_line(raw_line)
-            if not cleaned:
-                continue
-
+    page_lines = [page_text.split("\n") for page_text in pages]
+    # Hard-wrapped text (Project Gutenberg, for one) breaks its lines at about
+    # seventy columns; only its blank lines mark where paragraphs end.
+    by_paragraph = any(
+        not _normalize_pdf_line(raw_line) for lines in page_lines for raw_line in lines
+    )
+    for page_index, lines in enumerate(page_lines, start=1):
+        for cleaned in _block_texts(lines, by_paragraph=by_paragraph):
             source_index += 1
             document.blocks.append(
                 SourceBlock(
@@ -60,9 +62,32 @@ def build_source_document_from_text(
 
 
 def _normalize_pdf_line(line: str) -> str:
-    line = re.sub(r"[\x00-\x09\x0B-\x1F\x7F]", "", str(line or ""))
+    # Tabs and other control characters separate words; deleting them joins them.
+    line = re.sub(r"[\x00-\x09\x0B-\x1F\x7F]", " ", str(line or ""))
     line = re.sub(r"\s+", " ", line).strip()
     return line
+
+
+def _block_texts(lines: list[str], *, by_paragraph: bool) -> list[str]:
+    """The cleaned text of each block on one page.
+
+    One block per non-blank line, or, when the file has blank lines, one block
+    per paragraph: its lines joined with a space.
+    """
+    if not by_paragraph:
+        return [cleaned for cleaned in (_normalize_pdf_line(line) for line in lines) if cleaned]
+    paragraphs: list[str] = []
+    current: list[str] = []
+    for line in lines:
+        cleaned = _normalize_pdf_line(line)
+        if cleaned:
+            current.append(cleaned)
+        elif current:
+            paragraphs.append(" ".join(current))
+            current = []
+    if current:
+        paragraphs.append(" ".join(current))
+    return paragraphs
 
 
 def _metadata_from_filename(stem: str) -> dict[str, list[dict[str, Any]]]:

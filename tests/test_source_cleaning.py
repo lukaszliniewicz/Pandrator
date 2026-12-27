@@ -3660,5 +3660,50 @@ class SourceCleaningGuardTests(unittest.TestCase):
         )
 
 
+
+
+class WrappedPlainTextIndexTests(unittest.TestCase):
+    WRAPPED = (
+        "It was a truth universally\n"
+        "acknowledged, that a single man in\n"
+        "possession of a good fortune.\n"
+        "\n"
+        "Second paragraph\n"
+        "here.\n"
+    )
+
+    def test_wrapped_lines_form_one_block_per_paragraph_when_the_file_has_blank_lines(self):
+        document = build_source_document_from_text(self.WRAPPED, filename="book.txt")
+
+        self.assertEqual(
+            [block.text for block in document.blocks],
+            [
+                "It was a truth universally acknowledged, that a single man in possession of a good fortune.",
+                "Second paragraph here.",
+            ],
+        )
+
+    def test_a_file_without_blank_lines_keeps_one_block_per_line(self):
+        document = build_source_document_from_text("First line\nSecond line", filename="notes.txt")
+
+        self.assertEqual([block.text for block in document.blocks], ["First line", "Second line"])
+
+    def test_tabs_separate_words_instead_of_joining_them(self):
+        document = build_source_document_from_text("They walked\talong the road.\n\nNext.", filename="book.txt")
+
+        self.assertEqual(document.blocks[0].text, "They walked along the road.")
+
+    def test_cleaning_without_operations_keeps_wrapped_paragraphs_whole(self):
+        document = build_source_document_from_text(self.WRAPPED, filename="book.txt")
+
+        result = apply_cleaning_operations(document, [])
+
+        self.assertEqual(
+            result.cleaned_text,
+            "It was a truth universally acknowledged, that a single man in possession of a good fortune.\n\n"
+            "Second paragraph here.",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -17,6 +17,7 @@ from pandrator.logic.text_preprocessor import (
     _split_with_sentence_splitter,
     append_short_sentences,
     find_best_split_index,
+    normalize_all_caps_words,
     preprocess_text,
     split_into_sentences,
     split_long_sentences_2,
@@ -1430,6 +1431,153 @@ class TextPipelineCacheSeamTests(unittest.TestCase):
             with using(cache):
                 raise RuntimeError("cancel")
         self.assertIsNone(active())
+
+
+
+
+WRAPPED_PLAIN_TEXT = (
+    "Chapter one begins here.\n\n"
+    "It is a truth universally acknowledged, that a single man in\n"
+    "possession of a good fortune, must be in want of a wife.\n\n"
+    "She wrote _never_ again, and *such* a thing was not said.\n"
+    "The price was $5\n"
+    "million for the house.\n\n"
+    "* * *\n\n"
+    "The next scene opens quietly.\n"
+)
+# The same book as an author would type it: no hard wraps, no markup, one scene gap.
+CLEAN_PLAIN_TEXT = (
+    "Chapter one begins here.\n\n"
+    "It is a truth universally acknowledged, that a single man in possession of a good fortune, "
+    "must be in want of a wife.\n\n"
+    "She wrote never again, and such a thing was not said. The price was $5 million for the house.\n\n\n\n"
+    "The next scene opens quietly.\n"
+)
+
+
+def _prepared_sentences(text, *, nemo):
+    settings = {
+        "audiobook_preparation": True,
+        "language": "en",
+        "max_sentence_length": 200,
+        "enable_sentence_splitting": True,
+        "enable_sentence_appending": True,
+        "enable_nemo_normalization": nemo,
+        "source_file": "book.txt",
+        "tts_service": "XTTS",
+    }
+    return [sentence["original_sentence"] for sentence in preprocess_text(text, settings)]
+
+
+class PlainTextMarksWrappedLinesAndCapsTests(unittest.TestCase):
+    def test_wrapped_text_with_marks_reads_as_the_clean_text_with_and_without_nemo(self):
+        for nemo in (False, True):
+            with self.subTest(nemo=nemo):
+                wrapped = _prepared_sentences(WRAPPED_PLAIN_TEXT, nemo=nemo)
+                self.assertEqual(wrapped, _prepared_sentences(CLEAN_PLAIN_TEXT, nemo=nemo))
+                spoken = " ".join(wrapped)
+                self.assertNotIn("underscore", spoken)
+                self.assertNotIn("asterisk", spoken)
+
+        self.assertIn("five million dollars", " ".join(_prepared_sentences(WRAPPED_PLAIN_TEXT, nemo=True)))
+
+    def test_marks_that_are_not_emphasis_or_separators_stay(self):
+        text = "Set snake_case_name to 2*3*4 and mark the note* here.\n\nPlain sentence."
+
+        sentences = _prepared_sentences(text, nemo=False)
+
+        self.assertEqual(
+            sentences,
+            ["Set snake_case_name to 2*3*4 and mark the note* here.", "Plain sentence."],
+        )
+
+    def test_separator_lines_of_dots_and_rules_are_scene_gaps(self):
+        text = "First part ends.\n\n...\n\nSecond part starts.\n---\nThird part."
+
+        sentences = _prepared_sentences(text, nemo=False)
+
+        self.assertEqual(
+            sentences,
+            ["First part ends.", "Second part starts.", "Third part."],
+        )
+
+    def test_capitals_with_diacritics_are_recased_as_whole_words(self):
+        cases = {
+            "Sprawa ZAŁATWIONE SPRAWY NATO.": "Sprawa Załatwione Sprawy NATO.",
+            "Eine ÜBERRASCHUNG für alle.": "Eine Überraschung für alle.",
+            "Le roman L'ÉTRANGER est célèbre.": "Le roman L'Étranger est célèbre.",
+            "Este CAPÍTULO trata de NATO.": "Este Capítulo trata de NATO.",
+            "KAPITOLA ŘEKA": "Kapitola Řeka",
+            "ЗАВЕРШЕНО": "ЗАВЕРШЕНО",
+            "I DON'T know.": "I Don't know.",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(normalize_all_caps_words(source), expected)
+
+    def test_korean_sentence_of_64_characters_splits_at_a_space_within_the_limit(self):
+        korean = "가나다라마바사 " * 7 + "아자차카타파하거"
+        self.assertEqual(len(korean), 64)
+
+        parts = split_long_sentences_2(
+            {
+                "original_sentence": korean,
+                "paragraph": "yes",
+                "chapter": "no",
+                "split_part": None,
+                "sentence_continues_after": False,
+            },
+            63,
+            "ko",
+            audiobook_preparation=True,
+        )
+
+        self.assertGreaterEqual(len(parts), 2)
+        self.assertTrue(all(len(part["original_sentence"]) <= 63 for part in parts))
+        self.assertEqual(
+            "".join(part["original_sentence"] for part in parts).replace(" ", ""),
+            korean.replace(" ", ""),
+        )
+
+    def test_english_sentence_with_one_chinese_character_splits_at_a_space(self):
+        english = "中 " + "quiet river runs past old houses " * 7 + "end."
+        self.assertGreater(len(english), 200)
+
+        parts = split_long_sentences_2(
+            {
+                "original_sentence": english,
+                "paragraph": "yes",
+                "chapter": "no",
+                "split_part": None,
+                "sentence_continues_after": False,
+            },
+            200,
+            "en",
+            audiobook_preparation=True,
+        )
+
+        self.assertTrue(all(len(part["original_sentence"]) <= 200 for part in parts))
+        self.assertEqual(" ".join(part["original_sentence"] for part in parts).split(), english.split())
+
+    def test_unspaced_cjk_refusal_quotes_the_first_80_characters(self):
+        passage = "これは句読点のない文章です" * 8
+
+        with self.assertRaises(ValueError) as raised:
+            split_long_sentences_2(
+                {
+                    "original_sentence": passage,
+                    "paragraph": "yes",
+                    "chapter": "no",
+                    "split_part": None,
+                    "sentence_continues_after": False,
+                },
+                5,
+                "ja",
+                audiobook_preparation=True,
+            )
+
+        self.assertIn("CJK narration exceeds", str(raised.exception))
+        self.assertIn(passage[:80], str(raised.exception))
 
 
 if __name__ == "__main__":
