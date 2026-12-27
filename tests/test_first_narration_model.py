@@ -374,7 +374,8 @@ def test_a_passage_made_again_from_an_earlier_run_is_not_refused_here(studio):
         settle(session_id, generation_run_id="earlier", settings_source="current")
 
 
-def test_the_audition_takes_the_model_of_the_workspace(studio):
+@pytest.mark.parametrize("service", [{"service": "audio_cpp"}, {}], ids=["named", "built-in"])
+def test_the_audition_takes_the_model_of_the_workspace(studio, service):
     studio.engine.models = [KOKORO, POCKET]
     with studio.database.immediate_session() as session:
         workspace = initial_personal_workspace(session)
@@ -382,7 +383,7 @@ def test_the_audition_takes_the_model_of_the_workspace(studio):
             m.WorkspaceSetting(
                 workspace_id=getattr(workspace, "id", workspace),
                 key="defaults.tts",
-                value_json={"service": "audio_cpp", "model": POCKET, "voice": "alba"},
+                value_json={**service, "model": POCKET, "voice": "alba"},
             )
         )
     assert studio.post("/services/tts/audio_cpp/preview", {"text": "Hello."}).status_code == 202
