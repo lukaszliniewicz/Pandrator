@@ -32,6 +32,7 @@ from .auth import ensure_client_secret, protect_path
 from .components.kept_downloads import tidy as tidy_kept_downloads
 from .components.slots import active_component_path
 from .context import DirectStartSignal, WorkspaceLayout
+from .launcher_runtime import refresh_stable_launcher
 from .models import (
     ConnectionDescriptor,
     DesiredComponentState,
@@ -385,6 +386,7 @@ def run_daemon(
             logging.StreamHandler(),
         ],
     )
+    refresh_stable_launcher(layout)
     lock = ManagerInstanceLock(layout.instance_lock)
     identity = lock.acquire()
     server = None

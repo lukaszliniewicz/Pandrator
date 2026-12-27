@@ -32,9 +32,11 @@ from pandrator_manager.models import (
 from pandrator_manager.operations import OperationEngine
 from pandrator_manager.operations.contracts import OperationTaskContext
 from pandrator_manager.operations.handlers import FilesystemTaskHandler
+from pandrator_manager.releases.handoff import _acquire_handoff_lock
 from pandrator_manager.state import ManagerStore
 from pandrator_manager.supervisor import ProcessSupervisor
 from pandrator_manager.uninstall import (
+    UninstallHandoffPayload,
     clear_uninstall_status,
     pending_uninstalls,
     read_uninstall_handoff,
@@ -1035,6 +1037,171 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertEqual(status["preserved_data"], str(self.layout.data))
         clear_uninstall_status(self.layout, operation.id)
 
+    def test_second_helper_changes_nothing_while_the_first_holds_the_lock(self):
+        export = Path(self.temporary.name) / "held-export.zip"
+        operation = self._pending_operation(
+            self._plan(purge_data=True, export_data=export)
+        )
+        lock = uninstall_module._uninstall_lock_path(self.layout, operation.id)
+        first = _acquire_handoff_lock(lock)
+        self.assertIsNotNone(first)
+        try:
+            with mock.patch.object(
+                uninstall_module,
+                "_wait_for_old_manager",
+            ):
+                second = uninstall_module.run_uninstall_handoff(
+                    self.layout.workspace,
+                    operation.id,
+                )
+            self.assertEqual(second, 0)
+            self.assertTrue((self.layout.data / "user.txt").is_file())
+            self.assertTrue((self.layout.root / "app" / "software.txt").is_file())
+            self.assertTrue(export.is_file())
+            self.assertFalse(
+                uninstall_module.uninstall_status_path(
+                    self.layout,
+                    operation.id,
+                ).exists()
+            )
+            self.assertEqual(pending_uninstalls(self.layout), (operation.id,))
+        finally:
+            os.close(first)
+            lock.unlink()
+        with mock.patch.object(
+            uninstall_module,
+            "_wait_for_old_manager",
+        ):
+            result = uninstall_module.run_uninstall_handoff(
+                self.layout.workspace,
+                operation.id,
+            )
+        self.assertEqual(result, 0)
+        self.assertFalse(self.layout.data.exists())
+        self.assertFalse((self.layout.root / "app").exists())
+        self.assertTrue(export.is_file())
+        status = read_uninstall_status(self.layout, operation.id)
+        assert status is not None
+        self.assertEqual(status["status"], "succeeded")
+        self.assertFalse(lock.exists())
+        clear_uninstall_status(self.layout, operation.id)
+
+    def test_lock_left_by_a_dead_helper_does_not_block_the_uninstall(self):
+        operation = self._pending_operation(self._plan())
+        lock = uninstall_module._uninstall_lock_path(self.layout, operation.id)
+        lock.write_text(
+            json.dumps({"pid": 2**31 - 2, "create_time": 1.0}),
+            encoding="ascii",
+        )
+        with mock.patch.object(
+            uninstall_module,
+            "_wait_for_old_manager",
+        ):
+            result = uninstall_module.run_uninstall_handoff(
+                self.layout.workspace,
+                operation.id,
+            )
+        self.assertEqual(result, 0)
+        self.assertFalse((self.layout.root / "app").exists())
+        self.assertFalse(lock.exists())
+        clear_uninstall_status(self.layout, operation.id)
+
+    def test_client_waits_for_the_helper_that_holds_the_lock(self):
+        operation = self._pending_operation(self._plan(purge_data=True))
+        lock = uninstall_module._uninstall_lock_path(self.layout, operation.id)
+        status_path = uninstall_module.uninstall_status_path(
+            self.layout,
+            operation.id,
+        )
+        held: list[int] = []
+        polls = 0
+
+        def helper_poll() -> int:
+            nonlocal polls
+            polls += 1
+            if polls == 1:
+                # Another helper takes the lock first; the one the client
+                # started exits without doing any work.
+                descriptor = _acquire_handoff_lock(lock)
+                assert descriptor is not None
+                held.append(descriptor)
+            if polls == 3:
+                # The working helper writes its status before it lets go.
+                uninstall_module._write_status(
+                    status_path,
+                    {
+                        "status": "succeeded",
+                        "operation_id": operation.id,
+                        "purged_data": True,
+                        "preserved_data": None,
+                        "export_data": None,
+                        "cleanup_residue": None,
+                        "message": None,
+                        "finished_at": "2026-12-27T10:00:00+00:00",
+                    },
+                )
+                os.close(held.pop())
+                lock.unlink()
+            return 0
+
+        helper = mock.Mock()
+        helper.poll.side_effect = helper_poll
+        start = mock.Mock(return_value=helper)
+        with (
+            mock.patch.object(ManagerClient, "start_daemon", start),
+            self.assertRaises(ProductUninstalled) as raised,
+        ):
+            ManagerClient._resume_pending_uninstall(
+                self.layout,
+                timeout_seconds=10,
+            )
+        start.assert_called_once()
+        self.assertEqual(raised.exception.status["status"], "succeeded")
+        self.assertFalse(lock.exists())
+
+    def test_handoff_record_keeps_the_fields_of_schema_one(self):
+        # The Manager being replaced reads these records with unknown fields
+        # refused. A new field needs schema_version 2 and a reader for both.
+        operation = self._pending_operation(self._plan())
+        raw = json.loads(
+            uninstall_module._external_descriptor_path(
+                self.layout,
+                operation.id,
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            set(raw["payload"]),
+            {
+                "schema_version",
+                "operation_id",
+                "workspace",
+                "expected_revision",
+                "purge_data",
+                "export_data",
+                "targets",
+                "prior_services",
+                "old_python",
+                "old_runtime_mode",
+                "old_cwd",
+                "old_pid",
+                "old_create_time",
+                "cleanup_mode",
+                "cleanup_executable",
+                "cleanup_sha256",
+                "autostart_installed",
+                "autostart_enabled",
+                "status_path",
+                "quarantine_path",
+                "created_at",
+            },
+        )
+        self.assertEqual(raw["payload"]["schema_version"], 1)
+        self.assertEqual(
+            set(UninstallHandoffPayload.model_fields),
+            set(raw["payload"]),
+        )
+        UninstallHandoffPayload.model_validate(raw["payload"])
+
     def test_uninstall_reconciles_embedded_legacy_data_before_removal(self):
         legacy = self.layout.root / "Pandrator"
         output = legacy / "Outputs" / "Legacy Book"
@@ -1421,7 +1588,11 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertTrue((self.layout.root / "app" / "software.txt").is_file())
         self.assertTrue((self.layout.data / "user.txt").is_file())
         self.assertTrue(self.layout.database.is_file())
-        self.assertFalse(export.exists())
+        self.assertTrue(export.is_file())
+        failure = read_uninstall_status(self.layout, operation.id)
+        assert failure is not None
+        self.assertEqual(failure["status"], "failed")
+        self.assertIn(str(export), failure["error"])
         failed = self.application.store.get_operation(operation.id)
         self.assertEqual(failed.state, OperationState.FAILED)
         restored_service = {

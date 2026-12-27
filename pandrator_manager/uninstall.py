@@ -55,6 +55,7 @@ from .processes.identity import (
     IdentityMismatch,
     validate_identity,
 )
+from .releases.handoff import _acquire_handoff_lock
 from .releases.slots import _atomic_json
 from .releases.trust import canonical_json
 from .state import ManagerStore
@@ -68,6 +69,8 @@ class _DetachedProcessOptions(TypedDict, total=False):
     start_new_session: bool
 
 
+# The record is read by the Manager that is being replaced, which refuses
+# unknown fields. A new field needs a new schema_version and a reader for both.
 class UninstallHandoffPayload(StrictModel):
     schema_version: Literal[1] = 1
     operation_id: str = Field(min_length=1, max_length=100)
@@ -240,6 +243,28 @@ def _write_secret(path: Path, secret: str) -> None:
 def _commit_path(layout: WorkspaceLayout, operation_id: str) -> Path:
     selected = _validated_operation_id(operation_id)
     return uninstall_control_root(layout) / f"{selected}.commit.json"
+
+
+def _uninstall_lock_path(layout: WorkspaceLayout, operation_id: str) -> Path:
+    """The lock one helper holds while it works on this uninstall."""
+
+    selected = _validated_operation_id(operation_id)
+    return uninstall_control_root(layout) / f"{selected}.helper.lock"
+
+
+def uninstall_helper_running(layout: WorkspaceLayout, operation_id: str) -> bool:
+    """Whether a live helper holds this uninstall's lock. Reads only."""
+
+    try:
+        owner = json.loads(
+            _uninstall_lock_path(layout, operation_id).read_text(encoding="ascii")
+        )
+        process = psutil.Process(int(owner["pid"]))
+        return abs(process.create_time() - float(owner["create_time"])) <= 0.01
+    except psutil.AccessDenied:
+        return True
+    except (OSError, KeyError, TypeError, ValueError, psutil.Error):
+        return False
 
 
 def _cleanup_launcher_path(
@@ -1177,9 +1202,40 @@ def run_uninstall_handoff(
     *,
     shutdown_timeout: float = 60,
 ) -> int:
+    """Run the removal, unless another helper already holds this uninstall.
+
+    A second helper, started by a second launch of Pandrator while the first
+    works, changes nothing and returns 0. The client waits for the status of
+    the helper that holds the lock (see ``ManagerClient._resume_pending_uninstall``).
+    """
+
     layout = WorkspaceLayout.from_value(workspace)
     operation_id = _validated_operation_id(operation_id)
     _safe_control_root(layout)
+    lock_path = _uninstall_lock_path(layout, operation_id)
+    lock_descriptor = _acquire_handoff_lock(lock_path)
+    if lock_descriptor is None:
+        return 0
+    try:
+        return _run_uninstall_handoff(
+            layout,
+            operation_id,
+            shutdown_timeout=shutdown_timeout,
+        )
+    finally:
+        os.close(lock_descriptor)
+        try:
+            lock_path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _run_uninstall_handoff(
+    layout: WorkspaceLayout,
+    operation_id: str,
+    *,
+    shutdown_timeout: float,
+) -> int:
     envelope, _descriptor = read_uninstall_handoff(layout, operation_id)
     payload = envelope.payload
     status_path = Path(payload.status_path)
@@ -1358,17 +1414,22 @@ def run_uninstall_handoff(
                 autostart_adapter(layout).restore(
                     enabled=payload.autostart_enabled
                 )
-            if payload.export_data:
-                try:
-                    Path(payload.export_data).unlink()
-                except FileNotFoundError:
-                    pass
+            # The export is the copy the person asked for. It is kept, and
+            # named in the message, even though the removal did not happen.
+            failure_message = str(error)[:1800]
+            kept_export = None
+            if payload.export_data and os.path.lexists(payload.export_data):
+                kept_export = payload.export_data
+                failure_message += (
+                    f" The export you asked for is kept at {kept_export}."
+                )
             _write_status(
                 status_path,
                 {
                     "status": "failed",
                     "operation_id": operation_id,
-                    "error": str(error)[:2000],
+                    "error": failure_message,
+                    "export_data": kept_export,
                     "finished_at": datetime.now(timezone.utc).isoformat(),
                 },
             )

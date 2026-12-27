@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import shutil
 import stat
@@ -15,6 +16,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
+
+from packaging.version import InvalidVersion, Version
 
 from ._version import __version__
 from .auth import protect_path
@@ -29,6 +32,8 @@ _REPLACED_SUFFIX = ".old"
 LAUNCHER_SCHEMA_VERSION = 1
 
 MAXIMUM_LAUNCHER_BYTES = 512 * 1024 * 1024
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,6 +331,46 @@ def install_stable_launcher(
     runtime = installed_launcher(layout, strict=True)
     assert runtime is not None
     return runtime
+
+
+def _newer_than(version: str, recorded: str) -> bool:
+    try:
+        return Version(version) > Version(recorded)
+    except InvalidVersion:
+        return False
+
+
+def refresh_stable_launcher(
+    layout: WorkspaceLayout,
+    *,
+    source: Path | None = None,
+) -> LauncherRuntime | None:
+    """Bring bin's launcher up to a packaged Manager that is newer than it.
+
+    Only the setup command installed the launcher, so an update made inside
+    the Manager left the first one in place. That one runs the uninstall and
+    the next update, and fixes in those reach people only after a new
+    download is opened. A Manager starts this check, and it never replaces a
+    launcher recorded by a newer one. Nothing is installed when no launcher
+    was installed before, or when this is not a packaged Manager. A launcher
+    that cannot be replaced (Windows keeps a running one) stays, and the start
+    goes on.
+    """
+
+    if source is None and not bool(getattr(sys, "frozen", False)):
+        return None
+    try:
+        recorded = installed_launcher(layout)
+        if (
+            recorded is None
+            or recorded.version is None
+            or not _newer_than(__version__, recorded.version)
+        ):
+            return None
+        return install_stable_launcher(layout, source=source)
+    except (OSError, RuntimeError, ManagerError) as error:
+        _LOGGER.warning("The stable launcher could not be refreshed: %s", error)
+        return None
 
 
 def external_cleanup_runtime(
