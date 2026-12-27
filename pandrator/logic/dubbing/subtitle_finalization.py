@@ -32,6 +32,7 @@ from .text_units import (
     infer_cjk_language,
     join_fragments,
     join_words,
+    split_words,
     subtitle_units,
     word_separator,
 )
@@ -280,7 +281,7 @@ def wrap_subtitle_text(text: str, config: SubtitleFinalizationConfig) -> str:
         return cleaned
     if contains_cjk(cleaned) or config.language.split("-")[0] in {"ja", "zh", "ko"}:
         return _wrap_cjk_text(cleaned, config)
-    words = cleaned.split()
+    words = split_words(cleaned)
     if config.max_lines == 2:
         candidates = [
             index for index in range(1, len(words))
@@ -326,7 +327,7 @@ def _split_words_to_capacity(
 ) -> list[str]:
     cleaned = _clean_text(text)
     cjk = contains_cjk(cleaned) or config.language.split("-")[0] in {"ja", "zh", "ko"}
-    words = _layout_units(cleaned, config) if cjk else cleaned.split()
+    words = _layout_units(cleaned, config) if cjk else split_words(cleaned)
     def join_words(parts: list[str]) -> str:
         return ("" if cjk else " ").join(parts).strip(" \t\r\n")
     if not words:

@@ -1,5 +1,6 @@
 """Casting reaches the real generation runner without splitting logical takes."""
 
+import shutil
 import threading
 import xml.etree.ElementTree as ET
 from copy import deepcopy
@@ -1170,6 +1171,39 @@ def test_timed_annotated_cues_remain_integral_and_store_document_markup(case):
         assert first.text == text
         assert first.source_segment_ids_json == [1]
         assert "<dialogue>" in first.speech_plan_json["speech_xml"]
+
+
+def test_labels_left_in_the_text_by_an_older_import_are_speakers(case, tmp_path):
+    handlers = case["services"]["workflow_handlers"]
+    path = tmp_path / "older-import.srt"
+    path.write_text(
+        "1\n00:00:01,000 --> 00:00:02,000\nAnna: Good morning.\n\n"
+        "2\n00:00:04,000 --> 00:00:05,000\nBen: Morning.\n\n"
+        "3\n00:00:07,000 --> 00:00:08,000\nAnna: Chapter One: The Beginning.\n\n"
+        "4\n00:00:10,000 --> 00:00:11,000\nBen: Remember: the door stays shut.\n",
+        encoding="utf-8",
+    )
+
+    def spoken(name, metadata):
+        artifact = case["services"]["artifacts"].register(
+            shutil.copyfile(path, tmp_path / name), kind="srt", role="transcription",
+            session_id=case["session_id"], metadata=metadata,
+        )
+        records, _, _ = handlers._subtitle_generation_records(
+            artifact, path, {}, "en", case["session_id"]
+        )
+        return [(record.get("speaker") or None, record["text"]) for record in records]
+
+    assert spoken("0.21.0.srt", {"imported_source_hash": "a" * 64}) == [
+        ("Anna", "Good morning."),
+        ("Ben", "Morning."),
+        ("Anna", "Chapter One: The Beginning."),
+        ("Ben", "Remember: the door stays shut."),
+    ]
+    # A label that a newer import left in the text is meant to be read.
+    assert spoken("0.21.1.srt", {"imported_source_hash": "a" * 64, "saved_review": True})[0] == (
+        None, "Anna: Good morning."
+    )
 
 
 def test_configured_annotation_only_skips_word_rewriting_and_retains_srt_markup(case):

@@ -133,7 +133,7 @@ def _assert_output_suffix(command: Sequence[str], expected: Sequence[str]) -> No
         pytest.param(
             lambda: video_muxing.build_replace_video_audio_command(_MEDIA_A, _MEDIA_B, _OUTPUT),
             [_MEDIA_A, _MEDIA_B],
-            ["-movflags", "+faststart", "-shortest", _OUTPUT],
+            ["-movflags", "+faststart", _OUTPUT],
             id="replace-video-audio",
         ),
         pytest.param(

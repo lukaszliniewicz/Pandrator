@@ -1298,6 +1298,12 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
                 {"usage": {"kind": "not_applicable"}}, commercial=True
             ),
         )
+        for source, kind in (
+            ("litellm_hidden_params", "actual"),
+            ("custom_model_pricing", "estimate"),
+            ("custom_model_pricing,litellm_hidden_params", "estimate"),
+        ):
+            self.assertEqual(kind, service._safe_llm_cost(0.25, source)["kind"])
         self.assertEqual(
             {"kind": "actual", "amount": 0.25, "currency": "USD"},
             service._safe_cost(
