@@ -7,8 +7,10 @@ import pytest
 
 from pandrator.logic.dubbing.models import SubtitleSegment
 from pandrator.logic.dubbing.srt_utils import (
+    compose_exact_srt,
     compose_srt,
     concatenate_subtitle_text,
+    parse_exact_srt,
     parse_srt,
     renumber_subtitles,
     srt_to_vtt,
@@ -46,14 +48,92 @@ def test_semantic_prefix_survives_all_display_boundaries(prefix):
     assert _integrity(source, broken)["matches"] is False
 
 
-def test_intentional_speaker_metadata_omission_and_default_inference_remain():
+def test_intentional_speaker_metadata_omission_remains():
     source = "1\n00:00:00,000 --> 00:00:02,000\n[SPEAKER_01] Hello, everyone.\n"
     expected = _srt("Hello, everyone.")
     assert finalize_srt_content(source) == expected
     assert _integrity(source, expected)["matches"] is True
     assert "SPEAKER" not in compose_srt([SubtitleSegment(1, 0, 2000, "Hello.", "Alice")])
-    inferred = parse_srt(_srt("Alice: Hello."))[0]
-    assert (inferred.speaker, inferred.text) == ("Alice", "Hello.")
+
+
+@pytest.mark.parametrize("text", [
+    "Chapter One: The Beginning",
+    "Achtung: heisse Oberfläche.",
+    "Look: I told you so.",
+    "Step 2: open the door.",
+    "At 10: the bell rang.",
+])
+def test_a_word_before_a_colon_stays_in_the_caption(text):
+    source = _srt(text)
+    parsed = parse_srt(source)[0]
+    assert (parsed.speaker, parsed.text) == ("", text)
+    final = finalize_srt_content(source)
+    assert text in final
+    assert _integrity(source, final)["matches"] is True
+
+
+def test_only_a_repeated_label_becomes_a_speaker():
+    content = compose_srt([
+        SubtitleSegment(1, 0, 1000, "Anna: Good morning."),
+        SubtitleSegment(2, 1000, 2000, "Ben: Morning."),
+        SubtitleSegment(3, 2000, 3000, "Anna: Chapter One: The Beginning."),
+        SubtitleSegment(4, 3000, 4000, "Ben: Remember: the door stays shut."),
+        SubtitleSegment(5, 4000, 5000, "Step 2: open the door."),
+    ])
+    assert [(item.speaker, item.text) for item in parse_srt(content)] == [
+        ("", "Anna: Good morning."),
+        ("", "Ben: Morning."),
+        ("", "Anna: Chapter One: The Beginning."),
+        ("", "Ben: Remember: the door stays shut."),
+        ("", "Step 2: open the door."),
+    ]
+    assert [(item.speaker, item.text) for item in parse_srt(content, infer_speakers=True)] == [
+        ("Anna", "Good morning."),
+        ("Ben", "Morning."),
+        ("Anna", "Chapter One: The Beginning."),
+        ("Ben", "Remember: the door stays shut."),
+        ("", "Step 2: open the door."),
+    ]
+
+
+@pytest.mark.parametrize("space", ["\u00a0", "\u202f", "\u2009"])
+@pytest.mark.parametrize("text", [
+    "Vraiment{space}?",
+    "Ah{space}!",
+    "Il y a 10{space}000 personnes qui attendent{space}!",
+])
+def test_french_spacing_exports_with_its_words(tmp_path: Path, space, text):
+    source, destination = tmp_path / "source.srt", tmp_path / "final.srt"
+    body = text.format(space=space)
+    source.write_text(_srt(body), encoding="utf-8")
+    finalize_srt_file(source, destination, {"subtitle_max_chars_per_line": 24})
+    result = destination.read_text(encoding="utf-8")
+    assert space in result
+    assert _integrity(source.read_text(encoding="utf-8"), result)["matches"] is True
+
+
+def test_an_empty_line_inside_a_caption_keeps_the_rest(tmp_path: Path):
+    composed = compose_srt([
+        SubtitleSegment(1, 0, 2000, "First line.\n\nSecond line."),
+        SubtitleSegment(2, 2000, 3000, "Next."),
+    ])
+    assert [item.text for item in parse_srt(composed)] == [
+        "First line.\nSecond line.",
+        "Next.",
+    ]
+    source, destination = tmp_path / "source.srt", tmp_path / "final.srt"
+    source.write_text(composed, encoding="utf-8")
+    finalize_srt_file(source, destination)
+    assert "Second line." in destination.read_text(encoding="utf-8")
+
+
+def test_an_empty_line_inside_an_approved_caption_is_closed_up():
+    content = compose_exact_srt([
+        SubtitleSegment(1, 0, 2000, "First line.\n\nSecond line."),
+    ])
+    assert [item.text for item in parse_exact_srt(content)] == [
+        "First line.\nSecond line."
+    ]
 
 
 @pytest.mark.parametrize("fragments,expected", [

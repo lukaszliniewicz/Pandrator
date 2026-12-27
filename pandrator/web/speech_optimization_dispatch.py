@@ -114,6 +114,28 @@ def _clean_text(value: object) -> str:
     return str(value or "").strip()
 
 
+def _overlapping_speaker(item: Any, segments: list[Any]) -> str:
+    """The speaker the source revision gives the cue that overlaps most.
+
+    A stored SRT carries no speaker labels, so diarisation would be lost
+    unless the revision's own segments supply it.
+    """
+
+    start = int(getattr(item, "start_ms", 0) or 0)
+    end = int(getattr(item, "end_ms", 0) or 0)
+    best_speaker, best_overlap = "", 0
+    for segment in segments:
+        segment_start = getattr(segment, "start_ms", None)
+        segment_end = getattr(segment, "end_ms", None)
+        if segment_start is None or segment_end is None:
+            continue
+        overlap = min(end, int(segment_end)) - max(start, int(segment_start))
+        if overlap > best_overlap:
+            best_speaker = _clean_text(getattr(segment, "speaker", ""))
+            best_overlap = overlap
+    return best_speaker
+
+
 def _json_source_text(row: object) -> str:
     if not isinstance(row, dict):
         return str(row)
@@ -438,12 +460,28 @@ class SpeechOptimizationDispatchRunService:
         )
 
     @staticmethod
+    def _revision_segments(session: Session, source: Artifact) -> list[Segment]:
+        """The stored revision behind an SRT artifact, whose speakers it keeps."""
+
+        revision_id = _clean_text((source.metadata_json or {}).get("revision_id"))
+        if not revision_id:
+            return []
+        return list(
+            session.scalars(
+                select(Segment)
+                .where(Segment.revision_id == revision_id)
+                .order_by(Segment.ordinal)
+            ).all()
+        )
+
+    @staticmethod
     def _source_units(
         path: Path,
         source_format: str,
         *,
         language: str,
         include_timing: bool,
+        speaker_segments: list[Any] | None = None,
     ) -> list[dict[str, Any]]:
         try:
             if source_format == "srt":
@@ -453,11 +491,14 @@ class SpeechOptimizationDispatchRunService:
                     text = _clean_text(segment.text)
                     if not text:
                         continue
+                    speaker = _clean_text(segment.speaker) or _overlapping_speaker(
+                        segment, speaker_segments or []
+                    )
                     unit: dict[str, Any] = {
                         "unit_id": ordinal,
                         "text": text,
                         "language": language,
-                        "speaker": _clean_text(segment.speaker) or None,
+                        "speaker": speaker or None,
                     }
                     if include_timing:
                         unit["timing"] = {
@@ -604,6 +645,7 @@ class SpeechOptimizationDispatchRunService:
             source_format,
             language=selected_language,
             include_timing=bool(include_timing),
+            speaker_segments=self._revision_segments(session, source),
         )
         saved_markup = (source.metadata_json or {}).get("speech_markup") or {}
         if not isinstance(saved_markup, dict):
@@ -1716,6 +1758,31 @@ class SpeechOptimizationDispatchRunService:
         segments,
         speech_markup: dict[int, str] | None = None,
     ) -> tuple[Document, DocumentRevision]:
+        parent_revision_id = _clean_text(
+            (source.metadata_json or {}).get("revision_id")
+        )
+        parents = (
+            list(
+                session.scalars(
+                    select(Segment)
+                    .where(Segment.revision_id == parent_revision_id)
+                    .order_by(Segment.ordinal)
+                ).all()
+            )
+            if parent_revision_id
+            else []
+        )
+        if parents:
+            # The stored file has no speaker labels; the revision they came
+            # from does, so the optimised result keeps them by time.
+            segments = [
+                replace(
+                    item,
+                    speaker=_clean_text(item.speaker)
+                    or _overlapping_speaker(item, parents),
+                )
+                for item in segments
+            ]
         document = Document(
             session_id=run.session_id,
             stage="tts_optimization",
@@ -1762,20 +1829,6 @@ class SpeechOptimizationDispatchRunService:
             children.append(child)
         session.flush()
         document.active_revision_id = revision.id
-        parent_revision_id = _clean_text(
-            (source.metadata_json or {}).get("revision_id")
-        )
-        parents = (
-            list(
-                session.scalars(
-                    select(Segment)
-                    .where(Segment.revision_id == parent_revision_id)
-                    .order_by(Segment.ordinal)
-                ).all()
-            )
-            if parent_revision_id
-            else []
-        )
         for child in children:
             overlaps = [
                 parent

@@ -13,6 +13,8 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any, cast
 
+from pandrator.logic.speaker_labels import strip_matching_speaker_label
+
 from .models import SpeechBlock, SubtitleSegment
 from .natural_boundaries import (
     CONJUNCTIONS,
@@ -265,6 +267,13 @@ def _subtitle_to_part(
         or optimized_inline_speaker
         or ""
     ).strip()
+    if speaker:
+        # A stored speaker is metadata; a matching label in the file text is
+        # not spoken again. Anything else stays a word of the caption.
+        display_text = strip_matching_speaker_label(display_text, speaker)
+        optimized_text = strip_matching_speaker_label(optimized_text, speaker)
+        if not display_text or not optimized_text:
+            return None
     return _SpeechPart(
         text=display_text,
         optimized_text=optimized_text,
@@ -1208,9 +1217,9 @@ def create_speech_blocks(
         ),
     )
     language_code = resolve_speech_language(target_language)
-    subtitles = parse_srt(srt_content, infer_speakers=not preserve_source_boundaries)
+    subtitles = parse_srt(srt_content)
     optimized_subtitles = (
-        parse_srt(speech_srt_content, infer_speakers=not preserve_source_boundaries)
+        parse_srt(speech_srt_content)
         if speech_srt_content is not None else None
     )
     if optimized_subtitles is not None and [item.index for item in subtitles] != [

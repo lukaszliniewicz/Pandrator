@@ -24,7 +24,7 @@ from .models import (
     Segment,
     SessionRecord,
 )
-from .source_resolution import PrimarySourceResolution
+from .source_resolution import PrimarySourceResolution, resolve_primary_source
 from .subtitle_attribution import attribution_from_actor
 
 _SUBTITLE_KINDS = {"srt", "vtt"}
@@ -96,7 +96,7 @@ def parse_subtitle_source(content: str, kind: str) -> list:
             body = re.sub(r"^<v(?:\.[^\s>]+)?\s+([^>]+)>(.*?)(?:</v>)?$", r"[\1] \2", body, flags=re.DOTALL)
             blocks.append(f"{len(blocks) + 1}\n{' --> '.join(timestamps)}\n{body}")
         content = "\n\n".join(blocks)
-    cues = parse_srt(content, infer_speakers=False)
+    cues = parse_srt(content, infer_speakers=True)
     timed_count = sum("-->" in line for line in content.splitlines())
     # Reject a second label with no caption before compose_srt can drop the
     # cue and shift the numbers relative to the stored revision.
@@ -217,7 +217,14 @@ def adopt_subtitle_source_in_session(
         "imported_source_hash": digest,
         "imported_cues": len(cues),
         "has_speaker_metadata": any(cue.speaker for cue in cues),
+        # Deliberate work: a later plan must keep these captions instead of
+        # transcribing the recording again over them. The link says which
+        # recording they describe, so a replaced one still means transcribe.
+        "saved_review": True,
     }
+    recording = resolve_primary_source(session, session_id).artifact
+    if recording is not None:
+        metadata["source_artifact_id"] = recording.id
     artifact = artifacts.register_in_session(
         session, destination, kind="srt", role="transcription",
         session_id=session_id, parent_ids=[source.id], metadata=metadata,

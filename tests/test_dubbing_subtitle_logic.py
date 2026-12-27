@@ -131,9 +131,8 @@ class DubbingSubtitleLogicTests(unittest.TestCase):
         self.assertEqual(segments[0].text, "Hello there.")
         self.assertNotIn("Speaker 7", srt_utils.compose_srt(segments))
 
-    def test_human_speaker_prefixes_are_normalized_without_stripping_prose(self):
-        segments = srt_utils.parse_srt(
-            """1
+    def test_repeated_human_speaker_prefixes_are_normalized_once(self):
+        content = """1
 00:00:00,000 --> 00:00:01,000
 Pascal Schilling: Welcome.
 
@@ -149,16 +148,27 @@ WYTSK: Second repeated utterance.
 00:00:03,000 --> 00:00:04,000
 Reason: explanation
 """
-        )
-
+        # A file read as it stands keeps every word, even before a colon.
+        plain = srt_utils.parse_srt(content)
+        self.assertEqual([segment.speaker for segment in plain], ["", "", "", ""])
         self.assertEqual(
-            [segment.speaker for segment in segments],
-            ["Pascal Schilling", "wytsk", "WYTSK", ""],
+            [segment.text for segment in plain],
+            [
+                "Pascal Schilling: Welcome.",
+                "wytsk: First repeated utterance.",
+                "WYTSK: Second repeated utterance.",
+                "Reason: explanation",
+            ],
+        )
+        # Reading a file from outside for its speakers needs a repeated label.
+        segments = srt_utils.parse_srt(content, infer_speakers=True)
+        self.assertEqual(
+            [segment.speaker for segment in segments], ["", "wytsk", "WYTSK", ""]
         )
         self.assertEqual(
             [segment.text for segment in segments],
             [
-                "Welcome.",
+                "Pascal Schilling: Welcome.",
                 "First repeated utterance.",
                 "Second repeated utterance.",
                 "Reason: explanation",
