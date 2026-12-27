@@ -6,6 +6,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from threading import Lock
 from typing import Any, Callable, cast
+from urllib.parse import urlsplit, urlunsplit
 
 from .litellm_word_lists import prepare_litellm_import
 from .retry_utils import (
@@ -389,7 +390,9 @@ def _litellm_api_base(provider_key: str, api_base: str | None) -> str:
     base = str(api_base or "").strip()
     if _normalize_provider_key(provider_key) != "anthropic":
         return base
-    return base.rstrip("/").removesuffix("/v1")
+    parts = urlsplit(base.rstrip("/"))
+    # Only the path: a proxy may itself be called "v1".
+    return urlunsplit(parts._replace(path=parts.path.removesuffix("/v1")))
 
 
 def _normalize_provider_key(raw_provider: str | None) -> str:

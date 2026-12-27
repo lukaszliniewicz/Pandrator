@@ -702,6 +702,16 @@ class ProviderRequestAddressTests(unittest.TestCase):
             )
         return seen
 
+    def test_only_the_path_of_an_anthropic_address_loses_its_version(self):
+        for given, expected in (
+            ("https://api.anthropic.com/v1/", "https://api.anthropic.com"),
+            ("http://proxy/claude/v1", "http://proxy/claude"),
+            ("http://v1", "http://v1"),
+            ("http://v1/v1", "http://v1"),
+        ):
+            with self.subTest(given=given):
+                self.assertEqual(llm_handler._litellm_api_base("anthropic", given), expected)
+
     def test_builtin_profiles_reach_their_endpoints(self):
         for provider_id, model_name, api_base, expected_url in self.BUILTIN_PROFILES:
             with self.subTest(provider=provider_id):

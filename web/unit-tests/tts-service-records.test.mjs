@@ -138,17 +138,29 @@ function testDiscoveredEndpointWithoutIdTakesItsNameNotAnotherAddressesRecord() 
   sameIds(next, ['voxcpm', 'xtts', 'kokoro']);
 }
 
-function testDiscoveredEndpointNamedLikeAServiceReplacesThatService() {
-  const records = [saved('voxcpm'), saved('xtts')];
+function testAServerAtAnotherAddressIsItsOwnService() {
+  const records = [saved('voxcpm'), saved('xtts', { name: 'XTTS' })];
   const discovered = {
     success: true,
     name: 'XTTS',
-    api_base: 'http://127.0.0.1:9000'
+    api_base: 'http://127.0.0.1:9000/'
   };
-  assert.equal(replacedDiscoveryRecord(records, discovered).id, 'xtts');
+  assert.equal(replacedDiscoveryRecord(records, discovered), undefined);
   const next = saveRecord(records, discoveredRecordFrom(records, discovered));
-  sameIds(next, ['voxcpm', 'xtts']);
-  assert.equal(recordById(next, 'voxcpm').api_base, ADDRESS);
+  const own = 'xtts_127_0_0_1_9000';
+  sameIds(next, ['voxcpm', 'xtts', own]);
+  assert.deepEqual(recordById(next, 'xtts'), records[1]);
+  const added = recordById(next, own);
+  assert.equal(added.name, 'XTTS (127.0.0.1:9000)');
+  assert.equal(added.secret_ref, undefined);
+
+  // Found again, either server is the one that was saved.
+  assert.equal(replacedDiscoveryRecord(next, discovered).id, own);
+  const again = saveRecord(next, discoveredRecordFrom(next, discovered));
+  sameIds(again, ['voxcpm', 'xtts', own]);
+  assert.equal(recordById(again, own).name, 'XTTS (127.0.0.1:9000)');
+  const first = { ...discovered, api_base: `${ADDRESS}/` };
+  assert.equal(replacedDiscoveryRecord(next, first).id, 'xtts');
 }
 
 function testRemoveTakesOnlyTheNamedService() {
@@ -185,7 +197,23 @@ function testOneAddressThroughEveryOperation() {
   assert.equal(recordById(records, 'voxcpm').secret_ref, 'keyring:voxcpm');
 }
 
+// The catalogue answers with "example-tts" for a record saved as "example_tts".
+function testOneServiceHoweverItsIdIsWritten() {
+  const records = [saved('example_tts'), saved('other')];
+  const listed = service('example-tts');
+  assert.equal(recordById(records, listed.id).id, 'example_tts');
+  const again = saveRecord(records, profileRecord(records, listed));
+  sameIds(again, ['example_tts', 'other']);
+  assert.equal(
+    recordById(again, 'example-tts').secret_ref,
+    'keyring:example_tts'
+  );
+  sameIds(saveRecord(records, listed), ['example-tts', 'other']);
+  sameIds(removeRecord(records, listed.id), ['other']);
+}
+
 const tests = [
+  testOneServiceHoweverItsIdIsWritten,
   testLookupIgnoresTheAddress,
   testSavingOneServiceKeepsTheOtherAndItsKey,
   testSavingAgainReplacesOnlyTheSameId,
@@ -195,7 +223,7 @@ const tests = [
   testSwitchingOneSavedServiceLeavesTheOtherAlone,
   testDiscoveredEndpointReplacesOnlyItsOwnRecord,
   testDiscoveredEndpointWithoutIdTakesItsNameNotAnotherAddressesRecord,
-  testDiscoveredEndpointNamedLikeAServiceReplacesThatService,
+  testAServerAtAnotherAddressIsItsOwnService,
   testRemoveTakesOnlyTheNamedService,
   testOneAddressThroughEveryOperation
 ];

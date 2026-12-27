@@ -17,6 +17,7 @@
     Volume2
   } from '@lucide/svelte';
   import { settingApi, speechServiceApi } from './admin-api';
+  import { recordById, saveRecord } from './tts-service-records';
   import type {
     TtsCatalogue,
     TtsPreviewRecord,
@@ -174,9 +175,7 @@
   });
 
   function configuredRecord(candidate: TtsService) {
-    return (payload.value.provider_configs ?? []).find(
-      (item) => item.id === candidate.id || item.api_base === candidate.api_base
-    );
+    return recordById(payload.value.provider_configs ?? [], candidate.id);
   }
 
   function previewKey(
@@ -258,17 +257,12 @@
       serviceId = initialService;
   }
 
-  async function saveRecord(record: TtsService) {
+  async function saveService(record: TtsService) {
     if (!alive || !payload.can_manage || payload.workspace_id !== workspaceId)
       return;
     const value = {
       ...payload.value,
-      provider_configs: [
-        ...(payload.value.provider_configs ?? []).filter(
-          (item) => item.id !== record.id && item.api_base !== record.api_base
-        ),
-        record
-      ]
+      provider_configs: saveRecord(payload.value.provider_configs ?? [], record)
     };
     await settingApi.put<TtsSettingsValue>(
       'services.tts',
@@ -323,7 +317,7 @@
         };
       if (!language && model === record.default_model)
         record.default_voice = voice.id;
-      await saveRecord(record);
+      await saveService(record);
       notice = `${voice.name} is now the default${language ? ` for ${languages.find((item) => item.value === language)?.label}` : ''}.`;
     } catch (caught) {
       error = errorMessage(caught);
@@ -347,7 +341,7 @@
         [model]: catalogue
       };
       record.voices = Array.from(new Set([...(record.voices ?? []), id]));
-      await saveRecord(record);
+      await saveService(record);
       newVoice = '';
       notice = 'Voice catalogue entry added.';
     } catch (caught) {
@@ -370,7 +364,7 @@
       record.voices = (record.voices ?? []).filter(
         (item: string) => item !== voice.id
       );
-      await saveRecord(record);
+      await saveService(record);
       notice = `${voice.name} removed from the saved catalogue.`;
     } catch (caught) {
       error = errorMessage(caught);

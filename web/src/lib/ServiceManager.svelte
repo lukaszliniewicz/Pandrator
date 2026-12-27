@@ -453,7 +453,7 @@
   async function removeService(service: TtsService) {
     if (
       !window.confirm(
-        `Remove ${service.name}? Its saved settings and stored API key are removed too.`
+        `Remove ${service.name}? Its saved settings are removed too, and its API key if Pandrator stores it and nothing else uses it.`
       )
     )
       return;

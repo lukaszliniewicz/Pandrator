@@ -236,6 +236,7 @@ def model_lifecycle(
 
     ``status`` is ``shut_down`` from the provider's shutdown date on. It is what the
     provider announced, not a check of the model, so callers warn and never block.
+    A date that is only the earliest possible one does not say that it happened.
     """
     provider = lifecycle_provider(provider_id, api_base)
     metadata = _MODEL_LIFECYCLE.get((provider, model_id)) if provider else None
@@ -243,7 +244,11 @@ def model_lifecycle(
         return None
     result = deepcopy(metadata)
     shutdown_date = result.get("shutdown_date")
-    if shutdown_date and date.fromisoformat(shutdown_date) <= _today():
+    if (
+        shutdown_date
+        and not result.get("shutdown_is_earliest")
+        and date.fromisoformat(shutdown_date) <= _today()
+    ):
         result["status"] = "shut_down"
     return result
 
@@ -262,10 +267,14 @@ def lifecycle_warning(lifecycle: dict[str, Any] | None) -> str | None:
     else:
         choice = f"{provider} has no replacement that is certain to read the text word for word."
     if lifecycle["status"] == "shut_down":
-        kind = "earliest shutdown date" if earliest else "shutdown date"
         return (
-            f"{provider}'s {kind} for {model} was {when}, so requests to it are "
+            f"{provider}'s shutdown date for {model} was {when}, so requests to it are "
             f"expected to fail. Choose another speech model or service. {choice}"
+        )
+    if earliest and day <= _today():
+        return (
+            f"{provider} may have shut {model} down: it gave {when} as the earliest date. "
+            f"If requests to it fail, choose another speech model or service. {choice}"
         )
     suffix = " at the earliest" if earliest else ""
     return (

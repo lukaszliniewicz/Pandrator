@@ -270,11 +270,12 @@ if __name__ == "__main__":
 
 
 @pytest.mark.parametrize(
-    ("day", "status"), [((2027, 1, 29), "deprecated"), ((2027, 1, 30), "shut_down")]
+    ("day", "says"),
+    [((2027, 1, 29), "at the earliest"), ((2027, 1, 30), "may have shut")],
 )
-def test_gemini_preview_tts_dates_are_the_earliest_possible(on, day, status):
+def test_gemini_preview_tts_dates_are_the_earliest_possible(on, day, says):
     # Google lists 30 January 2027 as the earliest possible shutdown of these three
-    # preview voices; they keep working until then and are not called shut down before.
+    # preview voices, which does not say that it happens then.
     on(*day)
     for model_id in (
         "gemini-2.5-flash-preview-tts",
@@ -283,13 +284,13 @@ def test_gemini_preview_tts_dates_are_the_earliest_possible(on, day, status):
     ):
         with_status = model_lifecycle("gemini", model_id)
         assert with_status is not None
-        assert with_status["status"] == status
+        assert with_status["status"] == "deprecated"
         assert with_status["shutdown_date"] == "2027-01-30"
         assert with_status["shutdown_is_earliest"] is True
         warning = lifecycle_warning(with_status)
         assert warning is not None
         assert "30 January 2027" in warning
-        assert "earliest" in warning
+        assert "earliest" in warning and says in warning
         assert "17 November" not in warning
 
 
@@ -298,7 +299,7 @@ def test_vertex_has_its_own_dates_for_a_model_that_gemini_offers_too(on):
     vertex = model_lifecycle("vertex_ai", "gemini-3.1-flash-tts-preview")
     gemini = model_lifecycle("gemini", "gemini-3.1-flash-tts-preview")
     assert vertex is not None and gemini is not None
-    assert (vertex["status"], gemini["status"]) == ("deprecated", "shut_down")
+    assert "shutdown_is_earliest" not in vertex and gemini["shutdown_is_earliest"]
     assert (
         "Google will shut gemini-3.1-flash-tts-preview down on 28 February 2027. "
         in str(lifecycle_warning(vertex))

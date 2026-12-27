@@ -3,10 +3,6 @@
 
   let { lifecycle }: { lifecycle: ProviderModelLifecycle | undefined } =
     $props();
-  function earliest(lifecycle: ProviderModelLifecycle, suffix: boolean) {
-    if (!lifecycle.shutdown_is_earliest) return '';
-    return suffix ? ' at the earliest' : 'earliest ';
-  }
   function dateLabel(value: string) {
     return new Date(`${value}T00:00:00Z`).toLocaleDateString('en-GB', {
       day: 'numeric',
@@ -29,14 +25,12 @@
     </p>
     <p class="mt-1">
       {#if lifecycle.status === 'shut_down' && lifecycle.shutdown_date}
-        Its {earliest(lifecycle, false)}shutdown date was {dateLabel(
-          lifecycle.shutdown_date
-        )}, so new speech is expected to fail. Finished audio is not affected.
+        Its shutdown date was {dateLabel(lifecycle.shutdown_date)}, so new
+        speech is expected to fail. Finished audio is not affected.
       {:else if lifecycle.shutdown_date}
-        Scheduled shutdown: {dateLabel(lifecycle.shutdown_date)}{earliest(
-          lifecycle,
-          true
-        )}.
+        Scheduled shutdown: {dateLabel(
+          lifecycle.shutdown_date
+        )}{lifecycle.shutdown_is_earliest ? ' at the earliest' : ''}.
       {:else}
         An exact shutdown date is not listed for this model.
       {/if}
