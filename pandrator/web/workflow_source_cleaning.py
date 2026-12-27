@@ -212,7 +212,9 @@ def clean_source(
         baseline_text = document.plain_text()
         prove()
         cleaned_text = source_cleaning.apply_cleaning_operations(
-            document, deterministic_operations
+            document,
+            deterministic_operations,
+            trusted_operations=len(deterministic_operations),
         ).cleaned_text
     elif extension in {".docx", ".mobi"}:
         extracted = operation_dir() / f"{source_path.stem}_extracted.txt"
@@ -331,7 +333,9 @@ def clean_source(
         progress(0.9, "Source-cleaning analysis complete")
         all_operations = [*deterministic_operations, *pipeline.all_operations]
         prove()
-        cleaning_result = source_cleaning.apply_cleaning_operations(document, all_operations)
+        cleaning_result = source_cleaning.apply_cleaning_operations(
+            document, all_operations, trusted_operations=len(deterministic_operations)
+        )
         prove()
         validation = source_cleaning.validate_cleaning_result(
             document,

@@ -2,8 +2,15 @@ from __future__ import annotations
 
 import os
 import re
+from itertools import groupby
 from typing import Any
 
+from ..dubbing.text_units import contains_cjk, join_wrapped_lines
+from .deterministic.chapters import (
+    EXPLICIT_CHAPTER_RE,
+    STANDALONE_CHAPTER_NUMBER_RE,
+    STANDALONE_CHAPTER_RE,
+)
 from .models import SourceBlock, SourceDocument
 
 _MANAGED_UPLOAD_PREFIX_RE = re.compile(
@@ -11,6 +18,10 @@ _MANAGED_UPLOAD_PREFIX_RE = re.compile(
     r"[0-9a-f]{12}-",
     re.IGNORECASE,
 )
+
+
+_PAGE_NUMBER_RE = re.compile(r"\d{1,4}")
+_ENDS_SENTENCE_RE = re.compile(r"[.!?…。！？][\"'”’»」』)\]]*$")
 
 
 def build_source_document_from_text(
@@ -32,12 +43,12 @@ def build_source_document_from_text(
     line_number = 1
     source_index = 0
     pages = re.split(r"\f+", str(text or "").replace("\r\n", "\n").replace("\r", "\n"))
-    for page_index, page_text in enumerate(pages, start=1):
-        for raw_line in page_text.split("\n"):
-            cleaned = _normalize_pdf_line(raw_line)
-            if not cleaned:
-                continue
-
+    page_lines = [page_text.split("\n") for page_text in pages]
+    # Hard-wrapped text (Project Gutenberg, for one) breaks its lines at about
+    # seventy columns; only its blank lines mark where paragraphs end.
+    by_paragraph = any(_has_blank_line_inside(lines) for lines in page_lines)
+    for page_index, lines in enumerate(page_lines, start=1):
+        for cleaned in _block_texts(lines, by_paragraph=by_paragraph, paged=len(pages) > 1):
             source_index += 1
             document.blocks.append(
                 SourceBlock(
@@ -60,9 +71,76 @@ def build_source_document_from_text(
 
 
 def _normalize_pdf_line(line: str) -> str:
-    line = re.sub(r"[\x00-\x09\x0B-\x1F\x7F]", "", str(line or ""))
+    # Tabs and other control characters separate words; deleting them joins them.
+    line = re.sub(r"[\x00-\x09\x0B-\x1F\x7F]", " ", str(line or ""))
     line = re.sub(r"\s+", " ", line).strip()
     return line
+
+
+def _has_blank_line_inside(lines: list[str]) -> bool:
+    """Whether a blank line parts two others; the end of a file is not one."""
+    filled = [bool(_normalize_pdf_line(line)) for line in lines]
+    if True not in filled:
+        return False
+    first = filled.index(True)
+    last = len(filled) - filled[::-1].index(True)
+    return not all(filled[first:last])
+
+
+def _block_texts(lines: list[str], *, by_paragraph: bool, paged: bool = False) -> list[str]:
+    """The cleaned text of each block on one page.
+
+    One block per non-blank line, or, when the file has blank lines, one block
+    per paragraph, with its lines joined. A page number or a chapter heading that
+    no blank line sets off keeps a block of its own.
+    """
+    cleaned_lines = [_normalize_pdf_line(line) for line in lines]
+    if not by_paragraph:
+        return [line for line in cleaned_lines if line]
+    while cleaned_lines and not cleaned_lines[0]:
+        cleaned_lines.pop(0)
+    while cleaned_lines and not cleaned_lines[-1]:
+        cleaned_lines.pop()
+    before: list[str] = []
+    after: list[str] = []
+    if paged and cleaned_lines and _PAGE_NUMBER_RE.fullmatch(cleaned_lines[0]):
+        before.append(cleaned_lines.pop(0))
+    if paged and cleaned_lines and _PAGE_NUMBER_RE.fullmatch(cleaned_lines[-1]):
+        after.append(cleaned_lines.pop())
+    blocks: list[str] = []
+    for filled, paragraph in groupby(cleaned_lines, key=bool):
+        if filled:
+            blocks.extend(join_wrapped_lines(group) for group in _parted(list(paragraph)))
+    return [*before, *blocks, *after]
+
+
+def _parted(paragraph: list[str]) -> list[list[str]]:
+    """Set the headings and numbers above or inside a passage apart from it."""
+    width = max(len(line) for line in paragraph)
+    if width <= 60 and not _ENDS_SENTENCE_RE.search(paragraph[-1]):
+        # A heading of several lines, "CHAPTER I" over "The Pool of Tears".
+        return [paragraph]
+    groups: list[list[str]] = [[]]
+    for line, following in zip(paragraph, [*paragraph[1:], ""], strict=True):
+        first_word = following.split(" ", 1)[0]
+        if contains_cjk(following[:1]):
+            first_word = following[:1]
+        # A line that had room for the next word was ended on purpose.
+        ended = bool(following) and len(line) + 1 + len(first_word) <= width
+        if ended and _is_heading_line(line):
+            groups.extend([[line], []])
+        else:
+            groups[-1].append(line)
+    return [group for group in groups if group]
+
+
+def _is_heading_line(line: str) -> bool:
+    return bool(
+        STANDALONE_CHAPTER_NUMBER_RE.fullmatch(line)
+        or EXPLICIT_CHAPTER_RE.match(line)
+        or STANDALONE_CHAPTER_RE.match(line)
+        or (line.isupper() and sum(char.isalpha() for char in line) > 1)
+    )
 
 
 def _metadata_from_filename(stem: str) -> dict[str, list[dict[str, Any]]]:
