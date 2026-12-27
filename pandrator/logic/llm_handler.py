@@ -240,6 +240,8 @@ class ChatCompletionResult:
     finish_reason: str = ""
     assistant_message: dict[str, Any] = field(default_factory=dict)
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    # Why no answer came back, when the request failed (empty otherwise).
+    error_message: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -1776,7 +1778,7 @@ def chat_completion_with_metadata(
         request_overrides = dict(details.get("request_overrides") or {})
     except ValueError as e:
         logging.error("Could not resolve LLM model '%s': %s", model_name, e)
-        return ChatCompletionResult()
+        return ChatCompletionResult(error_message=str(e))
 
     timeout_setting = _read_setting(llm_settings, "request_timeout_seconds", 180)
     try:
@@ -1827,6 +1829,7 @@ def chat_completion_with_metadata(
     accumulated_cost_sources: list[str] = []
     accumulated_usage: dict[str, Any] = {}
     provider_response_count = 0
+    last_error: BaseException | None = None
     logging.info("LiteLLM chat request model=%s max_attempts=%d", resolved_model, max_attempts)
     for attempt in range(1, max_attempts + 1):
         if cancel_event is not None and cancel_event.is_set():
@@ -1888,6 +1891,7 @@ def chat_completion_with_metadata(
                 error = caught
 
         assert error is not None
+        last_error = error
         status = status_code_from_error(error)
         retryable = retryable_error(error)
         logging.warning(
@@ -1923,6 +1927,9 @@ def chat_completion_with_metadata(
         usage={**accumulated_usage, "provider_response_count": provider_response_count},
         cost=accumulated_cost if accumulated_cost_sources else None,
         cost_source=",".join(accumulated_cost_sources),
+        error_message=(
+            (str(last_error) or type(last_error).__name__) if last_error is not None else ""
+        ),
     )
 
 

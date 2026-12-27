@@ -100,6 +100,20 @@ def fragment_separator(left: str, right: str) -> str:
     return " "
 
 
+def join_wrapped_lines(lines: Iterable[str]) -> str:
+    """Join the lines of one paragraph; Chinese and Japanese take no space there."""
+    result = ""
+    previous = ""
+    for line in lines:
+        if previous:
+            # Korean puts a space between its words, so Hangul alone changes nothing.
+            unspaced = _UNSPACED.search(previous + line) is not None
+            result += fragment_separator(previous, line) if unspaced else " "
+        result += line
+        previous = line
+    return result
+
+
 def word_separator(left: str, word: str, language: str = "") -> str:
     """Join a recogniser's word, which may be only the ending of the last one."""
     if (

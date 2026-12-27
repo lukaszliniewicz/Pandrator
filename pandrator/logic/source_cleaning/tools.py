@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import unquote
 
 from .models import SearchHit, SourceBlock, SourceDocument
-from .selectors import blocks_matching_selector, selector_supported_keys
+from .selectors import blocks_matching_selector, selector_refusal, selector_supported_keys
 
 NUMBERED_HEADING_PATTERN = (
     r"^((?:chapter|ch|rozdział|rozdz|chapitre|chap|kapitel|kap|capítulo|cap|"
@@ -478,6 +478,15 @@ class SourceCleaningTools:
         max_blocks: int = 30,
         include_raw_markup: bool = False,
     ) -> dict[str, Any]:
+        refusal = selector_refusal(selector)
+        if refusal:
+            return {
+                "selector": selector,
+                "matched_blocks": 0,
+                "returned_blocks": 0,
+                "refused": refusal,
+                "blocks": [],
+            }
         matches = blocks_matching_selector(self.document.blocks, selector)
         requested_limit = max(1, int(max_blocks))
         effective_limit = min(requested_limit, 12 if include_raw_markup else 30)

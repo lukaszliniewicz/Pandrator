@@ -16,7 +16,11 @@ from .models import (
     SourceBlock,
     SourceDocument,
 )
-from .operations import apply_cleaning_operations, write_cleaning_artifacts
+from .operations import (
+    apply_cleaning_operations,
+    oversized_deletions,
+    write_cleaning_artifacts,
+)
 from .pdf_adapter import PDFIngestionConfig, propose_deterministic_operations
 from .pipeline import (
     DEFAULT_PHASE_MAX_ITERATIONS,
@@ -52,6 +56,7 @@ __all__ = [
     "SourceCleaningValidationReport",
     "SourceDocument",
     "apply_cleaning_operations",
+    "oversized_deletions",
     "build_cleaned_epub_source_document",
     "build_source_document",
     "propose_deterministic_operations",
