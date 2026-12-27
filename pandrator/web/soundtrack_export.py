@@ -402,7 +402,8 @@ def ensure_soundtrack_master(
         )
     samples = round(duration * SAMPLE_RATE)
     definition = {
-        "version": 3,
+        # 4: a mix runs to the end of the longer track.
+        "version": 4,
         "source_id": source.id if source else None,
         "source_hash": source.content_hash if source else None,
         "speech_id": speech.id if speech else None,
@@ -457,22 +458,12 @@ def ensure_soundtrack_master(
             ducking=str(settings.get("mix_ducking") or "strong"),
             attack_ms=settings.get("mix_attack_ms", 25),
             release_ms=settings.get("mix_release_ms", 350),
+            # A mix that ends with the source recording drops translated
+            # speech past its end, and Matroska and WebM do not even report
+            # where that is. Mix the longer input always and let the atrim
+            # below cap the master at the length calculated above.
+            duration="longest",
         )
-        if not match_reference:
-            graph = graph.replace("duration=first", "duration=longest")
-        else:
-            # amix duration=first ends the mix with the source audio, dropping
-            # generated speech past the reference; apad then backfills silence
-            # so durations look right while words are lost. Whenever the master
-            # extends past the reference to cover speech, mix longest and let
-            # the final atrim cap the length exactly.
-            reference_audio_duration = (
-                (reference.get("audio_duration") or reference_duration)
-                if reference is not None
-                else 0
-            )
-            if samples > round(reference_audio_duration * SAMPLE_RATE):
-                graph = graph.replace("duration=first", "duration=longest")
         graph += f";[mixed]aresample={SAMPLE_RATE},apad,atrim=end_sample={samples}[soundtrack]"
     else:
         command += [*LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(source_path if audio_mode == "source" else speech_path)]

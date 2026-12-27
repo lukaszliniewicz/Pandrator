@@ -18,9 +18,11 @@ _CJK = regex.compile(r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]")
 _UNSPACED = regex.compile(r"[\p{Han}\p{Hiragana}\p{Katakana}]")
 _HANGUL = regex.compile(r"\p{Hangul}")
 _GRAPHEMES = regex.compile(r"\X")
-_INLINE_SPACE = re.compile(r"[^\S\n\r\u3000\u00a0\u202f]+")
+_INLINE_SPACE = re.compile(r"[^\S\n\r\u00a0\u2000-\u200a\u202f\u205f\u3000]+")
 _LINE_BREAK = re.compile(r"[ \t]*[\r\n]+[ \t]*")
-
+# Caption text is laid out on ordinary white space; a no-break, narrow
+# no-break or thin space belongs to the words around it.
+_WORD_SPACE = re.compile(r"[ \t\r\n\f\v]+")
 # Conservative kinsoku guards, not a replacement for a language-specific
 # morphological analyser or a complete Unicode line-breaking implementation.
 NO_LINE_START = frozenset(
@@ -107,6 +109,16 @@ def word_separator(left: str, word: str, language: str = "") -> str:
     ):
         return ""
     return fragment_separator(left, word)
+
+
+def split_words(text: str) -> list[str]:
+    """Split caption text on ordinary white space only.
+
+    ``str.split()`` also breaks on U+00A0, U+202F and U+2009, which French,
+    Polish and number formatting use inside words; rejoining with an ordinary
+    space then changes the text and fails the export's preservation check.
+    """
+    return [word for word in _WORD_SPACE.split(str(text or "")) if word]
 
 
 def clean_text(value: object) -> str:

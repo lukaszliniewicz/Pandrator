@@ -965,6 +965,40 @@ def _current_operation(f, source, *, settings=None, payload=None, cancel=None):
     return operation
 
 
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        ({"imported_source_hash": "a" * 64}, ["Hello.", "Goodbye."]),
+        ({"imported_source_hash": "a" * 64, "saved_review": True}, ["Anna: Hello.", "Anna: Goodbye."]),
+        ({}, ["Anna: Hello.", "Anna: Goodbye."]),
+    ],
+)
+def test_speakers_of_an_older_import_are_not_read_aloud(speech, monkeypatch, metadata, expected):
+    """Up to 0.21.0 an import kept the labels in its text."""
+    from pandrator.web import tts_optimization
+
+    f = speech
+    path = f.paths.uploads / f"{m.new_id()}.srt"
+    path.write_text(
+        "1\n00:00:00,000 --> 00:00:01,000\nAnna: Hello.\n\n"
+        "2\n00:00:01,000 --> 00:00:02,000\nAnna: Goodbye.\n",
+        encoding="utf-8",
+    )
+    source = f.artifacts.register(
+        path, kind="srt", role="transcription", session_id=f.target.id, metadata=metadata
+    )
+    seen = []
+
+    def optimize(texts, *_args, **_kwargs):
+        seen.extend(texts)
+        raise RuntimeError("far enough")
+
+    monkeypatch.setattr(tts_optimization, "optimize_texts", optimize)
+    with pytest.raises(RuntimeError, match="far enough"):
+        _run(f, source)
+    assert seen == expected
+
+
 def _plan_output():
     from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
 

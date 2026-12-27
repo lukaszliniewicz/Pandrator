@@ -36,6 +36,24 @@ def speaker_label_candidate(text: str) -> tuple[str, str] | None:
     return match.group("label").strip(), match.group("text").strip()
 
 
+def strip_matching_speaker_label(text: str, speaker: str) -> str:
+    """Take off a literal ``label:`` prefix only when it is the known speaker.
+
+    A speaker stored in the subtitle revision is metadata, not words, but a
+    SRT file can still carry its label in the text. Removing the prefix then
+    keeps it out of the spoken text; an unrelated prefix such as
+    "Chapter One:" or "Dr. Smith:" stays where it is.
+    """
+
+    known = str(speaker or "").strip().casefold()
+    if not known:
+        return str(text or "")
+    candidate = speaker_label_candidate(text)
+    if candidate is None or candidate[0].casefold() != known:
+        return str(text or "")
+    return candidate[1]
+
+
 def normalize_speaker_label(
     text: str,
     repeated_speakers: Collection[str] = (),
