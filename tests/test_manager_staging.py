@@ -36,6 +36,7 @@ from pandrator_manager.models import (
     DesiredComponentState,
     OperationKind,
 )
+from pandrator_manager.operations import source_tasks
 from pandrator_manager.operations.handlers import FilesystemTaskHandler, OperationTaskContext
 
 
@@ -278,21 +279,44 @@ class ReleasedSourceTests(unittest.TestCase):
         self.assertEqual(result["revision"], self.released)
         self.assertEqual((Path(result["staged_path"]) / "marker.txt").read_text(), "released")
 
-    def test_update_replaces_an_unreleased_install_with_the_tag(self):
-        tasks = self.driver.plan_update(
+    def _stage_for(self, change, *, version, revision, state=ComponentState.DEGRADED):
+        tasks = change(
             self.application.context,
             self.definition,
             DesiredComponentState(),
-            self._inspection(ComponentState.PRESENT, version="0.21.0", revision=self.unreleased),
+            self._inspection(state, version=version, revision=revision),
         )
-        stage = self._stage_task(tasks)
-        self.assertEqual(stage.inputs["release_tag"], "v.0.21.0")
+        return self._stage_task(tasks)
+
+    def _plan_and_stage(self, change, **installed):
+        stage = self._stage_for(change, **installed)
         plan = self.application.plan(
             kind=OperationKind.INSTALL,
             desired={"pandrator": DesiredComponentState()},
         )
         _operation, result = self._execute(plan, stage)
+        return stage, result
+
+    def test_update_takes_the_newest_release(self):
+        stage, result = self._plan_and_stage(
+            self.driver.plan_update,
+            version="0.20.8",
+            revision="1" * 40,
+            state=ComponentState.PRESENT,
+        )
+        self.assertEqual(stage.inputs["release_tag"], "v.0.21.0")
         self.assertEqual(result["revision"], self.released)
+
+    def test_update_without_a_newer_release_keeps_the_installed_commit(self):
+        installed = {"revision": self.unreleased, "state": ComponentState.PRESENT}
+        for version in ("0.21.0", "0.22.0"):
+            stage = self._stage_for(self.driver.plan_update, version=version, **installed)
+            self.assertEqual(stage.inputs["keep_installed_revision"], self.unreleased)
+
+        _stage, result = self._plan_and_stage(
+            self.driver.plan_update, version="0.21.0", **installed
+        )
+        self.assertEqual(result["revision"], self.unreleased)
 
     def test_repair_takes_the_tag_of_an_installed_release(self):
         tasks = self.driver.plan_repair(
@@ -310,32 +334,59 @@ class ReleasedSourceTests(unittest.TestCase):
         _operation, result = self._execute(plan, stage)
         self.assertEqual(result["revision"], self.released)
 
-    def test_repair_refuses_an_installed_commit_that_is_not_the_release(self):
-        tasks = self.driver.plan_repair(
-            self.application.context,
-            self.definition,
-            DesiredComponentState(),
-            self._inspection(ComponentState.DEGRADED, version="0.21.0", revision=self.unreleased),
+    def _assert_repair_brings_back_the_commit(self, version):
+        _stage, result = self._plan_and_stage(
+            self.driver.plan_repair, version=version, revision=self.unreleased[:12]
         )
-        stage = self._stage_task(tasks)
-        plan = self.application.plan(
-            kind=OperationKind.INSTALL,
-            desired={"pandrator": DesiredComponentState()},
-        )
-        with self.assertRaises(ManagerError) as caught:
-            self._execute(plan, stage)
-        self.assertEqual(caught.exception.code, "installed_not_released")
-        self.assertIn("0.21.0", caught.exception.message)
+        self.assertEqual(result["revision"], self.unreleased)
+        marker = Path(result["staged_path"]) / "marker.txt"
+        self.assertEqual(marker.read_text(), "unreleased")
+        self.assertFalse(marker.parent.with_name("source.partial").exists())
 
-    def test_repair_of_a_version_without_a_release_is_refused_at_planning(self):
+    def test_repair_brings_back_the_installed_commit_between_two_releases(self):
+        self._assert_repair_brings_back_the_commit("0.21.0")
+
+    def test_repair_of_an_unreleased_version_brings_back_its_commit(self):
+        self._assert_repair_brings_back_the_commit("0.22.0")
+
+    def test_repair_without_a_readable_version_brings_back_its_commit(self):
+        self._assert_repair_brings_back_the_commit(None)
+
+    def test_repair_refuses_when_the_installed_commit_is_gone(self):
+        with self.assertRaises(ManagerError) as caught:
+            self._plan_and_stage(self.driver.plan_repair, version="0.21.0", revision="1" * 40)
+        self.assertEqual(caught.exception.code, "installed_not_released")
+        self.assertEqual(list(self.application.context.layout.staging.rglob("marker.txt")), [])
+
+    def test_repair_of_an_unknown_version_without_a_commit_is_refused_at_planning(self):
         with self.assertRaises(ManagerError) as caught:
             self.driver.plan_repair(
                 self.application.context,
                 self.definition,
                 DesiredComponentState(),
-                self._inspection(ComponentState.DEGRADED, version="0.22.0", revision=self.unreleased),
+                self._inspection(ComponentState.DEGRADED, version="0.22.0", revision=None),
             )
         self.assertEqual(caught.exception.code, "no_release_for_installed")
+
+    def test_a_folder_in_use_for_a_moment_is_renamed_when_it_is_free(self):
+        source, target = self.base / "source.partial", self.base / "source"
+        source.mkdir()
+        rename, refusals = Path.rename, [PermissionError("in use"), PermissionError("in use")]
+
+        def busy(path, destination):
+            if refusals:
+                raise refusals.pop()
+            return rename(path, destination)
+
+        with mock.patch.object(Path, "rename", busy), mock.patch.object(source_tasks.time, "sleep"):
+            source_tasks._rename_when_free(source, target)
+        self.assertTrue(target.is_dir())
+        with (
+            mock.patch.object(Path, "rename", side_effect=PermissionError("in use")),
+            mock.patch.object(source_tasks, "_RENAME_SECONDS", 0),
+            self.assertRaises(PermissionError),
+        ):
+            source_tasks._rename_when_free(target, source)
 
     def test_folder_from_unreleased_main_is_not_reused_for_a_release(self):
         plan = self.application.plan(

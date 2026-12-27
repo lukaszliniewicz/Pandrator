@@ -54,6 +54,15 @@ def newest_release(context: ManagerContext, repo_url: str) -> ReleaseTag | None:
     )
 
 
+def is_newer(version: str, installed: str) -> bool:
+    """Whether a release is newer than what is installed; yes if nobody can tell."""
+
+    try:
+        return Version(version) > Version(installed)
+    except InvalidVersion:
+        return True
+
+
 def release_of_version(
     context: ManagerContext, repo_url: str, version: str
 ) -> ReleaseTag | None:

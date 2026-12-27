@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -26,7 +27,7 @@ from ..models import (
     TaskSpec,
 )
 from ..provider_policy import provider_metadata_for
-from ..release_tags import newest_release, release_of_version
+from ..release_tags import is_newer, newest_release, release_of_version
 from .audiocpp import (
     AUDIO_CPP_PORT,
     AUDIO_CPP_VERSION,
@@ -49,6 +50,7 @@ from .registry import ComponentRegistry
 from .slots import active_component_metadata, active_component_path
 
 _AUDIO_CPP_MODEL_RECEIPT_MAX_BYTES = 64 * 1024
+_COMMIT_ID = re.compile(r"[0-9a-f]{7,40}")
 
 
 class MarkerComponentDriver:
@@ -376,11 +378,12 @@ class MarkerComponentDriver:
         *,
         repair: bool,
     ) -> dict[str, Any]:
-        """Name the released tag Pandrator is staged from.
+        """Name the release Pandrator is staged from, and the commit to keep.
 
-        Install and update take the newest release. Repair takes the release of
-        the installed version, and the staging step refuses to replace an
-        installed commit that is not that release.
+        Install and update take the newest release. Repair takes what is
+        installed: the release of that version, or the installed commit when it
+        is another one. So does an update that finds no newer release, because
+        an older version could meet a database a newer one has changed.
         """
 
         if definition.id != "pandrator" or not definition.repo_url:
@@ -389,23 +392,32 @@ class MarkerComponentDriver:
         # Imported here: the update check imports the component catalogue.
         from ..updates import installed_pandrator
 
+        revision = str(inspection.installed_revision or "").casefold()
+        kept = revision if _COMMIT_ID.fullmatch(revision) else None
         try:
-            installed = None
-            if repair:
-                installed = inspection.installed_version or installed_pandrator(context)
-            if installed:
-                release = release_of_version(context, repository, installed)
-                if release is None:
+            installed = inspection.installed_version or installed_pandrator(context)
+            release = None
+            restoring = repair and bool(installed or kept)
+            if not restoring:
+                release = newest_release(context, repository)
+                restoring = bool(
+                    release and installed and not is_newer(release.version, installed)
+                )
+            if restoring:
+                release = (
+                    release_of_version(context, repository, installed) if installed else None
+                )
+                if release is None and kept is None:
                     raise ManagerError(
                         "no_release_for_installed",
-                        f"Pandrator {installed} has no release tag in {repository}, so repair "
-                        "cannot take its released source. Nothing was changed; update to a "
-                        "released version instead.",
+                        f"Pandrator {installed} is not among the released versions in "
+                        f"{repository}, so its source cannot be fetched again. Nothing was "
+                        "changed. Update once a newer version is released.",
                         {"installed_version": installed},
                         409,
                     )
             else:
-                release = newest_release(context, repository)
+                kept = None
                 if release is None:
                     raise ManagerError(
                         "no_release_found",
@@ -423,10 +435,10 @@ class MarkerComponentDriver:
                 503,
             ) from error
         return {
-            "release_tag": release.name,
-            "release_version": release.version,
-            "release_object": release.object_id,
-            "keep_installed_revision": inspection.installed_revision if repair else None,
+            "release_tag": release.name if release else None,
+            "release_version": release.version if release else installed,
+            "release_object": release.object_id if release else None,
+            "keep_installed_revision": kept,
         }
 
     def _plan_replacement(

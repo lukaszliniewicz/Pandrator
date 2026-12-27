@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import re
+import contextlib
 import shutil
+import time
 from pathlib import Path
 
 from dulwich import porcelain
@@ -19,7 +20,30 @@ from .contracts import OperationTaskContext, UnsupportedTask
 from .source_errors import _source_acquisition_error
 from .task_files import _atomic_text
 
-_COMMIT_ID = re.compile(r"[0-9a-f]{7,40}")
+# How long a finished folder may stay in use, by a virus scanner for example,
+# before its rename gives up.
+_RENAME_SECONDS = 15.0
+
+
+def _same_commit(one: str, other: str) -> bool:
+    """Whether two commit IDs, either of them shortened, name one commit."""
+
+    one, other = one.casefold(), other.casefold()
+    return one.startswith(other) or other.startswith(one)
+
+
+def _rename_when_free(source: Path, destination: Path) -> None:
+    """Rename a folder; Windows refuses while anything reads a file in it."""
+
+    deadline = time.monotonic() + _RENAME_SECONDS
+    while True:
+        try:
+            source.rename(destination)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.25)
 
 
 class ComponentSourceTasks:
@@ -73,20 +97,21 @@ class ComponentSourceTasks:
             )
         release_tag = str(task.inputs.get("release_tag") or "") or None
         release_object = str(task.inputs.get("release_object") or "")
-        release_version = str(task.inputs.get("release_version") or "")
         kept_revision = str(task.inputs.get("keep_installed_revision") or "") or None
         target = self._staging_source(execution, definition.id)
         if target.is_dir():
             self._prepare_runtime_adapter(target, definition.id)
-        # A folder is reused only if it was cloned from this release. One left
+        # A folder is reused only if it holds what this plan asks for. One left
         # by an earlier Manager may hold the newest state of the default branch.
-        from_release = release_tag is None or self._head_object(target) == release_object
-        if target.is_dir() and from_release and self._markers_present(
+        if kept_revision:
+            wanted = _same_commit(self._revision(target), kept_revision)
+        else:
+            wanted = release_tag is None or self._head_object(target) == release_object
+        if target.is_dir() and wanted and self._markers_present(
             target,
             definition.source_markers,
         ):
             self._ensure_source_revision(target, definition)
-            self._check_kept_revision(target, definition, kept_revision, release_version)
             return {
                 "staged_path": str(target),
                 "revision": self._revision(target),
@@ -101,47 +126,19 @@ class ComponentSourceTasks:
         # A clone is made beside its final name and renamed once it is complete,
         # so a download cut off half way is never reused as a finished source.
         partial = target.with_name(f"{target.name}.partial")
-        if partial.exists():
-            execution.context.layout.require_within(
-                partial,
-                roots=(execution.context.layout.staging,),
-            )
-            shutil.rmtree(partial)
         target.parent.mkdir(parents=True, exist_ok=True)
-        git_config, ca_bundle = dulwich_config_with_ca(execution.context.environment)
-        try:
-            cloned = porcelain.clone(
-                definition.repo_url,
-                str(partial),
-                checkout=True,
-                config=git_config,
-                # A release tag needs only its own commit, not the history.
-                depth=1 if release_tag else None,
-                branch=release_tag,
-            )
-        except Exception as error:
-            raise self._source_acquisition_error(
-                error=error,
-                label=definition.label,
-                repo_url=definition.repo_url,
-                ca_bundle=ca_bundle,
-            ) from error
-        # Dulwich can retain pack files on Windows. Close before the
-        # path-based revision reset so a failed checkout cannot leak handles.
-        try:
-            cloned.close()
-        except Exception as error:
-            raise RuntimeError(
-                f"{definition.label} source repository could not be closed."
-            ) from error
+        # A release tag needs only its own commit, not the history.
+        self._clone_source(execution, definition, partial, release_tag=release_tag)
+        if kept_revision and not _same_commit(self._revision(partial), kept_revision):
+            # Installed between two releases, by a Manager that took the newest
+            # state of the project. The history has that commit.
+            if release_tag:
+                execution.check_cancelled()
+                self._clone_source(execution, definition, partial, release_tag=None)
+            self._check_out_installed(partial, definition, kept_revision)
         if definition.source_revision:
             self._ensure_source_revision(partial, definition)
-        try:
-            self._check_kept_revision(partial, definition, kept_revision, release_version)
-        except ManagerError:
-            shutil.rmtree(partial, ignore_errors=True)
-            raise
-        partial.rename(target)
+        _rename_when_free(partial, target)
         self._prepare_runtime_adapter(target, definition.id)
         execution.check_cancelled()
         return {
@@ -213,38 +210,69 @@ class ComponentSourceTasks:
         except Exception:
             return "unversioned"
 
-    @classmethod
-    def _check_kept_revision(
-        cls,
-        target: Path,
+    def _clone_source(
+        self,
+        execution: OperationTaskContext,
         definition: ComponentDefinition,
-        kept: str | None,
-        release_version: str,
+        folder: Path,
+        *,
+        release_tag: str | None,
     ) -> None:
-        """Refuse a repair whose release is not the commit that is installed.
+        """Clone one release, or the whole project, into a folder of its own."""
 
-        Repair must not put an older release in place of an installed commit
-        that is not in it: the database may already be at a newer revision.
+        if folder.exists():
+            execution.context.layout.require_within(
+                folder,
+                roots=(execution.context.layout.staging,),
+            )
+            shutil.rmtree(folder)
+        git_config, ca_bundle = dulwich_config_with_ca(execution.context.environment)
+        try:
+            cloned = porcelain.clone(
+                str(definition.repo_url),
+                str(folder),
+                checkout=True,
+                config=git_config,
+                depth=1 if release_tag else None,
+                branch=release_tag,
+            )
+        except Exception as error:
+            raise self._source_acquisition_error(
+                error=error,
+                label=definition.label,
+                repo_url=str(definition.repo_url),
+                ca_bundle=ca_bundle,
+            ) from error
+        # Dulwich can retain pack files on Windows. Close before the
+        # path-based revision reset so a failed checkout cannot leak handles.
+        try:
+            cloned.close()
+        except Exception as error:
+            raise RuntimeError(
+                f"{definition.label} source repository could not be closed."
+            ) from error
+
+    @classmethod
+    def _check_out_installed(
+        cls, folder: Path, definition: ComponentDefinition, installed: str
+    ) -> None:
+        """Check out the installed commit, or refuse and leave what is installed.
+
+        An older release in its place could meet a database that a newer
+        version has already changed.
         """
 
-        if not kept or not _COMMIT_ID.fullmatch(kept.casefold()):
+        with contextlib.suppress(Exception):
+            porcelain.reset(str(folder), mode="hard", treeish=installed)
+        if _same_commit(cls._revision(folder), installed):
             return
-        revision = cls._revision(target)
-        if revision.casefold().startswith(kept.casefold()) or kept.casefold().startswith(
-            revision.casefold()
-        ):
-            return
+        shutil.rmtree(folder, ignore_errors=True)
         raise ManagerError(
             "installed_not_released",
-            f"{definition.label} is installed from commit {kept[:12]}, which is not "
-            f"the released version {release_version} (commit {revision[:12]}). Repair "
-            "keeps the installed copy and does not replace it with that release. "
-            "Update to the newest release instead.",
-            {
-                "installed_revision": kept,
-                "release_version": release_version,
-                "release_revision": revision,
-            },
+            f"{definition.label} is installed from commit {installed[:12]}, which is not in "
+            f"{definition.repo_url}. An older version in its place could damage your projects, "
+            "so nothing was changed. Update once a newer version is released.",
+            {"installed_revision": installed},
             409,
         )
 

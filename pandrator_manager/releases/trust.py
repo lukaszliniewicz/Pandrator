@@ -26,11 +26,11 @@ EMBEDDED_RELEASE_KEYS: Mapping[str, str] = {
     "pandrator-2026-01": "yWL/8kp9Ojz0axmk3M9umjQKXbBlOEvZ6ctbGBszPSs=",
     "pandrator-2026-02": "JYscD3JCYhfzJmrod0rC3x9BxNlK3Hr+4lOZmcJJhgU=",
 }
-# The last sequence each retired key signed: 2026-01 signed Manager 0.9.14
-# (3 August 2026) and nothing after the rotation of 20 August 2026. Its
-# signatures count only up to this sequence, so a leaked old key cannot sign
-# a newer release.
-RETIRED_KEY_LAST_SEQUENCE: Mapping[str, int] = {"pandrator-2026-01": 14}
+# The last sequence each retired key signed, as the published manifests have it:
+# 2026-01 signed Manager 0.9.14 (sequence 15, 3 August 2026), and 2026-02 begins
+# at 16. Signatures of 2026-01 count only up to that sequence, so a leaked old
+# key cannot sign a newer release.
+RETIRED_KEY_LAST_SEQUENCE: Mapping[str, int] = {"pandrator-2026-01": 15}
 
 
 class ReleaseTrustNotProvisioned(RuntimeError):

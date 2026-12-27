@@ -377,7 +377,7 @@ class ReleaseTrustTests(unittest.TestCase):
 
     def test_embedded_trust_limits_the_replaced_key_to_its_last_sequence(self):
         self.assertEqual(
-            {"pandrator-2026-01": 14},
+            {"pandrator-2026-01": 15},
             TrustStore.embedded().last_sequences,
         )
 
