@@ -1039,7 +1039,8 @@ class SubtitleEvidenceService:
     def _safe_llm_cost(cost: Any, source: str | None) -> dict[str, Any]:
         if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0:
             return {
-                "kind": "actual",
+                # Reckoned from the prices in Connections, not told by the provider.
+                "kind": "estimate" if "custom_model_pricing" in str(source) else "actual",
                 "amount": float(cost),
                 "currency": "USD",
                 "unit": "request",

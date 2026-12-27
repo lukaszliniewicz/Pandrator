@@ -17,7 +17,11 @@ from uuid import uuid4
 from sqlalchemy import func, select
 
 from pandrator.logic.dubbing.models import SubtitleSegment
-from pandrator.logic.dubbing.srt_utils import compose_exact_srt, cut_speaker_label
+from pandrator.logic.dubbing.srt_utils import (
+    close_empty_lines,
+    compose_exact_srt,
+    cut_speaker_label,
+)
 
 from .access.contracts import ProjectAction
 from .access.current_session_policy import require_current_session_access
@@ -109,7 +113,9 @@ def _exact_captions(values: list[dict[str, Any]]) -> list[dict[str, Any]]:
             str(item.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
         )
         # Empty lines around a caption would break the file; spaces stay.
-        text = _BLANK_EDGES.sub("", text)
+        # An empty line inside one is closed up, since it would end the block
+        # and silently drop everything after it.
+        text = close_empty_lines(_BLANK_EDGES.sub("", text))
         if not text.strip():
             raise ValueError(
                 f"Caption {number} has no text. Add its text or remove it from the file."

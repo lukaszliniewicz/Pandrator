@@ -279,6 +279,23 @@ SPACED = (
 )
 
 
+def test_an_empty_line_inside_an_approved_caption_is_closed_up():
+    from pandrator.logic.dubbing.models import SubtitleSegment
+    from pandrator.logic.dubbing.srt_utils import compose_exact_srt, parse_exact_srt
+    from pandrator.web.subtitle_translation_import import _exact_captions
+
+    captions = _exact_captions([
+        {"start_ms": 0, "end_ms": 2000, "text": "First line.\n\nSecond line."},
+    ])
+    assert captions[0]["text"] == "First line.\nSecond line."
+    content = compose_exact_srt([
+        SubtitleSegment(1, 0, 2000, captions[0]["text"]),
+    ])
+    assert [item.text for item in parse_exact_srt(content)] == [
+        "First line.\nSecond line."
+    ]
+
+
 def _artifact_path(flow, artifact_id):
     with flow.services.database.session() as session:
         artifact = session.get(m.Artifact, artifact_id)

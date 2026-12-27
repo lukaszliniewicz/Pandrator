@@ -10,6 +10,8 @@ from typing import Any, Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pandrator.logic.tts_service_identity import normalize_service_id
+
 from .database import Database
 from .host_field_trust import require_inline_host_fields_match
 from .models import (
@@ -73,6 +75,50 @@ class WorkflowResolutionContext:
     build_export_contract: ExportContractProtocol
     primary_source_type: Callable[[], type[PrimarySourceResolution]]
     resolved_stage_type: Callable[[], type[ResolvedWorkflowStage]]
+
+
+def stage_speech_choice(settings: dict[str, Any] | None) -> dict[str, Any]:
+    """The speech service, model and voice a stage's run values name, in any of their shapes."""
+    values = settings or {}
+    stages = values.get("stage_settings")
+    narration = stages.get("generate_audio") if isinstance(stages, dict) else None
+    chosen: dict[str, Any] = {}
+    for source in (values.get("tts"), narration, values):
+        if not isinstance(source, dict):
+            continue
+        for name, key in (
+            ("service", "service"),
+            ("tts_service", "service"),
+            ("model", "model"),
+            ("xtts_model", "model"),
+            ("voice", "voice"),
+            ("speaker", "voice"),
+        ):
+            if str(source.get(name) or "").strip():
+                chosen[key] = source[name]
+    return chosen
+
+
+def _flat_speech_values(values: dict[str, Any], resolved_tts: dict[str, Any]) -> dict[str, Any]:
+    """A run's flat speech values, without a blank model for the project's audio.cpp.
+
+    A voice dialog that was opened and closed again sends the unset model and
+    voice as empty texts. audio.cpp has no default of its own to fall back on,
+    so they must not erase what the project resolves to.
+    """
+    from .settings_policy import flat_speech_override
+
+    result = flat_speech_override(values)
+    service = result.get("service") or result.get("tts_service") or resolved_tts.get("service")
+    if not str(result.get("model") or result.get("xtts_model") or "").strip() and (
+        normalize_service_id(service)
+        == normalize_service_id(resolved_tts.get("service"))
+        == "audio_cpp"
+    ):
+        for key in ("model", "xtts_model", "voice", "speaker"):
+            if not str(result.get(key) or "").strip():
+                result.pop(key, None)
+    return result
 
 
 # Sections whose provider is chosen while they are resolved: an override on
@@ -177,7 +223,6 @@ def resolve_workflow_stage_in_session(
     # future runs, and Run Now values still take highest precedence.
     from .settings_policy import (
         adapt_runtime_settings,
-        flat_speech_override,
         normalize_subtitle_limit_override,
     )
     from .source_narration_settings import validate_source_narration_settings
@@ -241,7 +286,7 @@ def resolve_workflow_stage_in_session(
         if key not in requested_sections
     }
     if stage_key == "generate_audio":
-        flat_values = flat_speech_override(flat_values)
+        flat_values = _flat_speech_values(flat_values, resolved.get("tts", {}))
     # A run uses a host executable or file path only as resolved from
     # trusted layers; a flat value may repeat it but not change it.
     require_inline_host_fields_match(flat_values, flattened, where=f"stage_run.{stage_key}")
@@ -282,7 +327,7 @@ def resolve_workflow_stage_in_session(
             supplied if isinstance(supplied, dict) else {}, runtime=True,
         )
         if key == "generate_audio":
-            supplied_values = flat_speech_override(supplied_values)
+            supplied_values = _flat_speech_values(supplied_values, resolved.get("tts", {}))
         require_inline_host_fields_match(
             supplied_values, stage_value, where=f"stage_settings.{key}"
         )

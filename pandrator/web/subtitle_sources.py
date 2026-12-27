@@ -24,11 +24,21 @@ from .models import (
     Segment,
     SessionRecord,
 )
-from .source_resolution import PrimarySourceResolution
+from .source_resolution import PrimarySourceResolution, resolve_primary_source
 from .subtitle_attribution import attribution_from_actor
 
 _SUBTITLE_KINDS = {"srt", "vtt"}
 _VTT_TIMESTAMP = re.compile(r"^(?:(\d{2,}):)?(\d{2}):(\d{2})[.,](\d{3})$")
+
+
+def labels_left_in_text(artifact: Artifact) -> bool:
+    """Whether an import still has the labels of its speakers in the text.
+
+    Up to 0.21.0 they stayed there and were read each time. They are still
+    speakers, not words to be read aloud.
+    """
+    metadata = artifact.metadata_json or {}
+    return bool(metadata.get("imported_source_hash")) and not metadata.get("saved_review")
 
 
 def _publish_subtitle_derivative(destination: Path, content: str) -> None:
@@ -65,7 +75,7 @@ class SubtitleValidationError(ValueError):
     """The uploaded file is complete but does not contain valid timed cues."""
 
 
-def parse_subtitle_source(content: str, kind: str) -> list:
+def parse_subtitle_source(content: str, kind: str, *, read_labels: bool = True) -> list:
     """Use the shared SRT parser, also accepting ordinary timed WebVTT cues.
 
     Do not quietly import a partial file: malformed timed cues are an error.
@@ -96,7 +106,7 @@ def parse_subtitle_source(content: str, kind: str) -> list:
             body = re.sub(r"^<v(?:\.[^\s>]+)?\s+([^>]+)>(.*?)(?:</v>)?$", r"[\1] \2", body, flags=re.DOTALL)
             blocks.append(f"{len(blocks) + 1}\n{' --> '.join(timestamps)}\n{body}")
         content = "\n\n".join(blocks)
-    cues = parse_srt(content, infer_speakers=False)
+    cues = parse_srt(content, infer_speakers=read_labels)
     timed_count = sum("-->" in line for line in content.splitlines())
     # Reject a second label with no caption before compose_srt can drop the
     # cue and shift the numbers relative to the stored revision.
@@ -164,11 +174,17 @@ def adopt_subtitle_source_in_session(
                 "imported_cues": metadata.get("imported_cues", 0),
                 "reused": True,
             }
-    cues = parse_subtitle_source(path.read_text(encoding="utf-8-sig"), kind)
+    text = path.read_text(encoding="utf-8-sig")
+    cues = parse_subtitle_source(text, kind)
     content = compose_srt(cues)
     # An immutable content-addressed derivative avoids duplicate uploads, makes
     # interrupted imports retryable and never overwrites a user's reviewed file.
     destination = artifacts.paths.managed_path(f"sessions/{record.storage_key}/imported-subtitles/{digest}.srt")
+    if destination.exists():
+        # A version up to 0.21.0 may have left its own, with the labels in the text.
+        older = compose_srt(parse_subtitle_source(text, kind, read_labels=False))
+        if older != content and destination.read_text(encoding="utf-8") == older:
+            destination = destination.with_name(f"{digest}-v2.srt")
     # A rolled-back DB publication leaves only a complete candidate. Retrying
     # can register it; deleting it here could race another caller's adoption.
     _publish_subtitle_derivative(destination, content)
@@ -217,7 +233,14 @@ def adopt_subtitle_source_in_session(
         "imported_source_hash": digest,
         "imported_cues": len(cues),
         "has_speaker_metadata": any(cue.speaker for cue in cues),
+        # Deliberate work: a later plan must keep these captions instead of
+        # transcribing the recording again over them. The link says which
+        # recording they describe, so a replaced one still means transcribe.
+        "saved_review": True,
     }
+    recording = resolve_primary_source(session, session_id).artifact
+    if recording is not None and recording.id != source.id:
+        metadata["source_artifact_id"] = recording.id
     artifact = artifacts.register_in_session(
         session, destination, kind="srt", role="transcription",
         session_id=session_id, parent_ids=[source.id], metadata=metadata,
