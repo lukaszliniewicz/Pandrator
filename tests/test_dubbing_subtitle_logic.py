@@ -516,9 +516,21 @@ Alice: hello
         self.assertEqual(command[command.index("-c:v") + 1], "copy")
         self.assertEqual(command[command.index("-c:a") + 1], "aac")
         self.assertEqual(command[command.index("-b:a") + 1], "128k")
-        self.assertIn("-shortest", command)
+        self.assertNotIn("-shortest", command)
+        self.assertNotIn("-t", command)
         self.assertIn("+faststart", command)
         self.assertEqual(command[-1], "out.mp4")
+
+    def test_build_replace_video_audio_command_pads_the_sound_to_the_length(self):
+        command = video_muxing.build_replace_video_audio_command(
+            "video.mp4", "dub.wav", "out.mp4",
+            duration_seconds=60.0, audio_filters="alimiter=limit=0.97",
+        )
+
+        self.assertEqual("alimiter=limit=0.97,apad", command[command.index("-af") + 1])
+        self.assertEqual("60.000000", command[command.index("-t") + 1])
+        self.assertNotIn("-shortest", command)
+        self.assertEqual("out.mp4", command[-1])
 
     def test_web_optimized_remux_copies_video_and_moves_mp4_metadata_forward(self):
         command = video_muxing.build_web_optimized_remux_command(
