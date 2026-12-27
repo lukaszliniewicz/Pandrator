@@ -266,6 +266,53 @@ test('completed subtitle exports can be removed from Output', async ({
   );
 });
 
+test('an M4B stored without a type is listed as audio and has a player', async ({
+  page
+}) => {
+  await signIn(page);
+  const { session } = await createSession(page, 'audiobook');
+  await page.route('**/api/v1/artifacts?**', async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('output_only') !== 'true') return route.fallback();
+    await route.fulfill({
+      json: {
+        items: [
+          {
+            id: 'old-m4b',
+            session_id: session.id,
+            kind: 'm4b',
+            role: 'export',
+            state: 'current',
+            relative_path: `sessions/${session.id}/The Late Train.m4b`,
+            mime_type: null,
+            size_bytes: 2_000_000,
+            metadata_json: {},
+            created_at: new Date().toISOString()
+          }
+        ]
+      }
+    });
+  });
+  await page.goto(`/sessions/${session.id}/output`);
+  const group = page
+    .getByRole('heading', {
+      name: 'Completed audio and video exports',
+      exact: true
+    })
+    .locator('xpath=..');
+  await group
+    .getByRole('button', { name: /The Late Train/ })
+    .first()
+    .click();
+  const preview = page.getByRole('dialog');
+  await expect(preview.locator('audio')).toHaveAttribute(
+    'src',
+    /\/artifacts\/old-m4b\/content/
+  );
+  await expect(preview).not.toContainText('Preview not available');
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('Create export saves the visible burned-subtitle selection before submitting', async ({
   page
 }) => {
