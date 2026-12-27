@@ -6,6 +6,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from threading import Lock
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from .litellm_word_lists import restore_litellm_word_lists
 from .retry_utils import (
@@ -279,6 +280,24 @@ def _dedupe_ordered(items: list[str]) -> list[str]:
 
 def _normalize_base_url(base_url: str | None) -> str:
     return str(base_url or "").strip().rstrip("/")
+
+
+def _litellm_api_base(provider_key: str, api_base: str | None) -> str:
+    """Return the base URL to pass to LiteLLM for a request (not for model discovery).
+
+    Pandrator stores Anthropic's base as https://api.anthropic.com/v1, but LiteLLM
+    appends /v1/messages itself, so the stored /v1 would reach /v1/v1/messages.
+    The official host needs no base URL at all.
+    """
+    base = str(api_base or "").strip()
+    if _normalize_provider_key(provider_key) != "anthropic":
+        return base
+    normalized = base.rstrip("/")
+    if normalized.endswith("/v1"):
+        normalized = normalized[: -len("/v1")]
+    if not normalized or urlsplit(normalized).hostname == "api.anthropic.com":
+        return ""
+    return normalized
 
 
 def _normalize_provider_key(raw_provider: str | None) -> str:
@@ -1337,8 +1356,9 @@ def _resolve_model_request_details(
                 {str(key): value for key, value in provider_options.items() if str(key) not in reserved}
             )
 
-        if api_base:
-            request_overrides["api_base"] = api_base
+        litellm_api_base = _litellm_api_base(custom_provider_key, api_base)
+        if litellm_api_base:
+            request_overrides["api_base"] = litellm_api_base
 
         resolved_api_key = _resolve_api_key(provider)
         if custom_provider_key == "vertex_ai":
@@ -1376,7 +1396,9 @@ def _resolve_model_request_details(
         request_overrides.update(
             {str(key): value for key, value in provider_options.items() if str(key) not in reserved}
         )
-    provider_api_base = str(provider_config.get("api_base") or "").strip() if provider_config else ""
+    provider_api_base = (
+        _litellm_api_base(provider_key, provider_config.get("api_base")) if provider_config else ""
+    )
     if provider_api_base:
         request_overrides["api_base"] = provider_api_base
     resolved_api_key = _resolve_api_key(provider_config) if provider_config else _common_provider_api_key(provider_key)
