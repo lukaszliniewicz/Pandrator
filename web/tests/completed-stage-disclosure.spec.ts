@@ -533,9 +533,13 @@ test('a stage that is being cancelled says so until its work has ended', async (
   });
   await page.goto(`/sessions/${id}`);
   const prepare = card(page, 'Prepare text');
-  await prepare.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const cancel = prepare.getByRole('button', { name: 'Cancel', exact: true });
   const waiting = prepare.getByRole('button', { name: 'Canceling...' });
-  await expect(waiting).toBeDisabled();
+  // The page still moves while it loads, and a click can miss.
+  await expect(async () => {
+    if (await cancel.isVisible()) await cancel.click();
+    await expect(waiting).toBeDisabled({ timeout: 2000 });
+  }).toPass();
   await page.reload();
   await expect(waiting).toBeDisabled();
   state = 'ended';

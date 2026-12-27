@@ -976,17 +976,34 @@ test('provider retirement notice follows the selected model without migrating sa
   service.voices = ['Kore'];
   service.default_voice = 'Kore';
   service.voice_catalogues = { [oldModel]: ['Kore'], [currentModel]: ['Kore'] };
+  // Google gives an earliest date only; later it is a certain one that has passed.
+  let ended = false;
+  const dated = <T>(value: T): T =>
+    ended
+      ? JSON.parse(
+          JSON.stringify(value)
+            .replaceAll('"shutdown_is_earliest":true', '"status":"shut_down"')
+            .replaceAll('"status":"deprecated"', '"status":"shut_down"')
+        )
+      : value;
   await page.route('**/api/v1/services/tts**', async (route) => {
     if (new URL(route.request().url()).pathname.endsWith('/gemini')) {
       const response = await route.fetch();
       const detail = await response.json();
       await route.fulfill({
         response,
-        json: { ...detail, service: { ...detail.service, available: true } }
+        json: dated({
+          ...detail,
+          service: { ...detail.service, available: true }
+        })
       });
     } else {
       await route.fulfill({
-        json: { ...catalog, services: [service], default_service: 'gemini' }
+        json: dated({
+          ...catalog,
+          services: [service],
+          default_service: 'gemini'
+        })
       });
     }
   });
@@ -1004,15 +1021,27 @@ test('provider retirement notice follows the selected model without migrating sa
     }
   });
   expect(saved.ok()).toBeTruthy();
-  await page.goto(`/sessions/${session.id}/voice`);
   const notice = page.getByLabel('Model lifecycle').first();
-  await expect(notice).toContainText('17 November 2026');
-  await expect(notice).toContainText(
-    'The provider no longer offers this model'
-  );
   const model = page
     .getByRole('combobox', { name: 'Model', exact: true })
     .first();
+  await page.clock.setFixedTime(new Date('2027-01-29T12:00:00Z'));
+  await page.goto(`/sessions/${session.id}/voice`);
+  await expect(notice).toContainText(
+    'Scheduled shutdown: 30 January 2027 at the earliest'
+  );
+  await expect(model.locator('option:checked')).not.toContainText('shut down');
+  await page.clock.setFixedTime(new Date('2027-01-30T12:00:00Z'));
+  await page.reload();
+  await expect(notice).toContainText(
+    'may have shut it down already: it gave 30 January 2027 as the earliest date'
+  );
+  ended = true;
+  await page.reload();
+  await expect(notice).toContainText(
+    'The provider no longer offers this model'
+  );
+  await expect(notice).toContainText('30 January 2027');
   await expect(model.locator('option:checked')).toHaveText(/\(shut down\)$/);
   await expect(
     model.locator(`option[value="${currentModel}"]`)

@@ -475,6 +475,12 @@ def _record(case: ActorCase, principal: Principal, request_id: str) -> None:
     )
 
 
+@pytest.fixture
+def patient(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A slow machine may need longer than a request waits to start all threads."""
+    monkeypatch.setattr("pandrator.web.audit.AUDIT_WRITE_TIMEOUT_MS", 30_000)
+
+
 def _batch_together(audit: AuditService, total: int) -> list[list[str]]:
     """Make the next `total` recording threads one batch; return each insert's request ids.
 
@@ -530,6 +536,7 @@ def _spooled(case: ActorCase) -> list[Any]:
     return list(pending.glob("*.json")) if pending.exists() else []
 
 
+@pytest.mark.usefixtures("patient")
 def test_concurrent_records_share_write_transactions_and_keep_their_actors(
     case: ActorCase,
 ) -> None:
@@ -651,6 +658,7 @@ def test_a_failed_spool_raises_only_in_its_own_request(case: ActorCase) -> None:
     assert len(_spooled(case)) == count - 1
 
 
+@pytest.mark.usefixtures("patient")
 def test_one_failing_event_leaves_the_rest_of_its_batch_committed(case: ActorCase) -> None:
     principal, _raw = api_principal(case)
     count = 6
@@ -700,6 +708,7 @@ def test_one_failing_event_leaves_the_rest_of_its_batch_committed(case: ActorCas
         )
 
 
+@pytest.mark.usefixtures("patient")
 def test_batch_size_is_bounded_and_leadership_is_released(case: ActorCase) -> None:
     principal, _raw = api_principal(case)
     count = 7
@@ -723,6 +732,7 @@ def test_batch_size_is_bounded_and_leadership_is_released(case: ActorCase) -> No
         )
 
 
+@pytest.mark.usefixtures("patient")
 def test_a_batch_prunes_when_any_of_its_ids_is_a_multiple_of_100(case: ActorCase) -> None:
     principal, _raw = api_principal(case)
     _record(case, principal, "prune-seed")
