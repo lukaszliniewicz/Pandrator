@@ -1580,5 +1580,14 @@ class PlainTextMarksWrappedLinesAndCapsTests(unittest.TestCase):
         self.assertIn(passage[:80], str(raised.exception))
 
 
+def test_nested_and_double_emphasis_marks_are_removed():
+    from pandrator.logic.text_preprocessor import _prepare_plain_text_marks
+
+    text = "It was ***very*** cold and __dark__, _so_ **cold**; my_file_name and 2*3*4 stay."
+    assert _prepare_plain_text_marks(text) == (
+        "It was very cold and dark, so cold; my_file_name and 2*3*4 stay."
+    )
+
+
 if __name__ == "__main__":
     unittest.main()

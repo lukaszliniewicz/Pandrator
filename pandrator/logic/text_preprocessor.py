@@ -460,12 +460,13 @@ def normalize_all_caps_words(text: str) -> str:
 _SEPARATOR_LINE_RE = re.compile(r"(?m)^[ \t]*([*._\-\u2014\u2013])(?:[ \t]*\1){2,}[ \t]*$")
 # Blank lines (a line of spaces counts) and the newlines of a run of them.
 _BLANK_LINE_RUN_RE = re.compile(r"(\n[ \t]*\n(?:[ \t]*\n)*)")
-# Paired _ or * (or ** around a word) at the edges of a word, as plain-text
+# Paired marks of one to three _ or * at the edges of a word, as plain-text
 # and Markdown books mark italics and bold. snake_case, 2*3*4 and a footnote
-# star stay: their marks do not sit at the edge of a word.
+# star stay: their marks do not sit at the edge of a word. The bound keeps a
+# single stray mark from searching a very long paragraph to its end.
 _EMPHASIS_RE = re.compile(
     r"(?<![^\s(\[{\"'\u201c\u2018\u00ab\u2014\u2013-])"
-    r"(\*\*|\*|_)(?=[^\s_*])([^\n]*?\S)\1"
+    r"(\*{1,3}|_{1,3})(?=[^\s_*])([^\n]{0,1000}?\S)\1"
     r"(?![^\s.,;:!?\u2026)\]}\"'\u201d\u2019\u00bb\u2014\u2013-])"
 )
 

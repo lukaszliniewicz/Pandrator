@@ -130,6 +130,24 @@ def apply_cleaning_operations(
                         }
                     )
                     continue
+                wanted = set(target_ids)
+                # Blocks are named one by one, by Pandrator's own cleaning as well,
+                # which may rightly take the notes that are half of a book.
+                refusal = _deletion_refusal(
+                    document,
+                    deleted_block_ids,
+                    [block for block in document.blocks if block.block_id in wanted],
+                    tenths=9,
+                )
+                if refusal:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": refusal,
+                        }
+                    )
+                    continue
                 deleted_block_ids.update(target_ids)
                 details: dict[str, Any] = {"deleted_blocks": len(target_ids)}
                 if missing:
@@ -524,8 +542,10 @@ def _deletion_refusal(
     document: SourceDocument,
     deleted_block_ids: set[str],
     targets: list[SourceBlock],
+    *,
+    tenths: int = 5,
 ) -> str:
-    """Refuse one deletion that would take more than half of the text still left."""
+    """Refuse one deletion that would take more than its share of the text still left."""
     remaining = sum(
         _word_count(block)
         for block in document.blocks
@@ -536,10 +556,11 @@ def _deletion_refusal(
         for block in targets
         if block.block_id not in deleted_block_ids
     )
-    if remaining and removed * 2 > remaining:
+    if remaining and removed * 10 > remaining * tenths:
+        share = "half" if tenths == 5 else f"{tenths} tenths"
         return (
             f"deletion would remove {removed} of {remaining} remaining words, "
-            "more than half of the text; split it into smaller operations, "
+            f"more than {share} of the text; split it into smaller operations, "
             "each confirmed by a preview"
         )
     return ""

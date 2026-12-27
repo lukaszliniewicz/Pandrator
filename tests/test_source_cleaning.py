@@ -3547,6 +3547,21 @@ class SourceCleaningGuardTests(unittest.TestCase):
         )
         self.assertEqual(5, len(half.deleted_block_ids))
 
+    def test_naming_every_block_does_not_empty_the_book(self):
+        document = self._document([f"Alpha beta gamma {number}." for number in range(1, 21)])
+        ids = [block.block_id for block in document.blocks]
+
+        def delete(block_ids):
+            return apply_cleaning_operations(
+                document, [{"op": "delete_blocks", "block_ids": block_ids}]
+            )
+
+        everything = delete(ids)
+        self.assertEqual([], everything.deleted_block_ids)
+        self.assertIn("9 tenths", everything.skipped_operations[0]["reason"])
+        # Notes may be more than half of a book.
+        self.assertEqual(14, len(delete(ids[:14]).deleted_block_ids))
+
     def test_malformed_operation_fields_are_skipped_not_fatal(self):
         document = self._document(["Alpha one.", "Beta two.", "Gamma three."])
         result = apply_cleaning_operations(
