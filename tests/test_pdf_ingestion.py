@@ -3,8 +3,10 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pymupdf as fitz
 
@@ -1838,6 +1840,248 @@ class PDFIngestionTests(unittest.TestCase):
             self.assertLess(roman.role_score("page_number"), 0.98)
 
 
+class PDFKeepsTextTests(unittest.TestCase):
+    """The shape of a line alone must not delete text from a page."""
+
+    TOP = (
+        "The day had been a long one and the road ran on ahead of us",
+        "past the mill and the low fields where the cattle stood.",
+    )
+
+    def _clean(self, draw, pages=1, **options):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "book.pdf")
+            document = fitz.open()
+            for index in range(pages):
+                draw(document.new_page(width=420, height=595), index)
+            document.save(path)
+            document.close()
+            structured = build_source_document(
+                path, pdf_config=PDFIngestionConfig(ocr_mode="off")
+            )
+        operations = propose_deterministic_operations(structured, **options)
+        cleaned = apply_cleaning_operations(
+            structured, operations, trusted_operations=len(operations)
+        )
+        return cleaned.cleaned_text.split("\n\n")
+
+    @staticmethod
+    def _write(page, y, *lines, x=50, size=11.0):
+        for number, line in enumerate(lines):
+            page.insert_text((x, y + number * 13.5), line, fontsize=size)
+
+    def test_an_article_keeps_its_first_page_beside_a_copyright_line(self):
+        def draw(page, index):
+            if index:
+                self._write(page, 100, "Second page body.")
+                return
+            self._write(page, 80, "Abstract. This study looks at how people read aloud and",
+                        "what they remember of it afterwards in daily life.")
+            self._write(page, 200, "Introduction text that carries the argument of the paper",
+                        "and must be narrated in full to the listener.")
+            self._write(page, 520, "(c) The Author(s) 2021. All rights reserved.", size=8)
+            self._write(page, 540, "12 Example Street", size=8)
+            self._write(page, 560, "Published by Example Press. ISBN 978-0-00-000000-0", size=8)
+
+        self.assertEqual(self._clean(draw, pages=2), [
+            "Abstract. This study looks at how people read aloud and what they remember of it "
+            "afterwards in daily life.",
+            "Introduction text that carries the argument of the paper and must be narrated in full "
+            "to the listener.",
+            "Second page body.",
+        ])
+
+    def test_an_introduction_may_tell_when_the_book_was_published(self):
+        story = [
+            "The novel was first published in 1911 by a small house in the north, after six "
+            "others had refused it.",
+            "It was the best thing he ever wrote, and he knew it.",
+            "A second impression, printed in Leeds, sold rather better.",
+        ]
+
+        def draw(page, index):
+            if index == 2:
+                self._write(page, 60, "The novel was first published in 1911 by a small house in the",
+                            "north, after six others had refused it.")
+                self._write(page, 150, story[1])
+                self._write(page, 250, story[2])
+            else:
+                self._write(page, 100, *self.TOP)
+
+        self.assertEqual(self._clean(draw, pages=4)[2:5], story)
+
+    def test_a_contents_box_leaves_the_summary_below_it(self):
+        def draw(page, index):
+            if index:
+                self._write(page, 100, "Second page body.")
+                return
+            self._write(page, 60, "Contents", size=13)
+            self._write(page, 90, "1. Scope 2", "2. Method 2")
+            self._write(page, 220, "This report opens with a summary that the listener needs",
+                        "to hear before anything else is said about the work.")
+
+        self.assertEqual(self._clean(draw, pages=2), [
+            "This report opens with a summary that the listener needs to hear before anything else "
+            "is said about the work.",
+            "Second page body.",
+        ])
+
+    def test_a_contents_page_with_spaced_dots_still_goes(self):
+        def draw(page, index):
+            if index == 2:
+                self._write(page, 100, *self.TOP)
+                return
+            if index == 0:
+                self._write(page, 60, "Contents", size=13)
+            for number, title in enumerate(("The Mill", "The River and the Long Road", "The House")):
+                self._write(page, 100 + number * 40, f"{title} {'. ' * 40}{index * 10 + number + 101}", size=8)
+
+        self.assertEqual(self._clean(draw, pages=3), [" ".join(self.TOP)])
+
+    def test_a_speaker_on_top_of_two_pages_is_no_running_header(self):
+        def draw(page, index):
+            self._write(page, 50, "HAMLET")
+            self._write(page, 72, f"Speech number {index} begins here and goes on for a little while",
+                        "so that the page has some real text on it to read.")
+
+        self.assertEqual(self._clean(draw, pages=2)[::2], ["HAMLET", "HAMLET"])
+
+    def test_a_speaker_who_returns_on_a_few_pages_is_no_running_header(self):
+        def draw(page, index):
+            if index in {1, 6, 11, 15}:
+                self._write(page, 50, "HAMLET")
+            self._write(page, 72, *self.TOP)
+
+        self.assertEqual(self._clean(draw, pages=20).count("HAMLET"), 4)
+
+    def test_a_book_title_on_some_pages_in_body_type_still_goes(self):
+        def draw(page, index):
+            if index % 4 == 0:
+                self._write(page, 40, "naoroji: pioneer of indian nationalism")
+            self._write(page, 100, *self.TOP)
+
+        self.assertEqual(self._clean(draw, pages=20), [" ".join(self.TOP)] * 20)
+
+    def test_a_long_copyright_page_still_goes_as_a_whole(self):
+        def draw(page, index):
+            if index:
+                self._write(page, 100, *self.TOP)
+                return
+            self._write(page, 60, "ISBN 978-0-00-000000-0")
+            self._write(page, 100, "This work is subject to copyright. All rights are solely and",
+                        "exclusively licensed by the Publisher, whether the whole or part",
+                        "of the material is concerned, specifically the rights of",
+                        "translation, recitation and broadcasting.")
+            self._write(page, 220, "Copyright 2021 by the Author, Example City")
+
+        self.assertEqual(self._clean(draw, pages=2), [" ".join(self.TOP)])
+
+    def test_a_passage_that_breaks_off_on_a_front_page_stays(self):
+        passage = [
+            "She had carried the small brown case across the whole city and",
+            "still had not told anyone what was in it, because the man at the",
+            "station had asked her not to and because she",
+        ]
+
+        def draw(page, index):
+            if index:
+                self._write(page, 100, *self.TOP)
+                return
+            self._write(page, 60, "ISBN 978-0-00-000000-0")
+            self._write(page, 90, "Copyright 2021 by the Author, Example City")
+            self._write(page, 200, *passage)
+
+        self.assertIn(" ".join(passage), " ".join(self._clean(draw, pages=2)))
+
+    def test_chapter_numerals_and_short_words_in_the_margin_stay(self):
+        lines = ["II", "did", "7", "mill"]
+
+        def draw(page, index):
+            self._write(page, 70, lines[index], x=200, size=12)
+            self._write(page, 150, *self.TOP)
+            self._write(page, 570, str(index + 31), x=200, size=11)
+
+        cleaned = self._clean(draw, pages=4)
+        self.assertEqual(cleaned[::2], lines)
+        self.assertEqual(len(cleaned), 8)
+
+    def test_headers_in_body_type_and_roman_page_numbers_still_go(self):
+        titles = ["THE RIVER", "THE MILL", "THE ROAD", "THE HOUSE", "THE LETTER"]
+        numerals = ["iii", "iv", "v", "vi", "vii"]
+
+        def draw(page, index):
+            self._write(page, 40, titles[index])
+            self._write(page, 100, *self.TOP)
+            self._write(page, 570, numerals[index], x=200)
+
+        self.assertEqual(self._clean(draw, pages=5), [" ".join(self.TOP)] * 5)
+
+    def test_a_centred_rule_between_two_scenes_starts_no_footnotes(self):
+        second = "The second scene begins in the morning when the post came."
+
+        def draw(page, _index):
+            self._write(page, 100, *self.TOP)
+            page.draw_line((168, 330), (252, 330), width=0.5)
+            self._write(page, 360, second)
+
+        self.assertEqual(self._clean(draw, remove_footnotes=True), [" ".join(self.TOP), second])
+
+    def test_an_ornament_below_a_large_heading_starts_no_footnotes(self):
+        opening = "It had rained since the morning when the post came."
+
+        def draw(page, index):
+            if index:
+                self._write(page, 100, *self.TOP)
+                return
+            self._write(page, 200, "The Letter", size=24)
+            page.draw_line((168, 330), (252, 330), width=0.5)
+            self._write(page, 360, opening, size=12)
+
+        self.assertIn(opening, self._clean(draw, pages=4, remove_footnotes=True))
+
+    def test_notes_below_a_rule_go_when_asked(self):
+        for note, size in (
+            ("A note in smaller type.", 8.5), ("1 A note in body type.", 11),
+            ("ii This note explains the word.", 11),
+        ):
+            with self.subTest(note=note):
+                def draw(page, _index, note=note, size=size):
+                    self._write(page, 100, *self.TOP)
+                    page.draw_line((50, 480), (130, 480), width=0.5)
+                    self._write(page, 500, note, size=size)
+
+                self.assertEqual(self._clean(draw, remove_footnotes=True), [" ".join(self.TOP)])
+
+    def test_a_first_person_paragraph_runs_on_over_the_page_break(self):
+        for word in ("I", "We", "Did he say he"):
+            with self.subTest(word=word):
+                def draw(page, index, word=word):
+                    if index == 0:
+                        self._write(page, 100, *self.TOP)
+                        self._write(page, 470, f"{word} walked on through the long and narrow streets",
+                                    "until the lamps were lit and the shops had shut their",
+                                    "doors, and still could not decide whether to go back to the")
+                    else:
+                        self._write(page, 60, "house where the letters lay or to take the last train and",
+                                    "never see it again.")
+
+                self.assertEqual(self._clean(draw, pages=2)[1:], [
+                    f"{word} walked on through the long and narrow streets until the lamps were lit "
+                    "and the shops had shut their doors, and still could not decide whether to go "
+                    "back to the house where the letters lay or to take the last train and never see "
+                    "it again.",
+                ])
+
+    def test_a_small_paragraph_that_begins_with_i_is_not_removed_as_a_note(self):
+        letter = "I walked home and said nothing of it to anybody there."
+
+        def draw(page, _index):
+            self._write(page, 100, *self.TOP)
+            self._write(page, 500, letter, size=9.5)
+
+        self.assertEqual(self._clean(draw, remove_footnotes=True), [" ".join(self.TOP), letter])
+
+
 class PDFIngestionCacheTests(unittest.TestCase):
     def _write_native_pdf(self, path: Path) -> None:
         document = fitz.open()
@@ -2151,6 +2395,247 @@ class PDFIngestionCacheTests(unittest.TestCase):
 
     def test_string_ingestion_metadata_is_rebuilt(self) -> None:
         self._assert_malformed_cache_rebuilt("bad-ingestion", bad_ingestion=True)
+
+
+class RecognitionAndRomanNotesTests(unittest.TestCase):
+    def test_recognition_that_was_asked_for_wins_over_longer_hidden_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "title.pdf")
+            document = fitz.open()
+            page = document.new_page()
+            page.insert_text((72, 100), "Old hidden title from a prior edition of this book")
+            page.insert_image(
+                fitz.Rect(0, 0, 595, 842),
+                pixmap=fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 20, 20), False),
+            )
+            document.save(path)
+            document.close()
+            engine = _FakeOCREngine()
+            forced = build_pdf_source_document(
+                path, config=PDFIngestionConfig(ocr_mode="force"), ocr_engine=engine
+            )
+        text = forced.plain_text()
+        self.assertNotIn("Old hidden title", text)
+        self.assertTrue(text)
+
+    def test_long_roman_notes_and_names_that_look_like_numerals(self):
+        from pandrator.logic.source_cleaning.pdf_structure import _has_roman_note_marker
+
+        self.assertTrue(_has_roman_note_marker("ii This note explains " + "more " * 60, 0.77))
+        self.assertTrue(_has_roman_note_marker("I This note is short.", 0.77))
+        for text in ("I walked on.", "Li Wei said nothing.", "ii Body text."):
+            self.assertFalse(_has_roman_note_marker(text, 1.0 if text.startswith("ii") else 0.77))
+
+
+class SourceWithoutTextTests(unittest.TestCase):
+    """A source that gives no text is an error with a reason, through ``clean_source``."""
+
+    def setUp(self):
+        from pandrator.web.database import Database
+        from pandrator.web.sessions import SessionService
+        from pandrator.web.workflow_handlers import WorkflowHandlers
+        from tests.web_test_support import prepare_web_test_data_root
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.paths = prepare_web_test_data_root(directory.name)
+        self.database = Database(self.paths.database)
+        self.addCleanup(self.database.dispose)
+        self.handlers = WorkflowHandlers(self.database, self.paths)
+        self.project = SessionService(self.database).create("Scan")
+        self.project_dir = self.paths.sessions / self.project.storage_key
+        self.project_dir.mkdir()
+
+    def _register(self, path):
+        from pandrator.web.artifacts import ArtifactService
+
+        return ArtifactService(self.database, self.paths).register(
+            path, kind="source", role="upload", session_id=self.project.id
+        )
+
+    def _clean(self, source, **settings):
+        result = self.handlers.clean_source(
+            {
+                "session_id": self.project.id,
+                "source_artifact_id": source.id,
+                "settings": settings,
+            },
+            lambda *_args: None,
+            threading.Event(),
+        )
+        text = self.paths.managed_path(result["path"]).read_text(encoding="utf-8")
+        return text, result["report"]
+
+    def _scan(self, *, text_page=False, pages=1):
+        path = self.paths.uploads / "scan.pdf"
+        with fitz.open() as pdf:
+            picture = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 60, 80))
+            picture.clear_with(200)
+            for _index in range(pages):
+                page = pdf.new_page()
+                page.insert_image(page.rect, pixmap=picture)
+            if text_page:
+                pdf.new_page().insert_text((72, 110), "A printed page with a text layer of its own.")
+            pdf.save(path)
+        return self._register(path)
+
+    def _without_ocr(self):
+        error = ModuleNotFoundError("No module named 'paddleocr'", name="paddleocr")
+        return patch(
+            "pandrator.logic.source_cleaning.pdf_adapter.importlib.import_module", side_effect=error
+        )
+
+    def _with_ocr(self):
+        return patch(
+            "pandrator.logic.source_cleaning.pdf_adapter.PaddleOCRMediumEngine.recognize",
+            side_effect=_FakeOCREngine().recognize,
+        )
+
+    def test_a_scan_without_ocr_fails_and_works_once_ocr_is_there(self):
+        source = self._scan()
+        with self._without_ocr(), self.assertRaisesRegex(
+            ValueError, r"text recognition \(OCR\) is not installed\. Install PaddleOCR"
+        ):
+            self._clean(source)
+        with self._with_ocr() as recognize:
+            text, _report = self._clean(source)
+            self.assertIn("OCR narration begins here.", text)
+            recognize.assert_called_once()
+            # What worked is remembered.
+            self._clean(source)
+            recognize.assert_called_once()
+
+    def test_a_failed_recognition_is_named_and_tried_again(self):
+        source = self._scan()
+        with patch(
+            "pandrator.logic.source_cleaning.pdf_adapter.PaddleOCRMediumEngine.recognize",
+            side_effect=OSError("the models could not be downloaded"),
+        ), self.assertRaisesRegex(ValueError, "the models could not be downloaded"):
+            self._clean(source)
+        with self._with_ocr():
+            self.assertIn("OCR narration begins here.", self._clean(source)[0])
+
+    def test_a_switched_off_recognition_is_named(self):
+        with self.assertRaisesRegex(ValueError, "switched off"):
+            self._clean(self._scan(), pdf_ocr_mode="off")
+
+    def test_pages_that_recognition_left_out_are_counted(self):
+        path = self.paths.uploads / "mixed.pdf"
+        document = fitz.open()
+        document.new_page()
+        document.new_page().insert_image(
+            fitz.Rect(0, 0, 595, 842),
+            pixmap=fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 20, 20), False),
+        )
+        document.save(path)
+        document.close()
+        nothing = patch(
+            "pandrator.logic.source_cleaning.pdf_adapter.PaddleOCRMediumEngine.recognize",
+            return_value=([], {"engine": "fake"}),
+        )
+        with nothing, self.assertRaisesRegex(ValueError, "left out 1 of 2 pages.*to always"):
+            self._clean(self._register(path))
+
+    def test_recognition_that_was_not_tried_is_named(self):
+        path = self.paths.uploads / "blank.pdf"
+        document = fitz.open()
+        document.new_page()
+        document.save(path)
+        document.close()
+        with self._with_ocr() as recognize, self.assertRaisesRegex(
+            ValueError, r"did not try text recognition \(OCR\)\. Set PDF OCR to always"
+        ):
+            self._clean(self._register(path))
+        recognize.assert_not_called()
+
+    def test_pages_that_were_not_read_are_in_the_report(self):
+        source = self._scan(text_page=True, pages=3)
+        with self._without_ocr() as load:
+            text, report = self._clean(source)
+        self.assertEqual(text, "A printed page with a text layer of its own.")
+        load.assert_called_once_with("paddleocr")
+        self.assertEqual(len(report["warnings"]), 1)
+        self.assertIn("not installed", report["warnings"][0])
+        self.assertIn("1, 2, 3", report["warnings"][0])
+
+    def test_a_printed_book_with_blank_and_short_pages_asks_for_no_ocr(self):
+        path = self.paths.uploads / "book.pdf"
+        with fitz.open() as pdf:
+            pdf.new_page()
+            pdf.new_page().insert_text((72, 200), "For Anna")
+            pdf.new_page().insert_text((72, 110), "The first page of the book has enough text on it.")
+            pdf.save(path)
+        with self._with_ocr() as recognize:
+            text, report = self._clean(self._register(path))
+        recognize.assert_not_called()
+        self.assertEqual(text, "For Anna\n\nThe first page of the book has enough text on it.")
+        self.assertNotIn("warnings", report)
+
+    def test_short_text_beside_a_picture_survives_an_ocr_that_finds_less(self):
+        path = self.paths.uploads / "part.pdf"
+        with fitz.open() as pdf:
+            page = pdf.new_page()
+            page.draw_line((72, 220), (200, 220))
+            page.insert_text((72, 200), "Part One: The River")
+            pdf.save(path)
+        source = self._register(path)
+        for found in ([], [{"text": "Part", "bbox": [72, 190, 90, 202], "font_size": 11}]):
+            with self.subTest(found=found), patch(
+                "pandrator.logic.source_cleaning.pdf_adapter.PaddleOCRMediumEngine.recognize",
+                return_value=(found, {"engine": "fake"}),
+            ) as recognize:
+                text, _report = self._clean(source, pdf_ocr_dpi=200 + len(found))
+                recognize.assert_called_once()
+                self.assertIn("Part One: The River", text)
+
+    def test_an_empty_text_file_fails_with_a_reason(self):
+        path = self.paths.uploads / "empty.txt"
+        path.write_text(" \n\n", encoding="utf-8")
+        source = self._register(path)
+        for settings in ({}, {"agentic": True}):
+            with self.subTest(settings=settings), self.assertRaisesRegex(
+                ValueError, r"empty\.txt holds no text"
+            ):
+                self._clean(source, **settings)
+
+    def test_rules_that_remove_everything_are_named(self):
+        path = self.paths.uploads / "words.pdf"
+        document = fitz.open()
+        document.new_page().insert_text((72, 100), "Only this line is in the book.")
+        document.save(path)
+        document.close()
+
+        def everything(document, **_options):
+            return [{"op": "delete_blocks", "block_ids": [block.block_id for block in document.blocks]}]
+
+        with patch(
+            "pandrator.logic.source_cleaning.propose_deterministic_operations", side_effect=everything
+        ), self.assertRaisesRegex(ValueError, "removed all the text of words.pdf"):
+            self._clean(self._register(path))
+
+    def test_a_model_may_not_remove_everything_and_its_audit_is_kept(self):
+        from pandrator.logic.source_cleaning.models import PipelineResult
+
+        path = self.paths.uploads / "book.txt"
+        path.write_text("Chapter One\n\nA beginning.", encoding="utf-8")
+        source = self._register(path)
+
+        def remove_all(document, **_options):
+            return PipelineResult(all_operations=[{
+                "op": "delete_blocks",
+                "block_ids": [block.block_id for block in document.blocks],
+                "reason": "all of it",
+                "confidence": 1.0,
+            }])
+
+        with patch(
+            "pandrator.web.provider_settings.build_llm_settings", return_value=(None, "openai/test")
+        ), patch(
+            "pandrator.logic.source_cleaning.run_cleaning_pipeline", side_effect=remove_all
+        ):
+            text = self._clean(source, agentic=True)[0]
+        self.assertIn("A beginning.", text)
+        self.assertTrue(any((self.project_dir / "source_cleaning").iterdir()))
 
 
 if __name__ == "__main__":
