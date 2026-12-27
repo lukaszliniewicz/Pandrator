@@ -246,6 +246,22 @@ def test_a_passage_does_not_begin_or_end_where_its_removed_half_did(case, gone):
     assert _placed(case, cues) == [("ready", middle), ("ready", middle)]
 
 
+def test_a_sound_at_a_passage_that_the_other_plan_has_without_waits(case):
+    first, middle, last = case["segment_ids"]
+    divided, _parts = _split(case, case["revision_id"], last, 10)
+    _edit(case, divided, middle, removed=True)
+    _select(case, case["revision_id"], divided)
+    cues = _sounds(
+        case,
+        {"kind": "after_segment", "segment_id": first},
+        {"kind": "after_segment", "segment_id": middle},
+    )
+    _select(case, divided, case["revision_id"])
+    assert _placed(case, cues) == [("ready", first), ("needs_placement", middle)]
+    _select(case, case["revision_id"], divided)
+    assert _placed(case, cues) == [("ready", first), ("ready", middle)]
+
+
 def test_an_edit_in_place_takes_along_the_sounds_a_plan_left_behind(case):
     first, middle, _last = case["segment_ids"]
     cues = _sounds(

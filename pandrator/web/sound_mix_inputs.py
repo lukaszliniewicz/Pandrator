@@ -194,6 +194,44 @@ def _manifest_take_ids(metadata: dict[str, Any], cues: list[dict[str, Any]]) -> 
     }
 
 
+def _own_passages(
+    session: Session, session_id: str, cues: list[dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """The passages of this project the cues are at, to name them in a message.
+
+    A cue of a forked project keeps the passage of the project it came from,
+    whose text is not for everyone who may work on the fork.
+    """
+
+    blocks = plan_blocks.blocks_by_id(
+        session,
+        [
+            str(cue["anchor_json"]["segment_id"])
+            for cue in cues
+            if cue["anchor_json"].get("segment_id")
+        ],
+    )
+    if not blocks:
+        return {}
+    own_revisions = set(
+        session.scalars(
+            select(GenerationPlanRevision.id)
+            .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
+            .where(
+                GenerationPlan.session_id == session_id,
+                GenerationPlanRevision.id.in_(
+                    {block.plan_revision_id for block in blocks.values()}
+                ),
+            )
+        )
+    )
+    return {
+        block.id: {"number": block.ordinal + 1, "text": block.text}
+        for block in blocks.values()
+        if block.plan_revision_id in own_revisions
+    }
+
+
 def _load_snapshot(
     session: Session,
     session_id: str,
@@ -303,17 +341,7 @@ def _load_snapshot(
         "included_cues": included,
         "variants": variants,
         "take_data": take_data,
-        "passages": {
-            block.id: {"number": block.ordinal + 1, "text": block.text}
-            for block in plan_blocks.blocks_by_id(
-                session,
-                [
-                    str(cue["anchor_json"]["segment_id"])
-                    for cue in included
-                    if cue["anchor_json"].get("segment_id")
-                ],
-            ).values()
-        },
+        "passages": _own_passages(session, session_id, included),
         "source_take_ids": tuple(sorted(take_ids)),
     }
 

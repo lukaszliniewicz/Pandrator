@@ -148,7 +148,13 @@ def _related_edges(
             if cue["anchor_json"].get("segment_id")
         )
     )
-    listed = plan_blocks.blocks_in_revision(session, target_revision_id, anchored)
+    listed = {
+        block_id
+        for block_id, block in plan_blocks.blocks_in_revision(
+            session, target_revision_id, anchored
+        ).items()
+        if not block.removed
+    }
     mapping: dict[tuple[str, str], str | None] = {}
     for block_id in anchored:
         if block_id in listed:

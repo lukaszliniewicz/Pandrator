@@ -578,6 +578,26 @@ def test_after_word_resolution_uses_frozen_take_and_exact_synthesized_text_hash(
         domain.service.prepare(project["session_id"], project["base"].id)
 
 
+def test_a_message_quotes_only_passages_of_its_own_project(domain: SoundMixDomain) -> None:
+    project, other = domain.audiobook, domain.no_cues
+    cue_id = domain.add_cue(
+        project,
+        {"kind": "after_segment", "segment_id": project["segment_ids"][0]},
+        {"mode": "overlay", "fade_in_ms": 0, "fade_out_ms": 0},
+    )
+    for segment_id, quoted in ((project["segment_ids"][0], True), (other["segment_ids"][0], False)):
+        with domain.database.immediate_session() as session:
+            cue = session.scalar(
+                select(ProjectSoundCue).where(ProjectSoundCue.logical_id == cue_id)
+            )
+            assert cue is not None
+            cue.anchor_json = {**cue.anchor_json, "segment_id": segment_id}
+            cue.placement_status = "needs_placement"
+        with pytest.raises(ValueError, match="needs a place") as refusal:
+            domain.service.prepare(project["session_id"], project["base"].id)
+        assert ("Requested first text" in str(refusal.value)) is quoted
+
+
 def test_timed_word_anchor_is_refused_without_take_to_assembly_mapping(
     domain: SoundMixDomain,
 ) -> None:
