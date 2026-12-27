@@ -5211,10 +5211,10 @@ def text_to_audio(
     )
     if status in MODEL_GONE_STATUSES:
         from .tts_language_preflight import selected_tts_model_lifecycle
-        from .tts_model_lifecycle import lifecycle_warning
+        from .tts_model_lifecycle import lifecycle_warning, shutdown_day_has_come
 
         lifecycle = selected_tts_model_lifecycle(tts_settings)
-        if lifecycle is not None and lifecycle["status"] == "shut_down":
+        if lifecycle is not None and shutdown_day_has_come(lifecycle):
             message = f"{message} {lifecycle_warning(lifecycle)}"
     if audio_cpp_kind in {"draw", "memory"}:
         message = _audio_cpp_failure_message(

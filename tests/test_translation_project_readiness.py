@@ -443,7 +443,12 @@ def test_branch_reports_the_voice_route_and_its_origin(project_case):
 
     assert chosen_state["tts_route"]["origin"]["service"] == "session_override"
     assert chosen_state["tts_route"]["origin"]["voice"] == "session_override"
-    assert not chosen_state["warnings"]
+    # Its own choice is not questioned. Google has given this model a last day.
+    assert [
+        warning
+        for warning in chosen_state["warnings"]
+        if "gemini-2.5-flash-tts" not in warning or "15 June 2027" not in warning
+    ] == []
 
 
 def test_branch_names_a_models_shutdown_and_stays_ready(project_case):

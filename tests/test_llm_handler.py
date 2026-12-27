@@ -668,6 +668,108 @@ class LlmHandlerTests(unittest.TestCase):
         self.assertEqual(status.api_key_env, "OPENROUTER_API_KEY")
 
 
+class ProviderRequestAddressTests(unittest.TestCase):
+    """The address each request reaches, captured at the HTTP layer after LiteLLM builds it."""
+
+    BUILTIN_PROFILES = (
+        ("anthropic", "anthropic/claude-sonnet-4-6", "https://api.anthropic.com/v1", "https://api.anthropic.com/v1/messages"),
+        ("gemini", "gemini/gemini-3-flash-preview", "https://generativelanguage.googleapis.com/v1beta", "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview"),
+        ("openrouter", "openrouter/openai/gpt-5.4-mini", "https://openrouter.ai/api/v1", "https://openrouter.ai/api/v1/chat/completions"),
+        ("groq", "groq/llama-3.3-70b-versatile", "https://api.groq.com/openai/v1", "https://api.groq.com/openai/v1/chat/completions"),
+        ("mistral", "mistral/mistral-large-latest", "https://api.mistral.ai/v1", "https://api.mistral.ai/v1/chat/completions"),
+        ("openai", "openai/gpt-5.4-mini", "https://api.openai.com/v1", "https://api.openai.com/v1/chat/completions"),
+    )
+
+    def _request_urls(self, model_name, provider_configs):
+        seen = []
+
+        def send(_client, request, **_kwargs):
+            url = str(request.url)
+            # LiteLLM may fetch its price list on first import; only the chat request counts.
+            if "model_prices" not in url:
+                seen.append(url)
+            return httpx.Response(
+                404,
+                json={"type": "error", "error": {"type": "not_found_error", "message": "Not found"}},
+                request=request,
+            )
+
+        with patch.object(httpx.Client, "send", send):
+            llm_handler.chat_completion_with_metadata(
+                messages=[{"role": "user", "content": "Hello"}],
+                model_name=model_name,
+                llm_settings={"provider_configs": provider_configs},
+            )
+        return seen
+
+    def test_only_the_path_of_an_anthropic_address_loses_its_version(self):
+        for given, expected in (
+            ("https://api.anthropic.com/v1/", "https://api.anthropic.com"),
+            ("http://proxy/claude/v1", "http://proxy/claude"),
+            ("http://v1", "http://v1"),
+            ("http://v1/v1", "http://v1"),
+        ):
+            with self.subTest(given=given):
+                self.assertEqual(llm_handler._litellm_api_base("anthropic", given), expected)
+
+    def test_builtin_profiles_reach_their_endpoints(self):
+        for provider_id, model_name, api_base, expected_url in self.BUILTIN_PROFILES:
+            with self.subTest(provider=provider_id):
+                urls = self._request_urls(
+                    model_name,
+                    [{"id": provider_id, "provider": provider_id, "api_base": api_base, "api_key": "sk-test-key"}],
+                )
+                self.assertTrue(urls, "no request reached the HTTP layer")
+                self.assertTrue(
+                    urls[0].startswith(expected_url),
+                    f"expected a request to {expected_url}, got {urls[0]}",
+                )
+
+    def test_an_address_set_for_other_programs_does_not_take_the_requests(self):
+        with patch.dict(os.environ, {"ANTHROPIC_BASE_URL": "https://elsewhere.example.test", "ANTHROPIC_API_BASE": "https://elsewhere.example.test"}):
+            urls = self._request_urls(
+                "anthropic/claude-sonnet-4-6",
+                [{"id": "anthropic", "provider": "anthropic", "api_base": "https://api.anthropic.com/v1", "api_key": "sk-test-key"}],
+            )
+        self.assertTrue(urls, "no request reached the HTTP layer")
+        self.assertTrue(urls[0].startswith("https://api.anthropic.com/v1/messages"), f"got {urls[0]}")
+
+    def test_anthropic_proxy_address_gets_v1_messages_once(self):
+        for stored_base in (
+            "https://proxy.example.test/anthropic",
+            "https://proxy.example.test/anthropic/",
+            "https://proxy.example.test/anthropic/v1",
+        ):
+            with self.subTest(stored_base=stored_base):
+                urls = self._request_urls(
+                    "anthropic/claude-sonnet-4-6",
+                    [{"id": "anthropic", "provider": "anthropic", "api_base": stored_base, "api_key": "sk-test-key"}],
+                )
+                self.assertTrue(urls, "no request reached the HTTP layer")
+                self.assertTrue(
+                    urls[0].startswith("https://proxy.example.test/anthropic/v1/messages"),
+                    f"got {urls[0]}",
+                )
+
+    def test_custom_anthropic_provider_with_v1_address_gets_v1_messages_once(self):
+        urls = self._request_urls(
+            "custom:proxy/claude-sonnet-4-6",
+            [
+                {
+                    "id": "proxy",
+                    "name": "Proxy",
+                    "provider": "anthropic",
+                    "api_base": "https://proxy.example.test/anthropic/v1",
+                    "api_key": "sk-test-key",
+                    "is_custom": True,
+                    "models": [{"id": "claude-sonnet-4-6"}],
+                }
+            ],
+        )
+        self.assertTrue(urls, "no request reached the HTTP layer")
+        self.assertTrue(urls[0].startswith("https://proxy.example.test/anthropic/v1/messages"), f"got {urls[0]}")
+
+
 class NewerClaudeModelTests(unittest.TestCase):
     """What reaches Anthropic for models that are newer than LiteLLM's list.
 

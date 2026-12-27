@@ -47,6 +47,7 @@ from pandrator.web.connection_fields import (
 )
 from pandrator_mcp.clients.application import ApplicationClient
 from tests.test_account_authentication_integration import case as case  # noqa: F401
+from tests.test_audio_cpp_contract_fixes import _inventory_path_option_names
 from tests.test_evidence_access_routes import body
 from tests.test_provider_workspace_access import promote, scoped_token
 from tests.test_settings_workspace_access import put as put_setting
@@ -590,6 +591,45 @@ def test_legacy_tts_routing_overrides_need_the_scope_but_stored_ones_survive_edi
     body(_write(case, f, f.plain, "tts", {"speed": 1.1}, "patch"))
     stored = f.services.workspace_settings.get(f.session, "tts")["override"]
     assert stored["preview_service_id"] == "audio_cpp" and stored["speed"] == 1.1
+
+
+@pytest.mark.parametrize("bag", ["audio_cpp_options", "options"])
+def test_a_path_typed_option_in_a_speech_bag_is_a_host_field(bag):
+    for name in sorted(_inventory_path_option_names()):
+        found = reach_fields({"tts": {bag: {name: "/srv/pandrator/pandrator.sqlite3"}}})
+        assert found.host == (f"tts.{bag}.{name}",), name
+        assert found.connection == (), name
+
+
+def test_a_path_typed_option_of_a_model_map_is_a_host_field():
+    model_settings = {"pocket_tts_english_bf16": {"export_voice_state_file": "/srv/x"}}
+    found = reach_fields({"tts": {"audio_cpp_model_settings": model_settings}})
+    assert found.host == (
+        "tts.audio_cpp_model_settings.pocket_tts_english_bf16.export_voice_state_file",
+    )
+
+
+def test_ordinary_speech_options_and_paths_outside_a_bag_are_not_host_fields():
+    assert not reach_fields({"tts": {"audio_cpp_options": {"temperature": 0.7, "top_k": 20}}})
+    assert not reach_fields({"tts": {"audio_cpp_model_settings": {"m": {"noise_clamp": 0.5}}}})
+    assert not reach_fields({"stt": {"lora": "/srv/x"}})
+
+
+def test_a_path_typed_speech_option_is_refused_for_an_editor(case):
+    f = _legacy(case)
+    for name in sorted(_inventory_path_option_names()):
+        response = _write(
+            case,
+            f,
+            f.plain,
+            "tts",
+            {"audio_cpp_options": {name: "/srv/pandrator/pandrator.sqlite3"}},
+            "patch",
+        )
+        error = body(response, 403)["error"]
+        assert error["code"] == "scope_denied", name
+        assert error["details"]["required"] == "instance_administrator_in_original_workspace"
+        assert f"audio_cpp_options.{name}" in error["details"]["fields"], name
 
 
 DEFAULT_LAYERS = {
