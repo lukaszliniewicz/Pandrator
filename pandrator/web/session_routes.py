@@ -729,4 +729,9 @@ def register_session_lifecycle_routes(
             sessions.get(session_id)
         except KeyError:
             return error_response("not_found", "Session not found.", 404)
-        return jsonify({"session_id": session_id, "reports": artifacts.reconcile(session_id)})
+        # The reply does not say where files are on the server.
+        reports = [
+            {key: value for key, value in report.items() if key not in {"path", "detail"}}
+            for report in artifacts.reconcile(session_id)
+        ]
+        return jsonify({"session_id": session_id, "reports": reports})

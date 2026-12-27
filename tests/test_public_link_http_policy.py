@@ -683,7 +683,8 @@ def test_generation_and_batch_parent_proofs_and_narrow_lease_exception(case: Cas
 def test_static_allowlist_matches_current_backend_registration_templates() -> None:
     import ast
 
-    from pandrator.web.public_link_http import _ITEM_RULES, _SESSION_PREFIX, _SESSION_RULES
+    from pandrator.web.access.route_resources import ITEM_RULES
+    from pandrator.web.public_link_http import _SESSION_PREFIX, _SESSION_RULES
 
     def literal(node, names):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -729,7 +730,7 @@ def test_static_allowlist_matches_current_backend_registration_templates() -> No
                             registered.add((value, decorator.func.attr.upper()))
     expected = {
         ("/api/v1" + rule, method)
-        for rule, (_kind, methods) in _ITEM_RULES.items()
+        for rule, (_kind, methods) in ITEM_RULES.items()
         for method in methods
     }
     expected |= {

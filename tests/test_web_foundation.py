@@ -1732,8 +1732,8 @@ class WebApiTests(unittest.TestCase):
 
         self.assertEqual(200, response.status_code)
         # Counts include fixed account, session, and workspace authorization lookups,
-        # independent of document count.
-        self.assertEqual(9, select_count)
+        # made before the handler and again in it, independent of document count.
+        self.assertEqual(13, select_count)
         documents = response.get_json()["items"]
         self.assertEqual(
             [older.id, newer.id], [document["id"] for document in documents]
@@ -1797,8 +1797,8 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(200, response.status_code)
         self.assertEqual({"items": []}, response.get_json())
         # Counts include fixed account, session, and workspace authorization lookups,
-        # independent of document count.
-        self.assertEqual(8, select_count)
+        # made before the handler and again in it, independent of document count.
+        self.assertEqual(12, select_count)
 
     def test_revision_conflicts_do_not_overwrite(self):
         csrf = self.authenticate()

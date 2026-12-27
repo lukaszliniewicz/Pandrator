@@ -662,7 +662,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
         try:
             return waveform_response(artifact_id, context.guards.access_context())
         except ArtifactNotFound:
-            return error_response("not_found", "Audio artifact not found.", 404)
+            return error_response("not_found", "Artifact not found.", 404)
 
     def waveform_response(artifact_id: str, access: AccessContext):
         prepare = request.method == "POST"

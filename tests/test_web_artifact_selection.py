@@ -521,12 +521,12 @@ class WebArtifactSelectionTests(unittest.TestCase):
         self.assertEqual("csrf_failed", response.get_json()["error"]["code"])
         auth = self.app.extensions["pandrator"]["auth"]
         assert isinstance(auth, AuthService)
-        for scope, status, code in (
-            ("app.read", 403, "scope_denied"),
-            ("app.write", 428, "precondition_required"),
+        for scopes, status, code in (
+            (["app.read"], 403, "scope_denied"),
+            (["app.read", "app.write"], 428, "precondition_required"),
         ):
-            with self.subTest(scope=scope):
-                _record, token = auth.create_api_token("Selection contract", scopes=[scope])
+            with self.subTest(scopes=scopes):
+                _record, token = auth.create_api_token("Selection contract", scopes=scopes)
                 response = anonymous.put(
                     path,
                     json={"artifact_id": None},
@@ -534,7 +534,7 @@ class WebArtifactSelectionTests(unittest.TestCase):
                 )
                 self.assertEqual(status, response.status_code, response.get_json())
                 self.assertEqual(code, response.get_json()["error"]["code"])
-                if scope == "app.read":
+                if status == 403:
                     self.assertEqual(
                         ["app.write"], response.get_json()["error"]["details"]["required_scopes"]
                     )

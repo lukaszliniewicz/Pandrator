@@ -861,7 +861,9 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
 
     from .subtitle_source_routes import register_subtitle_source_routes
 
-    register_subtitle_source_routes(app, services, require_auth, error_response)
+    register_subtitle_source_routes(
+        app, services, require_auth, context.guards.require_scope, error_response
+    )
     from .source_passage_routes import register_source_passage_routes
 
     register_source_passage_routes(app, context)

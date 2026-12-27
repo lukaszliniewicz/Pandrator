@@ -15,6 +15,9 @@ from . import models as m
 from .access.artifact_policy import require_artifact_access, require_artifact_content_access
 from .access.contracts import AccessContext
 from .access.job_policy import require_job_access
+from .access.route_resources import API_PREFIX as _PREFIX
+from .access.route_resources import ITEM_RULES, owning_session_id
+from .access.route_resources import SESSION_PREFIX as _SESSION_PREFIX
 from .access.session_policy import require_session_access
 from .accounts.actor_authorization import require_actor_in_session
 from .database import Database
@@ -66,6 +69,7 @@ def csrf_valid(context: ProjectLinkContext, supplied: object) -> bool:
 
 # Reviewed source inventory, 2026-11-01. These are complete registered templates,
 # never prefix permissions. New endpoints need an explicit entry and root proof.
+# The routes of other resources, with the methods a link may use, are ITEM_RULES.
 _SESSION_RULES: dict[str, frozenset[str]] = {
     "": frozenset({"GET", "PATCH", "DELETE"}),
     "/generation-plan": frozenset({"POST"}),
@@ -160,121 +164,6 @@ _SESSION_RULES: dict[str, frozenset[str]] = {
     "/performance-plans/<plan_id>/batches/<batch_id>/renew": frozenset({"POST"}),
     "/performance-plans/<plan_id>/batches/<batch_id>/release": frozenset({"POST"}),
 }
-_ITEM_RULES: dict[str, tuple[str, frozenset[str]]] = {
-    "/artifacts/<artifact_id>/content": ("artifact_content", frozenset({"GET"})),
-    "/artifacts/<artifact_id>/context": ("artifact", frozenset({"GET"})),
-    "/artifacts/<artifact_id>/pdf": ("artifact", frozenset({"GET"})),
-    "/artifacts/<artifact_id>/audio-preview": ("artifact", frozenset({"GET", "POST"})),
-    "/artifacts/<artifact_id>/video-preview": ("artifact", frozenset({"GET", "POST"})),
-    "/artifacts/<artifact_id>/waveform": ("artifact", frozenset({"GET", "POST"})),
-    "/artifacts/<artifact_id>/optimization-review": ("artifact", frozenset({"POST"})),
-    "/generation-runs/<run_id>": ("generation_run", frozenset({"GET"})),
-    "/generation-runs/<run_id>/coverage": ("generation_run", frozenset({"GET"})),
-    "/generation-runs/<run_id>/pause": ("generation_run", frozenset({"POST"})),
-    "/generation-runs/<run_id>/resume": ("generation_run", frozenset({"POST"})),
-    "/generation-runs/<run_id>/cancel": ("generation_run", frozenset({"POST"})),
-    "/generation-runs/<run_id>/audio-version/undo": ("generation_run", frozenset({"POST"})),
-    "/generation-runs/<run_id>/audio-version/undo-preview": ("generation_run", frozenset({"POST"})),
-    "/generation-segments/<segment_id>": ("generation_segment", frozenset({"PATCH"})),
-    "/generation-segments/<segment_id>/takes/<take_id>/select": (
-        "generation_segment",
-        frozenset({"POST"}),
-    ),
-    "/generation-operations/<operation_id>": ("generation_operation", frozenset({"GET"})),
-    "/jobs/<job_id>": ("job", frozenset({"GET"})),
-    "/jobs/<job_id>/logs": ("job", frozenset({"GET"})),
-    "/jobs/<job_id>/cancel": ("job", frozenset({"POST"})),
-    "/jobs/<job_id>/video-tail-decision": ("job", frozenset({"POST"})),
-    "/work/<job_id>": ("job", frozenset({"GET"})),
-    "/work/<job_id>/events": ("job", frozenset({"GET"})),
-    "/work/<job_id>/cancel": ("job", frozenset({"POST"})),
-    "/dispatch-runs/<run_id>": ("dispatch_run", frozenset({"GET"})),
-    "/dispatch-runs/<run_id>/preview": ("dispatch_run", frozenset({"GET"})),
-    "/dispatch-runs/<run_id>/claim": ("dispatch_run", frozenset({"POST"})),
-    "/dispatch-runs/<run_id>/terminate": ("dispatch_run", frozenset({"POST"})),
-    "/dispatch-batches/<batch_id>/split-boundaries": ("dispatch_batch", frozenset({"POST"})),
-    "/dispatch-batches/<batch_id>/renew": ("dispatch_batch", frozenset({"POST"})),
-    "/dispatch-batches/<batch_id>/release": ("dispatch_batch", frozenset({"POST"})),
-    "/dispatch-batches/<batch_id>/submit": ("dispatch_batch", frozenset({"POST"})),
-    "/media-edit-dispatch-runs/<run_id>": ("media_dispatch_run", frozenset({"GET"})),
-    "/media-edit-dispatch-runs/<run_id>/claim": ("media_dispatch_run", frozenset({"POST"})),
-    "/media-edit-dispatch-batches/<batch_id>/renew": ("media_dispatch_batch", frozenset({"POST"})),
-    "/media-edit-dispatch-batches/<batch_id>/release": (
-        "media_dispatch_batch",
-        frozenset({"POST"}),
-    ),
-    "/media-edit-dispatch-batches/<batch_id>/submit": ("media_dispatch_batch", frozenset({"POST"})),
-    "/speech-optimization-dispatch-runs/<run_id>": ("speech_dispatch_run", frozenset({"GET"})),
-    "/speech-optimization-dispatch-runs/<run_id>/claim": (
-        "speech_dispatch_run",
-        frozenset({"POST"}),
-    ),
-    "/speech-optimization-dispatch-batches/<batch_id>/renew": (
-        "speech_dispatch_batch",
-        frozenset({"POST"}),
-    ),
-    "/speech-optimization-dispatch-batches/<batch_id>/release": (
-        "speech_dispatch_batch",
-        frozenset({"POST"}),
-    ),
-    "/speech-optimization-dispatch-batches/<batch_id>/submit": (
-        "speech_dispatch_batch",
-        frozenset({"POST"}),
-    ),
-    "/source-cleaning-dispatch-runs/<run_id>": ("source_dispatch_run", frozenset({"GET"})),
-    "/source-cleaning-dispatch-runs/<run_id>/claim": ("source_dispatch_run", frozenset({"POST"})),
-    "/source-cleaning-dispatch-batches/<batch_id>/renew": (
-        "source_dispatch_batch",
-        frozenset({"POST"}),
-    ),
-    "/source-cleaning-dispatch-batches/<batch_id>/release": (
-        "source_dispatch_batch",
-        frozenset({"POST"}),
-    ),
-    "/source-cleaning-dispatch-batches/<batch_id>/submit": (
-        "source_dispatch_batch",
-        frozenset({"POST"}),
-    ),
-    "/source-cleaning-dispatch-batches/<batch_id>/inspect": (
-        "source_dispatch_batch",
-        frozenset({"POST"}),
-    ),
-    "/translation-projects/<project_id>": ("translation_project", frozenset({"GET", "PATCH"})),
-    "/translation-projects/<project_id>/source": ("translation_project", frozenset({"POST"})),
-    "/translation-projects/<project_id>/branches": ("translation_project", frozenset({"POST"})),
-    "/translation-projects/<project_id>/operations/preview": (
-        "translation_project",
-        frozenset({"POST"}),
-    ),
-    "/translation-project-operations/<operation_id>": ("translation_operation", frozenset({"GET"})),
-    "/translation-project-operations/<operation_id>/execute": (
-        "translation_operation",
-        frozenset({"POST"}),
-    ),
-    "/translation-project-operations/<operation_id>/cancel": (
-        "translation_operation",
-        frozenset({"POST"}),
-    ),
-    "/translation-project-operations/<operation_id>/retry-preview": (
-        "translation_operation",
-        frozenset({"POST"}),
-    ),
-    "/translation-project-operations/<operation_id>/exports/bundle": (
-        "translation_operation",
-        frozenset({"POST"}),
-    ),
-    "/translation-project-operations/<operation_id>/exports/manifest": (
-        "translation_operation",
-        frozenset({"GET"}),
-    ),
-    "/uploads/<upload_id>": ("upload", frozenset({"GET", "DELETE"})),
-    "/uploads/<upload_id>/chunks/<int:index>": ("upload", frozenset({"PUT"})),
-    "/uploads/<upload_id>/complete": ("upload", frozenset({"POST"})),
-    "/workflow-plans/<plan_id>": ("workflow_plan", frozenset({"GET"})),
-    "/workflow-plans/<plan_id>/execute": ("workflow_plan", frozenset({"POST"})),
-    "/document-revisions/<revision_id>/words": ("document_revision", frozenset({"GET"})),
-    "/subtitle-evidence/<evidence_id>": ("evidence", frozenset({"GET"})),
-}
 _COLLECTION_RULES = frozenset(
     {
         "/capabilities",
@@ -286,8 +175,6 @@ _COLLECTION_RULES = frozenset(
         "/artifacts",
     }
 )
-_PREFIX = "/api/v1"
-_SESSION_PREFIX = _PREFIX + "/sessions/<session_id>"
 
 
 def _denied() -> PublicLinkError:
@@ -370,11 +257,6 @@ def _prove_artifact(
         _prove_session(session, context, artifact.session_id)
 
 
-def _scalar_session(session: Session, statement: Any, context: ProjectLinkContext) -> str:
-    identifier = session.scalar(statement)
-    return _prove_session(session, context, identifier)
-
-
 def _prove_item(
     session: Session, context: ProjectLinkContext, kind: str, arguments: dict[str, Any]
 ) -> str | None:
@@ -423,84 +305,7 @@ def _prove_item(
         if job.session_id is not None:
             return _prove_session(session, context, job.session_id)
         return None
-    if kind in {"translation_project", "translation_operation"}:
-        statement = select(m.TranslationProject.source_session_id).where(
-            m.TranslationProject.project_root_id == context.link["project_id"]
-        )
-        if kind == "translation_project":
-            statement = statement.where(
-                m.TranslationProject.id == _identifier(arguments["project_id"])
-            )
-        else:
-            statement = statement.join(
-                m.TranslationProjectOperation,
-                m.TranslationProjectOperation.project_id == m.TranslationProject.id,
-            ).where(
-                m.TranslationProjectOperation.id == _identifier(arguments["operation_id"]),
-            )
-        return _scalar_session(session, statement, context)
-    if kind == "generation_segment":
-        return _scalar_session(
-            session,
-            select(m.GenerationPlan.session_id)
-            .join(m.GenerationPlanRevision, m.GenerationPlanRevision.plan_id == m.GenerationPlan.id)
-            .join(
-                m.GenerationSegment,
-                m.GenerationSegment.plan_revision_id == m.GenerationPlanRevision.id,
-            )
-            .where(m.GenerationSegment.id == _identifier(arguments["segment_id"])),
-            context,
-        )
-    models = {
-        "generation_run": m.GenerationRun,
-        "dispatch_run": m.DispatchRun,
-        "media_dispatch_run": m.MediaEditDispatchRun,
-        "speech_dispatch_run": m.SpeechOptimizationDispatchRun,
-        "source_dispatch_run": m.SourceCleaningDispatchRun,
-        "workflow_plan": m.WorkflowExecutionPlan,
-        "evidence": m.SubtitleEvidence,
-    }
-    if kind in models:
-        model = models[kind]
-        key = (
-            "evidence_id"
-            if kind == "evidence"
-            else "plan_id"
-            if kind == "workflow_plan"
-            else "run_id"
-        )
-        return _scalar_session(
-            session,
-            select(model.session_id).where(model.id == _identifier(arguments[key])),
-            context,
-        )
-    batch_models = {
-        "dispatch_batch": (m.DispatchBatch, m.DispatchRun),
-        "media_dispatch_batch": (m.MediaEditDispatchBatch, m.MediaEditDispatchRun),
-        "speech_dispatch_batch": (
-            m.SpeechOptimizationDispatchBatch,
-            m.SpeechOptimizationDispatchRun,
-        ),
-        "source_dispatch_batch": (m.SourceCleaningDispatchBatch, m.SourceCleaningDispatchRun),
-    }
-    if kind in batch_models:
-        batch, run = batch_models[kind]
-        return _scalar_session(
-            session,
-            select(run.session_id)
-            .join(batch, batch.dispatch_run_id == run.id)
-            .where(batch.id == _identifier(arguments["batch_id"])),
-            context,
-        )
-    if kind == "document_revision":
-        return _scalar_session(
-            session,
-            select(m.Document.session_id)
-            .join(m.DocumentRevision, m.DocumentRevision.document_id == m.Document.id)
-            .where(m.DocumentRevision.id == _identifier(arguments["revision_id"])),
-            context,
-        )
-    raise _denied()
+    return _prove_session(session, context, owning_session_id(session, kind, arguments))
 
 
 def _secondary(
@@ -652,7 +457,7 @@ def request_allowed(request: Any, link_context: ProjectLinkContext, db: Database
         if rule.startswith(_SESSION_PREFIX)
         else None
     )
-    item = _ITEM_RULES.get(suffix)
+    item = ITEM_RULES.get(suffix)
     collection = suffix in _COLLECTION_RULES and method == "GET"
     catalogue = (suffix in {"/services/tts", "/services/stt"} and method == "GET") or (
         rule == _PREFIX + "/public-links/<link_id>/services/<kind>"
