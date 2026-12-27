@@ -1,5 +1,8 @@
+import http.client
 import os
+import socket
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -14,6 +17,8 @@ from pandrator_manager.api import app as api_module
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.context import WorkspaceLayout
+from pandrator_manager.daemon import create_manager_server, keep_loopback_proxy_headers
+from pandrator_manager.models import ManagedService, ProcessIdentity
 from pandrator_manager.network import (
     AccessMode,
     EndpointExposure,
@@ -21,7 +26,12 @@ from pandrator_manager.network import (
     load_network_configuration,
     save_network_configuration,
 )
-from pandrator_manager.runtime_specs import pandrator_runtime_specs
+from pandrator_manager.runtime_specs import (
+    PANDRATOR_API_SERVICE,
+    PANDRATOR_MCP_SERVICE,
+    PANDRATOR_WORKER_SERVICES,
+    pandrator_runtime_specs,
+)
 from pandrator_manager.supervisor import ProcessSupervisor
 
 
@@ -441,6 +451,135 @@ class RemoteRecoveryBoundaryTests(unittest.TestCase):
         self.assertEqual(18197, persisted.application.port)
 
 
+_PANDRATOR_SERVICES = (
+    PANDRATOR_API_SERVICE,
+    *PANDRATOR_WORKER_SERVICES,
+    PANDRATOR_MCP_SERVICE,
+)
+_PROCESS = ProcessIdentity(
+    pid=4242,
+    create_time=1.0,
+    executable="/usr/bin/python3",
+    manager_instance_id="network-test",
+)
+
+
+class _FakeSupervisor:
+    """Stands in for the supervisor and records what a network change does."""
+
+    def __init__(self, running):
+        self.running = set(running)
+        self.calls = []
+
+    def spec(self, service_id):
+        return object() if service_id in _PANDRATOR_SERVICES else None
+
+    def unregister(self, service_id):
+        self.calls.append(("unregister", service_id))
+
+    def replace_spec(self, specification):
+        self.calls.append(("replace_spec", specification.service_id))
+
+    def snapshot(self, *, wait_seconds=-1):
+        return [
+            ManagedService(
+                id=service_id,
+                component_id="pandrator",
+                service_key=service_id,
+                process=_PROCESS if service_id in self.running else None,
+            )
+            for service_id in _PANDRATOR_SERVICES
+        ]
+
+    def stop(self, service_id):
+        self.calls.append(("stop", service_id))
+        self.running.discard(service_id)
+
+    def start(self, service_id, cancellation=None):
+        self.calls.append(("start", service_id))
+        self.running.add(service_id)
+
+
+class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
+    """A network change counts every running Pandrator service, and restores them."""
+
+    secret = "n" * 43
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.application = create_application(directory.name)
+        self.application.instance_id = "network-test"
+        installed = [{"definition": {"id": "pandrator"}, "inspection": {"state": "present"}}]
+        for patcher in (
+            mock.patch.object(self.application, "list_components", return_value=installed),
+            mock.patch.object(api_module, "pandrator_runtime_specs", return_value=()),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _change(self, running):
+        self.supervisor = _FakeSupervisor(running)
+        api = create_api(
+            self.application,
+            self.supervisor,
+            client_secret=self.secret,
+            manager_exposure=EndpointExposure(port=0),
+        )
+        return api.test_client().put(
+            "/v1/network/application",
+            headers={
+                "Authorization": f"Bearer {self.secret}",
+                "Idempotency-Key": "network-change",
+            },
+            json={
+                "exposure": {
+                    "mode": "local",
+                    "bind_host": "127.0.0.1",
+                    "port": 18197,
+                    "public_url": None,
+                    "trusted_hosts": [],
+                    "proxy_hops": 0,
+                    "allow_insecure_remote": False,
+                },
+                "restart_if_running": True,
+            },
+        )
+
+    def test_api_running_without_a_worker_is_stopped_and_started_again(self):
+        response = self._change({PANDRATOR_API_SERVICE})
+
+        self.assertEqual(200, response.status_code, response.get_json())
+        self.assertIn(("stop", PANDRATOR_API_SERVICE), self.supervisor.calls)
+        self.assertIn(("start", PANDRATOR_API_SERVICE), self.supervisor.calls)
+        # A worker that was stopped on purpose stays stopped.
+        self.assertFalse(
+            any(
+                call[0] == "start" and call[1] in PANDRATOR_WORKER_SERVICES
+                for call in self.supervisor.calls
+            )
+        )
+        self.assertEqual({PANDRATOR_API_SERVICE}, self.supervisor.running)
+
+    def test_failed_change_starts_again_what_was_running_on_the_old_access(self):
+        real_save = api_module.save_network_configuration
+        attempts = []
+
+        def fail_once(*args, **kwargs):
+            attempts.append(args)
+            if len(attempts) == 1:
+                raise OSError("disk full")
+            return real_save(*args, **kwargs)
+
+        running = {PANDRATOR_API_SERVICE, *PANDRATOR_WORKER_SERVICES}
+        with mock.patch.object(api_module, "save_network_configuration", side_effect=fail_once):
+            response = self._change(running)
+
+        self.assertEqual(500, response.status_code)
+        self.assertEqual(running, self.supervisor.running)
+        self.assertEqual(2, len(attempts))
+
+
 def wait_for_the_opened_app(gate, **kwargs):
     """Listen as the real server does, then wait for the prepared app."""
 
@@ -553,6 +692,132 @@ class PandratorServeNetworkTests(unittest.TestCase):
         self.assertEqual(1, create_app.call_args.kwargs["proxy_hops"])
         self.assertTrue(serve.call_args.kwargs["trust_loopback_proxy"])
         services.close.assert_called_once_with()
+
+
+def _request(port, method, path, headers, body=None):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        connection.request(method, path, body=body, headers=headers)
+        response = connection.getresponse()
+        return response.status, dict(response.getheaders()), response.read()
+    finally:
+        connection.close()
+
+
+class KeepLoopbackProxyHeadersTests(unittest.TestCase):
+    def test_forwarded_headers_survive_only_from_a_loopback_peer(self):
+        seen = []
+
+        def application(environ, start_response):
+            seen.append(environ)
+            start_response("200 OK", [("Content-Type", "text/plain")])
+            return [b""]
+
+        wrapped = keep_loopback_proxy_headers(application)
+        for remote, kept in (
+            ("127.0.0.1", True),
+            ("::ffff:127.0.0.1", True),
+            ("203.0.113.9", False),
+        ):
+            with self.subTest(remote=remote):
+                environ = {
+                    "REMOTE_ADDR": remote,
+                    "HTTP_X_FORWARDED_FOR": "198.51.100.1",
+                    "HTTP_X_FORWARDED_PROTO": "https",
+                }
+                wrapped(environ, lambda *args, **kwargs: None)
+                self.assertEqual(kept, "HTTP_X_FORWARDED_FOR" in seen[-1])
+                self.assertEqual(kept, "HTTP_X_FORWARDED_PROTO" in seen[-1])
+
+
+class ManagerBehindLoopbackProxyTests(unittest.TestCase):
+    """Through a real waitress server, as the daemon starts it."""
+
+    secret = "n" * 43
+
+    def _serve(self, directory):
+        # Remote access needs a fixed port; take one that is free right now.
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            free_port = probe.getsockname()[1]
+        exposure = EndpointExposure(
+            mode=AccessMode.HTTPS_PROXY,
+            bind_host="127.0.0.1",
+            port=free_port,
+            public_url="https://manager.example",
+            proxy_hops=1,
+        )
+        application = create_application(directory)
+        application.instance_id = "proxy-test"
+        supervisor = ProcessSupervisor(
+            application.context,
+            application.store,
+            manager_instance_id="proxy-test",
+        )
+        api = create_api(
+            application,
+            supervisor,
+            client_secret=self.secret,
+            manager_exposure=exposure,
+        )
+        server = create_manager_server(api, exposure)
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+
+        def stop():
+            server.close()
+            thread.join(timeout=5)
+
+        self.addCleanup(stop)
+        return free_port
+
+    def test_visitor_forwarded_by_a_local_proxy_is_not_the_local_credential_holder(self):
+        forwarded = {
+            "Host": "manager.example",
+            "X-Forwarded-For": "203.0.113.9",
+            "X-Forwarded-Host": "manager.example",
+            "X-Forwarded-Port": "443",
+            "X-Forwarded-Proto": "https",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            port = self._serve(directory)
+            refused, _headers, _body = _request(
+                port,
+                "POST",
+                "/v1/recovery-sessions",
+                {
+                    **forwarded,
+                    "Authorization": f"Bearer {self.secret}",
+                    "Content-Type": "application/json",
+                    "Idempotency-Key": "forwarded-visitor",
+                },
+                body=b"{}",
+            )
+            _status, headers, _body = _request(port, "GET", "/v1/health", forwarded)
+
+        self.assertEqual(401, refused)
+        self.assertEqual(
+            "max-age=31536000",
+            headers.get("Strict-Transport-Security"),
+        )
+
+    def test_local_credential_still_works_without_forwarded_headers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            port = self._serve(directory)
+            status, _headers, _body = _request(
+                port,
+                "POST",
+                "/v1/recovery-sessions",
+                {
+                    "Host": "manager.example",
+                    "Authorization": f"Bearer {self.secret}",
+                    "Content-Type": "application/json",
+                    "Idempotency-Key": "local-credential",
+                },
+                body=b"{}",
+            )
+
+        self.assertEqual(200, status)
 
 
 class RecoveryNetworkAssetTests(unittest.TestCase):

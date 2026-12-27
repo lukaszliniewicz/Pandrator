@@ -362,6 +362,25 @@ class ReleaseTrustTests(unittest.TestCase):
             },
         )
 
+    def test_retired_key_signs_nothing_after_its_last_sequence(self):
+        old = Ed25519PrivateKey.generate()
+        new = Ed25519PrivateKey.generate()
+        trust = TrustStore(
+            {"old": _public(old), "new": _public(new)},
+            last_sequences={"old": 14},
+        )
+
+        trust.verify(_signed(old, key_id="old", version="1.0.0", sequence=14))
+        with self.assertRaisesRegex(ValueError, "threshold"):
+            trust.verify(_signed(old, key_id="old", version="1.1.0", sequence=15))
+        trust.verify(_signed(new, key_id="new", version="1.1.0", sequence=15))
+
+    def test_embedded_trust_limits_the_replaced_key_to_its_last_sequence(self):
+        self.assertEqual(
+            {"pandrator-2026-01": 14},
+            TrustStore.embedded().last_sequences,
+        )
+
 
 class ManagerUpdateDiscoveryTests(unittest.TestCase):
     def setUp(self):
@@ -2223,6 +2242,23 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         server = ThreadingHTTPServer(("127.0.0.1", 0), HealthHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
+        # A system proxy that refuses every request, as a company proxy does for
+        # a request it cannot route. The health check must not go through it, and
+        # the Manager's secret must not be sent to it.
+        proxy_requests = []
+
+        class RefusingProxyHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                proxy_requests.append((self.path, self.headers.get("Authorization")))
+                self.send_error(502)
+
+            def log_message(self, format, *args):
+                del format, args
+
+        proxy = ThreadingHTTPServer(("127.0.0.1", 0), RefusingProxyHandler)
+        proxy_thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+        proxy_thread.start()
+        proxy_url = f"http://127.0.0.1:{proxy.server_port}"
         child = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(30)"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -2246,8 +2282,13 @@ class DurableApplicationReleaseTests(unittest.TestCase):
                 handoff_module._wait_for_new_manager(self.layout, payload, secret, owner, timeout=0.1)
             self.assertEqual(received, [])
             self.layout.descriptor.write_text(descriptor.model_dump_json(), encoding="utf-8")
-            handoff_module._wait_for_new_manager(self.layout, payload, secret, owner, timeout=5)
+            with mock.patch.dict(
+                os.environ,
+                {"HTTP_PROXY": proxy_url, "http_proxy": proxy_url, "NO_PROXY": "", "no_proxy": ""},
+            ):
+                handoff_module._wait_for_new_manager(self.layout, payload, secret, owner, timeout=5)
             self.assertEqual(received, [("/v1/health", f"Bearer {secret}")])
+            self.assertEqual(proxy_requests, [])
             self.assertIsNone(child.poll())
         finally:
             if child.poll() is None:
@@ -2256,6 +2297,9 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=5)
+            proxy.shutdown()
+            proxy.server_close()
+            proxy_thread.join(timeout=5)
 
 
 if __name__ == "__main__":

@@ -8,10 +8,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 from urllib.error import URLError
-from urllib.request import urlopen
 
 from ..audio_cpp_packages import unknown_models_message
 from ..context import ManagerContext
+from ..local_http import local_urlopen
 from ..models import (
     ComponentDefinition,
     ComponentInspection,
@@ -428,7 +428,7 @@ class MarkerComponentDriver:
                 message="Service has no assigned endpoint.",
             )
         try:
-            with urlopen(f"{service.endpoint.rstrip('/')}/health", timeout=2) as response:
+            with local_urlopen(f"{service.endpoint.rstrip('/')}/health", timeout=2) as response:
                 state = (
                     HealthState.HEALTHY
                     if 200 <= int(response.status) < 300
