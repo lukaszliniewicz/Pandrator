@@ -92,6 +92,7 @@
     subscribeSpeechPlanEditor
   } from './session-flow';
   import SearchReplaceBar from './SearchReplaceBar.svelte';
+  import { showMatch } from './search-highlight';
   import type { TextReplacement, TextSearchMatch } from './search-replace';
   import { LANGUAGE_OPTIONS } from './settings-fields';
   import {
@@ -2426,6 +2427,19 @@
   async function navigateSearchMatch(match: TextSearchMatch) {
     const item = searchItems[match.itemIndex];
     if (!item || searchLoading) return;
+    if (payload.items.some((row) => row.id === item.id))
+      await showSearchMatch(match);
+    else
+      afterDraft(() => {
+        void showSearchMatch(match).catch((caught) => {
+          error = errorMessage(caught);
+        });
+      });
+  }
+
+  async function showSearchMatch(match: TextSearchMatch) {
+    const item = searchItems[match.itemIndex];
+    if (!item) return;
     if (!payload.items.some((row) => row.id === item.id)) {
       applyLoadResult(
         await generationStore.load({
@@ -2442,33 +2456,32 @@
     }
     if (viewMode !== 'segments') viewMode = 'segments';
     await revealSegment(item.id, 'center');
-    const matchingLayer =
-      searchField === 'spoken' ? textMode === 'speech' : textMode === 'display';
-    if (matchingLayer && !simpleMode)
-      await segmentTable?.editSegmentText(item.id, match);
-    const itemIndex = payload.items.findIndex((row) => row.id === item.id);
-    // Match offsets address the searched field, so prefer the textarea that
-    // renders it. When the display layer shows the other field, fall back to
-    // scrolling to the row without applying foreign offsets.
-    const scopePrefix =
-      searchField === 'spoken' ? 'Spoken override' : 'Script text';
-    const scopedField = document.querySelector<HTMLTextAreaElement>(
-      `[data-generation-search-index="${itemIndex}"][aria-label^="${scopePrefix}"]`
+    const cell = segmentScrollRoot?.querySelector(
+      `tr[data-segment-id="${CSS.escape(item.id)}"] .narrative-cell`
     );
-    const field =
-      scopedField ??
-      document.querySelector<HTMLTextAreaElement>(
-        `[data-generation-search-index="${itemIndex}"]`
-      );
-    field?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    field?.focus({ preventScroll: true });
-    if (scopedField) field?.setSelectionRange(match.start, match.end);
-    else if (!field)
-      document
-        .querySelector<HTMLElement>(
-          `[data-segment-id="${CSS.escape(item.id)}"] .speech-editing-text`
-        )
-        ?.focus({ preventScroll: true });
+    // When the row shows the other text, spoken or written, the words are not
+    // at these places and the row alone is shown.
+    showMatch(
+      cell?.querySelector<HTMLElement>(
+        'textarea.segment-text, .speech-editing-text, .passage-text'
+      ),
+      match,
+      editableTexts[match.itemIndex].slice(match.start, match.end)
+    );
+  }
+
+  /** Open the found words for editing, in the text that was searched. */
+  async function editSearchMatch(match: TextSearchMatch) {
+    const item = searchItems[match.itemIndex];
+    if (!item || searchLoading) return;
+    await navigateSearchMatch(match);
+    const layer = searchField === 'spoken' ? 'speech' : 'display';
+    if (layer !== textMode) {
+      changeTextMode(layer);
+      await editQueue.settle();
+      await tick();
+    }
+    if (layer === textMode) await segmentTable?.editSegmentText(item.id, match);
   }
 
   function openSearch() {
@@ -3732,6 +3745,7 @@
             texts={editableTexts}
             onreplace={applySearchReplacements}
             onnavigate={navigateSearchMatch}
+            onedit={simpleMode ? undefined : editSearchMatch}
             disabled={searchLoading ||
               loading ||
               inspectorDirty ||

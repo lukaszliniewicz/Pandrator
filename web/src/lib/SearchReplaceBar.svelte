@@ -8,7 +8,8 @@
     Search,
     WholeWord
   } from '@lucide/svelte';
-  import { tick, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
+  import { clearShownMatch } from './search-highlight';
   import {
     findTextMatches,
     replacementsForMatches,
@@ -20,6 +21,7 @@
     texts,
     onreplace,
     onnavigate,
+    onedit,
     onactivate,
     disabled = false,
     readOnly = false,
@@ -35,7 +37,10 @@
   }: {
     texts: string[];
     onreplace: (updates: TextReplacement[]) => void | Promise<void>;
+    /** Show a match. The focus stays here, so that Enter goes on to the next. */
     onnavigate?: (match: TextSearchMatch) => void | Promise<void>;
+    /** Open the text at a match for editing. */
+    onedit?: (match: TextSearchMatch) => void | Promise<void>;
     onactivate?: () => void | Promise<void>;
     disabled?: boolean;
     readOnly?: boolean;
@@ -58,6 +63,8 @@
   let matchCase = $state(false);
   let wholeWord = $state(false);
   let activeIndex = $state(0);
+  // Whether the active match has been shown: the first step goes to it.
+  let shown = false;
   let replacing = $state(false);
   let error = $state('');
   let findInput: HTMLInputElement | undefined = $state();
@@ -76,10 +83,7 @@
   $effect(() => {
     void searchScope;
     void showScopeSelector;
-    untrack(() => {
-      activeIndex = 0;
-      error = '';
-    });
+    untrack(resetSearchPosition);
   });
 
   const matches = $derived(
@@ -97,8 +101,11 @@
 
   function resetSearchPosition() {
     activeIndex = 0;
+    shown = false;
     error = '';
+    clearShownMatch();
   }
+  onDestroy(clearShownMatch);
 
   async function activate() {
     await onactivate?.();
@@ -106,7 +113,11 @@
 
   async function navigate(step: number) {
     if (searching || !matches.length) return;
-    activeIndex = (currentIndex + step + matches.length) % matches.length;
+    activeIndex =
+      !shown && step > 0
+        ? currentIndex
+        : (currentIndex + step + matches.length) % matches.length;
+    shown = true;
     await onnavigate?.(matches[activeIndex]);
   }
 
@@ -114,6 +125,11 @@
     if (event.key === 'Escape') {
       event.preventDefault();
       onclose?.();
+      return;
+    }
+    if (event.key === 'F2' && onedit) {
+      event.preventDefault();
+      if (!searching && !disabled && currentMatch) void onedit(currentMatch);
       return;
     }
     if (event.key !== 'Enter') return;
@@ -175,6 +191,8 @@
       }}
       onkeydown={searchKeydown}
       placeholder="Find"
+      title={`Enter shows the next match, Shift+Enter the one before.${onedit ? ' F2 opens it for editing.' : ''}`}
+      aria-keyshortcuts={onedit ? 'Enter Shift+Enter F2' : 'Enter Shift+Enter'}
       aria-label={`Find in ${label}`}
     />
     <span class="count" aria-live="polite"

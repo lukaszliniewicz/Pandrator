@@ -12,7 +12,7 @@
   import { sessionApi, sourceApi } from './domain-api';
   import type { SourceAsset } from './api-models';
   import SearchReplaceBar from './SearchReplaceBar.svelte';
-  import type { TextSearchMatch } from './search-replace';
+  import { editMatch, showMatch } from './search-highlight';
   import { modalFocus } from './modal-focus';
   import { untrack } from 'svelte';
   import { appState } from './app-state.svelte';
@@ -109,11 +109,6 @@
       mode = 'upload';
     previousRole = nextRole;
   });
-
-  function navigatePastedText(match: TextSearchMatch) {
-    pastedTextArea?.focus();
-    pastedTextArea?.setSelectionRange(match.start, match.end);
-  }
 
   const choices = [
     {
@@ -373,7 +368,8 @@
             onreplace={(updates) => {
               if (updates[0]) pastedText = updates[0].text;
             }}
-            onnavigate={navigatePastedText}
+            onnavigate={(match) => showMatch(pastedTextArea, match)}
+            onedit={(match) => editMatch(pastedTextArea, match)}
             label="pasted source"
           />
         </div>

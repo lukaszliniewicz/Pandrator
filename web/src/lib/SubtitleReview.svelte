@@ -61,6 +61,7 @@
   import SubtitleEvidencePanel from './SubtitleEvidencePanel.svelte';
   import TextDiff from './TextDiff.svelte';
   import SearchReplaceBar from './SearchReplaceBar.svelte';
+  import { editMatch, showMatch } from './search-highlight';
   import type { TextReplacement, TextSearchMatch } from './search-replace';
   import { createSubtitleReviewIndex } from './subtitle-review-index';
   import { findCueTimingOverlaps } from './subtitle-timing';
@@ -942,8 +943,8 @@
     }
   }
 
-  async function navigateSearchMatch(match: TextSearchMatch) {
-    toolsOpen = false;
+  /** Bring the row of a match into view and return its text field. */
+  async function searchMatchField(match: TextSearchMatch) {
     if (diffView) diffView = false;
     if (changedOnly) changedOnly = false;
     timingOnly = false;
@@ -957,12 +958,20 @@
       : -1;
     if (targetRow >= 0) pageIndex = Math.floor(targetRow / PAGE_SIZE);
     await tick();
-    const field = document.querySelector<HTMLTextAreaElement>(
+    return document.querySelector<HTMLTextAreaElement>(
       `[data-subtitle-search-index="${match.itemIndex}"]`
     );
-    field?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    field?.focus({ preventScroll: true });
-    field?.setSelectionRange(match.start, match.end);
+  }
+
+  async function navigateSearchMatch(match: TextSearchMatch) {
+    // On a narrow screen the tools cover the rows.
+    if (window.matchMedia('(max-width: 900px)').matches) toolsOpen = false;
+    showMatch(await searchMatchField(match), match);
+  }
+
+  async function editSearchMatch(match: TextSearchMatch) {
+    toolsOpen = false;
+    editMatch(await searchMatchField(match), match);
   }
   function stopCuePreview(pause = false) {
     if (cuePreviewFrame !== null) window.cancelAnimationFrame(cuePreviewFrame);
@@ -1542,6 +1551,7 @@
           disabled={saving || readOnlyVersion}
           onreplace={applySearchReplacements}
           onnavigate={navigateSearchMatch}
+          onedit={editSearchMatch}
           label={`${editStage.replaceAll('_', ' ')} segments`}
         />{/if}
     </div>

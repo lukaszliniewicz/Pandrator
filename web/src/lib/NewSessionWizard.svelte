@@ -23,7 +23,7 @@
   import { appState } from './app-state.svelte';
   import { LANGUAGE_OPTIONS } from './settings-fields';
   import SearchReplaceBar from './SearchReplaceBar.svelte';
-  import type { TextSearchMatch } from './search-replace';
+  import { editMatch, showMatch } from './search-highlight';
   import { modalFocus } from './modal-focus';
   import LanguagePicker from './LanguagePicker.svelte';
   import { translationLanguageName } from './translation-project-display';
@@ -115,11 +115,6 @@
   let creationRequest: { signature: string; key: string } | null = null;
   let duplicateFromServer = $state<SessionRecord | null>(null);
   let pastedTextArea = $state<HTMLTextAreaElement>();
-
-  function navigatePastedText(match: TextSearchMatch) {
-    pastedTextArea?.focus();
-    pastedTextArea?.setSelectionRange(match.start, match.end);
-  }
 
   const duplicateSession = $derived(
     appState.sessions.find(
@@ -666,7 +661,8 @@
               onreplace={(updates) => {
                 if (updates[0]) pastedText = updates[0].text;
               }}
-              onnavigate={navigatePastedText}
+              onnavigate={(match) => showMatch(pastedTextArea, match)}
+              onedit={(match) => editMatch(pastedTextArea, match)}
               label="pasted source"
             />
           </div>
