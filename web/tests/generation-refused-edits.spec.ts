@@ -68,6 +68,33 @@ test('a refused edit names its segment and can be tried again or dropped', async
   await expect(page.getByTestId('generation-start-dialog')).toBeVisible();
 });
 
+test('a refused edit does not silently replace a newer one', async ({
+  page
+}) => {
+  const server = await openGeneration(page, 5);
+  await showGenerationTextLayer(page, 'display');
+  await page.getByLabel(/^(Subtitle text|Text) for segment 4$/).dblclick();
+  const field = page.getByLabel('Script text for segment 4', { exact: true });
+  server.refuse = true;
+  await field.fill('My words.');
+  await field.blur();
+  const notice = page
+    .getByRole('alert')
+    .filter({ hasText: 'Segment 4 was not saved.' });
+  await expect(notice).toBeVisible();
+
+  server.refuse = false;
+  server.rows[3].revision = 9;
+  server.rows[3].text = 'Their words.';
+  const again = notice.getByRole('button', { name: 'Try again' });
+  await again.click();
+  await expect(notice).toContainText('It now reads “Their words.”');
+  expect(server.rows[3].text).toBe('Their words.');
+  await again.click();
+  await expect(notice).toHaveCount(0);
+  expect(server.rows[3].text).toBe('My words.');
+});
+
 test('leaving with a refused edit asks once', async ({ page }) => {
   const server = await openGeneration(page, 5);
   server.refuse = true;

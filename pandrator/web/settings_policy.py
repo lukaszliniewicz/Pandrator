@@ -933,10 +933,10 @@ def clamp_mix_levels(value: dict[str, Any]) -> dict[str, Any]:
             continue
         try:
             level = float(stored)
-        except (TypeError, ValueError):
+        except (OverflowError, TypeError, ValueError):
             level = math.nan
         if not math.isfinite(level):
-            del result[key]
+            result[key] = BUILTIN_DEFAULTS["output"][key]
         elif not lowest <= level <= highest:
             result[key] = min(highest, max(lowest, level))
         elif isinstance(stored, (bool, str)):

@@ -534,7 +534,7 @@ test('Rebuild asks before it touches the cuts and keeps them on request', async 
   await expect(page.getByText(/Your cuts were kept/)).toBeVisible();
   await expect(cuts).toHaveCount(1);
   expect(server.requests.map((item) => item.path)).toEqual(['', '/prepare']);
-  expect(server.requests[1].body).toEqual({ force: true });
+  expect(server.requests[1].body).toEqual({ force: true, keep_cuts: true });
 
   server.otherRecording = true;
   await button(page, 'Rebuild').click();

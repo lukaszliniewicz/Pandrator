@@ -86,8 +86,9 @@ export const mediaEditApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         force,
-        // A server from before this field refuses it, and keeping is the default.
-        ...(keepCuts ? {} : { keep_cuts: false })
+        // Said whenever a plan is made anew: a server from before this field
+        // would drop the cuts, and refuses the request instead.
+        ...(force ? { keep_cuts: keepCuts } : {})
       })
     }),
   update: (

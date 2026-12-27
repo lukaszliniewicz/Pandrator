@@ -254,8 +254,9 @@ def register_media_edit_tools(
     ) -> dict[str, Any]:
         """Prepare the media-edit plan for a session, or refresh it with ``force``.
 
-        A refresh keeps the cuts while the recording is the same. To begin again
-        without cuts, set the keep ranges to the whole recording.
+        A refresh keeps the cuts while the recording is the same; Pandrator
+        before 0.21.1 drops them. To begin again without cuts, set the keep
+        ranges to the whole recording.
         """
 
         return _call_with_validated_input(

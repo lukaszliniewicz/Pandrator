@@ -638,19 +638,32 @@ class SettingsApiTests(unittest.TestCase):
             session.add(SessionSetting(
                 session_id=session_id,
                 section="output",
-                value_json={"mix_voice_lufs": "-18", "mix_source_gain_db": "loud"},
+                value_json={
+                    "mix_voice_lufs": "-18",
+                    "mix_source_gain_db": "loud",
+                    "mix_voice_gain_db": 10**400,
+                },
+                revision=1,
+            ))
+            # The mix used 0 dB for what it could not read, not this level.
+            session.add(WorkspaceSetting(
+                workspace_id=initial_personal_workspace(session).id,
+                key="defaults.output",
+                value_json={"mix_source_gain_db": 12},
                 revision=1,
             ))
         url = f"/api/v1/sessions/{session_id}/settings/output"
         loaded = self.client.get(url, headers=self.headers).get_json()
-        self.assertEqual({"mix_voice_lufs": -18}, loaded["override"])
+        kept = {"mix_voice_lufs": -18, "mix_source_gain_db": 0, "mix_voice_gain_db": 0}
+        self.assertEqual(kept, loaded["override"])
+        self.assertEqual(0, loaded["effective"]["mix_source_gain_db"])
         saved = self.client.patch(
             url,
             json={"value": {"title": "After"}},
             headers={**self.headers, "If-Match": '"1"'},
         )
         self.assertEqual(200, saved.status_code, saved.get_json())
-        self.assertEqual({"mix_voice_lufs": -18, "title": "After"}, saved.get_json()["override"])
+        self.assertEqual({**kept, "title": "After"}, saved.get_json()["override"])
 
     def test_output_defaults_must_be_an_object(self):
         for value in ([], "loud", 3):

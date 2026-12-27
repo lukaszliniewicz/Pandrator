@@ -697,6 +697,8 @@
   type FailedEdit = {
     item: GenerationSegment;
     changes: GenerationSegmentChanges;
+    /** The stored values that the person saw when these changes were refused. */
+    seen: Record<string, unknown>;
     message: string;
   };
   let failedEdits = $state.raw<FailedEdit[]>([]);
@@ -1417,15 +1419,25 @@
     item: GenerationSegment,
     changes: GenerationSegmentChanges
   ) {
+    const account = appState.identityKey;
     let all = changes;
+    let seen: Record<string, unknown> = {};
     try {
       const updated = await editQueue.save(item.id, async (currentId) => {
         // What an earlier save of this segment could not store goes along.
-        all = { ...failedEdit(currentId)?.changes, ...changes };
+        const earlier = failedEdit(currentId);
+        all = { ...earlier?.changes, ...changes };
         try {
+          if (appState.identityKey !== account)
+            throw new Error(
+              'Somebody else has signed in to Pandrator in this browser.'
+            );
           const current = currentSegment(item, currentId);
+          seen = storedValues(current ?? item, all);
           if (!current)
             throw new Error('Refresh the page before saving this edit.');
+          const overtaken = earlier && changedElsewhere(earlier, all, seen);
+          if (overtaken) throw new Error(overtaken);
           return await performSegmentPatch(current, all);
         } catch (caught) {
           throw new Error(
@@ -1439,7 +1451,7 @@
     } catch (caught) {
       const message = errorMessage(caught);
       forgetFailedEdit(item.id);
-      failedEdits = [...failedEdits, { item, changes: all, message }];
+      failedEdits = [...failedEdits, { item, changes: all, seen, message }];
       error = message;
     }
   }
@@ -1455,6 +1467,42 @@
     if (loaded && saved)
       return saved.revision > loaded.revision ? saved : loaded;
     return loaded ?? saved ?? (currentId === item.id ? item : undefined);
+  }
+
+  function storedValues(
+    row: GenerationSegment,
+    changes: GenerationSegmentChanges
+  ): Record<string, unknown> {
+    const stored: Record<string, unknown> = { ...row };
+    return Object.fromEntries(
+      Object.keys(changes).map((field) => [field, stored[field]])
+    );
+  }
+
+  /**
+   * A refused change is sent again on top of the newest revision, which would
+   * silently replace what somebody else stored meanwhile. Say so once.
+   */
+  function changedElsewhere(
+    earlier: FailedEdit,
+    changes: GenerationSegmentChanges,
+    stored: Record<string, unknown>
+  ) {
+    const wanted: Record<string, unknown> = changes;
+    const same = (one: unknown, other: unknown) =>
+      JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
+    const field = Object.keys(earlier.changes).find(
+      (name) =>
+        !same(stored[name], earlier.seen[name]) &&
+        !same(stored[name], wanted[name])
+    );
+    if (!field) return '';
+    const text = stored[field];
+    const now =
+      typeof text === 'string'
+        ? ` It now reads “${text.length > 120 ? `${text.slice(0, 120)}…` : text}”.`
+        : '';
+    return `It was changed elsewhere in the meantime.${now} Try again to replace that with your change.`;
   }
 
   function failedEdit(id: string) {
