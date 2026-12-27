@@ -37,6 +37,7 @@
   import AudioCppModelDetails from './AudioCppModelDetails.svelte';
   import LocalModelPicker from './LocalModelPicker.svelte';
   import SettingField from './SettingField.svelte';
+  import ChoiceDialog from './ChoiceDialog.svelte';
   import SubtitleLimitsSummary from './SubtitleLimitsSummary.svelte';
   import TtsServiceSelect from './TtsServiceSelect.svelte';
   import { settingApplies } from './settings-fields';
@@ -70,6 +71,7 @@
   let override = $state<Record<string, unknown>>({});
   let advanced = $state(false);
   let saving = $state(false);
+  let confirmReset = $state(false);
   let message = $state('');
   let audiobook = $state(false);
   let narrationSettings = $state<{
@@ -847,6 +849,7 @@
     }
   }
   async function reset() {
+    confirmReset = false;
     saving = true;
     message = '';
     try {
@@ -908,6 +911,12 @@
   load();
 </script>
 
+{#if confirmReset}<ChoiceDialog
+    title="Go back to the default settings?"
+    description="Every setting of this section is replaced by the workspace defaults for this project. You cannot undo this."
+    oncancel={() => (confirmReset = false)}
+    choices={[{ label: 'Revert to defaults', primary: true, onselect: reset }]}
+  />{/if}
 {#snippet modelDetailStatus()}
   {#if section === 'tts' && audioCpp && selectedModel}
     {#if modelDetailLoading}
@@ -934,7 +943,7 @@
       href="/providers?tab=speech&speech=external"
       class="tool"><ExternalLink size={14} /> Speech services</a
     >{/if}<button
-    onclick={reset}
+    onclick={() => (confirmReset = true)}
     disabled={!payload || saving || !Object.keys(override).length}
     class="tool"><RotateCcw size={14} /> Revert to defaults</button
   ><button

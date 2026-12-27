@@ -570,6 +570,64 @@ class SettingsApiTests(unittest.TestCase):
         )
         self.assertEqual(422, rejected.status_code, rejected.get_json())
 
+    def test_mix_levels_outside_their_range_are_refused(self):
+        session_id = self.client.post(
+            "/api/v1/sessions",
+            json={"name": "Mix levels", "workflow_kind": "voiceover"},
+            headers=self.headers,
+        ).get_json()["id"]
+        session_url = f"/api/v1/sessions/{session_id}/settings/output"
+        for send, url in (
+            (self.client.put, session_url),
+            (self.client.patch, session_url),
+            (self.client.put, "/api/v1/settings/defaults.output"),
+        ):
+            for value in (18, -31, "-18", True):
+                with self.subTest(method=send.__name__, url=url, value=value):
+                    refused = send(
+                        url,
+                        json={"value": {"mix_voice_lufs": value}},
+                        headers={**self.headers, "If-Match": '"0"'},
+                    )
+                    self.assertEqual(422, refused.status_code, refused.get_json())
+                    self.assertIn("from -30 to -8", refused.get_data(as_text=True))
+
+    def test_mix_levels_stored_outside_their_range_load_in_range_and_can_be_saved(self):
+        session_id = self.client.post(
+            "/api/v1/sessions",
+            json={"name": "Old mix levels", "workflow_kind": "audiobook"},
+            headers=self.headers,
+        ).get_json()["id"]
+        database = self.app.extensions["pandrator"]["database"]
+        with database.session() as session:
+            session.add(SessionSetting(
+                session_id=session_id,
+                section="output",
+                value_json={"mix_voice_lufs": 18, "title": "Before"},
+                revision=1,
+            ))
+            session.add(WorkspaceSetting(
+                workspace_id=initial_personal_workspace(session).id,
+                key="defaults.output",
+                value_json={"mix_source_gain_db": 40},
+                revision=1,
+            ))
+        url = f"/api/v1/sessions/{session_id}/settings/output"
+        loaded = self.client.get(url, headers=self.headers).get_json()
+        self.assertEqual(-8, loaded["override"]["mix_voice_lufs"])
+        self.assertEqual(-8, loaded["effective"]["mix_voice_lufs"])
+        self.assertEqual(12, loaded["effective"]["mix_source_gain_db"])
+        defaults = self.client.get("/api/v1/defaults/output", headers=self.headers).get_json()
+        self.assertEqual(12, defaults["value"]["mix_source_gain_db"])
+
+        saved = self.client.patch(
+            url,
+            json={"value": {"title": "After"}},
+            headers={**self.headers, "If-Match": '"1"'},
+        )
+        self.assertEqual(200, saved.status_code, saved.get_json())
+        self.assertEqual("After", saved.get_json()["override"]["title"])
+
     def test_session_settings_patch_aliases_nested_values_and_literal_null(self):
         session_id = self.client.post(
             "/api/v1/sessions",

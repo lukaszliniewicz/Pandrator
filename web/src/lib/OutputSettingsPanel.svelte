@@ -20,6 +20,7 @@
   } from './api-models';
   import ArtifactPreview from './ArtifactPreview.svelte';
   import BookOutputSettings from './BookOutputSettings.svelte';
+  import ChoiceDialog from './ChoiceDialog.svelte';
   import { artifactFilename } from './artifact-display';
   import { onDestroy } from 'svelte';
   import { appState } from './app-state.svelte';
@@ -57,6 +58,7 @@
   let previewAttempt = 0;
   let previewController: AbortController | undefined;
   let busy = $state(false);
+  let confirmRevert = $state(false);
   let message = $state('');
   let error = $state('');
 
@@ -103,6 +105,23 @@
     (draft = { ...draft, [key]: next });
   const setAudio = (key: string, next: unknown) =>
     (audioDraft = { ...audioDraft, [key]: next });
+  /**
+   * Take a level when it is complete. While somebody types -18, the field reads
+   * as empty after the minus sign, and taking that as a value would write over
+   * the sign. Some browsers report such a partial value as a change already.
+   */
+  function commitLevel(event: Event, key: string) {
+    const field = event.currentTarget as HTMLInputElement;
+    const typed = field.valueAsNumber;
+    if (Number.isNaN(typed)) return;
+    set(key, Math.min(Number(field.max), Math.max(Number(field.min), typed)));
+    field.value = String(value(key));
+  }
+  /** An emptied field goes back to the level that is stored. */
+  function restoreLevel(event: Event, key: string) {
+    const field = event.currentTarget as HTMLInputElement;
+    if (field.value === '') field.value = String(value(key));
+  }
   const exportMode = $derived(
     String(value('export_mode', subtitleWorkspace ? 'subtitles' : 'media'))
   );
@@ -222,6 +241,14 @@
     );
   }
 
+  // The project's stored settings without the ones named. What this panel does
+  // not show (silences, fades, checks) must stay when the shown ones go.
+  function without(stored: SettingsPayload | null, keys: Iterable<string>) {
+    const rest = { ...(stored?.override ?? {}) };
+    for (const key of keys) delete rest[key];
+    return rest;
+  }
+
   $effect(() => {
     if (!settings || !audioSettings) return;
     onExportProfileChanged?.({
@@ -270,14 +297,14 @@
     try {
       const cleanedOutput = sanitizeOutput(nextDraft);
       const cleanedAudio = sanitizeAudio(nextAudioDraft);
-      settings = await sessionApi.saveSettings(
+      settings = await sessionApi.patchSettings(
         sessionId,
         'output',
         settings!.revision,
         cleanedOutput
       );
       if (!audiobookWorkspace && !subtitleWorkspace) {
-        audioSettings = await sessionApi.saveSettings(
+        audioSettings = await sessionApi.patchSettings(
           sessionId,
           'audio',
           audioSettings!.revision,
@@ -297,6 +324,36 @@
       error = errorMessage(caught);
       if (rethrow) throw caught;
       return null;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function revertToDefaults() {
+    confirmRevert = false;
+    busy = true;
+    error = '';
+    message = '';
+    try {
+      settings = await sessionApi.saveSettings(
+        sessionId,
+        'output',
+        settings!.revision,
+        without(settings, applicableOutputKeys())
+      );
+      draft = sanitizeOutput({ ...settings.override });
+      if (!audiobookWorkspace && !subtitleWorkspace) {
+        audioSettings = await sessionApi.saveSettings(
+          sessionId,
+          'audio',
+          audioSettings!.revision,
+          without(audioSettings, audioSyncKeys)
+        );
+        audioDraft = sanitizeAudio({ ...audioSettings.override });
+      }
+      message = 'Reverted to the default output settings.';
+    } catch (caught) {
+      error = errorMessage(caught);
     } finally {
       busy = false;
     }
@@ -480,11 +537,12 @@
           audioDefaults.workspace_id
         );
       }
-      const retained = Object.fromEntries(
-        Object.entries(sanitizeOutput(draft)).filter(
-          ([key]) => !Object.prototype.hasOwnProperty.call(promoted, key)
-        )
-      );
+      const retained = {
+        ...without(settings, Object.keys(promoted)),
+        ...('cover_artifact_id' in draft
+          ? { cover_artifact_id: draft.cover_artifact_id }
+          : {})
+      };
       settings = await sessionApi.saveSettings(
         sessionId,
         'output',
@@ -496,11 +554,11 @@
           sessionId,
           'audio',
           audioSettings!.revision,
-          {}
+          without(audioSettings, Object.keys(sanitizeAudio(audioDraft)))
         );
       }
       draft = sanitizeOutput({ ...settings.override });
-      audioDraft = {};
+      audioDraft = sanitizeAudio({ ...audioSettings!.override });
       message = 'Saved as workspace defaults for compatible outputs.';
     } catch (caught) {
       error = errorMessage(caught);
@@ -551,6 +609,15 @@
   load().catch((caught) => (error = errorMessage(caught)));
 </script>
 
+{#if confirmRevert}<ChoiceDialog
+    title="Go back to the default output settings?"
+    description="The settings on this page are replaced by the defaults, titles and cover included. You cannot undo this."
+    oncancel={() => (confirmRevert = false)}
+    choices={[
+      { label: 'Revert to defaults', primary: true, onselect: revertToDefaults }
+    ]}
+  />{/if}
+
 <section class="surface rounded-2xl p-5">
   <div class="flex flex-wrap items-start justify-between gap-4">
     <div>
@@ -573,12 +640,8 @@
     </div>
     <div class="flex flex-wrap gap-2">
       <button
-        title="Replace this project’s output profile with the application defaults."
-        onclick={() => {
-          draft = {};
-          audioDraft = {};
-          save({}, {});
-        }}
+        title="Replace this project’s output settings with the defaults."
+        onclick={() => (confirmRevert = true)}
         disabled={busy ||
           (!Object.keys(draft).length && !Object.keys(audioDraft).length)}
         class="tool"><RotateCcw size={15} /> Revert to defaults</button
@@ -979,11 +1042,8 @@
                   max="12"
                   step="0.5"
                   value={Number(value('mix_source_gain_db', 0))}
-                  oninput={(event) =>
-                    set(
-                      'mix_source_gain_db',
-                      Number(event.currentTarget.value)
-                    )}
+                  onchange={(event) => commitLevel(event, 'mix_source_gain_db')}
+                  onblur={(event) => restoreLevel(event, 'mix_source_gain_db')}
                   class="field"
                 /></label
               >
@@ -994,8 +1054,8 @@
                   max="12"
                   step="0.5"
                   value={Number(value('mix_voice_gain_db', 0))}
-                  oninput={(event) =>
-                    set('mix_voice_gain_db', Number(event.currentTarget.value))}
+                  onchange={(event) => commitLevel(event, 'mix_voice_gain_db')}
+                  onblur={(event) => restoreLevel(event, 'mix_voice_gain_db')}
                   class="field"
                 /></label
               >
@@ -1021,8 +1081,8 @@
                   max="-8"
                   step="0.5"
                   value={Number(value('mix_voice_lufs', -16))}
-                  oninput={(event) =>
-                    set('mix_voice_lufs', Number(event.currentTarget.value))}
+                  onchange={(event) => commitLevel(event, 'mix_voice_lufs')}
+                  onblur={(event) => restoreLevel(event, 'mix_voice_lufs')}
                   class="field"
                 /></label
               >
@@ -1032,8 +1092,8 @@
                   min="1"
                   max="2000"
                   value={Number(value('mix_attack_ms', 25))}
-                  oninput={(event) =>
-                    set('mix_attack_ms', Number(event.currentTarget.value))}
+                  onchange={(event) => commitLevel(event, 'mix_attack_ms')}
+                  onblur={(event) => restoreLevel(event, 'mix_attack_ms')}
                   class="field"
                 /></label
               >
@@ -1043,8 +1103,8 @@
                   min="10"
                   max="5000"
                   value={Number(value('mix_release_ms', 350))}
-                  oninput={(event) =>
-                    set('mix_release_ms', Number(event.currentTarget.value))}
+                  onchange={(event) => commitLevel(event, 'mix_release_ms')}
+                  onblur={(event) => restoreLevel(event, 'mix_release_ms')}
                   class="field"
                 /></label
               >

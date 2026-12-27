@@ -307,7 +307,7 @@ test('Create export saves the visible burned-subtitle selection before submittin
   );
   page.on('request', (request) => {
     if (
-      request.method() === 'PUT' &&
+      request.method() === 'PATCH' &&
       request.url().endsWith(`/sessions/${session.id}/settings/output`)
     )
       requests.push('save');
@@ -479,7 +479,7 @@ test('Create export keeps the selected audio version when saved effective defaul
   await page.route(
     `**/api/v1/sessions/${session.id}/settings/output`,
     async (route) => {
-      if (route.request().method() !== 'PUT') {
+      if (route.request().method() !== 'PATCH') {
         await route.fallback();
         return;
       }
@@ -1292,7 +1292,7 @@ test('Create export sends an explicit voiceover-only contract when no source is 
   await page.route(
     `**/api/v1/sessions/${session.id}/settings/output`,
     async (route) => {
-      if (route.request().method() !== 'PUT') {
+      if (route.request().method() !== 'PATCH') {
         await route.fallback();
         return;
       }

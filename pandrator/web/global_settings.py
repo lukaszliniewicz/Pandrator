@@ -41,9 +41,11 @@ from .settings_identity import (
 from .settings_policy import (
     BUILTIN_DEFAULTS,
     SETTING_SECTIONS,
+    clamp_mix_levels,
     split_legacy_stt_settings,
     validate_audio_pause_settings,
     validate_dialogue_flow_setting,
+    validate_mix_levels,
     validate_stt_replacement,
     validate_tts_retry_settings,
     validate_voiceover_repair_settings,
@@ -103,6 +105,8 @@ class GlobalSettingsService:
             revision = record.revision if record else 0
             if section == "stt":
                 value, _ = split_legacy_stt_settings(value, reject_conflicts=False)
+            elif section == "output":
+                value = clamp_mix_levels(value)
             elif section == "subtitles":
                 legacy = workspace_setting_in_workspace(
                     session, actual_workspace_id, "defaults.stt"
@@ -279,6 +283,8 @@ class GlobalSettingsService:
                 )
             if setting_key == "defaults.audio":
                 validate_audio_pause_settings(prepared_value)
+            if setting_key == "defaults.output":
+                validate_mix_levels(prepared_value)
             if setting_key == "defaults.source_cleaning":
                 validate_source_narration_settings(prepared_value)
             if setting_key == "defaults.text":
