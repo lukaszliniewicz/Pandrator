@@ -38,7 +38,17 @@ LEGACY_DATA_PATHS: tuple[tuple[str, str], ...] = (
     ("secrets.json", "secrets.json"),
     (".flask-secret", ".flask-secret"),
     ("migration-web-v1.json", "migration-web-v1.json"),
+    ("tts_voices", "tts_voices"),
+    ("pandrator_settings.json", "pandrator_settings.json"),
+    ("xtts2_api/xtts_models", "models/xtts"),
 )
+# Folders inside a listed source that are downloaded again on demand, so they
+# are not worth copying: the stock XTTS v2 model is about 2 GB.
+LEGACY_DATA_EXCLUDED_NAMES: dict[str, frozenset[str]] = {
+    "xtts2_api/xtts_models": frozenset(
+        {"tts_models--multilingual--multi-dataset--xtts_v2"}
+    ),
+}
 LEGACY_DATA_TOP_LEVEL_NAMES = frozenset(
     Path(source).parts[0] for source, _destination in LEGACY_DATA_PATHS
 )
@@ -124,7 +134,10 @@ def stat_mode(value: int) -> int:
     return value & 0o170700
 
 
-def _inspect_tree(path: Path) -> tuple[int, int, str]:
+def _inspect_tree(
+    path: Path,
+    excluded: frozenset[str] = frozenset(),
+) -> tuple[int, int, str]:
     if _is_link_or_junction(path):
         raise ManagerError(
             "unsafe_legacy_data",
@@ -154,6 +167,8 @@ def _inspect_tree(path: Path) -> tuple[int, int, str]:
                     {"path": str(selected)},
                     409,
                 )
+        if current == path:
+            names[:] = [name for name in names if name not in excluded]
         for name in filenames:
             selected = current / name
             relative = selected.relative_to(path).as_posix()
@@ -205,7 +220,10 @@ def legacy_data_inventory(layout: WorkspaceLayout) -> LegacyDataInventory:
                     {"path": str(destination)},
                     500,
                 )
-            size_bytes, file_count, revision_digest = _inspect_tree(source)
+            size_bytes, file_count, revision_digest = _inspect_tree(
+                source,
+                LEGACY_DATA_EXCLUDED_NAMES.get(source_name, frozenset()),
+            )
             items.append(
                 LegacyDataItem(
                     source=source,
@@ -352,6 +370,39 @@ def _conflict_destination(
     return base.with_name(f"{base.name}.legacy-{digest}")
 
 
+def _item_files(item: LegacyDataItem) -> list[tuple[Path, Path]]:
+    """The (source, relative) files one inventory item copies, without excluded folders."""
+
+    if item.source.is_file():
+        return [(item.source, Path())]
+    excluded = LEGACY_DATA_EXCLUDED_NAMES.get(item.relative_name, frozenset())
+    files: list[tuple[Path, Path]] = []
+    for directory, names, filenames in os.walk(
+        item.source,
+        followlinks=False,
+    ):
+        current = Path(directory)
+        if current == item.source:
+            names[:] = [name for name in names if name not in excluded]
+        for name in filenames:
+            source = current / name
+            files.append((source, source.relative_to(item.source)))
+    return files
+
+
+def legacy_item_copied(layout: WorkspaceLayout, item: LegacyDataItem) -> bool:
+    """True when every file of ``item`` already has an equal copy in ``layout.data``."""
+
+    destination = item.destination.resolve(strict=False)
+    if not layout.contains(layout.data, destination):
+        return False
+    for source, relative in _item_files(item):
+        copy = destination if item.source.is_file() else destination / relative
+        if not copy.is_file() or not _same_file(source, copy):
+            return False
+    return True
+
+
 def reconcile_legacy_data(
     layout: WorkspaceLayout,
     *,
@@ -366,20 +417,7 @@ def reconcile_legacy_data(
     conflicts: list[dict[str, str]] = []
     try:
         for item in selected.items:
-            files: list[tuple[Path, Path]] = []
-            if item.source.is_file():
-                files.append((item.source, Path()))
-            else:
-                for directory, _names, filenames in os.walk(
-                    item.source,
-                    followlinks=False,
-                ):
-                    current = Path(directory)
-                    for name in filenames:
-                        source = current / name
-                        relative = source.relative_to(item.source)
-                        files.append((source, relative))
-            for source, relative in files:
+            for source, relative in _item_files(item):
                 if _is_link_or_junction(source):
                     raise ManagerError(
                         "unsafe_legacy_data",

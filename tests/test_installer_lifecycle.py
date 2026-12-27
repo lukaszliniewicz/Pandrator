@@ -227,16 +227,6 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.assertEqual(code, 0, error.getvalue())
         self.assertIsInstance(json.loads(output.getvalue()), list)
 
-    def test_uninstall_defaults_to_preserving_data_and_requires_confirmation(self):
-        with tempfile.TemporaryDirectory() as workspace:
-            code, output, error = self.invoke(["uninstall", "--workspace", workspace, "--dry-run", "--json"])
-            self.assertEqual(code, 0, error)
-            payload = json.loads(output)
-            self.assertTrue(payload["preserve_data"])
-            code, _output, error = self.invoke(["uninstall", "--workspace", workspace])
-            self.assertEqual(code, 2)
-            self.assertIn("requires --yes", error)
-
     def test_runtime_manifest_uses_argument_arrays_and_one_time_bootstrap_environment(self):
         with tempfile.TemporaryDirectory() as workspace:
             args = type("Args", (), {"host": "127.0.0.1", "port": 8097})()

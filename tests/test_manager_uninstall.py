@@ -19,10 +19,13 @@ from pandrator_manager.client import ManagerClient, ProductUninstalled
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.errors import ManagerError
 from pandrator_manager.launcher import install_stable_launcher
+from pandrator_manager.legacy_data import reconcile_legacy_data
 from pandrator_manager.models import (
+    DesiredComponentState,
     HealthResult,
     HealthState,
     ManagedService,
+    OperationKind,
     OperationState,
     TaskState,
 )
@@ -1079,6 +1082,136 @@ class ManagerUninstallTests(unittest.TestCase):
             b"legacy audio",
         )
         clear_uninstall_status(self.layout, operation.id)
+
+    def _import_legacy_xtts_with_voices(self):
+        """Import an old desktop install with a recorded voice and a trained XTTS model."""
+
+        root = self.layout.root
+        (root / "config.json").write_text(
+            json.dumps({"xtts_support": True}),
+            encoding="utf-8",
+        )
+        xtts = root / "xtts2_api"
+        (xtts / "xtts_models" / "MyVoice").mkdir(parents=True)
+        (xtts / "xtts_models" / "MyVoice" / "model.pth").write_bytes(
+            b"hours of training"
+        )
+        stock = (
+            xtts
+            / "xtts_models"
+            / "tts_models--multilingual--multi-dataset--xtts_v2"
+        )
+        stock.mkdir(parents=True)
+        (stock / "model.pth").write_bytes(b"stock model")
+        (xtts / "run.py").write_text("x", encoding="utf-8")
+        (xtts / "pyproject.toml").write_text("x", encoding="utf-8")
+        legacy = root / "Pandrator"
+        (legacy / "pandrator" / "web").mkdir(parents=True)
+        (legacy / "pyproject.toml").write_text("x", encoding="utf-8")
+        (legacy / "pandrator" / "web" / "cli.py").write_text("x", encoding="utf-8")
+        (legacy / "tts_voices").mkdir()
+        (legacy / "tts_voices" / "my_voice.wav").write_bytes(b"recording")
+        (legacy / "tts_voices" / "voice_library.json").write_text(
+            json.dumps({"voices": ["my_voice"]}),
+            encoding="utf-8",
+        )
+        (legacy / "pandrator_settings.json").write_text("{}", encoding="utf-8")
+        report = self.application.legacy_report()
+        self.application.import_legacy(
+            source_digest=report.source_digest,
+            confirmed=True,
+        )
+        return xtts
+
+    def test_uninstall_keeping_data_keeps_legacy_voices_and_trained_xtts_models(self):
+        xtts = self._import_legacy_xtts_with_voices()
+        plan = self._plan()
+        reconcile = next(
+            task
+            for task in plan.tasks
+            if task.id == "uninstall:legacy-data"
+        )
+        self.assertGreaterEqual(
+            reconcile.estimated_disk_bytes,
+            len(b"hours of training") + len(b"recording"),
+        )
+        operation = self._pending_operation(plan)
+        with mock.patch.object(
+            uninstall_module,
+            "_wait_for_old_manager",
+        ):
+            result = uninstall_module.run_uninstall_handoff(
+                self.layout.workspace,
+                operation.id,
+            )
+        self.assertEqual(result, 0)
+        self.assertFalse(xtts.exists())
+        self.assertEqual(
+            (self.layout.data / "models" / "xtts" / "MyVoice" / "model.pth").read_bytes(),
+            b"hours of training",
+        )
+        self.assertEqual(
+            (self.layout.data / "tts_voices" / "my_voice.wav").read_bytes(),
+            b"recording",
+        )
+        self.assertTrue((self.layout.data / "tts_voices" / "voice_library.json").is_file())
+        self.assertTrue((self.layout.data / "pandrator_settings.json").is_file())
+        self.assertFalse(
+            (
+                self.layout.data
+                / "models"
+                / "xtts"
+                / "tts_models--multilingual--multi-dataset--xtts_v2"
+            ).exists()
+        )
+        clear_uninstall_status(self.layout, operation.id)
+
+    def test_removing_xtts_of_an_import_waits_until_its_models_are_copied(self):
+        xtts = self._import_legacy_xtts_with_voices()
+        later = xtts / "xtts_models" / "LaterVoice"
+        later.mkdir()
+        (later / "model.pth").write_bytes(b"trained after the import")
+
+        def remove_xtts() -> OperationState:
+            plan = self.application.plan(
+                kind=OperationKind.REMOVE,
+                desired={"xtts": DesiredComponentState(present=False)},
+            )
+            operation, created = self.application.submit_operation(
+                plan_id=plan.id,
+                plan_digest=plan.digest,
+                accepted_confirmations=tuple(
+                    confirmation.key for confirmation in plan.confirmations
+                ),
+                idempotency_key=f"remove-xtts-{plan.id}",
+            )
+            self.assertTrue(created)
+            engine = OperationEngine(
+                self.application.context,
+                self.application.store,
+                self.application.registry,
+                supervisor=self.supervisor,
+            )
+            engine._execute(operation.id)
+            return self.application.store.get_operation(operation.id).state
+
+        self.assertEqual(remove_xtts(), OperationState.FAILED)
+        self.assertEqual(
+            (later / "model.pth").read_bytes(),
+            b"trained after the import",
+        )
+        self.assertEqual(
+            (self.layout.data / "models" / "xtts" / "LaterVoice" / "model.pth").exists(),
+            False,
+        )
+
+        reconcile_legacy_data(self.layout)
+        self.assertEqual(remove_xtts(), OperationState.SUCCEEDED)
+        self.assertFalse(xtts.exists())
+        self.assertEqual(
+            (self.layout.data / "models" / "xtts" / "LaterVoice" / "model.pth").read_bytes(),
+            b"trained after the import",
+        )
 
     def test_imported_legacy_shared_software_is_removed_but_unknown_files_remain(self):
         fish = self.layout.root / "fishs2-cpp-fastapi"
