@@ -12,6 +12,8 @@ async function openOverPlainHttp(page: Page) {
     // A fulfilled response cannot stay open, and the page has a fallback.
     if (url.pathname.startsWith('/api/v1/events/stream')) return route.abort();
     const headers = { ...route.request().headers() };
+    // Firefox names the made-up host here, and the server does not trust it.
+    delete headers.host;
     delete headers.origin;
     delete headers.referer;
     const response = await route.fetch({

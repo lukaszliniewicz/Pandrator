@@ -378,7 +378,8 @@ def _finish_video_peak_levels(
             *LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(audio_master),
             "-map", "0:v:0", "-map", "1:a:0", "-map", "0:s?",
             "-c:v", "copy", "-c:s", "copy", "-c:a", "aac", "-b:a", audio_bitrate,
-            "-af", final_limiter_filter(gain_db),
+            # Pad as the first encoding did: a voiceover may end before the picture.
+            "-af", final_limiter_filter(gain_db) + (",apad" if duration_seconds else ""),
             "-map_metadata", "0", "-map_metadata:s:a:0", "0:s:a:0", "-map_chapters", "-1",
             # The finished file's own length, so neither speech nor picture is cut.
             *(["-t", f"{duration_seconds:.6f}"] if duration_seconds else []),
