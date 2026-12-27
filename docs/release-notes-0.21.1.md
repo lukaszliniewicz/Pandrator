@@ -17,7 +17,7 @@ I went through the whole of 0.21.0 looking for faults. This release has the ones
 - **From another computer on your network** without HTTPS, Pandrator can create projects, generate speech and save again.
 - **Installing, updating and removing.** The Manager installs the released version, where it used to take the newest state of the project. Kokoro installs on a Linux computer that has no compiler. A removal keeps voices you recorded and models you trained with the old desktop version, never deletes an export you asked for, and is not disturbed when Pandrator is opened meanwhile.
 - **Security.** Two of the corrections matter to people who share an installation: some requests did not check an account's rights to a project, and some speech options could name files on the server. If others have accounts on your Pandrator, or it can be reached from outside, please update. An installation that only you use is not affected by the first.
-- **Updating.** Open the Manager's **Maintenance** page and use **Review update** there, first for the Manager and then for Pandrator, or download Manager 0.9.39 with the links above and run it over the old one. The database does not change.
+- **Updating.** Update Pandrator on the Manager's **Maintenance** page with **Review update**. Updating the Manager itself from inside the program fails with 0.9.39, which puts the old version back by itself; [0.21.2](release-notes-0.21.2.md) corrects that. The database does not change.
 
 [Detailed changes](https://github.com/lukaszliniewicz/Pandrator/blob/v.0.21.1/docs/release-changes-0.21.1.md).
 
