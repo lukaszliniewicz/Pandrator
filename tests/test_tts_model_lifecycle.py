@@ -274,7 +274,7 @@ def test_a_refused_request_names_an_earliest_date_that_has_passed(on, day, expla
     with (
         patch.object(
             tts_handler,
-            "_request_gemini_native_audio",
+            "_request_openai_compatible_audio",
             Mock(side_effect=requests.HTTPError("refused", response=response)),
         ),
         pytest.raises(tts_handler.TtsGenerationError) as raised,
@@ -284,6 +284,7 @@ def test_a_refused_request_names_an_earliest_date_that_has_passed(on, day, expla
             {
                 "service": tts_handler.GEMINI_SERVICE,
                 "model": "gemini-2.5-flash-preview-tts",
+                "xtts_model": "gemini-2.5-flash-preview-tts",
                 "voice": "Kore",
             },
             max_attempts=1,

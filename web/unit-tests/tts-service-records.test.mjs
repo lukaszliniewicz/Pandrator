@@ -226,6 +226,14 @@ function testIdsThatOnlyResembleEachOtherStayApart() {
     'studio_voice'
   ]);
   sameIds(removeRecord([saved('studio.voice')], 'studio-voice'), []);
+  // One service for the server, so both go together.
+  sameIds(
+    removeRecord(
+      [saved('studio_voice'), saved('Studio-Voice')],
+      'studio-voice'
+    ),
+    []
+  );
 }
 
 function testServersThatDifferOnlyInTheirSchemeAreFoundAgain() {

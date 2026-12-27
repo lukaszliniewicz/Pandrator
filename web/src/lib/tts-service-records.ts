@@ -127,7 +127,9 @@ export function removeRecord<T extends Identified>(
   id: string
 ): T[] {
   const removed = recordById(records, id);
-  return records.filter((item) => item !== removed);
+  return removed
+    ? records.filter((item) => ownerKey(item.id) !== ownerKey(removed.id))
+    : [...records];
 }
 
 // The profile is saved under its own id; a saved record with that id keeps its
@@ -191,7 +193,7 @@ export function replacedDiscoveryRecord(
   return records.find(
     (record) =>
       address(record.api_base) === address(discovered.api_base) &&
-      (slug(record.id) === id || slug(record.id).startsWith(own))
+      [id, own].includes(slug(record.id).replace(/(_new)+$/, ''))
   );
 }
 
