@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -32,6 +33,7 @@ from pandrator.logic.dubbing.stt_provider_profiles import (
     STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5,
     list_stt_provider_profiles,
 )
+from pandrator.logic.llm_handler import refused_request_options
 from pandrator.runtime import DataPaths
 
 from .accounts.models import User, Workspace
@@ -221,19 +223,66 @@ def shared_provider_credential_key(provider_id: object) -> str:
     return f"shared:{normalized}"
 
 
+# Where the key of each service may go. Azure and Bedrock are missing: their
+# address belongs to the customer, so there is nothing to compare it with.
+_SERVICE_HOSTS = {
+    "anthropic": "api.anthropic.com",
+    "gemini": "googleapis.com",
+    "groq": "groq.com",
+    "mistral": "mistral.ai",
+    "openai": "api.openai.com",
+    "openrouter": "openrouter.ai",
+    "vertex_ai": "googleapis.com",
+}
+
+
+def is_own_endpoint(
+    provider_key: object, options: Mapping[str, Any] | None, base_url: object
+) -> bool:
+    """Whether somebody's own server is meant, not the service the adapter is named after.
+
+    It is marked as one when it is added on the page. One that was added in
+    another way is known by its address.
+    """
+    metadata = options or {}
+    profile_id = str(metadata.get("profile_id") or "").strip().lower()
+    if metadata.get("is_custom") or profile_id in {"custom-openai", "lm-studio", "ollama"}:
+        return True
+    address = str(base_url or "").strip()
+    service = _SERVICE_HOSTS.get(str(provider_key or "").strip().lower().replace("-", "_"))
+    if not address or not service:
+        return False
+    try:
+        host = (urlsplit(address if "://" in address else f"//{address}").hostname or "").lower()
+    except ValueError:
+        return True
+    return host != service and not host.endswith(f".{service}")
+
+
+def provider_environment_variable(
+    provider_key: object, options: Mapping[str, Any] | None, base_url: object
+) -> str:
+    """Name the environment variable that may hold a language model provider's key.
+
+    The usual one belongs to the service it is named after. Any other server
+    gets a variable only when somebody named it for that server.
+    """
+    named = str((options or {}).get("api_key_env") or "").strip()
+    if named or is_own_endpoint(provider_key, options, base_url):
+        return named
+    return DEFAULT_PROVIDER_ENVS.get(str(provider_key or "").strip().lower(), "")
+
+
 def llm_provider_credential_key(
     provider_key: object,
     provider_id: object,
     options: dict[str, Any] | None = None,
+    base_url: object = None,
 ) -> str:
     normalized = normalize_credential_id(provider_key).replace("-", "_")
-    metadata = options or {}
-    profile_id = str(metadata.get("profile_id") or "").strip().lower()
-    is_custom = bool(
-        metadata.get("is_custom")
-        or profile_id in {"custom-openai", "lm-studio", "ollama"}
-    )
-    if normalized in SHARED_PROVIDER_CREDENTIALS and not is_custom:
+    if normalized in SHARED_PROVIDER_CREDENTIALS and not is_own_endpoint(
+        provider_key, options, base_url
+    ):
         return shared_provider_credential_key(normalized)
     return provider_credential_key(provider_id)
 
@@ -786,6 +835,35 @@ def check_credential_reference(
             raise ValueError("The secret file does not contain a usable value.")
 
 
+def _give_own_endpoints_their_own_key(session: Session, key: str, workspace_id: str) -> None:
+    """Keep the new key of a service from connections that lead elsewhere.
+
+    Up to 0.21.0 a connection to another server could store its key in the
+    place of the service. It keeps that key, now in a place of its own. If the
+    key was deleted since, the connection has none.
+    """
+    reference = database_reference(key)
+    stored = session.get(StoredCredential, (workspace_id, key))
+    for provider in session.scalars(
+        select(Provider).where(
+            Provider.workspace_id == workspace_id,
+            Provider.kind == "llm",
+            Provider.secret_ref == reference,
+        )
+    ):
+        if is_own_endpoint(provider.provider_key, provider.options_json, provider.base_url):
+            if stored is None:
+                provider.secret_ref = None
+            else:
+                own_key = provider_credential_key(provider.id)
+                upsert_credential(
+                    session, own_key, provider.label, stored.secret_value, workspace_id=workspace_id
+                )
+                provider.secret_ref = database_reference(own_key)
+            provider.revision += 1
+            provider.updated_at = utcnow()
+
+
 def configure_credential_reference(
     session: Session,
     database: Database,
@@ -829,6 +907,8 @@ def configure_credential_reference(
     if selected == "database":
         desired = database_reference(key)
         if submitted:
+            if key.startswith("shared:"):
+                _give_own_endpoints_their_own_key(session, key, namespace.workspace_id)
             upsert_credential(
                 session,
                 key,
@@ -1186,6 +1266,21 @@ def validate_provider_options(options: dict[str, Any] | None) -> None:
     if contains_inline_secret(options or {}):
         raise ValueError(
             "Provider secrets must be saved in the API key field, not advanced options."
+        )
+
+
+def validate_request_options(options: dict[str, Any] | None, *, host_credentials: bool) -> None:
+    """Refuse request options that would be left out of every request."""
+    refused = refused_request_options(
+        (options or {}).get("request_options"), host_credentials=host_credentials
+    )
+    if refused:
+        raise ValueError(
+            f"Remove the request option {', '.join(refused)}. It could send your text or a key "
+            "to another service, so Pandrator does not use it."
+            if host_credentials
+            else f"Remove the request option {', '.join(refused)}. It is not available in this "
+            "workspace."
         )
 
 
@@ -2139,14 +2234,7 @@ class SecretRedactor:
                     references.update(_secret_references(setting))
             for setting in session.scalars(select(AppSetting.value_json)).all():
                 references.update(_secret_references(setting))
-        environment_names = (
-            set(DEFAULT_PROVIDER_ENVS.values())
-            | set(TTS_SERVICE_ENVS.values())
-            | set(STT_SERVICE_ENVS.values())
-        )
-        environment_names.update(
-            str(profile["environment_variable"]) for profile in AUXILIARY_CREDENTIALS
-        )
+        environment_names = self._environment_names()
         if original_workspace_id is not None:
             for reference in references:
                 if reference.startswith(ENVIRONMENT_REFERENCE_PREFIX):
@@ -2164,6 +2252,19 @@ class SecretRedactor:
                 except (OSError, RuntimeError, ValueError, json.JSONDecodeError):
                     continue
         values.update(os.environ.get(name, "") for name in environment_names)
+        return self._ordered(values)
+
+    @staticmethod
+    def _environment_names() -> set[str]:
+        return {
+            *DEFAULT_PROVIDER_ENVS.values(),
+            *TTS_SERVICE_ENVS.values(),
+            *STT_SERVICE_ENVS.values(),
+            *(str(profile["environment_variable"]) for profile in AUXILIARY_CREDENTIALS),
+        }
+
+    @staticmethod
+    def _ordered(values: Iterable[str]) -> tuple[str, ...]:
         return tuple(sorted({item for item in values if len(item) >= 4}, key=len, reverse=True))
 
     def values(self) -> tuple[str, ...]:
@@ -2172,14 +2273,19 @@ class SecretRedactor:
             return self._values
         with self._lock:
             if now >= self._expires_at:
+                lifetime = self.ttl_seconds
                 try:
                     self._values = self._load_values()
                 except Exception:
                     # Redaction is used while reporting failures, including
                     # database and credential-backend failures. It must never
-                    # hide the original error by raising another one.
-                    self._values = ()
-                self._expires_at = time.monotonic() + self.ttl_seconds
+                    # hide the original error by raising another one, and it
+                    # must not forget the secrets that it knows.
+                    self._values = self._values or self._ordered(
+                        os.environ.get(name, "") for name in self._environment_names()
+                    )
+                    lifetime = min(lifetime, 2.0)
+                self._expires_at = time.monotonic() + lifetime
         return self._values
 
     @contextmanager
