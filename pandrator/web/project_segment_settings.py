@@ -242,7 +242,8 @@ def _validate_updates(
         if not changes and not allow_empty:
             raise ValueError("Every generation segment update requires at least one change.")
         if any(
-            value is None and name not in {"optimized_text", "voice_id", "voice", "language"}
+            value is None
+            and name not in {"optimized_text", "voice_id", "voice", "language", "silence_after_ms"}
             for name, value in changes.items()
         ):
             raise ValueError("This generation segment field cannot be null.")

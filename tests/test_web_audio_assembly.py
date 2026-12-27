@@ -268,14 +268,18 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             row = plan_blocks.block_by_id(session, ids[0])
             row.speech_plan_json = {"speech_xml": f'<segment id="{row.id}" boundary_after="continuation">{row.text}</segment>'}
             row.silence_after_ms = 700
-        queued = self.generation.create_assembly(self.record.id, run_override={"output": {"format": "wav"}})
+        # The first block is a chapter marker; this test is about the markup, not the title pause.
+        queued = self.generation.create_assembly(
+            self.record.id,
+            run_override={"output": {"format": "wav"}, "audio": {"chapter_title_silence_ms": 0}},
+        )
         result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
             {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event(),
         )
         _artifact, output_path = ArtifactService(self.database, self.paths).resolve(result["artifact_id"])
         self.assertEqual(240, len(AudioSegment.from_file(output_path)))
 
-    def test_inline_export_assembly_uses_run_frozen_pause(self):
+    def test_inline_export_assembly_uses_run_frozen_boundary(self):
         from pandrator.web.speech_boundaries import freeze_boundaries
 
         ids = self._plan_with_takes()
@@ -289,9 +293,15 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             session.flush()
             run_id = run.id
             row.silence_after_ms = 700
+            # The boundary the run froze is kept; the block's markup is not read again.
+            row.speech_plan_json = {"speech_xml": f'<segment id="{row.id}" boundary_after="paragraph">{row.text}</segment>'}
             for take in session.scalars(select(AudioTake)):
                 take.generation_run_id = run_id
-        prepared = self.generation.prepare_assembly(self.record.id, run_override={"output": {"format": "wav"}})
+        # The first block is a chapter marker; this test is about the boundary, not the title pause.
+        prepared = self.generation.prepare_assembly(
+            self.record.id,
+            run_override={"output": {"format": "wav"}, "audio": {"chapter_title_silence_ms": 0}},
+        )
         artifact_id = WorkflowHandlers(self.database, self.paths)._ensure_export_generation_assembly(
             session_id=self.record.id, generation_run_id=run_id,
             resolved_settings_snapshot=prepared["snapshot"],
@@ -300,11 +310,12 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         _artifact, output_path = ArtifactService(self.database, self.paths).resolve(artifact_id)
         self.assertEqual(240, len(AudioSegment.from_file(output_path)))
 
-    def _plan_with_takes(self, frame_counts=None, samples=None):
+    def _plan_with_takes(self, frame_counts=None, segments=None, samples=None):
         plan = self.generation.create_plan(
             self.record.id,
             source_revision_id=None,
-            segments=[
+            segments=segments
+            or [
                 {
                     "text": "First",
                     "node_kind": "chapter_marker",
@@ -326,7 +337,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             )
             segment_ids = [segment.id for segment in segments]
         for index, (segment_id, duration) in enumerate(
-            zip(segment_ids, (100, 140), strict=False)
+            zip(segment_ids, (100, 140, 120, 80), strict=False)
         ):
             path = self.session_dir / f"take-{index}.wav"
             if samples is not None:
@@ -359,6 +370,47 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                     )
                 )
         return segment_ids
+
+    def _assemble_wav(self, audio=None):
+        queued = self.generation.create_assembly(
+            self.record.id,
+            run_override={"output": {"format": "wav"}, **({"audio": audio} if audio else {})},
+        )
+        result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
+            {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event(),
+        )
+        artifact, path = ArtifactService(self.database, self.paths).resolve(result["artifact_id"])
+        return artifact.metadata_json["takes"], len(AudioSegment.from_file(path))
+
+    def test_assembly_applies_chapter_pauses_at_a_marker_and_keeps_other_pauses(self):
+        self._plan_with_takes(
+            segments=[
+                {"text": "Opening line."},
+                {"text": "End of the chapter.", "paragraph": "yes"},
+                {"text": "Chapter One", "node_kind": "chapter_marker", "paragraph": "yes"},
+                {"text": "It began."},
+            ]
+        )
+        # Defaults: 3000 ms before the heading, 1750 ms after the spoken title.
+        manifest, length = self._assemble_wav()
+        self.assertEqual([250, 3000, 1750, 0], [item["silence_after_ms"] for item in manifest])
+        self.assertEqual(100 + 250 + 140 + 3000 + 120 + 1750 + 80, length)
+        # The settings change the next assembly's pauses; a longer regular pause still wins.
+        manifest, _length = self._assemble_wav(
+            {"chapter_silence_ms": 4000, "chapter_title_silence_ms": 500}
+        )
+        self.assertEqual([250, 4000, 700, 0], [item["silence_after_ms"] for item in manifest])
+
+    def test_marker_as_the_last_assembled_block_gets_no_trailing_pause(self):
+        self._plan_with_takes(
+            segments=[
+                {"text": "End of the book.", "paragraph": "yes"},
+                {"text": "Epilogue", "node_kind": "chapter_marker", "paragraph": "yes"},
+            ]
+        )
+        manifest, length = self._assemble_wav()
+        self.assertEqual([3000, 0], [item["silence_after_ms"] for item in manifest])
+        self.assertEqual(100 + 3000 + 140, length)
 
     def test_reassembly_changes_internal_pauses_without_changing_raw_takes(self):
         ids = self._plan_with_takes()
@@ -812,6 +864,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         # The copied take is directed, so only the other segment is inspected.
         self.assertEqual(1, artifact.metadata_json["trailing_breath_removal"]["eligible_count"])
 
+
     def test_completed_run_breath_removal_mutes_only_the_reported_range(self):
         self._check_completed_run_breath_removal(24000, eligible=True)
 
@@ -1011,18 +1064,12 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             assembly = session.get(OutputAssembly, assembly_id)
             manifest = list((assembly.settings_json or {}).get("takes") or [])
             self.assertGreaterEqual(len(manifest), 2)
-            boundaries = {}
-            for index, item in enumerate(manifest):
-                pause = int(item.get("silence_after_ms") or 0)
-                if index == 0:
-                    pause += 250
-                boundaries[str(item["segment_id"])] = {
-                    "silence_after_ms": pause,
-                }
-            run = session.get(GenerationRun, run_id)
-            run.settings_snapshot_json = {
-                **dict(run.settings_snapshot_json or {}),
-                "speech_boundaries": boundaries,
+            # The first block's manual pause changes, so the pause assembly
+            # would give there no longer matches the stored manifest.
+            first = plan_blocks.block_by_id(session, str(manifest[0]["segment_id"]))
+            first.speech_plan_json = {
+                **dict(first.speech_plan_json or {}),
+                "silence_override_ms": int(manifest[0].get("silence_after_ms") or 0) + 250,
             }
 
         with self.assertRaisesRegex(

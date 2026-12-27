@@ -709,6 +709,12 @@ class ChunkUploadInitialize(StrictModel):
         return self
 
 
+# The longest manual pause a block can be given, in milliseconds, at creation or
+# by an edit. ``pandrator_mcp`` cannot import it, so it keeps its own copy; a test
+# pins the two equal.
+SEGMENT_PAUSE_MAX_MS = 60_000
+
+
 class GenerationSegmentCreate(StrictModel):
     text: str = Field(min_length=1)
     source_segment_ids: list[str | int] = Field(default_factory=list)
@@ -721,7 +727,15 @@ class GenerationSegmentCreate(StrictModel):
     voice_id: str | None = None
     voice: str | None = Field(default=None, max_length=255)
     language: str | None = Field(default=None, max_length=40)
-    silence_after_ms: int = Field(default=0, ge=0)
+    silence_after_ms: int = Field(
+        default=0,
+        ge=0,
+        le=SEGMENT_PAUSE_MAX_MS,
+        description=(
+            "A supplied pause after the block, in milliseconds (0-60000); it is kept as "
+            "the block's manual pause."
+        ),
+    )
 
 
 class GenerationPlanCreate(StrictModel):
@@ -869,7 +883,19 @@ class GenerationSegmentUpdate(StrictModel):
     voice_id: str | None = None
     voice: str | None = Field(default=None, max_length=255)
     language: str | None = Field(default=None, max_length=40)
-    silence_after_ms: int | None = Field(default=None, ge=0)
+    silence_after_ms: int | None = Field(
+        default=None,
+        ge=0,
+        le=SEGMENT_PAUSE_MAX_MS,
+        description=(
+            "The block's manual pause after it, in milliseconds (0-60000); it overrides the "
+            "pause rules. Null clears it, so the rules apply again. Changed alone, or only with "
+            "marked, on the active plan revision, it keeps "
+            "the block, the revision and their audio: "
+            "the audio needs only re-assembly, and a reviewed revision reads as unreviewed "
+            "until it is reviewed again."
+        ),
+    )
     marked: bool | None = None
     removed: bool | None = None
 

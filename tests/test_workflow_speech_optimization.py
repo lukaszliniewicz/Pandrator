@@ -350,7 +350,9 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         self.assertEqual(1, provider.call_count)
         single.assert_not_called()
         batch.assert_not_called()
-        self.assertEqual({}, self._state(ids[0])["plan"])
+        # The plain pass writes no plan of its own, and the block keeps the pause kind its
+        # preparation gave it.
+        self.assertEqual({"pause_kind": "sentence"}, self._state(ids[0])["plan"])
         usage = self._usage()
         self.assertEqual(1, len(usage))
         self._assert_usage(usage[0])
@@ -467,6 +469,122 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             json.loads(path.read_text(encoding="utf-8")),
         )
         self.assertEqual(original, source_path.read_text(encoding="utf-8"))
+
+    # A block's pauses are not part of an optimization plan: a pass that rewrites the
+    # plan keeps them.
+    BLOCK_END = {
+        "silence_override_ms": 900,
+        "silence_before_override_ms": 250,
+        "pause_kind": "paragraph",
+    }
+
+    def _set_plan(self, segment_id, plan):
+        with self.database.session() as session:
+            plan_blocks.block_by_id(session, segment_id).speech_plan_json = dict(plan)
+
+    def _add_to_plan(self, segment_id, **keys):
+        with self.database.session() as session:
+            block = plan_blocks.block_by_id(session, segment_id)
+            block.speech_plan_json = {**(block.speech_plan_json or {}), **keys}
+
+    def test_a_re_optimized_block_keeps_its_pauses_in_plain_mode(self):
+        ids = self._segments()
+        self._set_plan(ids[0], self.BLOCK_END)
+        with mock.patch(
+            "pandrator.web.tts_optimization.chat_completion_with_metadata",
+            return_value=self._response(),
+        ) as provider:
+            first, _model = self._inline(ids, self._settings(speech_optimization_mode="legacy"))
+            kept = self._state(ids[0])
+            # A plan that holds only those keys is no optimization plan: the second pass
+            # reuses the optimized block instead of asking the model again.
+            second, _model = self._inline(ids, self._settings(speech_optimization_mode="legacy"))
+        self.assertEqual(["Doctor Jones"], first)
+        self.assertEqual(["Doctor Jones"], second)
+        self.assertEqual(1, provider.call_count)
+        self.assertEqual("optimized", kept["status"])
+        self.assertEqual(self.BLOCK_END, kept["plan"])
+        self.assertEqual(self.BLOCK_END, self._state(ids[0])["plan"])
+
+    def test_a_re_optimized_block_keeps_its_pauses_in_structured_mode(self):
+        ids = self._segments()
+        previous = {**self.BLOCK_END, "pause_kind": "sentence", "source_hash": "old", "model": "x"}
+        self._set_plan(ids[0], previous)
+
+        def plan(texts, *_args, **callbacks):
+            callbacks["on_plan_batch"](
+                [(0, "Doctor Jones", {"version": 1, "status": "planned", "source_hash": "new"})]
+            )
+            return list(texts), OptimizationUsage()
+
+        with (
+            mock.patch("pandrator.web.tts_optimization.optimize_texts", side_effect=plan),
+            mock.patch.object(self.handlers, "_save_speech_plan_proposals", return_value=[]),
+        ):
+            self._inline(ids, self._settings(speech_optimization_mode="guarded"))
+        state = self._state(ids[0])
+        self.assertEqual("optimized", state["status"])
+        self.assertEqual("new", state["plan"]["source_hash"])
+        self.assertEqual(
+            {key: state["plan"].get(key) for key in self.BLOCK_END},
+            {**self.BLOCK_END, "pause_kind": "sentence"},
+        )
+        self.assertNotIn("model", state["plan"])
+
+    def test_a_pause_set_during_a_pass_survives_its_write(self):
+        ids = self._segments()
+        self._set_plan(ids[0], {"pause_kind": "paragraph"})
+
+        def plan_after_a_pause(texts, *_args, **callbacks):
+            # The pass read its copy of the block at its start; a pause set now is newer.
+            self._add_to_plan(ids[0], silence_override_ms=1200)
+            callbacks["on_plan_batch"]([(0, "Doctor Jones", {"version": 1})])
+            return list(texts), OptimizationUsage()
+
+        with (
+            mock.patch("pandrator.web.tts_optimization.optimize_texts", side_effect=plan_after_a_pause),
+            mock.patch.object(self.handlers, "_save_speech_plan_proposals", return_value=[]),
+        ):
+            self._inline(ids, self._settings(speech_optimization_mode="guarded"))
+        plan = self._state(ids[0])["plan"]
+        self.assertEqual(
+            {"pause_kind": "paragraph", "silence_override_ms": 1200},
+            {key: plan[key] for key in ("pause_kind", "silence_override_ms")},
+        )
+        self.assertEqual(1, plan["version"])
+
+    def test_a_pause_set_during_a_failed_or_cancelled_pass_survives(self):
+        ids = self._segments()
+        self._set_plan(ids[0], {"prior": "retained", "pause_kind": "paragraph"})
+
+        def fails(texts, *_args, **_callbacks):
+            self._add_to_plan(ids[0], silence_override_ms=1200)
+            raise RuntimeError("the pass failed")
+
+        with (
+            mock.patch("pandrator.web.tts_optimization.optimize_texts", side_effect=fails),
+            self.assertRaisesRegex(RuntimeError, "the pass failed"),
+        ):
+            self._inline(ids, self._settings(speech_optimization_mode="guarded"))
+        state = self._state(ids[0])
+        self.assertEqual("failed", state["status"])
+        self.assertEqual({"pause_kind": "paragraph", "silence_override_ms": 1200}, state["plan"])
+
+        # A cancelled pass gives the block back its plan from before the pass, with the pause
+        # set meanwhile.
+        self._set_plan(ids[0], {"prior": "retained", "pause_kind": "paragraph"})
+
+        def cancelled(texts, _settings, _llm, _model, event, _progress, **_callbacks):
+            self._add_to_plan(ids[0], silence_override_ms=1200, pause_kind="sentence")
+            event.set()
+            return list(texts), OptimizationUsage()
+
+        with mock.patch("pandrator.web.tts_optimization.optimize_texts", side_effect=cancelled):
+            self._inline(ids, self._settings(speech_optimization_mode="guarded"))
+        self.assertEqual(
+            {"prior": "retained", "pause_kind": "sentence", "silence_override_ms": 1200},
+            self._state(ids[0])["plan"],
+        )
 
 
 if __name__ == "__main__":

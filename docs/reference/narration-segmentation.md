@@ -43,7 +43,8 @@ the source has the text the block was prepared from. When the source text of the
 block changes, or the source brings its own spoken form or speech markup for it,
 the source wins. When the source now says the same as an edit, the block counts
 as unedited from then on: a later change of the source is followed.
-A pause set on a block by hand goes back to the prepared one.
+A pause set on a block by hand is kept too, unless the source brings its own
+pause.
 A copied project does not have the edit history, so text edited before the copy
 goes back to the source text when the copy is prepared again.
 

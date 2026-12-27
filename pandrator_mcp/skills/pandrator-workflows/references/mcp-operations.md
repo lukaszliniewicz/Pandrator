@@ -197,7 +197,7 @@ instead of substituting current settings. Returned origins make this explicit.
 2. Execute the reviewed generation plan and wait for terminal work.
 3. Inspect `pandrator_list_generation_runs` and
    `pandrator_list_generation_segments`. Use
-   `pandrator_update_generation_segment` for actual text, voice, or language changes,
+   `pandrator_update_generation_segment` for actual text, voice, language or manual pause changes,
    `pandrator_regenerate_segments` for new takes, and `pandrator_select_take`
    for selection. Timing/block changes may require
    `pandrator_revise_speech_block_plan`; inspect its contract first. Review a

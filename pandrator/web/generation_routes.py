@@ -376,7 +376,7 @@ def register_generation_routes(
     @require_session_action(context, ProjectAction.EDIT)
     def generation_segments_update(session_id: str):
         payload = GenerationSegmentBatchUpdate.model_validate(request.get_json(silent=True) or {})
-        clearable = {"optimized_text", "voice_id", "voice", "language"}
+        clearable = {"optimized_text", "voice_id", "voice", "language", "silence_after_ms"}
         updates = []
         for item in payload.updates:
             changes = item.changes.model_dump(exclude_unset=True)
@@ -443,7 +443,7 @@ def register_generation_routes(
     def generation_segment_update(segment_id: str):
         payload = GenerationSegmentUpdate.model_validate(request.get_json(silent=True) or {})
         changes = payload.model_dump(exclude_unset=True)
-        clearable = {"optimized_text", "voice_id", "voice", "language"}
+        clearable = {"optimized_text", "voice_id", "voice", "language", "silence_after_ms"}
         null_fields = [
             key for key, value in changes.items() if value is None and key not in clearable
         ]

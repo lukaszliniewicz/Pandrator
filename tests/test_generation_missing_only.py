@@ -74,10 +74,10 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         headers = {**self.headers, "If-Match": f'"{revision}"'}
         response = self.client.patch(
             f"/api/v1/generation-segments/{ids[0]}",
-            json={"text": "Changed", "silence_after_ms": None}, headers=headers,
+            json={"text": "Changed", "node_kind": None}, headers=headers,
         )
         self.assertEqual(422, response.status_code)
-        self.assertEqual("silence_after_ms cannot be null.", response.get_json()["error"]["message"])
+        self.assertEqual("node_kind cannot be null.", response.get_json()["error"]["message"])
         with self.database.session() as session:
             unchanged = plan_blocks.block_by_id(session, ids[0])
             self.assertEqual(("Original", revision, original_silence), (unchanged.text, unchanged.revision, unchanged.silence_after_ms))
@@ -1641,7 +1641,10 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             [item["assembly_silence_after_ms"] for item in listing["items"]],
         )
 
-    def test_a_partial_run_map_that_cannot_be_refrozen_is_still_read(self):
+    def test_a_partial_run_map_is_read_without_refreezing(self):
+        """A run's pauses are resolved from its boundary facts (resolve_run_boundaries):
+        a block the map leaves out is read from its markup, so nothing is re-frozen and a
+        freeze that would fail changes neither the assembly nor the block list."""
         from pandrator.web import speech_boundaries
 
         session_id, _ids, run_id, _partial = self._run_with_partial_map()
@@ -1649,12 +1652,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         def failing(*_args, **_kwargs):
             raise ValueError("the pause map cannot be rebuilt")
 
-        with (
-            patch.object(speech_boundaries, "freeze_boundaries", failing),
-            self.assertLogs(
-                "pandrator.web.speech_boundaries", level="WARNING"
-            ) as logs,
-        ):
+        with patch.object(speech_boundaries, "freeze_boundaries", failing):
             _assembly, pauses = self._assembled(session_id, run_id)
             listing = self.generation.list_segments(
                 session_id,
@@ -1664,15 +1662,11 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 fields=["id", "assembly_silence_after_ms"],
                 take_history="selected",
             )
-        # The stored map as a pre-fix export read it, not the rebuilt one: the
-        # first block keeps its 700 ms and the blocks the map leaves out fall
-        # back to their stored pause.
-        self.assertEqual([700, 250, 250, 0], pauses)
+        self.assertEqual([400, 400, 400, 0], pauses)
         self.assertEqual(
-            [700, 250],
+            [400, 400],
             [item["assembly_silence_after_ms"] for item in listing["items"]],
         )
-        self.assertTrue(any(run_id in line for line in logs.output), logs.output)
 
 if __name__ == "__main__":
     unittest.main()

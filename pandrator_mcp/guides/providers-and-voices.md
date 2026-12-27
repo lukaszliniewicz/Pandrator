@@ -170,8 +170,8 @@ are model-specific; saved settings do not establish acoustic verification.
 
 For direct whole-block or phrase edits use `pandrator_preview_speech_selection`
 and `pandrator_apply_speech_selection`, following the `generation-controls`
-guide. `pandrator_update_generation_segment` changes text, voice, or language;
-it is not a delivery-instruction editor.
+guide. `pandrator_update_generation_segment` changes text, voice, language, or a
+block's manual pause; it is not a delivery-instruction editor.
 
 ## Compact voice discovery
 

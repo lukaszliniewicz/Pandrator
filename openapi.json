@@ -4744,6 +4744,8 @@
           },
           "silence_after_ms": {
             "default": 0,
+            "description": "A supplied pause after the block, in milliseconds (0-60000); it is kept as the block's manual pause.",
+            "maximum": 60000,
             "minimum": 0,
             "title": "Silence After Ms",
             "type": "integer"
@@ -4969,6 +4971,7 @@
           "silence_after_ms": {
             "anyOf": [
               {
+                "maximum": 60000,
                 "minimum": 0,
                 "type": "integer"
               },
@@ -4977,6 +4980,7 @@
               }
             ],
             "default": null,
+            "description": "The block's manual pause after it, in milliseconds (0-60000); it overrides the pause rules. Null clears it, so the rules apply again. Changed alone, or only with marked, on the active plan revision, it keeps the block, the revision and their audio: the audio needs only re-assembly, and a reviewed revision reads as unreviewed until it is reviewed again.",
             "title": "Silence After Ms"
           },
           "text": {

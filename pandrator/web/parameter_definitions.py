@@ -368,6 +368,8 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "clause_silence_ms": "Pause at a clause boundary inside a sentence. Use a shorter pause than the regular segment pause. Applies to audiobook narration; fixed subtitle timings take priority.",
         "in_segment_voice_change_silence_ms": "Adds a short pause when the voice changes inside one segment, such as quoted dialogue followed by the narrator's 'X said'. Try 50–100 ms; zero disables it. Natural silence already in the audio remains. New runs use this value; saved takes and resumed runs keep their original pacing. Fixed subtitle timings receive no added pause.",
         "voice_change_silence_ms": "Minimum inserted pause when the resolved voice changes between segments. The longer sentence, paragraph or clause pause wins; a manually edited segment pause takes priority. Zero disables this minimum. Pauses inside a segment have their own setting. Fixed subtitle timings take priority.",
+        "chapter_silence_ms": "Pause after the block before a chapter heading, or after a block marked as ending a chapter, during local assembly and playlist playback. The longer of this and the sentence, paragraph or dialogue pause applies, and the voice-change minimum can raise it further; a manually set segment pause overrides it. Zero leaves the regular pause. Generated takes stay unpadded; fixed subtitle timings take priority.",
+        "chapter_title_silence_ms": "Pause after a spoken chapter title, before the chapter's first text, during local assembly and playlist playback. The longer of this and the sentence, paragraph or dialogue pause applies, and the voice-change minimum can raise it further; a manually set segment pause overrides it. Zero leaves the regular pause. Generated takes stay unpadded; fixed subtitle timings take priority.",
         "trailing_breath_removal_enabled": "Suppress isolated breaths after speech when assembling an audiobook. Uncertain sounds are left alone. Reassemble the run to apply this change without regenerating or editing saved takes.",
         "fade_enabled": "Enables applying the configured fade-in and fade-out durations to assembled audio parts.",
         "fade_in_ms": "Sets the fade-in duration applied to each assembled audio part when fade_enabled is true, measured in milliseconds.",
@@ -1065,6 +1067,8 @@ _METADATA: dict[str, dict[str, dict[str, object]]] = {
             "unit": "milliseconds",
         },
         "voice_change_silence_ms": {"minimum": 0, "maximum": 10000, "unit": "milliseconds"},
+        "chapter_silence_ms": {"minimum": 0, "maximum": 10000, "unit": "milliseconds"},
+        "chapter_title_silence_ms": {"minimum": 0, "maximum": 10000, "unit": "milliseconds"},
         "trailing_breath_removal_enabled": {
             "label": "Remove trailing breaths in audiobooks",
             "applicability": "Audiobook assembly only.",

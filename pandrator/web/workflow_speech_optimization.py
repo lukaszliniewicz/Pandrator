@@ -23,6 +23,7 @@ from .models import (
     GenerationRun,
     GenerationSegment,
 )
+from .speech_boundaries import BLOCK_END_PLAN_KEYS
 from .subtitle_sources import labels_left_in_text
 from .workflow_generation_protocols import Progress
 from .workflow_text_protocols import (
@@ -55,6 +56,31 @@ class SpeechOptimizationContext:
     _scaled_progress_callback: Callable[[Progress, float, float], Progress]
     new_id: Callable[[], str]
     utcnow: Callable[[], datetime]
+
+
+def _block_end_keys(plan: Any) -> dict[str, Any]:
+    """The keys of a speech plan that belong to the block's end: its pauses."""
+
+    return {
+        key: value
+        for key, value in (plan if isinstance(plan, dict) else {}).items()
+        if key in BLOCK_END_PLAN_KEYS
+    }
+
+
+def _plan_with_current_block_end(plan: Any, current: Any) -> dict[str, Any]:
+    """``plan`` with the block's end keys taken from ``current``, the plan the block holds now.
+
+    A pass rewrites a block's plan without touching its pauses, and those can change while
+    the pass runs, so the keys are read again from the stored block each time.
+    """
+
+    kept = {
+        key: value
+        for key, value in (plan if isinstance(plan, dict) else {}).items()
+        if key not in BLOCK_END_PLAN_KEYS
+    }
+    return {**kept, **_block_end_keys(current)}
 
 
 def optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_event):
@@ -1001,7 +1027,11 @@ def optimize_generation_texts(
                     and plan_context_matches
                 )
             else:
-                reusable = not plan and state.get("optimization_model") == model_name
+                # A block's pauses are not an optimization plan.
+                reusable = (
+                    not _plan_with_current_block_end(plan, {})
+                    and state.get("optimization_model") == model_name
+                )
         if reusable:
             revised = str(state["optimized_text"])
             if apply_reviewed and not structured_mode:
@@ -1029,7 +1059,7 @@ def optimize_generation_texts(
                 segment.optimization_status = "running"
                 segment.optimization_reviewed = False
                 segment.optimization_model = model_name
-                segment.speech_plan_json = {}
+                segment.speech_plan_json = _block_end_keys(segment.speech_plan_json)
                 segment.updated_at = context.utcnow()
 
     if not pending_texts:
@@ -1093,7 +1123,9 @@ def optimize_generation_texts(
                 if segment is None:
                     continue
                 segment.optimized_text = revised
-                segment.speech_plan_json = plan
+                segment.speech_plan_json = _plan_with_current_block_end(
+                    plan, segment.speech_plan_json
+                )
                 segment.optimization_status = "optimized"
                 segment.optimization_source_hash = context._optimization_text_hash(texts[position])
                 segment.optimization_reviewed = False
@@ -1130,7 +1162,9 @@ def optimize_generation_texts(
                     segment.optimization_status = previous["optimization_status"]
                     segment.optimization_model = previous["optimization_model"]
                     segment.optimization_reviewed = previous["optimization_reviewed"]
-                    segment.speech_plan_json = deepcopy(previous["speech_plan"])
+                    segment.speech_plan_json = _plan_with_current_block_end(
+                        deepcopy(previous["speech_plan"]), segment.speech_plan_json
+                    )
                 else:
                     segment.optimization_status = "failed"
                 segment.updated_at = context.utcnow()
