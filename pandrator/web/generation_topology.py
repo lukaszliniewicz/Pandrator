@@ -2074,18 +2074,19 @@ class TopologyBatch:
         # An untouched row is the same block in the new revision, takes and
         # all, and a row the batch created has no take to bring along.
         take_copy_pairs: list[tuple[str, str]] = []
-        lineage = {
-            original: [
-                saved[row.id] for row in self.rows if original in self.origins[row.id]
-            ]
-            for original in self.original_ids
+        # One pass over the rows, not one for each original block: this runs
+        # under the write lock, for a book of thousands of blocks.
+        lineage: dict[str, list[str]] = {
+            original: [] for original in self.original_ids
         }
         boundary_mapping: dict[tuple[str, str], str | None] = {}
-        for row in self.rows:
-            for original in self.starts[row.id]:
-                boundary_mapping[(original, "before_segment")] = saved[row.id]
-            for original in self.ends[row.id]:
-                boundary_mapping[(original, "after_segment")] = saved[row.id]
+        for row_id, saved_id in saved.items():
+            for original in self.origins[row_id]:
+                lineage[original].append(saved_id)
+            for original in self.starts[row_id]:
+                boundary_mapping[(original, "before_segment")] = saved_id
+            for original in self.ends[row_id]:
+                boundary_mapping[(original, "after_segment")] = saved_id
         carried = service._finish_revision(
             self.session,
             self.session_id,
