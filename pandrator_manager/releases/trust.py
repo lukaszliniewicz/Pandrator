@@ -26,6 +26,11 @@ EMBEDDED_RELEASE_KEYS: Mapping[str, str] = {
     "pandrator-2026-01": "yWL/8kp9Ojz0axmk3M9umjQKXbBlOEvZ6ctbGBszPSs=",
     "pandrator-2026-02": "JYscD3JCYhfzJmrod0rC3x9BxNlK3Hr+4lOZmcJJhgU=",
 }
+# The last sequence each retired key signed, as the published manifests have it:
+# 2026-01 signed Manager 0.9.14 (sequence 15, 3 August 2026), and 2026-02 begins
+# at 16. Signatures of 2026-01 count only up to that sequence, so a leaked old
+# key cannot sign a newer release.
+RETIRED_KEY_LAST_SEQUENCE: Mapping[str, int] = {"pandrator-2026-01": 15}
 
 
 class ReleaseTrustNotProvisioned(RuntimeError):
@@ -107,11 +112,15 @@ class TrustStore:
         *,
         threshold: int = 1,
         activation_sequence: int = 1,
+        last_sequences: Mapping[str, int] | None = None,
     ) -> None:
         if not keys:
             raise ValueError("A release trust store cannot be empty.")
         if threshold < 1 or threshold > len(keys):
             raise ValueError("Release signature threshold is invalid.")
+        self.last_sequences = dict(last_sequences or {})
+        if not set(self.last_sequences) <= set(keys):
+            raise ValueError("A key limit names a key that is not trusted.")
         parsed: dict[str, Ed25519PublicKey] = {}
         encoded: dict[str, str] = {}
         for key_id, value in keys.items():
@@ -135,7 +144,7 @@ class TrustStore:
                 "Pandrator release trust is not provisioned in this build. "
                 "Signed application and manager updates are disabled."
             )
-        return cls(EMBEDDED_RELEASE_KEYS)
+        return cls(EMBEDDED_RELEASE_KEYS, last_sequences=RETIRED_KEY_LAST_SEQUENCE)
 
     def verify(
         self,
@@ -159,10 +168,14 @@ class TrustStore:
         signed = dict(raw["signed"])
         canonical = canonical_json(signed)
         digest = hashlib.sha256(canonical).hexdigest()
+        payload = envelope.signed
         verified: list[str] = []
         for signature in envelope.signatures:
             key = self.keys.get(signature.key_id)
             if key is None:
+                continue
+            last = self.last_sequences.get(signature.key_id)
+            if last is not None and payload.sequence > last:
                 continue
             try:
                 decoded = base64.b64decode(signature.signature, validate=True)
@@ -173,7 +186,6 @@ class TrustStore:
         if len(set(verified)) < self.threshold:
             raise ValueError("Release manifest signature threshold was not met.")
 
-        payload = envelope.signed
         selected_now = now or datetime.now(timezone.utc)
         published = payload.published_at
         if published.tzinfo is None:

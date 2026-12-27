@@ -59,6 +59,7 @@ from ..processes import CommandRunner, CommandSpec
 from ..runtime_specs import (
     PANDRATOR_API_SERVICE,
     PANDRATOR_MCP_SERVICE,
+    PANDRATOR_SERVICE_START_ORDER,
     PANDRATOR_SERVICE_STOP_ORDER,
     PANDRATOR_WORKER_SERVICES,
     application_pixi_environment,
@@ -1712,6 +1713,45 @@ def create_api(
                 http_status=409,
             ) from error
 
+    def running_application_services() -> list[str]:
+        """The Pandrator services running now, API and workers and MCP, in start order."""
+
+        running = {
+            service.id
+            for service in supervisor.snapshot()
+            if service.process is not None
+        }
+        return [
+            service_id
+            for service_id in PANDRATOR_SERVICE_START_ORDER
+            if service_id in running
+        ]
+
+    def start_again(service_ids: list[str]) -> None:
+        """Start again the services a network change stopped, or say which failed.
+
+        A service brings along what it needs, as with every other start. MCP
+        is optional when Pandrator starts, but not here: it was running.
+        """
+
+        for service_id in service_ids:
+            try:
+                if service_id == PANDRATOR_MCP_SERVICE:
+                    problem = start_mcp_if_available(stoppable=False)
+                    if problem:
+                        raise RuntimeError(problem)
+                else:
+                    start_directly(service_id, stoppable=False)
+            except Exception as error:
+                raise ManagerError(
+                    "application_start_failed",
+                    str(error) or "Pandrator could not be started.",
+                    {"service_id": service_id},
+                    409,
+                ) from error
+        if application_environment is not None:
+            application_environment.pop("PANDRATOR_OWNER_PASSWORD", None)
+
     @api.get("/v1/network")
     def network_status():
         return jsonify(network_snapshot())
@@ -1762,7 +1802,10 @@ def create_api(
             )
         if exposure == application_exposure_state["value"] and not password:
             return jsonify(network_snapshot())
-        was_running = bool(application_snapshot()["running"])
+        # Any running service, not only a complete API with its workers: the
+        # API alone still listens on the old address.
+        running_before = running_application_services()
+        was_running = bool(running_before)
         if was_running and not payload.restart_if_running:
             raise ManagerError(
                 "application_stop_required",
@@ -1788,10 +1831,30 @@ def create_api(
             )
             if application_installed:
                 refresh_application_specs()
-                if was_running:
-                    # The owner's password may have changed by now.
-                    start_application(stoppable=False)
+            if was_running:
+                # The owner's password may have changed by now.
+                start_again(running_before)
         except Exception:
+            if was_running:
+                # Whatever the failed start left running goes first: specs are
+                # only recomposed while nothing is running.
+                try:
+                    stop_application()
+                except Exception as error:
+                    logging.exception(
+                        "Could not stop Pandrator after a failed network change"
+                    )
+                    if PANDRATOR_API_SERVICE in running_application_services():
+                        # It listens on the new address. Settings that said
+                        # otherwise would hide who can reach it.
+                        raise ManagerError(
+                            "network_change_incomplete",
+                            "Pandrator did not start completely with the new network "
+                            "access, and could not be stopped. It still uses the new "
+                            "access. Stop it, then choose the access you want.",
+                            {"mode": exposure.mode.value},
+                            409,
+                        ) from error
             application_exposure_state["value"] = previous
             try:
                 save_network_configuration(
@@ -1805,12 +1868,27 @@ def create_api(
                 logging.exception(
                     "Could not restore the previous network configuration"
                 )
+            specs_restored = True
             if application_installed:
                 try:
-                    refresh_application_specs()
+                    # A worker that did not end keeps its own. It listens
+                    # nowhere, and must not leave the API on the new address.
+                    still_running = running_application_services()
+                    for specification in application_runtime_specs():
+                        if specification.service_id not in still_running:
+                            supervisor.replace_spec(specification)
                 except Exception:
+                    specs_restored = False
                     logging.exception(
                         "Could not restore the previous Pandrator network spec"
+                    )
+            if was_running and specs_restored:
+                # Start what was running again, on the access it had before.
+                try:
+                    start_again(running_before)
+                except Exception:
+                    logging.exception(
+                        "Could not start Pandrator again after a failed network change"
                     )
             raise
         application.context.event_sink.emit(

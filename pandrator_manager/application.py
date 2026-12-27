@@ -18,7 +18,7 @@ from .context import ManagerContext, WorkspaceLayout
 from .doctor import ManagerDoctor
 from .errors import ConflictError, ManagerError
 from .legacy import LegacyImporter
-from .lifecycle import LifecyclePlanner
+from .lifecycle import LifecyclePlanner, unused_export_destination
 from .models import (
     ComponentInspection,
     DesiredComponentState,
@@ -490,9 +490,11 @@ class ManagerApplication:
             )
         uninstall = previous.impacts.get("uninstall")
         if isinstance(uninstall, dict):
+            # A removal that failed keeps its export, and none is overwritten.
+            export = uninstall.get("export_data")
             return self.uninstall_plan(
                 purge_data=bool(uninstall.get("purge_data")),
-                export_data=uninstall.get("export_data"),
+                export_data=unused_export_destination(export) if export else None,
             )
         raise ConflictError(
             "This operation cannot be planned again. Start it from the Manager instead.",

@@ -58,6 +58,7 @@ from ..environments import PIXI_VERSION, PixiBootstrapper
 from ..errors import ManagerError
 from ..legacy_data import (
     legacy_data_inventory,
+    legacy_item_copied,
 )
 from ..legacy_data import (
     reconcile_legacy_data as reconcile_legacy_data,
@@ -368,6 +369,7 @@ class FilesystemTaskHandler(
             for record in ownership_records
             if record["owner_kind"] == "legacy_component"
         ]
+        # Data the manager has already copied to data/ can go with the source.
         embedded_data = [
             str(item.source)
             for item in legacy_data_inventory(execution.context.layout).items
@@ -376,6 +378,7 @@ class FilesystemTaskHandler(
                 or execution.context.layout.contains(root, item.source)
                 for root in legacy_roots
             )
+            and not legacy_item_copied(execution.context.layout, item)
         ]
         if embedded_data:
             raise ManagerError(
