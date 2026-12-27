@@ -193,7 +193,9 @@ export function replacedDiscoveryRecord(
   return records.find(
     (record) =>
       address(record.api_base) === address(discovered.api_base) &&
-      [id, own].includes(slug(record.id).replace(/(_new)+$/, ''))
+      (slug(record.id) === id ||
+        (slug(record.id).startsWith(own) &&
+          /^(_new)*$/.test(slug(record.id).slice(own.length))))
   );
 }
 

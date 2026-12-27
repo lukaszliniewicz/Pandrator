@@ -238,7 +238,11 @@ function testIdsThatOnlyResembleEachOtherStayApart() {
 
 function testServersThatDifferOnlyInTheirSchemeAreFoundAgain() {
   let records = [saved('xtts')];
-  for (const api_base of ['http://tts.example', 'https://tts.example']) {
+  for (const api_base of [
+    'http://tts.example',
+    'https://tts.example',
+    'http://tts.example/new'
+  ]) {
     const discovered = { success: true, name: 'XTTS', api_base };
     assert.equal(replacedDiscoveryRecord(records, discovered), undefined);
     records = saveRecord(records, discoveredRecordFrom(records, discovered));
@@ -247,7 +251,7 @@ function testServersThatDifferOnlyInTheirSchemeAreFoundAgain() {
       api_base
     );
   }
-  assert.equal(records.length, 3);
+  assert.equal(records.length, 4);
 }
 
 const tests = [
