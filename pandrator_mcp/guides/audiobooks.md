@@ -147,7 +147,10 @@ as the generation source automatically.
 ## Optional contextual performance
 
 After selecting the accepted speech plan, `pandrator_create_performance_plan`
-adds a separate pSSML delivery draft, not another text rewrite. Use `mode=passive`
+adds a separate draft of delivery directions, not another text rewrite. Keep its
+default `annotation_format=xml`: such a draft carries the speakers of the adopted
+plan. A `pssml` draft holds directions only and is refused over a plan that says
+who speaks. Use `mode=passive`
 to claim/submit bounded performance batches in the MCP host, `mode=llm` for a
 queued configured-provider job, or `mode=manual` for explicit annotation edits.
 The planner sees surrounding semantic text and should intervene sparsely. It

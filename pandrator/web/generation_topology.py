@@ -25,7 +25,6 @@ from .models import (
     GenerationPlanRevision,
     GenerationSegment,
     SessionRecord,
-    utcnow,
 )
 from .output_assembly_lifecycle import mark_output_assemblies_stale
 from .plan_blocks import KeptBlock, NewBlock, RevisionItem
@@ -311,14 +310,11 @@ class GenerationTopologyService:
                         ),
                     )
                 )
-            plan.active_revision_id = revision.id
-            plan.updated_at = utcnow()
-            session.flush()
-            from .sound_project_revisions import rebase_sound_plan
+            from .sound_project_revisions import activate_speech_revision
 
             # Preparing a fresh speech plan has no generation-segment lineage.
             # Retain sound pins and leave its generation anchors reviewable.
-            rebase_sound_plan(session, session_id, revision.id, {})
+            activate_speech_revision(session, plan, revision.id, {})
             return {
                 "id": plan.id,
                 "active_revision_id": revision.id,
@@ -1477,19 +1473,16 @@ class GenerationTopologyService:
             ),
         )
         if activate:
-            plan.active_revision_id = revision.id
-            plan.updated_at = utcnow()
+            from .sound_project_revisions import activate_speech_revision
+
             mark_output_assemblies_stale(
                 session,
                 session_id,
                 cancel_active=True,
                 jobs=self.jobs,
             )
+            activate_speech_revision(session, plan, revision.id, boundary_mapping)
         session.flush()
-        if activate and boundary_mapping is not None:
-            from .sound_project_revisions import rebase_sound_plan
-
-            rebase_sound_plan(session, session_id, revision.id, boundary_mapping)
         return carried
 
     def topology_batch(
@@ -1847,8 +1840,9 @@ class GenerationTopologyService:
                 else set()
             )
             for source_id, children in lineage.items():
-                if action == "restore":
+                if action == "restore" and operation.get("reason") != "edit_copy":
                     # Historical generation IDs are not identities in the new revision.
+                    # The copy made for an edit holds the active plan's own passages.
                     continue
                 if action == "split" and source_id == split_segment_id:
                     boundary_mapping[(source_id, "before_segment")] = (
@@ -2074,18 +2068,19 @@ class TopologyBatch:
         # An untouched row is the same block in the new revision, takes and
         # all, and a row the batch created has no take to bring along.
         take_copy_pairs: list[tuple[str, str]] = []
-        lineage = {
-            original: [
-                saved[row.id] for row in self.rows if original in self.origins[row.id]
-            ]
-            for original in self.original_ids
+        # One pass over the rows, not one for each original block: this runs
+        # under the write lock, for a book of thousands of blocks.
+        lineage: dict[str, list[str]] = {
+            original: [] for original in self.original_ids
         }
         boundary_mapping: dict[tuple[str, str], str | None] = {}
-        for row in self.rows:
-            for original in self.starts[row.id]:
-                boundary_mapping[(original, "before_segment")] = saved[row.id]
-            for original in self.ends[row.id]:
-                boundary_mapping[(original, "after_segment")] = saved[row.id]
+        for row_id, saved_id in saved.items():
+            for original in self.origins[row_id]:
+                lineage[original].append(saved_id)
+            for original in self.starts[row_id]:
+                boundary_mapping[(original, "before_segment")] = saved_id
+            for original in self.ends[row_id]:
+                boundary_mapping[(original, "after_segment")] = saved_id
         carried = service._finish_revision(
             self.session,
             self.session_id,

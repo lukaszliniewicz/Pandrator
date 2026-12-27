@@ -135,6 +135,7 @@ def test_edit_and_worker_input_bounds():
             expected_plan_revision_id="r",
             idempotency_key="performance-create",
             purpose="speakers",
+            annotation_format="pssml",
         )
     speaker_plan = CreatePerformancePlanInput(
         session_id="s",
