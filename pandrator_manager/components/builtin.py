@@ -6,11 +6,12 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.error import URLError
 
 from ..audio_cpp_packages import unknown_models_message
 from ..context import ManagerContext
+from ..errors import ManagerError
 from ..local_http import local_urlopen
 from ..models import (
     ComponentDefinition,
@@ -25,6 +26,7 @@ from ..models import (
     TaskSpec,
 )
 from ..provider_policy import provider_metadata_for
+from ..release_tags import newest_release, release_of_version
 from .audiocpp import (
     AUDIO_CPP_PORT,
     AUDIO_CPP_VERSION,
@@ -298,6 +300,7 @@ class MarkerComponentDriver:
                 "repo_url": definition.repo_url,
                 "source_revision": definition.source_revision,
                 "resolved": resolved.model_dump(mode="json"),
+                **self._release_inputs(context, definition, inspection, repair=False),
             },
             expected_outputs=definition.owned_paths,
         )
@@ -349,12 +352,82 @@ class MarkerComponentDriver:
         desired: DesiredComponentState,
         inspection: ComponentInspection,
     ) -> tuple[TaskSpec, ...]:
-        return self._plan_replacement(
+        tasks = self._plan_replacement(
             context,
             definition,
             desired,
             inspection,
         )
+        if definition.id != "pandrator":
+            return tasks
+        release = self._release_inputs(context, definition, inspection, repair=True)
+        return tuple(
+            task.model_copy(update={"inputs": {**task.inputs, **release}})
+            if task.kind == "stage_component"
+            else task
+            for task in tasks
+        )
+
+    @staticmethod
+    def _release_inputs(
+        context: ManagerContext,
+        definition: ComponentDefinition,
+        inspection: ComponentInspection,
+        *,
+        repair: bool,
+    ) -> dict[str, Any]:
+        """Name the released tag Pandrator is staged from.
+
+        Install and update take the newest release. Repair takes the release of
+        the installed version, and the staging step refuses to replace an
+        installed commit that is not that release.
+        """
+
+        if definition.id != "pandrator" or not definition.repo_url:
+            return {}
+        repository = str(definition.repo_url)
+        # Imported here: the update check imports the component catalogue.
+        from ..updates import installed_pandrator
+
+        try:
+            installed = None
+            if repair:
+                installed = inspection.installed_version or installed_pandrator(context)
+            if installed:
+                release = release_of_version(context, repository, installed)
+                if release is None:
+                    raise ManagerError(
+                        "no_release_for_installed",
+                        f"Pandrator {installed} has no release tag in {repository}, so repair "
+                        "cannot take its released source. Nothing was changed; update to a "
+                        "released version instead.",
+                        {"installed_version": installed},
+                        409,
+                    )
+            else:
+                release = newest_release(context, repository)
+                if release is None:
+                    raise ManagerError(
+                        "no_release_found",
+                        f"No released version of Pandrator is tagged in {repository}.",
+                        {"repo_url": repository},
+                        503,
+                    )
+        except ManagerError:
+            raise
+        except Exception as error:
+            raise ManagerError(
+                "release_lookup_failed",
+                f"The released versions of Pandrator could not be read from {repository}.",
+                {"error_type": type(error).__name__},
+                503,
+            ) from error
+        return {
+            "release_tag": release.name,
+            "release_version": release.version,
+            "release_object": release.object_id,
+            "keep_installed_revision": inspection.installed_revision if repair else None,
+        }
 
     def _plan_replacement(
         self,

@@ -183,6 +183,11 @@ class UpdateCheck:
                         continue
                 elif resting or self._recent(kept.get(name)):
                     continue
+                overdue = timedelta(seconds=_ASK_SECONDS)
+                if looking and asked is not None and self._now() - asked > overdue:
+                    # Still running past the time a page waits: that answer is
+                    # not waited for again, or every later read waits in vain.
+                    continue
                 if done is None or not looking:
                     # Daemon threads: one that hangs does not hold up the
                     # Manager's end, and is asked again only once it has ended.
