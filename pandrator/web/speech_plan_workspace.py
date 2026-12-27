@@ -27,6 +27,7 @@ from .generation_performance_snapshot import (
 )
 from .performance_plans import narrow_performance_snapshot, refuse_missing_speaker_plan
 from .settings_policy import RevisionConflict, adapt_runtime_settings, stable_hash
+from .sound_project_revisions import activate_speech_revision
 from .source_management import ACTIVE_JOB, DISPATCH_MODELS, TERMINAL, assert_session_idle
 from .speech_input_contracts import (
     PROJECT_SPEECH_BINDING_KEY,
@@ -859,9 +860,7 @@ def select_speech_plan(
         )
     if (revision.operation_json or {}).get("draft"):
         raise RevisionConflict("Adopt this resegmentation draft with a topology restore so its source revision is checked.")
-    plan.active_revision_id = revision.id
-    plan.updated_at = m.utcnow()
-    session.flush()
+    activate_speech_revision(session, plan, revision.id)
     return {
         "session_id": session_id,
         "selected_revision_id": revision.id,

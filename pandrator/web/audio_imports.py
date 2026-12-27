@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import math
-import mimetypes
 import os
 import stat
 import tempfile
@@ -22,6 +21,7 @@ from pandrator.runtime import DataPaths
 
 from .artifacts import ArtifactService, PreparedArtifactRegistration
 from .media_process import MediaProcessError, probe_audio_stream
+from .media_types import media_type
 from .models import Artifact
 from .projects.artifact_identity import resolve_artifact_ownership
 
@@ -123,7 +123,7 @@ def prepare_audio_import(
             raise MediaProcessError("The import has invalid audio stream metadata.")
         registration = replace(
             artifacts.prepare_registration(prepared_path, calculate_hash=False),
-            mime_type=mimetypes.guess_type(f"audio{suffix}")[0] or "application/octet-stream",
+            mime_type=media_type(f"audio{suffix}") or "application/octet-stream",
             size_bytes=size_bytes,
             content_hash=digest,
         )

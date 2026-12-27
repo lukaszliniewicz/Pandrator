@@ -289,7 +289,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.21.0",
+            "default": "0.21.1",
             "title": "Application Version",
             "type": "string"
           },
@@ -6884,6 +6884,11 @@
             "default": false,
             "title": "Force",
             "type": "boolean"
+          },
+          "keep_cuts": {
+            "default": true,
+            "title": "Keep Cuts",
+            "type": "boolean"
           }
         },
         "title": "MediaEditPrepareRequest",
@@ -8098,7 +8103,7 @@
             "type": "boolean"
           },
           "annotation_format": {
-            "default": "pssml",
+            "default": "xml",
             "enum": [
               "pssml",
               "xml"
@@ -34152,7 +34157,9 @@
           },
           {
             "nativeOAuth": [
-              "app.write"
+              "app.read",
+              "app.write",
+              "app.run"
             ]
           }
         ]

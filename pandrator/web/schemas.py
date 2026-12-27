@@ -626,6 +626,7 @@ class SourceUpdateRequest(StrictModel):
 
 class MediaEditPrepareRequest(StrictModel):
     force: bool = False
+    keep_cuts: bool = True
 
 
 class MediaEditProposeRequest(StrictModel):

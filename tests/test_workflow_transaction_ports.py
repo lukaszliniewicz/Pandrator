@@ -498,9 +498,30 @@ def test_handler_validates_actual_parent_namespace_before_segment_hydration(port
     )
     with ports.database.session() as session:
         child = session.scalar(select(Segment).where(Segment.revision_id == revision_id))
-        assert child is not None and child.speaker == "Alice"
+        # Nothing is taken from a revision of another project, its speaker included.
+        assert child is not None and child.speaker == (None if foreign else "Alice")
         lineage = session.get(SegmentLineage, (parent_id, child.id))
         assert (lineage is None) is foreign
+
+
+def test_speakers_survive_a_stage_that_follows_an_older_import(ports):
+    labelled = (
+        "1\n00:00:00,000 --> 00:00:01,000\nAlice: Hello.\n\n"
+        "2\n00:00:01,000 --> 00:00:02,000\nAlice: Remember: be quick.\n"
+    )
+    ports.artifacts.resolve(ports.output.id)[1].write_text(labelled, encoding="utf-8")
+    # As versions up to 0.21.0 imported it: labels in the text, no stored speaker.
+    ports.source.metadata_json = {"imported_source_hash": "a" * 64}
+    _, revision_id = ports.handlers._store_srt_document(
+        ports.record.id, ports.output, "correction", parent_artifact=ports.source
+    )
+    with ports.database.session() as session:
+        rows = session.execute(
+            select(Segment.speaker, Segment.text)
+            .where(Segment.revision_id == revision_id)
+            .order_by(Segment.ordinal)
+        ).all()
+    assert [tuple(row) for row in rows] == [("Alice", "Hello."), ("Alice", "Remember: be quick.")]
 
 
 def test_handler_srt_preserves_late_bound_hash_speaker_and_review_override(ports):

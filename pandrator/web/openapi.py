@@ -4428,6 +4428,8 @@ def build_openapi_document() -> dict:
     for path, method, name, schema, status in extra_operations:
         definition = operation(name, name, schema, status)
         definition["security"] = [{"cookieAuth": []}, {"bearerToken": []}, {"nativeOAuth": ["app.read" if method == "get" else "app.write"]}]
+        if name == "alignSubtitleSource":
+            definition["security"][-1]["nativeOAuth"] = ["app.read", "app.write", "app.run"]
         paths.setdefault(path, {})[method] = definition
     adoption = paths["/api/v1/sessions/{sessionId}/sources/adopt-subtitles"]["post"]
     adoption["parameters"] = [

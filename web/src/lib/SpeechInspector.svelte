@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Check, Eye, LoaderCircle, Play, Plus, X } from '@lucide/svelte';
   import { onMount, tick, untrack } from 'svelte';
-  import { apiJson } from './api';
+  import { apiJson, createId } from './api';
   import { errorMessage } from './errors';
   import { modalFocus } from './modal-focus';
   import { notifySessionFlowChange } from './session-flow';
@@ -532,7 +532,11 @@
   }
   export function focusSection(section: SpeechInspectorTarget['focus']) {
     if (!panel) return;
+    const wasRoot = rootInstruction;
     action = section ?? 'instruction';
+    // The Instruction field means the whole block in one focus and only the
+    // difference from it in the others, so its value has to be read anew.
+    if (context && rootInstruction !== wasRoot) initialize(context);
     void tick().then(() =>
       panel
         .querySelector<HTMLElement>(
@@ -661,7 +665,7 @@
     pending = true;
     error = '';
     const entry = {
-      id: `c-${crypto.randomUUID()}`,
+      id: `c-${createId()}`,
       display_name: characterName.trim(),
       aliases: [],
       voice_category: newCategory,
@@ -779,6 +783,8 @@
     void load();
     return () => {
       alive = false;
+      // The draft ends with the editor, whatever took the editor away.
+      ondraft({ dirty: false, pending: false });
       controller?.abort();
       voiceSerial++;
       clearTimeout(voiceTimer);

@@ -69,7 +69,7 @@ test('generation workspace exposes the compact review controls', () => {
   expect(drawer).toContain('<Eye size={14} />');
   expect(drawer).toContain('aria-label="Regeneration options"');
   expect(drawer).toContain('Regenerate selected ({selectedSegmentIds.length})');
-  expect(drawer).toContain('Regenerate marked ({marked.length})');
+  expect(drawer).toContain('Regenerate marked ({markedIds.length})');
   expect(drawer).toContain('Different settings / provider…');
   expect(drawer).toContain('aria-labelledby="rvc-conversion-title"');
   expect(drawer).not.toContain('RVC speech-to-speech {showRvc');

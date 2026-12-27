@@ -1,6 +1,9 @@
-"""Let LiteLLM be imported on Windows without an internet connection.
+"""Import LiteLLM without surprises: nothing is fetched and no file is read for it.
 
-LiteLLM ships the word lists that tiktoken counts tokens with. In its Windows
+LiteLLM reads any `.env` in the folders above it, and a key found there would
+enter Pandrator's environment. It also downloads its price list on each start.
+
+On Windows it could not be imported without an internet connection: it ships the word lists that tiktoken counts tokens with. In its Windows
 package they have CRLF line ends (LiteLLM issue 41855, fixed from 1.116.0 on),
 so their checksum is wrong: tiktoken deletes them on the first import and
 downloads them again, and without a connection the import fails.
@@ -37,6 +40,13 @@ def _restore_line_ends(path: Path) -> None:
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def prepare_litellm_import() -> None:
+    """Call this before each import of LiteLLM."""
+    os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
+    os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+    restore_litellm_word_lists()
 
 
 def restore_litellm_word_lists() -> None:

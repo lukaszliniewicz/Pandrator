@@ -17,7 +17,6 @@ has no English beside it and reports nulls.
 from __future__ import annotations
 
 import hashlib
-import mimetypes
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
@@ -33,6 +32,7 @@ from .access.current_session_policy import require_current_session_access
 from .auth import Principal
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .logical_passages import source_passages
+from .media_types import media_type
 from .models import (
     Artifact,
     ArtifactEdge,
@@ -311,9 +311,9 @@ def _media_payload(session: Session, branch: TranslationProjectBranch,
             if media.role == "media_edit_media" and metadata.get("revision_id")
             else None
         )
-    mime_type = media.mime_type or mimetypes.guess_type(
+    mime_type = media.mime_type or media_type(
         str(media.relative_path or "")
-    )[0] or "application/octet-stream"
+    ) or "application/octet-stream"
     return {
         "artifact_id": media.id,
         "kind": kind,

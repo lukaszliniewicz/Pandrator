@@ -37,6 +37,11 @@ LEGACY_GEMINI_SERVICE = "Gemini"
 AUDIO_CPP_API_BASE_URL = "http://127.0.0.1:8060"
 
 
+# The model of the managed audio.cpp when nobody chose one. Few people have it
+# installed: installed_speech_model settles which model a project uses.
+AUDIO_CPP_DEFAULT_MODEL = "qwen3_tts_1_7b_base_q8_0"
+
+
 # XTTS default URLs
 XTTS_API_BASE_URL = "http://127.0.0.1:8020"
 
@@ -744,8 +749,8 @@ def _default_service_config_templates() -> list[dict[str, object]]:
     ]
     local_catalogues: dict[str, tuple[list[str], str, list[str], str, bool]] = {
         "audio_cpp": (
-            ["qwen3_tts_1_7b_base_q8_0"],
-            "qwen3_tts_1_7b_base_q8_0",
+            [AUDIO_CPP_DEFAULT_MODEL],
+            AUDIO_CPP_DEFAULT_MODEL,
             [],
             "",
             True,

@@ -1,6 +1,8 @@
 import tempfile
+import threading
 import unittest
 
+from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.database import Database
@@ -11,6 +13,7 @@ from pandrator.web.pronunciations import (
     validate_respelling,
 )
 from pandrator.web.sessions import SessionService
+from pandrator.web.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -302,3 +305,54 @@ class PronunciationApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewedPronunciationLanguageTests(unittest.TestCase):
+    def setUp(self):
+        self.execution_actor = execution_actor_scope(None)
+        self.execution_actor.__enter__()
+        self.addCleanup(self.execution_actor.__exit__, None, None, None)
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.paths = prepare_web_test_data_root(self.temporary.name)
+        self.database = Database(self.paths.database)
+        self.addCleanup(self.database.dispose)
+        self.session = SessionService(self.database).create("Pronunciation fixture")
+        self.handlers = WorkflowHandlers(self.database, self.paths)
+        self.library = PronunciationLibrary(self.database)
+
+    def test_reviewed_entries_for_a_language_apply_to_a_block_without_its_own_language(self):
+        for source_form, phonetic, language in (
+            ("Siobhan", "shivawn", "en"),
+            ("tea", "tee", "und"),
+        ):
+            self.library.create(
+                {
+                    "source_form": source_form,
+                    "phonetic": phonetic,
+                    "language": language,
+                    "status": "reviewed",
+                }
+            )
+        text = "Siobhan paid for the tea."
+        _revision_id, segment_ids = self.handlers._store_generation_plan(
+            self.session.id,
+            [{"text": text}],
+            settings={},
+        )
+
+        optimized, _model = self.handlers._optimize_generation_texts(
+            self.session.id,
+            segment_ids,
+            [text],
+            {
+                "llm_tts_optimization": False,
+                "apply_reviewed_pronunciations": True,
+                "language": "en",
+                "service": "XTTS",
+            },
+            threading.Event(),
+            lambda *_args, **_kwargs: None,
+        )
+
+        self.assertEqual(["shivawn paid for the tee."], optimized)

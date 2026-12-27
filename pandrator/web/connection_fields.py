@@ -27,6 +27,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ..logic.audio_cpp_parameters import host_path_option_names
 from .accounts.execution_actor import UserActor, current_execution_actor
 
 CREDENTIALS_SCOPE = "app.credentials.write"
@@ -108,6 +109,10 @@ HOST_FIELD_KEYS = frozenset(
 HOST_MODEL_SELECTION_KEYS = frozenset(
     {"crispasr_vad_model", "moss_ctc_aligner_model", "caption_alignment_ctc_model"}
 )
+# Raw speech option bags. audio.cpp reads or writes a path given in one of them
+# when the inventory types that option as a path (host_path_option_names), so
+# such a name is a host field wherever it sits under one of these keys.
+SPEECH_OPTION_BAG_KEYS = frozenset({"audio_cpp_options", "options", "audio_cpp_model_settings"})
 HOST_REFERENCE_PREFIXES = ("env:", "keyring:", "file-path:")
 VOICE_REFERENCE_KEYS = frozenset(
     {
@@ -282,8 +287,10 @@ def _named_model_selection(key: str, value: Any) -> bool:
     }
 
 
-def _host_field(normalized: str, value: Any) -> bool:
+def _host_field(normalized: str, value: Any, in_bag: bool = False) -> bool:
     if normalized in HOST_FIELD_KEYS:
+        return True
+    if in_bag and normalized in host_path_option_names():
         return True
     return normalized in HOST_MODEL_SELECTION_KEYS and not _named_model_selection(normalized, value)
 
@@ -300,7 +307,9 @@ def _key_is_connection(normalized: str, value: Any) -> bool:
     )
 
 
-def _walk_host(value: Any, path: FieldPath) -> Iterator[tuple[FieldPath, bool]]:
+def _walk_host(
+    value: Any, path: FieldPath, in_bag: bool = False
+) -> Iterator[tuple[FieldPath, bool]]:
     """Yield every host field inside a connection subtree.
 
     Host fields are matched by exact key, so a catalogue's API paths such as
@@ -312,16 +321,20 @@ def _walk_host(value: Any, path: FieldPath) -> Iterator[tuple[FieldPath, bool]]:
             child = (*path, str(key))
             if _unset(item):
                 continue
-            if _host_field(_normalized(key), item):
+            normalized = _normalized(key)
+            bag = in_bag or normalized in SPEECH_OPTION_BAG_KEYS
+            if _host_field(normalized, item, bag):
                 yield child, True
             else:
-                yield from _walk_host(item, child)
+                yield from _walk_host(item, child, bag)
     elif isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
-            yield from _walk_host(item, (*path, index))
+            yield from _walk_host(item, (*path, index), in_bag)
 
 
-def _walk(value: Any, path: FieldPath) -> Iterator[tuple[FieldPath, bool]]:
+def _walk(
+    value: Any, path: FieldPath, in_bag: bool = False
+) -> Iterator[tuple[FieldPath, bool]]:
     """Yield ``(path, is_host_field)`` for every set field of either tier.
 
     A connection subtree is reported once and searched only for host fields,
@@ -333,16 +346,17 @@ def _walk(value: Any, path: FieldPath) -> Iterator[tuple[FieldPath, bool]]:
             if _unset(item):
                 continue
             normalized = _normalized(key)
-            if _host_field(normalized, item):
+            bag = in_bag or normalized in SPEECH_OPTION_BAG_KEYS
+            if _host_field(normalized, item, bag):
                 yield child, True
             elif _key_is_connection(normalized, item):
                 yield child, False
-                yield from _walk_host(item, child)
+                yield from _walk_host(item, child, bag)
             else:
-                yield from _walk(item, child)
+                yield from _walk(item, child, bag)
     elif isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
-            yield from _walk(item, (*path, index))
+            yield from _walk(item, (*path, index), in_bag)
     elif _host_reference(value):
         yield path, False
 

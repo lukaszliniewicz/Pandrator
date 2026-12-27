@@ -325,7 +325,7 @@ class TranslationProjectServiceTests(unittest.TestCase):
 
         unknown = post("no-such-id", "session-as-project-3")
         self.assertEqual(
-            "Session, correction, or project not found.",
+            "Translation project not found.",
             unknown.get_json()["error"]["message"],
         )
 

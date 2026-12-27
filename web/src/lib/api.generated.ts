@@ -5972,7 +5972,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.21.0
+             * @default 0.21.1
              */
             application_version?: string;
             /** Canonical Origin */
@@ -8540,6 +8540,11 @@ export interface components {
              * @default false
              */
             force?: boolean;
+            /**
+             * Keep Cuts
+             * @default true
+             */
+            keep_cuts?: boolean;
         };
         /** MediaEditProposeRequest */
         MediaEditProposeRequest: {
@@ -9040,7 +9045,7 @@ export interface components {
             allow_vocalizations?: boolean;
             /**
              * Annotation Format
-             * @default pssml
+             * @default xml
              * @enum {string}
              */
             annotation_format?: "pssml" | "xml";

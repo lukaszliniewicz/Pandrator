@@ -1130,6 +1130,7 @@ export type ProviderModelLifecycle = {
   reviewed_on: string;
   source_url: string;
   shutdown_date?: string | null;
+  shutdown_is_earliest?: boolean;
   replacement_model_ids: string[];
   migration_kind: 'tts_model' | 'different_api';
 };

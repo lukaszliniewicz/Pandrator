@@ -14,6 +14,7 @@ from .access.session_policy import require_session_access
 from .accounts.execution_actor import execution_actor_scope
 from .database import Database
 from .domain_blueprints import DomainBlueprints
+from .installed_speech_model import SpeechVoiceNotChosen
 from .models import Job
 from .schemas import StageSelectionUpdate
 from .sessions import SessionService
@@ -263,6 +264,8 @@ def register_workflow_session_routes(
             return error_response(
                 error.code, str(error), 409, {"job_id": error.job_id, "stage_key": error.stage_key},
             )
+        except SpeechVoiceNotChosen as error:
+            return error_response(error.code, str(error), 409, error.details)
         except ValueError as error:
             return error_response("stage_unavailable", str(error), 409)
         return context.jsonify(context.job_payload(job)), 202

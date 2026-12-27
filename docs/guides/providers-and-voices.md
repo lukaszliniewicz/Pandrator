@@ -499,9 +499,11 @@ selected when upgrading.
 | `gemini-2.5-flash-preview-tts` | `gemini-2.5-flash-tts` | Existing projects |
 | `gemini-2.5-pro-preview-tts` | `gemini-2.5-pro-tts` | Existing projects |
 
-Google lists **17 November 2026 as the earliest possible shutdown date** for the
-older Gemini API TTS models, rather than a guaranteed retirement date. The Vertex
-3.8 models are currently in Preview. Language evidence is model- and route-specific:
+Google lists **30 January 2027 as the earliest possible shutdown date** for the
+older Gemini API TTS models, rather than a guaranteed retirement date. On Vertex
+[the older models end](https://docs.cloud.google.com/text-to-speech/docs/gemini-tts)
+on 28 January (2.5 Flash Lite), 28 February (3.1 Flash) and 15 June 2027 (2.5 Flash
+and Pro); the 3.8 models are generally available there. Language evidence is model- and route-specific:
 the current Gemini API cards list Turkish and Vietnamese, while the Vertex 3.8
 table omits them. Pandrator preserves the published script variants and Flash
 Lite's narrower language list. See [model availability](https://ai.google.dev/gemini-api/docs/deprecations)

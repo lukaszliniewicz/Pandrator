@@ -1,4 +1,4 @@
-import { apiJson } from './api';
+import { createId, apiJson } from './api';
 import { ResourceState } from './resource-state.svelte';
 import { folderMembershipSourceId } from './project-library';
 import type {
@@ -55,7 +55,7 @@ export class ProjectFoldersStore {
     const signature = JSON.stringify([path, method, body]);
     let key = this.retryKeys.get(signature);
     if (!key) {
-      key = crypto.randomUUID();
+      key = createId();
       this.retryKeys.set(signature, key);
     }
     try {

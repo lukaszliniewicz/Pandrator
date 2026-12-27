@@ -6,7 +6,6 @@ that snapshot closes; consumption uses stat checks and rename, never file reads.
 from __future__ import annotations
 
 import json
-import mimetypes
 import shutil
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -19,6 +18,7 @@ from sqlalchemy.orm import Session
 from pandrator.runtime import DataPaths
 
 from .artifacts import PreparedArtifactRegistration, link_or_copy, sha256_file
+from .media_types import media_type
 from .models import (
     Artifact,
     ArtifactEdge,
@@ -340,7 +340,7 @@ class _PreparedForkFiles:
                     target.signatures[artifact_id] = staged_signature
                     target.registrations[artifact_id] = PreparedArtifactRegistration(
                         self.service.paths.relative_managed_path(target.destination / relative),
-                        mimetypes.guess_type(staged.name)[0], staged.stat().st_size, digest, None,
+                        media_type(staged.name), staged.stat().st_size, digest, None,
                     )
         except BaseException:
             self.cleanup(committed=False)

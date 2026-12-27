@@ -36,7 +36,11 @@ from pandrator.web.voiceover_repair import (
 )
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from pandrator.web.workspace import GenerationService, WorkspaceSettingsService
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import (
+    place_test_sounds,
+    placed_test_sounds,
+    prepare_web_test_data_root,
+)
 
 
 class VoiceoverRepairTests(unittest.TestCase):
@@ -769,6 +773,37 @@ class VoiceoverRepairTests(unittest.TestCase):
             }
         self.assertEqual(staged_segments, len(staged_takes))
         self.assertEqual({staged_id}, owners)
+
+    def test_an_accepted_repair_takes_the_sounds_along(self):
+        self.plan()
+        divided, closing = self.segment_ids
+        cues = place_test_sounds(
+            self.database,
+            self.record.id,
+            self.revision_id,
+            [
+                {"kind": "before_segment", "segment_id": divided},
+                {"kind": "after_segment", "segment_id": divided},
+                {"kind": "after_segment", "segment_id": closing},
+            ],
+        )
+        result, _calls = self.generate()
+        self.assertEqual(1, result["repaired_blocks"])
+        left, right, kept = self.active_block_ids()
+        self.assertEqual(
+            [("ready", left), ("ready", right), ("ready", kept)],
+            placed_test_sounds(self.database, self.record.id, cues),
+        )
+
+    def active_block_ids(self):
+        with self.database.session() as session:
+            return list(
+                session.scalars(
+                    select(GenerationSegment.id)
+                    .where(GenerationSegment.plan_revision_id == self.active())
+                    .order_by(GenerationSegment.ordinal)
+                )
+            )
 
     def _lease_this_run(self, worker_id):
         job = self.handlers.jobs.enqueue(

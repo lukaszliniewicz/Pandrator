@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 
 from ..epub_narration import validate_narration_modes
+from ..prose import ends_sentence, is_protected_prose, legal_phrases, reads_as_prose
 from . import boilerplate, chapters, diagnostics, footnotes, illustrations, parser, toc
 from .diagnostics import EpubExtractionError as EpubExtractionError
 from .diagnostics import EpubExtractionResult as EpubExtractionResult
@@ -38,6 +39,15 @@ def extract_clean_epub(
         global_toc,
     )
 
+    book_words = sum(
+        boilerplate.document_words(doc.get("blocks")) for doc in parsed_docs.values()
+    )
+    front_hrefs = {
+        item["href"]
+        for idx, item in enumerate(spine)
+        if boilerplate.is_front_position(idx, total_spine_files)
+    }
+
     for idx, item in enumerate(spine):
         href = item["href"]
         if href not in parsed_docs:
@@ -50,9 +60,12 @@ def extract_clean_epub(
             continue
         if footnotes.is_footnote_file(href, size, parsed_doc=doc, spine_item=item):
             continue
-        if boilerplate.is_front_boilerplate(idx, total_spine_files, size, href, blocks=doc.get("blocks", [])):
+        blocks = doc.get("blocks", [])
+        if boilerplate.is_front_boilerplate(
+            idx, total_spine_files, size, href, blocks=blocks, book_words=book_words,
+        ):
             continue
-        if boilerplate.is_end_boilerplate(idx, total_spine_files, href):
+        if boilerplate.is_end_boilerplate(idx, total_spine_files, href, blocks, book_words):
             continue
 
         content_docs.append(href)
@@ -71,6 +84,7 @@ def extract_clean_epub(
             metadata=metadata,
             detected_lang=detected_lang,
             doc_href=doc_href,
+            in_front_matter=doc_href in front_hrefs,
         )
         if not blocks:
             continue
@@ -300,6 +314,7 @@ def _strip_block_boilerplate(
     metadata: dict,
     detected_lang: str,
     doc_href: str,
+    in_front_matter: bool = True,
 ) -> list[dict]:
     to_remove = set()
 
@@ -331,7 +346,11 @@ def _strip_block_boilerplate(
             to_remove.add(idx)
 
     to_remove.update(_inline_toc_indexes(blocks, detected_lang))
-    to_remove.update(_titlepage_run_indexes(blocks, metadata, detected_lang, already_removed=to_remove))
+    if in_front_matter:
+        to_remove.update(boilerplate.imprint_indexes(blocks))
+        to_remove.update(
+            _titlepage_line_indexes(blocks, metadata, detected_lang, already_removed=to_remove)
+        )
 
     if not to_remove:
         return blocks
@@ -356,6 +375,8 @@ def _inline_toc_indexes(blocks: list[dict], detected_lang: str) -> set[int]:
                 to_remove.add(idx)
                 idx += 1
                 continue
+            if ends_sentence(next_text) and is_protected_prose(next_text):
+                break
             if boilerplate.is_inline_toc_heading(next_text):
                 to_remove.add(idx)
                 idx += 1
@@ -382,55 +403,94 @@ def _is_inline_toc_item(block: dict) -> bool:
     return has_anchor or tag in {"li", "p", "div", "dd", "dt"}
 
 
-def _titlepage_run_indexes(
+def _opens_book_text(block: dict, metadata: dict, detected_lang: str) -> bool:
+    """Whether the title page is over: a chapter heading, or running prose."""
+    text = block.get("text", "").strip()
+    if not text:
+        return False
+    if chapters.is_explicit_chapter_title(text, lang=detected_lang):
+        return True
+    if block.get("tag", "").lower() in chapters.HEADING_TAGS and (
+        _is_standalone_chapter_number(text) or chapters.is_numbered_heading_with_title(text)
+    ):
+        return True
+    if boilerplate.is_titlepage_metadata_text(text, metadata):
+        return False
+    return chapters.has_direct_chapter_semantics(block) or (
+        ends_sentence(text) and is_protected_prose(text) and not legal_phrases(text)
+    )
+
+
+_PRAISE_RE = re.compile(r"[“„«\"'‘]\s*\w[^“”\"]{0,40}[”“»\"'’]")
+_PRAISE_SOURCE_RE = re.compile(r"[—–]\s*[^\W\d_][^.!?]{0,60}")
+
+
+def _is_title_line(text: str) -> bool:
+    """A short line set like a title, such as a subtitle."""
+    words = [word for word in re.findall(r"[^\W\d_]+", text) if len(word) > 3]
+    return (
+        bool(words)
+        and chapters.is_plausible_heading_text(text, max_chars=120)
+        and not ends_sentence(text)
+        and not re.search(r"[\d“”„«»\"]", text)
+        and not re.match(r"(?:for|to|dla|für|in\s+memory|pamięci)\b", text, re.IGNORECASE)
+        and all(word[0].isupper() for word in words)
+    )
+
+
+def _titlepage_line_indexes(
     blocks: list[dict],
     metadata: dict,
     detected_lang: str,
     already_removed: set[int],
 ) -> set[int]:
-    to_remove = set()
+    """Find the lines of a title page that stand before the text of the book.
+
+    Every line needs evidence of its own: the title or the author of the book,
+    a line such as "Illustrated by ...", or a word of praise with its source.
+    Only the subtitle, the one line right behind the title, is judged by what
+    surrounds it.
+    """
+    lines = []
+    ends_at_chapter = False
     for idx, block in enumerate(blocks):
-        if idx in already_removed or idx in to_remove:
+        if idx in already_removed or not block.get("text", "").strip():
             continue
-        text = block.get("text", "").strip()
-        if not boilerplate.is_titlepage_metadata_text(text, metadata):
-            continue
-
-        run = [idx]
-        j = idx + 1
-        while j < len(blocks):
-            if j in already_removed:
-                j += 1
-                continue
-            next_text = blocks[j].get("text", "").strip()
-            if not next_text:
-                run.append(j)
-                j += 1
-                continue
-            if chapters.is_explicit_chapter_title(next_text, lang=detected_lang):
-                break
-            if (
-                blocks[j].get("tag", "").lower() in chapters.HEADING_TAGS
-                and _is_standalone_chapter_number(next_text)
-            ) or (
-                blocks[j].get("tag", "").lower() in chapters.HEADING_TAGS
-                and chapters.is_numbered_heading_with_title(next_text)
-            ):
-                break
-            if boilerplate.is_titlepage_metadata_text(next_text, metadata):
-                run.append(j)
-                j += 1
-                continue
-            if chapters.is_plausible_heading_text(next_text, max_chars=120):
-                run.append(j)
-                j += 1
-                continue
+        if _opens_book_text(block, metadata, detected_lang):
+            ends_at_chapter = not reads_as_prose(block["text"])
             break
+        lines.append(idx)
 
-        if len([item for item in run if item not in already_removed]) >= 2 or idx < 12:
-            to_remove.update(run)
+    texts = [blocks[idx]["text"].strip() for idx in lines]
+    evidence = [boilerplate.is_titlepage_metadata_text(text, metadata) for text in texts]
+    if not any(evidence):
+        return set()
+    for position in range(evidence.index(True) + 1, len(lines) - 1):
+        if (
+            _PRAISE_RE.fullmatch(texts[position])
+            and len(texts[position].split()) <= 3
+            and _PRAISE_SOURCE_RE.fullmatch(texts[position + 1])
+        ):
+            evidence[position] = evidence[position + 1] = True
 
-    return to_remove
+    title = re.sub(r"\s+", " ", str(metadata.get("title") or "")).strip().lower()
+    selected = {lines[position] for position, matched in enumerate(evidence) if matched}
+    for position, text in enumerate(texts[1:], start=1):
+        if (
+            title
+            and re.sub(r"\s+", " ", texts[position - 1]).lower() == title
+            and not evidence[position]
+            and _is_title_line(text)
+        ):
+            if position + 1 < len(lines):
+                is_subtitle = evidence[position + 1]
+            else:
+                # In a heading of its own it may be the name of a part.
+                tag = blocks[lines[position]].get("tag", "").lower()
+                is_subtitle = ends_at_chapter and tag not in chapters.HEADING_TAGS
+            if is_subtitle:
+                selected.add(lines[position])
+    return selected
 
 
 def _is_standalone_chapter_number(text: str) -> bool:

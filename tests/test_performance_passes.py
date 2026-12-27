@@ -200,6 +200,7 @@ def test_default_llm_model_is_frozen_before_batches_and_on_resume(case):
         {
             "expected_plan_revision_id": case["revision_id"],
             "mode": "passive",
+            "annotation_format": "pssml",
             "batch_size": 1,
         },
     )

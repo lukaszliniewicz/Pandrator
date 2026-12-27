@@ -592,6 +592,11 @@ def test_a_pssml_plan_seeded_from_another_plan_is_copied(performance, mode):
     # A pSSML plan made from another plan's entries marks its seeded units as
     # legacy choices, a flag only an XML plan reads; the copy reads past it.
     p, f, u = performance, performance.f, performance.u
+    with f.case.database.immediate_session() as unit:
+        # A pSSML plan may not take the place of one that says who speaks.
+        for plan in unit.scalars(select(m.PerformancePlan)
+                .where(m.PerformancePlan.status == "adopted")):
+            plan.status = "superseded"
     source = command(u.alice, u.ah, p.root, "", {
         "expected_plan_revision_id": p.speech["active_revision_id"], "mode": "manual",
         "annotation_format": "pssml"}, status=201)

@@ -18,9 +18,11 @@
   import { voiceApi } from './admin-api';
   import {
     needsReviewedTranscript,
-    serviceMatches
+    serviceMatches,
+    unnamedSpeech
   } from './tts-provider-policy';
   import {
+    defaultVoiceForLanguage,
     languagesForService,
     describeVoice,
     voiceSupportsLanguage
@@ -37,6 +39,7 @@
   import AudioCppModelDetails from './AudioCppModelDetails.svelte';
   import LocalModelPicker from './LocalModelPicker.svelte';
   import SettingField from './SettingField.svelte';
+  import ChoiceDialog from './ChoiceDialog.svelte';
   import SubtitleLimitsSummary from './SubtitleLimitsSummary.svelte';
   import TtsServiceSelect from './TtsServiceSelect.svelte';
   import { settingApplies } from './settings-fields';
@@ -70,6 +73,7 @@
   let override = $state<Record<string, unknown>>({});
   let advanced = $state(false);
   let saving = $state(false);
+  let confirmReset = $state(false);
   let message = $state('');
   let audiobook = $state(false);
   let narrationSettings = $state<{
@@ -312,7 +316,25 @@
         String(effectiveTts.service).toLowerCase()
       )
   );
-  const selectedModel = $derived(String(effectiveTts.model ?? ''));
+  // The model and voice that will speak where nobody chose a model.
+  const unnamed = $derived(
+    section === 'tts' && audioCpp && !effectiveTts.model
+      ? unnamedSpeech(selectedTts, payload)
+      : null
+  );
+  const selectedModel = $derived(
+    String(effectiveTts.model || unnamed?.model || '')
+  );
+  const standardVoice = $derived(
+    unnamed?.voice ||
+      (audioCpp && selectedTts?.default_voices?.[selectedModel]
+        ? defaultVoiceForLanguage(
+            selectedTts,
+            selectedModel,
+            String(effectiveTts.language ?? '')
+          )
+        : '')
+  );
   const modelDetailKey = $derived(
     section === 'tts' && audioCpp && selectedTts?.id && selectedModel
       ? JSON.stringify([selectedTts.id, selectedModel])
@@ -540,7 +562,15 @@
     };
   }
   function changeVoice(voice: string) {
-    override = { ...override, voice, speaker: voice };
+    override = {
+      ...override,
+      // A voice belongs to the model it was chosen for.
+      ...(unnamed?.model
+        ? { model: unnamed.model, xtts_model: unnamed.model }
+        : {}),
+      voice,
+      speaker: voice
+    };
   }
   const entries = $derived(
     Object.entries(payload?.effective ?? {}).sort(([left], [right]) => {
@@ -847,6 +877,7 @@
     }
   }
   async function reset() {
+    confirmReset = false;
     saving = true;
     message = '';
     try {
@@ -908,6 +939,12 @@
   load();
 </script>
 
+{#if confirmReset}<ChoiceDialog
+    title="Go back to the default settings?"
+    description="Every setting in this section goes back to the workspace defaults for this project. You cannot undo this."
+    oncancel={() => (confirmReset = false)}
+    choices={[{ label: 'Revert to defaults', primary: true, onselect: reset }]}
+  />{/if}
 {#snippet modelDetailStatus()}
   {#if section === 'tts' && audioCpp && selectedModel}
     {#if modelDetailLoading}
@@ -934,7 +971,7 @@
       href="/providers?tab=speech&speech=external"
       class="tool"><ExternalLink size={14} /> Speech services</a
     >{/if}<button
-    onclick={reset}
+    onclick={() => (confirmReset = true)}
     disabled={!payload || saving || !Object.keys(override).length}
     class="tool"><RotateCcw size={14} /> Revert to defaults</button
   ><button
@@ -1310,7 +1347,9 @@
                   ><option value=""
                     >{voiceMode === 'optional_cloning'
                       ? 'Use speech direction'
-                      : 'Choose a voice'}</option
+                      : standardVoice
+                        ? `Standard voice (${standardVoice})`
+                        : 'Choose a voice'}</option
                   >{#if effectiveTts.voice && !voiceChoices.some((voice) => voice.value === effectiveTts.voice)}<option
                       value={String(effectiveTts.voice)}
                       >{String(effectiveTts.voice)}</option

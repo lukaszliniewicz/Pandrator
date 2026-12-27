@@ -11,10 +11,11 @@ from __future__ import annotations
 import copy
 import math
 import re
+from functools import lru_cache
 from numbers import Real
 from typing import Any, Mapping
 
-from .audio_cpp_inventory_data import family_metadata
+from .audio_cpp_inventory_data import family_metadata, inventory
 
 _UINT32_MAX = 2**32 - 1
 _SAFE_INTEGER_MAX = 2**53 - 1
@@ -72,6 +73,44 @@ _NATIVE_SCALAR_TYPES = {
     "enum": "string",
     "string": "string",
 }
+
+# Names the speech request builder reads or writes itself. They are kept in a
+# raw option bag whether or not a model declares them, except when the
+# inventory types them as a host path.
+BUILDER_OWNED_OPTION_NAMES: frozenset[str] = frozenset(_RESERVED_OPTION_NAMES)
+_HOST_PATH_NATIVE_TYPES = frozenset({"path", "path_list", "audio_path"})
+
+
+@lru_cache(maxsize=None)
+def host_path_option_names(family: str | None = None) -> frozenset[str]:
+    """Native option names the inventory types as a path on the server's host.
+
+    Decided by the inventory's type, never by the name: ``espeak_data_path``
+    is a path and ``context_audio_file`` an audio path. Without a family, the
+    names of every family.
+    """
+
+    if family is None:
+        rows: list[Mapping[str, Any]] = list(inventory()["families"])
+    else:
+        normalized = str(family or "").strip().lower()
+        if normalized == "fish_audio":
+            normalized = "fish_audio_s2"
+        rows = [family_metadata(normalized)]
+    names: set[str] = set()
+    for row in rows:
+        for bucket in (row.get("options") or {}).values():
+            if not isinstance(bucket, list):
+                continue
+            for option in bucket:
+                if (
+                    isinstance(option, Mapping)
+                    and str(option.get("type", "")).strip().lower() in _HOST_PATH_NATIVE_TYPES
+                    and isinstance(option.get("name"), str)
+                ):
+                    names.add(option["name"])
+    return frozenset(names)
+
 
 # ``request_parameters_for_family`` is the TTS request projection.  Some
 # native family specs combine TTS, ASR, and speech-to-speech controls, so keep

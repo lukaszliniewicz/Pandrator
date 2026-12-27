@@ -24,6 +24,7 @@ from pandrator.web.speech_plan_workspace import (
     frozen_semantic_contexts,
     segment_performance_settings,
 )
+from pandrator_mcp.schemas.performance import CreatePerformancePlanInput
 
 
 @pytest.fixture
@@ -89,6 +90,8 @@ def case(tmp_path):
 
 
 def create(case, **options):
+    """A draft in the older pSSML format unless the test asks for markup."""
+    options.setdefault("annotation_format", "pssml")
     response = case["post"](
         "", {"expected_plan_revision_id": case["revision_id"], **options}
     )
@@ -1093,6 +1096,172 @@ def test_a_new_draft_starts_from_a_stale_adopted_plans_valid_entries(case, mode)
         # Reanalysis (passive or llm) keeps only the locked entry that still holds.
         assert [key for key, item in items.items() if item["annotation"]] == [first]
         assert sum(batch["unit_count"] for batch in draft["batches"]) == 2
+
+
+def _speaker_plan(case, *, locked=()):
+    """An adopted plan that says who speaks every block."""
+    plan = create(case, annotation_format="xml", purpose="speakers")
+    edited = case["post"](
+        "/" + plan["id"],
+        {
+            "expected_version": plan["version"],
+            "items": [
+                {
+                    "segment_id": item["id"],
+                    "speech_xml": (
+                        f'<segment id="{item["id"]}"><dialogue><speaker g="female">'
+                        f'{item["spoken_text"]}</speaker></dialogue></segment>'
+                    ),
+                    "locked": index in locked,
+                    "reason": "Checked by hand" if index in locked else "",
+                }
+                for index, item in enumerate(plan["items"])
+            ],
+        },
+        method="patch",
+    )
+    assert edited.status_code == 200, edited.get_json()
+    return adopt(case, get(case, plan))
+
+
+def _frozen_voices(case):
+    snapshot = {}
+    with case["services"]["database"].session() as session:
+        plans.freeze_performance_snapshot(session, case["revision_id"], snapshot)
+    return [
+        "female" in (record_markup(entry["annotation"]) or "")
+        for entry in snapshot["performance_snapshot"]["annotations"].values()
+    ]
+
+
+def test_delivery_directions_over_a_speaker_plan_keep_the_speakers(case):
+    """What an assistant does: the tool's defaults, claimed, submitted, adopted."""
+    _speaker_plan(case)
+    asked = CreatePerformancePlanInput(
+        session_id=case["session_id"],
+        expected_plan_revision_id=case["revision_id"],
+        idempotency_key="delivery-directions",
+    ).model_dump(
+        mode="json",
+        exclude={"session_id", "include_units", "idempotency_key"},
+        exclude_none=True,
+    )
+    created = case["post"]("", asked)
+    assert created.status_code == 201, created.get_json()
+    draft = created.get_json()
+    claim = case["post"]("/" + draft["id"] + "/claim").get_json()
+    submitted = case["post"](
+        f"/{draft['id']}/batches/{claim['batch_id']}/submit",
+        {
+            "lease_token": claim["lease_token"],
+            "items": [
+                {
+                    "segment_id": item["segment_id"],
+                    "speech_xml": item["speech_xml"].replace(
+                        '<speaker g="female">', '<speaker g="female"><em>calm</em>'
+                    ),
+                }
+                for item in claim["batch"]["items"]
+            ],
+        },
+    )
+    assert submitted.status_code == 200, submitted.get_json()
+    after = adopt(case, get(case, draft))
+    assert all("<em>calm</em>" in item["speech_xml"] for item in after["items"])
+    assert _frozen_voices(case) == [True, True, True]
+
+
+def test_the_api_adds_directions_as_markup_unless_asked_otherwise(case):
+    created = case["post"]("", {"expected_plan_revision_id": case["revision_id"]})
+    assert created.status_code == 201, created.get_json()
+    assert created.get_json()["settings"]["annotation_format"] == "xml"
+
+
+def test_a_pssml_draft_over_a_speaker_plan_is_refused(case):
+    _speaker_plan(case)
+    for mode in ("manual", "passive"):
+        refused = case["post"](
+            "",
+            {
+                "expected_plan_revision_id": case["revision_id"],
+                "mode": mode,
+                "annotation_format": "pssml",
+            },
+        )
+        assert refused.status_code == 422
+        assert "annotation_format=xml" in str(refused.get_json())
+
+
+def test_a_pssml_draft_made_before_is_refused_at_adoption(case):
+    _speaker_plan(case)
+    with patch.object(plans, "_refuse_dropped_speakers"):
+        draft = create(case, mode="passive")
+    claim = case["post"]("/" + draft["id"] + "/claim").get_json()
+    submitted = case["post"](
+        f"/{draft['id']}/batches/{claim['batch_id']}/submit",
+        {
+            "lease_token": claim["lease_token"],
+            "items": [
+                {"segment_id": item["segment_id"], "annotation": {"decision": "none"}}
+                for item in claim["batch"]["items"]
+            ],
+        },
+    )
+    assert submitted.status_code == 200, submitted.get_json()
+    draft = get(case, draft)
+    refused = case["post"](
+        "/" + draft["id"] + "/adopt",
+        {"expected_version": draft["version"], "accept_unanalysed": True},
+    )
+    assert refused.status_code == 422
+    assert "annotation_format=xml" in str(refused.get_json())
+    assert _frozen_voices(case) == [True, True, True]
+
+
+def test_an_adopted_manual_draft_keeps_the_protected_blocks(case):
+    _speaker_plan(case, locked=(0, 2))
+    draft = create(case, annotation_format="xml", mode="manual", purpose="combined")
+    assert draft["locked_count"] == 0
+    middle = case["segment_ids"][1]
+    edited = case["post"](
+        "/" + draft["id"],
+        {
+            "expected_version": draft["version"],
+            "items": [
+                {
+                    "segment_id": middle,
+                    "speech_xml": (
+                        f'<segment id="{middle}">'
+                        "Yet this defeat would be temporary.</segment>"
+                    ),
+                }
+            ],
+        },
+        method="patch",
+    )
+    assert edited.status_code == 200, edited.get_json()
+    after = adopt(case, get(case, draft))
+    assert [item["annotation"]["locked"] for item in after["items"]] == [
+        True,
+        False,
+        True,
+    ]
+    assert after["items"][0]["annotation"]["reason"] == "Checked by hand"
+    assert _frozen_voices(case) == [True, False, True]
+
+
+@pytest.mark.parametrize("annotation_format", ["pssml", "xml"])
+def test_an_adopted_manual_draft_keeps_the_directions_of_a_pssml_plan(
+    case, annotation_format
+):
+    _adopted(case)
+    draft = create(case, annotation_format=annotation_format)
+    after = adopt(case, draft)
+    kept = after["items"][1]
+    assert kept["annotation"]["locked"] is True
+    assert kept["annotation"]["delivery"]["instruction"] == "Mark a restrained contrast"
+    # No markup may hide the directions that the older format carries.
+    assert kept["speech_xml"] is None
 
 
 def _cast_override():

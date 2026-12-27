@@ -1,4 +1,5 @@
 import { ApiError, ApiMutationAttempt, apiJson } from './api';
+import { sha256Hex } from './sha256';
 import { browserStorageKey, onBrowserIdentityReset } from './browser-identity';
 import type { GenerationRun, JobRecord } from './api-models';
 
@@ -74,13 +75,7 @@ export async function admitGeneration(
     '/api/v1/sessions/' +
     encodeURIComponent(sessionId) +
     '/generation-admissions';
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(JSON.stringify(body))
-  );
-  const signature = Array.from(new Uint8Array(digest), (n) =>
-    n.toString(16).padStart(2, '0')
-  ).join('');
+  const signature = await sha256Hex(JSON.stringify(body));
   const storageKey = browserStorageKey('generation-admission', sessionId);
   let saved = loadAttempt(storageKey);
   if (!saved || saved.signature !== signature) {

@@ -38,11 +38,36 @@ def _ffmpeg(*arguments: str) -> None:
     subprocess.run(["ffmpeg", "-y", "-v", "error", *arguments], check=True, capture_output=True)
 
 
-def _square(path: Path, frequency: int) -> None:
+def _square(path: Path, frequency: int, seconds: float = 4) -> None:
     _ffmpeg(
-        "-f", "lavfi", "-i", f"aevalsrc=0.99*sgn(sin(2*PI*{frequency}*t)):s=48000:d=4",
+        "-f", "lavfi", "-i", f"aevalsrc=0.99*sgn(sin(2*PI*{frequency}*t)):s=48000:d={seconds}",
         "-ac", "2", str(path),
     )
+
+
+def _picture_and_sound_seconds(path: Path) -> tuple[float | None, float | None]:
+    info = soundtrack_export.probe_soundtrack_media(path)
+    return info.get("video_duration"), info.get("audio_duration")
+
+
+def _mean_volume(path: Path, start: float, end: float) -> float:
+    log = subprocess.run(
+        ["ffmpeg", "-nostats", "-v", "info", "-ss", f"{start:.3f}", "-to", f"{end:.3f}",
+         "-i", str(path), "-map", "0:a:0", "-vn", "-af", "volumedetect", "-f", "null", "-"],
+        check=True, capture_output=True, text=True,
+    ).stderr
+    match = re.search(r"mean_volume:\s*(-?[\d.]+) dB", log)
+    assert match is not None
+    return float(match.group(1))
+
+
+def _audio_bit_rate(path: Path) -> int:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0",
+         "-show_entries", "stream=bit_rate", "-of", "csv=p=0", str(path)],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    return int(out.strip().split(",")[0])
 
 
 def _true_peak(path: Path) -> float:
@@ -72,28 +97,33 @@ def case(tmp_path):
             database.dispose()
 
 
-def _project(case, *, video: bool, speech_format: str = "wav"):
+def _project(
+    case, *, video: bool, speech_format: str = "wav",
+    video_seconds: float = 4, sound_seconds: float | None = None,
+    source_seconds: float = 4, speech_seconds: float = 4, container: str = "mp4",
+):
     record = case.sessions.create(
         "Loud", workflow_kind="voiceover", source_language="en", target_language="nl"
     )
     directory = case.paths.sessions / record.storage_key
     directory.mkdir()
-    source_path = directory / ("source.mp4" if video else "source.wav")
+    source_path = directory / (f"source.{container}" if video else "source.wav")
     if video:
         wav = directory / "bed.wav"
-        _square(wav, 220)
+        _square(wav, 220, sound_seconds if sound_seconds is not None else video_seconds)
         _ffmpeg(
-            "-f", "lavfi", "-i", "color=c=black:s=160x90:d=4", "-i", str(wav), "-shortest",
+            "-f", "lavfi", "-i", f"color=c=black:s=160x90:d={video_seconds}", "-i", str(wav),
+            *(["-shortest"] if sound_seconds is None else []),
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(source_path),
         )
     else:
-        _square(source_path, 220)
+        _square(source_path, 220, source_seconds)
     case.artifacts.register(
         source_path, kind="source", role="upload", session_id=record.id,
         metadata={"original_filename": source_path.name},
     )
     speech_path = directory / f"dub.{speech_format}"
-    _square(speech_path, 330)
+    _square(speech_path, 330, speech_seconds)
     case.artifacts.register(speech_path, kind="audio", role="assembled_audio", session_id=record.id)
     return record, directory
 
@@ -164,6 +194,64 @@ def test_source_video_without_sounds_is_left_alone(case):
     exported, _path = _export(case, record, export_mode="media", audio_mode="source")
 
     assert "true_peak_db" not in exported.metadata_json
+
+
+def test_voiceover_export_keeps_the_whole_picture_and_pads_the_sound(case):
+    # A dub that ends long before the credits must not shorten the video.
+    record, _directory = _project(case, video=True, video_seconds=60, speech_seconds=20)
+
+    exported, path = _export(case, record, export_mode="media", audio_mode="dubbed")
+
+    video_seconds, audio_seconds = _picture_and_sound_seconds(path)
+    assert video_seconds == pytest.approx(60, abs=0.2)
+    assert audio_seconds == pytest.approx(60, abs=0.2)
+    assert exported.metadata_json["media_durations_ms"]["video"] == pytest.approx(
+        60000, abs=200
+    )
+
+
+def test_mixed_export_keeps_speech_after_the_recording_sound_ends(case):
+    # Matroska reports no stream durations: a sound that stops at 5 s of a
+    # 10 s picture must not silence the translated speech from 5 to 8 s.
+    record, _directory = _project(
+        case, video=True, video_seconds=10, sound_seconds=5,
+        speech_seconds=8, container="mkv",
+    )
+
+    _exported, path = _export(case, record, export_mode="media", audio_mode="mixed")
+
+    assert _mean_volume(path, 5.5, 7.5) > -50
+    assert _mean_volume(path, 1.0, 2.0) > -50
+
+
+@pytest.mark.parametrize("format_name", ["wav", "mp3"])
+def test_audio_only_mixed_export_keeps_the_speech_bitrate_and_sounds(
+    case, monkeypatch, format_name
+):
+    # 3 s of recording, 8 s of speech: the export follows the longer track,
+    # in the chosen bitrate, with the project's sounds mixed in.
+    record, _directory = _project(case, video=False, source_seconds=3, speech_seconds=8)
+    sound_mixes: list[str] = []
+
+    def render(_context, audio, **_kwargs):
+        sound_mixes.append(audio.id)
+        return audio
+
+    monkeypatch.setattr(workflow_export, "render_output_sounds", render)
+
+    exported, path = _export(
+        case, record, export_mode="media", audio_mode="mixed",
+        format=format_name, bitrate="192k",
+    )
+
+    assert path.suffix == f".{format_name}"
+    assert exported.role == "export_mixed_audio"
+    assert soundtrack_export.probe_soundtrack_media(path)["duration"] == pytest.approx(
+        8, abs=0.3
+    )
+    if format_name == "mp3":
+        assert _audio_bit_rate(path) == 192000
+    assert sound_mixes
 
 
 @pytest.mark.parametrize("audio_mode", ["dubbed", "mixed"])
@@ -251,16 +339,17 @@ def test_a_high_peak_is_encoded_once_more(tmp_path, monkeypatch, peaks, encodes,
     assert list(tmp_path.iterdir()) == [finished]
 
 
-def test_video_repeat_encodes_only_the_audio(tmp_path, monkeypatch):
+@pytest.mark.parametrize("speech_seconds", [4, 2])
+def test_video_repeat_encodes_only_the_audio(tmp_path, monkeypatch, speech_seconds):
     """The second encode copies the picture and keeps the track's language."""
     from pandrator.web import export_video
 
     master = tmp_path / "master.wav"
-    _square(master, 330)
+    _square(master, 330, speech_seconds)
     rendered = tmp_path / "rendered.mp4"
     _ffmpeg(
         "-f", "lavfi", "-i", "color=c=black:s=160x90:d=4", "-i", str(master),
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-af", "apad", "-t", "4",
         "-metadata:s:a:0", "language=nld", str(rendered),
     )
 
@@ -290,3 +379,7 @@ def test_video_repeat_encodes_only_the_audio(tmp_path, monkeypatch):
         check=True, capture_output=True, text=True,
     ).stdout
     assert streams.strip() == "nld"
+    # A voiceover that ends before the picture keeps its silence to the end.
+    assert _picture_and_sound_seconds(rendered) == (
+        pytest.approx(4, abs=0.1), pytest.approx(4, abs=0.1),
+    )

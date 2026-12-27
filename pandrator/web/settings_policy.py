@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping
 from copy import deepcopy
 from difflib import get_close_matches
@@ -909,8 +910,54 @@ def validate_subtitle_text_source(value: object) -> str:
     return value
 
 
+# The ranges that the mix itself works in, and that the settings page shows.
+MIX_LEVEL_RANGES: dict[str, tuple[float, float]] = {
+    "mix_source_gain_db": (-60, 12),
+    "mix_voice_gain_db": (-30, 12),
+    "mix_voice_lufs": (-30, -8),
+    "mix_attack_ms": (1, 2000),
+    "mix_release_ms": (10, 5000),
+}
+
+
+def clamp_mix_levels(value: dict[str, Any]) -> dict[str, Any]:
+    """Read mix levels stored before they were checked as the mix reads them.
+
+    It always worked with the bounded level, took a number written as text, and
+    used its default for anything else. The sound is therefore the same.
+    """
+    result = dict(value)
+    for key, (lowest, highest) in MIX_LEVEL_RANGES.items():
+        stored = result.get(key)
+        if stored is None:
+            continue
+        try:
+            level = float(stored)
+        except (OverflowError, TypeError, ValueError):
+            level = math.nan
+        if not math.isfinite(level):
+            result[key] = BUILTIN_DEFAULTS["output"][key]
+        elif not lowest <= level <= highest:
+            result[key] = min(highest, max(lowest, level))
+        elif isinstance(stored, (bool, str)):
+            result[key] = int(level) if level.is_integer() else level
+    return result
+
+
+def validate_mix_levels(value: dict[str, Any]) -> None:
+    for key, (lowest, highest) in MIX_LEVEL_RANGES.items():
+        level = value.get(key)
+        if level is None:
+            continue
+        if isinstance(level, bool) or not isinstance(level, (int, float)):
+            raise ValueError(f"{key} must be a number from {lowest:g} to {highest:g}.")
+        if not lowest <= level <= highest:
+            raise ValueError(f"{key} must be a number from {lowest:g} to {highest:g}.")
+
+
 def validate_output_settings(value: dict[str, Any]) -> None:
     """Validate stored output overrides without touching unrelated keys."""
+    validate_mix_levels(value)
     if "include_sounds" in value and type(value["include_sounds"]) is not bool:
         raise ValueError("include_sounds must be a boolean.")
     if value.get("video_tail_extension_policy", "ask") not in ("ask", "extend"):

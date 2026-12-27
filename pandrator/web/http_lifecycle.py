@@ -10,6 +10,7 @@ import secrets
 import time
 import traceback
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path
@@ -31,6 +32,7 @@ from .abandoned_requests import (
 )
 from .access.artifact_policy import ArtifactNotFound
 from .access.contracts import AccessContext, AccessDenied, ProjectNotFound, WorkspaceNotFound
+from .access.route_resources import is_project_route, require_route_access
 from .access.session_policy import SessionNotFound
 from .accounts.actor_authorization import ActorAuthorizationDenied
 from .accounts.administration import AdministratorRequired, require_administrator_actor
@@ -570,7 +572,7 @@ class ApiGuards:
                     denied = self.administrator_error(*required)
                     if denied is not None:
                         return denied
-                denied = self._private_job_access(principal, kwargs)
+                denied = self._resource_access(principal, kwargs, required)
                 if denied is not None:
                     return denied
                 return function(*args, **kwargs)
@@ -601,12 +603,30 @@ class ApiGuards:
                 denied = self.administrator_error(scope)
                 if denied is not None:
                     return denied
-            denied = self._private_job_access(principal, kwargs)
+            denied = self._resource_access(principal, kwargs, {scope})
             if denied is not None:
                 return denied
             return function(*args, **kwargs)
 
         return wrapped  # type: ignore[return-value]
+
+    def _resource_access(
+        self, principal: Principal, arguments: dict, scopes: Collection[str]
+    ):
+        """Refuse a stranger or a viewer before the handler reads the request."""
+        denied = self._private_job_access(principal, arguments)
+        if denied is not None:
+            return denied
+        rule = request.url_rule.rule if request.url_rule is not None else ""
+        # A project link has proved its project already, in request_allowed.
+        if not is_project_route(rule) or self.project_link_context() is not None:
+            return None
+        try:
+            with self.services.database.snapshot_session() as db_session:
+                require_route_access(db_session, self.access_context(), rule, arguments, scopes)
+        except KeyError as error:
+            return self.error_response("not_found", str(error.args[0]), 404)
+        return None
 
     def _private_job_access(self, principal: Principal, arguments: dict):
         """Generic job/work routes must not bypass temporary-job ownership."""

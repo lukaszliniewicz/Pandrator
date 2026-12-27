@@ -38,6 +38,7 @@ from .export_contract import (
 from .generation_audio_versions import audio_version_take_ids
 from .generation_history_reads import GenerationHistoryReader
 from .idempotency import IdempotencyService
+from .installed_speech_model import SpeechVoiceNotChosen
 from .jobs import JobQueue
 from .models import (
     Artifact,
@@ -1848,6 +1849,16 @@ class WorkflowExecutionPlanService:
                 "Credentials cannot be embedded in workflow overrides.",
                 422,
             )
+        with self.database.session() as db_session:
+            require_session_access(db_session, context, session_id, ProjectAction.RUN)
+        try:
+            # Before the fingerprint: the plan is bound to the model it names.
+            with execution_actor_scope(context.actor):
+                self.workflows.keep_installed_model(session_id, target_stage, supplied)
+        except SpeechVoiceNotChosen as error:
+            raise WorkflowPlanError(
+                error.code, str(error), 409, details=error.details
+            ) from error
         with self.database.session() as db_session:
             require_session_access(db_session, context, session_id, ProjectAction.RUN)
             fingerprint_variant = self._plan_fingerprint_variant(target_stage)

@@ -1470,6 +1470,7 @@ class SourceCleaningDispatchRunService:
                 baseline_document,
                 prior_operations,
                 max_replacement_chars=50_000,
+                trusted_operations=len(prior_operations),
             )
             working_document = baseline_document.excluding_blocks(
                 set(prior_result.deleted_block_ids)
@@ -1745,11 +1746,12 @@ class SourceCleaningDispatchRunService:
                     "invalid_verdict_operation_ids": invalid_verdicts,
                 },
             )
-        accepted_proposals = [
-            dict(proposals[operation_id].get("operation") or {})
+        accepted_by_id = {
+            operation_id: dict(proposals[operation_id].get("operation") or {})
             for operation_id, verdict in decisions.items()
             if verdict == "accept"
-        ]
+        }
+        accepted_proposals = list(accepted_by_id.values())
         prior_operations, _rejected = self._completed_operations(
             session, batch.dispatch_run_id
         )
@@ -1777,6 +1779,21 @@ class SourceCleaningDispatchRunService:
             raise DispatchError(
                 "invalid_model_response", "Each operation must be an object.", 422
             )
+        # Pandrator's own rules are trusted; a candidate is only a guess, and
+        # accepting one does not make it smaller.
+        own_rules = [
+            item
+            for operation_id, item in accepted_by_id.items()
+            if proposals[operation_id].get("origin") == "deterministic"
+        ]
+        candidates = {
+            operation_id: item
+            for operation_id, item in accepted_by_id.items()
+            if proposals[operation_id].get("origin") != "deterministic"
+        }
+        self._refuse_oversized_deletions(
+            session, batch, [*prior_operations, *own_rules], candidates, operations
+        )
         return {
             "kind": "source_cleaning",
             "phase": batch.phase,
@@ -1795,6 +1812,36 @@ class SourceCleaningDispatchRunService:
             "summary": str(result.get("summary") or "").strip(),
             "confidence": float(result.get("confidence") or 0.0),
         }
+
+    def _refuse_oversized_deletions(
+        self,
+        session: Session,
+        batch: SourceCleaningDispatchBatch,
+        trusted: list[dict[str, Any]],
+        candidates: dict[str, dict[str, Any]],
+        operations: list[dict[str, Any]],
+    ) -> None:
+        """Say so while the batch can still be corrected, not when the run ends."""
+        checked = [*candidates.values(), *operations]
+        if not any(str(item.get("op") or "").startswith("delete_") for item in checked):
+            return
+        run = session.get(SourceCleaningDispatchRun, batch.dispatch_run_id)
+        assert run is not None
+        document, _deterministic_operations = self._load_index(session, run)
+        result = source_cleaning.apply_cleaning_operations(
+            document,
+            [*trusted, *checked],
+            max_replacement_chars=50_000,
+            trusted_operations=len(trusted),
+        )
+        for skipped in source_cleaning.oversized_deletions(result):
+            message = f"Refused: {skipped['reason']}."
+            details = {"operation": skipped.get("operation")}
+            position = int(skipped["index"]) - len(trusted) - 1
+            if position < len(candidates):
+                details["operation_id"] = list(candidates)[position]
+                message += f" Reject proposal '{details['operation_id']}'."
+            raise DispatchError("deletion_too_large", message, 422, details=details)
 
     @staticmethod
     def _submit_payload(
@@ -1968,6 +2015,7 @@ class SourceCleaningDispatchRunService:
                 document,
                 prior_operations,
                 max_replacement_chars=50_000,
+                trusted_operations=len(prior_operations),
             )
             working_document = document.excluding_blocks(
                 set(prior_result.deleted_block_ids)
@@ -2102,6 +2150,7 @@ class SourceCleaningDispatchRunService:
             document,
             operations,
             max_replacement_chars=50_000,
+            trusted_operations=len(operations),
         )
         validation = source_cleaning.validate_cleaning_result(
             document,

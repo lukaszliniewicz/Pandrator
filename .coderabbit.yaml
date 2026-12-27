@@ -1,5 +1,9 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 reviews:
+  auto_review:
+    # Work for the next version is reviewed on its release branch.
+    base_branches:
+      - "release/.*"
   path_filters:
     # The browser bundle is built from web/src and checked by check:assets;
     # its hashed chunks change on every release and carry nothing to review.

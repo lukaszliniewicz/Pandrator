@@ -1,4 +1,6 @@
+import json
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -166,9 +168,69 @@ def test_legacy_options_reject_server_reference_paths_but_keep_unknown_fields(mo
 
     payload = _payload(
         "qwen3_tts_1_7b_base_q8_0",
-        audio_cpp_options={"experimental_server_option": "preserved"},
+        audio_cpp_options={"experimental_server_option": "dropped"},
     )
-    assert payload["options"]["experimental_server_option"] == "preserved"
+    assert "experimental_server_option" not in payload.get("options", {})
+
+
+def _inventory_path_option_names() -> set[str]:
+    """Every option the inventory types as a host path, whatever its name."""
+    inventory = json.loads(
+        (Path(audio_cpp_parameters.__file__).with_name("audio_cpp_inventory.json")).read_text(
+            encoding="utf-8"
+        )
+    )
+    names: set[str] = set()
+    for family in inventory["families"]:
+        for bucket in (family.get("options") or {}).values():
+            if not isinstance(bucket, list):
+                continue
+            for option in bucket:
+                if str(option.get("type", "")).lower() in {"path", "path_list", "audio_path"}:
+                    names.add(option["name"])
+    return names
+
+
+@pytest.mark.parametrize(
+    ("model", "name"),
+    (
+        ("pocket_tts_english_bf16", "export_voice_state_file"),
+        ("pocket_tts_english_bf16", "voice_embedding_file"),
+        ("pocket_tts_english_bf16", "noise_file"),
+        ("chatterbox_f16", "source_audio"),
+        ("chatterbox_f16", "target_voice"),
+        ("qwen3_tts_0_6b_base_bf16", "lora"),
+    ),
+)
+def test_a_path_typed_legacy_option_is_refused_not_forwarded(model, name):
+    # The bag may be the one a member saved earlier: it is refused, never sent.
+    with pytest.raises(ValueError, match=re.escape(f"Unknown audio.cpp option '{name}'")):
+        _payload(
+            model,
+            audio_cpp_options={name: "/srv/pandrator/pandrator.sqlite3", "temperature": 0.7},
+        )
+    assert name in _inventory_path_option_names()
+
+
+def test_every_inventory_path_option_is_refused_in_a_legacy_bag():
+    # Each name goes into one PocketTTS request; each is refused by name.
+    for name in sorted(_inventory_path_option_names()):
+        with pytest.raises(ValueError, match=re.escape(f"Unknown audio.cpp option '{name}'")):
+            _payload("pocket_tts_english_bf16", audio_cpp_options={name: "/srv/pandrator/x"})
+
+
+@pytest.mark.parametrize(
+    ("model", "name", "value"),
+    (
+        ("pocket_tts_english_bf16", "temperature", 0.7),
+        ("kokoro_82m_bf16", "phoneme_rules", "default"),
+        ("qwen3_tts_0_6b_base_bf16", "top_k", 20),
+    ),
+)
+def test_declared_options_of_three_families_still_arrive(model, name, value):
+    payload = _payload(model, audio_cpp_options={name: value})
+
+    assert payload["options"][name] == value
 
 
 def test_moss_ttsd_prefixes_only_linked_reference_text_in_request(monkeypatch):
@@ -492,11 +554,12 @@ def test_auk_flash_rejects_base_controls_in_selected_and_legacy_options(field):
     payload = _auk_payload(
         model,
         audio_cpp_options={
-            "experimental_server_option": "preserved",
+            "experimental_server_option": "dropped",
             "duration_sec": 2.0,
         },
     )
-    assert payload["options"]["experimental_server_option"] == "preserved"
+    assert "experimental_server_option" not in payload["options"]
+    assert payload["options"]["duration_sec"] == 2.0
 
 
 @pytest.mark.parametrize("transport", ("options.instruct", "options.instruction"))

@@ -97,7 +97,7 @@ def test_the_warning_names_the_date_and_what_the_provider_offers(on):
     on(2026, 12, 22)
     google = lifecycle_warning(model_lifecycle("gemini", "gemini-2.5-pro-preview-tts"))
     assert google is not None
-    assert "was 17 November 2026" in google
+    assert "Google will shut gemini-2.5-pro-preview-tts down on 30 January 2027 at the earliest." in google
     assert "Google suggests gemini-3.8-flash-tts or gemini-3.8-flash-lite-tts." in google
 
 
@@ -112,7 +112,8 @@ def test_the_warning_names_the_date_and_what_the_provider_offers(on):
             {"service": "gemini", "model": "gemini-2.5-flash-tts"},
             "gemini-2.5-flash-preview-tts",
         ),
-        ({"service": "vertex_ai", "model": "gemini-2.5-flash-tts"}, None),
+        ({"service": "vertex_ai", "model": "gemini-2.5-flash-tts"}, "gemini-2.5-flash-tts"),
+        ({"service": "vertex_ai", "model": "gemini-3.8-flash-tts"}, None),
         ({"service": "kokoro", "model": "tts-1"}, None),
         (
             {
@@ -264,5 +265,71 @@ def test_a_refused_request_says_when_the_model_was_shut_down(
     assert ("OpenAI's shutdown date for tts-1 was 6 January 2027" in message) is explained
 
 
+@pytest.mark.parametrize(("day", "explained"), [((2027, 1, 29), False), ((2027, 1, 30), True)])
+def test_a_refused_request_names_an_earliest_date_that_has_passed(on, day, explained):
+    on(*day)
+    response = requests.Response()
+    response.status_code = 404
+    response._content = b'{"error": {"message": "The model does not exist"}}'
+    with (
+        patch.object(
+            tts_handler,
+            "_request_openai_compatible_audio",
+            Mock(side_effect=requests.HTTPError("refused", response=response)),
+        ),
+        pytest.raises(tts_handler.TtsGenerationError) as raised,
+    ):
+        tts_handler.text_to_audio(
+            "One block.",
+            {
+                "service": tts_handler.GEMINI_SERVICE,
+                "model": "gemini-2.5-flash-preview-tts",
+                "xtts_model": "gemini-2.5-flash-preview-tts",
+                "voice": "Kore",
+            },
+            max_attempts=1,
+        )
+    message = str(raised.value)
+    assert "HTTP 404" in message
+    assert ("it gave 30 January 2027 as the earliest date" in message) is explained
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize(
+    ("day", "says"),
+    [((2027, 1, 29), "at the earliest"), ((2027, 1, 30), "may have shut")],
+)
+def test_gemini_preview_tts_dates_are_the_earliest_possible(on, day, says):
+    # Google lists 30 January 2027 as the earliest possible shutdown of these three
+    # preview voices, which does not say that it happens then.
+    on(*day)
+    for model_id in (
+        "gemini-2.5-flash-preview-tts",
+        "gemini-2.5-pro-preview-tts",
+        "gemini-3.1-flash-tts-preview",
+    ):
+        with_status = model_lifecycle("gemini", model_id)
+        assert with_status is not None
+        assert with_status["status"] == "deprecated"
+        assert with_status["shutdown_date"] == "2027-01-30"
+        assert with_status["shutdown_is_earliest"] is True
+        warning = lifecycle_warning(with_status)
+        assert warning is not None
+        assert "30 January 2027" in warning
+        assert "earliest" in warning and says in warning
+        assert "17 November" not in warning
+
+
+def test_vertex_has_its_own_dates_for_a_model_that_gemini_offers_too(on):
+    on(2027, 2, 1)
+    vertex = model_lifecycle("vertex_ai", "gemini-3.1-flash-tts-preview")
+    gemini = model_lifecycle("gemini", "gemini-3.1-flash-tts-preview")
+    assert vertex is not None and gemini is not None
+    assert "shutdown_is_earliest" not in vertex and gemini["shutdown_is_earliest"]
+    assert (
+        "Google will shut gemini-3.1-flash-tts-preview down on 28 February 2027. "
+        in str(lifecycle_warning(vertex))
+    )

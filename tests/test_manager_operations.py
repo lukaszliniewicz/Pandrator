@@ -214,8 +214,8 @@ class OperationEngineTests(unittest.TestCase):
         assert active is not None
         self.assertEqual((active / "marker.txt").read_text(encoding="utf-8"), "one")
 
-    def test_retry_rechecks_pinned_revision_on_reused_staging(self):
-        second_revision = _commit(self.repository, "two")
+    def test_retry_rechecks_pinned_revision_before_keeping_staging(self):
+        _commit(self.repository, "two")
         application = create_application(
             self.base / "pinned-workspace",
             registry=_registry(
@@ -258,14 +258,15 @@ class OperationEngineTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "source revision"):
                 handler.execute(execution, stage)
 
+        # A source whose pin failed is never kept under its final name, so the
+        # retry clones again and pins that clone.
         target = handler._staging_source(execution, "fixture")
-        self.assertEqual((target / "marker.txt").read_text(), "two")
-        self.assertEqual(handler._revision(target), second_revision)
+        self.assertFalse(target.exists())
 
         with mock.patch.object(porcelain, "reset", wraps=real_reset) as reset:
             result = handler.execute(execution, stage)
 
-        self.assertTrue(result["reused"])
+        self.assertFalse(result["reused"])
         self.assertEqual(result["revision"], self.first_revision)
         self.assertEqual(
             (target / "marker.txt").read_text(encoding="utf-8"), "one"

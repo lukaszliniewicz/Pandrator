@@ -75,9 +75,10 @@ def test_context_reads_adopted_xml_mixed_values_and_leaves_rows_unchanged(case, 
             event.remove(services["database"].engine, "before_cursor_execute", count_selects)
         after = list(session.scalars(select(m.PerformancePlan.id)))
     record_property("scoped_selects", len(statements))
-    # Keep the original query budget: transaction-scoped plan/annotation reuse
-    # reduced the measured cost to 28 SELECTs without dropping authorization.
-    assert len(statements) <= 30, f"selection context used {len(statements)} SELECTs"
+    # Keep the query budget: transaction-scoped plan/annotation reuse took the
+    # measured cost to 28 SELECTs without dropping authorization. Two more read
+    # one row each, the speech model a project without a choice of its own keeps.
+    assert len(statements) <= 32, f"selection context used {len(statements)} SELECTs"
     assert before == after
     assert result["preview"] == preview_speech_segment(
         services, case["session_id"], revision_id=case["revision_id"],

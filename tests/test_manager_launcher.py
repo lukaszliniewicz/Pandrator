@@ -1,15 +1,18 @@
+import contextlib
 import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from pandrator_manager import __version__
+from pandrator_manager import __version__, launcher_runtime
 from pandrator_manager.autostart import LinuxSystemdAutostart, WindowsAutostart
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.errors import ManagerError
+from pandrator_manager.file_lock import FileLock
 from pandrator_manager.launcher import (
     LauncherRuntime,
     _installed_launcher_workspace,
@@ -25,6 +28,7 @@ from pandrator_manager.launcher import (
     stable_launcher_path,
     stage_cleanup_launcher,
 )
+from pandrator_manager.launcher_runtime import refresh_stable_launcher
 from pandrator_manager.lifecycle import external_cleanup_runtime_available
 from pandrator_manager.network import AccessMode, EndpointExposure
 from pandrator_manager.workspace_selection import (
@@ -177,6 +181,133 @@ class StableLauncherTests(unittest.TestCase):
         ):
             install_stable_launcher(self.layout, source=self.source)
         self.assertEqual(b"from the other setup", first.executable.read_bytes())
+
+    def test_a_newer_packaged_manager_refreshes_an_older_launcher(self):
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.37"):
+            first = install_stable_launcher(self.layout, source=self.source)
+        self.source.write_bytes(b"pandrator native bootstrap, next version")
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.38"):
+            refreshed = refresh_stable_launcher(self.layout, source=self.source)
+        self.assertIsNotNone(refreshed)
+        assert refreshed is not None
+        self.assertNotEqual(first.sha256, refreshed.sha256)
+        self.assertEqual(refreshed.version, "0.9.38")
+        self.assertEqual(refreshed, installed_launcher(self.layout, strict=True))
+
+    def test_an_older_packaged_manager_leaves_a_newer_launcher_alone(self):
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.38"):
+            first = install_stable_launcher(self.layout, source=self.source)
+        self.source.write_bytes(b"pandrator native bootstrap, older version")
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.37"):
+            self.assertIsNone(refresh_stable_launcher(self.layout, source=self.source))
+        self.assertEqual(first, installed_launcher(self.layout, strict=True))
+        self.assertEqual(b"pandrator native bootstrap fixture", first.executable.read_bytes())
+
+    def test_refresh_installs_nothing_without_a_recorded_launcher_or_outside_a_package(self):
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.38"):
+            self.assertIsNone(refresh_stable_launcher(self.layout, source=self.source))
+            self.assertFalse(stable_launcher_path(self.layout).exists())
+            first = install_stable_launcher(self.layout, source=self.source)
+            self.source.write_bytes(b"pandrator native bootstrap, next version")
+            with mock.patch.object(launcher_runtime.sys, "frozen", False, create=True):
+                self.assertIsNone(refresh_stable_launcher(self.layout))
+        self.assertEqual(first, installed_launcher(self.layout, strict=True))
+
+    def test_a_launcher_that_cannot_be_replaced_does_not_stop_the_start(self):
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.37"):
+            first = install_stable_launcher(self.layout, source=self.source)
+        self.source.write_bytes(b"pandrator native bootstrap, next version")
+        with (
+            mock.patch.object(launcher_runtime, "__version__", "0.9.38"),
+            mock.patch.object(
+                launcher_runtime,
+                "_replace_launcher",
+                side_effect=PermissionError(13, "Access is denied"),
+            ),
+        ):
+            self.assertIsNone(refresh_stable_launcher(self.layout, source=self.source))
+        self.assertEqual(first, installed_launcher(self.layout, strict=True))
+
+    def test_a_launcher_whose_record_cannot_be_written_is_put_back(self):
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.37"):
+            first = install_stable_launcher(self.layout, source=self.source)
+        self.source.write_bytes(b"pandrator native bootstrap, next version")
+        with (
+            mock.patch.object(launcher_runtime, "__version__", "0.9.38"),
+            mock.patch.object(launcher_runtime, "_atomic_json", side_effect=OSError("disk full")),
+        ):
+            self.assertIsNone(refresh_stable_launcher(self.layout, source=self.source))
+        self.assertEqual(first, installed_launcher(self.layout, strict=True))
+        self.assertEqual(
+            {stable_launcher_path(self.layout), launcher_metadata_path(self.layout)},
+            set(self.layout.bin.iterdir()),
+        )
+
+    def test_a_launcher_that_a_crash_left_without_its_record_is_put_right(self):
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.37"):
+            install_stable_launcher(self.layout, source=self.source)
+        self.source.write_bytes(b"pandrator native bootstrap, next version")
+        stable_launcher_path(self.layout).write_bytes(self.source.read_bytes())
+        self.assertIsNone(installed_launcher(self.layout))
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.38"):
+            refreshed = refresh_stable_launcher(self.layout, source=self.source)
+        assert refreshed is not None
+        self.assertEqual(refreshed.version, "0.9.38")
+        self.assertEqual(refreshed, installed_launcher(self.layout, strict=True))
+
+    def test_a_refresh_that_was_overtaken_by_a_newer_setup_changes_nothing(self):
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.37"):
+            install_stable_launcher(self.layout, source=self.source)
+        newer = Path(self.temporary.name) / "newer.exe"
+        newer.write_bytes(b"pandrator native bootstrap, newest version")
+        os.chmod(newer, 0o755)
+        real_lock = launcher_runtime._launcher_lock
+
+        @contextlib.contextmanager
+        def after_the_setup(layout, *, timeout):
+            # The setup of 0.9.39 finishes while this refresh of 0.9.38 waits.
+            with (
+                mock.patch.object(launcher_runtime, "_launcher_lock", real_lock),
+                mock.patch.object(launcher_runtime, "__version__", "0.9.39"),
+            ):
+                install_stable_launcher(layout, source=newer)
+            with real_lock(layout, timeout=timeout):
+                yield
+
+        with (
+            mock.patch.object(launcher_runtime, "__version__", "0.9.38"),
+            mock.patch.object(launcher_runtime, "_launcher_lock", after_the_setup),
+        ):
+            self.assertIsNone(refresh_stable_launcher(self.layout, source=self.source))
+        installed = installed_launcher(self.layout, strict=True)
+        assert installed is not None
+        self.assertEqual(installed.version, "0.9.39")
+
+    def test_a_start_does_not_wait_long_for_a_setup_that_installs(self):
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.37"):
+            first = install_stable_launcher(self.layout, source=self.source)
+        self.source.write_bytes(b"pandrator native bootstrap, next version")
+        setup = FileLock(self.layout.bin / ".launcher.lock")
+        self.assertTrue(setup.acquire())
+        self.addCleanup(setup.release)
+        started = time.monotonic()
+        with (
+            mock.patch.object(launcher_runtime, "__version__", "0.9.38"),
+            mock.patch.object(launcher_runtime, "_REFRESH_LOCK_SECONDS", 0.2),
+        ):
+            self.assertIsNone(refresh_stable_launcher(self.layout, source=self.source))
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(first, installed_launcher(self.layout, strict=True))
+
+    def test_an_unreadable_launcher_record_does_not_stop_the_start(self):
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.37"):
+            install_stable_launcher(self.layout, source=self.source)
+        metadata = launcher_metadata_path(self.layout)
+        metadata.unlink()
+        metadata.mkdir()
+        self.source.write_bytes(b"pandrator native bootstrap, next version")
+        with mock.patch.object(launcher_runtime, "__version__", "0.9.38"):
+            self.assertIsNone(refresh_stable_launcher(self.layout, source=self.source))
 
     def test_what_the_packaged_launcher_starts_unpacks_its_own_files(self):
         with (

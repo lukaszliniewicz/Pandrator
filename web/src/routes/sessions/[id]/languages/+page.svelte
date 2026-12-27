@@ -2,6 +2,7 @@
   import { page } from '$app/state';
   import { Languages, LoaderCircle, Plus, RefreshCw } from '@lucide/svelte';
   import { onMount } from 'svelte';
+  import { createId } from '$lib/api';
   import type {
     TranslationProject,
     MultilingualSetup,
@@ -220,7 +221,7 @@
   function requestKey(body: object) {
     const signature = JSON.stringify(body);
     if (pending?.signature !== signature)
-      pending = { signature, key: crypto.randomUUID() };
+      pending = { signature, key: createId() };
     return pending.key;
   }
 

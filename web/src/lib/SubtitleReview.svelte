@@ -20,7 +20,7 @@
     Undo2,
     X
   } from '@lucide/svelte';
-  import { ApiError } from './api';
+  import { ApiError, createId } from './api';
   import { appState } from './app-state.svelte';
   import { artifactApi, jobApi, sessionApi } from './domain-api';
   import type {
@@ -61,6 +61,7 @@
   import SubtitleEvidencePanel from './SubtitleEvidencePanel.svelte';
   import TextDiff from './TextDiff.svelte';
   import SearchReplaceBar from './SearchReplaceBar.svelte';
+  import { editMatch, showMatch } from './search-highlight';
   import type { TextReplacement, TextSearchMatch } from './search-replace';
   import { createSubtitleReviewIndex } from './subtitle-review-index';
   import { findCueTimingOverlaps } from './subtitle-timing';
@@ -849,13 +850,13 @@
     };
     const first = {
       ...shared,
-      draft_id: crypto.randomUUID(),
+      draft_id: createId(),
       text: splitLeft.trim(),
       end_ms: anchor.left_end_ms
     };
     const second = {
       ...shared,
-      draft_id: crypto.randomUUID(),
+      draft_id: createId(),
       text: splitRight.trim(),
       start_ms: anchor.right_start_ms,
       starts_new_turn: splitStartsTurn
@@ -877,7 +878,7 @@
       const merged = {
         ...segment,
         id: undefined,
-        draft_id: crypto.randomUUID(),
+        draft_id: createId(),
         end_ms: next.end_ms,
         text: `${segment.text} ${next.text}`.trim(),
         source_passage_ids: Array.from(
@@ -942,8 +943,8 @@
     }
   }
 
-  async function navigateSearchMatch(match: TextSearchMatch) {
-    toolsOpen = false;
+  /** Bring the row of a match into view and return its text field. */
+  async function searchMatchField(match: TextSearchMatch) {
     if (diffView) diffView = false;
     if (changedOnly) changedOnly = false;
     timingOnly = false;
@@ -957,12 +958,20 @@
       : -1;
     if (targetRow >= 0) pageIndex = Math.floor(targetRow / PAGE_SIZE);
     await tick();
-    const field = document.querySelector<HTMLTextAreaElement>(
+    return document.querySelector<HTMLTextAreaElement>(
       `[data-subtitle-search-index="${match.itemIndex}"]`
     );
-    field?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    field?.focus({ preventScroll: true });
-    field?.setSelectionRange(match.start, match.end);
+  }
+
+  async function navigateSearchMatch(match: TextSearchMatch) {
+    // On a narrow screen the tools cover the rows.
+    if (window.matchMedia('(max-width: 900px)').matches) toolsOpen = false;
+    showMatch(await searchMatchField(match), match);
+  }
+
+  async function editSearchMatch(match: TextSearchMatch) {
+    toolsOpen = false;
+    editMatch(await searchMatchField(match), match);
   }
   function stopCuePreview(pause = false) {
     if (cuePreviewFrame !== null) window.cancelAnimationFrame(cuePreviewFrame);
@@ -1155,7 +1164,7 @@
       reviewContent(payload)
     ]);
     if (pendingSave?.signature !== signature)
-      pendingSave = { signature, key: crypto.randomUUID() };
+      pendingSave = { signature, key: createId() };
     const saveKey = pendingSave.key;
     const savedPage = pageIndex;
     const savedScroll = rowsViewport?.scrollTop ?? 0;
@@ -1542,6 +1551,7 @@
           disabled={saving || readOnlyVersion}
           onreplace={applySearchReplacements}
           onnavigate={navigateSearchMatch}
+          onedit={editSearchMatch}
           label={`${editStage.replaceAll('_', ' ')} segments`}
         />{/if}
     </div>

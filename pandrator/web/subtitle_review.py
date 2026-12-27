@@ -20,7 +20,11 @@ from sqlalchemy import func, select
 
 from pandrator.logic.dubbing.correction_splits import split_boundaries
 from pandrator.logic.dubbing.models import SubtitleSegment
-from pandrator.logic.dubbing.srt_utils import compose_srt, split_speaker_label
+from pandrator.logic.dubbing.srt_utils import (
+    close_empty_lines,
+    compose_srt,
+    split_speaker_label,
+)
 from pandrator.logic.dubbing.subtitle_finalization import (
     SubtitleFinalizationConfig,
     finalize_segments,
@@ -54,7 +58,7 @@ from .models import (
     SubtitleEvidence,
 )
 from .settings_policy import adapt_runtime_settings
-from .source_resolution import PrimarySourceResolution
+from .source_resolution import PrimarySourceResolution, resolve_primary_source
 from .subtitle_attribution import reviewed_for, validate_attribution
 from .subtitle_media import resolve_subtitle_media
 from .temporal_overlap import overlap_indexes
@@ -1696,7 +1700,7 @@ class SubtitleReviewService:
             start_ms = int(item.get("start_ms") or 0)
             end_ms = int(item.get("end_ms") or 0)
             legacy_speaker, text = split_speaker_label(
-                str(item.get("text") or "").strip()
+                close_empty_lines(str(item.get("text") or "")).strip()
             )
             if not text:
                 continue
@@ -2273,6 +2277,13 @@ class SubtitleReviewService:
                 "composition_settings": deepcopy(composition_settings)}
                if _prepared_canonical is not None else {}),
         }
+        if stage == "transcription":
+            # The recording these captions describe. A later plan compares it
+            # with the transcription stage's input, so captions written by
+            # hand or corrected here are not transcribed over again.
+            recording = resolve_primary_source(session, session_id).artifact
+            if recording is not None:
+                metadata["source_artifact_id"] = recording.id
         # Precompute the logical packet on transient records, including its
         # validation/hashes. Only self-source identity needs filling at publish.
         output_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()

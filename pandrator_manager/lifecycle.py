@@ -76,6 +76,17 @@ def resolve_export_destination(
     return selected
 
 
+def unused_export_destination(destination: str) -> str:
+    """The same place, under another name when an earlier export is kept there."""
+
+    first = Path(destination)
+    selected, number = first, 2
+    while os.path.lexists(selected):
+        selected = first.with_name(f"{first.stem}-{number}{first.suffix}")
+        number += 1
+    return str(selected)
+
+
 def _project_count(database: Path) -> int | None:
     """Projects in Pandrator's database, read without changing it."""
 

@@ -16,20 +16,23 @@ import uuid
 from collections.abc import Callable
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 import psutil
 from waitress import wasyncore
 from waitress.channel import HTTPChannel
+from waitress.proxy_headers import PROXY_HEADERS, clear_untrusted_headers
 from waitress.server import create_server as _create_server
 
 from ._version import __version__
 from .api import create_api
+from .api.app import _is_loopback as _is_loopback_peer
 from .application import ManagerApplication, create_application
 from .auth import ensure_client_secret, protect_path
 from .components.kept_downloads import tidy as tidy_kept_downloads
 from .components.slots import active_component_path
 from .context import DirectStartSignal, WorkspaceLayout
+from .launcher_runtime import refresh_stable_launcher
 from .models import (
     ConnectionDescriptor,
     DesiredComponentState,
@@ -94,6 +97,9 @@ class _ApiServer(Protocol):
     def run(self) -> None: ...
 
     def close(self) -> None: ...
+
+
+FORWARDED_HEADERS = tuple(sorted(PROXY_HEADERS))
 
 
 # bind_host is a validated numeric IP with one listener; installed stubs omit
@@ -291,6 +297,42 @@ def installed_component_runtime_specs(
     return tuple(specs)
 
 
+def keep_loopback_proxy_headers(application: Any) -> Any:
+    """Pass forwarded headers on only from a reverse proxy on this computer.
+
+    With ``proxy_hops`` the API reads ``X-Forwarded-*`` through ProxyFix, but
+    waitress clears those headers from every peer it was not told to trust, so a
+    visitor through a local proxy looked like plain HTTP from 127.0.0.1. This
+    trusts any loopback peer (IPv4, IPv6 or mapped) and clears the headers from
+    every other, as waitress does.
+    """
+
+    def application_behind_loopback_proxy(environ: dict[str, Any], start_response: Any) -> Any:
+        if not _is_loopback_peer(environ.get("REMOTE_ADDR")):
+            clear_untrusted_headers(environ, FORWARDED_HEADERS)
+        return application(environ, start_response)
+
+    return application_behind_loopback_proxy
+
+
+def create_manager_server(api: Any, exposure: EndpointExposure) -> _ApiServer:
+    """The waitress server that serves the Manager's API on ``exposure``."""
+
+    application: Any = api
+    options: dict[str, Any] = {}
+    if exposure.proxy_hops:
+        application = keep_loopback_proxy_headers(api)
+        options["clear_untrusted_proxy_headers"] = False
+    return create_server(
+        application,
+        host=exposure.bind_host,
+        port=exposure.port,
+        threads=8,
+        channel_timeout=120,
+        **options,
+    )
+
+
 def run_daemon(
     workspace: str | Path,
     *,
@@ -344,6 +386,7 @@ def run_daemon(
             logging.StreamHandler(),
         ],
     )
+    refresh_stable_launcher(layout)
     lock = ManagerInstanceLock(layout.instance_lock)
     identity = lock.acquire()
     server = None
@@ -470,13 +513,7 @@ def run_daemon(
             application_environment=application_environment,
         )
         owner_password = ""
-        server = create_server(
-            api,
-            host=manager_exposure.bind_host,
-            port=manager_exposure.port,
-            threads=8,
-            channel_timeout=120,
-        )
+        server = create_manager_server(api, manager_exposure)
         effective_port = int(server.effective_port)
         descriptor_host = (
             "[::1]" if ":" in manager_exposure.probe_host else "127.0.0.1"

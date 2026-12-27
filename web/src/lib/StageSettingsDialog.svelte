@@ -22,10 +22,12 @@
   import {
     preferredTtsService,
     serviceMatches,
-    ttsServiceUsable
+    ttsServiceUsable,
+    unnamedSpeech
   } from './tts-provider-policy';
   import { defaultVoiceForLanguage } from './voice-catalog';
   import { errorMessage } from './errors';
+  import ChoiceDialog from './ChoiceDialog.svelte';
   import { jobApi, sessionApi } from './domain-api';
   import { TtsCatalogueState } from './tts-catalogue-state.svelte';
   import { speechRecognitionApi, voiceApi } from './admin-api';
@@ -131,6 +133,7 @@
   >([]);
 
   let settingsStage = $state<Stage | null>(null);
+  let confirmRevert = $state(false);
   let narrationSettings = $state<{
     persist: () => Promise<void>;
     validate: () => void;
@@ -681,20 +684,19 @@
         : preferredTtsService(speechCatalogues.catalogue.services)) ??
       configuredService;
     draft.ttsService = String(activeService?.id ?? configuredServiceId);
+    const savedModel = String((saved.model ?? saved.xtts_model) || '');
+    const unnamed = savedModel
+      ? null
+      : unnamedSpeech(activeService, storedSettings);
     draft.ttsModel =
       activeService?.id === configuredService?.id
-        ? String(
-            saved.model ??
-              saved.xtts_model ??
-              activeService?.default_model ??
-              ''
-          )
+        ? savedModel || String(unnamed?.model)
         : String(
             activeService?.default_model ?? activeService?.models?.[0] ?? ''
           );
     draft.voiceName =
       activeService?.id === configuredService?.id
-        ? String(saved.voice ?? saved.voice_name ?? '')
+        ? String((saved.voice ?? saved.voice_name) || unnamed?.voice || '')
         : String(activeService?.default_voice ?? '');
     draft.generationPrompt = String(saved.generation_prompt ?? '');
     draft.elevenLabsVoiceSettings =
@@ -874,6 +876,7 @@
   }
 
   function closeStageSettings() {
+    confirmRevert = false;
     settingsOpening++;
     settingsMutation++;
     settingsSaving = false;
@@ -1592,10 +1595,35 @@
     return [{ section: stageSection(key), value: stageSettings[key] }];
   }
 
+  /**
+   * The settings that this dialog shows. A stage shares its section with others:
+   * who speaks, the speech blocks and the prompts of another stage must stay.
+   */
+  function shownSectionKeys(stage: Stage) {
+    // Only the names are needed here. What is typed in the window must not
+    // reach the next run when the revert fails.
+    const before = stageSettings[stage.key];
+    captureStageSettings(stage);
+    const shown = stageSectionUpdates(stage.key).map(({ section, value }) => ({
+      section,
+      keys: [
+        ...Object.keys(value),
+        // Stored with the voice, and wrong for any other one.
+        ...(section === 'tts'
+          ? ['speaker', 'audio_cpp_voice_ref', 'audio_cpp_reference_text']
+          : [])
+      ]
+    }));
+    if (before) stageSettings[stage.key] = before;
+    else delete stageSettings[stage.key];
+    return shown;
+  }
+
   async function revertStageToDefaults() {
+    confirmRevert = false;
     if (!settingsStage || settingsLoading || settingsSaving) return;
     const stage = settingsStage;
-    const updates = stageSectionUpdates(stage.key);
+    const updates = shownSectionKeys(stage);
     const bases = settingsBases;
     const opening = settingsOpening;
     const mutation = ++settingsMutation;
@@ -1613,7 +1641,7 @@
       for (const update of updates) {
         const saved = await clearSectionOverrides(
           update.section,
-          Object.keys(update.value),
+          update.keys,
           bases[update.section]
         );
         completed.push(sectionDisplay(update.section));
@@ -2995,7 +3023,7 @@
             class="mr-auto rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-semibold"
             >All {sectionDisplay(stageSection(settingsStage.key))} settings</button
           ><button
-            onclick={revertStageToDefaults}
+            onclick={() => (confirmRevert = true)}
             disabled={settingsLoading || settingsSaving}
             class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-semibold"
             ><RotateCcw size={15} /> Revert to defaults</button
@@ -3071,6 +3099,18 @@
   </div>
 {/if}
 
+{#if confirmRevert}<ChoiceDialog
+    title="Go back to the default settings?"
+    description="The settings in this window go back to the defaults. The other settings of this project stay. You cannot undo this."
+    oncancel={() => (confirmRevert = false)}
+    choices={[
+      {
+        label: 'Revert to defaults',
+        primary: true,
+        onselect: revertStageToDefaults
+      }
+    ]}
+  />{/if}
 {#if fullSettingsSection && SettingsModalComponent}<SettingsModalComponent
     sessionId={session.id}
     section={fullSettingsSection}

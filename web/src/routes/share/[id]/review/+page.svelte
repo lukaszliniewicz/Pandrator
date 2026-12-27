@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { ApiError, ApiMutationAttempt, apiJson } from '$lib/api';
+  import { ApiError, ApiMutationAttempt, createId, apiJson } from '$lib/api';
   import {
     publicLinkApi,
     type PublicReview,
@@ -44,7 +44,7 @@
   let renewalLink = $state('');
   let pendingLeave = $state<(() => void) | null>(null);
   let latestSubmission = $state<VisitorSubmissionDetail>();
-  let submissionKey = $state(newSubmissionKey());
+  let submissionKey = $state(createId());
   let submissionSignature = $state('');
   let importing = $state(false);
   let importVersion = 0;
@@ -56,14 +56,6 @@
       .map(([segment_id, text]) => ({ segment_id, text }))
   );
 
-  function newSubmissionKey() {
-    if (typeof globalThis.crypto?.randomUUID === 'function')
-      return globalThis.crypto.randomUUID();
-    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
-    return Array.from(bytes, (value) =>
-      value.toString(16).padStart(2, '0')
-    ).join('');
-  }
   function signatureFor(
     pending: DraftChange[],
     reviewerLabel: string,
@@ -188,7 +180,7 @@
     ) {
       submissionKey = draft.submission_key;
     } else {
-      submissionKey = newSubmissionKey();
+      submissionKey = createId();
     }
     submissionSignature = signature;
   }
@@ -360,7 +352,7 @@
       const signature = signatureFor(accepted, reviewer, preview.target_hash);
       let key = submissionKey;
       if (signature !== submissionSignature) {
-        key = newSubmissionKey();
+        key = createId();
         submissionKey = key;
         submissionSignature = signature;
       }
@@ -380,7 +372,7 @@
         'Corrections submitted for review. The selected project subtitles have not changed.';
       submitted = true;
       attempt = new ApiMutationAttempt();
-      submissionKey = newSubmissionKey();
+      submissionKey = createId();
       submissionSignature = '';
       await refreshLatestSubmission();
       return true;
@@ -396,7 +388,7 @@
     importing = false;
     if (preview) removeStoredDraft(page.params.id!, preview.target_artifact_id);
     drafts = { ...originals };
-    submissionKey = newSubmissionKey();
+    submissionKey = createId();
     submissionSignature = '';
   }
   async function leave() {
@@ -426,7 +418,7 @@
     if (submissionSignature === '') {
       submissionSignature = signature;
     } else if (submissionSignature !== signature) {
-      activeKey = newSubmissionKey();
+      activeKey = createId();
       submissionKey = activeKey;
       submissionSignature = signature;
     }

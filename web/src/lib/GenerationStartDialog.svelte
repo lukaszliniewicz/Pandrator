@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { ApiError } from './api';
-  import { errorMessage } from './errors';
+  import { errorMessage, needsVoiceChoice } from './errors';
   import { modalDialog } from './modal-dialog';
   import {
     confirmGenerationStart,
@@ -62,6 +62,7 @@
   let narrationReady = $state(false);
   let narrationMessage = $state('Checking narration length…');
   let narrationError = $state('');
+  let voiceNeeded = $state(false);
   const activePlanRevisionId = $derived(
     preparedPlanRevisionId ?? planRevisionId
   );
@@ -92,7 +93,9 @@
           narrationReady = true;
         })
         .catch((caught: unknown) => {
-          if (!controller.signal.aborted) narrationError = errorMessage(caught);
+          if (controller.signal.aborted) return;
+          narrationError = errorMessage(caught);
+          voiceNeeded = needsVoiceChoice(caught);
         });
     else narrationError = 'No speech plan revision is selected.';
     return () => {
@@ -401,7 +404,10 @@
 
   <div class="dialog-body">
     {#if narrationError}<p role="alert" class="preview-error text-sm">
-        {narrationError}
+        {narrationError}{#if voiceNeeded}
+          <a class="underline" href={`/sessions/${sessionId}/voice`}
+            >Open Voice and audio</a
+          >{/if}
       </p>
     {:else if narrationMessage}<p
         role="status"

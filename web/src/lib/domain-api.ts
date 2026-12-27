@@ -80,11 +80,16 @@ import type {
 export const mediaEditApi = {
   state: (sessionId: string) =>
     apiJson<MediaEditState>(`/sessions/${sessionId}/media-edit`),
-  prepare: (sessionId: string, force = false) =>
+  prepare: (sessionId: string, force = false, keepCuts = true) =>
     apiJson<MediaEditState>(`/sessions/${sessionId}/media-edit/prepare`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ force })
+      body: JSON.stringify({
+        force,
+        // Said whenever a plan is made anew: a server from before this field
+        // would drop the cuts, and refuses the request instead.
+        ...(force ? { keep_cuts: keepCuts } : {})
+      })
     }),
   update: (
     sessionId: string,

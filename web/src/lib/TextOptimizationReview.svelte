@@ -12,6 +12,7 @@
   import { artifactApi } from './domain-api';
   import TextDiff from './TextDiff.svelte';
   import SearchReplaceBar from './SearchReplaceBar.svelte';
+  import { editMatch, showMatch } from './search-highlight';
   import type { TextReplacement, TextSearchMatch } from './search-replace';
   import ReviewWorkspace from './ReviewWorkspace.svelte';
   import UnsavedChangesDialog from './UnsavedChangesDialog.svelte';
@@ -96,17 +97,25 @@
     }
   }
 
-  async function navigateSearchMatch(match: TextSearchMatch) {
-    toolsOpen = false;
+  /** Bring the row of a match into view and return its text field. */
+  async function searchMatchField(match: TextSearchMatch) {
     if (changedOnly) changedOnly = false;
     pageIndex = Math.floor(match.itemIndex / PAGE_SIZE);
     await tick();
-    const field = document.querySelector<HTMLTextAreaElement>(
+    return document.querySelector<HTMLTextAreaElement>(
       `[data-optimization-search-index="${match.itemIndex}"]`
     );
-    field?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    field?.focus({ preventScroll: true });
-    field?.setSelectionRange(match.start, match.end);
+  }
+
+  async function navigateSearchMatch(match: TextSearchMatch) {
+    // On a narrow screen the tools cover the rows.
+    if (window.matchMedia('(max-width: 900px)').matches) toolsOpen = false;
+    showMatch(await searchMatchField(match), match);
+  }
+
+  async function editSearchMatch(match: TextSearchMatch) {
+    toolsOpen = false;
+    editMatch(await searchMatchField(match), match);
   }
 
   onMount(async () => {
@@ -215,6 +224,7 @@
           disabled={saving}
           onreplace={applySearchReplacements}
           onnavigate={navigateSearchMatch}
+          onedit={editSearchMatch}
           label="optimized narration segments"
         />
       {/if}

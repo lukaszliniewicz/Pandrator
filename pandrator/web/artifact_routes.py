@@ -26,6 +26,7 @@ from .artifact_commands import can_run_artifact, require_artifact_run_access
 from .domain_blueprints import DomainBlueprints
 from .http_serialization import model_payload as _model_dict
 from .job_inputs import artifact_job_ownership
+from .media_types import media_type
 from .models import (
     Artifact,
     ArtifactEdge,
@@ -541,7 +542,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                     return error_response("artifact_missing", "The artifact file is missing.", 410)
                 return send_file(
                     path,
-                    mimetype=artifact.mime_type,
+                    mimetype=artifact.mime_type or media_type(path.name),
                     conditional=True,
                     etag=artifact.content_hash if artifact.content_hash is not None else False,
                 )
@@ -662,7 +663,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
         try:
             return waveform_response(artifact_id, context.guards.access_context())
         except ArtifactNotFound:
-            return error_response("not_found", "Audio artifact not found.", 404)
+            return error_response("not_found", "Artifact not found.", 404)
 
     def waveform_response(artifact_id: str, access: AccessContext):
         prepare = request.method == "POST"

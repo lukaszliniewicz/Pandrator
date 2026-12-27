@@ -47,6 +47,7 @@
   import ArtifactPreview from '$lib/ArtifactPreview.svelte';
   import {
     artifactFilename,
+    artifactMedia,
     artifactRoleLabel,
     formatBytes
   } from '$lib/artifact-display';
@@ -211,18 +212,14 @@
       label: 'Completed audio and video exports',
       description: '',
       items: artifacts.filter(
-        (item) =>
-          !assemblyRoles.has(item.role) &&
-          /^(audio|video)\//.test(String(item.mime_type ?? ''))
+        (item) => !assemblyRoles.has(item.role) && artifactMedia(item) !== null
       )
     },
     {
       label: 'Subtitles and documents',
       description: '',
       items: artifacts.filter(
-        (item) =>
-          !assemblyRoles.has(item.role) &&
-          !/^(audio|video)\//.test(String(item.mime_type ?? ''))
+        (item) => !assemblyRoles.has(item.role) && artifactMedia(item) === null
       )
     },
     {
@@ -1131,9 +1128,9 @@
                       <div
                         class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]"
                       >
-                        {#if String(artifact.mime_type ?? '').startsWith('video/')}<FileVideo
+                        {#if artifactMedia(artifact) === 'video'}<FileVideo
                             size={19}
-                          />{:else if String(artifact.mime_type ?? '').startsWith('audio/')}<FileAudio
+                          />{:else if artifactMedia(artifact) === 'audio'}<FileAudio
                             size={19}
                           />{:else}<FileText size={19} />{/if}
                       </div>
