@@ -939,7 +939,15 @@ class MediaEditService:
                 )
         return cue_payloads, evidence
 
-    def prepare(self, session_id: str, *, force: bool = False) -> dict[str, Any]:
+    def prepare(
+        self, session_id: str, *, force: bool = False, keep_cuts: bool = True
+    ) -> dict[str, Any]:
+        """Read the current inputs into an editable plan.
+
+        A plan made anew keeps the cuts and instructions of the one before it
+        while the recording itself is the same; ``keep_cuts=False`` starts over.
+        """
+
         # Keep the write transaction short: probing media and parsing captions
         # can involve substantial I/O and must not hold SQLite's write lock.
         with self.database.session() as read_session:
@@ -961,6 +969,7 @@ class MediaEditService:
         keep_ranges = [
             {"id": "keep-000001", "start_ms": 0, "end_ms": duration_ms, "label": None}
         ]
+        instructions = ""
         operation = {"type": "prepare"}
 
         with self.database.immediate_session() as session:
@@ -975,6 +984,16 @@ class MediaEditService:
                 if plan and plan.active_revision_id
                 else None
             )
+            active_media_hash = None
+            if active is not None:
+                active_media = session.get(Artifact, active.source_media_artifact_id)
+                active_media_hash = active_media.content_hash if active_media else None
+            same_recording = (
+                active is not None
+                and active_media_hash is not None
+                and active_media_hash == primary.content_hash
+                and active.duration_ms == duration_ms
+            )
             if active is not None and not force:
                 active_artifacts = {
                     artifact.id: artifact
@@ -982,7 +1001,6 @@ class MediaEditService:
                         select(Artifact).where(
                             Artifact.id.in_(
                                 [
-                                    active.source_media_artifact_id,
                                     active.editorial_transcript_artifact_id,
                                     active.timing_artifact_id,
                                 ]
@@ -990,11 +1008,6 @@ class MediaEditService:
                         )
                     ).all()
                 }
-                active_media_hash = (
-                    active_artifacts[active.source_media_artifact_id].content_hash
-                    if active.source_media_artifact_id in active_artifacts
-                    else None
-                )
                 active_editorial_hash = (
                     active_artifacts[
                         active.editorial_transcript_artifact_id
@@ -1021,6 +1034,9 @@ class MediaEditService:
                     )
                 ):
                     return self._state_in_session(session, session_id)
+            if active is not None and same_recording and keep_cuts:
+                keep_ranges = deepcopy(list(active.keep_ranges_json or [])) or keep_ranges
+                instructions = active.instructions
             if plan is None:
                 plan = MediaEditPlan(session_id=session_id)
                 session.add(plan)
@@ -1031,7 +1047,7 @@ class MediaEditService:
                 "editorial_transcript_artifact_id": editorial.id,
                 "timing_artifact_id": timing.id if timing else None,
                 "duration_ms": duration_ms,
-                "instructions": "",
+                "instructions": instructions,
                 "keep_ranges": keep_ranges,
                 "cues": cues,
                 "evidence": evidence,
@@ -1046,7 +1062,7 @@ class MediaEditService:
                 editorial_transcript_artifact_id=editorial.id,
                 timing_artifact_id=timing.id if timing else None,
                 duration_ms=duration_ms,
-                instructions="",
+                instructions=instructions,
                 keep_ranges_json=keep_ranges,
                 cues_json=cues,
                 evidence_json=evidence,

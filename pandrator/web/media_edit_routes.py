@@ -452,7 +452,9 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
             if replay is not None:
                 return replay
             had_plan = media_edit.state(session_id).get("plan") is not None
-            result = media_edit.prepare(session_id, force=payload.force)
+            result = media_edit.prepare(
+                session_id, force=payload.force, keep_cuts=payload.keep_cuts
+            )
             status_code = 200 if had_plan else 201
             _finish_detached_reservation(
                 reservation_id,

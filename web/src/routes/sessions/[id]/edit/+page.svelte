@@ -46,6 +46,9 @@
   import { errorMessage } from '$lib/errors';
   import MediaTimeline from '$lib/MediaTimeline.svelte';
   import { modalFocus } from '$lib/modal-focus';
+  import { guardEditorNavigation } from '$lib/editor-navigation';
+  import ChoiceDialog from '$lib/ChoiceDialog.svelte';
+  import UnsavedChangesDialog from '$lib/UnsavedChangesDialog.svelte';
 
   type CutRange = MediaEditRange;
   type CutEdge = 'start_ms' | 'end_ms';
@@ -68,6 +71,12 @@
   let search = $state('');
   let timingOnly = $state(false);
   let busy = $state('');
+  // The cuts and instructions as the server has them, to tell what is unsaved.
+  let savedDraft = $state('');
+  let pendingLeave = $state<(() => void) | null>(null);
+  let rebuildOpen = $state(false);
+  // A newer plan that arrived while there were unsaved cuts.
+  let incoming = $state<MediaEditState | null>(null);
   let message = $state('');
   let error = $state('');
   let activeJob = $state<JobRecord | null>(null);
@@ -432,21 +441,66 @@
     return keep;
   }
 
-  function adopt(next: MediaEditState) {
+  function draftOf(values: CutRange[], durationMs: number, text: string) {
+    return JSON.stringify([
+      keepFromCuts(values, durationMs).map((range) => [
+        range.start_ms,
+        range.end_ms
+      ]),
+      text
+    ]);
+  }
+
+  const currentDraft = $derived(
+    plan ? draftOf(cuts, plan.duration_ms, instructions) : ''
+  );
+  const dirty = $derived(currentDraft !== savedDraft);
+
+  /** Take over a plan from the server; `keepDraft` leaves unsaved work alone. */
+  function adopt(next: MediaEditState, keepDraft = false) {
     workspaceState = next;
     plan = next.plan ?? null;
     if (!plan?.cues.some((cue) => cue.timing_flags?.length)) timingOnly = false;
     updateCaptionTrack(plan);
-    if (plan) {
-      cuts = cutsFromKeep(plan.keep_ranges, plan.duration_ms, plan);
-      instructions = plan.instructions || instructions;
-    } else cuts = [];
+    if (!plan) {
+      cuts = [];
+      savedDraft = '';
+      return;
+    }
+    const saved = cutsFromKeep(plan.keep_ranges, plan.duration_ms, plan);
+    const text = plan.instructions || instructions;
+    savedDraft = draftOf(saved, plan.duration_ms, text);
+    if (keepDraft) return;
+    cuts = saved;
+    instructions = text;
+  }
+
+  /** A plan somebody else may have changed must not replace unsaved cuts. */
+  function receive(next: MediaEditState) {
+    if (!dirty) adopt(next);
+    else if (next.plan?.revision_id === plan?.revision_id) adopt(next, true);
+    else incoming = next;
+  }
+
+  guardEditorNavigation({
+    dirty: () => dirty,
+    pending: () => busy === 'save',
+    requestLeave: (action) => {
+      error = '';
+      pendingLeave = action;
+    }
+  });
+
+  function leave() {
+    const action = pendingLeave;
+    pendingLeave = null;
+    action?.();
   }
 
   async function load() {
     error = '';
     try {
-      adopt(await mediaEditApi.state(sessionId));
+      receive(await mediaEditApi.state(sessionId));
       if (workspaceState?.readiness.source_media_artifact) void loadWaveform();
       void loadLatestPassiveRun();
     } catch (caught) {
@@ -580,24 +634,43 @@
     }
   }
 
-  async function prepare(force = false) {
+  function requestRebuild() {
+    error = '';
+    if (cuts.length || dirty) rebuildOpen = true;
+    else void prepare(true);
+  }
+
+  async function rebuild(keepCuts: boolean) {
+    if (keepCuts && dirty && !(await save())) return;
+    const hadCuts = keepCuts && cuts.length > 0;
+    if (!(await prepare(true, keepCuts))) return;
+    rebuildOpen = false;
+    if (hadCuts)
+      message = cuts.length
+        ? 'The timeline was rebuilt from the current source inputs. Your cuts were kept.'
+        : 'The timeline was rebuilt without cuts, because the recording is a different one now.';
+  }
+
+  async function prepare(force = false, keepCuts = true) {
     busy = 'prepare';
     error = '';
     message = '';
     try {
-      adopt(await mediaEditApi.prepare(sessionId, force));
+      adopt(await mediaEditApi.prepare(sessionId, force, keepCuts));
       message = force
         ? 'The timeline was rebuilt from the current source inputs.'
         : 'The editable timeline is ready.';
       void loadWaveform();
+      return true;
     } catch (caught) {
       error = errorMessage(caught);
+      return false;
     } finally {
       busy = '';
     }
   }
 
-  async function save(reviewed = plan?.reviewed ?? false) {
+  async function save(reviewed?: boolean) {
     if (!plan) return null;
     const keep = keepFromCuts(cuts, plan.duration_ms);
     if (!keep.length) {
@@ -607,13 +680,15 @@
     busy = 'save';
     error = '';
     message = '';
+    const sent = currentDraft;
     try {
       const next = await mediaEditApi.update(sessionId, plan.revision, {
         keep_ranges: keep,
         instructions,
-        reviewed
+        // A plain save leaves this out: changed cuts need a new review.
+        ...(reviewed === undefined ? {} : { reviewed })
       });
-      adopt(next);
+      adopt(next, currentDraft !== sent);
       message = `Saved edit plan revision ${next.plan?.revision}.`;
       return next.plan ?? null;
     } catch (caught) {
@@ -874,6 +949,12 @@
     }
   }
 
+  function pausePlayback() {
+    // The end of a preview must not stop the next ordinary playback.
+    loopEndMs = null;
+    stopPlaybackTracking();
+  }
+
   function stopPlaybackTracking() {
     if (playbackFrame !== undefined) {
       window.cancelAnimationFrame(playbackFrame);
@@ -907,12 +988,16 @@
       error = 'A cut must be at least 20 ms long.';
       return;
     }
+    // Cuts that touch are one cut, as they are once the plan is saved.
+    const touched = cuts.filter(
+      (range) => range.start_ms <= end && range.end_ms >= start
+    );
     cuts = [
-      ...cuts,
+      ...cuts.filter((range) => !touched.includes(range)),
       {
         id: `cut-manual-${(cutSequence += 1)}`,
-        start_ms: start,
-        end_ms: end,
+        start_ms: Math.min(start, ...touched.map((range) => range.start_ms)),
+        end_ms: Math.max(end, ...touched.map((range) => range.end_ms)),
         label: 'Manual cut'
       }
     ].sort((a, b) => a.start_ms - b.start_ms);
@@ -947,11 +1032,14 @@
         creates new media when you explicitly render the reviewed timeline.
       </p>
     </div>
-    {#if plan}<div class="flex flex-wrap gap-2">
+    {#if plan}<div class="flex flex-wrap items-center gap-2">
+        {#if dirty}<span role="status" class="muted mr-1 text-xs font-semibold"
+            >Unsaved changes</span
+          >{/if}
         <button
-          onclick={() => prepare(true)}
+          onclick={requestRebuild}
           disabled={Boolean(busy)}
-          title="Re-read the current recording, captions, and optional ASR timing into a new editable plan."
+          title="Re-read the current recording, captions, and optional ASR timing into a new editable plan. You are asked first when there are cuts."
           class="secondary"><RefreshCw size={15} /> Rebuild</button
         ><button
           onclick={() => save()}
@@ -1347,7 +1435,7 @@
               ontimeupdate={updatePlayback}
               onseeked={updatePlayback}
               onplay={trackPlayback}
-              onpause={stopPlaybackTracking}
+              onpause={pausePlayback}
               onended={stopPlaybackTracking}
             >
               <track
@@ -1486,11 +1574,9 @@
                       />
                       <small>{formatTime(cut.end_ms)}</small></label
                     >
-                    <input
-                      aria-label={`Label for cut ${index + 1}`}
-                      bind:value={cut.label}
-                      class="sm:col-span-2"
-                    />
+                    <p class="sm:col-span-2 text-xs break-words">
+                      Cut {index + 1}{cut.label ? ` · ${cut.label}` : ''}
+                    </p>
                     <div class="sm:col-span-2 grid gap-2">
                       <div class="boundary-control-row">
                         <span>Start</span>
@@ -1855,6 +1941,53 @@
     </div>
   </div>
 {/if}
+
+{#if pendingLeave}<UnsavedChangesDialog
+    description="Your cuts have not been saved."
+    saveLabel="Save cuts"
+    busy={busy === 'save'}
+    {error}
+    onsave={async () => {
+      if (await save()) leave();
+    }}
+    ondiscard={leave}
+    oncancel={() => (pendingLeave = null)}
+  />{/if}
+
+{#if rebuildOpen}<ChoiceDialog
+    title="Rebuild the timeline?"
+    description="Pandrator reads the recording and its transcript again. Your cuts can stay as long as the recording itself is the same."
+    busy={Boolean(busy)}
+    {error}
+    oncancel={() => (rebuildOpen = false)}
+    choices={[
+      { label: 'Remove my cuts', onselect: () => void rebuild(false) },
+      {
+        label: 'Keep my cuts',
+        onselect: () => void rebuild(true),
+        primary: true
+      }
+    ]}
+  />{/if}
+
+{#if incoming}<ChoiceDialog
+    title="Replace your unsaved cuts?"
+    description="A new version of the cuts has arrived, such as an assistant’s proposal, while you have unsaved changes. If you keep yours, saving them replaces the new version."
+    cancelLabel="Keep my cuts"
+    oncancel={() => {
+      if (incoming) adopt(incoming, true);
+      incoming = null;
+    }}
+    choices={[
+      {
+        label: 'Use the new version',
+        onselect: () => {
+          if (incoming) adopt(incoming);
+          incoming = null;
+        }
+      }
+    ]}
+  />{/if}
 
 {#snippet InputStatus(label: string, ready: boolean, detail: string)}
   <div
