@@ -174,6 +174,12 @@ def run_cleaning_pipeline(
             break
 
         description = PHASE_DESCRIPTIONS.get(phase_name, phase_name)
+        if budgets[phase_name] < 1:
+            pipeline_result.warnings.append(
+                f"{description} was skipped: the limit of {resolved.total_max_iterations} "
+                "model turns leaves none for it."
+            )
+            continue
         _emit(progress_callback, f"Phase {idx + 1}/{len(phase_names)}: {description}...")
         logger.debug("Starting phase %s (%s), budget=%d", idx + 1, phase_name, budgets[phase_name])
 
@@ -274,9 +280,20 @@ def run_cleaning_pipeline(
 # ---------------------------------------------------------------------------
 
 def _distribute_budget(total: int, phase_names: list[str]) -> dict[str, int]:
-    """Allocate total iterations proportionally across phases, respecting minimums."""
+    """Allocate total iterations proportionally across phases, respecting minimums.
+
+    A total below the sum of the minimums is still the limit: it is shared out by
+    weight, and a phase that gets nothing is skipped.
+    """
     weights = {name: _PHASE_BUDGET_WEIGHTS.get(name, 0.2) for name in phase_names}
     total_weight = sum(weights.values()) or 1.0
+    if total < sum(_PHASE_MIN_ITERATIONS.get(name, 2) for name in phase_names):
+        shares = {name: total * weight / total_weight for name, weight in weights.items()}
+        small = {name: int(share) for name, share in shares.items()}
+        by_remainder = sorted(shares, key=lambda name: small[name] - shares[name])
+        for name in by_remainder[: total - sum(small.values())]:
+            small[name] += 1
+        return small
     budgets: dict[str, int] = {}
     allocated = 0
     for i, name in enumerate(phase_names):
@@ -311,7 +328,9 @@ def resolve_phase_max_iterations(
             value = int(raw_value)
         except (TypeError, ValueError):
             value = fallback
-        resolved[name] = max(MIN_PHASE_MAX_ITERATIONS, min(value, MAX_PHASE_MAX_ITERATIONS))
+        # Only a small total may leave a phase without a turn.
+        lowest = MIN_PHASE_MAX_ITERATIONS if values is not None else 0
+        resolved[name] = max(lowest, min(value, MAX_PHASE_MAX_ITERATIONS))
     return resolved
 
 

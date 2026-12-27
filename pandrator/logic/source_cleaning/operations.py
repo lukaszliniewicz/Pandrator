@@ -20,6 +20,8 @@ ALLOWED_METADATA_KEYS = {
     "date",
 }
 
+_DELETION_REFUSED = "deletion would remove"
+
 
 def apply_cleaning_operations(
     document: SourceDocument,
@@ -413,7 +415,7 @@ def apply_cleaning_operations(
                     "reason": f"unsupported operation: {op}",
                 }
             )
-        except (AttributeError, KeyError, TypeError, ValueError) as error:
+        except (AttributeError, KeyError, OverflowError, TypeError, ValueError) as error:
             skipped.append(
                 {
                     "index": index,
@@ -548,6 +550,15 @@ def _word_count(block: SourceBlock, replacements: dict[str, str]) -> int:
     return len(replacements.get(block.block_id, block.text).split())
 
 
+def oversized_deletions(result: CleaningResult) -> list[dict[str, Any]]:
+    """The skipped operations that would have taken too much of the text."""
+    return [
+        skipped
+        for skipped in result.skipped_operations
+        if str(skipped.get("reason") or "").startswith(_DELETION_REFUSED)
+    ]
+
+
 def _deletion_refusal(
     document: SourceDocument,
     deleted_block_ids: set[str],
@@ -570,7 +581,7 @@ def _deletion_refusal(
     if remaining and removed * 10 > remaining * tenths:
         share = "half" if tenths == 5 else f"{tenths} tenths"
         return (
-            f"deletion would remove {removed} of {remaining} remaining words, "
+            f"{_DELETION_REFUSED} {removed} of {remaining} remaining words, "
             f"more than {share} of the text; split it into smaller operations, "
             "each confirmed by a preview"
         )

@@ -813,6 +813,86 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         accepted = submit(second, everything[:1], "source-cleaning-share-submit-3")
         self.assertEqual(200, accepted.status_code, accepted.get_json())
 
+    def test_an_accepted_candidate_may_not_take_nearly_everything(self):
+        session_id, source_id = self._source()
+        created = self._create(session_id, source_id)
+        document = SourceDocument(
+            source_type="epub_cleaned_text",
+            source_path="book.epub",
+            filename="book.epub",
+            blocks=[
+                SourceBlock(
+                    block_id=f"b{number}", text=text, line_start=number, line_end=number,
+                    source_index=number, href="text.xhtml", tag="p",
+                )
+                for number, text in enumerate(["The bell rang again."] * 10 + ["Silence."], start=1)
+            ],
+        )
+        with (
+            patch(
+                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                return_value=EpubExtractionResult.success(document.plain_text()),
+            ),
+            patch(
+                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "build_cleaned_epub_source_document",
+                return_value=document,
+            ),
+            patch(
+                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "propose_embedded_chapter_operations",
+                return_value=[],
+            ),
+        ):
+            self.extension["source_cleaning_dispatch"].prepare_run(
+                created["run_id"], lambda _fraction, _message: None, Event()
+            )
+
+        def claim(key):
+            return self.client.post(
+                f"/api/v1/source-cleaning-dispatch-runs/{created['run_id']}/claim",
+                json={},
+                headers=self._headers(key),
+            ).get_json()
+
+        def submit(claimed, verdict, key):
+            phase = claimed["batch"]["phase"]
+            return self.client.post(
+                f"/api/v1/source-cleaning-dispatch-batches/{claimed['batch_id']}/submit",
+                json={
+                    "lease_token": claimed["lease_token"],
+                    "result": {
+                        "kind": "source_cleaning",
+                        "phase": phase,
+                        "decisions": [
+                            {"operation_id": item["operation_id"], "verdict": verdict}
+                            for item in claimed["batch"]["proposals"]
+                        ],
+                        "operations": [],
+                    },
+                },
+                headers=self._headers(key),
+            )
+
+        for number in range(5):
+            batch = claim(f"source-cleaning-candidate-claim-{number}")
+            candidates = [
+                item for item in batch["batch"]["proposals"]
+                if item["operation"]["op"] == "delete_blocks"
+            ]
+            if candidates:
+                break
+            submitted = submit(batch, "reject", f"source-cleaning-candidate-submit-{number}")
+            self.assertEqual(200, submitted.status_code, submitted.get_json())
+        self.assertEqual("candidate", candidates[0]["origin"])
+        refused = submit(batch, "accept", "source-cleaning-candidate-accept")
+        self.assertEqual(422, refused.status_code, refused.get_json())
+        error = refused.get_json()["error"]
+        self.assertEqual("deletion_too_large", error["code"])
+        self.assertIn(f"Reject proposal '{candidates[0]['operation_id']}'", error["message"])
+        rejected = submit(batch, "reject", "source-cleaning-candidate-reject")
+        self.assertEqual(200, rejected.status_code, rejected.get_json())
+
     def test_chapter_packet_exposes_heading_candidates_without_proposals(self):
         document = SourceDocument(
             source_type="epub_cleaned_text",

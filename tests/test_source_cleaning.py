@@ -3723,6 +3723,69 @@ class SourceCleaningGuardTests(unittest.TestCase):
             resolve_phase_max_iterations({}, total=200),
         )
 
+    def test_phases_never_get_more_turns_than_the_total(self):
+        for total in range(1, 90):
+            budgets = resolve_phase_max_iterations({}, total=total)
+            self.assertEqual(total, sum(budgets.values()), budgets)
+        self.assertEqual(
+            {"metadata": 0, "navigation": 1, "boilerplate": 1, "repeated_elements": 1, "chapter_marking": 2},
+            resolve_phase_max_iterations({}, total=5),
+        )
+
+    def test_a_phase_without_a_turn_is_skipped_and_named(self):
+        calls = []
+
+        def complete(**_kwargs):
+            calls.append(1)
+            return '{"action": "finish", "operations": [], "confidence": 1}'
+
+        result = run_cleaning_pipeline(
+            build_source_document_from_text("One line.\nAnother line."),
+            config=SourceCleaningPipelineConfig(total_max_iterations=2),
+            completion_func=complete,
+        )
+        self.assertLessEqual(len(calls), 2)
+        self.assertEqual(3, sum("was skipped: the limit of 2" in item for item in result.warnings))
+
+    def _finish_after(self, *responses, **config):
+        replies = iter([*responses, '{"action": "finish", "operations": [], "confidence": 1}'])
+        document = build_source_document_from_text(
+            "\n".join(f"Line {number} of the story goes on." for number in range(10))
+        )
+        return document, run_source_cleaning_agent(
+            document,
+            config=SourceCleaningAgentConfig(max_iterations=4, **config),
+            completion_func=lambda **_kwargs: next(replies),
+        )
+
+    def test_operations_that_are_no_list_get_another_turn(self):
+        for reply in (
+            '{"action": "finish", "operations": 5, "confidence": 0.5}',
+            '{"action": "evaluate_operations", "arguments": {"operations": true}}',
+        ):
+            _document, result = self._finish_after(reply, phase_name="metadata")
+            self.assertEqual(2, result.iterations)
+            self.assertIn("not a list", result.warnings[0])
+
+    def test_a_deletion_that_is_too_large_is_returned_once(self):
+        inspect = '{"action": "preview", "arguments": {"start_line": 1, "end_line": 10}}'
+        large = json.dumps({
+            "action": "finish", "confidence": 1,
+            "operations": [{"op": "delete_range", "start_line": 1, "end_line": 10}],
+        })
+        small = large.replace('"end_line": 10', '"end_line": 2')
+        _document, result = self._finish_after(inspect, large, small, phase_name="navigation")
+        self.assertEqual(2, result.operations[0]["end_line"])
+        self.assertIn("deletion_review", [item["action"] for item in result.tool_trace])
+        _document, insisted = self._finish_after(inspect, large, large, phase_name="navigation")
+        self.assertEqual(3, insisted.iterations)
+
+    def test_line_bounds_beyond_every_number_are_skipped(self):
+        document = build_source_document_from_text("One line.\nAnother line.")
+        operation = json.loads('{"op": "delete_range", "start_line": 1e999, "end_line": 2}')
+        result = apply_cleaning_operations(document, [operation])
+        self.assertIn("could not read operation", result.skipped_operations[0]["reason"])
+
 
 
 
@@ -3751,6 +3814,32 @@ class WrappedPlainTextIndexTests(unittest.TestCase):
         document = build_source_document_from_text("First line\nSecond line", filename="notes.txt")
 
         self.assertEqual([block.text for block in document.blocks], ["First line", "Second line"])
+
+    def test_headings_and_page_numbers_keep_their_own_blocks_among_wrapped_lines(self):
+        narrative = (
+            "It had rained since the morning, and nobody in the house could say\n"
+            "when the carriage would come."
+        )
+        joined = narrative.replace("\n", " ")
+        document = build_source_document_from_text(
+            f"One.\n\nTwo.\fCHAPTER TWO\n42\n{narrative}\f43\n{narrative}\f{narrative}\n44"
+            "\fCHAPTER III.\nThe Pool of Tears\n\nIn the year\n1984 it ended.",
+            filename="book.pdf",
+        )
+        self.assertEqual(
+            [block.text for block in document.blocks],
+            [
+                "One.", "Two.", "CHAPTER TWO", "42", joined, "43", joined, joined, "44",
+                "CHAPTER III. The Pool of Tears", "In the year 1984 it ended.",
+            ],
+        )
+        self.assertIn("page_number", document.blocks[3].role_candidates)
+
+    def test_korean_lines_keep_the_space_where_they_were_wrapped(self):
+        document = build_source_document_from_text(
+            '"그는 말했다\n끝났다."\n그리고 떠났다.\n\n그는「行く」と\n言った。', filename="book.txt"
+        )
+        self.assertEqual(document.blocks[0].text, '"그는 말했다 끝났다." 그리고 떠났다.')
 
     def test_tabs_separate_words_instead_of_joining_them(self):
         document = build_source_document_from_text("They walked\talong the road.\n\nNext.", filename="book.txt")

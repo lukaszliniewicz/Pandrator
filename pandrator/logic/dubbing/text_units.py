@@ -104,7 +104,8 @@ def join_wrapped_lines(lines: Iterable[str]) -> str:
     previous = ""
     for line in lines:
         if previous:
-            unspaced = contains_cjk(previous) or contains_cjk(line)
+            # Korean puts a space between its words, so Hangul alone changes nothing.
+            unspaced = _UNSPACED.search(previous + line) is not None
             result += fragment_separator(previous, line) if unspaced else " "
         result += line
         previous = line
