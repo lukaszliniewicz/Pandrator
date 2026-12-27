@@ -14,6 +14,7 @@ from pandrator.logic.dubbing.repair_markers import (
 )
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
+from pandrator.web.artifact_selection import choose_artifact
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.generation_history_reads import GenerationHistoryReader
@@ -37,6 +38,7 @@ from pandrator.web.models import (
     utcnow,
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
+from pandrator.web.subtitle_sources import adopt_subtitle_source_in_session
 from pandrator.web.workflow_plans import (
     FINGERPRINT_EXPORT,
     WorkflowExecutionPlanService,
@@ -4157,6 +4159,61 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             ).read_text(encoding="utf-8"),
         )
         self.assertEqual([], spoken)
+
+    def _register_source(self, session_id, name, content):
+        path = Path(self.temporary.name) / name
+        path.write_bytes(content)
+        kind = path.suffix.lstrip(".")
+        artifact = self.extension["artifacts"].register(
+            path, kind=kind, role="upload", session_id=session_id,
+            metadata={"original_filename": name},
+        )
+        asset = self.extension["source_library"].ensure_for_artifact(
+            artifact.id, display_name=name, kind=kind
+        )
+        return artifact.id, asset.id
+
+    def test_imported_captions_are_kept(self):
+        captions = b"1\n00:00:00,000 --> 00:00:01,500\nMy careful wording.\n"
+        database = self.extension["database"]
+        for order in ("beside the recording", "by an older version", "before the recording"):
+            with self.subTest(imported=order):
+                session_id, _source_id, _ran, _spoken, _registry = self._caption_project(
+                    included_stages=["transcribe", "generate_audio"],
+                )
+                name = order.replace(" ", "-")
+                captions_id, asset_id = self._register_source(
+                    session_id, f"{name}.srt", captions
+                )
+                if order == "before the recording":
+                    library = self.extension["source_library"]
+                    library.attach(session_id, asset_id)
+                    imported = self._latest_artifact(session_id, "transcription")
+                    library.attach(
+                        session_id,
+                        self._register_source(session_id, f"{name}.mp4", b"recording")[1],
+                    )
+                    # A new recording clears the choice; the person makes it again.
+                    with database.immediate_session() as db_session:
+                        choose_artifact(db_session, session_id, "transcribe", imported.id)
+                else:
+                    with database.immediate_session() as db_session:
+                        adopted = adopt_subtitle_source_in_session(
+                            db_session, self.extension["artifacts"], session_id, captions_id
+                        )
+                        choose_artifact(
+                            db_session, session_id, "transcribe", adopted["artifact_id"]
+                        )
+                        if order == "by an older version":
+                            managed = db_session.get(Artifact, adopted["artifact_id"])
+                            managed.metadata_json = {
+                                key: value
+                                for key, value in managed.metadata_json.items()
+                                if key not in {"saved_review", "source_artifact_id"}
+                            }
+
+                decisions = self._stage_decisions(self._plan(session_id))
+                self.assertNotIn(decisions.get("transcribe"), {"run", "rerun_explicit"})
 
     def test_a_changed_recording_is_transcribed_again(self):
         session_id, _source_id, ran, _spoken, registry = self._caption_project()

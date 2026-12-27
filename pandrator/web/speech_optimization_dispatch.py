@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -58,6 +59,7 @@ from .models import (
 )
 from .review_holds import require_no_live_review_holds
 from .speech_structure_policy import assert_structural_annotation
+from .temporal_overlap import overlap_indexes
 
 _SOURCE_ROLES_BY_WORKFLOW = {
     "audiobook": ("prepared_text", "clean_text", "upload"),
@@ -114,26 +116,36 @@ def _clean_text(value: object) -> str:
     return str(value or "").strip()
 
 
-def _overlapping_speaker(item: Any, segments: list[Any]) -> str:
-    """The speaker the source revision gives the cue that overlaps most.
+def _time_bounds(items: Iterable[Any]) -> list[tuple[int, int]]:
+    """Times for ``overlap_indexes``; an item without them overlaps nothing."""
+    return [
+        (0, 0) if item.start_ms is None or item.end_ms is None
+        else (int(item.start_ms), int(item.end_ms))
+        for item in items
+    ]
+
+
+def _speakers_by_time(items: list[Any], segments: list[Any]) -> list[str]:
+    """Each item's speaker: its own, or that of the segment it overlaps most.
 
     A stored SRT carries no speaker labels, so diarisation would be lost
     unless the revision's own segments supply it.
     """
-
-    start = int(getattr(item, "start_ms", 0) or 0)
-    end = int(getattr(item, "end_ms", 0) or 0)
-    best_speaker, best_overlap = "", 0
-    for segment in segments:
-        segment_start = getattr(segment, "start_ms", None)
-        segment_end = getattr(segment, "end_ms", None)
-        if segment_start is None or segment_end is None:
-            continue
-        overlap = min(end, int(segment_end)) - max(start, int(segment_start))
-        if overlap > best_overlap:
-            best_speaker = _clean_text(getattr(segment, "speaker", ""))
-            best_overlap = overlap
-    return best_speaker
+    item_bounds, segment_bounds = _time_bounds(items), _time_bounds(segments)
+    speakers = []
+    for item, (start, end), indexes in zip(
+        items, item_bounds, overlap_indexes(segment_bounds, item_bounds), strict=True
+    ):
+        speaker = _clean_text(item.speaker)
+        if not speaker and indexes:
+            closest = max(
+                indexes,
+                key=lambda index: min(end, segment_bounds[index][1])
+                - max(start, segment_bounds[index][0]),
+            )
+            speaker = _clean_text(segments[closest].speaker)
+        speakers.append(speaker)
+    return speakers
 
 
 def _json_source_text(row: object) -> str:
@@ -487,13 +499,13 @@ class SpeechOptimizationDispatchRunService:
             if source_format == "srt":
                 segments = parse_srt(path.read_text(encoding="utf-8-sig"))
                 units = []
-                for ordinal, segment in enumerate(segments, start=1):
+                speakers = _speakers_by_time(segments, speaker_segments or [])
+                for ordinal, (segment, speaker) in enumerate(
+                    zip(segments, speakers, strict=True), start=1
+                ):
                     text = _clean_text(segment.text)
                     if not text:
                         continue
-                    speaker = _clean_text(segment.speaker) or _overlapping_speaker(
-                        segment, speaker_segments or []
-                    )
                     unit: dict[str, Any] = {
                         "unit_id": ordinal,
                         "text": text,
@@ -1776,12 +1788,10 @@ class SpeechOptimizationDispatchRunService:
             # The stored file has no speaker labels; the revision they came
             # from does, so the optimised result keeps them by time.
             segments = [
-                replace(
-                    item,
-                    speaker=_clean_text(item.speaker)
-                    or _overlapping_speaker(item, parents),
+                replace(item, speaker=speaker)
+                for item, speaker in zip(
+                    segments, _speakers_by_time(segments, parents), strict=True
                 )
-                for item in segments
             ]
         document = Document(
             session_id=run.session_id,
@@ -1829,19 +1839,15 @@ class SpeechOptimizationDispatchRunService:
             children.append(child)
         session.flush()
         document.active_revision_id = revision.id
-        for child in children:
-            overlaps = [
-                parent
-                for parent in parents
-                if parent.start_ms is not None
-                and parent.end_ms is not None
-                and min(int(child.end_ms or 0), int(parent.end_ms))
-                > max(int(child.start_ms or 0), int(parent.start_ms))
-            ]
-            for sequence, parent in enumerate(overlaps):
+        for child, indexes in zip(
+            children,
+            overlap_indexes(_time_bounds(parents), _time_bounds(children)),
+            strict=True,
+        ):
+            for sequence, index in enumerate(indexes):
                 session.add(
                     SegmentLineage(
-                        parent_segment_id=parent.id,
+                        parent_segment_id=parents[index].id,
                         child_segment_id=child.id,
                         relation="temporal_overlap",
                         sequence=sequence,

@@ -447,12 +447,12 @@ class WorkflowPrerequisiteService:
                 else:
                     settings_match = True
                     settings_evidence = "preparation_settings"
-        if (
-            not settings_match
-            and settings_reason is None
-            and stage_key in {"correct", "translate", "transcribe"}
-            and (metadata.get("reviewed") is True or metadata.get("saved_review") is True)
-        ):
+        # Imports carry the mark of a saved review only since 0.21.1.
+        imported = bool(metadata.get("imported_source_hash"))
+        deliberate = stage_key in {"transcribe", "correct", "translate"} and (
+            metadata.get("reviewed") is True or metadata.get("saved_review") is True or imported
+        )
+        if not settings_match and settings_reason is None and deliberate:
             # A saved review (a passage or cue edit, its copy in a language
             # branch, or captions written or imported as the transcript) is
             # deliberate work, like an accepted dispatch result, whether or
@@ -498,16 +498,20 @@ class WorkflowPrerequisiteService:
                     )
             if (
                 not source_match
-                and stage_key in {"transcribe", "correct", "translate"}
-                and (metadata.get("reviewed") is True or metadata.get("saved_review") is True)
+                and deliberate
                 and not str(metadata.get("source_artifact_id") or "")
-                and existing.created_at is not None
-                and source.created_at is not None
-                and existing.created_at >= source.created_at
+                and (
+                    imported
+                    or existing.created_at is not None
+                    and source.created_at is not None
+                    and existing.created_at >= source.created_at
+                )
             ):
                 # A review saved before its link to the recording was written
                 # (an older project) still belongs to the input it was made
                 # from, as long as that input has not been replaced since.
+                # Captions can be imported before their recording, so for
+                # them the order says nothing.
                 source_match = True
         reasons = [reason for reason in (settings_reason,) if reason]
         if not source_match:

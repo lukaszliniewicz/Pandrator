@@ -223,7 +223,7 @@ def adopt_subtitle_source_in_session(
         "saved_review": True,
     }
     recording = resolve_primary_source(session, session_id).artifact
-    if recording is not None:
+    if recording is not None and recording.id != source.id:
         metadata["source_artifact_id"] = recording.id
     artifact = artifacts.register_in_session(
         session, destination, kind="srt", role="transcription",

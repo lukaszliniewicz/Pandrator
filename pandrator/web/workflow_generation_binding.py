@@ -157,7 +157,15 @@ def subtitle_speaker_map(
         if source_path.suffix.lower() == ".srt":
             from pandrator.logic.dubbing.srt_utils import parse_srt
 
-            for segment in parse_srt(source_path.read_text(encoding="utf-8-sig")):
+            # Up to 0.21.0 an import left the labels of its speakers in the
+            # text. They are still speakers, not words to be read aloud.
+            metadata = artifact.metadata_json or {}
+            labels_in_text = bool(metadata.get("imported_source_hash")) and not metadata.get(
+                "saved_review"
+            )
+            for segment in parse_srt(
+                source_path.read_text(encoding="utf-8-sig"), infer_speakers=labels_in_text
+            ):
                 if segment.speaker and segment.index not in mapping:
                     mapping[segment.index] = segment.speaker
     except (KeyError, OSError):
