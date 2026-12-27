@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from datetime import timedelta
+from types import SimpleNamespace
 
 from sqlalchemy import select
 
@@ -22,6 +23,7 @@ from pandrator.web.schemas import (
     SpeechOptimizationDispatchBatchClaimResponse,
     SpeechOptimizationDispatchBatchSubmitResponse,
 )
+from pandrator.web.speech_optimization_dispatch import _speakers_by_time
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -683,6 +685,52 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
         self.assertEqual(
             ["SPEAKER_00", "SPEAKER_01"], [row.speaker for row in rows]
         )
+
+    def test_labels_of_an_older_import_are_speakers_from_start_to_finish(self):
+        record, source, _path = self._create_source(
+            workflow_kind="voiceover",
+            role="transcription",
+            filename="older-import.srt",
+            content=(
+                "1\n00:00:00,000 --> 00:00:02,000\nAnna: Come in.\n\n"
+                "2\n00:00:00,000 --> 00:00:02,000\nBen: Thank you.\n\n"
+                "3\n00:00:02,000 --> 00:00:04,000\nAnna: Sit down.\n\n"
+                "4\n00:00:04,000 --> 00:00:06,000\nBen: Gladly.\n"
+            ),
+        )
+        with self.extension["database"].immediate_session() as session:
+            managed = session.get(Artifact, source.id)
+            managed.metadata_json = {
+                **dict(managed.metadata_json or {}), "imported_source_hash": "a" * 64,
+            }
+
+        run = self._create_run(record.id, source_artifact_id=source.id, language="en")
+        claimed = self._claim(run["id"], 1)
+        units = claimed["batch"]["units"]
+        self.assertEqual(
+            [("Anna", "Come in."), ("Ben", "Thank you."), ("Anna", "Sit down."), ("Ben", "Gladly.")],
+            [(unit["speaker"], unit["text"]) for unit in units],
+        )
+        final = self._submit(
+            claimed, [{"unit_id": unit["unit_id"], "text": unit["text"]} for unit in units], 1
+        )
+        with self.extension["database"].session() as session:
+            speakers = session.scalars(
+                select(Segment.speaker)
+                .where(Segment.revision_id == final["result_revision_id"])
+                .order_by(Segment.ordinal)
+            ).all()
+        self.assertEqual(["Anna", "Ben", "Anna", "Ben"], speakers)
+
+    def test_cues_shown_at_once_keep_their_own_speakers(self):
+        def cue(speaker, start, end):
+            return SimpleNamespace(speaker=speaker, start_ms=start, end_ms=end)
+
+        revision = [cue("Anna", 0, 2000), cue("Ben", 0, 2000), cue(None, 2000, 3000)]
+        cues = [cue("", 0, 2000), cue("", 0, 2000), cue("", 2000, 3000)]
+        self.assertEqual(["Anna", "Ben", ""], _speakers_by_time(cues, revision))
+        # Other cues take the speaker they share the most time with.
+        self.assertEqual(["Anna"], _speakers_by_time([cue("", 100, 2400)], revision))
 
     def test_finalization_conflict_commits_failed_run_state(self):
         srt = (

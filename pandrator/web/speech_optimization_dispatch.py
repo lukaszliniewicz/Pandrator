@@ -16,6 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt
+from pandrator.logic.speaker_labels import strip_matching_speaker_label
 from pandrator.logic.speech_annotation_spans import (
     dialogue_spans_to_xml,
     source_text_sha256,
@@ -59,6 +60,7 @@ from .models import (
 )
 from .review_holds import require_no_live_review_holds
 from .speech_structure_policy import assert_structural_annotation
+from .subtitle_sources import labels_left_in_text
 from .temporal_overlap import overlap_indexes
 
 _SOURCE_ROLES_BY_WORKFLOW = {
@@ -132,6 +134,12 @@ def _speakers_by_time(items: list[Any], segments: list[Any]) -> list[str]:
     unless the revision's own segments supply it.
     """
     item_bounds, segment_bounds = _time_bounds(items), _time_bounds(segments)
+    if item_bounds == segment_bounds:
+        # The same cues. Two that are shown at once are told apart by position.
+        return [
+            _clean_text(item.speaker) or _clean_text(segment.speaker)
+            for item, segment in zip(items, segments, strict=True)
+        ]
     speakers = []
     for item, (start, end), indexes in zip(
         items, item_bounds, overlap_indexes(segment_bounds, item_bounds), strict=True
@@ -494,16 +502,19 @@ class SpeechOptimizationDispatchRunService:
         language: str,
         include_timing: bool,
         speaker_segments: list[Any] | None = None,
+        labels_in_text: bool = False,
     ) -> list[dict[str, Any]]:
         try:
             if source_format == "srt":
-                segments = parse_srt(path.read_text(encoding="utf-8-sig"))
+                segments = parse_srt(
+                    path.read_text(encoding="utf-8-sig"), infer_speakers=labels_in_text
+                )
                 units = []
                 speakers = _speakers_by_time(segments, speaker_segments or [])
                 for ordinal, (segment, speaker) in enumerate(
                     zip(segments, speakers, strict=True), start=1
                 ):
-                    text = _clean_text(segment.text)
+                    text = _clean_text(strip_matching_speaker_label(segment.text, speaker))
                     if not text:
                         continue
                     unit: dict[str, Any] = {
@@ -658,6 +669,7 @@ class SpeechOptimizationDispatchRunService:
             language=selected_language,
             include_timing=bool(include_timing),
             speaker_segments=self._revision_segments(session, source),
+            labels_in_text=labels_left_in_text(source),
         )
         saved_markup = (source.metadata_json or {}).get("speech_markup") or {}
         if not isinstance(saved_markup, dict):
@@ -1896,7 +1908,10 @@ class SpeechOptimizationDispatchRunService:
         document: Document | None = None
         revision: DocumentRevision | None = None
         if run.source_format == "srt":
-            source_segments = parse_srt(source_path.read_text(encoding="utf-8-sig"))
+            source_segments = parse_srt(
+                source_path.read_text(encoding="utf-8-sig"),
+                infer_speakers=labels_left_in_text(source),
+            )
             expected_ids = [
                 index
                 for index, item in enumerate(source_segments, start=1)

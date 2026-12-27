@@ -269,7 +269,8 @@ def _subtitle_to_part(
     ).strip()
     if speaker:
         # A stored speaker is metadata; a matching label in the file text is
-        # not spoken again. Anything else stays a word of the caption.
+        # not spoken again (files made by versions up to 0.21.0 carry one).
+        # Anything else stays a word of the caption.
         display_text = strip_matching_speaker_label(display_text, speaker)
         optimized_text = strip_matching_speaker_label(optimized_text, speaker)
         if not display_text or not optimized_text:

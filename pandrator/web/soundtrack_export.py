@@ -402,7 +402,8 @@ def ensure_soundtrack_master(
         )
     samples = round(duration * SAMPLE_RATE)
     definition = {
-        "version": 3,
+        # 4: a mix runs to the end of the longer track.
+        "version": 4,
         "source_id": source.id if source else None,
         "source_hash": source.content_hash if source else None,
         "speech_id": speech.id if speech else None,

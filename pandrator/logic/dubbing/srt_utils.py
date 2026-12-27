@@ -29,7 +29,7 @@ _SPEAKER_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff]")
-_EMPTY_LINE_RUN = re.compile(r"\n[ \t]*(?:\n[ \t]*)+")
+_EMPTY_LINE_RUN = re.compile(r"\n(?:[ \t]*\n)+")
 _SENTENCE_ENDERS = {
     ".",
     "!",

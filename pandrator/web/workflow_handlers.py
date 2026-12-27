@@ -76,6 +76,7 @@ from .models import (
 )
 from .outcome_plans import resolve_workflow_inputs
 from .source_urls import parse_source_url
+from .subtitle_sources import labels_left_in_text
 from .workflow_audio_preview import AudioPreviewContext
 from .workflow_audio_preview import generate_audio_preview as _generate_audio_preview_impl
 from .workflow_audio_preview import preview_output_mix as _preview_output_mix_impl
@@ -1600,7 +1601,9 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         from pandrator.logic.dubbing.srt_utils import parse_srt
 
         _record, path = self.artifacts.resolve(artifact.id)
-        segments = parse_srt(path.read_text(encoding="utf-8-sig"))
+        # What is made from an import with labels in its text has them as well.
+        labels_in_text = parent_artifact is not None and labels_left_in_text(parent_artifact)
+        segments = parse_srt(path.read_text(encoding="utf-8-sig"), infer_speakers=labels_in_text)
         parent_revision_id = ""
         if parent_artifact:
             with self.database.session() as session:
@@ -1625,7 +1628,8 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 _parent_record, parent_path = self.artifacts.resolve(parent_artifact.id)
                 if parent_path.suffix.lower() == ".srt":
                     parent_file_segments = parse_srt(
-                        parent_path.read_text(encoding="utf-8-sig")
+                        parent_path.read_text(encoding="utf-8-sig"),
+                        infer_speakers=labels_in_text,
                     )
             except (KeyError, OSError):
                 logger.warning(

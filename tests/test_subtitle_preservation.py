@@ -7,6 +7,7 @@ import pytest
 
 from pandrator.logic.dubbing.models import SubtitleSegment
 from pandrator.logic.dubbing.srt_utils import (
+    close_empty_lines,
     compose_exact_srt,
     compose_srt,
     concatenate_subtitle_text,
@@ -125,6 +126,10 @@ def test_an_empty_line_inside_a_caption_keeps_the_rest(tmp_path: Path):
     source.write_text(composed, encoding="utf-8")
     finalize_srt_file(source, destination)
     assert "Second line." in destination.read_text(encoding="utf-8")
+
+
+def test_the_line_after_an_empty_one_keeps_its_indentation():
+    assert close_empty_lines("First\n \t\n\n  Second\nThird") == "First\n  Second\nThird"
 
 
 def test_an_empty_line_inside_an_approved_caption_is_closed_up():
