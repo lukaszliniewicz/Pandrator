@@ -62,6 +62,10 @@
   import { beforeNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import { appState } from './app-state.svelte';
+  import {
+    changedElsewhere,
+    type RefusedEdit
+  } from './generation-edit-conflicts';
   import { generationApi, type GenerationSegmentChanges } from './domain-api';
   import type {
     AudioTake,
@@ -694,13 +698,7 @@
   let pendingSegmentUpdates = $state(0);
   const editQueue = new GenerationEditQueue();
   const savedEditRows = new Map<string, GenerationSegment>();
-  type FailedEdit = {
-    item: GenerationSegment;
-    changes: GenerationSegmentChanges;
-    /** The stored values that the person saw when these changes were refused. */
-    seen: Record<string, unknown>;
-    message: string;
-  };
+  type FailedEdit = RefusedEdit & { item: GenerationSegment; message: string };
   let failedEdits = $state.raw<FailedEdit[]>([]);
   let retryingEdit = $state(false);
   let pendingNavigation = $state<{ target: URL; replaceState: boolean } | null>(
@@ -1417,11 +1415,11 @@
 
   async function patchSegment(
     item: GenerationSegment,
-    changes: GenerationSegmentChanges
+    changes: GenerationSegmentChanges,
+    account = appState.identityKey
   ) {
-    const account = appState.identityKey;
     let all = changes;
-    let seen: Record<string, unknown> = {};
+    let seen = { ...item };
     try {
       const updated = await editQueue.save(item.id, async (currentId) => {
         // What an earlier save of this segment could not store goes along.
@@ -1433,11 +1431,17 @@
               'Somebody else has signed in to Pandrator in this browser.'
             );
           const current = currentSegment(item, currentId);
-          seen = storedValues(current ?? item, all);
           if (!current)
             throw new Error('Refresh the page before saving this edit.');
-          const overtaken = earlier && changedElsewhere(earlier, all, seen);
-          if (overtaken) throw new Error(overtaken);
+          seen = { ...current };
+          const conflict = changedElsewhere({
+            changes: all,
+            item,
+            current,
+            earlier,
+            own: savedEditRows.get(currentId)
+          });
+          if (conflict) throw new Error(conflict);
           return await performSegmentPatch(current, all);
         } catch (caught) {
           throw new Error(
@@ -1469,42 +1473,6 @@
     return loaded ?? saved ?? (currentId === item.id ? item : undefined);
   }
 
-  function storedValues(
-    row: GenerationSegment,
-    changes: GenerationSegmentChanges
-  ): Record<string, unknown> {
-    const stored: Record<string, unknown> = { ...row };
-    return Object.fromEntries(
-      Object.keys(changes).map((field) => [field, stored[field]])
-    );
-  }
-
-  /**
-   * A refused change is sent again on top of the newest revision, which would
-   * silently replace what somebody else stored meanwhile. Say so once.
-   */
-  function changedElsewhere(
-    earlier: FailedEdit,
-    changes: GenerationSegmentChanges,
-    stored: Record<string, unknown>
-  ) {
-    const wanted: Record<string, unknown> = changes;
-    const same = (one: unknown, other: unknown) =>
-      JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
-    const field = Object.keys(earlier.changes).find(
-      (name) =>
-        !same(stored[name], earlier.seen[name]) &&
-        !same(stored[name], wanted[name])
-    );
-    if (!field) return '';
-    const text = stored[field];
-    const now =
-      typeof text === 'string'
-        ? ` It now reads “${text.length > 120 ? `${text.slice(0, 120)}…` : text}”.`
-        : '';
-    return `It was changed elsewhere in the meantime.${now} Try again to replace that with your change.`;
-  }
-
   function failedEdit(id: string) {
     const current = editQueue.resolveId(id);
     return failedEdits.find(
@@ -1520,6 +1488,7 @@
   }
 
   async function retryFailedEdit(edit: FailedEdit) {
+    const account = appState.identityKey;
     retryingEdit = true;
     try {
       const id = editQueue.resolveId(edit.item.id);
@@ -1534,7 +1503,7 @@
       } catch {
         await load(true, true);
       }
-      await patchSegment(edit.item, edit.changes);
+      await patchSegment(edit.item, edit.changes, account);
     } finally {
       retryingEdit = false;
     }
