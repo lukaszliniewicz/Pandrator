@@ -24,6 +24,7 @@ from pandrator.logic.tts_provider_profiles import (
     AUDIO_CPP_VOICE_DESIGN_MODELS,
     list_tts_provider_profiles,
 )
+from pandrator.logic.tts_service_catalogue import AUDIO_CPP_DEFAULT_MODEL
 from pandrator.runtime import DataPaths
 
 from .access.contracts import AccessDenied
@@ -46,6 +47,13 @@ from .credentials import (
     tts_service_credential_key,
 )
 from .database import Database
+from .installed_speech_model import (
+    SpeechVoiceNotChosen,
+    choose_installed_model,
+    installed_speech_models,
+    last_used_models,
+    names_no_model,
+)
 from .managed_services import (
     binding_for_provider,
     configured_tts_provider_ids,
@@ -68,6 +76,7 @@ from .tts_catalogue_projection import (
     _filter_service_models,
     _project_compact_service,
     _slim_model_catalog,
+    _speaks,
     _supports_parallel_cloud_synthesis,
     _use_installed_audio_cpp_models,
     normalize_service_id,
@@ -810,7 +819,7 @@ class TtsCatalogueService:
             if connection_mode != "managed_local":
                 continue
             installed = inspection.get("installed_model_ids")
-            if binding.component_id == "audio_cpp" and installed:
+            if binding.component_id == "audio_cpp" and isinstance(installed, list):
                 # Private to _build_services, which pops it before anything reads the row.
                 service["_installed_model_ids"] = [str(item) for item in installed]
             if managed is None or not str(managed.get("endpoint") or "").strip():
@@ -1310,6 +1319,7 @@ class TtsCatalogueService:
             )
             for service, credential in zip(services, resolved_credentials, strict=True)
         ]
+        settled_defaults: list[tuple[dict[str, Any], str]] = []
         for service, discovery_key in zip(
             services,
             discovery_keys,
@@ -1321,6 +1331,14 @@ class TtsCatalogueService:
                 if not compact:
                     service["model_catalog"] = _audio_cpp_static_model_catalog(service)
             installed_models = service.pop("_installed_model_ids", None)
+            if (
+                isinstance(installed_models, list)
+                and service.get("default_model") == AUDIO_CPP_DEFAULT_MODEL
+                and AUDIO_CPP_DEFAULT_MODEL not in installed_models
+            ):
+                settled_defaults.append(
+                    (service, self._installed_default(installed_models, workspace_id=workspace_id))
+                )
             discovery = self._cached_native_discovery(discovery_key)
             if discovery is None and isinstance(installed_models, list):
                 # The Manager knows what is installed without asking the server.
@@ -1366,6 +1384,13 @@ class TtsCatalogueService:
             )
         else:
             self._apply_health_observations(services, health_keys)
+        for service, model in settled_defaults:
+            # What a project that names no model would use, or nothing if that is
+            # not clear. Discovery would name the first model it found.
+            service["default_model"] = model
+            service["default_voice"] = str(
+                (service.get("default_voices") or {}).get(model) or ""
+            )
         if before_io is not None:
             before_io()
         self._merge_remembered_google_voices(
@@ -1399,6 +1424,50 @@ class TtsCatalogueService:
             default_revision,
             resolved_credentials,
         )
+
+    def _installed_default(self, installed: Sequence[str], *, workspace_id: str | None) -> str:
+        speakers = [model for model in installed if _speaks(model)]
+        with self.database.snapshot_session() as session:
+            scope_id = settings_workspace_id(session, workspace_id=workspace_id)
+            try:
+                return choose_installed_model(
+                    speakers, last_used=lambda: last_used_models(session, scope_id)
+                ).model
+            except SpeechVoiceNotChosen:
+                return ""
+
+    def audition_model(
+        self, service_id: str, *, has_voice: bool, workspace_id: str | None = None
+    ) -> str | None:
+        """The model for an audition that names none, chosen as a narration chooses it.
+
+        None leaves the service's own default. Asks the Manager, so call it
+        outside a transaction. Raises ``SpeechVoiceNotChosen``.
+        """
+        if not self.manager_bridge.configured:
+            return None
+        connection_value, _, default_value, _ = self._settings(workspace_id=workspace_id)
+        settings = {**default_value, **connection_value}
+        service = tts_handler.get_service_config(settings, service_id)
+        if service is None or not names_no_model(
+            {key: value for key, value in settings.items() if key not in {"model", "xtts_model"}},
+            service,
+        ):
+            return None
+        installed = installed_speech_models(self.manager_bridge)
+        if installed is None:
+            return None
+        with self.database.snapshot_session() as session:
+            scope_id = settings_workspace_id(session, workspace_id=workspace_id)
+            if not credential_namespace(session, scope_id).legacy_host_access:
+                return None
+            voices = service.get("default_voices")
+            return choose_installed_model(
+                installed,
+                default_has_voice=has_voice
+                or (isinstance(voices, dict) and bool(voices.get(AUDIO_CPP_DEFAULT_MODEL))),
+                last_used=lambda: last_used_models(session, scope_id),
+            ).model
 
     def discovery_api_key(self, service_id: str | None, *, workspace_id: str | None = None) -> str:
         if not service_id:

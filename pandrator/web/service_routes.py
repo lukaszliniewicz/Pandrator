@@ -26,6 +26,7 @@ from .domain_blueprints import DomainBlueprints
 from .http_idempotency import MutationIdempotency
 from .http_serialization import job_payload as _job_payload
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
+from .installed_speech_model import SpeechVoiceNotChosen
 from .models import ApiIdempotency
 from .route_context import RouteContext
 from .schemas import TtsEndpointDiscoveryRequest, TtsVoicePreviewRequest
@@ -944,6 +945,14 @@ def register_service_routes(
         prepared = None
         adopted = False
         try:
+            model = payload.model
+            if not model:
+                with database.snapshot_session() as db_session:
+                    workspace_id = require_preview_workspace(db_session, access, preview_workspace)
+                model = tts_catalogue.audition_model(
+                    service_id, has_voice=bool(payload.voice or payload.voice_id),
+                    workspace_id=workspace_id,
+                )
             with database.immediate_session() as db_session:
                 workspace_id = require_preview_workspace(db_session, access, preview_workspace)
                 principal = scoped_principal(db_session, workspace_id)
@@ -951,7 +960,7 @@ def register_service_routes(
                 if replay is not None:
                     return replay_idempotency(replay)
                 settings = tts_catalogue.preview_settings(
-                    service_id, model=payload.model, voice=payload.voice, language=payload.language,
+                    service_id, model=model, voice=payload.voice, language=payload.language,
                     generation_prompt=payload.generation_prompt, seed=payload.seed,
                     preserve_blank_voice=("voice" in payload.model_fields_set and not payload.voice.strip()),
                     workspace_id=workspace_id, db_session=db_session,
@@ -1001,6 +1010,8 @@ def register_service_routes(
             return jsonify(result), 202
         except KeyError:
             return error_response("not_found", "Speech workspace or work not found.", 404)
+        except SpeechVoiceNotChosen as error:
+            return error_response(error.code, str(error), 409)
         except (IdempotencyConflict, IdempotencyInProgress, ValueError) as error:
             return idempotency_failure(error)
         finally:

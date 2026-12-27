@@ -52,6 +52,10 @@ sampling or style controls. For a cloned voice, use a clean, single-speaker
 sample with an accurate transcript. Short tests reveal pronunciation,
 language, noise, and pacing problems much more cheaply than a full run.
 
+If you choose no model, a new project uses the audio.cpp speech model you
+installed. With several installed, it uses the one you narrated with last, and
+asks you to choose a voice first if there is none.
+
 The project card's TTS settings list pre-built voices for the selected model
 and language, including commercial providers. For compatible cloud providers,
 **Concurrent TTS requests** accepts 1–8 (default 1). Higher values submit small

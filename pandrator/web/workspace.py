@@ -34,6 +34,7 @@ from .generation_scheduling import (
 )
 from .generation_segment_reads import GenerationSegmentReader, updated_segment_payload
 from .generation_topology import GenerationTopologyService, TopologyBatch
+from .installed_speech_model import ManagerInventory, keep_installed_model
 from .job_execution import current_job_lease
 from .job_lane_kinds import is_quick_selection
 from .jobs import JobQueue
@@ -536,12 +537,43 @@ class GenerationService(GenerationHistoryReader):
         settings: WorkspaceSettingsService,
         artifacts=None,
         plan_refresher: Callable[[str, dict[str, Any]], str | None] | None = None,
+        manager_bridge: ManagerInventory | None = None,
     ):
         super().__init__(database)
         self.jobs = jobs
         self.settings = settings
         self.artifacts = artifacts
         self.plan_refresher = plan_refresher
+        self.manager_bridge = manager_bridge
+
+    def keep_installed_model(
+        self,
+        session_id: str,
+        *,
+        run_override: dict[str, Any] | None = None,
+        selected_segment_override: dict[str, Any] | None = None,
+        settings_source: str | None = None,
+        settings_source_run_id: str | None = None,
+        operation: str = "generate",
+    ) -> None:
+        """Settle the speech model of a start that takes the project's settings.
+
+        Refuses with ``SpeechVoiceNotChosen``. A start that replays an earlier
+        run's settings, names its own model or makes no speech needs none.
+        """
+        if operation == "rvc" or _settings_source_mode(
+            settings_source, settings_source_run_id
+        ) in {"run", "matching_run", "legacy_run"}:
+            return
+        overrides = [
+            (values or {}).get("tts") for values in (run_override, selected_segment_override)
+        ]
+        keep_installed_model(
+            self.settings,
+            self.manager_bridge,
+            session_id,
+            run_override=_merge({}, *(value for value in overrides if isinstance(value, dict))),
+        )
 
     def _selected_tts_provider_binding(
         self,
@@ -1373,6 +1405,15 @@ class GenerationService(GenerationHistoryReader):
                 (run_override or {}).get("tts"),
                 (selected_segment_override or {}).get("tts"),
             )
+        if resolved_snapshot is None:
+            self.keep_installed_model(
+                session_id,
+                run_override=run_override,
+                selected_segment_override=selected_segment_override,
+                settings_source=settings_source,
+                settings_source_run_id=settings_source_run_id,
+                operation=operation,
+            )
         requested_segment_ids = list(dict.fromkeys(str(value) for value in (segment_ids or []) if str(value)))
         explicit_segment_ids = list(requested_segment_ids)
         run_override = dict(run_override or {})
@@ -1867,6 +1908,13 @@ class GenerationService(GenerationHistoryReader):
         if requested or generation_run_id or operation != "generate" or selected_override:
             raise ValueError("Selection preview supports only automatic generate modes, not selected segments, an older run, or alternate segment settings.")
         mode = resolve_mode(stale_only=stale_only, missing_only=missing_only)
+        if resolved_snapshot is None:
+            self.keep_installed_model(
+                session_id,
+                run_override=run_override,
+                settings_source=settings_source,
+                settings_source_run_id=settings_source_run_id,
+            )
         prepared_source = {
             "run_override": run_override,
             "selected_segment_override": {},

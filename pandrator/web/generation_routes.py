@@ -21,6 +21,7 @@ from .http_idempotency import MutationIdempotency
 from .http_serialization import job_payload as _job_payload
 from .http_session_access import require_session_action
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
+from .installed_speech_model import SpeechVoiceNotChosen
 from .models import Artifact, GenerationRun, OutputAssembly, SessionRecord
 from .project_segment_settings import (
     write_project_segment_settings,
@@ -66,6 +67,8 @@ def register_generation_routes(
     def generation_failure(error: ValueError):
         if isinstance(error, ProjectSpeechPreferencesError):
             return error_response("validation_error", str(error), 422)
+        if isinstance(error, SpeechVoiceNotChosen):
+            return error_response(error.code, str(error), 409, error.details)
         return error_response("generation_unavailable", str(error), 409)
 
     def optional_plan_revision_arg():
@@ -814,6 +817,15 @@ def register_generation_routes(
         if not re.fullmatch(r"[0-9a-fA-F]{2}-[0-9a-fA-F]{32}-[0-9a-fA-F]{16}-[0-9a-fA-F]{2}", traceparent):
             traceparent = ""
         try:
+            # Asked before the job exists; the worker prepares with the answer.
+            generation.keep_installed_model(
+                session_id,
+                run_override=payload.run_override,
+                selected_segment_override=payload.selected_segment_override,
+                settings_source=payload.settings_source,
+                settings_source_run_id=payload.settings_source_run_id,
+                operation=payload.operation,
+            )
             with database.immediate_session() as db_session:
                 require_generation_resource_access(db_session, "session", session_id, ProjectAction.RUN)
                 reservation = services.idempotency.begin(
