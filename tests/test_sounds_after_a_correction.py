@@ -312,6 +312,21 @@ def test_a_word_has_its_place_again_when_the_earlier_plan_is_selected(book):
     ]
 
 
+def test_a_word_measured_in_another_take_asks_for_a_place_after_a_split(book):
+    cues = book.place_sounds()
+    first, second, third = (item["id"] for item in book.page()["items"])
+    book.narrate_again(1)
+    book.services["generation"].revise_topology(
+        book.session_id,
+        book.page()["plan_revision_id"],
+        {"action": "split", "segment_id": third, "cursor": 2},
+    )
+    assert placed_test_sounds(book.database, book.session_id, cues) == [
+        ("ready", first),
+        ("needs_placement", second),
+    ]
+
+
 def test_another_pause_after_a_passage_keeps_the_sound_at_its_word(book):
     cues = book.place_sounds()
     # After this correction two plans list the second passage.

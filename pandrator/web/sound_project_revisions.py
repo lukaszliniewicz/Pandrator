@@ -71,6 +71,7 @@ def placed_cues(
         return cues
     mapping = _related_edges(session, cues, sounds.speech_plan_revision_id, active_revision_id)
     _place_cues(cues, mapping)
+    _unplace_lost_words(session, sounds.session_id, active_revision_id, cues)
     _return_words(session, sounds, active_revision_id, cues)
     return cues
 
@@ -153,18 +154,22 @@ def _related_edges(
         if block_id in listed:
             start = end = block_id
         else:
-            there = plan_blocks.related_blocks(session, block_id, target_revision_id)
-            if not there or source_revision_id is None:
+            # A passage taken out of the plan still had one of the edges, here
+            # and there, so what is left beside it does not begin or end the block.
+            there = plan_blocks.related_blocks(
+                session, block_id, target_revision_id, include_removed=True
+            )
+            left = plan_blocks.related_blocks(session, block_id, target_revision_id)
+            if not left or source_revision_id is None:
                 continue
-            # A passage taken out of the plan still had one of these edges.
             opening = plan_blocks.related_blocks(
                 session, there[0], source_revision_id, include_removed=True
             )
             closing = plan_blocks.related_blocks(
                 session, there[-1], source_revision_id, include_removed=True
             )
-            start = there[0] if opening[:1] == [block_id] else None
-            end = there[-1] if closing[-1:] == [block_id] else None
+            start = there[0] if there[0] in left and opening[:1] == [block_id] else None
+            end = there[-1] if there[-1] in left and closing[-1:] == [block_id] else None
         mapping[(block_id, "before_segment")] = start
         mapping[(block_id, "after_segment")] = end
     return mapping
@@ -219,32 +224,48 @@ def unplace_edited_words(
     the project keeps its place.
     """
 
-    edited = set(block_ids)
-    _record, sounds, _active = current_header(session, session_id)
-    if sounds is None or sounds.speech_plan_revision_id != speech_revision_id:
+    session.flush()
+    _record, sounds, active = current_header(session, session_id)
+    if sounds is None:
+        return
+    if speech_revision_id == active and sounds.speech_plan_revision_id != active:
+        # An earlier version left the sounds on another revision. The edit
+        # stays in this one, so nothing else takes them along.
+        _follow_active_revision(session, session_id)
+        return
+    if sounds.speech_plan_revision_id != speech_revision_id:
         return
     cues = latest_cues(session, sounds)
+    if _unplace_lost_words(session, session_id, speech_revision_id, cues, set(block_ids)):
+        write_version(session, session_id, sounds, speech_revision_id, cues)
+
+
+def _unplace_lost_words(
+    session: Session,
+    session_id: str,
+    revision_id: str,
+    cues: list[dict[str, Any]],
+    block_ids: set[str] | None = None,
+) -> bool:
+    """Ask for a new place for words that were measured in another recording.
+
+    Returns whether there were any. ``block_ids`` limits this to some blocks.
+    """
+
     placed = [
         cue
         for cue in cues
         if cue["anchor_json"]["kind"] in WORD_KINDS
         and cue["placement_status"] == "ready"
-        and cue["anchor_json"].get("segment_id") in edited
+        and (block_ids is None or cue["anchor_json"].get("segment_id") in block_ids)
     ]
     if not placed:
-        return
-    session.flush()
-    rows = active_rows(
-        session, {cue["anchor_json"]["segment_id"] for cue in placed}, speech_revision_id
-    )
-    lost = [
-        cue for cue in placed if not current_ready(cue, rows, speech_revision_id, session_id)
-    ]
-    if not lost:
-        return
+        return False
+    rows = active_rows(session, {cue["anchor_json"]["segment_id"] for cue in placed}, revision_id)
+    lost = [cue for cue in placed if not current_ready(cue, rows, revision_id, session_id)]
     for cue in lost:
         _unplace_word(cue)
-    write_version(session, session_id, sounds, speech_revision_id, cues)
+    return bool(lost)
 
 
 def rebase_sound_plan(
@@ -278,6 +299,8 @@ def rebase_sound_plan(
     if not cues and old.speech_plan_revision_id == new_speech_revision_id:
         return None
     _place_cues(cues, boundary_mapping)
+    session.flush()
+    _unplace_lost_words(session, session_id, new_speech_revision_id, cues)
     placed = {
         cue["anchor_json"]["segment_id"]
         for cue in cues

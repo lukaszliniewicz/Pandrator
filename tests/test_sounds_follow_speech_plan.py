@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 from collections import Counter
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
@@ -68,7 +69,7 @@ def _select(case, revision_id, active):
     response = case["client"].post(
         f"/api/v1/sessions/{case['session_id']}/generation-plan/select",
         json={"revision_id": revision_id, "expected_plan_revision_id": active},
-        headers={**case["headers"], "Idempotency-Key": f"select-{revision_id}"},
+        headers={**case["headers"], "Idempotency-Key": uuid4().hex},
     )
     assert response.status_code == 200, response.get_json()
 
@@ -221,6 +222,42 @@ def test_the_edge_of_a_removed_half_is_not_the_edge_of_the_other(case, gone):
     _select(case, case["revision_id"], divided)
     lost, stays = ("needs_placement", kept), ("ready", middle)
     assert _placed(case, cues) == ([lost, stays] if gone == "left" else [stays, lost])
+
+
+@pytest.mark.parametrize("gone", ["left", "right"])
+def test_a_passage_does_not_begin_or_end_where_its_removed_half_did(case, gone):
+    middle = case["segment_ids"][1]
+    divided, (left, right) = _split(case, case["revision_id"], middle, 17)
+    _edit(case, divided, left if gone == "left" else right, removed=True)
+    _select(case, case["revision_id"], divided)
+    cues = _sounds(
+        case,
+        {"kind": "before_segment", "segment_id": middle},
+        {"kind": "after_segment", "segment_id": middle},
+    )
+
+    _select(case, divided, case["revision_id"])
+
+    lost = ("needs_placement", middle)
+    placed = [lost, ("ready", right)] if gone == "left" else [("ready", left), lost]
+    assert _placed(case, cues) == placed
+    # Neither is lost: both are where they were in the whole passage.
+    _select(case, case["revision_id"], divided)
+    assert _placed(case, cues) == [("ready", middle), ("ready", middle)]
+
+
+def test_an_edit_in_place_takes_along_the_sounds_a_plan_left_behind(case):
+    first, middle, _last = case["segment_ids"]
+    cues = _sounds(
+        case,
+        {"kind": "after_segment", "segment_id": first},
+        {"kind": "after_segment", "segment_id": middle},
+    )
+    prepared, ids = _prepare(case, FIRST, "Yet this setback would be temporary.", LAST)
+    _strand(case)
+    edited = _edit(case, prepared, ids[1], text="Yet this setback would pass.")
+    assert edited["plan_revision_id"] == prepared
+    assert _placed(case, cues) == [("ready", ids[0]), ("ready", edited["id"])]
 
 
 def test_a_selection_says_which_sounds_a_plan_left_behind_moves(case):
