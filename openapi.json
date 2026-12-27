@@ -8098,7 +8098,7 @@
             "type": "boolean"
           },
           "annotation_format": {
-            "default": "pssml",
+            "default": "xml",
             "enum": [
               "pssml",
               "xml"

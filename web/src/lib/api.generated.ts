@@ -9040,7 +9040,7 @@ export interface components {
             allow_vocalizations?: boolean;
             /**
              * Annotation Format
-             * @default pssml
+             * @default xml
              * @enum {string}
              */
             annotation_format?: "pssml" | "xml";

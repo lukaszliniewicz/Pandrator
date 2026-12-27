@@ -47,7 +47,7 @@ neighbours of an edited block should be reviewed again, copy the plan: list
 performance plans for the active revision and copy its adopted plan, or, when
 it has none, the plan `ancestor_adopted_plan` names: create a plan with that
 `copy_from_id`, the source plan's `purpose` and `annotation_format` (a copy
-does not inherit them, and the defaults are `delivery` and `pssml`), and
+does not inherit them, and the defaults are `delivery` and `xml`), and
 `keep_unchanged=true`. That keeps each entry whose block and planning context
 are unchanged (a locked entry needs only its own block). The edited blocks need
 new entries, and so may unlocked neighbours whose planning context the edit
