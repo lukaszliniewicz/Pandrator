@@ -481,7 +481,8 @@ def test_a_viewer_can_look_and_nothing_else(world: World, asked) -> None:
         elif name in FOR_MANAGERS:
             fits = status == 403
         else:
-            fits = status not in {401, 403, 404} or name in NOT_FOR_THE_VIEWER
+            answered = status < 500 and status not in {401, 403, 404}
+            fits = answered or (name in NOT_FOR_THE_VIEWER and status == 404)
         if not fits:
             wrong[name] = (asked[rule, method].value, status)
     assert wrong == {}

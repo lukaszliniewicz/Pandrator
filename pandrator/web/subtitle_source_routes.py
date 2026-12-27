@@ -22,7 +22,7 @@ def register_subtitle_source_routes(app, services, require_auth, require_scope, 
             return error_response("not_found", "Session not found.", 404)
 
     @app.post("/api/v1/sessions/<session_id>/sources/align-subtitles")
-    @require_scope("app.write", "app.run")
+    @require_scope("app.read", "app.write", "app.run")
     def session_align_subtitle_source(session_id: str):
         payload = SubtitleAlignRequest.model_validate(request.get_json(silent=True) or {})
         try:
