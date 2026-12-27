@@ -29,6 +29,9 @@ _RELEVANT = re.compile(
     r"\bclass\s*=\s*(?:\"[^\"]*caption|'[^']*caption|[^\s>\"']*caption)",
     re.I,
 )
+# The parts of a table keep their tags, whatever their class: replace_tables
+# reads the caption of a table and its cells.
+_TABLE_TAGS = {"table", "caption", "colgroup", "col", "thead", "tbody", "tfoot", "tr", "td", "th"}
 _CAPTION_CLASS = re.compile(r"^(?:figcaption|caption\d*|image-caption|figure-caption)$", re.I)
 _GENERIC = re.compile(
     r"^(?:(?:images?|cover|illustrations?|figures?|fig|photos?|photograph|picture|img|text|"
@@ -79,6 +82,8 @@ def _visible_text(tag: Tag) -> str:
 
 
 def _is_caption(tag: Tag) -> bool:
+    if tag.name in _TABLE_TAGS:
+        return False
     classes = tag.get("class") or []
     if isinstance(classes, str):
         classes = classes.split()

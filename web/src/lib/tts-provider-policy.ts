@@ -23,6 +23,28 @@ export function serviceMatches(service: TtsService, value: unknown): boolean {
   );
 }
 
+/**
+ * The model and voice that speak for a project that names no model: what the
+ * server settled for it, where that model is installed, or the service's
+ * default. An empty voice leaves the choice to the model.
+ */
+export function unnamedSpeech(
+  service: TtsService | null | undefined,
+  settings: { [key: string]: unknown } | null | undefined
+): { model: string; voice: string } {
+  const route =
+    service?.adapter === 'audio_cpp'
+      ? (settings?.tts_route as Record<string, unknown> | undefined)
+      : undefined;
+  const settled = String(route?.model ?? '');
+  return service &&
+    settled &&
+    serviceMatches(service, route?.service) &&
+    service.models?.includes(settled)
+    ? { model: settled, voice: String(route?.voice ?? '') }
+    : { model: String(service?.default_model ?? ''), voice: '' };
+}
+
 /** Unchecked connections can be selected; execution validates them on the server. */
 export function ttsServiceUsable(service: TtsService | undefined): boolean {
   return Boolean(service && service.available !== false);

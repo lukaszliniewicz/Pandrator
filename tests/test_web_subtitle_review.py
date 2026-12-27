@@ -193,6 +193,36 @@ class SubtitleReviewTests(unittest.TestCase):
             second_revision = session.get(DocumentRevision, second["revision_id"])
             self.assertNotEqual(first_hash, second_revision.content_hash)
 
+    def test_an_empty_line_inside_a_reviewed_caption_keeps_the_rest(self):
+        from pandrator.logic.dubbing.srt_utils import parse_srt
+
+        self._artifact(
+            "empty-line-source.srt",
+            "transcription",
+            "1\n00:00:00,000 --> 00:00:02,000\nFirst line.\n\n"
+            "2\n00:00:02,000 --> 00:00:03,000\nNext.\n",
+        )
+        current = self.service.documents(self.session.id)["stages"]["transcription"]
+        saved = self.service.save_review(
+            self.session.id,
+            "transcription",
+            current["revision"],
+            [
+                {
+                    "start_ms": 0,
+                    "end_ms": 2000,
+                    "text": "First line.\n\nSecond line.",
+                    "speaker": None,
+                },
+                {"start_ms": 2000, "end_ms": 3000, "text": "Next.", "speaker": None},
+            ],
+        )
+        _record, path = self.artifacts.resolve(saved["artifact_id"])
+        self.assertEqual(
+            ["First line.\nSecond line.", "Next."],
+            [cue.text for cue in parse_srt(path.read_text(encoding="utf-8"))],
+        )
+
     def test_a_trimmed_cue_end_moves_the_speech_plan_timing_signature(self):
         # A speech plan is fitted to passage windows, so a saved cue retime must
         # move those windows, and with them the plan's timing signature.

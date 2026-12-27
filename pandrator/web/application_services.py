@@ -176,7 +176,9 @@ class ApplicationServices:
             sounds = SoundService(database, paths, artifacts, jobs)
             project_sounds = ProjectSoundService(database, artifacts)
             session_forks = SessionForkService(database, paths, artifacts)
-            workflows = WorkflowService(database, jobs)
+            manager_bridge = LocalManagerProxy()
+            cleanup.callback(manager_bridge.close)
+            workflows = WorkflowService(database, jobs, manager_bridge)
             workspace_settings = WorkspaceSettingsService(database)
             sound_mixes = SoundMixService(database, paths, artifacts, jobs, project_sounds)
             sound_resolution = SoundResolutionService(
@@ -201,8 +203,6 @@ class ApplicationServices:
                 session_directory,
                 paths,
             )
-            manager_bridge = LocalManagerProxy()
-            cleanup.callback(manager_bridge.close)
             tts_providers = TtsProviderRegistry()
             cleanup.callback(tts_providers.close)
             workflow_handlers = WorkflowHandlers(
@@ -241,6 +241,7 @@ class ApplicationServices:
                 workspace_settings,
                 artifacts,
                 plan_refresher=workflow_handlers.refresh_generation_plan,
+                manager_bridge=manager_bridge,
             )
             pronunciations = PronunciationLibrary(database)
             chunk_uploads = ChunkUploadService(

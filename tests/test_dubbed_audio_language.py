@@ -46,11 +46,12 @@ class AudioLanguageMetadataTests(unittest.TestCase):
 
     def test_replace_command_tags_before_the_output(self):
         command = build_replace_video_audio_command(
-            "v.mp4", "a.wav", "o.mp4", audio_language="ja", shortest=False
+            "v.mp4", "a.wav", "o.mp4", audio_language="ja", duration_seconds=12.0
         )
         self.assertEqual("o.mp4", command[-1])
         self.assertIn("language=jpn", command)
         self.assertLess(command.index("language=jpn"), command.index("o.mp4"))
+        self.assertLess(command.index("-t"), command.index("o.mp4"))
 
 
 @unittest.skipUnless(

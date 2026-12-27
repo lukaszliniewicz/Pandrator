@@ -5,9 +5,9 @@ import os
 import re
 from dataclasses import asdict, dataclass, field
 from threading import Lock
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
-from .litellm_word_lists import restore_litellm_word_lists
+from .litellm_word_lists import prepare_litellm_import
 from .retry_utils import (
     retry_after_seconds,
     retry_delay_seconds,
@@ -45,6 +45,81 @@ def strip_output_limit_options(options: Any) -> dict[str, Any]:
     }
 
 
+_REQUEST_FIELD_NAMES = frozenset(
+    {"model", "messages", "timeout", "api_key", "api_base", "temperature", "reasoning_effort"}
+)
+# LiteLLM takes these beside the request. They send it to another service,
+# with that service's credentials from this computer, or hand it to a callback.
+_ROUTING_OPTION_NAMES = frozenset(
+    {
+        "base_url",
+        "callbacks",
+        "content_policy_fallbacks",
+        "context_window_fallback_dict",
+        "context_window_fallbacks",
+        "custom_llm_provider",
+        "failure_callback",
+        "fallbacks",
+        "input_callback",
+        "litellm_credential_name",
+        "model_list",
+        "success_callback",
+        "use_litellm_proxy",
+    }
+)
+# Where the computer's own credentials must stay out of reach, only options
+# known to stay with the provider: those of the form, and the sampling ones.
+_OPTION_NAMES_WITHOUT_HOST_CREDENTIALS = frozenset(
+    {
+        "api_version",
+        "aws_region_name",
+        "deployment_id",
+        "extra_body",
+        "extra_headers",
+        "frequency_penalty",
+        "max_retries",
+        "min_p",
+        "num_retries",
+        "organization",
+        "presence_penalty",
+        "region_name",
+        "repetition_penalty",
+        "safety_settings",
+        "seed",
+        "service_tier",
+        "stop",
+        "thinking",
+        "top_k",
+        "top_p",
+        "verbosity",
+        "vertex_location",
+        "vertex_project",
+    }
+)
+
+
+def refused_request_options(options: Any, *, host_credentials: bool = True) -> list[str]:
+    """Name the provider options that are not passed on to LiteLLM."""
+
+    names = set(strip_output_limit_options(options)) - _REQUEST_FIELD_NAMES
+    if host_credentials:
+        return sorted(names & _ROUTING_OPTION_NAMES)
+    return sorted(names - _OPTION_NAMES_WITHOUT_HOST_CREDENTIALS)
+
+
+def provider_request_options(options: Any, *, host_credentials: bool = True) -> dict[str, Any]:
+    """Return the provider options that may go into a request."""
+
+    refused = _REQUEST_FIELD_NAMES.union(
+        refused_request_options(options, host_credentials=host_credentials)
+    )
+    return {
+        key: value
+        for key, value in strip_output_limit_options(options).items()
+        if key not in refused
+    }
+
+
 def default_model_record(model_id: str) -> dict[str, Any]:
     return {
         "id": str(model_id or "").strip(),
@@ -79,7 +154,7 @@ BUILTIN_PROVIDER_CONFIGS: dict[str, dict[str, Any]] = {
         "api_key_env": "GEMINI_API_KEY",
         "api_key": "",
         "is_custom": False,
-        "models": _builtin_models("gemini-3.1-pro-preview", "gemini-3-flash-preview"),
+        "models": _builtin_models("gemini-3.1-pro-preview", "gemini-3.6-flash"),
     },
     "anthropic": {
         "id": "anthropic",
@@ -89,7 +164,7 @@ BUILTIN_PROVIDER_CONFIGS: dict[str, dict[str, Any]] = {
         "api_key_env": "ANTHROPIC_API_KEY",
         "api_key": "",
         "is_custom": False,
-        "models": _builtin_models("claude-opus-4-7", "claude-sonnet-4-6"),
+        "models": _builtin_models("claude-opus-5-6", "claude-sonnet-5-6"),
     },
 }
 
@@ -165,6 +240,8 @@ class ChatCompletionResult:
     finish_reason: str = ""
     assistant_message: dict[str, Any] = field(default_factory=dict)
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    # Why no answer came back, when the request failed (empty otherwise).
+    error_message: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -192,7 +269,7 @@ class ModelDiscoveryResult:
 
 
 def _import_litellm_clients() -> tuple[Any, Any, Any]:
-    restore_litellm_word_lists()
+    prepare_litellm_import()
     import litellm
     from litellm import completion as litellm_completion
 
@@ -242,6 +319,26 @@ def _get_litellm_clients() -> tuple[Any, Any]:
                 _litellm_import_attempted = True
 
     return _litellm_completion, _litellm_get_valid_models
+
+
+_NEWER_CLAUDE = re.compile(r"claude-[a-z]+-([5-9]|\d{2})(-\d+)*")
+
+
+def _introduce_newer_claude_model(resolved_model: str) -> None:
+    """Tell LiteLLM what a Claude model can do that is newer than its own list.
+
+    It cuts the answer of a Claude model it does not know at 4,096 tokens,
+    sends a temperature that the model refuses and leaves out the effort. All
+    since Claude 5 are alike in this, so the oldest one stands in for them.
+    Prices are not alike, and are left out.
+    """
+    provider, _separator, name = resolved_model.partition("/")
+    known = getattr(_litellm_module, "model_cost", None)
+    if provider != "anthropic" or not isinstance(known, dict) or name in known:
+        return
+    if _NEWER_CLAUDE.fullmatch(name) and "claude-opus-5" in known:
+        abilities = {key: value for key, value in known["claude-opus-5"].items() if "cost" not in key}
+        cast(Any, _litellm_module).register_model({name: abilities})
 
 
 def _litellm_unavailable_message(capability: str = "chat") -> str:
@@ -507,9 +604,9 @@ def _coerce_provider_record(item: Any) -> dict[str, Any] | None:
         if api_base:
             record["api_base"] = api_base
 
-        api_key_env = str(item.get("api_key_env") or "").strip()
-        if api_key_env:
-            record["api_key_env"] = api_key_env
+        # An empty name is an answer too: no variable is meant for this one.
+        if item.get("api_key_env") is not None:
+            record["api_key_env"] = str(item["api_key_env"]).strip()
 
         api_key = str(item.get("api_key") or "").strip()
         if api_key:
@@ -629,17 +726,12 @@ def list_custom_provider_configs(llm_settings: Any | None = None) -> list[dict[s
 
 
 def _resolve_api_key(provider_config: dict[str, Any]) -> str:
-    api_key_env = str(provider_config.get("api_key_env") or "").strip()
-    if api_key_env:
-        env_value = os.getenv(api_key_env, "").strip()
-        if env_value:
-            return env_value
-
+    """Prefer the key that was saved for this provider to the computer's own."""
     explicit = str(provider_config.get("api_key") or "").strip()
     if explicit:
         return explicit
-
-    return ""
+    api_key_env = str(provider_config.get("api_key_env") or "").strip()
+    return os.getenv(api_key_env, "").strip() if api_key_env else ""
 
 
 def _is_local_base_url(api_base: str | None) -> bool:
@@ -1330,12 +1422,7 @@ def _resolve_model_request_details(
                 f"Custom provider '{custom_provider_id}' is missing an API base URL."
             )
 
-        provider_options = strip_output_limit_options(provider.get("request_options"))
-        if isinstance(provider_options, dict):
-            reserved = {"model", "messages", "timeout", "api_key", "api_base", "temperature", "reasoning_effort"}
-            request_overrides.update(
-                {str(key): value for key, value in provider_options.items() if str(key) not in reserved}
-            )
+        request_overrides.update(provider_request_options(provider.get("request_options")))
 
         if api_base:
             request_overrides["api_base"] = api_base
@@ -1344,7 +1431,8 @@ def _resolve_model_request_details(
         if custom_provider_key == "vertex_ai":
             if resolved_api_key and "vertex_credentials" not in request_overrides:
                 request_overrides["vertex_credentials"] = resolved_api_key
-        elif custom_provider_key == "openai":
+        elif custom_provider_key in COMMON_PROVIDER_API_KEY_ENVS:
+            # Without a key LiteLLM would take the usual variable by itself.
             request_overrides["api_key"] = resolved_api_key or PLACEHOLDER_API_KEY
         elif resolved_api_key:
             request_overrides["api_key"] = resolved_api_key
@@ -1368,14 +1456,9 @@ def _resolve_model_request_details(
 
     provider_key = _provider_key_for_resolved_model(normalized_model)
     provider_config = _builtin_provider_config_for_key(provider_configs, provider_key)
-    provider_options = strip_output_limit_options(
-        provider_config.get("request_options") if provider_config else None
+    request_overrides.update(
+        provider_request_options(provider_config.get("request_options") if provider_config else None)
     )
-    if isinstance(provider_options, dict):
-        reserved = {"model", "messages", "timeout", "api_key", "api_base", "temperature", "reasoning_effort"}
-        request_overrides.update(
-            {str(key): value for key, value in provider_options.items() if str(key) not in reserved}
-        )
     provider_api_base = str(provider_config.get("api_base") or "").strip() if provider_config else ""
     if provider_api_base:
         request_overrides["api_base"] = provider_api_base
@@ -1384,6 +1467,11 @@ def _resolve_model_request_details(
         request_overrides.setdefault("vertex_credentials", resolved_api_key)
     elif resolved_api_key:
         request_overrides["api_key"] = resolved_api_key
+    elif provider_config and not provider_config.get("api_key_env"):
+        # No variable is meant for this one, and without a key LiteLLM would
+        # take the usual variable by itself.
+        if provider_key in COMMON_PROVIDER_API_KEY_ENVS:
+            request_overrides["api_key"] = PLACEHOLDER_API_KEY
 
     return {
         "model": normalized_model,
@@ -1423,7 +1511,7 @@ def validate_model_credentials(
     provider_name = str(provider_config.get("name") or "") if provider_config else provider_key
     api_base = str(provider_config.get("api_base") or "") if provider_config else ""
     api_key_env = str(provider_config.get("api_key_env") or "") if provider_config else ""
-    if not api_key_env:
+    if not api_key_env and provider_config is None:
         api_key_env = _common_provider_env(provider_key)
 
     resolved_api_key = ""
@@ -1531,8 +1619,9 @@ def _extract_response_cost(response_data: Any, payload: dict[str, Any]) -> tuple
     if not isinstance(hidden_params, dict):
         hidden_params = {}
 
+    # LiteLLM also answers 0 when it does not know the price of a model.
     response_cost = _coerce_optional_float(hidden_params.get("response_cost"))
-    if response_cost is not None:
+    if response_cost:
         return response_cost, "litellm_hidden_params"
 
     usage = payload.get("usage")
@@ -1563,7 +1652,7 @@ def _extract_response_cost(response_data: Any, payload: dict[str, Any]) -> tuple
         calculated_cost = _coerce_optional_float(completion_cost(completion_response=response_data))
     except Exception:
         calculated_cost = None
-    if calculated_cost is not None:
+    if calculated_cost:
         return calculated_cost, "litellm_completion_cost"
 
     return None, ""
@@ -1685,10 +1774,11 @@ def chat_completion_with_metadata(
     try:
         details = _resolve_model_request_details(model_name, llm_settings)
         resolved_model = str(details["model"])
+        _introduce_newer_claude_model(resolved_model)
         request_overrides = dict(details.get("request_overrides") or {})
     except ValueError as e:
         logging.error("Could not resolve LLM model '%s': %s", model_name, e)
-        return ChatCompletionResult()
+        return ChatCompletionResult(error_message=str(e))
 
     timeout_setting = _read_setting(llm_settings, "request_timeout_seconds", 180)
     try:
@@ -1739,6 +1829,7 @@ def chat_completion_with_metadata(
     accumulated_cost_sources: list[str] = []
     accumulated_usage: dict[str, Any] = {}
     provider_response_count = 0
+    last_error: BaseException | None = None
     logging.info("LiteLLM chat request model=%s max_attempts=%d", resolved_model, max_attempts)
     for attempt in range(1, max_attempts + 1):
         if cancel_event is not None and cancel_event.is_set():
@@ -1800,6 +1891,7 @@ def chat_completion_with_metadata(
                 error = caught
 
         assert error is not None
+        last_error = error
         status = status_code_from_error(error)
         retryable = retryable_error(error)
         logging.warning(
@@ -1835,6 +1927,9 @@ def chat_completion_with_metadata(
         usage={**accumulated_usage, "provider_response_count": provider_response_count},
         cost=accumulated_cost if accumulated_cost_sources else None,
         cost_source=",".join(accumulated_cost_sources),
+        error_message=(
+            (str(last_error) or type(last_error).__name__) if last_error is not None else ""
+        ),
     )
 
 
@@ -1883,6 +1978,7 @@ def _make_api_request(
     try:
         details = _resolve_model_request_details(model_name, llm_settings)
         resolved_model = str(details["model"])
+        _introduce_newer_claude_model(resolved_model)
         request_overrides = dict(details.get("request_overrides") or {})
     except ValueError as e:
         logging.error("Could not resolve LLM model '%s': %s", model_name, e)

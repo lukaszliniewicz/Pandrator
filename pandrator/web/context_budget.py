@@ -10,7 +10,7 @@ from typing import Any, cast
 
 from sqlalchemy import select
 
-from pandrator.logic.litellm_word_lists import restore_litellm_word_lists
+from pandrator.logic.litellm_word_lists import prepare_litellm_import
 
 from .database import Database
 from .models import Provider, ProviderModel
@@ -70,7 +70,7 @@ def estimate_tokens(value: Any, model: str = "") -> int:
         else json.dumps(value, ensure_ascii=False, default=str)
     )
     try:
-        restore_litellm_word_lists()
+        prepare_litellm_import()
         from litellm import token_counter
 
         counter = cast(Callable[..., int], token_counter)

@@ -201,6 +201,10 @@ def replace_tables(soup: BeautifulSoup, *, mode: str, labels: dict[str, str]) ->
                 for cell in table.find_all(["td", "th"])
             )
         ):
+            # The parser knows the cells and what is in them, and no caption.
+            for caption in table.find_all("caption"):
+                caption.name = "p"
+                caption.attrs = {}
             continue
         rows = [row for row in table.find_all("tr") if row.find_parent("table") is table]
         cells = [

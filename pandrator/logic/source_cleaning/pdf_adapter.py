@@ -17,6 +17,7 @@ from .pdf_cache import _load_cached_document as _load_cached_document
 from .pdf_cache import _provenance_fingerprint as _provenance_fingerprint
 from .pdf_cache import _source_fingerprint as _source_fingerprint
 from .pdf_cache import _write_json as _write_json
+from .pdf_cache import has_ocr_errors as has_ocr_errors
 from .pdf_native_layout import _CHAPTER_RE as _CHAPTER_RE
 from .pdf_native_layout import _MAJOR_SECTION_RE as _MAJOR_SECTION_RE
 from .pdf_native_layout import _NUMBERED_HEADING_RE as _NUMBERED_HEADING_RE
@@ -68,8 +69,8 @@ from .pdf_structure import _continuation_join_mode as _continuation_join_mode
 from .pdf_structure import _dominant_latin_language as _dominant_latin_language
 from .pdf_structure import _ends_with_sentence_terminal as _ends_with_sentence_terminal
 from .pdf_structure import _ends_with_split_hyphen as _ends_with_split_hyphen
-from .pdf_structure import _find_front_boilerplate_pages as _find_front_boilerplate_pages
-from .pdf_structure import _find_toc_pages as _find_toc_pages
+from .pdf_structure import _find_front_boilerplate_ids as _find_front_boilerplate_ids
+from .pdf_structure import _find_toc_block_ids as _find_toc_block_ids
 from .pdf_structure import _first_letter as _first_letter
 from .pdf_structure import _footnote_rule_boundaries as _footnote_rule_boundaries
 from .pdf_structure import _has_layout_separator_role as _has_layout_separator_role
@@ -81,7 +82,6 @@ from .pdf_structure import _is_ignorable_layout_separator as _is_ignorable_layou
 from .pdf_structure import _is_layout_structural_singleton as _is_layout_structural_singleton
 from .pdf_structure import _is_narrative_boundary_block as _is_narrative_boundary_block
 from .pdf_structure import _is_probable_page_boundary_header as _is_probable_page_boundary_header
-from .pdf_structure import _is_probable_running_header as _is_probable_running_header
 from .pdf_structure import _is_structural_page_separator as _is_structural_page_separator
 from .pdf_structure import _is_title_followed_by_byline as _is_title_followed_by_byline
 from .pdf_structure import _is_toc_heading_text as _is_toc_heading_text
@@ -96,6 +96,7 @@ from .pdf_structure import _matching_horizontal_directions as _matching_horizont
 from .pdf_structure import _non_narrative_page_span as _non_narrative_page_span
 from .pdf_structure import _normalized_marginal_key as _normalized_marginal_key
 from .pdf_structure import _page_continuation_details as _page_continuation_details
+from .pdf_structure import _running_header_ids as _running_header_ids
 from .pdf_structure import _share_native_text_container as _share_native_text_container
 from .pdf_structure import _starts_with_letter as _starts_with_letter
 from .pdf_structure import _starts_with_list_or_entry_marker as _starts_with_list_or_entry_marker
@@ -261,6 +262,8 @@ def build_source_document(
                 f"Could not read PyCropPDF provenance manifest: {error}"
             )
     engine = ocr_engine or PaddleOCRMediumEngine()
+    missing_ocr: ImportError | None = None
+    pages_without_ocr: list[int] = []
     pdf = fitz.open(normalized_path)
     line_number = 1
     source_index = 0
@@ -279,7 +282,11 @@ def build_source_document(
             source_method = "native"
             ocr_report: dict[str, Any] | None = None
             lines = native_lines
-            if use_ocr:
+            if use_ocr and missing_ocr is not None:
+                source_method = "native_fallback"
+                ocr_report = {"error": f"{type(missing_ocr).__name__}: {missing_ocr}"}
+                pages_without_ocr.append(page_index + 1)
+            elif use_ocr:
                 source_method = "ocr"
                 try:
                     _emit(
@@ -289,6 +296,21 @@ def build_source_document(
                     lines, ocr_report = engine.recognize(
                         page, resolved.ocr_language, resolved.ocr_dpi
                     )
+                    # Recognition that was asked for wins, unless it found nothing.
+                    if (resolved.ocr_mode == "auto" or not lines) and _native_text_is_better(
+                        native_lines, lines, diagnostics
+                    ):
+                        source_method = "native"
+                        lines = native_lines
+                        ocr_report = {**(ocr_report or {}), "retained_native_text": True}
+                except ImportError as error:
+                    # The same on every page, so say it once and go on without.
+                    _emit(progress_callback, "Text recognition (OCR) is not installed...")
+                    missing_ocr = error
+                    source_method = "native_fallback"
+                    lines = native_lines
+                    ocr_report = {"error": f"{type(error).__name__}: {error}"}
+                    pages_without_ocr.append(page_index + 1)
                 except Exception as error:  # noqa: BLE001 - OCR backends expose varied failures
                     document.warnings.append(
                         f"OCR failed on page {page_index + 1}; retained native extraction: {error}"
@@ -348,6 +370,13 @@ def build_source_document(
     finally:
         pdf.close()
 
+    if missing_ocr is not None:
+        document.warnings.append(
+            "Text recognition (OCR) is not installed, so these pages were left as they are: "
+            f"{', '.join(map(str, pages_without_ocr))} "
+            f"(retained native extraction; {missing_ocr})."
+        )
+
     _emit(progress_callback, "Analyzing PDF structure and layout...")
     _annotate_structural_roles(document)
     _annotate_layout_continuations(document)
@@ -391,12 +420,31 @@ def build_source_document(
     if cache_path:
         _emit(progress_callback, "Saving structured PDF ingestion cache...")
         os.makedirs(artifact_dir or "", exist_ok=True)
-        _write_json(cache_path, document.to_dict())
+        if not has_ocr_errors(document):
+            # A failure is not kept: OCR may work the next time.
+            _write_json(cache_path, document.to_dict())
         _write_json(
             os.path.join(artifact_dir or "", "ingestion_report.json"),
             document.attributes.get("pdf_ingestion", {}),
         )
     return document
+
+
+def _native_text_is_better(
+    native_lines: list[dict[str, Any]],
+    ocr_lines: list[dict[str, Any]],
+    diagnostics: dict[str, Any],
+) -> bool:
+    """Keep the text of the file where recognition found less than it holds."""
+    native = sum(char.isalnum() for line in native_lines for char in line["text"])
+    recognized = sum(char.isalnum() for line in ocr_lines for char in line["text"])
+    if not recognized:
+        return native > 0
+    # Damaged text may be longer than what the page really says.
+    return (
+        diagnostics["decision_reasons"] == ["too_little_native_text"]
+        and recognized < native
+    )
 
 
 def propose_deterministic_operations(

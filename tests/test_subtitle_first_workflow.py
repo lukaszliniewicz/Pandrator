@@ -316,6 +316,37 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
                 correction = next(item for item in workflow["stages"] if item["key"] == "correct")
                 self.assertIn(correction["status"], {"ready", "completed"})
 
+    def test_repeated_labels_reach_the_revision_and_ordinary_words_stay(self):
+        session_id = self.create_session("voiceover")
+        content = (
+            "1\n00:00:01,000 --> 00:00:02,000\nAnna: Good morning.\n\n"
+            "2\n00:00:02,000 --> 00:00:03,000\nBen: Morning.\n\n"
+            "3\n00:00:03,000 --> 00:00:04,000\nAnna: Chapter One: The Beginning.\n\n"
+            "4\n00:00:04,000 --> 00:00:05,000\nBen: Remember: the door stays shut.\n"
+        )
+        uploaded = self.upload(session_id, content)
+        with self.database.session() as session:
+            rows = list(
+                session.scalars(
+                    select(Segment)
+                    .where(
+                        Segment.revision_id
+                        == uploaded["attachment"]["subtitle_revision"]["revision_id"]
+                    )
+                    .order_by(Segment.ordinal)
+                )
+            )
+        self.assertEqual(["Anna", "Ben", "Anna", "Ben"], [row.speaker for row in rows])
+        self.assertEqual(
+            [
+                "Good morning.",
+                "Morning.",
+                "Chapter One: The Beginning.",
+                "Remember: the door stays shut.",
+            ],
+            [row.text for row in rows],
+        )
+
     def test_identical_upload_reuses_document_revision_and_preserves_source_asset(self):
         session_id = self.create_session()
         first = self.upload(session_id)
