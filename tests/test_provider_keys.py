@@ -366,6 +366,7 @@ def test_the_shared_key_does_not_follow_a_connection_to_another_server(
 
     moved = web.patch(f"/providers/{openai['id']}", openai["revision"], base_url=endpoint.url)
     assert not moved["credential_configured"]
+    assert moved["previous_credential_retained"]
     web.post(f"/providers/{openai['id']}/test", 200, model_id="some-model")
     assert "sk-saved-for-openai" not in endpoint.keys
 
@@ -382,6 +383,27 @@ def test_the_shared_key_does_not_follow_a_connection_to_another_server(
         secret_ref="env:TEAM_KEY",
     )
     assert named["credential_source"] == "environment"
+
+
+def test_the_variable_of_a_service_does_not_follow_either(web, endpoint, monkeypatch):
+    monkeypatch.setenv("WORK_KEY", "sk-of-the-service")
+    openai = web.provider(label="OpenAI", secret_ref="env:WORK_KEY")
+    assert openai["credential_source"] == "environment"
+
+    moved = web.patch(f"/providers/{openai['id']}", openai["revision"], base_url=endpoint.url)
+    assert not moved["credential_configured"]
+    web.post(f"/providers/{openai['id']}/test", 200, model_id="some-model")
+    assert endpoint.keys == [llm_handler.PLACEHOLDER_API_KEY]
+
+
+def test_a_key_entered_for_a_server_before_0_21_1_stays_with_it(web, endpoint):
+    openai = web.provider(label="OpenAI", api_key="sk-entered-for-the-server")
+    server = web.provider(label="Server", base_url=endpoint.url, secret_ref="db:shared:openai")
+    web.post(f"/providers/{server['id']}/test", 200, model_id="some-model")
+
+    web.patch(f"/providers/{openai['id']}", openai["revision"], api_key="sk-new-of-openai")
+    web.post(f"/providers/{server['id']}/test", 200, model_id="some-model")
+    assert endpoint.keys == ["sk-entered-for-the-server"] * 2
 
 
 def test_an_address_that_cannot_be_read_does_not_hide_the_other_providers(web):

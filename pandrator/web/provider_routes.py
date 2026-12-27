@@ -414,16 +414,21 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                         return error_response("credential_unavailable", str(error), 422)
                 configured_reference_changed = True
             elif (
-                reference_key(changes.get("secret_ref", previous_secret_ref)).startswith("shared:")
+                previous_secret_ref
+                and (
+                    changes.get("secret_ref", previous_secret_ref) == previous_secret_ref
+                    or reference_key(changes["secret_ref"]).startswith("shared:")
+                )
                 and is_own_endpoint(effective_provider_key, effective_options, effective_base_url)
                 and not is_own_endpoint(
                     provider.provider_key, provider.options_json, provider.base_url
                 )
             ):
-                # The connection now leads to another server, and the key that
-                # was saved for the service must not follow it there.
+                # The connection now leads to another server, and the key of the
+                # service must not follow it there, wherever it is kept.
                 changes.pop("secret_ref", None)
                 configured_reference_changed = True
+                previous_retained = True
             for key, value in changes.items():
                 setattr(provider, key, value)
             if configured_reference_changed:

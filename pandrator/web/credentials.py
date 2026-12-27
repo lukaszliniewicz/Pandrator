@@ -835,6 +835,31 @@ def check_credential_reference(
             raise ValueError("The secret file does not contain a usable value.")
 
 
+def _give_own_endpoints_their_own_key(session: Session, key: str, workspace_id: str) -> None:
+    """Keep the new key of a service from connections that lead elsewhere.
+
+    Up to 0.21.0 a connection to another server could store its key in the
+    place of the service. It keeps that key, now in a place of its own.
+    """
+    reference = database_reference(key)
+    stored = session.get(StoredCredential, (workspace_id, key))
+    if stored is None:
+        return
+    for provider in session.scalars(
+        select(Provider).where(
+            Provider.workspace_id == workspace_id,
+            Provider.kind == "llm",
+            Provider.secret_ref == reference,
+        )
+    ):
+        if is_own_endpoint(provider.provider_key, provider.options_json, provider.base_url):
+            own_key = provider_credential_key(provider.id)
+            upsert_credential(
+                session, own_key, provider.label, stored.secret_value, workspace_id=workspace_id
+            )
+            provider.secret_ref = database_reference(own_key)
+
+
 def configure_credential_reference(
     session: Session,
     database: Database,
@@ -878,6 +903,8 @@ def configure_credential_reference(
     if selected == "database":
         desired = database_reference(key)
         if submitted:
+            if key.startswith("shared:"):
+                _give_own_endpoints_their_own_key(session, key, namespace.workspace_id)
             upsert_credential(
                 session,
                 key,
