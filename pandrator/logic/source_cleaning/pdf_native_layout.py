@@ -122,13 +122,27 @@ def _extract_horizontal_rules(page: Any) -> list[list[float]]:
     return rules
 
 
+def _holds_picture(page: Any, image_infos: list[dict[str, Any]]) -> bool:
+    """Whether there is anything on the page that text recognition could read."""
+    if image_infos:
+        return True
+    try:
+        return bool(page.get_drawings())
+    except Exception:  # noqa: BLE001 - malformed PDF drawing streams vary
+        return True
+
+
 def _native_diagnostics(page: Any, lines: list[dict[str, Any]]) -> dict[str, Any]:
     text = "\n".join(line["text"] for line in lines)
     compact = "".join(text.split())
     alpha_numeric = sum(char.isalnum() for char in compact)
     bad_chars = sum(char == "\ufffd" or unicodedata.category(char) == "Cc" for char in compact)
     one_token_lines = sum(len(line["text"].split()) <= 1 for line in lines)
-    auto_ocr = len(compact) < 40 or alpha_numeric < 20
+    image_infos = page.get_image_info()
+    # A blank page, a dedication or the title of a part is short, not scanned.
+    auto_ocr = (len(compact) < 40 or alpha_numeric < 20) and _holds_picture(
+        page, image_infos
+    )
     reasons: list[str] = []
     if auto_ocr:
         reasons.append("too_little_native_text")
@@ -138,7 +152,7 @@ def _native_diagnostics(page: Any, lines: list[dict[str, Any]]) -> dict[str, Any
     if len(lines) >= 20 and one_token_lines / len(lines) > 0.65:
         auto_ocr = True
         reasons.append("fragmented_native_text")
-    image_area = sum(_bbox_area(info.get("bbox", (0, 0, 0, 0))) for info in page.get_image_info())
+    image_area = sum(_bbox_area(info.get("bbox", (0, 0, 0, 0))) for info in image_infos)
     page_area = max(1.0, float(page.rect.width * page.rect.height))
     return {
         "chars": len(text),

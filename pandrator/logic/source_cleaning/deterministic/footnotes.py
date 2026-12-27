@@ -7,8 +7,11 @@ from typing import NotRequired, TypedDict
 from urllib.parse import unquote
 
 from .note_content import get_footnote_text_multi_block as get_footnote_text_multi_block
+from .note_content import is_marker_only
 from .note_targets import NoteDocumentIndex
 from .note_targets import normalize_archive_path as _normalize_archive_path
+
+HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 
 
 class _LanguageConfig(TypedDict):
@@ -42,7 +45,7 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
         "page_volume_terms": {"s", "ss", "str", "t", "tom", "wyd", "przekł", "przekl", "red"},
         "exclude_words": {"tamże", "tamze", "tam", "zob", "por", "patrz", "vide", "vid", "s", "ss", "str", "t", "tom", "wyd", "przekł", "przekl", "red"},
         "chapter_patterns": r"rozdział|rozdz|część|cz|księga|księgi|wstęp|posłowie|tom|t",
-        "footnote_anchors": r"przypis|przyp|prz|przypisy|k|p",
+        "footnote_anchors": r"przypis|przyp|prz|przypisy",
         "verbs": {"jest", "są", "był", "była", "było", "byli", "być", "ma", "mają", "miał", "miała", "mieć"},
         "connectors": {"ponieważ", "chociaż", "jednak", "dlatego", "ale", "który", "która", "które", "że", "bo"},
         "max_true_lower_ratio": 0.50,
@@ -239,26 +242,81 @@ def detect_book_language(metadata: dict, parsed_documents: dict) -> str:
             
     return "en"
 
+# The text of a link that only points to a note: 12, [12], (3), *, [A], a, 注3.
+_NOTE_MARKER_RE = re.compile(
+    r"[(\[（［〔]?\s*(?:"
+    r"(?:注|註|脚注|※)?\s*\d{1,4}|[¹²³⁰⁴-⁹]{1,4}|[*＊†‡§¶※]{1,4}|[A-Za-z]"
+    r")\s*[)\]）］〕]?[.:]?|"
+    r"[(\[（［〔]\s*(?:[A-Za-z]|[ivxlc]{1,6})\s*[)\]）］〕]"
+)
+# An anchor at a page of the printed book, as in "see page 12".
+_PAGE_TARGET_RE = re.compile(
+    r"^(?:pages?|pag|pg|p|seite|strona|str|s)[-_.]?\d+$", re.IGNORECASE
+)
+
+
+# Names of files that hold notes: footnotes.xhtml, fn.html, przypisy.html.
+NOTES_FILE_PATTERN = r"note|fn|przypis|anm|jegy|prim|сноск"
+
+
+_ROMAN = r"(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+_ROMAN_MARKER_RE = re.compile(rf"(?=\w)(?:{_ROMAN}|{_ROMAN.upper()})[.:]?")
+
+
+def is_note_marker(text: str) -> bool:
+    marker = str(text or "").strip()
+    return bool(_NOTE_MARKER_RE.fullmatch(marker) or _ROMAN_MARKER_RE.fullmatch(marker))
+
+
+def _class_tokens(anchor: dict) -> set[str]:
+    return set((anchor.get("class") or "").lower().split())
+
+
+def _has_noteref_semantics(anchor: dict) -> bool:
+    """Whether the publisher says that this link points to a note."""
+    values = f"{anchor.get('epub_type') or ''} {anchor.get('role') or ''}".lower()
+    if "noteref" in values or "footnote" in values:
+        return True
+    return any(
+        re.search(r"footnote|endnote|note-?ref", token) and not re.search(r"back", token)
+        for token in _class_tokens(anchor)
+    )
+
+
+def _is_cross_reference(anchor: dict) -> bool:
+    """A link back from a note, or one the book marks as a cross-reference."""
+    values = f"{anchor.get('epub_type') or ''} {anchor.get('role') or ''}".lower()
+    tokens = _class_tokens(anchor)
+    if "backlink" in values or any(re.search(r"back-?(?:ref|link)", token) for token in tokens):
+        return True
+    if _has_noteref_semantics(anchor):
+        return False
+    return "xref" in (anchor.get("id") or "").lower() or any(
+        "xref" in token or "reference" in token for token in tokens
+    )
+
+
 def is_footnote_ref(anchor: dict, lang: str = "en") -> bool:
     """
     Checks if an anchor block part is a footnote reference, using language-specific configurations.
     Always includes English anchor patterns (fn, footnote, note, ref) as a baseline.
+
+    The name of a target alone is not enough: "#ref-ch2" may be a chapter. Unless
+    the book marks the link as a note, its text must look like a note marker.
     """
     href = anchor.get("href", "")
     if not href:
         return False
+    if _has_noteref_semantics(anchor):
+        return True
+    if not is_note_marker(anchor.get("content") or ""):
+        return False
     cls = (anchor.get("class") or "").lower()
     id_val = (anchor.get("id") or "").lower()
-    epub_type = (anchor.get("epub_type") or "").lower()
-    
-    # Standard EPUB3 indicators
-    if "noteref" in epub_type or "footnote" in epub_type:
-        return True
 
     target_file = os.path.basename(href.split("#", 1)[0]).lower()
     if "#" not in href:
         target_stem = os.path.splitext(target_file)[0]
-        marker = re.sub(r"\s+", "", str(anchor.get("content") or ""))
         strong_target = bool(
             re.fullmatch(
                 r"(?:footnotes?|endnotes?|fn|notes?|przypis(?:y)?|anm|jegy|prim|сноск)[-_]?\d*",
@@ -269,11 +327,17 @@ def is_footnote_ref(anchor: dict, lang: str = "en") -> bool:
         strong_identity = bool(
             re.search(r"(?:footnote|endnote|noteref|note-ref|(?:^|[_-])fn\d*)", f"{cls} {id_val}")
         )
-        marker_like = bool(re.fullmatch(r"(?:\[?\d+\]?|[*†‡])", marker))
-        return bool(marker_like and (strong_target or strong_identity))
+        return strong_target or strong_identity
 
     frag = href.split("#", 1)[1].lower()
-        
+    if _PAGE_TARGET_RE.match(frag):
+        # The first note on a printed page may share the anchor of the page:
+        # marker 14 leads to "notes.html#page_352". A link "352" is a page.
+        return bool(
+            re.search(NOTES_FILE_PATTERN, target_file)
+            and re.findall(r"\d+", str(anchor.get("content") or "")) != re.findall(r"\d+", frag)
+        )
+
     en_pattern = LANGUAGE_REGISTRY["en"]["footnote_anchors"]
     if lang != "en" and lang in LANGUAGE_REGISTRY:
         lang_pattern = LANGUAGE_REGISTRY[lang]["footnote_anchors"]
@@ -282,8 +346,7 @@ def is_footnote_ref(anchor: dict, lang: str = "en") -> bool:
         keywords_pattern = en_pattern
     
     # 1. Target file name check (e.g. przypisy.html, note.html)
-    file_match_pat = r"note|fn|przypis|anm|jegy|prim|сноск"
-    if re.search(file_match_pat, target_file) and re.search(r"\d+", frag):
+    if re.search(NOTES_FILE_PATTERN, target_file) and re.search(r"\d+", frag):
         return True
         
     # 2. Fragment or ID patterns
@@ -304,19 +367,40 @@ def is_footnote_ref(anchor: dict, lang: str = "en") -> bool:
         
     return False
 
-def clean_footnote_text(text: str) -> str:
+def clean_footnote_text(text: str, marker: str = "") -> str:
     """
     Cleans leading markers (e.g. [1], 1., *, etc.) from footnote text for natural TTS flow.
+    The arrow that leads back to the text goes as well.
+
+    Only one label goes: "1. 1 January 1900 was a Monday" begins with a date.
     """
-    cleaned = text.strip()
+    cleaned = re.sub(r"\s*[↩↑⏎⤴][\ufe0e\ufe0f]?\s*$", "", text.strip())
+    unlabelled = strip_note_label(cleaned, marker)
+    if unlabelled != cleaned:
+        return unlabelled.strip()
     cleaned = re.sub(r'^(?:\[(?:fn)?\d+\]|\d+[\.)]|[*†‡])\s*', '', cleaned)
     return cleaned.strip()
+
+def strip_note_label(note_text: str, marker: str) -> str:
+    """Drop the number a note repeats in front of its text, as in "12 See ..."."""
+    label = re.sub(r"[\W_]+", "", marker or "")
+    if not label:
+        return note_text
+    bracketed = rf"[(\[（［〔]\s*{re.escape(label)}\s*[)\]）］〕][.:]?"
+    plain = rf"|{re.escape(label)}(?:[.):]|(?=\s))" if any(char.isdigit() for char in label) else ""
+    stripped = re.sub(rf"^(?:{bracketed}{plain})\s*", "", note_text)
+    return stripped or note_text
+
 
 def split_sentences_regex(text: str) -> list[str]:
     """
     Fast sentence splitter that handles common abbreviations without look-behind errors.
     """
-    pattern = re.compile(r'([.!?])\s+(?=[A-Z\u0100-\u017f\u0400-\u04ff\u4e00-\u9fff])')
+    pattern = re.compile(
+        r'([.!?…])[\"\'”’“»«)\]]*\s+'
+        r'(?=[\"\'“‘„«»¿¡(\[—–-]*\s?[A-ZÀ-ÖØ-Þ\u0100-\u017f\u0400-\u04ff\u4e00-\u9fff])'
+        r'|([。！？｡])(?=[^」』”’）)\]\s])|(?<=[。！？｡])([」』”’）)\]])(?=[「『])'
+    )
     abbreviations = {
         "mr", "st", "dr", "mrs", "ms", "jr", "sr", "prof", "gen", "capt", "col", "lt", 
         "m", "mlle", "mme", "vs", "ca", "eg", "ie", "etc", "rozdzia", "rozdz"
@@ -326,7 +410,7 @@ def split_sentences_regex(text: str) -> list[str]:
     last_idx = 0
     
     for match in pattern.finditer(text):
-        split_idx = match.start(1) + 1
+        split_idx = match.start() + 1
         prev_text = text[max(0, split_idx-15):split_idx-1]
         words = re.findall(r'\b\w+\b$', prev_text)
         if words:
@@ -373,7 +457,10 @@ def _resolve_fragment_index(target_doc: dict, fragment: str) -> int | None:
         return None
 
     def candidate_score(index: int) -> tuple[int, int, int]:
-        direct_text = str(blocks[index].get("text") or "").strip()
+        # The arrow behind a note carries the ID of the note as well.
+        direct_text = str(blocks[index].get("text") or "").strip() and not is_marker_only(
+            blocks[index]
+        )
         resolved_text, _ = get_footnote_text_multi_block(blocks, index)
         return (bool(direct_text), bool(resolved_text.strip()), -index)
 
@@ -413,7 +500,16 @@ def build_backlink_map(
                         num_match = re.search(r"\d+", target_frag_lower)
                         if num_match:
                             num = num_match.group(0)
-                            if "fnanchor" in target_frag_lower or any(kw in target_frag_lower for kw in ["ref", "anchor", "back"]):
+                            # A note opens or closes with the link back; a link in
+                            # the middle of a passage does not make it a note.
+                            text = str(block.get("text") or "")
+                            position = _anchor_position_in_block(block, part)
+                            content = str(part.get("content") or "").strip()
+                            at_edge = position is None or _opens_block(block, part) or (
+                                not is_note_marker(content)
+                                and not text[position:].strip().removeprefix(content).strip(" .)]")
+                            )
+                            if at_edge and any(kw in target_frag_lower for kw in ["ref", "anchor", "back"]):
                                 target_doc = _resolve_target_document(
                                     doc_href,
                                     target_file,
@@ -448,6 +544,65 @@ EDITORIAL_APPARATUS_RE = re.compile(
     r"replaces?|gives?|states?|notes?)\b",
     re.IGNORECASE,
 )
+
+
+_PAGE_REFERENCE_RE = re.compile(
+    r"\b(?:pp?|pages?|ss?|str|seiten?|strona|strony|pagg?|págs?|pág|blz|с|стр)\b\.?\s*(?:\d+|[ivxlc]+\b(?=\.|$))|"
+    r"\d\.\s*(?:o|old)\.|"
+    # A bare page number closes the note: Rawls, A Theory of Justice, 102.
+    r",\s*\d{1,3}(?:\s*[-–]\s*\d{1,3})?\.?$",
+    re.IGNORECASE,
+)
+_VOLUME_REFERENCE_RE = re.compile(
+    r"\b(?:vols?|bde?|nr|no|t|tom|tome|tomo|т|вып)\.\s*(?:\d+|[ivxlc]+\b)", re.IGNORECASE
+)
+# A place in a classical or sacred text: XXII, 74 or Mt 5, 17 or John 3:16 or 80A,
+# but not a date behind the name of a king: George V, 12 May 1910.
+_LOCUS_RE = re.compile(
+    r"\b[IVXLC]{1,6}[.,:]\s*\d{1,3}\b(?!\.?\s+[^\W\d_]+\.?,?\s+\d{4})|\b\d{1,3}:\d{1,3}\b|"
+    r"\b[^\W\d_]{2,5}\.?\s\d{1,3},\s?\d{1,2}\b|(?:§|\bsec\.)\s*\d+|"
+    r"\b\d{2,4}[A-Ea-e]\b"
+)
+_IBIDEM_RE = re.compile(
+    r"\b(?:ibid|ibidem|ibíd|ibídem|idem|op\.\s*cit|loc\.\s*cit|a\.\s*a\.\s*o|"
+    r"tamże|tamze|ebd|ebenda|uo|uon|там\s+же|тамже|указ\.\s*соч)\b",
+    re.IGNORECASE,
+)
+# (London, 1950), looked at one bracket at a time and never across a whole note.
+_BRACKETS_RE = re.compile(r"[(\[]([^()\[\]]{3,200})[)\]]")
+_ENDS_IN_YEAR_RE = re.compile(r"\s(?:1[5-9]|20)\d{2}[a-z]?$")
+_PUBLISHER_RE = re.compile(
+    r"\b(?:press|publish(?:ers?|ing)|verlag|wydawnictwo|wyd\.|éditions?|uitgeverij|editorial|"
+    r"издательство|изд\.|univ\.|journal\s+of|quarterly|doi)\b|"
+    # "Faber & Faber" behind its city: London: Faber, 1950.
+    r"\b[^\W\d_]{3,}\s*:\s*[^\W\d_][^,:;.]{1,60},\s*(?:1[5-9]|20)\d{2}\b",
+    re.IGNORECASE,
+)
+_COMPARE_RE = re.compile(
+    r"^(?:see(?:\s+also)?|cf|cfr|vgl|siehe|por|zob|patrz|zie|voir|véase|vedi|vö|lásd|см|ср)\b\.?"
+    r".*\b(?:1[5-9]|20)\d{2}\b",
+    re.IGNORECASE | re.DOTALL,
+)
+# These abbreviations point to a source with or without a year.
+_COMPARE_ABBREVIATION_RE = re.compile(r"^cfr?\b|\b(?:cfr?|vgl|zob|por)\.(?=\s)", re.IGNORECASE)
+
+
+def _names_place_and_year(text: str) -> bool:
+    return any(
+        _ENDS_IN_YEAR_RE.search(content) and re.search(r"[^\W\d_]{2}", content)
+        for content in _BRACKETS_RE.findall(text)
+    )
+
+
+def has_citation_sign(text: str) -> bool:
+    """Whether a note names a source: names and a year alone may tell a story."""
+    return any(
+        pattern.search(text)
+        for pattern in (
+            _PAGE_REFERENCE_RE, _VOLUME_REFERENCE_RE, _LOCUS_RE, _IBIDEM_RE,
+            _PUBLISHER_RE, _COMPARE_RE, _COMPARE_ABBREVIATION_RE,
+        )
+    ) or _names_place_and_year(text)
 
 
 def classify_footnote_improved(text: str, lang: str) -> dict:
@@ -501,6 +656,9 @@ def classify_footnote_improved(text: str, lang: str) -> dict:
     has_digits = any(c.isdigit() for c in text_clean)
     if not has_digits and not has_strong_cite:
         return {"class": "narrative", "reason": "no_digit_no_cite_override"}
+
+    if not has_citation_sign(text_clean):
+        return {"class": "narrative", "reason": "no_citation_sign"}
 
     # Calculate True Lowercase Word Ratio
     clean_words = [re.sub(r'^\W+|\W+$', '', w) for w in words]
@@ -588,6 +746,180 @@ def _anchor_position_in_block(block: dict, anchor: dict) -> int | None:
     return None
 
 
+_MARKER_OPENING = "([（［〔"
+_MARKER_CLOSING = ")]）］〕"
+
+
+def _cut_markers(text: str, spans: list[tuple[int, int]]) -> tuple[str, list[int]]:
+    """Take note markers out of a block and say where each of them stood.
+
+    Only the text of the links goes, with brackets that hold nothing else and
+    the commas between neighbouring markers. A digit that belongs to a word,
+    as in H2O, is not a link and stays.
+    """
+    def without_brackets(start: int, end: int) -> tuple[int, int]:
+        before = text[:start].rstrip()
+        after = len(text) - len(text[end:].lstrip())
+        if (
+            before and after < len(text)
+            and before[-1] in _MARKER_OPENING
+            and text[after] in _MARKER_CLOSING
+            and _MARKER_OPENING.index(before[-1]) == _MARKER_CLOSING.index(text[after])
+        ):
+            return len(before) - 1, after + 1
+        return start, end
+
+    # Neighbouring markers go together, [1][2] as well as [1, 2] and [1–3].
+    groups: list[tuple[int, int, int]] = []
+    for span in spans:
+        start, end = without_brackets(*span)
+        count = 1
+        if groups and re.fullmatch(r"[\s,;–-]*", text[groups[-1][1]:start]):
+            start, _end, count = groups.pop()
+            count += 1
+        groups.append((start, end, count))
+
+    result = ""
+    cursor = 0
+    positions: list[int] = []
+    for start, end, count in groups:
+        start, end = without_brackets(start, end)
+        result += text[cursor:start]
+        # Do not leave the space in front of a marker before a comma or a space.
+        if result[-1:].isspace() and not re.match(r"[^\s,.;:!?)\]…。、，]", text[end:]):
+            result = result.rstrip()
+        cursor = end
+        positions.extend([len(result)] * count)
+    return result + text[cursor:], positions
+
+
+def _holds_heading(blocks: list[dict]) -> bool:
+    return any(
+        str(block.get("tag") or "").lower() in HEADING_TAGS
+        and str(block.get("text") or "").strip()
+        and not is_note_marker(str(block.get("text")))
+        for block in blocks
+    )
+
+
+_NOTES_WORDS = (
+    r"(?:notes?|foot\s?notes?|end\s?notes?|przypisy?|(?:end|fuß|fuss)noten|anmerkungen|"
+    r"noten|voetnoten|eindnoten|notas?|примечания|сноски|注|註|注釈|脚注|尾注)"
+)
+_NOTES_HEADING_RE = re.compile(rf"{_NOTES_WORDS}[.:]?", re.IGNORECASE)
+# "Notes — Chapter 2" over the notes of one chapter.
+_NOTES_GROUP_RE = re.compile(rf"{_NOTES_WORDS}\s*(?:[—–:-].*)?", re.IGNORECASE | re.DOTALL)
+
+
+def _chapter_words(lang: str) -> str:
+    own = LANGUAGE_REGISTRY.get(lang, LANGUAGE_REGISTRY["en"])["chapter_patterns"]
+    return f"{LANGUAGE_REGISTRY['en']['chapter_patterns']}|{own}"
+
+
+def _opens_chapter(block: dict, lang: str) -> bool:
+    """Whether a paragraph is set as the title of a chapter: "Chapter 2"."""
+    text = str(block.get("text") or "").strip()
+    classes = " ".join(block.get("classes") or []).lower()
+    if text and "note" not in classes and re.search(r"chap|heading|title", classes):
+        return True
+    return bool(
+        re.fullmatch(rf"(?:{_chapter_words(lang)})(?:[\s.]*(?:\d+|[ivxlc]+))?[.:]?", text, re.IGNORECASE)
+    )
+
+
+def _is_running_text_number(block: dict, anchor: dict, lang: str) -> bool:
+    """Whether a linked number belongs to its sentence: "see chapter 2"."""
+    position = _anchor_position_in_block(block, anchor)
+    number = str(anchor.get("content") or "").strip()
+    if position is None or not (number.isalnum() and is_note_marker(number)):
+        return False
+    return bool(re.search(
+        rf"(?<!\w)(?:{_chapter_words(lang)}|chapters|sections|parts|pages?|figures?|fig|tables?|notes?)\.?\s+$",
+        str(block.get("text") or "")[:position],
+        re.IGNORECASE,
+    ))
+
+
+def _opens_block(block: dict, anchor: dict) -> bool:
+    position = _anchor_position_in_block(block, anchor)
+    if position is None:
+        return False
+    before = str(block.get("text") or "")[:position].removeprefix("[[Chapter]]")
+    return not before.strip(f" \t\n{_MARKER_OPENING}")
+
+
+def _leads_to_notes_file(doc_href: str, anchor: dict) -> bool:
+    """Whether a link goes from the text to a file that is named for its notes."""
+    own_file = os.path.basename(doc_href).lower()
+    target_file = os.path.basename(str(anchor.get("href") or "").partition("#")[0]).lower()
+    return bool(
+        target_file
+        and target_file != own_file
+        and re.search(NOTES_FILE_PATTERN, target_file)
+        and not re.search(NOTES_FILE_PATTERN, own_file)
+    )
+
+
+def _links_back(doc_href: str, block: dict, anchor: dict, target: list[dict]) -> bool:
+    """Whether this link stands in a note and leads back to the text.
+
+    A note opens with its number, and the number often links to the sentence
+    it belongs to. Taking that sentence for a note would move or delete it.
+    """
+    if not _opens_block(block, anchor):
+        return False
+    own_ids = {str(block.get("id") or ""), *map(str, block.get("nested_ids") or [])} - {""}
+    own_ids.update(str(part["id"]) for part in block.get("parts", []) if part.get("id"))
+    own_file = os.path.basename(doc_href).lower()
+    for other in target:
+        for part in other.get("parts", []):
+            target_file, _, fragment = str(part.get("href") or "").partition("#")
+            if (
+                unquote(fragment) in own_ids
+                and os.path.basename(target_file).lower() in {"", own_file}
+            ):
+                # In the text the number follows a word. A note opens with it, or
+                # ends with an arrow or "Back".
+                return (
+                    is_note_marker(part.get("content") or "") or _has_noteref_semantics(part)
+                ) and not _opens_block(other, part)
+    if _has_noteref_semantics(anchor) or _leads_to_notes_file(doc_href, anchor):
+        return False
+    # Nothing leads back. The target is a note only if it repeats the number.
+    note_text = " ".join(str(other.get("text") or "").strip() for other in target).strip()
+    marker = str(anchor.get("content") or "")
+    return strip_note_label(note_text, marker) == note_text
+
+
+def _emptied_note_headings(doc_href: str, blocks: list[dict], consumed: set[tuple[str, int]]) -> set[int]:
+    """Find "Notes" headings, with their subheadings, when every note has moved."""
+    def level(block: dict) -> int:
+        tag = str(block.get("tag") or "").lower()
+        return int(tag[1]) if tag in HEADING_TAGS else 7
+
+    emptied: set[int] = set()
+    for start, block in enumerate(blocks):
+        text = str(block.get("text") or "").removeprefix("[[Chapter]]").strip()
+        if not _NOTES_HEADING_RE.fullmatch(text):
+            continue
+        subheadings = [start]
+        moved = 0
+        for position in range(start + 1, len(blocks)):
+            following = blocks[position]
+            if (doc_href, following["block_index"]) in consumed:
+                moved += 1
+            elif level(following) < 7:
+                if level(following) <= level(block):
+                    break
+                subheadings.append(position)
+            elif str(following.get("text") or "").strip():
+                moved = 0
+                break
+        if moved:
+            emptied.update(subheadings)
+    return emptied
+
+
 def reposition_footnotes_in_document(
     doc_href: str,
     blocks: list[dict],
@@ -606,26 +938,31 @@ def reposition_footnotes_in_document(
     If filter_citations is True, bibliographic citation references are stripped (skipped) deterministically.
     """
     index = document_index or NoteDocumentIndex(parsed_documents)
-    cleaned_lines = []
+    cleaned_lines: list[str] = []
+    line_of_block: dict[int, int] = {}
+    line_of_index: dict[int, int] = {}
     
-    for block in blocks:
+    for position, block in enumerate(blocks):
         block_idx = block["block_index"]
         if (doc_href, block_idx) in repositioned_block_ids:
             continue
-            
+
+        line_of_block[position] = line_of_index[block_idx] = len(cleaned_lines)
         parts = block.get("parts", [])
         
         # Filter anchors to reject backlinks and cross-references (xref)
         anchors = []
         for p in parts:
             if p["type"] == "anchor" and is_footnote_ref(p, detected_lang):
-                cls_val = (p.get("class") or "").lower()
-                id_val = (p.get("id") or "").lower()
-                if "xref" in cls_val or "reference" in cls_val or "xref" in id_val:
+                if _is_cross_reference(p):
                     continue
                 href_val = p.get("href", "")
                 frag_val = href_val.split("#")[-1] if "#" in href_val else ""
                 if is_backlink_fragment(frag_val):
+                    continue
+                if not _has_noteref_semantics(p) and _is_running_text_number(
+                    block, p, detected_lang
+                ):
                     continue
                 anchors.append(p)
         
@@ -636,7 +973,7 @@ def reposition_footnotes_in_document(
         plain_text = block["text"]
         
         # Resolve target footnote blocks
-        resolved_footnotes = []
+        resolved_footnotes: list[tuple[dict, str | None]] = []
         for anchor in anchors:
             href = anchor.get("href", "")
             target_file_rel, frag_id = href.split("#", 1) if "#" in href else (href, "")
@@ -663,6 +1000,7 @@ def reposition_footnotes_in_document(
                     target_block_text, consumed_idxs = get_footnote_text_multi_block(
                         target_doc["blocks"],
                         block_idx_target,
+                        among_text=matched_doc_key == doc_href,
                     )
                     target_block = {
                         "text": target_block_text,
@@ -682,84 +1020,116 @@ def reposition_footnotes_in_document(
                         consumed_idxs = [fallback["block_index"]]
                         target_doc_key_resolved = fallback["href"]
                         
-            if target_block:
-                fn_text = clean_footnote_text(target_block["text"])
-                if fn_text and not remove_footnotes:
-                    # Apply bibliographic citation filter
-                    if filter_citations:
-                        res = classify_footnote_improved(fn_text, detected_lang)
-                        if res["class"] == "reference":
-                            # Consume the blocks anyway to prevent backlink loops, but do not inject them
-                            for c_idx in consumed_idxs:
-                                repositioned_block_ids.add((target_doc_key_resolved, c_idx))
-                            continue
-                            
-                    resolved_footnotes.append((anchor, fn_text))
-                    for c_idx in consumed_idxs:
-                        repositioned_block_ids.add((target_doc_key_resolved, c_idx))
+            if target_block is None:
+                continue
+            note_blocks = [
+                parsed_documents[target_doc_key_resolved]["blocks"][c_idx] for c_idx in consumed_idxs
+            ]
+            lines_read = [
+                line_of_index[c_idx] for c_idx in consumed_idxs
+                if target_doc_key_resolved == doc_href and c_idx in line_of_index
+            ]
+            if (
+                # A note does not hold its own marker.
+                (target_doc_key_resolved == doc_href and block_idx in consumed_idxs)
+                # The start of a chapter or a section is never a note, unless
+                # the book itself calls it one.
+                or (_holds_heading(note_blocks) and not _has_noteref_semantics(anchor))
+                or (
+                    any(_opens_chapter(note_block, detected_lang) for note_block in note_blocks)
+                    and not _has_noteref_semantics(anchor)
+                )
+                or _links_back(doc_href, block, anchor, note_blocks)
+                # Text that came before is a note only if the book says so.
+                or (lines_read and not _has_noteref_semantics(anchor))
+            ):
+                continue
+            marker = str(anchor.get("content") or "").strip()
+            note_text = str(target_block["text"])
+            for note_block in note_blocks:
+                heading = str(note_block.get("text") or "").strip()
+                if str(note_block.get("tag") or "").lower() in HEADING_TAGS and (
+                    _NOTES_GROUP_RE.fullmatch(heading)
+                ):
+                    note_text = note_text.removeprefix(heading).lstrip()
+            fn_text: str | None = clean_footnote_text(note_text, marker)
+            if not fn_text:
+                continue
+            for c_idx in consumed_idxs:
+                repositioned_block_ids.add((target_doc_key_resolved, c_idx))
+            for line in lines_read:
+                cleaned_lines[line] = ""
+            if remove_footnotes or (
+                filter_citations
+                and classify_footnote_improved(fn_text, detected_lang)["class"] == "reference"
+            ):
+                # The note goes, and its marker with it.
+                fn_text = None
+            resolved_footnotes.append((anchor, fn_text))
                     
         if not resolved_footnotes:
             cleaned_lines.append(plain_text)
             continue
-            
-        # Split block text into sentences and map footnote text blocks to them
-        sentences = split_sentences_regex(plain_text)
-        sentence_footnotes = collections.defaultdict(list)
-        
+
+        # Take the markers out of the text and remember where they stood.
+        spans = []
+        notes_with_place: list[tuple[int, str | None]] = []
+        unplaced: list[tuple[str, int, str]] = []
         search_start = 0
         for anchor, fn_text in resolved_footnotes:
-            anchor_content = anchor.get("content", "").strip()
-            if not anchor_content:
-                sentence_footnotes[len(sentences) - 1].append(fn_text)
+            anchor_content = re.sub(r"\s+", " ", anchor.get("content", "")).strip()
+            part_position = _anchor_position_in_block(block, anchor) if anchor_content else None
+            if part_position is not None:
+                part_position = plain_text.find(anchor_content, part_position)
+            if part_position is not None and part_position >= 0 and is_note_marker(anchor_content):
+                spans.append((part_position, part_position + len(anchor_content)))
+                notes_with_place.append((len(spans) - 1, fn_text))
+                search_start = spans[-1][1]
                 continue
-                
-            part_position = _anchor_position_in_block(block, anchor)
-            pos = (
-                part_position if part_position is not None
-                else plain_text.find(anchor_content, search_start)
+            found = part_position if part_position is not None else (
+                plain_text.find(anchor_content, search_start) if anchor_content else -1
             )
-            if pos == -1:
-                clean_content = re.sub(r'\D+', '', anchor_content)
-                if clean_content:
-                    pos = plain_text.find(clean_content, search_start)
-                    
-            if pos == -1:
-                sentence_footnotes[len(sentences) - 1].append(fn_text)
+            if fn_text is not None:
+                unplaced.append((anchor_content if found >= 0 else "", found, fn_text))
+
+        marked_text = plain_text
+        plain_text, marker_positions = _cut_markers(marked_text, spans)
+        placed = [
+            (marker_positions[span_index], fn_text)
+            for span_index, fn_text in notes_with_place
+            if fn_text is not None
+        ]
+        for anchor_content, found, fn_text in unplaced:
+            if found < 0:
+                placed.append((len(plain_text), fn_text))
                 continue
-                
-            search_start = pos + len(anchor_content)
-            
-            # Find the matching sentence index
-            curr_len = 0
-            found_idx = len(sentences) - 1
-            for s_idx, s in enumerate(sentences):
-                s_pos = plain_text.find(s, curr_len)
-                if s_pos != -1:
-                    s_end = s_pos + len(s)
-                    if s_pos <= pos <= s_end:
-                        found_idx = s_idx
-                        curr_len = s_end
-                        break
-                    curr_len = s_end
-            
-            sentence_footnotes[found_idx].append(fn_text)
-            
-        # Rebuild the sentences with inline footnotes
-        final_sentences = []
-        source_cursor = 0
-        for s_idx, s in enumerate(sentences):
-            source_position = plain_text.find(s, source_cursor)
-            if source_position >= source_cursor:
-                final_sentences.append(plain_text[source_cursor:source_position])
-                source_cursor = source_position + len(s)
-            final_sentences.append(s)
-            if s_idx in sentence_footnotes:
-                for fn in sentence_footnotes[s_idx]:
-                    final_sentences.append(f" [Footnote: {fn}]")
-        final_sentences.append(plain_text[source_cursor:])
-                    
-        cleaned_lines.append("".join(final_sentences))
-        
+            # A link on words keeps its text; allow for the markers cut before it.
+            shortened, _positions = _cut_markers(
+                marked_text[:found], [span for span in spans if span[1] <= found]
+            )
+            placed.append((min(len(plain_text), len(shortened) + len(anchor_content)), fn_text))
+        placed.sort(key=lambda item: item[0])
+
+        # Insert every note behind the sentence it belongs to
+        sentence_ends = []
+        cursor = 0
+        for sentence in split_sentences_regex(plain_text):
+            cursor = plain_text.index(sentence, cursor) + len(sentence)
+            sentence_ends.append(cursor)
+        rebuilt = ""
+        cursor = 0
+        for place, fn_text in placed:
+            end = next((value for value in sentence_ends if value >= place), len(plain_text))
+            rebuilt += plain_text[cursor:end] + f" [Footnote: {fn_text}]"
+            cursor = end
+        rest = plain_text[cursor:]
+        if placed and rest and not rest[0].isspace():
+            rest = " " + rest
+        cleaned_lines.append((rebuilt + rest).strip())
+
+    for position in _emptied_note_headings(doc_href, blocks, repositioned_block_ids):
+        if position in line_of_block:
+            cleaned_lines[line_of_block[position]] = ""
     return cleaned_lines
 
 def _looks_like_dedicated_note_document(parsed_doc: dict | None) -> bool:
