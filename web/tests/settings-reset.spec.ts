@@ -49,7 +49,11 @@ async function typeNegativeLevel(
   field: Locator,
   browserName: string
 ) {
-  await field.focus();
+  // The project page takes no input until it has loaded.
+  await expect(async () => {
+    await field.focus();
+    await expect(field).toBeFocused({ timeout: 250 });
+  }).toPass();
   await page.keyboard.press('ControlOrMeta+a');
   if (browserName === 'firefox') {
     await field.fill('');

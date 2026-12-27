@@ -91,18 +91,18 @@ def test_api_core_is_the_only_direct_network_gateway():
 def test_api_core_assigns_idempotency_keys_to_mutations():
     core = source(API_CORE)
     assert "headers.has('Idempotency-Key')" in core
-    assert "headers.set('Idempotency-Key', createIdempotencyKey())" in core
+    assert "headers.set('Idempotency-Key', createId())" in core
     assert "globalThis.crypto.randomUUID()" in core
-    # UUIDs also identify draft characters. Client adapters must leave key
-    # creation to the core, while explicit retry keys remain valid.
-    for path in frontend_sources():
-        if path != API_CORE:
-            assert "createIdempotencyKey(" not in source(path), path
-    assert all(
-        "randomUUID(" not in source(path)
-        for path in API_CLIENTS
-        if path != API_CORE
-    )
+    # createId also names draft characters and explicit retries. The adapters
+    # leave key creation to the core, and nothing calls randomUUID itself: a
+    # browser that opens Pandrator over plain HTTP does not have it.
+    assert all("createId(" not in source(path) for path in API_CLIENTS if path != API_CORE)
+    offenders = [
+        path.relative_to(ROOT).as_posix()
+        for path in frontend_sources()
+        if path != API_CORE and "randomUUID(" in source(path)
+    ]
+    assert offenders == []
 
 
 def test_legacy_catch_all_api_client_cannot_return():
