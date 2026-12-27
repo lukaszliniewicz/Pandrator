@@ -12,6 +12,7 @@ import stat
 import sys
 import tempfile
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +24,7 @@ from ._version import __version__
 from .auth import protect_path
 from .context import WorkspaceLayout
 from .errors import ManagerError
+from .file_lock import FileLock
 
 LAUNCHER_METADATA_NAME = "launcher.json"
 
@@ -32,6 +34,8 @@ _REPLACED_SUFFIX = ".old"
 LAUNCHER_SCHEMA_VERSION = 1
 
 MAXIMUM_LAUNCHER_BYTES = 512 * 1024 * 1024
+
+_LAUNCHER_LOCK_SECONDS = 60.0
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -260,6 +264,16 @@ def install_stable_launcher(
     launcher.
     """
 
+    runtime = _install_launcher(layout, source, newer_than_recorded=False)
+    assert runtime is not None
+    return runtime
+
+
+def _install_launcher(
+    layout: WorkspaceLayout, source: Path | None, *, newer_than_recorded: bool
+) -> LauncherRuntime | None:
+    """Install this launcher; None when a newer or equal one is recorded."""
+
     if source is None:
         if not bool(getattr(sys, "frozen", False)):
             raise ManagerError(
@@ -287,8 +301,76 @@ def install_stable_launcher(
     layout.bin.mkdir(parents=True, exist_ok=True, mode=0o700)
     _require_real_directory(layout.bin)
     protect_path(layout.bin, directory=True)
+    with _launcher_lock(layout):
+        if newer_than_recorded and not _newer_than(
+            __version__, _recorded_version(layout) or __version__
+        ):
+            return None
+        _discard_replaced_launchers(stable_launcher_path(layout))
+        with _previous_launcher_kept(layout, size=size, digest=source_digest):
+            return _put_launcher(
+                layout, selected_source, size=size, source_digest=source_digest
+            )
+
+
+@contextlib.contextmanager
+def _launcher_lock(layout: WorkspaceLayout) -> Iterator[None]:
+    """One setup or Manager at a time changes the launcher and its record."""
+
+    lock = FileLock(layout.bin / ".launcher.lock")
+    if not lock.acquire(timeout=_LAUNCHER_LOCK_SECONDS):
+        raise ManagerError(
+            "stable_launcher_busy",
+            "Another Pandrator is installing its launcher. Try again in a minute.",
+            {"path": str(lock.path)},
+            409,
+        )
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+@contextlib.contextmanager
+def _previous_launcher_kept(
+    layout: WorkspaceLayout, *, size: int, digest: str
+) -> Iterator[None]:
+    """Put the launcher and its record back when installing another one fails.
+
+    The two are valid only together: the uninstall refuses a launcher that
+    does not match its record. One that a setup without this lock, of 0.9.38
+    or older, has put there meanwhile stays.
+    """
+
     destination = stable_launcher_path(layout)
-    _discard_replaced_launchers(destination)
+    metadata = launcher_metadata_path(layout)
+    if not destination.is_file() or not metadata.is_file():
+        yield
+        return
+    record = metadata.read_bytes()
+    kept = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}{_REPLACED_SUFFIX}")
+    try:
+        os.link(destination, kept)
+    except OSError:
+        shutil.copy2(destination, kept)
+    try:
+        yield
+    except BaseException:
+        with contextlib.suppress(OSError):
+            if _is_same_launcher(destination, size=size, digest=digest):
+                _replace_launcher(kept, destination)
+                metadata.write_bytes(record)
+        raise
+    finally:
+        # Windows keeps it while it runs; a later install deletes it.
+        with contextlib.suppress(OSError):
+            kept.unlink()
+
+
+def _put_launcher(
+    layout: WorkspaceLayout, selected_source: Path, *, size: int, source_digest: str
+) -> LauncherRuntime:
+    destination = stable_launcher_path(layout)
     if destination.resolve(strict=False) != selected_source and not _is_same_launcher(
         destination, size=size, digest=source_digest
     ):
@@ -333,6 +415,16 @@ def install_stable_launcher(
     return runtime
 
 
+def _recorded_version(layout: WorkspaceLayout) -> str | None:
+    """The version in the launcher's record, whether or not the launcher fits it."""
+
+    try:
+        record = json.loads(launcher_metadata_path(layout).read_text(encoding="utf-8"))
+        return str(record["manager_version"]) or None
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
 def _newer_than(version: str, recorded: str) -> bool:
     try:
         return Version(version) > Version(recorded)
@@ -350,24 +442,20 @@ def refresh_stable_launcher(
     Only the setup command installed the launcher, so an update made inside
     the Manager left the first one in place. That one runs the uninstall and
     the next update, and fixes in those reach people only after a new
-    download is opened. A Manager starts this check, and it never replaces a
-    launcher recorded by a newer one. Nothing is installed when no launcher
-    was installed before, or when this is not a packaged Manager. A launcher
-    that cannot be replaced (Windows keeps a running one) stays, and the start
-    goes on.
+    download is opened. It never replaces a launcher recorded by a newer
+    Manager. Nothing is installed when no launcher was installed before, or
+    when this is not a packaged Manager. A launcher that a crash left without
+    its own record is put right, because the record still names the older
+    version. When a launcher cannot be replaced, the start goes on.
     """
 
     if source is None and not bool(getattr(sys, "frozen", False)):
         return None
     try:
-        recorded = installed_launcher(layout)
-        if (
-            recorded is None
-            or recorded.version is None
-            or not _newer_than(__version__, recorded.version)
-        ):
+        recorded = _recorded_version(layout)
+        if recorded is None or not _newer_than(__version__, recorded):
             return None
-        return install_stable_launcher(layout, source=source)
+        return _install_launcher(layout, source, newer_than_recorded=True)
     except (OSError, RuntimeError, ManagerError) as error:
         _LOGGER.warning("The stable launcher could not be refreshed: %s", error)
         return None

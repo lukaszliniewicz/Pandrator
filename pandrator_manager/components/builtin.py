@@ -292,6 +292,17 @@ class MarkerComponentDriver:
                 desired,
                 inspection,
             )
+        return self._install_tasks(context, definition, desired, inspection, repair=False)
+
+    def _install_tasks(
+        self,
+        context: ManagerContext,
+        definition: ComponentDefinition,
+        desired: DesiredComponentState,
+        inspection: ComponentInspection,
+        *,
+        repair: bool,
+    ) -> tuple[TaskSpec, ...]:
         resolved = self.resolve(context, definition, desired)
         stage = self._task(
             definition,
@@ -302,7 +313,7 @@ class MarkerComponentDriver:
                 "repo_url": definition.repo_url,
                 "source_revision": definition.source_revision,
                 "resolved": resolved.model_dump(mode="json"),
-                **self._release_inputs(context, definition, inspection, repair=False),
+                **self._release_inputs(context, definition, inspection, repair=repair),
             },
             expected_outputs=definition.owned_paths,
         )
@@ -354,20 +365,12 @@ class MarkerComponentDriver:
         desired: DesiredComponentState,
         inspection: ComponentInspection,
     ) -> tuple[TaskSpec, ...]:
-        tasks = self._plan_replacement(
+        return self._plan_replacement(
             context,
             definition,
             desired,
             inspection,
-        )
-        if definition.id != "pandrator":
-            return tasks
-        release = self._release_inputs(context, definition, inspection, repair=True)
-        return tuple(
-            task.model_copy(update={"inputs": {**task.inputs, **release}})
-            if task.kind == "stage_component"
-            else task
-            for task in tasks
+            repair=definition.id == "pandrator",
         )
 
     @staticmethod
@@ -447,8 +450,15 @@ class MarkerComponentDriver:
         definition: ComponentDefinition,
         desired: DesiredComponentState,
         inspection: ComponentInspection,
+        *,
+        repair: bool = False,
     ) -> tuple[TaskSpec, ...]:
-        install = self.plan_install(context, definition, desired, inspection)
+        # Only Pandrator repairs to another version than it installs.
+        install = (
+            self._install_tasks(context, definition, desired, inspection, repair=True)
+            if repair
+            else self.plan_install(context, definition, desired, inspection)
+        )
         if not definition.service_key:
             return install
         stop = self._task(

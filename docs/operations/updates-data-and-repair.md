@@ -145,7 +145,10 @@ Use Manager for component updates. The source installer provides installation
 and signed-wheel lifecycle commands.
 
 The source installer CLI (`python -m pandrator_installer.lifecycle`) has no
-uninstall command: remove an installation from the Manager. Source installation
+uninstall command: remove an installation from the Manager. The Manager removes
+what it installed. It leaves a source checkout it does not own, such as a
+`Pandrator` folder from before the Manager, so stop that Pandrator, copy what you
+want to keep, and delete the folder yourself. Source installation
 requires the app and backend services to be stopped, including when adding
 components to an existing installation. If runtime metadata cannot establish
 that they have stopped, installation refuses until that uncertainty is resolved.

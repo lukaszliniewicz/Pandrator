@@ -129,6 +129,15 @@ class ComponentSourceTasks:
         target.parent.mkdir(parents=True, exist_ok=True)
         # A release tag needs only its own commit, not the history.
         self._clone_source(execution, definition, partial, release_tag=release_tag)
+        if release_tag and not kept_revision and self._head_object(partial) != release_object:
+            shutil.rmtree(partial, ignore_errors=True)
+            raise ManagerError(
+                "release_changed",
+                f"{release_tag} was published again while this was being prepared. "
+                "Nothing was changed. Start once more to get the new state.",
+                {"release_tag": release_tag},
+                409,
+            )
         if kept_revision and not _same_commit(self._revision(partial), kept_revision):
             # Installed between two releases, by a Manager that took the newest
             # state of the project. The history has that commit.

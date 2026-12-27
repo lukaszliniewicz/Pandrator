@@ -1,6 +1,8 @@
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -18,8 +20,13 @@ from pandrator_manager.application import create_application
 from pandrator_manager.client import ManagerClient, ProductUninstalled
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.errors import ManagerError
+from pandrator_manager.file_lock import FileLock
 from pandrator_manager.launcher import install_stable_launcher
-from pandrator_manager.legacy_data import reconcile_legacy_data
+from pandrator_manager.legacy_data import (
+    legacy_data_inventory,
+    legacy_item_copied,
+    reconcile_legacy_data,
+)
 from pandrator_manager.models import (
     DesiredComponentState,
     HealthResult,
@@ -32,7 +39,6 @@ from pandrator_manager.models import (
 from pandrator_manager.operations import OperationEngine
 from pandrator_manager.operations.contracts import OperationTaskContext
 from pandrator_manager.operations.handlers import FilesystemTaskHandler
-from pandrator_manager.releases.handoff import _acquire_handoff_lock
 from pandrator_manager.state import ManagerStore
 from pandrator_manager.supervisor import ProcessSupervisor
 from pandrator_manager.uninstall import (
@@ -1043,12 +1049,12 @@ class ManagerUninstallTests(unittest.TestCase):
             self._plan(purge_data=True, export_data=export)
         )
         lock = uninstall_module._uninstall_lock_path(self.layout, operation.id)
-        first = _acquire_handoff_lock(lock)
-        self.assertIsNotNone(first)
+        first = FileLock(lock)
+        self.assertTrue(first.acquire())
         try:
-            with mock.patch.object(
-                uninstall_module,
-                "_wait_for_old_manager",
+            with (
+                mock.patch.object(uninstall_module, "_wait_for_old_manager"),
+                mock.patch.object(uninstall_module, "_LOCK_SECONDS", 0),
             ):
                 second = uninstall_module.run_uninstall_handoff(
                     self.layout.workspace,
@@ -1066,8 +1072,7 @@ class ManagerUninstallTests(unittest.TestCase):
             )
             self.assertEqual(pending_uninstalls(self.layout), (operation.id,))
         finally:
-            os.close(first)
-            lock.unlink()
+            first.release()
         with mock.patch.object(
             uninstall_module,
             "_wait_for_old_manager",
@@ -1089,10 +1094,20 @@ class ManagerUninstallTests(unittest.TestCase):
     def test_lock_left_by_a_dead_helper_does_not_block_the_uninstall(self):
         operation = self._pending_operation(self._plan())
         lock = uninstall_module._uninstall_lock_path(self.layout, operation.id)
-        lock.write_text(
-            json.dumps({"pid": 2**31 - 2, "create_time": 1.0}),
-            encoding="ascii",
+        dead = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import os, sys; from pathlib import Path;"
+                "from pandrator_manager.file_lock import FileLock;"
+                "assert FileLock(Path(sys.argv[1])).acquire(); os._exit(0)",
+                str(lock),
+            ],
+            check=False,
         )
+        self.assertEqual(dead.returncode, 0)
+        self.assertTrue(lock.exists())
+        self.assertFalse(uninstall_module.uninstall_helper_running(self.layout, operation.id))
         with mock.patch.object(
             uninstall_module,
             "_wait_for_old_manager",
@@ -1113,7 +1128,7 @@ class ManagerUninstallTests(unittest.TestCase):
             self.layout,
             operation.id,
         )
-        held: list[int] = []
+        held = FileLock(lock)
         polls = 0
 
         def helper_poll() -> int:
@@ -1122,9 +1137,7 @@ class ManagerUninstallTests(unittest.TestCase):
             if polls == 1:
                 # Another helper takes the lock first; the one the client
                 # started exits without doing any work.
-                descriptor = _acquire_handoff_lock(lock)
-                assert descriptor is not None
-                held.append(descriptor)
+                assert held.acquire()
             if polls == 3:
                 # The working helper writes its status before it lets go.
                 uninstall_module._write_status(
@@ -1140,8 +1153,7 @@ class ManagerUninstallTests(unittest.TestCase):
                         "finished_at": "2026-12-27T10:00:00+00:00",
                     },
                 )
-                os.close(held.pop())
-                lock.unlink()
+                held.release()
             return 0
 
         helper = mock.Mock()
@@ -1332,6 +1344,32 @@ class ManagerUninstallTests(unittest.TestCase):
             ).exists()
         )
         clear_uninstall_status(self.layout, operation.id)
+
+    def _legacy_models(self):
+        return next(
+            item
+            for item in legacy_data_inventory(self.layout).items
+            if item.source.name == "xtts_models"
+        )
+
+    def test_a_model_trained_further_counts_as_copied_once_both_are_kept(self):
+        xtts = self._import_legacy_xtts_with_voices()
+        self.assertTrue(legacy_item_copied(self.layout, self._legacy_models()))
+        (xtts / "xtts_models" / "MyVoice" / "model.pth").write_bytes(b"trained further")
+        self.assertFalse(legacy_item_copied(self.layout, self._legacy_models()))
+        reconcile_legacy_data(self.layout)
+        self.assertTrue(legacy_item_copied(self.layout, self._legacy_models()))
+        kept = self.layout.data / "models" / "xtts" / "MyVoice" / "model.pth"
+        self.assertEqual(kept.read_bytes(), b"hours of training")
+
+    @unittest.skipIf(os.name == "nt", "Links need a privilege on Windows")
+    def test_a_link_back_to_the_old_model_is_no_copy(self):
+        xtts = self._import_legacy_xtts_with_voices()
+        copied = self.layout.data / "models" / "xtts" / "MyVoice"
+        (copied / "model.pth").unlink()
+        copied.rmdir()
+        copied.symlink_to(xtts / "xtts_models" / "MyVoice", target_is_directory=True)
+        self.assertFalse(legacy_item_copied(self.layout, self._legacy_models()))
 
     def test_removing_xtts_of_an_import_waits_until_its_models_are_copied(self):
         xtts = self._import_legacy_xtts_with_voices()
@@ -1592,7 +1630,7 @@ class ManagerUninstallTests(unittest.TestCase):
         failure = read_uninstall_status(self.layout, operation.id)
         assert failure is not None
         self.assertEqual(failure["status"], "failed")
-        self.assertIn(str(export), failure["error"])
+        self.assertIn(str(export.resolve()), failure["error"])
         failed = self.application.store.get_operation(operation.id)
         self.assertEqual(failed.state, OperationState.FAILED)
         restored_service = {

@@ -391,14 +391,21 @@ def _item_files(item: LegacyDataItem) -> list[tuple[Path, Path]]:
 
 
 def legacy_item_copied(layout: WorkspaceLayout, item: LegacyDataItem) -> bool:
-    """True when every file of ``item`` already has an equal copy in ``layout.data``."""
+    """True when every file of ``item`` already has an equal copy in ``layout.data``.
 
-    destination = item.destination.resolve(strict=False)
-    if not layout.contains(layout.data, destination):
-        return False
+    A file that changed after the first import has its copy among the
+    conflicts. A link in the data folder that leads out of it is no copy.
+    """
+
     for source, relative in _item_files(item):
-        copy = destination if item.source.is_file() else destination / relative
-        if not copy.is_file() or not _same_file(source, copy):
+        copy = item.destination if item.source.is_file() else item.destination / relative
+        if not any(
+            layout.contains(layout.data, kept) and kept.is_file() and _same_file(source, kept)
+            for kept in (
+                copy.resolve(strict=False),
+                _conflict_destination(layout, item, relative, source).resolve(strict=False),
+            )
+        ):
             return False
     return True
 

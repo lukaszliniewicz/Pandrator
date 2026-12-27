@@ -352,6 +352,33 @@ class ReleasedSourceTests(unittest.TestCase):
     def test_repair_without_a_readable_version_brings_back_its_commit(self):
         self._assert_repair_brings_back_the_commit(None)
 
+    def test_repair_needs_no_release_when_the_history_has_the_commit(self):
+        porcelain.tag_delete(str(self.repository), b"v.0.21.0")
+        plan_task = self._stage_for(
+            self.driver.plan_repair, version="0.21.0", revision=self.unreleased
+        )
+        self.assertIsNone(plan_task.inputs["release_tag"])
+        self.assertEqual(plan_task.inputs["keep_installed_revision"], self.unreleased)
+
+    def test_a_release_published_again_after_planning_is_not_installed(self):
+        plan = self.application.plan(
+            kind=OperationKind.INSTALL,
+            desired={"pandrator": DesiredComponentState()},
+        )
+        porcelain.tag_delete(str(self.repository), b"v.0.21.0")
+        porcelain.tag_create(
+            str(self.repository),
+            b"v.0.21.0",
+            author=_AUTHOR,
+            message=b"Pandrator 0.21.0 once more",
+            annotated=True,
+            objectish=self.unreleased.encode(),
+        )
+        with self.assertRaises(ManagerError) as caught:
+            self._execute(plan, self._stage_task(plan.tasks))
+        self.assertEqual(caught.exception.code, "release_changed")
+        self.assertEqual(list(self.application.context.layout.staging.rglob("marker.txt")), [])
+
     def test_repair_refuses_when_the_installed_commit_is_gone(self):
         with self.assertRaises(ManagerError) as caught:
             self._plan_and_stage(self.driver.plan_repair, version="0.21.0", revision="1" * 40)
@@ -398,7 +425,7 @@ class ReleasedSourceTests(unittest.TestCase):
         # A folder an earlier Manager left under this operation: a full clone of main.
         target = self.application.context.layout.staging / operation.id / "pandrator" / "source"
         target.parent.mkdir(parents=True)
-        porcelain.clone(str(self.repository), str(target), checkout=True)
+        porcelain.clone(str(self.repository), str(target), checkout=True).close()
         self.assertEqual((target / "marker.txt").read_text(), "unreleased")
 
         _operation, result = self._execute(plan, stage, operation)
@@ -455,11 +482,21 @@ class ReleasedSourceTests(unittest.TestCase):
 
     def test_update_check_does_not_wait_again_for_a_stalled_lookup(self):
         stalled = threading.Event()
-        self.addCleanup(stalled.set)
+
+        def end_the_lookup():
+            stalled.set()
+            for thread in threading.enumerate():
+                if thread in started_here:
+                    thread.join(20)
+
+        self.addCleanup(end_the_lookup)
 
         def hang():
+            started_here.add(threading.current_thread())
             stalled.wait(60)
             return None
+
+        started_here: set[threading.Thread] = set()
 
         check = updates.UpdateCheck(
             self.application.context,

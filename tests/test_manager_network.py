@@ -561,6 +561,23 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
         )
         self.assertEqual({PANDRATOR_API_SERVICE}, self.supervisor.running)
 
+    def test_an_mcp_that_does_not_start_again_undoes_the_change(self):
+        running = {PANDRATOR_API_SERVICE, *PANDRATOR_WORKER_SERVICES, PANDRATOR_MCP_SERVICE}
+        real_start = _FakeSupervisor.start
+        failures = [RuntimeError("the port is taken")]
+
+        def start(supervisor, service_id, cancellation=None):
+            if service_id == PANDRATOR_MCP_SERVICE and failures:
+                raise failures.pop()
+            real_start(supervisor, service_id, cancellation)
+
+        with mock.patch.object(_FakeSupervisor, "start", start):
+            response = self._change(running)
+
+        self.assertEqual(409, response.status_code)
+        self.assertIn("the port is taken", response.get_data(as_text=True))
+        self.assertEqual(running, self.supervisor.running)
+
     def test_failed_change_starts_again_what_was_running_on_the_old_access(self):
         real_save = api_module.save_network_configuration
         attempts = []

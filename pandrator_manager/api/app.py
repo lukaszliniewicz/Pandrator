@@ -1728,14 +1728,20 @@ def create_api(
         ]
 
     def start_again(service_ids: list[str]) -> None:
-        """Start again exactly the services a network change stopped."""
+        """Start again the services a network change stopped, or say which failed.
+
+        A service brings along what it needs, as with every other start. MCP
+        is optional when Pandrator starts, but not here: it was running.
+        """
 
         for service_id in service_ids:
-            if service_id == PANDRATOR_MCP_SERVICE:
-                start_mcp_if_available(stoppable=False)
-                continue
             try:
-                start_directly(service_id, stoppable=False)
+                if service_id == PANDRATOR_MCP_SERVICE:
+                    problem = start_mcp_if_available(stoppable=False)
+                    if problem:
+                        raise RuntimeError(problem)
+                else:
+                    start_directly(service_id, stoppable=False)
             except Exception as error:
                 raise ManagerError(
                     "application_start_failed",

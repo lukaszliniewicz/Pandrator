@@ -35,6 +35,7 @@ from .autostart import autostart_adapter
 from .context import WorkspaceLayout
 from .errors import ManagerError
 from .failures import explain_uninstall
+from .file_lock import FileLock, is_locked
 from .launcher_runtime import (
     current_runtime_executable,
     external_cleanup_runtime,
@@ -55,13 +56,15 @@ from .processes.identity import (
     IdentityMismatch,
     validate_identity,
 )
-from .releases.handoff import _acquire_handoff_lock
 from .releases.slots import _atomic_json
 from .releases.trust import canonical_json
 from .state import ManagerStore
 from .tray_autostart import configure_tray_autostart
 
 _CONTROL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
+_LOCK_SECONDS = 2.0
 
 
 class _DetachedProcessOptions(TypedDict, total=False):
@@ -253,18 +256,9 @@ def _uninstall_lock_path(layout: WorkspaceLayout, operation_id: str) -> Path:
 
 
 def uninstall_helper_running(layout: WorkspaceLayout, operation_id: str) -> bool:
-    """Whether a live helper holds this uninstall's lock. Reads only."""
+    """Whether a live helper holds this uninstall's lock."""
 
-    try:
-        owner = json.loads(
-            _uninstall_lock_path(layout, operation_id).read_text(encoding="ascii")
-        )
-        process = psutil.Process(int(owner["pid"]))
-        return abs(process.create_time() - float(owner["create_time"])) <= 0.01
-    except psutil.AccessDenied:
-        return True
-    except (OSError, KeyError, TypeError, ValueError, psutil.Error):
-        return False
+    return is_locked(_uninstall_lock_path(layout, operation_id))
 
 
 def _cleanup_launcher_path(
@@ -1212,9 +1206,9 @@ def run_uninstall_handoff(
     layout = WorkspaceLayout.from_value(workspace)
     operation_id = _validated_operation_id(operation_id)
     _safe_control_root(layout)
-    lock_path = _uninstall_lock_path(layout, operation_id)
-    lock_descriptor = _acquire_handoff_lock(lock_path)
-    if lock_descriptor is None:
+    lock = FileLock(_uninstall_lock_path(layout, operation_id))
+    # A client that asks whether a helper works holds the lock for a moment.
+    if not lock.acquire(timeout=_LOCK_SECONDS):
         return 0
     try:
         return _run_uninstall_handoff(
@@ -1223,11 +1217,7 @@ def run_uninstall_handoff(
             shutdown_timeout=shutdown_timeout,
         )
     finally:
-        os.close(lock_descriptor)
-        try:
-            lock_path.unlink()
-        except FileNotFoundError:
-            pass
+        lock.release()
 
 
 def _run_uninstall_handoff(
