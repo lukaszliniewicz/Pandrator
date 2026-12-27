@@ -273,7 +273,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from pandrator_manager.client import ManagerClient
     from pandrator_manager.context import WorkspaceLayout
-    from pandrator_manager.launcher_runtime import installed_launcher
+    from pandrator_manager.launcher_runtime import installed_launcher, launcher_metadata_path
     from pandrator_manager.models import DesiredComponentState, OperationKind
     from pandrator_manager.uninstall import uninstall_control_root
 
@@ -414,9 +414,15 @@ def main(argv: list[str] | None = None) -> int:
         operation_id = str(preparation["operation_id"])
         report["prepared_handoff"] = preparation
 
+        # An update made in the Manager runs from the installed launcher, which
+        # is of the version before. It must stay in place until that ends.
+        record_path = launcher_metadata_path(layout)
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        record["manager_version"] = "0.9.15"
+        record_path.write_text(json.dumps(record), encoding="utf-8")
         handoff = _run(
             [
-                str(bootstrap),
+                str(installed.executable),
                 "handoff",
                 "--workspace",
                 str(workspace),
@@ -428,6 +434,8 @@ def main(argv: list[str] | None = None) -> int:
             env=qualification_environment,
         )
         report["handoff_exit_code"] = handoff.returncode
+        if json.loads(record_path.read_text(encoding="utf-8")) != record:
+            raise RuntimeError("The updated manager replaced the launcher that updated it.")
         active = ManagerClient.discover(workspace)
         active_status = active.status()
         report["active_manager"] = active_status

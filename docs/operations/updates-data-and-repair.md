@@ -104,6 +104,10 @@ backup includes by restoring a copy to a safe location.
 
 ## Uninstall choices
 
+Removal is done by the launcher, the program you downloaded. An update made
+inside the Manager renews it only when nothing runs from it, so download and run
+the newest Manager once before you remove an installation.
+
 Manager removal is plan-first. User data is preserved by default. Exporting
 data, preserving it in place, and purging it are deliberately distinct
 choices; purge requires its own destructive confirmation. An export refuses to

@@ -386,7 +386,8 @@ def run_daemon(
             logging.StreamHandler(),
         ],
     )
-    refresh_stable_launcher(layout)
+    if handoff_child is None:
+        refresh_stable_launcher(layout)
     lock = ManagerInstanceLock(layout.instance_lock)
     identity = lock.acquire()
     server = None

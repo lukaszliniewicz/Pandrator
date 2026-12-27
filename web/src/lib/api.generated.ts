@@ -5972,7 +5972,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.21.1
+             * @default 0.21.2
              */
             application_version?: string;
             /** Canonical Origin */
