@@ -18,7 +18,6 @@ from .accounts.actor_authorization import ActorAuthorizationDenied
 from .credentials import (
     _HOST_CREDENTIAL_REQUIRED,
     AUXILIARY_CREDENTIALS,
-    DEFAULT_PROVIDER_ENVS,
     auxiliary_credential_key,
     auxiliary_profiles,
     auxiliary_reference_map,
@@ -28,13 +27,17 @@ from .credentials import (
     credential_reference_input,
     database_reference,
     delete_managed_reference,
+    is_own_endpoint,
     llm_provider_credential_key,
     provider_credential_key,
     provider_credential_status,
+    provider_environment_variable,
     redact_inline_secrets,
+    reference_key,
     resolve_provider_credential,
     set_auxiliary_reference,
     validate_provider_options,
+    validate_request_options,
     validate_vertex_service_account_json,
 )
 from .database import Database
@@ -56,6 +59,10 @@ from .schemas import (
     ProviderCreate,
     ProviderTestRequest,
     ProviderUpdate,
+)
+
+_KEY_OF_THE_SERVICE = (
+    "The key saved for the service is not sent to another server. Enter the key of this server."
 )
 
 
@@ -104,14 +111,11 @@ def _provider_payload(provider: Provider, database: Database, paths: DataPaths) 
             "revision",
         ),
     )
-    fallback_env = str(
-        (provider.options_json or {}).get("api_key_env")
-        or DEFAULT_PROVIDER_ENVS.get(provider.provider_key.lower(), "")
+    fallback_env = provider_environment_variable(
+        provider.provider_key, provider.options_json, provider.base_url
     )
-    profile_id = str((provider.options_json or {}).get("profile_id") or "").strip().lower()
-    share_credential = not bool(
-        (provider.options_json or {}).get("is_custom")
-        or profile_id in {"custom-openai", "lm-studio", "ollama"}
+    share_credential = not is_own_endpoint(
+        provider.provider_key, provider.options_json, provider.base_url
     )
     payload.update(
         provider_credential_status(
@@ -236,6 +240,13 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                     and credential_backend(payload.secret_ref) in {"environment", "keyring", "file"}
                 ):
                     raise ValueError(_HOST_CREDENTIAL_REQUIRED)
+                if reference_key(payload.secret_ref).startswith("shared:") and is_own_endpoint(
+                    payload.provider_key, payload.options, payload.base_url
+                ):
+                    raise ValueError(_KEY_OF_THE_SERVICE)
+                validate_request_options(
+                    payload.options, host_credentials=namespace.host_credentials_allowed
+                )
                 provider = Provider(
                     workspace_id=namespace.workspace_id,
                     kind=payload.kind,
@@ -250,7 +261,10 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                 db_session.flush()
                 if payload.credential_backend is not None or str(payload.api_key or "").strip():
                     key = llm_provider_credential_key(
-                        provider.provider_key, provider.id, provider.options_json
+                        provider.provider_key,
+                        provider.id,
+                        provider.options_json,
+                        provider.base_url,
                     )
                     credential_kind = (
                         "credentials"
@@ -331,6 +345,9 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
             if "options" in changes:
                 try:
                     validate_provider_options(changes["options"])
+                    validate_request_options(
+                        changes["options"], host_credentials=namespace.host_credentials_allowed
+                    )
                 except ValueError as error:
                     return error_response("validation_error", str(error), 422)
                 changes["options_json"] = changes.pop("options")
@@ -353,12 +370,26 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
             previous_retained = False
             configured_reference = None
             configured_reference_changed = False
+            effective_options = changes.get("options_json", provider.options_json)
+            effective_base_url = changes.get("base_url", provider.base_url)
+            own_endpoint = is_own_endpoint(
+                effective_provider_key, effective_options, effective_base_url
+            )
+            leaves_service = own_endpoint and not is_own_endpoint(
+                provider.provider_key, provider.options_json, provider.base_url
+            )
+            if (
+                own_endpoint
+                and changes.get("secret_ref", previous_secret_ref) != previous_secret_ref
+                and reference_key(changes["secret_ref"]).startswith("shared:")
+            ):
+                return error_response("credential_unavailable", _KEY_OF_THE_SERVICE, 422)
             if requested_backend is not None or submitted_key:
-                effective_options = changes.get("options_json", provider.options_json)
                 key = llm_provider_credential_key(
                     effective_provider_key,
                     provider.id,
                     effective_options,
+                    effective_base_url,
                 )
                 credential_kind = (
                     "credentials" if effective_provider_key == "vertex_ai" else "API key"
@@ -402,6 +433,19 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                         db_session.rollback()
                         return error_response("credential_unavailable", str(error), 422)
                 configured_reference_changed = True
+            elif leaves_service and changes.get("secret_ref", previous_secret_ref) == (
+                previous_secret_ref
+            ):
+                # The connection now leads to another server, and the key of the
+                # service must not follow it there, wherever it is kept.
+                configured_reference_changed = True
+                previous_retained = bool(previous_secret_ref)
+            if leaves_service and "options_json" not in changes:
+                changes["options_json"] = {
+                    name: value
+                    for name, value in (effective_options or {}).items()
+                    if name != "api_key_env"
+                }
             for key, value in changes.items():
                 setattr(provider, key, value)
             if configured_reference_changed:
@@ -749,14 +793,11 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                     select(ProviderModel.model_id).where(ProviderModel.provider_id == provider_id)
                 ).all()
             )
-            fallback_env = str(
-                (provider.options_json or {}).get("api_key_env")
-                or DEFAULT_PROVIDER_ENVS.get(provider.provider_key.lower(), "")
+            fallback_env = provider_environment_variable(
+                provider.provider_key, provider.options_json, provider.base_url
             )
-            profile_id = str((provider.options_json or {}).get("profile_id") or "").strip().lower()
-            share_credential = not bool(
-                (provider.options_json or {}).get("is_custom")
-                or profile_id in {"custom-openai", "lm-studio", "ollama"}
+            share_credential = not is_own_endpoint(
+                provider.provider_key, provider.options_json, provider.base_url
             )
         credential = resolve_provider_credential(
             database,
