@@ -35,6 +35,7 @@
   } from './passage-structure';
   import {
     GenerationEditQueue,
+    collectMarkedSegmentIds,
     collectStaleSegmentIds
   } from './generation-edit-queue';
   import { isSuccessorInPlace } from './generation-segment-adoption';
@@ -83,6 +84,7 @@
   import GenerationPlanReviewBar from './GenerationPlanReviewBar.svelte';
   import SpeechEditingHelp from './SpeechEditingHelp.svelte';
   import GenerationStartDialog from './GenerationStartDialog.svelte';
+  import ChoiceDialog from './ChoiceDialog.svelte';
   import type { GenerationStartMode } from './generation-start';
   import {
     sessionFlowAction,
@@ -267,6 +269,7 @@
     ordinal: (preferences?.startOrdinal ?? 0) + 10
   };
   let segmentTable = $state<{
+    restoreSegment: (id: string) => void;
     editSegmentText: (
       id: string,
       range?: { start: number; end: number }
@@ -690,6 +693,16 @@
   let pendingSegmentUpdates = $state(0);
   const editQueue = new GenerationEditQueue();
   const savedEditRows = new Map<string, GenerationSegment>();
+  type FailedEdit = {
+    item: GenerationSegment;
+    changes: GenerationSegmentChanges;
+    message: string;
+  };
+  let failedEdits = $state.raw<FailedEdit[]>([]);
+  let retryingEdit = $state(false);
+  let pendingNavigation = $state<{ target: URL; replaceState: boolean } | null>(
+    null
+  );
   let regenerationNotice = $state('');
 
   const normalizeId = (value: unknown) =>
@@ -957,6 +970,16 @@
     if (inspector) inspector.requestClose(change);
     else change();
   }
+  /** Loading other rows would take an open draft with it, so it asks first. */
+  function afterDraft(change: () => void) {
+    if (inspectorPending) return;
+    if (inspectorDirty && inspector)
+      inspector.requestClose(() => {
+        closeInspector();
+        change();
+      });
+    else change();
+  }
   function changeTextMode(next: 'display' | 'speech') {
     if (inspectorPending || next === textMode) return;
     const change = () => {
@@ -1000,9 +1023,46 @@
       }
     };
   }
-  const marked = $derived(
-    payload.items.filter((item) => item.marked).map((item) => item.id)
-  );
+  // Marks can lie far outside the loaded rows, so they are read from the whole
+  // plan when something is about to use them.
+  let markedIds = $state<string[]>([]);
+  let markedRequest = 0;
+  async function readMarked(): Promise<string[]> {
+    const request = ++markedRequest;
+    await editQueue.settledIds([]);
+    const revisionId = payload.plan_revision_id;
+    const ids = revisionId
+      ? await collectMarkedSegmentIds(
+          revisionId,
+          (query) => generationApi.segments(sessionId, query),
+          selectedRun?.id
+        )
+      : [];
+    if (request === markedRequest) markedIds = ids;
+    return ids;
+  }
+  function showMarked() {
+    markedIds = payload.items
+      .filter((item) => item.marked && !item.removed)
+      .map((item) => item.id);
+    void readMarked().catch((caught) => {
+      error = errorMessage(caught);
+    });
+  }
+  function openRvc() {
+    showRvc = true;
+    showMarked();
+  }
+  async function withMarked(use: (ids: string[]) => unknown) {
+    error = '';
+    try {
+      const ids = await readMarked();
+      if (!ids.length) throw new Error('No segment is marked any more.');
+      await use(ids);
+    } catch (caught) {
+      error = errorMessage(caught);
+    }
+  }
   const selectedSegmentIds = $derived([...new Set(selectedRows)]);
   const editableTexts = $derived(
     searchItems.map((item) =>
@@ -1356,25 +1416,84 @@
     item: GenerationSegment,
     changes: GenerationSegmentChanges
   ) {
+    let all = changes;
     try {
-      return await editQueue.save(item.id, async (currentId) => {
-        const current =
-          savedEditRows.get(currentId) ??
-          (currentId !== item.id
-            ? payload.items.find((row) => row.id === currentId)
-            : item);
-        if (!current)
+      const updated = await editQueue.save(item.id, async (currentId) => {
+        // What an earlier save of this segment could not store goes along.
+        all = { ...failedEdit(currentId)?.changes, ...changes };
+        try {
+          const current = currentSegment(item, currentId);
+          if (!current)
+            throw new Error('Refresh the page before saving this edit.');
+          return await performSegmentPatch(current, all);
+        } catch (caught) {
           throw new Error(
-            'The segment changed. Refresh before saving this edit.'
+            `Segment ${item.ordinal + 1} was not saved. ${errorMessage(caught)}`,
+            { cause: caught }
           );
-        const updated = await performSegmentPatch(current, changes);
-        if (!updated)
-          throw new Error(error || 'The segment edit could not be saved.');
-        return updated;
+        }
       });
+      forgetFailedEdit(updated.id);
+      return updated;
     } catch (caught) {
       error = errorMessage(caught);
+      forgetFailedEdit(item.id);
+      failedEdits = [...failedEdits, { item, changes: all, message: error }];
     }
+  }
+
+  /**
+   * The newest copy of a segment that this page knows. Choosing a take or
+   * replacing text raises the revision of the row in the list, and a reload
+   * can bring a newer one, so an earlier answer to a save must not win.
+   */
+  function currentSegment(item: GenerationSegment, currentId: string) {
+    const loaded = payload.items.find((row) => row.id === currentId);
+    const saved = savedEditRows.get(currentId);
+    if (loaded && saved)
+      return saved.revision > loaded.revision ? saved : loaded;
+    return loaded ?? saved ?? (currentId === item.id ? item : undefined);
+  }
+
+  function failedEdit(id: string) {
+    const current = editQueue.resolveId(id);
+    return failedEdits.find(
+      (edit) => editQueue.resolveId(edit.item.id) === current
+    );
+  }
+
+  function forgetFailedEdit(id: string) {
+    const forgotten = failedEdit(id);
+    if (!forgotten) return;
+    if (error === forgotten.message) error = '';
+    failedEdits = failedEdits.filter((edit) => edit !== forgotten);
+  }
+
+  async function retryFailedEdit(edit: FailedEdit) {
+    retryingEdit = true;
+    try {
+      const id = editQueue.resolveId(edit.item.id);
+      const current = currentSegment(edit.item, id) ?? edit.item;
+      try {
+        // A refusal can mean that this copy of the segment is out of date.
+        const fresh = await generationStore.refreshSegment(
+          { ...current, id },
+          loadOptions()
+        );
+        if (fresh) savedEditRows.set(id, fresh);
+      } catch {
+        await load(true, true);
+      }
+      await patchSegment(edit.item, edit.changes);
+    } finally {
+      retryingEdit = false;
+    }
+  }
+
+  function discardFailedEdit(edit: FailedEdit) {
+    editQueue.discard(edit.item.id);
+    forgetFailedEdit(edit.item.id);
+    segmentTable?.restoreSegment(editQueue.resolveId(edit.item.id));
   }
 
   async function performSegmentPatch(
@@ -1450,8 +1569,6 @@
         await refreshAssembly();
       notifySessionFlowChange(sessionId);
       return updated;
-    } catch (caught) {
-      error = errorMessage(caught);
     } finally {
       pendingSegmentUpdates -= 1;
     }
@@ -1665,7 +1782,7 @@
       return false;
     }
     if (operation === 'rvc' && !rvcModel) {
-      showRvc = true;
+      openRvc();
       expandIfCollapsed();
       error = 'Choose an RVC model before converting audio.';
       return false;
@@ -2097,8 +2214,16 @@
     query: string,
     options: { matchCase: boolean; wholeWord: boolean }
   ) {
-    searchQuery = query;
-    searchOptions = options;
+    if (
+      query === searchQuery &&
+      options.matchCase === searchOptions.matchCase &&
+      options.wholeWord === searchOptions.wholeWord
+    )
+      return;
+    afterDraft(() => {
+      searchQuery = query;
+      searchOptions = options;
+    });
   }
 
   async function searchAllMatches(controller: AbortController) {
@@ -2346,7 +2471,11 @@
         ?.focus({ preventScroll: true });
   }
 
-  async function openSearch() {
+  function openSearch() {
+    afterDraft(() => void showSearch());
+  }
+
+  async function showSearch() {
     searchOpen = true;
     await tick();
     const field = document.querySelector<HTMLInputElement>(
@@ -2357,7 +2486,10 @@
   }
 
   function closeSearch() {
-    if (!searchOpen) return;
+    if (searchOpen) afterDraft(hideSearch);
+  }
+
+  function hideSearch() {
     searchOpen = false;
     searchController?.abort();
     searchController = undefined;
@@ -2466,7 +2598,7 @@
       displayMenuOpen = false;
       settingsMenuOpen = false;
       regenerateMenuOpen = false;
-      void openSearch();
+      openSearch();
       return;
     }
     const target = event.target as HTMLElement | null;
@@ -2563,6 +2695,20 @@
   );
 
   let allowNavigation = false;
+  async function leaveFor(target: URL, replaceState: boolean) {
+    await editQueue.settle();
+    await tick();
+    if (editQueue.hasFailures) {
+      pendingNavigation = { target, replaceState };
+      return;
+    }
+    allowNavigation = true;
+    try {
+      await goto(target, { replaceState });
+    } finally {
+      allowNavigation = false;
+    }
+  }
   beforeNavigate((navigation) => {
     if (
       allowNavigation ||
@@ -2580,20 +2726,7 @@
       if (destination && !inspectorPending)
         inspector?.requestClose(() => {
           closeInspector();
-          void editQueue
-            .settledIds([])
-            .then(async () => {
-              allowNavigation = true;
-              await goto(destination, {
-                replaceState: navigation.type === 'popstate'
-              });
-            })
-            .catch((caught) => {
-              error = errorMessage(caught);
-            })
-            .finally(() => {
-              allowNavigation = false;
-            });
+          void leaveFor(destination, navigation.type === 'popstate');
         });
       return;
     }
@@ -2605,19 +2738,7 @@
       return;
     navigation.cancel();
     if (navigation.willUnload || !navigation.to) return;
-    const target = navigation.to.url;
-    void editQueue
-      .settledIds([])
-      .then(async () => {
-        allowNavigation = true;
-        await goto(target, { replaceState: navigation.type === 'popstate' });
-      })
-      .catch((caught) => {
-        error = errorMessage(caught);
-      })
-      .finally(() => {
-        allowNavigation = false;
-      });
+    void leaveFor(navigation.to.url, navigation.type === 'popstate');
   });
 
   onMount(() => {
@@ -2957,11 +3078,12 @@
           class="boundary-flags inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-500/25 bg-amber-500/12 px-2.5 py-1 text-[.62rem] font-semibold text-[var(--ink)] hover:bg-amber-500/20"
           aria-pressed={filter === 'boundary_flags'}
           aria-label={`Show ${boundaryRiskCount} flagged speech blocks`}
-          onclick={() => {
-            filter = filter === 'boundary_flags' ? 'all' : 'boundary_flags';
-            viewMode = 'segments';
-            mode = 'full';
-          }}
+          onclick={() =>
+            afterDraft(() => {
+              filter = filter === 'boundary_flags' ? 'all' : 'boundary_flags';
+              viewMode = 'segments';
+              mode = 'full';
+            })}
           title="Show only speech blocks with boundary review flags"
         >
           <Flag size={12} />
@@ -3064,8 +3186,14 @@
                 <label class="dropdown-item"
                   >Filter<select
                     aria-label="Segments to display"
-                    bind:value={filter}
-                    onchange={() => (displayMenuOpen = false)}
+                    value={filter}
+                    onchange={(event) => {
+                      displayMenuOpen = false;
+                      const next = event.currentTarget.value as SegmentFilter;
+                      afterDraft(() => {
+                        filter = next;
+                      });
+                    }}
                     class="mini"
                     >{#each SEGMENT_FILTER_OPTIONS as option}<option
                         value={option.value}>{option.label}</option
@@ -3419,15 +3547,14 @@
             <button
               onclick={() => {
                 regenerateMenuOpen = !regenerateMenuOpen;
+                if (regenerateMenuOpen) showMarked();
                 displayMenuOpen = false;
                 settingsMenuOpen = false;
               }}
               disabled={loading ||
                 topologyBusy ||
                 pendingSegmentUpdates > 0 ||
-                (!payload.plan_revision_id &&
-                  !selectedSegmentIds.length &&
-                  !marked.length)}
+                (!payload.plan_revision_id && !selectedSegmentIds.length)}
               class="action icon-action"
               class:active={regenerateMenuOpen}
               title="Regenerate stale, selected, or marked takes"
@@ -3461,17 +3588,17 @@
                     Regenerate selected ({selectedSegmentIds.length})
                   </button>
                 {/if}
-                {#if marked.length}
+                {#if markedIds.length}
                   <button
                     type="button"
                     class="dropdown-item"
                     onclick={() => {
                       regenerateMenuOpen = false;
-                      void start('regenerate', marked);
+                      void withMarked((ids) => start('regenerate', ids));
                     }}
                   >
                     <RefreshCw size={13} />
-                    Regenerate marked ({marked.length})
+                    Regenerate marked ({markedIds.length})
                   </button>
                 {/if}
                 <div class="dropdown-divider"></div>
@@ -3480,11 +3607,11 @@
                   class="dropdown-item"
                   onclick={() => {
                     regenerateMenuOpen = false;
-                    openAlternateRegeneration(
-                      selectedSegmentIds.length ? selectedSegmentIds : marked
-                    );
+                    if (selectedSegmentIds.length)
+                      openAlternateRegeneration(selectedSegmentIds);
+                    else void withMarked(openAlternateRegeneration);
                   }}
-                  disabled={!selectedSegmentIds.length && !marked.length}
+                  disabled={!selectedSegmentIds.length && !markedIds.length}
                 >
                   <WandSparkles size={13} />
                   Different settings / provider…
@@ -3550,7 +3677,7 @@
                   type="button"
                   class="dropdown-item"
                   onclick={() => {
-                    showRvc = true;
+                    openRvc();
                     settingsMenuOpen = false;
                   }}
                 >
@@ -3710,7 +3837,30 @@
           Loading segments…
         </p>{/if}
 
-      {#if error}<p class="p-3 text-sm text-red-500" role="alert">
+      {#each failedEdits as edit (edit)}
+        <div
+          class="flex flex-wrap items-center gap-3 p-3 text-sm text-red-500"
+          role="alert"
+        >
+          <p>{edit.message}</p>
+          <button
+            type="button"
+            class="action"
+            disabled={retryingEdit || pendingSegmentUpdates > 0}
+            onclick={() => void retryFailedEdit(edit)}>Try again</button
+          >
+          <button
+            type="button"
+            class="action"
+            disabled={retryingEdit || pendingSegmentUpdates > 0}
+            onclick={() => discardFailedEdit(edit)}>Discard my change</button
+          >
+        </div>
+      {/each}
+      {#if error && !failedEdits.some((edit) => edit.message === error)}<p
+          class="p-3 text-sm text-red-500"
+          role="alert"
+        >
           {error}
         </p>{/if}
       {#if speechOptions.error || speakerNamesError}
@@ -3840,6 +3990,7 @@
                 textMode={simpleMode ? 'speech' : textMode}
                 onselect={selectSegment}
                 onpatch={patchSegment}
+                onnotice={(message) => (error = message)}
                 onreview={openOptimizationReview}
                 onvoices={voiceOptionsFor}
                 onvoicelabel={voiceLabel}
@@ -3978,6 +4129,23 @@
     onsplit={() => splitPassageBoundary()}
   />
 {/if}
+{#if pendingNavigation}<ChoiceDialog
+    title="Leave without your change?"
+    description={failedEdits.map((edit) => edit.message).join(' ')}
+    cancelLabel="Stay here"
+    oncancel={() => (pendingNavigation = null)}
+    choices={[
+      {
+        label: 'Leave without it',
+        onselect: () => {
+          const next = pendingNavigation;
+          pendingNavigation = null;
+          for (const edit of failedEdits) discardFailedEdit(edit);
+          if (next) void leaveFor(next.target, next.replaceState);
+        }
+      }
+    ]}
+  />{/if}
 {#if showRvc}
   <div
     class="fixed inset-0 z-[80] grid place-items-center bg-black/40 p-5"
@@ -4057,9 +4225,9 @@
             class="action">Selected ({selectedSegmentIds.length})</button
           >
           <button
-            onclick={() => start('rvc', marked)}
-            disabled={!marked.length || !rvcModel}
-            class="action">Marked ({marked.length})</button
+            onclick={() => void withMarked((ids) => start('rvc', ids))}
+            disabled={!markedIds.length || !rvcModel}
+            class="action">Marked ({markedIds.length})</button
           >
           <button
             onclick={() => start('rvc', [])}
