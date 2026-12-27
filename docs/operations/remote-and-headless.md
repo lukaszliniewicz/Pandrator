@@ -58,6 +58,12 @@ reverse proxy or ingress and set only the real proxy-hop count. Preserve the
 original host/protocol headers through that known chain. Redirects and a vague
 “trust every proxy” configuration make identity and security checks ambiguous.
 
+The Manager reads the forwarded headers only from a proxy on this computer, that
+is, from a loopback address. A proxy on another machine or in another container
+is not supported: its forwarded headers are removed, so every visitor looks like
+the proxy itself, and the owner password cannot be set through it. Run the proxy
+on this computer, or use the VPN or private-network mode above.
+
 For private HTTP, use only the Manager's explicit trusted-private-network mode,
 an exact private origin, and a restricted source network. Public Internet
 targets require HTTPS. A VPN is often simpler than operating a private CA and

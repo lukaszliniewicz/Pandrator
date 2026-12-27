@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+import subprocess
 import threading
 import wave
 from datetime import timedelta
@@ -576,6 +578,26 @@ def test_after_word_resolution_uses_frozen_take_and_exact_synthesized_text_hash(
         domain.service.prepare(project["session_id"], project["base"].id)
 
 
+def test_a_message_quotes_only_passages_of_its_own_project(domain: SoundMixDomain) -> None:
+    project, other = domain.audiobook, domain.no_cues
+    cue_id = domain.add_cue(
+        project,
+        {"kind": "after_segment", "segment_id": project["segment_ids"][0]},
+        {"mode": "overlay", "fade_in_ms": 0, "fade_out_ms": 0},
+    )
+    for segment_id, quoted in ((project["segment_ids"][0], True), (other["segment_ids"][0], False)):
+        with domain.database.immediate_session() as session:
+            cue = session.scalar(
+                select(ProjectSoundCue).where(ProjectSoundCue.logical_id == cue_id)
+            )
+            assert cue is not None
+            cue.anchor_json = {**cue.anchor_json, "segment_id": segment_id}
+            cue.placement_status = "needs_placement"
+        with pytest.raises(ValueError, match="needs a place") as refusal:
+            domain.service.prepare(project["session_id"], project["base"].id)
+        assert ("Requested first text" in str(refusal.value)) is quoted
+
+
 def test_timed_word_anchor_is_refused_without_take_to_assembly_mapping(
     domain: SoundMixDomain,
 ) -> None:
@@ -889,3 +911,53 @@ def test_invalidation_stales_mix_and_export_descendants_only(domain: SoundMixDom
         assert session.get(Artifact, dry.id).state == "current"
         assert session.get(OutputAssembly, assembly_id).status == "completed"
         assert session.get(AudioTake, project["take_ids"][0]).status == take_before
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is unavailable")
+@pytest.mark.parametrize(
+    ("suffix", "extra_frames", "accepted"),
+    [
+        (".m4b", 0, True),
+        (".mp3", -1500, True),
+        (".mp3", 6000, False),
+        (".mp3", -6000, False),
+        (".wav", 100, False),
+        (".flac", 100, False),
+    ],
+)
+def test_only_the_padding_of_a_lossy_codec_is_evened_out(
+    domain: SoundMixDomain, suffix: str, extra_frames: int, accepted: bool
+) -> None:
+    project = domain.audiobook
+    domain.add_cue(
+        project,
+        {"kind": "after_segment", "segment_id": project["segment_ids"][1]},
+        {"mode": "insert", "fade_in_ms": 0, "fade_out_ms": 0},
+    )
+    source = project["base_path"].with_name("longer.wav")
+    _write_pcm(source, 16000 + extra_frames, 100)
+    path = project["base_path"].with_name(f"assembly{suffix}")
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(source)]
+        + (["-f", "mp4"] if suffix == ".m4b" else [])
+        + [str(path)],
+        check=True,
+    )
+    project["base"] = domain.artifacts.register(
+        path,
+        kind="audio",
+        role="assembled_audio",
+        session_id=project["session_id"],
+        metadata=dict(project["base"].metadata_json),
+    )
+    if not accepted:
+        with pytest.raises(ValueError, match="Audio timing mismatch"):
+            _render(domain, project)
+        return
+    mixed = domain.paths.managed_path(_render(domain, project).relative_path)
+    samples = _read_values(mixed)
+    assert len(samples) == 24000
+    # The sound follows the last frame of the speech exactly.
+    assert samples[16000:] == [500] * 8000
+    if extra_frames < 0:
+        assert samples[15900:16000] == [0] * 100

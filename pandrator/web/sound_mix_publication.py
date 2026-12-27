@@ -27,12 +27,17 @@ from .sound_mix_claims import (
     _validate_claim,
 )
 from .sound_mix_plan import build_sound_mix_plan, remap_audio_metadata
-from .sound_mix_render import normalize_mix_audio, render_sound_mix
+from .sound_mix_render import fit_wav_frames, normalize_mix_audio, render_sound_mix
 from .sound_mix_snapshot import (
     SOUND_MIX_RENDERER_VERSION,
     PreparedSoundMix,
     verify_prepared_files,
 )
+
+# These codecs store whole blocks of samples, so a decoded file can end a
+# little later or earlier than the audio that was encoded. Its start is exact.
+LOSSY_BASE_SUFFIXES = {".m4a", ".m4b", ".mp3", ".opus"}
+MAX_CODEC_PADDING_FRAMES = 2048
 
 
 def _plan_clips(
@@ -163,6 +168,15 @@ def render_prepared(
                 cancel_event=cancel_event,
                 before_io=before_io,
             )
+            padding = abs(normalized_base_frames - prepared.base_frames)
+            if (
+                0 < padding <= MAX_CODEC_PADDING_FRAMES
+                and prepared.base_path.suffix.lower() in LOSSY_BASE_SUFFIXES
+            ):
+                if before_io is not None:
+                    before_io()
+                fit_wav_frames(normalized_base, prepared.base_frames)
+                normalized_base_frames = prepared.base_frames
             if normalized_base_frames != prepared.base_frames:
                 raise ValueError(
                     "Audio timing mismatch: normalized base frame count differs from the frozen timeline."

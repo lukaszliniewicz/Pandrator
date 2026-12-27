@@ -57,12 +57,18 @@ class ActivationTests(unittest.TestCase):
     def _commit(self, contents: str) -> str:
         (self.repository / "marker.txt").write_text(contents, encoding="utf-8")
         porcelain.add(str(self.repository), paths=["marker.txt"])
-        return porcelain.commit(
+        revision = porcelain.commit(
             str(self.repository),
             message=contents.encode(),
             author=b"Fixture <fixture@example.invalid>",
             committer=b"Fixture <fixture@example.invalid>",
         ).decode()
+        # Each commit is a release, as Pandrator's own repository tags them.
+        porcelain.tag_create(
+            str(self.repository),
+            f"v.0.1.{len(porcelain.tag_list(str(self.repository)))}".encode(),
+        )
+        return revision
 
     def _submit(self, kind: OperationKind = OperationKind.INSTALL):
         plan = self.application.plan(kind=kind, desired={"fixture": DesiredComponentState()})

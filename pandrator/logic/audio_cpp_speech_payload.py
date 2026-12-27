@@ -1036,6 +1036,16 @@ def _build_audio_cpp_audio_payload(
             payload["voice"] = default_voice
             if "voice_id" in options:
                 options["voice_id"] = default_voice
+    if (
+        family == "qwen3_tts"
+        and is_prebuilt
+        and not payload.get("voice")
+        and not options.get("voice_id")
+        and not options.get("speaker")
+        and model in AUDIO_CPP_MODEL_DEFAULT_VOICES
+    ):
+        # Qwen CustomVoice speaks only as one of its own speakers.
+        payload["voice"] = AUDIO_CPP_MODEL_DEFAULT_VOICES[model]
     validate_segment_text_window(model, payload["input"])
     options = single_segment_options(family, payload["input"], options)
     if family == "vibevoice":

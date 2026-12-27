@@ -686,20 +686,11 @@ def _speaks(model_id: str) -> bool:
 def _use_installed_audio_cpp_models(
     service: dict[str, Any], installed: Sequence[str], *, compact: bool
 ) -> None:
-    """List the models the Manager found on disk, in catalogue order.
-
-    The configured default stays listed even when its files are missing, as it
-    was before the Manager's inspection was consulted.
-    """
+    """List the speech models the Manager found on disk, in catalogue order."""
 
     order = {str(item.get("id")): index for index, item in enumerate(AUDIO_CPP_MODEL_CATALOG)}
     models = sorted(
-        _dedupe_catalogue_values(
-            [
-                *(model_id for model_id in installed if _speaks(model_id)),
-                str(service.get("default_model") or ""),
-            ]
-        ),
+        _dedupe_catalogue_values(model_id for model_id in installed if _speaks(model_id)),
         key=lambda model_id: order.get(model_id, len(order)),
     )
     rows = {

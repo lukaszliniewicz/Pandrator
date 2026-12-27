@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import mimetypes
 import os
 import shutil
 from dataclasses import dataclass
@@ -22,6 +21,7 @@ from .access.current_session_policy import require_current_session_access
 from .accounts.execution_actor import UserActor, current_execution_actor
 from .artifact_selection import activate_registered_artifact
 from .database import Database
+from .media_types import media_type
 from .model_base import as_utc
 from .models import (
     Artifact,
@@ -214,7 +214,7 @@ class ArtifactService:
         )
         return PreparedArtifactRegistration(
             relative_path=relative_path,
-            mime_type=mimetypes.guess_type(path.name)[0],
+            mime_type=media_type(path.name),
             size_bytes=stat.st_size,
             content_hash=content_hash,
             settings_hash=settings_hash,

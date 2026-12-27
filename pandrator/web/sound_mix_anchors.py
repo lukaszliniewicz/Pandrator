@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import textwrap
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Callable
@@ -20,7 +21,9 @@ from .sound_mix_inputs import (
 )
 from .sound_project_schemas import SoundPlayback
 
-_NEEDS_PLACEMENT = "Resolve this cue's placement before rendering sound."
+
+class _NeedsPlacement(ValueError):
+    """The sound has no usable place in the audio it is to be mixed into."""
 
 
 def _frame_bounds(
@@ -28,7 +31,7 @@ def _frame_bounds(
 ) -> tuple[int, int]:
     has_start, has_end = "start_frame" in row, "end_frame" in row
     if has_start != has_end:
-        raise ValueError(_NEEDS_PLACEMENT)
+        raise _NeedsPlacement
     if has_start:
         start = _int(row["start_frame"], "take.start_frame")
         end = _int(row["end_frame"], "take.end_frame")
@@ -51,7 +54,7 @@ def _frame_bounds(
         or not math.isfinite(float(end_ms))
         or end_ms < start_ms
     ):
-        raise ValueError(_NEEDS_PLACEMENT)
+        raise _NeedsPlacement
     return round(float(start_ms) * base_rate / 1000), round(float(end_ms) * base_rate / 1000)
 
 
@@ -76,7 +79,7 @@ def _take_row_for_cue(
         and (not segment_id or row.get("segment_id") == segment_id)
     ]
     if len(matches) != 1:
-        raise ValueError(_NEEDS_PLACEMENT)
+        raise _NeedsPlacement
     row = matches[0]
     take = snapshot["take_data"].get(str(row.get("take_id") or ""))
     if (
@@ -86,7 +89,7 @@ def _take_row_for_cue(
         or take.get("segment_id") != row.get("segment_id")
         or take.get("take_artifact_id") != row.get("artifact_id")
     ):
-        raise ValueError(_NEEDS_PLACEMENT)
+        raise _NeedsPlacement
     artifact = take.get("artifact") or {}
     if (
         artifact.get("kind") != "audio"
@@ -95,9 +98,9 @@ def _take_row_for_cue(
         or not artifact.get("content_hash")
         or not artifact.get("relative_path")
     ):
-        raise ValueError(_NEEDS_PLACEMENT)
+        raise _NeedsPlacement
     if take.get("segment_plan_revision_id") != snapshot["plan"]["speech_plan_revision_id"]:
-        raise ValueError(_NEEDS_PLACEMENT)
+        raise _NeedsPlacement
     return row, take
 
 
@@ -129,16 +132,16 @@ def _resolve_anchor(
             raise ValueError("Source-time anchor is outside the fixed audio timeline.")
         return frame, {"kind": kind, "time_seconds": float(seconds), "frame": frame}
     if kind not in {"before_segment", "after_segment", "after_word", "next_pause"}:
-        raise ValueError(_NEEDS_PLACEMENT)
+        raise _NeedsPlacement
     if kind in {"after_word", "next_pause"}:
         if snapshot["session"]["workflow_kind"] != "audiobook":
-            raise ValueError(_NEEDS_PLACEMENT)
+            raise _NeedsPlacement
         resolution = anchor.get("resolution")
         if (
             not isinstance(resolution, dict)
             or str(resolution.get("status") or "").lower() != "ready"
         ):
-            raise ValueError(_NEEDS_PLACEMENT)
+            raise _NeedsPlacement
         required = {
             "take_id",
             "artifact_id",
@@ -148,7 +151,7 @@ def _resolve_anchor(
             "take_sample_rate",
         }
         if not required <= resolution.keys():
-            raise ValueError(_NEEDS_PLACEMENT)
+            raise _NeedsPlacement
     row, take = _take_row_for_cue(cue, snapshot, _manifest_rows(anchor_metadata))
     artifact = take["artifact"]
     take_path = paths.managed_path(str(artifact["relative_path"]))
@@ -160,7 +163,7 @@ def _resolve_anchor(
         base_rate=base_rate,
     )
     if start > end or end > base_frames:
-        raise ValueError(_NEEDS_PLACEMENT)
+        raise _NeedsPlacement
     pin = {
         "kind": kind,
         "segment_id": row.get("segment_id"),
@@ -176,7 +179,7 @@ def _resolve_anchor(
     metadata = artifact.get("metadata_json") or {}
     synthesized_text = metadata.get("synthesized_text")
     if not isinstance(synthesized_text, str):
-        raise ValueError(_NEEDS_PLACEMENT)
+        raise _NeedsPlacement
     transcript_hash = hashlib.sha256(synthesized_text.encode("utf-8")).hexdigest()
     take_hash = str(artifact.get("content_hash") or "")
     if (
@@ -184,20 +187,20 @@ def _resolve_anchor(
         or resolution.get("take_content_hash") != take_hash
         or resolution.get("transcript_hash") != transcript_hash
     ):
-        raise ValueError(_NEEDS_PLACEMENT)
+        raise _NeedsPlacement
     path = take_path
     take_frames, take_rate, _take_channels = _read_take_wav(path, before_io=before_io)
     if before_io is not None:
         before_io()
     if sha256_file(path) != take_hash:
-        raise ValueError(_NEEDS_PLACEMENT)
+        raise _NeedsPlacement
     sample_rate = _int(resolution.get("take_sample_rate"), "resolution.take_sample_rate", minimum=1)
     take_frame = _int(resolution.get("take_frame"), "resolution.take_frame")
     if sample_rate != take_rate or take_frame > take_frames:
-        raise ValueError(_NEEDS_PLACEMENT)
+        raise _NeedsPlacement
     offset = round(take_frame * base_rate / take_rate)
     if offset > end - start:
-        raise ValueError(_NEEDS_PLACEMENT)
+        raise _NeedsPlacement
     frame = start + offset
     pin.update(
         {
@@ -209,6 +212,28 @@ def _resolve_anchor(
         }
     )
     return frame, pin
+
+
+def _needs_placement_message(cue: dict[str, Any], snapshot: dict[str, Any]) -> str:
+    """Name the sound and the passage, so that a person can find them."""
+
+    anchor = cue["anchor_json"]
+    kind = str(anchor.get("kind") or "")
+    variant = snapshot["variants"].get(str(cue["variant_id"])) or {}
+    passage = snapshot["passages"].get(str(anchor.get("segment_id") or ""))
+    where = ""
+    if passage is not None:
+        opening = textwrap.shorten(passage["text"], 50, placeholder="…")
+        # A chapter marker has no words of its own to quote.
+        where = f'passage {passage["number"]}' + (f' ("{opening}")' if opening else "")
+    if kind in {"after_word", "next_pause"}:
+        where = f'"{anchor.get("quote")}"' + (f" in {where}" if where else "")
+        advice = "Choose Resolve word placements in Sounds & Music, or place it again."
+    else:
+        advice = "Edit it in Sounds & Music and place it again."
+    if where:
+        where = (" before " if kind == "before_segment" else " after ") + where
+    return f'The sound "{variant.get("name") or "Sound"}"{where} needs a place. {advice}'
 
 
 def _cue_snapshots(
@@ -228,7 +253,7 @@ def _cue_snapshots(
     for cue in snapshot["included_cues"]:
         cue_id = str(cue["logical_id"])
         if cue.get("placement_status") != "ready":
-            raise ValueError(f"Sound cue {cue_id} needs placement. {_NEEDS_PLACEMENT}")
+            raise ValueError(_needs_placement_message(cue, snapshot))
         variant = snapshot["variants"].get(str(cue["variant_id"]))
         if variant is None or variant.get("state") != "ready" or not variant.get("artifact_id"):
             raise ValueError(f"Sound cue {cue_id} must use a ready sound variant.")
@@ -251,17 +276,20 @@ def _cue_snapshots(
         kind = str(cue["anchor_json"].get("kind") or "")
         if kind == "source_time" and (workflow == "audiobook" or mode != "overlay"):
             raise ValueError("Source-time anchors require a timed workflow and overlay mode.")
-        anchor_frame, anchor_pin = _resolve_anchor(
-            cue,
-            snapshot,
-            anchor_metadata=anchor_metadata,
-            source_is_base=source_is_base,
-            base_rate=rate,
-            base_frames=base_frames,
-            paths=paths,
-            source_paths=source_paths,
-            before_io=before_io,
-        )
+        try:
+            anchor_frame, anchor_pin = _resolve_anchor(
+                cue,
+                snapshot,
+                anchor_metadata=anchor_metadata,
+                source_is_base=source_is_base,
+                base_rate=rate,
+                base_frames=base_frames,
+                paths=paths,
+                source_paths=source_paths,
+                before_io=before_io,
+            )
+        except _NeedsPlacement as error:
+            raise ValueError(_needs_placement_message(cue, snapshot)) from error
         expected_source_frames = _variant_normalized_frames(variant, rate)
         if expected_source_frames is not None and playback.trim_end_seconds is not None:
             if round(playback.trim_end_seconds * rate) > expected_source_frames:

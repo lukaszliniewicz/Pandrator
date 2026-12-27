@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { createId } from '$lib/api';
   import LanguageSelect from '$lib/LanguageSelect.svelte';
   import { sttLanguageOptions } from '$lib/stt-language-policy';
   import { onDestroy, onMount } from 'svelte';
@@ -162,11 +163,7 @@
     uploadPercent = 0;
     preview = '';
     attempt ??= {
-      key:
-        crypto.randomUUID?.() ??
-        Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) =>
-          value.toString(16).padStart(2, '0')
-        ).join(''),
+      key: createId(),
       // Options whose saved value is not known yet are left out.
       options: {
         format,

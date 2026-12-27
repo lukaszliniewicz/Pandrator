@@ -339,6 +339,28 @@ def test_cancel_queued_replacement_releases_temporary_pause(case):
         assert not session.get(GenerationRun, child["id"]).resume_source_on_completion
 
 
+@pytest.mark.parametrize("by_the_person", [False, True])
+def test_cancel_of_a_paused_replacement_releases_the_run_it_paused(case, by_the_person):
+    original = case._start()
+    edited = edit(case, 0, "Replacement")
+    child = case._start(operation="regenerate", segment_ids=[edited["id"]],
+                        speech_plan_revision_id=page(case)["plan_revision_id"])
+    generation = case.app.extensions["pandrator"]["generation"]
+    # Both runs stopped at a pause, and the queue finished their jobs.
+    with case.database.session() as session:
+        for run_id in (original["id"], child["id"]):
+            run = session.get(GenerationRun, run_id)
+            run.status = "paused"
+            session.get(Job, run.job_id).status = "succeeded"
+    if by_the_person:
+        generation.request_pause(original["id"])
+    assert generation.cancel(child["id"])["status"] == "canceled"
+    with case.database.session() as session:
+        root = session.get(GenerationRun, original["id"])
+        assert root.status == ("paused" if by_the_person else "queued")
+        assert not session.get(GenerationRun, child["id"]).resume_source_on_completion
+
+
 def test_cancel_last_replacement_transfers_resume_to_waiting_sibling(case):
     original = case._start()
     edited = edit(case, 0, "Replacement")

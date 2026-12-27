@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { GitFork, LoaderCircle, X } from '@lucide/svelte';
+  import { createId } from './api';
   import type { SessionRecord } from './api-models';
   import { sessionApi } from './domain-api';
   import { errorMessage } from './errors';
@@ -55,7 +56,7 @@
       const signature = JSON.stringify(body);
       if (signature !== requestSignature) {
         requestSignature = signature;
-        requestKey = crypto.randomUUID();
+        requestKey = createId();
       }
       const forked = await sessionApi.forkAtCheckpoint(
         session.id,

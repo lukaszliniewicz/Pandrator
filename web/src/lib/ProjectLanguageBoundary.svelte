@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { Languages, LoaderCircle, Plus, X } from '@lucide/svelte';
+  import { createId } from './api';
   import {
     PROJECT_WORKSPACE,
     type ProjectWorkspace
@@ -128,7 +129,7 @@
     };
     const signature = JSON.stringify([project.id, body]);
     if (sourceUpdate?.signature !== signature)
-      sourceUpdate = { signature, key: crypto.randomUUID() };
+      sourceUpdate = { signature, key: createId() };
     busy = true;
     error = '';
     try {
@@ -167,8 +168,8 @@
     if (pending?.signature !== signature)
       pending = {
         signature,
-        createKey: crypto.randomUUID(),
-        addKey: crypto.randomUUID(),
+        createKey: createId(),
+        addKey: createId(),
         sourceRevision: source.revision,
         sourceName: source.name,
         carrySubtitleSettings: setup?.carry_source_subtitle_settings ?? false

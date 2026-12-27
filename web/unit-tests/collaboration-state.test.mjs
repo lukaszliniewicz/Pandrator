@@ -25,7 +25,7 @@ const bundle = await build({
             loader: 'js',
             contents:
               args.path === './api'
-                ? 'export const exchangeBootstrapToken = async () => {}; export const setCsrfToken = () => {}; export const apiJson = () => { throw new Error("Unexpected direct API request in state fixture"); };'
+                ? 'export class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } } export const exchangeBootstrapToken = (...args) => globalThis.stateFixture.bootstrap(...args); export const renewCsrfTokenWith = (renewal) => { globalThis.stateRenewal = renewal; }; export const setCsrfToken = () => {}; export const apiJson = () => { throw new Error("Unexpected direct API request in state fixture"); };'
                 : args.path === './workspace-api'
                   ? 'export const workspaceApi = { list: (...args) => globalThis.stateFixture.workspaces(...args) };'
                   : 'export const appApi = new Proxy({}, {get: (_, key) => (...args) => globalThis.stateFixture[key](...args)});'
@@ -44,12 +44,11 @@ const bundle = await build({
   ]
 });
 let imports = 0;
-const client = async () =>
-  (
-    await import(
-      `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text + `\n// state case ${imports++}`).toString('base64')}`
-    )
-  ).appState;
+const load = () =>
+  import(
+    `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text + `\nexport { ApiError };\n// state case ${imports++}`).toString('base64')}`
+  );
+const client = async () => (await load()).appState;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 test('Solo project visitors cannot manage workspace defaults', async () => {
@@ -315,4 +314,116 @@ test('a storage-wait event updates global jobs without waiting for another event
   await tick();
   assert.equal(requests, 1);
   assert.deepEqual(state.jobs[0], held);
+});
+
+function bootstrapLink(t, fixture) {
+  environment(t, fixture);
+  globalThis.location.hash = '#bootstrap=one-time';
+  const replaced = [];
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'history');
+  Object.defineProperty(globalThis, 'history', {
+    configurable: true,
+    value: {
+      state: { 'sveltekit:history': 7 },
+      replaceState: (...args) => {
+        replaced.push(args);
+        globalThis.location.hash = '';
+      }
+    }
+  });
+  t.after(() =>
+    previous
+      ? Object.defineProperty(globalThis, 'history', previous)
+      : delete globalThis.history
+  );
+  return replaced;
+}
+
+test('a used bootstrap link opens Pandrator when the browser is signed in', async (t) => {
+  const { appState: state, ApiError } = await load();
+  const replaced = bootstrapLink(t, {
+    bootstrap: async () => {
+      throw new ApiError(401, 'The token is invalid or expired.');
+    },
+    authStatus: async () => identity('alice', false),
+    eventSnapshot: async () => snapshot([])
+  });
+  await state.initialize();
+  assert.equal(state.authenticated, true);
+  assert.equal(state.error, '');
+  assert.deepEqual(replaced, [[{ 'sveltekit:history': 7 }, '', '/sessions']]);
+});
+
+test('a refused bootstrap link leaves the sign-in form that this installation needs', async (t) => {
+  const { appState: state, ApiError } = await load();
+  bootstrapLink(t, {
+    bootstrap: async () => {
+      throw new ApiError(401, 'Sign in with your login name.');
+    },
+    authStatus: async () => ({
+      ...identity('alice'),
+      authenticated: false,
+      principal: null
+    })
+  });
+  await state.initialize();
+  assert.equal(state.authenticated, false);
+  assert.equal(state.collaborationEnabled, true);
+  assert.equal(state.error, 'Sign in with your login name.');
+  assert.equal(state.unreachable, '');
+});
+
+test('an unreachable server is named as such and the same link works on the next try', async (t) => {
+  const { appState: state } = await load();
+  let reachable = false;
+  const tokens = [];
+  const replaced = bootstrapLink(t, {
+    bootstrap: async (token) => {
+      tokens.push(token);
+      if (!reachable) throw new TypeError('Failed to fetch');
+    },
+    authStatus: async () => {
+      if (!reachable) throw new TypeError('Failed to fetch');
+      return identity('alice', false);
+    },
+    eventSnapshot: async () => snapshot([])
+  });
+  await state.initialize();
+  assert.match(state.unreachable, /Check that Pandrator is running/);
+  assert.equal(state.loading, false);
+  assert.equal(replaced.length, 0);
+  reachable = true;
+  await state.initialize();
+  assert.equal(state.unreachable, '');
+  assert.equal(state.authenticated, true);
+  assert.deepEqual(tokens, ['one-time', 'one-time']);
+  assert.equal(replaced.length, 1);
+});
+
+test('the account named for a repeated write changes with the user and the sign-in revision', async (t) => {
+  let status = identity('alice', false);
+  environment(t, {
+    authStatus: async () => status,
+    eventSnapshot: async () => snapshot([])
+  });
+  const state = await client();
+  const renewal = globalThis.stateRenewal;
+  assert.equal(renewal.account(), '');
+  await state.initialize();
+  const alice = renewal.account();
+  assert.ok(alice);
+  await renewal.renew();
+  assert.equal(renewal.account(), alice);
+  status = identity('bob', false);
+  await renewal.renew();
+  assert.notEqual(renewal.account(), alice);
+  status = {
+    ...identity('alice', false),
+    principal: { ...identity('alice').principal, auth_revision: 2 }
+  };
+  await renewal.renew();
+  assert.notEqual(renewal.account(), alice);
+  status = { ...status, authenticated: false, principal: null };
+  await renewal.renew();
+  assert.equal(renewal.account(), '');
 });

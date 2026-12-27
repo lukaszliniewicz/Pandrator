@@ -27,7 +27,6 @@ from typing import Any, Literal, TypedDict
 from urllib.parse import urlsplit
 
 import psutil
-import requests
 from pydantic import Field
 
 from .._version import __version__
@@ -40,6 +39,7 @@ from ..launcher_runtime import (
     installed_launcher,
     runtime_command,
 )
+from ..local_http import local_session
 from ..models import (
     ConnectionDescriptor,
     OperationKind,
@@ -992,11 +992,12 @@ def _wait_for_new_manager(
                 != Path(payload.new_python).resolve(strict=False)
             ):
                 raise ValueError("descriptor process identity mismatch")
-            response = requests.get(
-                f"{descriptor.base_url.rstrip('/')}/v1/health",
-                headers={"Authorization": f"Bearer {secret}"},
-                timeout=2,
-            )
+            with local_session() as session:
+                response = session.get(
+                    f"{descriptor.base_url.rstrip('/')}/v1/health",
+                    headers={"Authorization": f"Bearer {secret}"},
+                    timeout=2,
+                )
             response.raise_for_status()
             health = response.json()
             if (

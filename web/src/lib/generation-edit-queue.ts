@@ -1,4 +1,4 @@
-import type { GenerationSegmentPage } from './api-models';
+import type { GenerationSegment, GenerationSegmentPage } from './api-models';
 
 /** Keep blur/save and click/regenerate ordered without requiring a manual pause. */
 export class GenerationEditQueue {
@@ -62,6 +62,18 @@ export class GenerationEditQueue {
     }
   }
 
+  /** Wait for the saves on their way, whether they succeed or fail. */
+  async settle(): Promise<void> {
+    while (this.pending.size) await Promise.allSettled([...this.pending]);
+  }
+
+  /** Give up an edit that could not be saved; the stored text stays. */
+  discard(id: string) {
+    const current = this.resolveId(id);
+    for (const failed of this.failures.keys())
+      if (this.resolveId(failed) === current) this.failures.delete(failed);
+  }
+
   async settledIds(ids: string[]): Promise<string[]> {
     while (this.pending.size) await Promise.all([...this.pending]);
     // A save may already have failed before the Regenerate click. Never
@@ -71,17 +83,21 @@ export class GenerationEditQueue {
   }
 }
 
-/** Enumerate stale rows in the whole pinned plan, not just a filtered viewport. */
-export async function collectStaleSegmentIds(
+type FetchPage = (query: URLSearchParams) => Promise<GenerationSegmentPage>;
+
+/** Enumerate rows of the whole pinned plan, not just of a filtered viewport. */
+async function collectSegmentIds(
   revisionId: string,
-  fetchPage: (query: URLSearchParams) => Promise<GenerationSegmentPage>
+  fetchPage: FetchPage,
+  filter: Record<string, string>,
+  matches: (row: GenerationSegment) => boolean
 ): Promise<string[]> {
   const ids = new Set<string>();
   let cursor: number | null = null;
   const seen = new Set<number>();
   do {
     const query = new URLSearchParams({
-      status: 'stale',
+      ...filter,
       plan_revision_id: revisionId,
       limit: '250'
     });
@@ -89,18 +105,44 @@ export async function collectStaleSegmentIds(
     const page = await fetchPage(query);
     if (page.plan_revision_id !== revisionId) {
       throw new Error(
-        'The speech plan changed. Refresh before regenerating stale segments.'
+        'The speech plan changed. Refresh before regenerating these segments.'
       );
     }
     for (const row of page.items) {
-      if (row.status === 'stale' && !row.removed) ids.add(row.id);
+      if (matches(row) && !row.removed) ids.add(row.id);
     }
     cursor = page.next_cursor;
     if (cursor !== null) {
       if (seen.has(cursor))
-        throw new Error('The stale-segment list could not be paged safely.');
+        throw new Error('The list of segments could not be paged safely.');
       seen.add(cursor);
     }
   } while (cursor !== null);
   return [...ids];
+}
+
+export function collectStaleSegmentIds(
+  revisionId: string,
+  fetchPage: FetchPage
+) {
+  return collectSegmentIds(
+    revisionId,
+    fetchPage,
+    { status: 'stale' },
+    (row) => row.status === 'stale'
+  );
+}
+
+/** The marked rows, of the plan or of the takes that one run made for it. */
+export function collectMarkedSegmentIds(
+  revisionId: string,
+  fetchPage: FetchPage,
+  runId = ''
+) {
+  return collectSegmentIds(
+    revisionId,
+    fetchPage,
+    { marked: 'true', ...(runId ? { generation_run_id: runId } : {}) },
+    (row) => row.marked
+  );
 }

@@ -49,6 +49,7 @@ from .uninstall import (
     read_uninstall_status,
     uninstall_control_root,
     uninstall_helper_command,
+    uninstall_helper_running,
     uninstall_statuses,
 )
 
@@ -269,9 +270,11 @@ class ManagerClient:
         attempts = 0
         process: subprocess.Popen | None = None
         while time.monotonic() < deadline:
-            if process is None:
-                process = cls.start_daemon(layout.workspace)
-                attempts += 1
+            # The lock is read before the status, and the process before both.
+            # A helper writes its status before it lets go of the lock, so a
+            # lock that is free here means any status it wrote is already there.
+            return_code = process.poll() if process is not None else None
+            busy = uninstall_helper_running(layout, operation_id)
             status = read_uninstall_status(layout, operation_id)
             state = str((status or {}).get("status") or "")
             if state.startswith("succeeded"):
@@ -289,7 +292,6 @@ class ManagerClient:
                     "Uninstall recovery requires manual intervention: "
                     + str((status or {}).get("rollback_error") or "unknown error")
                 )
-            return_code = process.poll()
             if return_code is not None:
                 if (
                     state == "cleanup_interrupted"
@@ -297,14 +299,22 @@ class ManagerClient:
                     and attempts < 3
                 ):
                     process = None
-                    continue
-                if state:
+                elif state:
                     raise ManagerUnavailable(
                         f"Uninstall helper stopped with status {state}."
                     )
-                raise ManagerUnavailable(
-                    f"Uninstall helper exited with code {return_code}."
-                )
+                elif busy:
+                    # Another helper is doing the uninstall and will write
+                    # the status. Do not start a second one.
+                    time.sleep(0.1)
+                    continue
+                else:
+                    raise ManagerUnavailable(
+                        f"Uninstall helper exited with code {return_code}."
+                    )
+            if process is None and not busy:
+                process = cls.start_daemon(layout.workspace)
+                attempts += 1
             time.sleep(0.1)
         raise ManagerUnavailable(
             "Pending uninstall did not finish before the recovery timeout."

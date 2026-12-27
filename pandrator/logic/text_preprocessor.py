@@ -18,6 +18,7 @@ from .dubbing.text_units import (
     clean_text,
     contains_cjk,
     fragment_separator,
+    join_wrapped_lines,
     strip_latin_diacritics,
 )
 from .narration_packing import preserve_sentence_boundaries
@@ -308,6 +309,11 @@ def _is_all_caps_context(line: str) -> bool:
     return bool(alpha_words) and all(w.isupper() for w in alpha_words)
 
 
+def _is_known_acronym(word: str) -> bool:
+    """Whether a word is an acronym, also with an ending: USA, USA'S."""
+    return re.split("['\u2019]", word)[0] in _CAPS_KNOWN_ACRONYMS
+
+
 def _normalize_caps_run(words: list, max_len: int) -> tuple:
     """Decide how to normalize a contiguous run of ALL-CAPS tokens.
 
@@ -326,7 +332,7 @@ def _normalize_caps_run(words: list, max_len: int) -> tuple:
     for i, w in enumerate(words):
         if (
             len(w) > max_len
-            and w not in _CAPS_KNOWN_ACRONYMS
+            and not _is_known_acronym(w)
             and not _CAPS_ROMAN_RE.fullmatch(w)
         ):
             anchor_positions.add(i)
@@ -338,7 +344,7 @@ def _normalize_caps_run(words: list, max_len: int) -> tuple:
     changed = False
 
     for i, w in enumerate(words):
-        if w in _CAPS_KNOWN_ACRONYMS:
+        if _is_known_acronym(w):
             result.append(w)
             continue
         if _CAPS_ROMAN_RE.fullmatch(w):
@@ -367,15 +373,24 @@ def _normalize_caps_run(words: list, max_len: int) -> tuple:
     return result, changed
 
 
+# A capital in Latin script. Cyrillic and Greek capitals are left as they are.
+_CAPS_LATIN_LETTER = r"(?=\p{Latin})\p{Lu}"
+# A word in capitals. An apostrophe belongs to the word after two or more
+# letters (DON'T) and separates after a single letter (L'ÉTRANGER).
+_CAPS_WORD_RE = regex.compile(
+    rf"(?:{_CAPS_LATIN_LETTER}){{2,}}(?:['\u2019](?:{_CAPS_LATIN_LETTER})+)*"
+)
+
+
 def _normalize_caps_line(line: str, max_len: int) -> str:
     """Find and normalize runs of ALL-CAPS tokens in a single line.
 
-    A *run* is a maximal sequence of [A-Z]{2,} tokens separated only by
+    A *run* is a maximal sequence of capitalised words separated only by
     whitespace.  Non-whitespace characters break the run.
     """
     segments: list = []
     pos = 0
-    for m in re.finditer(r"[A-Z]{2,}", line):
+    for m in _CAPS_WORD_RE.finditer(line):
         if m.start() > pos:
             segments.append((pos, m.start(), False))
         segments.append((m.start(), m.end(), True))
@@ -447,6 +462,57 @@ def normalize_all_caps_words(text: str) -> str:
     return "\n".join(result_lines)
 
 
+# A line of only asterisks, dots or rules (three or more, spaces allowed) is a scene break.
+_SEPARATOR_LINE_RE = re.compile(r"(?m)^[ \t]*([*._\-\u2014\u2013])(?:[ \t]*\1){2,}[ \t]*$")
+# Blank lines (a line of spaces counts) and the newlines of a run of them.
+_BLANK_LINE_RUN_RE = re.compile(r"(\n[ \t]*\n(?:[ \t]*\n)*)")
+# Paired marks of one to three _ or * at the edges of a word, as plain-text
+# and Markdown books mark italics and bold. snake_case, 2*3*4 and a footnote
+# star stay: their marks do not sit at the edge of a word. The bound keeps a
+# single stray mark from searching a very long paragraph to its end.
+_EMPHASIS_RE = re.compile(
+    r"(?<![^\s(\[{\"'\u201c\u2018\u00ab\u2014\u2013-])"
+    r"(\*{1,3}|_{1,3})(?=[^\s_*])([^\n]{0,1000}?\S)\1"
+    r"(?![^\s.,;:!?\u2026)\]}\"'\u201d\u2019\u00bb\u2014\u2013-])"
+)
+
+
+def _join_paragraph_lines(part: str) -> str:
+    """Join the hard-wrapped lines of one paragraph; a chapter marker line stands alone."""
+    lines: list[str] = []
+    current: list[str] = []
+    for raw_line in part.split("\n"):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith(CHAPTER_MARKER):
+            if current:
+                lines.append(join_wrapped_lines(current))
+                current = []
+            lines.append(line)
+            continue
+        current.append(line)
+    if current:
+        lines.append(join_wrapped_lines(current))
+    return "\n".join(lines)
+
+
+def _prepare_plain_text_marks(text: str) -> str:
+    """Remove layout and emphasis marks that NeMo would read aloud.
+
+    Only blank lines separate paragraphs, so a hard-wrapped line becomes part of
+    its sentence. Separator lines become the three newlines that mark a scene gap.
+    """
+    text = re.sub(r"\r\n?", "\n", text)
+    text = _SEPARATOR_LINE_RE.sub("\n", text)
+    parts = _BLANK_LINE_RUN_RE.split(text)
+    text = "".join(
+        part if index % 2 else _join_paragraph_lines(part)
+        for index, part in enumerate(parts)
+    )
+    return _EMPHASIS_RE.sub(r"\2", text)
+
+
 def preprocess_text(text: str, settings: dict, progress_callback=None) -> list[dict]:
     """
     Main entry point for text preprocessing. Chooses parallel or sequential.
@@ -454,6 +520,7 @@ def preprocess_text(text: str, settings: dict, progress_callback=None) -> list[d
     Inside ``text_pipeline_cache.using(cache)``, the normaliser and the
     segmenter answer what they have answered before from that cache.
     """
+    text = _prepare_plain_text_marks(text)
     if settings.get("enable_nemo_normalization", True):
         if progress_callback:
             progress_callback(0.05, "Normalizing narration text")
@@ -1201,22 +1268,25 @@ def split_long_sentences_2(
         max_sentence_length,
         audiobook_preparation=audiobook_preparation,
     )
+    if best_split_index is None and audiobook_preparation:
+        # Korean and other spaced scripts split at a space, as English does.
+        best_split_index = _find_balanced_whitespace_split(sentence, max_sentence_length)
     if best_split_index is None:
+        passage = f'The passage starts "{sentence[:80]}".'
         if contains_cjk(sentence):
             raise ValueError(
                 f"CJK narration exceeds the {max_sentence_length}-character speech limit "
                 "without a natural sentence or clause boundary. Add suitable punctuation "
-                "or increase max_sentence_length; subtitle character wrapping is not a safe speech split."
+                "or increase max_sentence_length; subtitle character wrapping is not a safe speech split. "
+                + passage
             )
         if audiobook_preparation:
-            best_split_index = _find_balanced_whitespace_split(sentence, max_sentence_length)
-            if best_split_index is None:
-                if re.search(r"\s", sentence.strip()):
-                    raise ValueError(
-                        "Unable to split oversized narration at a safe whitespace "
-                        "boundary within the character limit."
-                    )
-                best_split_index = max_sentence_length
+            if re.search(r"\s", sentence.strip()):
+                raise ValueError(
+                    "Unable to split oversized narration at a safe whitespace "
+                    "boundary within the character limit. " + passage
+                )
+            best_split_index = max_sentence_length
         else:
             potential_split = sentence.rfind(' ', 0, max_sentence_length)
             best_split_index = potential_split + 1 if potential_split > 0 else max_sentence_length

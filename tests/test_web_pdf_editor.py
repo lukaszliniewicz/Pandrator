@@ -67,7 +67,9 @@ class PdfEditorTests(unittest.TestCase):
                     "whiteouts": [
                         {
                             "original_page": 0,
-                            "rect": {"x0": 20, "y0": 20, "x1": 100, "y1": 100},
+                            # PDF user space: the same box as the image, counted
+                            # from the bottom left of the 200 by 200 point page.
+                            "rect": {"x0": 20, "y0": 100, "x1": 100, "y1": 180},
                         }
                     ]
                 }
@@ -116,12 +118,12 @@ class PdfEditorTests(unittest.TestCase):
                 {
                     "first_page_side": "right",
                     "crops": [
-                        {"original_page": 0, "rect": {"x0": 20, "y0": 20, "x1": 280, "y1": 470}}
+                        {"original_page": 0, "rect": {"x0": 20, "y0": 30, "x1": 280, "y1": 480}}
                     ],
                     "whiteouts": [
                         {
                             "original_page": 1,
-                            "rect": {"x0": 30, "y0": 30, "x1": 150, "y1": 80},
+                            "rect": {"x0": 30, "y0": 380, "x1": 150, "y1": 470},
                             "color": [1, 1, 1],
                         }
                     ],
@@ -150,6 +152,108 @@ class PdfEditorTests(unittest.TestCase):
             self.assertEqual(stored["operation_order"], ["whiteout", "crop", "delete"])
             self.assertEqual(provenance["output"]["page_count"], 3)
 
+    def header_footer_pdf(
+        self, path: Path, *, crop: bool = False, rotation: int = 0, media_box_below_zero: bool = False
+    ) -> None:
+        document = fitz.open()
+        page = document.new_page(width=600, height=800)
+        page.insert_text((60, 40), "HEADER")
+        page.insert_text((60, 770), "FOOT")
+        if crop:
+            page.set_cropbox(fitz.Rect(20, 10, 580, 790))
+        if rotation:
+            page.set_rotation(rotation)
+        if media_box_below_zero:
+            document.xref_set_key(page.xref, "MediaBox", "[0 -100 600 800]")
+        document.save(path)
+        document.close()
+
+    def test_pdf_space_boxes_white_out_and_crop_the_marked_place(self):
+        # The editor sends what convertToPdfPoint gives it: PDF user space with
+        # the origin at the bottom left. The top 80 points of a 600 by 800 point
+        # page are y 720 to 800 there.
+        top_strip = {"x0": 0, "y0": 720, "x1": 600, "y1": 800}
+        layouts = {
+            "plain": {},
+            "crop_box": {"crop": True},
+            "rotated": {"rotation": 90},
+            "media_box_below_zero": {"media_box_below_zero": True},
+        }
+        for name, options in layouts.items():
+            with self.subTest(layout=name), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "source.pdf"
+                self.header_footer_pdf(source, **options)
+                whiteout_file = Path(directory) / "whiteout.pdf"
+                plan = PdfEditPlan.from_value(
+                    {"whiteouts": [{"original_page": 0, "rect": top_strip}]}
+                )
+                _destination, manifest, _provenance = apply_pdf_edit_plan(source, whiteout_file, plan)
+                with fitz.open(whiteout_file) as document:
+                    self.assertEqual(["FOOT"], document[0].get_text().split())
+                stored = json.loads(manifest.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    [{"x0": 0.0, "y0": 720.0, "x1": 600.0, "y1": 800.0}],
+                    [item["rect"] for item in stored["operations"]],
+                )
+                crop_file = Path(directory) / "crop.pdf"
+                plan = PdfEditPlan.from_value({"crops": [{"original_page": 0, "rect": top_strip}]})
+                _destination, manifest, _provenance = apply_pdf_edit_plan(source, crop_file, plan)
+                with fitz.open(crop_file) as document:
+                    self.assertEqual(["HEADER"], document[0].get_text().split())
+                stored = json.loads(manifest.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    [{"x0": 0.0, "y0": 720.0, "x1": 600.0, "y1": 800.0}],
+                    [item["rect"] for item in stored["operations"]],
+                )
+
+    def test_crop_of_a_rotated_page_keeps_the_marked_strip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "rotated.pdf"
+            self.header_footer_pdf(source, rotation=90)
+            # The strip holding HEADER, in PDF user space on the turned page.
+            top_strip = {"x0": 0, "y0": 720, "x1": 600, "y1": 800}
+            destination = Path(directory) / "crop.pdf"
+            plan = PdfEditPlan.from_value({"crops": [{"original_page": 0, "rect": top_strip}]})
+            _destination, manifest, _provenance = apply_pdf_edit_plan(source, destination, plan)
+            with fitz.open(destination) as document:
+                page = document[0]
+                self.assertEqual(90, page.rotation)
+                self.assertAlmostEqual(600, page.cropbox.width, places=2)
+                self.assertAlmostEqual(80, page.cropbox.height, places=2)
+                self.assertEqual(["HEADER"], page.get_text().split())
+            stored = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertEqual([top_strip], [item["rect"] for item in stored["operations"]])
+
+    def test_box_across_the_page_edge_is_clipped_and_only_an_empty_box_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.pdf"
+            self.header_footer_pdf(source)
+            plan = PdfEditPlan.from_value(
+                {
+                    "whiteouts": [
+                        {"original_page": 0, "rect": {"x0": -3, "y0": 720, "x1": 600, "y1": 830}}
+                    ]
+                }
+            )
+            destination, manifest, _provenance = apply_pdf_edit_plan(source, root / "clipped.pdf", plan)
+            with fitz.open(destination) as document:
+                self.assertEqual(["FOOT"], document[0].get_text().split())
+            stored = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertEqual(
+                [{"x0": 0.0, "y0": 720.0, "x1": 600.0, "y1": 800.0}],
+                [item["rect"] for item in stored["operations"]],
+            )
+            empty = PdfEditPlan.from_value(
+                {
+                    "whiteouts": [
+                        {"original_page": 0, "rect": {"x0": -40, "y0": 720, "x1": -10, "y1": 800}}
+                    ]
+                }
+            )
+            with self.assertRaisesRegex(ValueError, "outside the MediaBox"):
+                apply_pdf_edit_plan(source, root / "empty.pdf", empty)
+
     def test_rejects_source_overwrite_and_out_of_bounds_geometry(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source.pdf"
@@ -159,11 +263,11 @@ class PdfEditorTests(unittest.TestCase):
             bad_plan = PdfEditPlan.from_value(
                 {
                     "crops": [
-                        {"original_page": 0, "rect": {"x0": -10, "y0": 0, "x1": 300, "y1": 500}}
+                        {"original_page": 0, "rect": {"x0": -40, "y0": 0, "x1": -10, "y1": 100}}
                     ]
                 }
             )
-            with self.assertRaisesRegex(ValueError, "escapes the MediaBox"):
+            with self.assertRaisesRegex(ValueError, "outside the MediaBox"):
                 apply_pdf_edit_plan(source, Path(directory) / "bad.pdf", bad_plan)
 
 

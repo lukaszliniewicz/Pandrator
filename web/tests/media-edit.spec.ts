@@ -364,3 +364,269 @@ test('failed media-edit render keeps its error and does not refresh the plan', a
   ).toHaveCount(0);
   expect(observed.errors).toEqual([]);
 });
+
+type Range = { id?: string; start_ms: number; end_ms: number; label?: string };
+
+/** The editor with a stand-in that stores the plan as the server does. */
+async function cutEditor(page: Page) {
+  await page.goto('/');
+  await page.getByLabel('Owner password').fill('pandrator-e2e');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.locator('.app-shell')).toBeVisible();
+  const tour = page.getByRole('button', { name: 'Close tour' });
+  if (await tour.isVisible()) await tour.click();
+  const auth = await (await page.request.get('/api/v1/auth/status')).json();
+  const session = await (
+    await page.request.post('/api/v1/sessions', {
+      headers: { 'X-CSRF-Token': auth.csrf_token },
+      data: {
+        interface_mode: 'advanced',
+        name: `Cuts ${Date.now()}`,
+        workflow_kind: 'media_edit'
+      }
+    })
+  ).json();
+  const artifact = {
+    id: 'cut-video',
+    role: 'source',
+    kind: 'video',
+    filename: 'recording.mp4',
+    content_url: '/api/v1/artifacts/cut-video/content'
+  };
+  const whole: Range[] = [{ id: 'keep-1', start_ms: 0, end_ms: 60000 }];
+  const server = {
+    revision: 1,
+    keep: [
+      { id: 'keep-1', start_ms: 5000, end_ms: 12000 },
+      { id: 'keep-2', start_ms: 20000, end_ms: 60000 }
+    ] as Range[],
+    otherRecording: false,
+    instructions: 'Remove setup chatter.',
+    run: null as { id: string; status: string } | null,
+    requests: [] as { path: string; body: Record<string, unknown> }[]
+  };
+  const state = () => ({
+    session_id: session.id,
+    workflow_kind: 'media_edit',
+    readiness: { ready: true, source_media_artifact: artifact },
+    plan: {
+      plan_id: 'cut-plan',
+      revision_id: `revision-${server.revision}`,
+      revision: server.revision,
+      source_media_artifact: artifact,
+      editorial_transcript_artifact: { ...artifact, id: 'cues', kind: 'srt' },
+      duration_ms: 60000,
+      instructions: server.instructions,
+      keep_ranges: server.keep,
+      cues: [],
+      evidence: {},
+      operation: {},
+      reviewed: true,
+      content_hash: 'hash',
+      created_at: new Date().toISOString()
+    }
+  });
+  const root = `/api/v1/sessions/${session.id}/media-edit`;
+  await page.route(
+    (url) => url.pathname === root || url.pathname.startsWith(`${root}/`),
+    async (route) => {
+      const request = route.request();
+      if (request.method() !== 'GET') {
+        const body = request.postDataJSON();
+        server.requests.push({
+          path: new URL(request.url()).pathname.slice(root.length),
+          body
+        });
+        if (request.method() === 'PUT') {
+          if (request.headers()['if-match'] !== `"${server.revision}"`)
+            return route.fulfill({
+              status: 409,
+              json: { error: { code: 'conflict', message: 'Changed.' } }
+            });
+          server.keep = body.keep_ranges;
+        } else if (body.keep_cuts === false || server.otherRecording)
+          server.keep = whole;
+        server.revision += 1;
+      }
+      await route.fulfill({ json: state() });
+    }
+  );
+  await page.route(
+    `**/api/v1/sessions/${session.id}/media-edit-dispatch-runs?*`,
+    (route) =>
+      route.fulfill({ json: { items: server.run ? [server.run] : [] } })
+  );
+  await page.route('**/api/v1/media-edit-dispatch-runs/*', (route) =>
+    route.fulfill({ json: server.run })
+  );
+  await page.route('**/api/v1/artifacts/cut-video/waveform**', (route) =>
+    route.fulfill({ json: { points: [0, 0.3], start_ms: 0, end_ms: 60000 } })
+  );
+  await page.route('**/api/v1/artifacts/cut-video/content', (route) =>
+    route.fulfill({ status: 404 })
+  );
+  const url = `/sessions/${session.id}/edit`;
+  const cuts = page.locator('article.cut-card');
+  await page.goto(url);
+  await expect(cuts).toHaveCount(2);
+  return { server, cuts, url };
+}
+
+const unsaved = (page: Page) =>
+  page.getByText('Unsaved changes', { exact: true });
+const button = (page: Page, name: string) =>
+  page.getByRole('button', { name, exact: true });
+
+test('leaving with unsaved cuts asks first, and saved cuts stay', async ({
+  page
+}, info) => {
+  const { server, cuts, url } = await cutEditor(page);
+  await expect(page.getByText('Cut 1 · Removed section')).toBeVisible();
+  await expect(unsaved(page)).toHaveCount(0);
+  await button(page, 'Delete cut 1').click();
+  await expect(unsaved(page)).toBeVisible();
+
+  const question = page.getByRole('alertdialog');
+  await page.getByRole('link', { name: 'Alignment', exact: true }).click();
+  await expect(question).toContainText('Your cuts have not been saved.');
+  await question.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(page).toHaveURL(new RegExp(`${url}$`));
+  await expect(cuts).toHaveCount(1);
+
+  await button(page, 'Save').click();
+  await expect(unsaved(page)).toHaveCount(0);
+  // Nobody reviewed the changed cuts, so the request does not say so.
+  expect(server.requests).toHaveLength(1);
+  expect(server.requests[0].body).not.toHaveProperty('reviewed');
+  await page.reload();
+  await expect(cuts).toHaveCount(1);
+
+  await button(page, 'Delete cut 1').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: info.outputPath('unsaved-390.png') });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByRole('link', { name: 'Alignment', exact: true }).click();
+  await question.getByRole('button', { name: 'Save cuts' }).click();
+  await expect(page).not.toHaveURL(new RegExp(`${url}$`));
+  expect(server.keep.map((item) => [item.start_ms, item.end_ms])).toEqual([
+    [0, 60000]
+  ]);
+});
+
+test('Rebuild asks before it touches the cuts and keeps them on request', async ({
+  page
+}, info) => {
+  const { server, cuts } = await cutEditor(page);
+  const question = page.getByRole('alertdialog', {
+    name: 'Rebuild the timeline?'
+  });
+  await button(page, 'Rebuild').click();
+  await expect(question).toBeVisible();
+  await page.screenshot({ path: info.outputPath('rebuild-light.png') });
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  expect(server.requests).toHaveLength(0);
+
+  // Unsaved work is saved before the rebuild, so that it is kept as well.
+  await button(page, 'Delete cut 1').click();
+  await button(page, 'Rebuild').click();
+  await question.getByRole('button', { name: 'Keep my cuts' }).click();
+  await expect(question).toHaveCount(0);
+  await expect(page.getByText(/Your cuts were kept/)).toBeVisible();
+  await expect(cuts).toHaveCount(1);
+  expect(server.requests.map((item) => item.path)).toEqual(['', '/prepare']);
+  expect(server.requests[1].body).toEqual({ force: true, keep_cuts: true });
+
+  server.otherRecording = true;
+  await button(page, 'Rebuild').click();
+  await question.getByRole('button', { name: 'Keep my cuts' }).click();
+  await expect(page.getByText(/recording is a different one/)).toBeVisible();
+  await expect(cuts).toHaveCount(0);
+
+  // Nothing to lose, nothing to ask.
+  await button(page, 'Rebuild').click();
+  await expect.poll(() => server.requests.length).toBe(4);
+  await expect(question).toHaveCount(0);
+});
+
+test('Rebuild can remove the cuts', async ({ page }) => {
+  const { server, cuts } = await cutEditor(page);
+  await button(page, 'Rebuild').click();
+  await button(page, 'Remove my cuts').click();
+  await expect(cuts).toHaveCount(0);
+  expect(server.requests[0].body).toEqual({ force: true, keep_cuts: false });
+  await expect(unsaved(page)).toHaveCount(0);
+
+  // Instructions that were typed and never saved are still there, and unsaved.
+  server.instructions = '';
+  await page.reload();
+  await expect(unsaved(page)).toHaveCount(0);
+  await button(page, 'Process').click();
+  await page.getByLabel('Editing instructions').fill('Keep only the talk.');
+  await page.keyboard.press('Escape');
+  await expect(unsaved(page)).toBeVisible();
+  await button(page, 'Rebuild').click();
+  await button(page, 'Remove my cuts').click();
+  await expect.poll(() => server.requests.length).toBe(2);
+  await expect(page.getByText(/timeline was rebuilt/)).toBeVisible();
+  await expect(unsaved(page)).toBeVisible();
+});
+
+test('a proposal that arrives over unsaved cuts asks before it replaces them', async ({
+  page
+}) => {
+  const { server, cuts } = await cutEditor(page);
+  const question = page.getByRole('alertdialog', {
+    name: 'Replace your unsaved cuts?'
+  });
+  const propose = async () => {
+    server.run = { id: 'run-1', status: 'running' };
+    await page.reload();
+    await expect(cuts.first()).toBeVisible();
+    await button(page, 'Delete cut 1').click();
+    await expect(unsaved(page)).toBeVisible();
+    server.keep = [{ id: 'keep-1', start_ms: 30000, end_ms: 40000 }];
+    server.revision += 1;
+    server.run = { id: 'run-1', status: 'completed' };
+    await expect(question).toBeVisible();
+  };
+  await propose();
+  await question.getByRole('button', { name: 'Keep my cuts' }).click();
+  await expect(cuts).toHaveCount(1);
+  await button(page, 'Save').click();
+  await expect(unsaved(page)).toHaveCount(0);
+  expect(server.keep.map((item) => [item.start_ms, item.end_ms])).toEqual([
+    [0, 12000],
+    [20000, 60000]
+  ]);
+
+  await propose();
+  await question.getByRole('button', { name: 'Use the new version' }).click();
+  await expect(cuts).toHaveCount(2);
+  await expect(unsaved(page)).toHaveCount(0);
+});
+
+test('a cut that overlaps another one becomes one cut with it', async ({
+  page
+}) => {
+  const { cuts } = await cutEditor(page);
+  const video = page.locator('video');
+  const markers = page.locator('button.marker');
+  const seek = (seconds: number) =>
+    video.evaluate((node, time) => {
+      Object.defineProperty(node, 'currentTime', {
+        configurable: true,
+        writable: true,
+        value: time
+      });
+      node.dispatchEvent(new Event('timeupdate'));
+    }, seconds);
+  await seek(4);
+  await markers.first().click();
+  await seek(9);
+  await markers.nth(1).click();
+  await button(page, 'Add cut').click();
+  await expect(cuts).toHaveCount(2);
+  const first = cuts.first().getByRole('spinbutton');
+  await expect(first.first()).toHaveValue('0');
+  await expect(first.nth(1)).toHaveValue('9000');
+});

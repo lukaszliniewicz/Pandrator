@@ -727,7 +727,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
         for error, failure in cases:
             with self.subTest(error=error):
                 with mock.patch(
-                    "pandrator_manager.supervisor.runtime.urlopen", side_effect=error
+                    "pandrator_manager.supervisor.runtime.local_urlopen", side_effect=error
                 ):
                     result = self.supervisor._health(http)
                 self.assertEqual(result.state, HealthState.UNHEALTHY)

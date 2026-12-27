@@ -108,13 +108,16 @@ class TailCommandTests(unittest.TestCase):
         self.assertNotIn("-shortest", command)
         self.assertIn("libx264", command)
 
-    def test_replace_command_shortest_flag(self):
-        with_shortest = build_replace_video_audio_command("v.mp4", "a.wav", "o.mp4")
-        self.assertIn("-shortest", with_shortest)
-        without_shortest = build_replace_video_audio_command(
-            "v.mp4", "a.wav", "o.mp4", shortest=False
+    def test_replace_command_is_never_shortest(self):
+        command = build_replace_video_audio_command("v.mp4", "a.wav", "o.mp4")
+        self.assertNotIn("-shortest", command)
+        self.assertNotIn("-t", command)
+        padded = build_replace_video_audio_command(
+            "v.mp4", "a.wav", "o.mp4", duration_seconds=42.5
         )
-        self.assertNotIn("-shortest", without_shortest)
+        self.assertNotIn("-shortest", padded)
+        self.assertIn("apad", padded[padded.index("-af") + 1])
+        self.assertEqual("42.500000", padded[padded.index("-t") + 1])
 
 
 @unittest.skipUnless(

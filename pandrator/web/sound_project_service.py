@@ -24,7 +24,7 @@ from .sound_project_commands import (
 )
 from .sound_project_models import ProjectSoundPlan
 from .sound_project_queries import MAX_CUES, cue_rows, cue_summary, current_header, plan_header
-from .sound_project_revisions import clone_sound_plan, rebase_sound_plan
+from .sound_project_revisions import clone_sound_plan, placed_cues, rebase_sound_plan
 from .sound_project_schemas import SoundCueCreate, SoundCueUpdate, SoundPlanRestore
 
 
@@ -78,20 +78,21 @@ class ProjectSoundService:
         require_current_session_access(session, session_id, ProjectAction.EDIT)
         record, plan, active = current_header(session, session_id)
         assert_revision(plan, expected_revision)
-        if plan is not None and plan.speech_plan_revision_id != active:
-            raise ValueError("The speech plan changed; rebase sound cues before editing.")
-        return record, plan, active
+        # A plan left on another speech revision is edited as it stands in the
+        # active one: the version this edit writes is one of that revision.
+        return record, plan, active, placed_cues(session, plan, active)
 
     def add_in_session(
         self, session: Session, session_id: str, payload: SoundCueCreate | dict[str, Any]
     ) -> dict[str, Any]:
         request = SoundCueCreate.model_validate(payload)
-        record, old, active = self._editable(session, session_id, request.expected_revision)
+        record, old, active, cues = self._editable(
+            session, session_id, request.expected_revision
+        )
         require_variant(session, request.variant_id, session_id=session_id)
         anchor, playback, status = normalize_placement(
             session, request.anchor, request.playback, record.workflow_kind, active
         )
-        cues = latest_cues(session, old)
         cue = new_cue(request.variant_id, anchor, playback, request.included, status)
         cues.append(cue)
         plan = write_version(session, session_id, old, active, cues)
@@ -108,8 +109,9 @@ class ProjectSoundService:
         payload: SoundCueUpdate | dict[str, Any],
     ) -> dict[str, Any]:
         request = SoundCueUpdate.model_validate(payload)
-        record, old, active = self._editable(session, session_id, request.expected_revision)
-        cues = latest_cues(session, old)
+        record, old, active, cues = self._editable(
+            session, session_id, request.expected_revision
+        )
         cue = next((item for item in cues if item["logical_id"] == logical_cue_id), None)
         if cue is None:
             raise KeyError(logical_cue_id)
@@ -147,8 +149,7 @@ class ProjectSoundService:
     def remove_in_session(
         self, session: Session, session_id: str, logical_cue_id: str, expected_revision: int
     ) -> dict[str, Any]:
-        _record, old, active = self._editable(session, session_id, expected_revision)
-        cues = latest_cues(session, old)
+        _record, old, active, cues = self._editable(session, session_id, expected_revision)
         kept = [item for item in cues if item["logical_id"] != logical_cue_id]
         if len(kept) == len(cues):
             raise KeyError(logical_cue_id)
