@@ -90,7 +90,7 @@ from .kobold_qwen_http import (
 from .kobold_qwen_http import (
     KOBOLD_QWEN_MODEL_PREPARATION_TIMEOUT_SECONDS as KOBOLD_QWEN_MODEL_PREPARATION_TIMEOUT_SECONDS,
 )
-from .litellm_word_lists import restore_litellm_word_lists
+from .litellm_word_lists import prepare_litellm_import
 from .model_acquisition import ModelAcquisitionDenied
 from .retry_utils import (
     retry_after_seconds,
@@ -705,7 +705,7 @@ def _audio_cpp_failure_message(
 
 
 def _import_litellm_speech_client():
-    restore_litellm_word_lists()
+    prepare_litellm_import()
     from litellm import speech as litellm_speech
 
     return litellm_speech

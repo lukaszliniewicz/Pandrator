@@ -6,9 +6,8 @@ import re
 from dataclasses import asdict, dataclass, field
 from threading import Lock
 from typing import Any, Callable
-from urllib.parse import urlsplit
 
-from .litellm_word_lists import restore_litellm_word_lists
+from .litellm_word_lists import prepare_litellm_import
 from .retry_utils import (
     retry_after_seconds,
     retry_delay_seconds,
@@ -43,6 +42,81 @@ def strip_output_limit_options(options: Any) -> dict[str, Any]:
         for key, value in options.items()
         if re.sub(r"[-_]", "", str(key).strip().lower())
         not in OUTPUT_LIMIT_OPTION_NAMES
+    }
+
+
+_REQUEST_FIELD_NAMES = frozenset(
+    {"model", "messages", "timeout", "api_key", "api_base", "temperature", "reasoning_effort"}
+)
+# LiteLLM takes these beside the request. They send it to another service,
+# with that service's credentials from this computer, or hand it to a callback.
+_ROUTING_OPTION_NAMES = frozenset(
+    {
+        "base_url",
+        "callbacks",
+        "content_policy_fallbacks",
+        "context_window_fallback_dict",
+        "context_window_fallbacks",
+        "custom_llm_provider",
+        "failure_callback",
+        "fallbacks",
+        "input_callback",
+        "litellm_credential_name",
+        "model_list",
+        "success_callback",
+        "use_litellm_proxy",
+    }
+)
+# Where the computer's own credentials must stay out of reach, only options
+# known to stay with the provider: those of the form, and the sampling ones.
+_OPTION_NAMES_WITHOUT_HOST_CREDENTIALS = frozenset(
+    {
+        "api_version",
+        "aws_region_name",
+        "deployment_id",
+        "extra_body",
+        "extra_headers",
+        "frequency_penalty",
+        "max_retries",
+        "min_p",
+        "num_retries",
+        "organization",
+        "presence_penalty",
+        "region_name",
+        "repetition_penalty",
+        "safety_settings",
+        "seed",
+        "service_tier",
+        "stop",
+        "thinking",
+        "top_k",
+        "top_p",
+        "verbosity",
+        "vertex_location",
+        "vertex_project",
+    }
+)
+
+
+def refused_request_options(options: Any, *, host_credentials: bool = True) -> list[str]:
+    """Name the provider options that are not passed on to LiteLLM."""
+
+    names = set(strip_output_limit_options(options)) - _REQUEST_FIELD_NAMES
+    if host_credentials:
+        return sorted(names & _ROUTING_OPTION_NAMES)
+    return sorted(names - _OPTION_NAMES_WITHOUT_HOST_CREDENTIALS)
+
+
+def provider_request_options(options: Any, *, host_credentials: bool = True) -> dict[str, Any]:
+    """Return the provider options that may go into a request."""
+
+    refused = _REQUEST_FIELD_NAMES.union(
+        refused_request_options(options, host_credentials=host_credentials)
+    )
+    return {
+        key: value
+        for key, value in strip_output_limit_options(options).items()
+        if key not in refused
     }
 
 
@@ -193,7 +267,7 @@ class ModelDiscoveryResult:
 
 
 def _import_litellm_clients() -> tuple[Any, Any, Any]:
-    restore_litellm_word_lists()
+    prepare_litellm_import()
     import litellm
     from litellm import completion as litellm_completion
 
@@ -287,17 +361,13 @@ def _litellm_api_base(provider_key: str, api_base: str | None) -> str:
 
     Pandrator stores Anthropic's base as https://api.anthropic.com/v1, but LiteLLM
     appends /v1/messages itself, so the stored /v1 would reach /v1/v1/messages.
-    The official host needs no base URL at all.
+    The address is always handed over: without one, LiteLLM would take the one
+    in ANTHROPIC_BASE_URL, which other programs set for themselves.
     """
     base = str(api_base or "").strip()
     if _normalize_provider_key(provider_key) != "anthropic":
         return base
-    normalized = base.rstrip("/")
-    if normalized.endswith("/v1"):
-        normalized = normalized[: -len("/v1")]
-    if not normalized or urlsplit(normalized).hostname == "api.anthropic.com":
-        return ""
-    return normalized
+    return base.rstrip("/").removesuffix("/v1")
 
 
 def _normalize_provider_key(raw_provider: str | None) -> str:
@@ -526,9 +596,9 @@ def _coerce_provider_record(item: Any) -> dict[str, Any] | None:
         if api_base:
             record["api_base"] = api_base
 
-        api_key_env = str(item.get("api_key_env") or "").strip()
-        if api_key_env:
-            record["api_key_env"] = api_key_env
+        # An empty name is an answer too: no variable is meant for this one.
+        if item.get("api_key_env") is not None:
+            record["api_key_env"] = str(item["api_key_env"]).strip()
 
         api_key = str(item.get("api_key") or "").strip()
         if api_key:
@@ -648,17 +718,12 @@ def list_custom_provider_configs(llm_settings: Any | None = None) -> list[dict[s
 
 
 def _resolve_api_key(provider_config: dict[str, Any]) -> str:
-    api_key_env = str(provider_config.get("api_key_env") or "").strip()
-    if api_key_env:
-        env_value = os.getenv(api_key_env, "").strip()
-        if env_value:
-            return env_value
-
+    """Prefer the key that was saved for this provider to the computer's own."""
     explicit = str(provider_config.get("api_key") or "").strip()
     if explicit:
         return explicit
-
-    return ""
+    api_key_env = str(provider_config.get("api_key_env") or "").strip()
+    return os.getenv(api_key_env, "").strip() if api_key_env else ""
 
 
 def _is_local_base_url(api_base: str | None) -> bool:
@@ -1349,12 +1414,7 @@ def _resolve_model_request_details(
                 f"Custom provider '{custom_provider_id}' is missing an API base URL."
             )
 
-        provider_options = strip_output_limit_options(provider.get("request_options"))
-        if isinstance(provider_options, dict):
-            reserved = {"model", "messages", "timeout", "api_key", "api_base", "temperature", "reasoning_effort"}
-            request_overrides.update(
-                {str(key): value for key, value in provider_options.items() if str(key) not in reserved}
-            )
+        request_overrides.update(provider_request_options(provider.get("request_options")))
 
         litellm_api_base = _litellm_api_base(custom_provider_key, api_base)
         if litellm_api_base:
@@ -1364,7 +1424,8 @@ def _resolve_model_request_details(
         if custom_provider_key == "vertex_ai":
             if resolved_api_key and "vertex_credentials" not in request_overrides:
                 request_overrides["vertex_credentials"] = resolved_api_key
-        elif custom_provider_key == "openai":
+        elif custom_provider_key in COMMON_PROVIDER_API_KEY_ENVS:
+            # Without a key LiteLLM would take the usual variable by itself.
             request_overrides["api_key"] = resolved_api_key or PLACEHOLDER_API_KEY
         elif resolved_api_key:
             request_overrides["api_key"] = resolved_api_key
@@ -1388,14 +1449,9 @@ def _resolve_model_request_details(
 
     provider_key = _provider_key_for_resolved_model(normalized_model)
     provider_config = _builtin_provider_config_for_key(provider_configs, provider_key)
-    provider_options = strip_output_limit_options(
-        provider_config.get("request_options") if provider_config else None
+    request_overrides.update(
+        provider_request_options(provider_config.get("request_options") if provider_config else None)
     )
-    if isinstance(provider_options, dict):
-        reserved = {"model", "messages", "timeout", "api_key", "api_base", "temperature", "reasoning_effort"}
-        request_overrides.update(
-            {str(key): value for key, value in provider_options.items() if str(key) not in reserved}
-        )
     provider_api_base = (
         _litellm_api_base(provider_key, provider_config.get("api_base")) if provider_config else ""
     )
@@ -1406,6 +1462,11 @@ def _resolve_model_request_details(
         request_overrides.setdefault("vertex_credentials", resolved_api_key)
     elif resolved_api_key:
         request_overrides["api_key"] = resolved_api_key
+    elif provider_config and not provider_config.get("api_key_env"):
+        # No variable is meant for this one, and without a key LiteLLM would
+        # take the usual variable by itself.
+        if provider_key in COMMON_PROVIDER_API_KEY_ENVS:
+            request_overrides["api_key"] = PLACEHOLDER_API_KEY
 
     return {
         "model": normalized_model,
@@ -1445,7 +1506,7 @@ def validate_model_credentials(
     provider_name = str(provider_config.get("name") or "") if provider_config else provider_key
     api_base = str(provider_config.get("api_base") or "") if provider_config else ""
     api_key_env = str(provider_config.get("api_key_env") or "") if provider_config else ""
-    if not api_key_env:
+    if not api_key_env and provider_config is None:
         api_key_env = _common_provider_env(provider_key)
 
     resolved_api_key = ""

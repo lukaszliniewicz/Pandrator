@@ -715,6 +715,15 @@ class ProviderRequestAddressTests(unittest.TestCase):
                     f"expected a request to {expected_url}, got {urls[0]}",
                 )
 
+    def test_an_address_set_for_other_programs_does_not_take_the_requests(self):
+        with patch.dict(os.environ, {"ANTHROPIC_BASE_URL": "https://elsewhere.example.test", "ANTHROPIC_API_BASE": "https://elsewhere.example.test"}):
+            urls = self._request_urls(
+                "anthropic/claude-sonnet-4-6",
+                [{"id": "anthropic", "provider": "anthropic", "api_base": "https://api.anthropic.com/v1", "api_key": "sk-test-key"}],
+            )
+        self.assertTrue(urls, "no request reached the HTTP layer")
+        self.assertTrue(urls[0].startswith("https://api.anthropic.com/v1/messages"), f"got {urls[0]}")
+
     def test_anthropic_proxy_address_gets_v1_messages_once(self):
         for stored_base in (
             "https://proxy.example.test/anthropic",
