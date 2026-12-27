@@ -541,6 +541,7 @@ def _footnote_rule_boundaries(
                 for block in blocks
                 if float((block.attributes.get("bbox") or [0, 0, 0, 0])[1]) < y + 1.0
                 and float(block.attributes.get("font_size") or 0.0) > 0
+                and not _is_set_as_heading(block, body_font)
             ]
             text_font = _weighted_median(above_fonts) if above_fonts else body_font
             smaller = below_fonts and statistics.median(below_fonts) <= 0.92 * max(
@@ -550,6 +551,8 @@ def _footnote_rule_boundaries(
                 _NOTE_PREFIX_RE.match(first_below)
                 or _SINGLE_NOTE_MARKER_RE.fullmatch(first_below)
                 or re.match(r"^\d{1,3}\s+\S", first_below)
+                # The rule stands for the smaller type that tells it otherwise.
+                or _has_roman_note_marker(first_below, 0.9)
             ):
                 continue
             candidates.append(y_ratio)
@@ -1159,6 +1162,16 @@ def _is_page_prose(block: SourceBlock) -> bool:
         return False
     # Several entries of a table of contents can share one block.
     return len(_TOC_ENTRY_RE.findall(text)) * 10 <= word_count(text)
+
+
+def _is_set_as_heading(block: SourceBlock, body_font: float) -> bool:
+    """Whether a block's type is too large for the text of its page.
+
+    Where notes fill most of a short document, its body type is the notes', so a
+    longer line in slightly larger type still counts as text.
+    """
+    ratio = float(block.attributes.get("font_size") or 0.0) / max(1.0, body_font)
+    return ratio >= 1.5 or (ratio >= 1.18 and word_count(block.text) <= 8)
 
 
 def _ends_in_unfinished_prose(blocks: list[SourceBlock]) -> bool:

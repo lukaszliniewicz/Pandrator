@@ -733,3 +733,67 @@ def test_numbered_paragraphs_do_not_close_a_note(cleaner, remove):
     )
     note = "" if remove else f" [Footnote: {NOTE}]"
     assert lines == ["[[Chapter]]Chapter 1", TREATY + note, LONDON, NOT_YET]
+
+
+def test_a_story_may_quote_a_notice_with_two_legal_phrases(cleaner):
+    story = (
+        "The notice read “Copyright © 1950”, but he knew the date was false. “This is a work of "
+        "fiction” was printed underneath, although every person in the village could recognize the "
+        "people in its pages."
+    )
+    notice = "Copyright © 2020 by Jane Writer. All rights reserved."
+    lines = cleaner([
+        ("c1.xhtml", f"<h1>Chapter 1</h1><p>{story}</p>" + FILL),
+        ("c2.xhtml", f"<h1>Chapter 2</h1><p>{notice}</p>" + FILL),
+    ])
+    assert story in lines
+    assert notice not in lines
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_the_section_of_a_chapter_does_not_close_a_note(cleaner, remove):
+    lines = cleaner(
+        [(
+            "c.xhtml",
+            f'<section epub:type="chapter"><h1>Chapter 1</h1><p>{TREATY}<a id="r1" epub:type="noteref" '
+            f'href="#note1">1</a></p><p><a id="note1" href="#r1">1</a></p><p>{NOTE}</p>'
+            f"<p>{LONDON}</p></section><p>{NOT_YET}</p>",
+        )],
+        settings={"remove_footnotes": remove},
+    )
+    note = "" if remove else f" [Footnote: {NOTE}]"
+    assert lines == ["[[Chapter]]Chapter 1", TREATY + note, LONDON, NOT_YET]
+
+
+@pytest.mark.parametrize("remove", [False, True])
+@pytest.mark.parametrize("behind", ["", f"<p>{NOT_YET}</p>"], ids=["at the end", "with text behind"])
+def test_a_wrapper_for_a_note_closes_it(cleaner, remove, behind):
+    lines = cleaner(
+        [(
+            "c.xhtml",
+            f'<h1>Chapter 1</h1><p>{TREATY}<a id="ref1" epub:type="noteref" href="#note1">1</a></p>'
+            '<aside epub:type="footnote"><p id="note1"><a epub:type="backlink" href="#ref1">1</a></p>'
+            f"<p>First explanation.</p><p>Further explanation.</p></aside>{behind}",
+        )],
+        settings={"remove_footnotes": remove},
+    )
+    note = "" if remove else " [Footnote: First explanation. Further explanation.]"
+    assert lines[1:] == [TREATY + note, *([NOT_YET] if behind else [])]
+
+
+def test_a_note_may_have_a_capital_letter(cleaner):
+    lines = cleaner([
+        ("c.xhtml", f'<h1>Chapter 1</h1><p>{TREATY}<a href="footnotes.xhtml#fn1">A</a></p>'),
+        ("footnotes.xhtml", f'<p id="fn1">A. {NOTE}</p>'),
+    ])
+    assert NOTE in lines[1] and f"{TREATY}A" not in lines[1]
+
+
+@pytest.mark.parametrize("attributes", ["", ' class="caption"'])
+def test_a_layout_table_keeps_its_caption(cleaner, attributes):
+    lines = cleaner([(
+        "c.xhtml",
+        f'<h1>Chapter 1</h1><table role="presentation"><caption{attributes}>Population by year</caption>'
+        "<tr><td>She waited.</td></tr></table>",
+    )])
+    assert lines == ["[[Chapter]]Chapter 1", "Population by year", "She waited."]

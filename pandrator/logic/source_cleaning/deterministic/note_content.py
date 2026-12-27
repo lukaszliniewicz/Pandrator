@@ -11,6 +11,9 @@ _MARKER = re.compile(r"(?:\[?\(?\d+[.)\]]?|[A-Za-z]|[*†‡↩↑])")
 _LABEL = re.compile(r"[(\[]\d{1,4}[)\]]|\d{1,4}[.)]|[*†‡]")
 
 
+_NOTE_CONTAINER = re.compile(r"(?:doc-)?(?:foot|end|rear)?-?notes?")
+
+
 def _backlink(part: dict) -> bool:
     if "backlink" in str(part.get("epub_type") or "").split():
         return True
@@ -46,6 +49,21 @@ def _opens_like_a_note(block: dict) -> bool:
     return not text or is_marker_only(block) or bool(_LABEL.match(text))
 
 
+def _in_note_container(blocks: list[dict], block: dict) -> bool:
+    """Whether what surrounds a block is there for notes; a chapter's section is not."""
+    inherited = [*(block.get("epub_types") or []), *(block.get("roles") or [])]
+    if any(_NOTE_CONTAINER.fullmatch(str(value).lower()) for value in inherited):
+        return True
+    path = tuple(block.get("element_path") or ())
+    return any(
+        str(other.get("tag") or "").lower() in {"aside", "li", "dd"}
+        or any(_NOTE_CONTAINER.fullmatch(value.lower()) for value in other.get("classes") or [])
+        for other in blocks
+        if (outer := tuple(other.get("element_path") or ()))
+        and len(outer) < len(path) and path[:len(outer)] == outer
+    )
+
+
 def get_footnote_text_multi_block(
     blocks: list[dict], start_idx: int, *, among_text: bool = False,
 ) -> tuple[str, list[int]]:
@@ -55,8 +73,8 @@ def get_footnote_text_multi_block(
     IDs live on inline backlink anchors. A leaf marker's continuation stays
     inside its enclosing block. Legacy blocks without paths retain the
     original ID-delimited fallback. ``among_text`` says that the note stands
-    in a file that is read aloud: where no wrapper and no further ID closes
-    it, the story may go on, so only its first passage is taken.
+    in a file that is read aloud: where no wrapper for notes and no further
+    note closes it, the story may go on, so only its first passage is taken.
     """
     start = blocks[start_idx]
     start_text = str(start.get("text") or "").strip()
@@ -75,18 +93,17 @@ def get_footnote_text_multi_block(
             return start_text, [start_idx]
         end = start_idx + 1
         parent_path = path[:-1]
-        closed = False
+        closed = _in_note_container(blocks, start)
         while end < len(blocks):
             following = blocks[end]
             following_path = tuple(following.get("element_path") or ())
             if parent_path and following_path[:len(parent_path)] != parent_path:
-                closed = True
                 break
             if str(following.get("tag") or "").lower() in {"h1", "h2", "h3", "h4", "h5", "h6"}:
                 break
             if following.get("id") or following.get("nested_ids"):
                 # The next note closes this one; the ID of a paragraph does not.
-                closed = bool(
+                closed = closed or bool(
                     _id_series(start) & _id_series(following) and _opens_like_a_note(following)
                 )
                 break

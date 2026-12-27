@@ -245,7 +245,7 @@ def detect_book_language(metadata: dict, parsed_documents: dict) -> str:
 # The text of a link that only points to a note: 12, [12], (3), *, [A], a, 注3.
 _NOTE_MARKER_RE = re.compile(
     r"[(\[（［〔]?\s*(?:"
-    r"(?:注|註|脚注|※)?\s*\d{1,4}|[¹²³⁰⁴-⁹]{1,4}|[*＊†‡§¶※]{1,4}|[a-z]"
+    r"(?:注|註|脚注|※)?\s*\d{1,4}|[¹²³⁰⁴-⁹]{1,4}|[*＊†‡§¶※]{1,4}|[A-Za-z]"
     r")\s*[)\]）］〕]?[.:]?|"
     r"[(\[（［〔]\s*(?:[A-Za-z]|[ivxlc]{1,6})\s*[)\]）］〕]"
 )
@@ -831,7 +831,7 @@ def _is_running_text_number(block: dict, anchor: dict, lang: str) -> bool:
     """Whether a linked number belongs to its sentence: "see chapter 2"."""
     position = _anchor_position_in_block(block, anchor)
     number = str(anchor.get("content") or "").strip()
-    if position is None or not (number.isdigit() or _ROMAN_MARKER_RE.fullmatch(number)):
+    if position is None or not (number.isalnum() and is_note_marker(number)):
         return False
     return bool(re.search(
         rf"(?<!\w)(?:{_chapter_words(lang)}|chapters|sections|parts|pages?|figures?|fig|tables?|notes?)\.?\s+$",

@@ -8,6 +8,7 @@ from ..prose import (
     is_imprint_prose,
     is_protected_prose,
     legal_phrases,
+    opens_with_legal_phrase,
     reads_as_prose,
     word_count,
 )
@@ -309,7 +310,11 @@ def is_boilerplate_text(text: str) -> bool:
     if is_project_gutenberg_start(normalized) or is_project_gutenberg_end(normalized):
         return True
     if reads_as_prose(normalized):
-        return not is_protected_prose(normalized)
+        # A story may quote a notice with two phrases. Without other lines of an
+        # imprint around it, a passage goes when it opens like one or has three.
+        return not is_protected_prose(normalized) and (
+            opens_with_legal_phrase(normalized) or len(legal_phrases(normalized)) > 2
+        )
     if normalized[0] in _OPENING_QUOTES:
         # Somebody is speaking; an imprint line does not open with a quotation.
         return False

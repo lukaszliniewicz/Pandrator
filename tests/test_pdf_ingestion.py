@@ -2023,8 +2023,24 @@ class PDFKeepsTextTests(unittest.TestCase):
 
         self.assertEqual(self._clean(draw, remove_footnotes=True), [" ".join(self.TOP), second])
 
+    def test_an_ornament_below_a_large_heading_starts_no_footnotes(self):
+        opening = "It had rained since the morning when the post came."
+
+        def draw(page, index):
+            if index:
+                self._write(page, 100, *self.TOP)
+                return
+            self._write(page, 200, "The Letter", size=24)
+            page.draw_line((168, 330), (252, 330), width=0.5)
+            self._write(page, 360, opening, size=12)
+
+        self.assertIn(opening, self._clean(draw, pages=4, remove_footnotes=True))
+
     def test_notes_below_a_rule_go_when_asked(self):
-        for note, size in (("A note in smaller type.", 8.5), ("1 A note in body type.", 11)):
+        for note, size in (
+            ("A note in smaller type.", 8.5), ("1 A note in body type.", 11),
+            ("ii This note explains the word.", 11),
+        ):
             with self.subTest(note=note):
                 def draw(page, _index, note=note, size=size):
                     self._write(page, 100, *self.TOP)
@@ -2499,6 +2515,23 @@ class SourceWithoutTextTests(unittest.TestCase):
     def test_a_switched_off_recognition_is_named(self):
         with self.assertRaisesRegex(ValueError, "switched off"):
             self._clean(self._scan(), pdf_ocr_mode="off")
+
+    def test_pages_that_recognition_left_out_are_counted(self):
+        path = self.paths.uploads / "mixed.pdf"
+        document = fitz.open()
+        document.new_page()
+        document.new_page().insert_image(
+            fitz.Rect(0, 0, 595, 842),
+            pixmap=fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 20, 20), False),
+        )
+        document.save(path)
+        document.close()
+        nothing = patch(
+            "pandrator.logic.source_cleaning.pdf_adapter.PaddleOCRMediumEngine.recognize",
+            return_value=([], {"engine": "fake"}),
+        )
+        with nothing, self.assertRaisesRegex(ValueError, "left out 1 of 2 pages.*to always"):
+            self._clean(self._register(path))
 
     def test_recognition_that_was_not_tried_is_named(self):
         path = self.paths.uploads / "blank.pdf"

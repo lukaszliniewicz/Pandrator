@@ -109,6 +109,15 @@ def legal_phrases(text: str) -> set[str]:
     return {name for name, pattern in _LEGAL_PHRASES.items() if pattern.search(text or "")}
 
 
+def opens_with_legal_phrase(text: str) -> bool:
+    """Whether the first words of a passage are legal wording, and not quoted."""
+    first = min(
+        (match.start() for pattern in _LEGAL_PHRASES.values() if (match := pattern.search(text or ""))),
+        default=None,
+    )
+    return first is not None and first <= 15 and not re.search(r"[\"“„«»「『]", text[:first])
+
+
 def is_protected_prose(text: str) -> bool:
     """Prose is left out as legal text only on two different legal phrases."""
     return reads_as_prose(text) and len(legal_phrases(text)) < 2
