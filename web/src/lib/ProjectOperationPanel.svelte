@@ -8,7 +8,7 @@
     TranslationProject
   } from './api-models';
   import { translationProjectApi, sessionApi } from './domain-api';
-  import { ApiError } from './api';
+  import { ApiError, createId } from './api';
   import { errorMessage } from './errors';
   import { browserStorageKey } from './browser-identity';
   import { translationLanguageName } from './translation-project-display';
@@ -97,7 +97,7 @@
       const result = await translationProjectApi.exportBundle(
         id,
         digest,
-        bundleKey || (bundleKey = crypto.randomUUID())
+        bundleKey || (bundleKey = createId())
       );
       if (
         alive &&
@@ -201,12 +201,12 @@
             action,
             export_kind: exportKind
           },
-          crypto.randomUUID()
+          createId()
         )
       );
       // A lookup refused while this was on its way concerns the operation before.
       error = '';
-      actionKey = crypto.randomUUID();
+      actionKey = createId();
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -222,7 +222,7 @@
         await translationProjectApi.executeOperation(
           operation,
           accepted,
-          actionKey || (actionKey = crypto.randomUUID())
+          actionKey || (actionKey = createId())
         )
       );
       onchanged();
@@ -238,10 +238,7 @@
     error = '';
     try {
       remember(
-        await translationProjectApi.cancelOperation(
-          operation.id,
-          crypto.randomUUID()
-        )
+        await translationProjectApi.cancelOperation(operation.id, createId())
       );
       onchanged();
     } catch (caught) {
@@ -260,10 +257,10 @@
         await translationProjectApi.retryOperation(
           operation.id,
           project.revision,
-          crypto.randomUUID()
+          createId()
         )
       );
-      actionKey = crypto.randomUUID();
+      actionKey = createId();
     } catch (caught) {
       error = errorMessage(caught);
     } finally {

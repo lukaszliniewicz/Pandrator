@@ -8,6 +8,7 @@
   import { sessionApi } from './domain-api';
   import type { GlobalDefaultsPayload } from './api-models';
   import SettingField from './SettingField.svelte';
+  import ChoiceDialog from './ChoiceDialog.svelte';
   import TtsServiceSelect from './TtsServiceSelect.svelte';
   import {
     compareSettingOrder,
@@ -41,6 +42,7 @@
       : ''
   );
   let saving = $state(false);
+  let confirmRestore = $state(false);
   let message = $state('');
   const canManage = $derived(payload?.can_manage === true);
   function displayValue(key: string, item: unknown) {
@@ -131,6 +133,7 @@
   }
 
   async function restoreBuiltins() {
+    confirmRestore = false;
     if (!canManage) return;
     saving = true;
     message = '';
@@ -169,6 +172,14 @@
   });
 </script>
 
+{#if confirmRestore}<ChoiceDialog
+    title="Restore the built-in defaults?"
+    description="Your own defaults in this section are removed. Projects that use them change too. You cannot undo this."
+    oncancel={() => (confirmRestore = false)}
+    choices={[
+      { label: 'Restore defaults', primary: true, onselect: restoreBuiltins }
+    ]}
+  />{/if}
 <div class="mt-4 border-t border-[var(--line)] pt-4">
   {#if message}<p class="muted mb-3 text-sm" role="status">{message}</p>{/if}
   {#if section === 'tts' && canManage}
@@ -233,7 +244,7 @@
         </p>{/if}
       <div class="mt-4 flex flex-wrap items-center gap-3">
         <button
-          onclick={restoreBuiltins}
+          onclick={() => (confirmRestore = true)}
           disabled={saving || !Object.keys(value).length}
           class="btn btn-sm btn-secondary"
           ><RotateCcw size={13} /> Restore built-in defaults</button

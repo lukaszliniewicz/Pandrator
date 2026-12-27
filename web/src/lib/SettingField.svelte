@@ -142,7 +142,15 @@
       min={numberMeta.min}
       max={numberMeta.max}
       step={numberMeta.step ?? 'any'}
-      oninput={(event) => onchange(Number(event.currentTarget.value))}
+      oninput={(event) => {
+        // A lone minus sign reads as empty; taking it as 0 would erase it.
+        if (event.currentTarget.value !== '')
+          onchange(Number(event.currentTarget.value));
+      }}
+      onchange={(event) => {
+        if (event.currentTarget.value === '')
+          event.currentTarget.value = String(value);
+      }}
     />
   {:else if value && typeof value === 'object'}
     <span class="field block space-y-2">

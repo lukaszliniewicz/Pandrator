@@ -8540,6 +8540,11 @@ export interface components {
              * @default false
              */
             force?: boolean;
+            /**
+             * Keep Cuts
+             * @default true
+             */
+            keep_cuts?: boolean;
         };
         /** MediaEditProposeRequest */
         MediaEditProposeRequest: {

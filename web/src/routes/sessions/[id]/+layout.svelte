@@ -20,6 +20,7 @@
     WandSparkles,
     X
   } from '@lucide/svelte';
+  import { createId } from '$lib/api';
   import { appState } from '$lib/app-state.svelte';
   import { languageLabel } from '$lib/language-registry';
   import { sessionApi, translationProjectApi } from '$lib/domain-api';
@@ -434,7 +435,7 @@
         };
         const signature = JSON.stringify([membership.id, body]);
         if (nameMutation?.signature !== signature)
-          nameMutation = { signature, key: crypto.randomUUID() };
+          nameMutation = { signature, key: createId() };
         await translationProjectApi.updateName(
           membership.id,
           body,

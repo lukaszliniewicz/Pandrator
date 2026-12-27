@@ -391,6 +391,99 @@ class MediaEditServiceTests(unittest.TestCase):
         # refine ancestry.
         self.assertEqual([], plan["ancestor_revision_ids"])
 
+    def _plan_with_cuts(self, service):
+        prepared = service.prepare(self.session_id)["plan"]
+        return service.update(
+            self.session_id,
+            prepared["revision"],
+            keep_ranges=[
+                {"id": "keep-1", "start_ms": 500, "end_ms": 2000},
+                {"id": "keep-2", "start_ms": 3000, "end_ms": 5000},
+            ],
+            instructions="Remove the private discussion.",
+            reviewed=True,
+        )["plan"]
+
+    @staticmethod
+    def _ranges(plan):
+        return [(item["start_ms"], item["end_ms"]) for item in plan["keep_ranges"]]
+
+    def test_rebuild_after_a_new_transcription_keeps_the_cuts(self):
+        from sqlalchemy import select
+
+        self._seed_external()
+        service = self._service()
+        saved = self._plan_with_cuts(service)
+        with self.database.session() as session:
+            for source in session.scalars(
+                select(SessionSource).where(
+                    SessionSource.session_id == self.session_id,
+                    SessionSource.role == "transcript",
+                )
+            ).all():
+                source.is_current = False
+        captions = self._register(
+            "again.vtt",
+            "captions",
+            "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nA better transcription.\n",
+            "vtt",
+        )
+        self._attach(captions, "transcript", "vtt")
+
+        rebuilt = service.prepare(self.session_id, force=True)["plan"]
+
+        self.assertEqual(saved["revision"] + 1, rebuilt["revision"])
+        self.assertEqual("A better transcription.", rebuilt["cues"][0]["text"])
+        self.assertEqual([(500, 2000), (3000, 5000)], self._ranges(rebuilt))
+        self.assertEqual("Remove the private discussion.", rebuilt["instructions"])
+        self.assertFalse(rebuilt["reviewed"])
+
+    def test_rebuild_removes_the_cuts_only_when_asked_to(self):
+        self._seed_external()
+        service = self._service()
+        self._plan_with_cuts(service)
+
+        kept = service.prepare(self.session_id, force=True)["plan"]
+        self.assertEqual([(500, 2000), (3000, 5000)], self._ranges(kept))
+        cleared = service.prepare(self.session_id, force=True, keep_cuts=False)["plan"]
+        self.assertEqual([(0, 5000)], self._ranges(cleared))
+        self.assertEqual("Remove the private discussion.", cleared["instructions"])
+
+    def test_rebuild_for_another_recording_starts_without_cuts(self):
+        from sqlalchemy import select
+
+        self._seed_external()
+        self._plan_with_cuts(self._service())
+        longer = MediaEditService(
+            self.database,
+            self.artifacts,
+            lambda _session_id: self.paths.sessions,
+            duration_probe=lambda _path: 9000,
+        )
+        self.assertEqual(
+            [(0, 9000)],
+            self._ranges(longer.prepare(self.session_id, force=True)["plan"]),
+        )
+
+        self._plan_with_cuts(self._service())
+        with self.database.session() as session:
+            for source in session.scalars(
+                select(SessionSource).where(
+                    SessionSource.session_id == self.session_id,
+                    SessionSource.role == "primary",
+                )
+            ).all():
+                source.is_current = False
+        self._attach(
+            self._register("other.mp4", "upload", b"another recording", "video"),
+            "primary",
+            "video",
+        )
+        self.assertEqual(
+            [(0, 5000)],
+            self._ranges(self._service().prepare(self.session_id, force=True)["plan"]),
+        )
+
     def test_schema_head_and_media_edit_foreign_keys(self):
         with closing(sqlite3.connect(self.paths.database)) as connection:
             self.assertEqual(

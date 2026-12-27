@@ -6884,6 +6884,11 @@
             "default": false,
             "title": "Force",
             "type": "boolean"
+          },
+          "keep_cuts": {
+            "default": true,
+            "title": "Keep Cuts",
+            "type": "boolean"
           }
         },
         "title": "MediaEditPrepareRequest",

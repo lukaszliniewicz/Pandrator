@@ -198,7 +198,7 @@
     let identityCheck = 0;
     const refreshVisibleIdentity = () => {
       if (
-        (!appState.collaborationEnabled && !appState.projectLink) ||
+        !appState.initialized ||
         page.url.pathname.startsWith('/share/') ||
         document.visibilityState !== 'visible' ||
         Date.now() - identityCheck < 1000
@@ -237,6 +237,17 @@
 {:else if appState.loading}
   <main class="grid min-h-screen place-items-center">
     <div class="section-label animate-pulse">Preparing Pandrator…</div>
+  </main>
+{:else if appState.unreachable}
+  <main class="grid min-h-screen place-items-center p-6">
+    <section class="surface w-full max-w-md rounded-2xl p-7" role="alert">
+      <h1 class="text-2xl font-semibold">Pandrator cannot be reached</h1>
+      <p class="muted mt-3">{appState.unreachable}</p>
+      <button
+        class="btn btn-primary mt-5"
+        onclick={() => void appState.initialize()}>Try again</button
+      >
+    </section>
   </main>
 {:else if !appState.authenticated && appState.projectLink}
   <main class="grid min-h-screen place-items-center p-6">

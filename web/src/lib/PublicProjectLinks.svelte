@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import ReviewWorkspace from './ReviewWorkspace.svelte';
-  import { ApiMutationAttempt, apiJson } from './api';
+  import { ApiMutationAttempt, createId, apiJson } from './api';
   import {
     publicLinkApi,
     type ProjectLink,
@@ -44,7 +44,7 @@
   let url = $state('');
   let busy = $state(false);
   let loading = $state(true);
-  let requestKey = crypto.randomUUID();
+  let requestKey = createId();
   const decision = new ApiMutationAttempt();
   async function load() {
     loading = true;
@@ -98,7 +98,7 @@
       notice = url
         ? 'Copy this link now. Its secret is shown only once.'
         : 'This request already created a link. Its secret cannot be recovered; revoke it and create a new one if necessary.';
-      requestKey = crypto.randomUUID();
+      requestKey = createId();
       await load();
     } catch (caught) {
       error = errorMessage(caught);

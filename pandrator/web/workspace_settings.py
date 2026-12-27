@@ -57,6 +57,7 @@ from .settings_policy import (
     RevisionConflict,
     _merge,
     _secret_free,
+    clamp_mix_levels,
     normalize_stt_engine_aliases,
     normalize_subtitle_limit_override,
     split_legacy_stt_settings,
@@ -949,6 +950,9 @@ class WorkspaceSettingsService:
         if section == "stt":
             global_value, _ = split_legacy_stt_settings(global_value, reject_conflicts=False)
             override_value, _ = split_legacy_stt_settings(override_value, reject_conflicts=False)
+        elif section == "output":
+            global_value = clamp_mix_levels(global_value)
+            override_value = clamp_mix_levels(override_value or {})
         elif section == "subtitles":
             if read_context is None:
                 raise AssertionError("Subtitle read context was not prepared.")
@@ -1358,6 +1362,8 @@ class WorkspaceSettingsService:
         if current_revision != expected_revision:
             raise RevisionConflict("Session settings changed in another client.")
         existing = record.value_json if record is not None else {}
+        if section == "output" and isinstance(existing, dict):
+            existing = clamp_mix_levels(existing)
         if section == "tts":
             # Normalize the submitted layer before merging: a speaker-only
             # patch must win over the previously stored voice alias.

@@ -39,6 +39,7 @@
   --accent-soft: #ede4f7;
   --success: #4e775f;
   --warning: #9b6c2f;
+  --search-match: rgb(240 180 40 / 0.55);
   --shadow: 0 18px 45px rgb(64 46 31 / 0.09);
 }
 
@@ -67,7 +68,12 @@
   --accent-soft: #453a55;
   --success: #79ad8a;
   --warning: #d5a667;
+  --search-match: rgb(214 150 30 / 0.55);
   --shadow: 0 20px 52px rgb(0 0 0 / 0.24);
+}
+
+::highlight(search-match) {
+  background-color: var(--search-match);
 }
 
 * {

@@ -5,7 +5,7 @@
   import { jobApi } from './domain-api';
   import type { GoogleVoiceDesignReceipt, TtsService } from './api-models';
   import { errorMessage } from './errors';
-  import { ApiError } from './api';
+  import { ApiError, createId } from './api';
   import LanguageSelect from './LanguageSelect.svelte';
   import AudioPlayer from './AudioPlayer.svelte';
 
@@ -44,7 +44,7 @@
   let receipt = $state<GoogleVoiceDesignReceipt | null>(null);
   let error = $state('');
   let detail = $state('');
-  let idempotencyKey = crypto.randomUUID();
+  let idempotencyKey = createId();
   let alive = true;
   const validLanguage = $derived(
     /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/.test(language)
@@ -144,7 +144,7 @@
           caught.code !== 'idempotency_in_progress'
         ) {
           requested = false;
-          idempotencyKey = crypto.randomUUID();
+          idempotencyKey = createId();
         }
       }
     } finally {

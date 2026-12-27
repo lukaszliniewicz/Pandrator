@@ -563,13 +563,26 @@ test('five thousand subtitle cues keep the editor tall and search state across t
     review.getByText('Page 100 of 100', { exact: true })
   ).toBeVisible();
   const last = review.locator('[data-subtitle-search-index="4999"]');
-  await expect(last).toBeFocused();
+  const find = review.getByLabel('Find in transcription segments');
   await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(last).toHaveCSS('background-image', /gradient/);
   await expect(review).not.toContainText('NaN');
+  // Enter goes on to the next match and never into the text.
+  const text = await last.inputValue();
+  await find.focus();
+  for (let press = 0; press < 5; press += 1) await page.keyboard.press('Enter');
+  await expect(find).toBeFocused();
+  await expect(last).toHaveValue(text);
+  await page.screenshot({ path: info.outputPath('subtitle-match.png') });
+  await page.keyboard.press('F2');
+  await expect(last).toBeFocused();
+  expect(
+    await last.evaluate((field: HTMLTextAreaElement) =>
+      field.value.slice(field.selectionStart, field.selectionEnd)
+    )
+  ).toBe('字幕 5000');
   await review.getByRole('button', { name: /^Tools/ }).click();
-  await expect(review.getByLabel('Find in transcription segments')).toHaveValue(
-    '字幕 5000'
-  );
+  await expect(find).toHaveValue('字幕 5000');
   await review
     .getByRole('button', { name: 'Close tools', exact: true })
     .click();

@@ -14,6 +14,7 @@
   import { onMount, onDestroy } from 'svelte';
   import {
     artifactFilename,
+    artifactMedia,
     artifactRoleLabel,
     formatBytes,
     type PreviewableArtifact
@@ -86,14 +87,9 @@
   const filename = $derived(displayName?.trim() || artifactFilename(artifact));
   const extension = $derived(filename.split('.').at(-1)?.toLowerCase() ?? '');
   const mime = $derived(String(artifact.mime_type ?? '').toLowerCase());
-  const isAudio = $derived(
-    mime.startsWith('audio/') ||
-      ['wav', 'mp3', 'flac', 'm4a', 'ogg', 'opus', 'aac'].includes(extension)
-  );
-  const isVideo = $derived(
-    mime.startsWith('video/') ||
-      ['mp4', 'mkv', 'webm', 'mov', 'avi'].includes(extension)
-  );
+  const media = $derived(artifactMedia(artifact, filename));
+  const isAudio = $derived(media === 'audio');
+  const isVideo = $derived(media === 'video');
   const isImage = $derived(
     mime.startsWith('image/') ||
       ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(extension)
