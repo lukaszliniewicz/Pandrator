@@ -160,16 +160,20 @@ class SpeechOptimizationExecution:
                 expected=self.captured,
             )
             if fresh is not None and fresh.ordinary_visibility:
-                row = unit.execute(
-                    select(
-                        Artifact.metadata_json["language"],
-                        Artifact.metadata_json["speech_markup"],
-                        Artifact.metadata_json["revision_id"],
-                    ).where(Artifact.id == headers.id)
-                ).one()
-                metadata = deepcopy(
-                    dict(zip(("language", "speech_markup", "revision_id"), row, strict=True))
+                # The last two say whether an older import still has its labels.
+                fields = (
+                    "language",
+                    "speech_markup",
+                    "revision_id",
+                    "imported_source_hash",
+                    "saved_review",
                 )
+                row = unit.execute(
+                    select(*(Artifact.metadata_json[name] for name in fields)).where(
+                        Artifact.id == headers.id
+                    )
+                ).one()
+                metadata = deepcopy(dict(zip(fields, row, strict=True)))
                 self.metadata_consumed = True
         source = Artifact(
             id=headers.id,

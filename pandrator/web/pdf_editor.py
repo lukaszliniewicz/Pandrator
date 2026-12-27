@@ -132,12 +132,33 @@ def inspect_pdf(path: Path, *, first_page_side: str = "right") -> dict[str, Any]
         document.close()
 
 
-def _validate_page_rect(page: fitz.Page, rect: PdfRect, page_index: int) -> fitz.Rect:
-    candidate = rect.fitz()
+def _clip_to_media_box(page: fitz.Page, rect: PdfRect, page_index: int) -> PdfRect:
+    """Intersect a PDF user space rectangle with the page's MediaBox.
+
+    The editor sends rectangles in PDF user space, as the browser's
+    convertToPdfPoint gives them: the origin is the bottom left corner. A drag
+    across the edge of the page reaches outside it, so whatever lies outside is
+    dropped, and only a rectangle with nothing left is refused.
+    """
     media = page.mediabox
-    if not media.contains(candidate):
-        raise ValueError(f"Operation rectangle escapes the MediaBox of page {page_index + 1}.")
-    return candidate
+    x0 = max(rect.x0, media.x0)
+    y0 = max(rect.y0, media.y0)
+    x1 = min(rect.x1, media.x1)
+    y1 = min(rect.y1, media.y1)
+    if x1 <= x0 or y1 <= y0:
+        raise ValueError(f"Operation rectangle lies outside the MediaBox of page {page_index + 1}.")
+    return PdfRect(x0, y0, x1, y1)
+
+
+def _redaction_rect(page: fitz.Page, rect: PdfRect) -> fitz.Rect:
+    """PyMuPDF counts from the top left; PDF user space counts from the bottom left."""
+    return rect.fitz() * page.transformation_matrix
+
+
+def _crop_box(page: fitz.Page, rect: PdfRect) -> fitz.Rect:
+    """set_cropbox counts down from the top of the MediaBox, as PyMuPDF does."""
+    media = page.mediabox
+    return fitz.Rect(rect.x0, media.y1 - rect.y1, rect.x1, media.y1 - rect.y0)
 
 
 def apply_pdf_edit_plan(
@@ -175,14 +196,14 @@ def apply_pdf_edit_plan(
         for original_page in range(original_count):
             page = document[original_page]
             for operation in whiteouts_by_page.get(original_page, []):
-                rect = _validate_page_rect(page, operation.rect, original_page)
-                page.add_redact_annot(rect, fill=operation.color)
+                clipped = _clip_to_media_box(page, operation.rect, original_page)
+                page.add_redact_annot(_redaction_rect(page, clipped), fill=operation.color)
                 operation_log.append(
                     {
                         "type": "whiteout",
                         "original_page": original_page,
                         "side": page_side(original_page, plan.first_page_side),
-                        "rect": asdict(operation.rect),
+                        "rect": asdict(clipped),
                         "color": list(operation.color),
                     }
                 )
@@ -191,14 +212,14 @@ def apply_pdf_edit_plan(
                 page.apply_redactions(images=0)
             crop_operation = crops_by_page.get(original_page)
             if crop_operation:
-                crop_rect = _validate_page_rect(page, crop_operation.rect, original_page)
-                page.set_cropbox(crop_rect)
+                clipped = _clip_to_media_box(page, crop_operation.rect, original_page)
+                page.set_cropbox(_crop_box(page, clipped))
                 operation_log.append(
                     {
                         "type": "crop",
                         "original_page": original_page,
                         "side": page_side(original_page, plan.first_page_side),
-                        "rect": asdict(crop_operation.rect),
+                        "rect": asdict(clipped),
                     }
                 )
 

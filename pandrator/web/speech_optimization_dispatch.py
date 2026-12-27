@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -15,6 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt
+from pandrator.logic.speaker_labels import strip_matching_speaker_label
 from pandrator.logic.speech_annotation_spans import (
     dialogue_spans_to_xml,
     source_text_sha256,
@@ -58,6 +60,8 @@ from .models import (
 )
 from .review_holds import require_no_live_review_holds
 from .speech_structure_policy import assert_structural_annotation
+from .subtitle_sources import labels_left_in_text
+from .temporal_overlap import overlap_indexes
 
 _SOURCE_ROLES_BY_WORKFLOW = {
     "audiobook": ("prepared_text", "clean_text", "upload"),
@@ -112,6 +116,44 @@ def _expired_lease(value: datetime | None, now: datetime) -> bool:
 
 def _clean_text(value: object) -> str:
     return str(value or "").strip()
+
+
+def _time_bounds(items: Iterable[Any]) -> list[tuple[int, int]]:
+    """Times for ``overlap_indexes``; an item without them overlaps nothing."""
+    return [
+        (0, 0) if item.start_ms is None or item.end_ms is None
+        else (int(item.start_ms), int(item.end_ms))
+        for item in items
+    ]
+
+
+def _speakers_by_time(items: list[Any], segments: list[Any]) -> list[str]:
+    """Each item's speaker: its own, or that of the segment it overlaps most.
+
+    A stored SRT carries no speaker labels, so diarisation would be lost
+    unless the revision's own segments supply it.
+    """
+    item_bounds, segment_bounds = _time_bounds(items), _time_bounds(segments)
+    if item_bounds == segment_bounds:
+        # The same cues. Two that are shown at once are told apart by position.
+        return [
+            _clean_text(item.speaker) or _clean_text(segment.speaker)
+            for item, segment in zip(items, segments, strict=True)
+        ]
+    speakers = []
+    for item, (start, end), indexes in zip(
+        items, item_bounds, overlap_indexes(segment_bounds, item_bounds), strict=True
+    ):
+        speaker = _clean_text(item.speaker)
+        if not speaker and indexes:
+            closest = max(
+                indexes,
+                key=lambda index: min(end, segment_bounds[index][1])
+                - max(start, segment_bounds[index][0]),
+            )
+            speaker = _clean_text(segments[closest].speaker)
+        speakers.append(speaker)
+    return speakers
 
 
 def _json_source_text(row: object) -> str:
@@ -438,26 +480,48 @@ class SpeechOptimizationDispatchRunService:
         )
 
     @staticmethod
+    def _revision_segments(session: Session, source: Artifact) -> list[Segment]:
+        """The stored revision behind an SRT artifact, whose speakers it keeps."""
+
+        revision_id = _clean_text((source.metadata_json or {}).get("revision_id"))
+        if not revision_id:
+            return []
+        return list(
+            session.scalars(
+                select(Segment)
+                .where(Segment.revision_id == revision_id)
+                .order_by(Segment.ordinal)
+            ).all()
+        )
+
+    @staticmethod
     def _source_units(
         path: Path,
         source_format: str,
         *,
         language: str,
         include_timing: bool,
+        speaker_segments: list[Any] | None = None,
+        labels_in_text: bool = False,
     ) -> list[dict[str, Any]]:
         try:
             if source_format == "srt":
-                segments = parse_srt(path.read_text(encoding="utf-8-sig"))
+                segments = parse_srt(
+                    path.read_text(encoding="utf-8-sig"), infer_speakers=labels_in_text
+                )
                 units = []
-                for ordinal, segment in enumerate(segments, start=1):
-                    text = _clean_text(segment.text)
+                speakers = _speakers_by_time(segments, speaker_segments or [])
+                for ordinal, (segment, speaker) in enumerate(
+                    zip(segments, speakers, strict=True), start=1
+                ):
+                    text = _clean_text(strip_matching_speaker_label(segment.text, speaker))
                     if not text:
                         continue
                     unit: dict[str, Any] = {
                         "unit_id": ordinal,
                         "text": text,
                         "language": language,
-                        "speaker": _clean_text(segment.speaker) or None,
+                        "speaker": speaker or None,
                     }
                     if include_timing:
                         unit["timing"] = {
@@ -604,6 +668,8 @@ class SpeechOptimizationDispatchRunService:
             source_format,
             language=selected_language,
             include_timing=bool(include_timing),
+            speaker_segments=self._revision_segments(session, source),
+            labels_in_text=labels_left_in_text(source),
         )
         saved_markup = (source.metadata_json or {}).get("speech_markup") or {}
         if not isinstance(saved_markup, dict):
@@ -1716,6 +1782,29 @@ class SpeechOptimizationDispatchRunService:
         segments,
         speech_markup: dict[int, str] | None = None,
     ) -> tuple[Document, DocumentRevision]:
+        parent_revision_id = _clean_text(
+            (source.metadata_json or {}).get("revision_id")
+        )
+        parents = (
+            list(
+                session.scalars(
+                    select(Segment)
+                    .where(Segment.revision_id == parent_revision_id)
+                    .order_by(Segment.ordinal)
+                ).all()
+            )
+            if parent_revision_id
+            else []
+        )
+        if parents:
+            # The stored file has no speaker labels; the revision they came
+            # from does, so the optimised result keeps them by time.
+            segments = [
+                replace(item, speaker=speaker)
+                for item, speaker in zip(
+                    segments, _speakers_by_time(segments, parents), strict=True
+                )
+            ]
         document = Document(
             session_id=run.session_id,
             stage="tts_optimization",
@@ -1762,33 +1851,15 @@ class SpeechOptimizationDispatchRunService:
             children.append(child)
         session.flush()
         document.active_revision_id = revision.id
-        parent_revision_id = _clean_text(
-            (source.metadata_json or {}).get("revision_id")
-        )
-        parents = (
-            list(
-                session.scalars(
-                    select(Segment)
-                    .where(Segment.revision_id == parent_revision_id)
-                    .order_by(Segment.ordinal)
-                ).all()
-            )
-            if parent_revision_id
-            else []
-        )
-        for child in children:
-            overlaps = [
-                parent
-                for parent in parents
-                if parent.start_ms is not None
-                and parent.end_ms is not None
-                and min(int(child.end_ms or 0), int(parent.end_ms))
-                > max(int(child.start_ms or 0), int(parent.start_ms))
-            ]
-            for sequence, parent in enumerate(overlaps):
+        for child, indexes in zip(
+            children,
+            overlap_indexes(_time_bounds(parents), _time_bounds(children)),
+            strict=True,
+        ):
+            for sequence, index in enumerate(indexes):
                 session.add(
                     SegmentLineage(
-                        parent_segment_id=parent.id,
+                        parent_segment_id=parents[index].id,
                         child_segment_id=child.id,
                         relation="temporal_overlap",
                         sequence=sequence,
@@ -1837,7 +1908,10 @@ class SpeechOptimizationDispatchRunService:
         document: Document | None = None
         revision: DocumentRevision | None = None
         if run.source_format == "srt":
-            source_segments = parse_srt(source_path.read_text(encoding="utf-8-sig"))
+            source_segments = parse_srt(
+                source_path.read_text(encoding="utf-8-sig"),
+                infer_speakers=labels_left_in_text(source),
+            )
             expected_ids = [
                 index
                 for index, item in enumerate(source_segments, start=1)
