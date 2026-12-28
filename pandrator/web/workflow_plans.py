@@ -142,6 +142,17 @@ def _step_will_run(step: dict[str, Any]) -> bool:
     return str(step.get("decision") or "") in _RUN_DECISIONS
 
 
+# The step that writes the text which speech reads.
+_SPEECH_INPUT_STAGES = {
+    "source": "transcribe",
+    "media_edit": "edit_media",
+    "correction": "correct",
+    "translation": "translate",
+    "prepared_text": "prepare_text",
+    "tts_optimized": "optimize_tts",
+}
+
+
 def _usable_language_value(value: object) -> str:
     normalized = str(value or "").strip()
     return "" if normalized.lower() in {"", "auto", "und", "unknown"} else normalized
@@ -1596,8 +1607,14 @@ class WorkflowExecutionPlanService:
         session_id: str,
         resolved: ResolvedWorkflowStage,
         effective_stage: dict[str, dict[str, Any]],
+        stages_to_run: set[str],
     ) -> tuple[dict[str, Any] | None, list[str]]:
-        """Name the text speech will read and warn about a translation or language gap."""
+        """Name the text speech will read and warn about a translation or language gap.
+
+        A text that an earlier step of this plan still has to write has no
+        artifact yet: the report says ``pending`` instead of naming the text
+        that step replaces.
+        """
         source_id = str(resolved.source_artifact_id or "")
         if not source_id:
             return None, []
@@ -1622,15 +1639,38 @@ class WorkflowExecutionPlanService:
             translation_id = translation.id if translation is not None else None
             target_language = record.target_language
             source_language = record.source_language
+            outcome = db_session.get(OutcomePlan, session_id)
+            chosen = resolve_workflow_inputs(
+                record, outcome.value_json if outcome is not None else None
+            )["generation"]
+            spoken_role = "prepared_text" if record.workflow_kind == "audiobook" else chosen
+            if workflow_transformations(
+                db_session, session_id, outcome, self.database
+            ).get("llm_tts_document_optimization"):
+                spoken_role = "tts_optimized"
+        reads_translation = chosen == "translation" and spoken_role in {
+            "translation",
+            "tts_optimized",
+        }
+        pending = _SPEECH_INPUT_STAGES.get(spoken_role) in stages_to_run
+        if artifact_role == "tts_optimized" and not pending:
+            reads_translation = bool(
+                translation_id and metadata.get("source_artifact_id") == translation_id
+            )
         role = (
             "source"
             if artifact_role in {"transcription", "upload", "media_edit_subtitles"}
             else artifact_role
         )
+        if pending:
+            role = spoken_role
+            metadata = {}
         language = _usable_language_value(metadata.get("language"))
-        if not language and role == "translation":
+        if not language and (role == "translation" or reads_translation):
             language = _usable_language_value(target_language)
-        if not language and role in {"source", "correction", "prepared_text"}:
+        if not language and role in {
+            "source", "correction", "media_edit", "prepared_text", "tts_optimized",
+        }:
             language = _usable_language_value(source_language)
         if not language:
             snapshot = resolved.payload.get("resolved_settings_snapshot")
@@ -1639,16 +1679,24 @@ class WorkflowExecutionPlanService:
                 language = _usable_language_value(tts.get("language"))
         report = {
             "role": role,
-            "artifact_id": artifact_id,
+            "artifact_id": None if pending else artifact_id,
             "language": language or None,
+            **({"pending": True} if pending else {}),
         }
         warnings: list[str] = []
-        if translation_id and artifact_id != translation_id:
+        if translation_id and not reads_translation and artifact_id != translation_id:
+            spoken = role if pending else f"{role} (artifact {artifact_id})"
+            remedy = (
+                "optimize the text for speech again with the translation as the "
+                "generation input."
+                if role == "tts_optimized"
+                else "choose it as the generation input with "
+                "pandrator_select_workflow_input."
+            )
             warnings.append(
                 f"The current translation (artifact {translation_id}) is not used for "
-                f"speech: the generation input is {role} (artifact {artifact_id}). To "
-                "speak the translation, choose it as the generation input with "
-                "pandrator_select_workflow_input."
+                f"speech: the generation input is {spoken}. To speak the translation, "
+                + remedy
             )
         voice_language = _usable_language_value(
             (effective_stage.get("language") or {}).get("effective")
@@ -2347,11 +2395,17 @@ class WorkflowExecutionPlanService:
             )
         speech_input: dict[str, Any] | None = None
         if target_stage == "generate_audio":
-            speech_input, speech_warnings = self._speech_input_report(
-                session_id=session_id,
-                resolved=resolved,
-                effective_stage=effective_stage,
-            )
+            with execution_actor_scope(context.actor):
+                speech_input, speech_warnings = self._speech_input_report(
+                    session_id=session_id,
+                    resolved=resolved,
+                    effective_stage=effective_stage,
+                    stages_to_run={
+                        str(step.get("stage") or "")
+                        for step in steps
+                        if _step_will_run(step)
+                    },
+                )
             warnings.extend(speech_warnings)
         effective_settings = {**effective_stage, **(effective_export or {})}
         public_plan = {

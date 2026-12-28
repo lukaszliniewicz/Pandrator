@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 import requests
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -2683,6 +2684,7 @@ def test_rejected_credential_message_names_expiry_and_login():
 
     expired = SimpleNamespace(
         profile_name="team",
+        mode=TargetMode.EXTERNAL_HTTPS,
         credential_expires_at="2026-12-01T00:00:00+00:00",
     )
     message = _credential_rejection_message(expired)
@@ -2691,11 +2693,38 @@ def test_rejected_credential_message_names_expiry_and_login():
 
     current = SimpleNamespace(
         profile_name="team",
+        mode=TargetMode.EXTERNAL_HTTPS,
         credential_expires_at="2030-01-01T00:00:00+00:00",
     )
     message = _credential_rejection_message(current)
     assert "expires at 2030-01-01T00:00:00+00:00" in message
     assert "pandrator-mcp target login team" in message
+
+
+    local = SimpleNamespace(profile_name="local", mode=TargetMode.LOCAL_MANAGED)
+    message = _credential_rejection_message(local)
+    assert "Manager" in message and "target login" not in message
+
+
+def test_a_whole_film_of_captions_can_be_read_back():
+    body = json.dumps({"stages": {}, "padding": "x" * (70 * 1024)}).encode()
+    for method, arguments, readable in (
+        ("get_subtitles", ("session-1",), True),
+        ("get_session", ("session-1",), False),
+    ):
+        client = ApplicationClient(
+            local_registry("http://127.0.0.1:8097").bind("local"),
+            CredentialResolver(()),
+            session=FakeSession([FakeResponse(200, body=body)]),
+            local_bootstrap=lambda _target, _session: None,
+            maximum_response_bytes=64 * 1024,
+        )
+        if readable:
+            assert getattr(client, method)(*arguments)["stages"] == {}
+        else:
+            with pytest.raises(PandratorMcpError) as caught:
+                getattr(client, method)(*arguments)
+            assert caught.value.code == "response_too_large"
 
 
 if __name__ == "__main__":

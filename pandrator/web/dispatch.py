@@ -2961,7 +2961,9 @@ class DispatchRunService:
         if run.kind == "translation" or run.output_role == "translation":
             from .outcome_plans import remember_completed_translation_for_generation
 
-            remember_completed_translation_for_generation(session, run.session_id)
+            remember_completed_translation_for_generation(
+                session, run.session_id, self.database
+            )
 
     def _materialize(self, session: Session, run: DispatchRun) -> None:
         # Compatibility for internal callers that own their transaction.

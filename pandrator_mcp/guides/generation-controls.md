@@ -29,7 +29,8 @@ List runs with `view="compact"` and optionally a specific `generation_run_id`.
 `pandrator_list_performance_plans` defaults to `view="summary"`,
 `include_units=false`; read one plan's units explicitly with
 `pandrator_get_performance_plan` (`view="annotations"`, `include_units=true`,
-bounded `segment_ids`), or page with the returned cursor. Annotations provide
+bounded `segment_ids`). For all units of a long plan, repeat the call with
+`offset` raised by `limit` until it reaches `filtered_total`. Annotations provide
 one speech-text field and compact
 spans/events; `full` retains XML and snapshots. Segment fields are an enum shared
 by contract with OpenAPI; invalid projections return allowed and invalid fields.
