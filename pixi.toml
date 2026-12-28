@@ -2,7 +2,9 @@
 name = "pandrator"
 channels = ["conda-forge"]
 platforms = ["win-64", "linux-64"]
-requires-pixi = "==0.83.0"
+# A minimum, so that a Manager with a newer Pixi can run this version, also when
+# somebody goes back to it. Managers up to 0.9.41 bring 0.83.0.
+requires-pixi = ">=0.83.0"
 
 [dependencies]
 python = "3.11.*"
