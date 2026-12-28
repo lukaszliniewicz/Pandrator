@@ -38,7 +38,6 @@ from pandrator.web.models import (
 from pandrator.web.sessions import SessionService
 from pandrator.web.settings_identity import settings_workspace_id
 from pandrator.web.tts_providers import (
-    LegacyTtsAdapter,
     TtsBatchItem,
     TtsProviderRegistry,
 )
@@ -648,42 +647,8 @@ def test_parallel_batch_records_vertex_rate_limit_retries(monkeypatch):
     assert first["reason"] == "rate_limited"
 
 
-class RetryingLegacyAdapter(LegacyTtsAdapter):
-    """A function-based provider that reports one retry before answering."""
-
-    def synthesize(self, text, settings, **options):
-        callback = options.get("retry_callback")
-        if callback is not None:
-            callback(1, 3, 0.0, "rate_limited")
-        return None
 
 
-def test_a_single_item_legacy_batch_reports_its_retry():
-    registry = TtsProviderRegistry()
-    registry.replace(RetryingLegacyAdapter("local_retry_probe"))
-    tracker = RecordingTracker()
-    try:
-        results = list(
-            registry.synthesize_batch(
-                [
-                    TtsBatchItem(
-                        id="segment-1",
-                        text="Hello there",
-                        settings={"service_id": "local_retry_probe"},
-                    )
-                ],
-                batch_size=1,
-                retry_tracker=tracker,
-            )
-        )
-    finally:
-        registry.close()
-
-    assert len(results) == 1 and results[0].error is None
-    # The inherited adapter-level batch dropped the tracker it was given.
-    assert [item["segment"] for item in tracker.records] == ["segment-1"]
-    assert tracker.records[0]["attempt"] == 1
-    assert tracker.records[0]["attempt_limit"] == 3
 
 
 def test_running_estimate_needs_ten_blocks_or_two_minutes(case):

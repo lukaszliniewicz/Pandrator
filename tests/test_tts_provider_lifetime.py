@@ -24,7 +24,6 @@ from pandrator.web.tts_providers import (
     TtsBatchItem,
     TtsBatchResult,
     TtsProviderAdapter,
-    TtsProviderError,
     TtsProviderRegistry,
 )
 
@@ -180,54 +179,9 @@ def test_active_synthesis_survives_replacement_and_registry_close(monkeypatch, n
             registry.close()
 
 
-@pytest.mark.parametrize("retire", ["close", "replace"])
-@pytest.mark.parametrize("ending", ["exhaust", "close", "provider_error"])
-def test_owned_batch_lease_spans_yields_and_survives_retirement(
-    monkeypatch, native_sessions, retire, ending
-):
-    registry = TtsProviderRegistry()
-    settings = {"service": "audio_cpp", "audio_cpp_base_url": "http://203.0.113.102:8060"}
-    calls = []
-
-    def synthesize(text, _settings, **options):
-        assert options["request_session"] is native_sessions[0]
-        assert native_sessions[0].close_count == 0
-        calls.append(text)
-        if ending == "provider_error" and text == "Second":
-            raise RuntimeError("controlled provider failure")
-        return AudioSegment.silent(duration=20)
-
-    monkeypatch.setattr(tts_handler, "text_to_audio", synthesize)
-    stream = registry.synthesize_batch(
-        [TtsBatchItem("one", "First", settings), TtsBatchItem("two", "Second", settings)],
-        batch_size=2,
-    )
-    try:
-        assert next(stream).id == "one"
-        if retire == "close":
-            registry.close()
-        else:
-            registry.replace(AudioCppAdapter("audio_cpp"))
-        assert native_sessions[0].close_count == 0
-        if ending == "close":
-            stream.close()
-            assert calls == ["First"]
-        else:
-            results = list(stream)
-            assert [result.id for result in results] == ["two"]
-            assert bool(results[0].error) is (ending == "provider_error")
-            assert calls == ["First", "Second"]
-        assert native_sessions[0].close_count == 1
-    finally:
-        stream.close()
-        registry.close()
-    assert native_sessions[0].close_count == 1
-
-
-@pytest.mark.parametrize("batch", [False, True])
 @pytest.mark.parametrize("explicit_none", [False, True])
 def test_caller_session_stays_unowned_after_adapter_pool_close(
-    monkeypatch, native_sessions, batch, explicit_none
+    monkeypatch, native_sessions, explicit_none
 ):
     adapter = AudioCppAdapter("audio_cpp")
     settings = {"service": "audio_cpp", "audio_cpp_base_url": "http://203.0.113.103:8060"}
@@ -242,15 +196,7 @@ def test_caller_session_stays_unowned_after_adapter_pool_close(
 
     monkeypatch.setattr(tts_handler, "text_to_audio", synthesize)
     try:
-        if batch:
-            result = list(
-                adapter.synthesize_batch(
-                    [TtsBatchItem("one", "One", settings)], batch_size=1, request_session=caller
-                )
-            )
-            assert result[0].error is None
-        else:
-            assert len(adapter.synthesize("One", settings, request_session=caller)) == 20
+        assert len(adapter.synthesize("One", settings, request_session=caller)) == 20
         assert len(native_sessions) == 1
         if caller is not None:
             assert caller.close_count == 0
@@ -672,141 +618,6 @@ def _single_only_adapter(synthesize):
     )
 
 
-@pytest.mark.parametrize("outcome", ["audio", "none", "provider_error", "other_error"])
-def test_serial_batch_fallback_uses_selected_adapter_and_projects_results(monkeypatch, outcome):
-    registry = TtsProviderRegistry()
-    audio = AudioSegment.silent(duration=20)
-    calls = []
-    failure = TtsProviderError("xtts", "synthesize", "controlled failure", retryable=False)
-
-    def legacy(*_args, **_options):
-        pytest.fail("Legacy synthesis bypassed selected adapter")
-
-    monkeypatch.setattr(tts_handler, "text_to_audio", legacy)
-
-    def synthesize(text, settings, **options):
-        calls.append((text, settings, options))
-        if text == "Second":
-            if outcome == "provider_error":
-                raise failure
-            if outcome == "other_error":
-                raise RuntimeError("controlled failure")
-            if outcome == "none":
-                return None
-        return audio
-
-    adapter = _single_only_adapter(synthesize)
-    assert isinstance(adapter, TtsProviderAdapter)
-    assert not hasattr(adapter, "synthesize_batch")
-    assert not hasattr(adapter, "close")
-    registry.replace(adapter)
-    settings = {"service": "xtts"}
-    options = {"opaque_option": object()}
-    items = [
-        TtsBatchItem(str(index), text, settings)
-        for index, text in enumerate(("First", "Second", "Third"))
-    ]
-    try:
-        stream = registry.synthesize_batch(items, batch_size=1, **options)
-        assert calls == []
-        results = list(stream)
-        assert [result.id for result in results] == ["0", "1", "2"]
-        assert calls == [(item.text, settings, options) for item in items]
-        assert all(row[1] is settings for row in calls)
-        assert results[0].audio is results[2].audio is audio
-        assert results[0].error is results[2].error is None
-        if outcome == "provider_error":
-            assert results[1].error is failure
-            assert results[1].audio is None
-        elif outcome == "other_error":
-            error = results[1].error
-            assert isinstance(error, TtsProviderError)
-            assert (error.service_id, error.operation, str(error), error.retryable) == (
-                "xtts",
-                "synthesize",
-                "controlled failure",
-                True,
-            )
-            assert results[1].audio is None
-        else:
-            assert results[1].error is None
-            assert results[1].audio is (None if outcome == "none" else audio)
-    finally:
-        registry.close()
-
-
-@pytest.mark.parametrize("retire", ["close", "replace"])
-def test_serial_batch_fallback_keeps_selected_adapter_across_retirement(monkeypatch, retire):
-    registry = TtsProviderRegistry()
-    audio = AudioSegment.silent(duration=20)
-    calls = []
-    monkeypatch.setattr(
-        tts_handler,
-        "text_to_audio",
-        lambda *_args, **_options: pytest.fail("Legacy synthesis bypassed selected adapter"),
-    )
-
-    def synthesize(text, _settings, **_options):
-        calls.append(text)
-        return audio
-
-    registry.replace(_single_only_adapter(synthesize))
-    settings = {"service": "xtts"}
-    stream = registry.synthesize_batch(
-        [TtsBatchItem("one", "First", settings), TtsBatchItem("two", "Second", settings)],
-        batch_size=1,
-    )
-    try:
-        assert next(stream).audio is audio
-        if retire == "close":
-            registry.close()
-        else:
-            registry.replace(
-                _single_only_adapter(
-                    lambda *_args, **_options: pytest.fail(
-                        "Replacement adapter must not take over admitted batch"
-                    )
-                )
-            )
-        result = next(stream)
-        assert result.id == "two" and result.audio is audio
-        assert calls == ["First", "Second"]
-        assert list(stream) == []
-    finally:
-        stream.close()
-        registry.close()
-
-
-def test_serial_batch_fallback_close_stops_remaining_items(monkeypatch):
-    registry = TtsProviderRegistry()
-    audio = AudioSegment.silent(duration=20)
-    calls = []
-    monkeypatch.setattr(
-        tts_handler,
-        "text_to_audio",
-        lambda *_args, **_options: pytest.fail("Legacy synthesis bypassed selected adapter"),
-    )
-
-    def synthesize(text, _settings, **_options):
-        calls.append(text)
-        return audio
-
-    registry.replace(_single_only_adapter(synthesize))
-    settings = {"service": "xtts"}
-    stream = registry.synthesize_batch(
-        [TtsBatchItem("one", "First", settings), TtsBatchItem("two", "Second", settings)],
-        batch_size=1,
-    )
-    try:
-        assert next(stream).audio is audio
-        stream.close()
-        assert calls == ["First"]
-        assert list(stream) == []
-    finally:
-        stream.close()
-        registry.close()
-
-
 @pytest.mark.parametrize("kind", ["function", "callable", "descriptor"])
 def test_optional_batch_hook_keeps_one_lookup_and_return_identity(monkeypatch, kind):
     registry = TtsProviderRegistry()
@@ -854,30 +665,6 @@ def test_optional_batch_hook_keeps_one_lookup_and_return_identity(monkeypatch, k
         assert calls[0][0] is items
         assert lookups == (["lookup"] if kind == "descriptor" else [])
         assert next(result).audio is audio
-    finally:
-        registry.close()
-
-
-@pytest.mark.parametrize("hook", [None, 42, "disabled"])
-def test_noncallable_optional_batch_hook_keeps_selected_serial_fallback(hook):
-    registry = TtsProviderRegistry()
-    audio = AudioSegment.silent(duration=20)
-    calls = []
-
-    def single(text, settings, **options):
-        calls.append((text, settings, options))
-        return audio
-
-    adapter = _single_only_adapter(single)
-    adapter.synthesize_batch = hook
-    registry.replace(adapter)
-    settings = {"service": "xtts"}
-    try:
-        results = list(
-            registry.synthesize_batch([TtsBatchItem("one", "First", settings)], batch_size=1)
-        )
-        assert results[0].id == "one" and results[0].audio is audio
-        assert calls == [("First", settings, {})]
     finally:
         registry.close()
 

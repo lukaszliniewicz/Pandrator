@@ -162,7 +162,6 @@ class ManagerBootstrapBuildTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         for filename in (
             "audio_cpp_inventory.json",
-            "audio_cpp_curation.json",
             "audio_cpp_model_metadata.json",
             "mecab-BSD.txt",
             "espeak-ng-NOTICE.txt",

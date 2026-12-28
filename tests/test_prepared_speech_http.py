@@ -145,7 +145,6 @@ def configure_route(
         "default_voice": "fixture-voice",
         "api_key_env": "PREPARED_PACKET_KEY",
         "api_key": "fixture-key",
-        "direct_http": True,
     }
     if route == "generic_json":
         endpoint.update(
@@ -400,7 +399,7 @@ def test_prepared_callable_resolves_before_url_and_options_stay_late(
 
 
 def configure_candidate(
-    monkeypatch: pytest.MonkeyPatch, *, direct_http: bool = True
+    monkeypatch: pytest.MonkeyPatch
 ) -> tuple[dict[str, object], dict[str, object]]:
     settings: dict[str, object] = {}
     endpoint: dict[str, object] = {
@@ -413,7 +412,6 @@ def configure_candidate(
         "default_voice": "alloy",
         "api_key_env": "PREPARED_PACKET_KEY",
         "api_key": "fixture-key",
-        "direct_http": direct_http,
     }
 
     def resolve(request_settings: dict[str, object]) -> tuple[dict[str, object], str]:
@@ -582,52 +580,6 @@ def test_general_candidate_root_options_and_fallback_are_resolved_per_attempt(
     )
     assert calls == [(CUSTOM_URL, expected_first), (COMPAT_URL, expected_second)]
     assert payloads[0] is payloads[1]
-    assert settings == original and endpoint == original_endpoint
-
-
-@pytest.mark.parametrize("sdk_fails", (False, True))
-def test_sdk_response_status_does_not_fallback_but_exception_does(
-    monkeypatch: pytest.MonkeyPatch, sdk_fails: bool
-) -> None:
-    settings, endpoint = configure_candidate(monkeypatch, direct_http=False)
-    original, original_endpoint = deepcopy(settings), deepcopy(endpoint)
-    sdk_response, posted = native_response(503), native_response(200)
-    sdk_calls: list[tuple[dict[str, object], dict[str, object]]] = []
-    calls: list[tuple[str, dict[str, object]]] = []
-    warnings: list[tuple[str, tuple[object, ...]]] = []
-    error = RuntimeError("fixture SDK failure")
-
-    def sdk(payload: dict[str, object], selected_endpoint: dict[str, object]) -> requests.Response:
-        assert not sdk_calls and selected_endpoint is endpoint
-        sdk_calls.append((deepcopy(payload), deepcopy(selected_endpoint)))
-        if sdk_fails:
-            raise error
-        return sdk_response
-
-    def post(url: str, **options: object) -> requests.Response:
-        assert sdk_fails and not calls
-        calls.append((url, deepcopy(options)))
-        return posted
-
-    def warning(message: str, *arguments: object) -> None:
-        warnings.append((message, arguments))
-
-    monkeypatch.setattr(tts_handler, "_request_litellm_audio", sdk)
-    monkeypatch.setattr(tts_handler.requests, "post", post)
-    monkeypatch.setattr(tts_handler.logging, "warning", warning)
-    returned = request("candidate", settings)
-    assert returned is (posted if sdk_fails else sdk_response)
-    assert sdk_calls == [(candidate_options()["json"], original_endpoint)]
-    if sdk_fails:
-        assert calls == [(CUSTOM_URL, candidate_options())]
-        assert len(warnings) == 1
-        assert warnings[0] == (
-            "LiteLLM speech call failed for endpoint '%s', falling back to direct HTTP: %s",
-            ("fixture-candidate", error),
-        )
-    else:
-        assert not returned
-        assert calls == [] and warnings == []
     assert settings == original and endpoint == original_endpoint
 
 

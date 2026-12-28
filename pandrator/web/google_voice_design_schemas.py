@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from pandrator.logic.google_tts_catalogue_http import GoogleVoiceDesignModel
+
 _LANGUAGE_TAG = r"^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$"
 
 
@@ -14,10 +16,11 @@ class GoogleVoiceDesignCreate(BaseModel):
         extra="forbid",
         strict=True,
         str_strip_whitespace=True,
+        use_enum_values=True,
     )
 
     service_id: Literal["gemini", "vertex_ai"]
-    model: Literal["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]
+    model: Literal[GoogleVoiceDesignModel.FLASH, GoogleVoiceDesignModel.FLASH_LITE]
     name: str = Field(min_length=1, max_length=255)
     prompt: str = Field(min_length=1, max_length=4000)
     language: str = Field(default="en", max_length=40, pattern=_LANGUAGE_TAG)

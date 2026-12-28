@@ -47,17 +47,30 @@ _LANGUAGES = {
     "vi": "Vietnamese",
     "ru": "Russian",
 }
+# Descriptive evidence from the published Qwen CustomVoice speaker table.
+# These are native profiles, not a restriction on synthesis language.
 _QWEN = {
-    "aiden": ("Aiden", "male", "en", "American"),
-    "dylan": ("Dylan", "male", "zh", "Beijing"),
-    "eric": ("Eric", "male", "zh", "Sichuan"),
-    "ono_anna": ("Ono Anna", "female", "ja", ""),
-    "ryan": ("Ryan", "male", "en", ""),
-    "serena": ("Serena", "female", "zh", ""),
-    "sohee": ("Sohee", "female", "ko", ""),
-    "uncle_fu": ("Uncle Fu", "male", "zh", ""),
-    "vivian": ("Vivian", "female", "zh", ""),
+    "aiden": ("Aiden", "male", "en", "American", "Clear, sunny midrange", ("clear", "bright")),
+    "ryan": ("Ryan", "male", "en", "", "Dynamic voice with a strong rhythmic drive", ()),
+    "dylan": ("Dylan", "male", "zh", "Beijing", "Youthful, clear voice", ("clear",)),
+    "eric": ("Eric", "male", "zh", "Sichuan", "Lively, slightly husky brightness", ("bright",)),
+    "ono_anna": ("Ono Anna", "female", "ja", "", "Light, nimble and playful", ()),
+    "serena": ("Serena", "female", "zh", "", "Warm and gentle", ("warm",)),
+    "sohee": ("Sohee", "female", "ko", "", "Warm and expressive", ("warm",)),
+    "uncle_fu": ("Uncle Fu", "male", "zh", "", "Low, mellow and seasoned", ("dark", "resonant")),
+    "vivian": ("Vivian", "female", "zh", "", "Bright and slightly edgy", ("bright",)),
 }
+
+
+def qwen_speaker_profile(
+    voice: str | None,
+) -> tuple[str, str, str, str, list[str]] | None:
+    """Return a Qwen speaker's documented gender, language, accent and tone."""
+    entry = _QWEN.get(str(voice or "").lower())
+    if entry is None:
+        return None
+    _name, gender, language, accent, description, textures = entry
+    return gender, language, accent, description, list(textures)
 _MAGPIE = {
     "EN-US": "en",
     "ES-US": "es",
@@ -317,7 +330,7 @@ def _documented_voice_info(family: str, model: str, voice: str) -> dict[str, Any
                 label=f"{_LANGUAGES[language]} preset · Multilingual",
             )
     if family == "qwen3_tts" and key in _QWEN:
-        name, gender, language, accent = _QWEN[key]
+        name, gender, language, accent, _description, _textures = _QWEN[key]
         label = f"Native language: {_LANGUAGES[language]}"
         if accent:
             label = f"Native accent: {accent} {_LANGUAGES[language]}"

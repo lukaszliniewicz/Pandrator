@@ -12,6 +12,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from pandrator.logic.google_tts_catalogue_http import GOOGLE_VOICE_DESIGN_MODELS
+from pandrator.logic.preset_voice_metadata import qwen_speaker_profile
 from pandrator.logic.tts_service_identity import normalize_service_id
 
 from .voice_catalog_schemas import (
@@ -96,19 +98,6 @@ TAXONOMY = {
     ],
 }
 
-# Descriptive evidence from the published Qwen CustomVoice speaker table.
-# These are native profiles, not a restriction on synthesis language.
-_QWEN = {
-    "aiden": ("male", "en", "American", "Clear, sunny midrange", ["clear", "bright"]),
-    "ryan": ("male", "en", "", "Dynamic voice with a strong rhythmic drive", []),
-    "dylan": ("male", "zh", "Beijing", "Youthful, clear voice", ["clear"]),
-    "eric": ("male", "zh", "Sichuan", "Lively, slightly husky brightness", ["bright"]),
-    "ono_anna": ("female", "ja", "", "Light, nimble and playful", []),
-    "serena": ("female", "zh", "", "Warm and gentle", ["warm"]),
-    "sohee": ("female", "ko", "", "Warm and expressive", ["warm"]),
-    "uncle_fu": ("male", "zh", "", "Low, mellow and seasoned", ["dark", "resonant"]),
-    "vivian": ("female", "zh", "", "Bright and slightly edgy", ["bright"]),
-}
 _EVIDENCE = {"source": "provider", "status": "described"}
 
 
@@ -291,7 +280,7 @@ def _provider_profile(
     category = _category(metadata.get("gender") or labels.get("gender"))
     description = str(metadata.get("description") or "")
     family = str(model.get("family") or model.get("id") or "").lower()
-    known = _QWEN.get(voice.lower()) if "qwen" in family else None
+    known = qwen_speaker_profile(voice) if "qwen" in family else None
     if known:
         category, lang, accent, description, textures = known
         profile.update(
@@ -379,7 +368,7 @@ def catalog_entries(
                 modes = model_modes(service, model)
                 google_design = (
                     service["id"] in {"gemini", "vertex_ai"}
-                    and model["id"] in {"gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"}
+                    and model["id"] in GOOGLE_VOICE_DESIGN_MODELS
                     and registration.get("resource_kind") == "designed_voice"
                 )
                 if google_design:

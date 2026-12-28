@@ -124,7 +124,6 @@ def _speech_stand_in(extension):
     capabilities = TtsCapabilities(
         batch_synthesis=False,
         streaming_batch=False,
-        default_batch_size=1,
         max_batch_size=1,
     )
     with (

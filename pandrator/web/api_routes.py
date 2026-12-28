@@ -2348,7 +2348,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return jsonify(
             {
                 "available": available,
-                "items": rvc_handler.get_rvc_models(str(paths.models / "rvc"))
+                "items": rvc_handler.get_rvc_models()
                 if available
                 else [],
             }

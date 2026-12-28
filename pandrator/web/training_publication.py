@@ -16,10 +16,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pandrator.logic.xtts_model_paths import (
+    XTTS_MODEL_BUNDLE_FILENAMES,
     promote_training_model_directory,
     resolve_training_model_target,
 )
-from pandrator.logic.xtts_trainer_handler import XTTS_MODEL_BUNDLE_FILENAMES
 from pandrator.runtime import DataPaths
 
 from .access.contracts import AccessDenied
