@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from xml.etree.ElementTree import tostring
 
@@ -93,6 +94,116 @@ asyncio.run(asyncio.wait_for(run(), timeout=5))
         timeout=10,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_action_dispatcher_keeps_running_tasks():
+    async def run():
+        dispatcher = _ActionDispatcher(
+            {"work": lambda: time.sleep(0.05)},
+            asyncio.Event(),
+        )
+        dispatcher.dispatch("work")
+        assert len(dispatcher._tasks) == 1
+        await asyncio.sleep(0.2)
+        assert not dispatcher._tasks
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or shutil.which("dbus-run-session") is None,
+    reason="A disposable dbus-run-session is required",
+)
+def test_a_tray_host_that_appears_after_ten_seconds_gets_the_icon():
+    script = r"""
+import asyncio
+from dbus_next.aio import MessageBus
+from dbus_next.constants import BusType
+from dbus_next.service import ServiceInterface, method
+from pandrator_manager.tray.status_notifier import _serve
+
+
+class Watcher(ServiceInterface):
+    def __init__(self, found):
+        super().__init__("org.kde.StatusNotifierWatcher")
+        self.found = found
+
+    @method()
+    def RegisterStatusNotifierItem(self, service: "s"):
+        self.found.append(service)
+        return None
+
+
+async def start_watcher(found):
+    bus = await MessageBus(bus_type=BusType.SESSION).connect()
+    bus.export("/StatusNotifierWatcher", Watcher(found))
+    await bus.request_name("org.kde.StatusNotifierWatcher")
+    return bus
+
+
+async def main():
+    found = []
+    tray_task = asyncio.create_task(_serve({}))
+    try:
+        await asyncio.sleep(10.0)
+        watcher = await start_watcher(found)
+        for _ in range(40):
+            if found:
+                break
+            await asyncio.sleep(0.25)
+        assert found and found[0].startswith(
+            "org.freedesktop.StatusNotifierItem-"
+        ), found
+        watcher.disconnect()
+        await asyncio.sleep(0.5)
+        watcher2 = await start_watcher(found)
+        for _ in range(40):
+            if len(found) >= 2:
+                break
+            await asyncio.sleep(0.25)
+        assert len(found) >= 2, found
+        watcher2.disconnect()
+        print("registered")
+    finally:
+        tray_task.cancel()
+        try:
+            await tray_task
+        except asyncio.CancelledError:
+            pass
+
+
+asyncio.run(main())
+"""
+    result = subprocess.run(
+        ["dbus-run-session", "--", sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "registered" in result.stdout
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or shutil.which("dbus-run-session") is None,
+    reason="A disposable dbus-run-session is required",
+)
+def test_a_desktop_without_a_tray_host_gets_the_other_icon():
+    script = (
+        "from pandrator_manager.tray.status_notifier import ("
+        "StatusNotifierUnavailable, run_status_notifier)\n"
+        "try:\n"
+        "    run_status_notifier({}, host_wait_seconds=0.3)\n"
+        "except StatusNotifierUnavailable:\n"
+        "    print('falls back')\n"
+    )
+    result = subprocess.run(
+        ["dbus-run-session", "--", sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert "falls back" in result.stdout, result.stdout + result.stderr
 
 
 def test_backend_client_import_does_not_load_interactive_launcher():

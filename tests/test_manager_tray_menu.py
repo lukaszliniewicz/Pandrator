@@ -249,22 +249,28 @@ class TrayApplicationEngineTests(unittest.TestCase):
 
         self.assertEqual("0/1 engine running", snapshot.summary)
         self.assertEqual(
-            "Pandrator Manager — 0/1 engine running",
+            "Pandrator Manager: 0/1 engine running",
             application._status_label(),
         )
 
     def test_tray_engine_action_uses_manager_runtime_api(self):
+        import threading
+
         client = mock.Mock()
         client.status.return_value = {"active_operation_id": None}
         client.components.return_value = [component()]
         client.services.return_value = [service()]
+        called = threading.Event()
+        client.runtime.side_effect = lambda *_args, **_kwargs: called.set()
         application = TrayApplication(client)
 
         application.control_engine("tts.kokoro", "start")
 
+        self.assertTrue(called.wait(5))
         client.runtime.assert_called_once_with(
             "start",
             ("tts.kokoro",),
+            idempotency_key=mock.ANY,
         )
 
     def test_pystray_menu_exposes_engine_state_and_action(self):
@@ -290,10 +296,14 @@ class TrayApplicationEngineTests(unittest.TestCase):
         self.assertEqual("Start Kokoro", engine.submenu.items[0].text)
 
     def test_pystray_menu_exposes_mcp_state_and_action(self):
+        import threading
+
         client = mock.Mock()
         client.status.return_value = {"active_operation_id": None}
         client.components.return_value = [component()]
         client.services.return_value = [service(), mcp_service()]
+        called = threading.Event()
+        client.runtime.side_effect = lambda *_args, **_kwargs: called.set()
         application = TrayApplication(client)
         application.engine_snapshot()
 
@@ -308,7 +318,12 @@ class TrayApplicationEngineTests(unittest.TestCase):
             self.assertEqual("MCP server — Stopped", mcp_group.text)
             self.assertEqual("Start MCP", mcp_group.submenu.items[0].text)
             mcp_group.submenu.items[0].action()
-        client.runtime.assert_called_once_with("start", ("pandrator.mcp",))
+        self.assertTrue(called.wait(5))
+        client.runtime.assert_called_once_with(
+            "start",
+            ("pandrator.mcp",),
+            idempotency_key=mock.ANY,
+        )
 
 
 if __name__ == "__main__":

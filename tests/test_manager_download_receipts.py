@@ -103,8 +103,13 @@ class ReleaseDownloadReceiptTests(unittest.TestCase):
         self.addCleanup(raw.close)
         self.addCleanup(response.close)
 
-        def open_response(downloader: ArtifactDownloader, url: str) -> requests.Response:
+        def open_response(
+            downloader: ArtifactDownloader,
+            url: str,
+            headers=None,
+        ) -> requests.Response:
             self.assertEqual(url, URL)
+            self.assertEqual(headers["Accept-Encoding"], "identity")
             self.addCleanup(downloader.session.close)
             return response
 

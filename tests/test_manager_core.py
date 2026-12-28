@@ -364,6 +364,48 @@ class ManagerCliStoredSettingsTests(unittest.TestCase):
         self.assertEqual(stored["options"], state.options)
         self.assertTrue(state.present)
 
+    def test_update_of_pandrator_starts_it_like_the_page_does(self):
+        _client, desired = self._run("update", "--component", "pandrator")
+
+        state = desired["pandrator"]
+        self.assertTrue(state.options["start_after_install"])
+
+    def test_update_overrides_a_stored_stop_after_install_choice_for_pandrator(self):
+        client = _FakeManagerClient()
+        client.items.append(
+            {
+                "definition": {"id": "pandrator"},
+                "desired": {
+                    "present": True,
+                    "compute": "cpu",
+                    "quantization": None,
+                    "options": {"start_after_install": False},
+                },
+            }
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            output = StringIO()
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.ManagerClient.ensure_running",
+                    return_value=client,
+                ),
+                redirect_stdout(output),
+            ):
+                result = manager_cli_main(
+                    [
+                        "--workspace",
+                        directory,
+                        "--json",
+                        "update",
+                        "--component",
+                        "pandrator",
+                    ]
+                )
+        self.assertEqual(0, result)
+        desired = client.plan_calls[0]["desired"]
+        self.assertTrue(desired["pandrator"].options["start_after_install"])
+
     def test_install_without_stored_state_keeps_the_auto_default(self):
         _client, desired = self._run("install", "--component", "silero")
 
@@ -1100,6 +1142,58 @@ class RegistryAndPlanningTests(unittest.TestCase):
         start = plan.tasks[-1]
         self.assertEqual("pandrator:start", start.id)
         self.assertEqual("start_application", start.kind)
+        self.assertEqual(
+            {task.id for task in plan.tasks[:-1]},
+            set(start.dependencies),
+        )
+
+    def test_pandrator_start_is_planned_when_only_another_component_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = WorkspaceLayout.from_value(directory)
+            layout.ensure_base_directories()
+            slot = layout.root / "app" / "versions" / "r1"
+            slot.mkdir(parents=True)
+            (slot / "marker.txt").write_text("present", encoding="utf-8")
+            pointer = layout.root / "app" / "current.json"
+            pointer.write_text(
+                json.dumps({"path": str(slot), "version": "r1"}),
+                encoding="utf-8",
+            )
+            registry = ComponentRegistry(
+                (
+                    ComponentDefinition(
+                        id="pandrator",
+                        label="Pandrator",
+                        source_markers=("marker.txt",),
+                        compute_variants=(ComputeVariant.CPU,),
+                    ),
+                    ComponentDefinition(
+                        id="other",
+                        label="Other",
+                        source_markers=("run.py",),
+                        owned_paths=("services/other",),
+                        repo_url="https://example.invalid/other.git",
+                        compute_variants=(ComputeVariant.CPU,),
+                    ),
+                ),
+                (MarkerComponentDriver(),),
+            )
+            application = create_application(directory, registry=registry)
+            plan = application.plan(
+                kind=OperationKind.INSTALL,
+                desired={
+                    "pandrator": DesiredComponentState(
+                        compute=ComputeVariant.CPU,
+                        options={"start_after_install": True},
+                    ),
+                    "other": DesiredComponentState(
+                        compute=ComputeVariant.CPU
+                    ),
+                },
+            )
+        self.assertGreater(len(plan.tasks), 1)
+        start = plan.tasks[-1]
+        self.assertEqual("pandrator:start", start.id)
         self.assertEqual(
             {task.id for task in plan.tasks[:-1]},
             set(start.dependencies),

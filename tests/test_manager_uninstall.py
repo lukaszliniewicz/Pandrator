@@ -1043,6 +1043,27 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertEqual(status["preserved_data"], str(self.layout.data))
         clear_uninstall_status(self.layout, operation.id)
 
+    def test_no_folder_stays_when_the_outcome_is_read_before_the_helper_ends(self):
+        operation = self._pending_operation(self._plan())
+        control = uninstall_module.uninstall_control_root(self.layout)
+        cleanup = uninstall_module._cleanup_control
+
+        def read_first(layout, operation_id):
+            clear_uninstall_status(layout, operation_id)
+            self.assertTrue(control.is_dir())
+            cleanup(layout, operation_id)
+
+        with (
+            mock.patch.object(uninstall_module, "_wait_for_old_manager"),
+            mock.patch.object(uninstall_module, "_cleanup_control", side_effect=read_first),
+        ):
+            result = uninstall_module.run_uninstall_handoff(
+                self.layout.workspace, operation.id
+            )
+
+        self.assertEqual(result, 0)
+        self.assertFalse(os.path.lexists(control))
+
     def test_second_helper_changes_nothing_while_the_first_holds_the_lock(self):
         export = Path(self.temporary.name) / "held-export.zip"
         operation = self._pending_operation(

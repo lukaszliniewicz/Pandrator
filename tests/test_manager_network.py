@@ -1,10 +1,13 @@
 import http.client
 import os
 import socket
+import sqlite3
 import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -18,7 +21,12 @@ from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.daemon import create_manager_server, keep_loopback_proxy_headers
-from pandrator_manager.models import ManagedService, ProcessIdentity
+from pandrator_manager.models import (
+    HealthProbeSpec,
+    HealthState,
+    ManagedService,
+    ProcessIdentity,
+)
 from pandrator_manager.network import (
     AccessMode,
     EndpointExposure,
@@ -29,6 +37,7 @@ from pandrator_manager.network import (
 from pandrator_manager.runtime_specs import (
     PANDRATOR_API_SERVICE,
     PANDRATOR_MCP_SERVICE,
+    PANDRATOR_WORKER_SERVICE,
     PANDRATOR_WORKER_SERVICES,
     pandrator_runtime_specs,
 )
@@ -910,6 +919,203 @@ class ManagerBehindLoopbackProxyTests(unittest.TestCase):
             )
 
         self.assertEqual(200, status)
+
+
+class LocalProbeBehindProxyTests(unittest.TestCase):
+    def test_supervisor_probe_ignores_a_dead_http_proxy(self):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            dead_port = probe.getsockname()[1]
+        dead_proxy = f"http://127.0.0.1:{dead_port}"
+        body = b'{"status": "ok"}'
+
+        class HealthHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                del format, args
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), HealthHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.shutdown)
+        spec = SimpleNamespace(
+            service_id="pandrator-api",
+            readiness=HealthProbeSpec(
+                kind="http",
+                url=f"http://127.0.0.1:{server.server_port}/health",
+                timeout_seconds=2,
+            ),
+        )
+        environment = {
+            "HTTP_PROXY": dead_proxy,
+            "http_proxy": dead_proxy,
+            "NO_PROXY": "",
+            "no_proxy": "",
+        }
+        with mock.patch.dict(os.environ, environment):
+            result = ProcessSupervisor._health(SimpleNamespace(), spec)
+
+        self.assertEqual(HealthState.HEALTHY, result.state)
+
+
+class _TrackingSupervisor:
+    """A fake supervisor that records which address each start used."""
+
+    def __init__(self, running, failing_service=None):
+        self.running = set(running)
+        self.failing_service = failing_service
+        self.specs = {
+            service_id: SimpleNamespace(
+                service_id=service_id,
+                executable=__file__,
+                bind_host="127.0.0.1",
+                port=8097,
+            )
+            for service_id in (PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE)
+        }
+        self.started_hosts = []
+
+    def snapshot(self, *, wait_seconds=-1):
+        del wait_seconds
+        return [
+            ManagedService(
+                id=service_id,
+                component_id="pandrator",
+                service_key=service_id,
+                desired_running=True,
+                process=_PROCESS if service_id in self.running else None,
+            )
+            for service_id in _PANDRATOR_SERVICES
+        ]
+
+    def spec(self, service_id):
+        return self.specs.get(service_id)
+
+    def unregister(self, service_id):
+        self.specs.pop(service_id, None)
+
+    def replace_spec(self, specification):
+        self.specs[specification.service_id] = specification
+
+    def stop(self, service_id):
+        self.running.discard(service_id)
+
+    def start(self, service_id, cancellation=None):
+        del cancellation
+        if service_id == self.failing_service:
+            self.failing_service = None
+            raise RuntimeError(f"{service_id} did not start")
+        self.running.add(service_id)
+        self.started_hosts.append((service_id, self.specs[service_id].bind_host))
+
+
+class NetworkChangeRollbackTests(unittest.TestCase):
+    """A failed change puts the previous access and running services back."""
+
+    secret = "r" * 43
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.application = create_application(directory.name)
+        self.application.instance_id = "network-rollback-test"
+        layout = self.application.context.layout
+        layout.data.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(layout.data / "pandrator.sqlite3")) as database, database:
+            database.execute("create table owner_account(id integer)")
+            database.execute("insert into owner_account values(1)")
+        installed = [
+            {"definition": {"id": "pandrator"}, "inspection": {"state": "present"}}
+        ]
+        patcher = mock.patch.object(
+            self.application, "list_components", return_value=installed
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _change(self, failing_service):
+        supervisor = _TrackingSupervisor(
+            {PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE},
+            failing_service,
+        )
+        seen_hosts = []
+
+        def specs(_layout, *, exposure, preferences):
+            del preferences
+            seen_hosts.append(exposure.bind_host)
+            return tuple(
+                SimpleNamespace(
+                    service_id=service_id,
+                    executable=__file__,
+                    bind_host=exposure.bind_host,
+                    port=exposure.port,
+                )
+                for service_id in (PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE)
+            )
+
+        api = create_api(
+            self.application,
+            supervisor,
+            client_secret=self.secret,
+            manager_exposure=EndpointExposure(port=0),
+        )
+        with mock.patch.object(api_module, "pandrator_runtime_specs", specs):
+            response = api.test_client().put(
+                "/v1/network/application",
+                headers={
+                    "Authorization": f"Bearer {self.secret}",
+                    "Idempotency-Key": "network-rollback",
+                },
+                json={
+                    "exposure": {
+                        "mode": "private_network",
+                        "bind_host": "0.0.0.0",
+                        "port": 8097,
+                        "public_url": "http://box.lan:8097",
+                        "trusted_hosts": [],
+                        "proxy_hops": 0,
+                        "allow_insecure_remote": True,
+                    },
+                    "restart_if_running": True,
+                },
+            )
+        return response, supervisor, seen_hosts
+
+    def _assert_rollback(self, failing_service):
+        response, supervisor, seen_hosts = self._change(failing_service)
+
+        self.assertEqual(409, response.status_code, response.get_json())
+        saved = load_network_configuration(self.application.context.layout)
+        self.assertEqual(AccessMode.LOCAL, saved.application.mode)
+        self.assertEqual("127.0.0.1", saved.application.bind_host)
+        self.assertEqual(
+            {PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE},
+            supervisor.running,
+        )
+        self.assertEqual("0.0.0.0", seen_hosts[0])
+        self.assertEqual("127.0.0.1", seen_hosts[-1])
+        self.assertEqual(
+            ("127.0.0.1", "127.0.0.1"),
+            tuple(host for _, host in supervisor.started_hosts[-2:]),
+        )
+        message = response.get_json()["error"]["message"]
+        self.assertIn("did not start", message)
+        self.assertIn("previous network access", message)
+        self.assertIn("running again", message)
+
+    def test_api_start_failure_restores_the_previous_access_and_services(self):
+        self._assert_rollback(PANDRATOR_API_SERVICE)
+
+    def test_worker_start_failure_restores_the_previous_access_and_services(self):
+        self._assert_rollback(PANDRATOR_WORKER_SERVICE)
 
 
 class RecoveryNetworkAssetTests(unittest.TestCase):
