@@ -5,7 +5,7 @@ import type {
   RuntimeCapabilities,
   SttCatalogue,
   TtsCatalogue,
-  TtsDiscovery,
+  TtsDiscovery
 } from './api-models';
 import { artifactApi } from './domain-api';
 import {
