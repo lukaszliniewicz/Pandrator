@@ -1,0 +1,223 @@
+import { expect, test, type Page } from '@playwright/test';
+
+async function signIn(page: Page) {
+  await page.goto('/');
+  await page.getByLabel('Owner password').fill('pandrator-e2e');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  const tour = page.getByRole('button', { name: 'Close tour' });
+  if (await tour.isVisible()) await tour.click();
+}
+
+async function mutationHeaders(page: Page) {
+  const auth = await (await page.request.get('/api/v1/auth/status')).json();
+  return { 'X-CSRF-Token': auth.csrf_token };
+}
+
+test('the price of a language model is saved, and can be taken out again', async ({
+  page
+}) => {
+  await signIn(page);
+  const headers = await mutationHeaders(page);
+  const label = `Prices ${crypto.randomUUID()}`;
+  const created = await page.request.post('/api/v1/providers', {
+    headers,
+    data: {
+      provider_key: 'openai',
+      label,
+      base_url: 'http://127.0.0.1:9/v1'
+    }
+  });
+  expect(created.ok(), await created.text()).toBeTruthy();
+  const provider = await created.json();
+  const added = await page.request.post(
+    `/api/v1/providers/${provider.id}/models`,
+    { headers, data: { model_id: 'priced-model' } }
+  );
+  expect(added.ok(), await added.text()).toBeTruthy();
+  const stored = async () =>
+    (
+      await (
+        await page.request.get(`/api/v1/providers/${provider.id}/models`)
+      ).json()
+    ).items[0];
+
+  await page.goto('/providers?tab=llm');
+  const card = page.locator('section').filter({ hasText: label }).last();
+  const open = card.getByRole('button', { name: 'Settings for priced-model' });
+  await card.locator('.provider-summary').click();
+  await open.click();
+  const dialog = page.getByRole('dialog');
+  await dialog
+    .getByLabel('Input USD / million', { exact: false })
+    .first()
+    .fill('1.25');
+  await dialog.getByLabel('Temperature').fill('0.7');
+  await dialog.getByRole('button', { name: 'Save model defaults' }).click();
+  await expect(page.getByText('Model defaults saved.')).toBeVisible();
+  expect(await stored()).toMatchObject({
+    input_cost_per_million: 1.25,
+    default_temperature: 0.7
+  });
+
+  await open.click();
+  await dialog.getByLabel('Temperature').fill('');
+  await dialog.getByRole('button', { name: 'Save model defaults' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(async () => (await stored()).default_temperature)
+    .toBeNull();
+  expect((await stored()).input_cost_per_million).toBe(1.25);
+});
+
+test('folders for assistants cannot be saved before they were read', async ({
+  page
+}) => {
+  await signIn(page);
+  let working = false;
+  let saves = 0;
+  await page.route('**/api/v1/automation/local-paths', (route) => {
+    if (route.request().method() !== 'GET') saves += 1;
+    return working
+      ? route.fulfill({
+          json: {
+            source_roots: [{ name: 'home', path: '/home/reader' }],
+            output_root: null
+          }
+        })
+      : route.fulfill({
+          status: 503,
+          json: { error: { code: 'manager_away', message: 'Not reachable' } }
+        });
+  });
+  await page.goto('/settings');
+  const save = page.getByRole('button', { name: 'Save MCP paths' });
+  await save.scrollIntoViewIfNeeded();
+  const retry = page.getByRole('button', { name: 'Try again' });
+  await expect(retry).toBeVisible();
+  await expect(save).toBeDisabled();
+  working = true;
+  await retry.click();
+  await expect(page.getByPlaceholder('home', { exact: true })).toHaveValue(
+    'home'
+  );
+  await expect(save).toBeEnabled();
+  expect(saves).toBe(0);
+});
+
+test('an audiobook has a language from both entrances, a subtitle project none', async ({
+  page
+}) => {
+  await signIn(page);
+  const dialog = page.getByRole('dialog');
+  const language = dialog.getByLabel('Narration language');
+  const toPlan = async () => {
+    await dialog.getByRole('button', { name: /^Paste/ }).click();
+    await dialog.getByPlaceholder('Paste text here…').fill('Es war einmal.');
+    await dialog.getByRole('button', { name: 'Continue' }).click();
+  };
+  await page
+    .locator('main')
+    .getByRole('button', { name: /audiobook/i })
+    .first()
+    .click();
+  await toPlan();
+  await expect(language).toHaveValue('en');
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New project' }).first().click();
+  await dialog.getByRole('button', { name: /Generate an audiobook/ }).click();
+  await toPlan();
+  await expect(language).toHaveValue('en');
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New project' }).first().click();
+  await dialog
+    .getByRole('button', { name: /subtitles/i })
+    .first()
+    .click();
+  await toPlan();
+  const source = dialog.getByRole('combobox', {
+    name: 'Source language',
+    exact: true
+  });
+  await expect(source).toHaveValue('auto');
+  await source.selectOption('en');
+  await dialog.getByLabel('Translation workflow').selectOption('single');
+  await expect(dialog.getByRole('alert')).toContainText(
+    'already in this language'
+  );
+  await expect(dialog.getByRole('button', { name: 'Review' })).toBeDisabled();
+  await dialog.getByLabel('Target language').selectOption('de');
+  await expect(dialog.getByRole('button', { name: 'Review' })).toBeEnabled();
+});
+
+test('Translate asks for the language that nobody chose', async ({ page }) => {
+  await signIn(page);
+  const headers = await mutationHeaders(page);
+  const created = await page.request.post('/api/v1/sessions', {
+    headers,
+    data: {
+      name: `Ask for the language ${crypto.randomUUID()}`,
+      interface_mode: 'simple',
+      workflow_kind: 'subtitles',
+      source_language: 'en',
+      included_stages: ['export']
+    }
+  });
+  expect(created.ok()).toBeTruthy();
+  const session = await created.json();
+  const srt = '1\n00:00:00,000 --> 00:00:02,000\nThe door stays shut.\n';
+  const uploaded = await page.request.post('/api/v1/uploads', {
+    headers,
+    multipart: {
+      session_id: session.id,
+      purpose: 'source',
+      file: {
+        name: 'captions.srt',
+        mimeType: 'application/x-subrip',
+        buffer: Buffer.from(srt)
+      }
+    }
+  });
+  expect(uploaded.ok(), await uploaded.text()).toBeTruthy();
+  const started: Record<string, unknown>[] = [];
+  await page.route(
+    `**/api/v1/sessions/${session.id}/workflow/translate/run*`,
+    (route) => {
+      started.push(route.request().postDataJSON());
+      return route.fulfill({
+        status: 202,
+        json: { id: 'job', status: 'queued' }
+      });
+    }
+  );
+  await page.goto(`/sessions/${session.id}`);
+  const card = page.locator('[data-simple-stage="translate"]');
+  await card.getByRole('button', { name: 'Continue' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Translate into' });
+  await expect(dialog).toContainText('The source is in English');
+  const go = dialog.getByRole('button', { name: 'Translate', exact: true });
+  await expect(go).toBeDisabled();
+  await dialog
+    .getByLabel('Target language', { exact: true })
+    .selectOption('en');
+  await expect(dialog.getByRole('alert')).toContainText(
+    'already in this language'
+  );
+  await expect(go).toBeDisabled();
+  expect(started).toHaveLength(0);
+  await dialog
+    .getByLabel('Target language', { exact: true })
+    .selectOption('de');
+  await go.click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => started.length).toBe(1);
+  expect(started[0]).toMatchObject({ target_language: 'de' });
+  const saved = await (
+    await page.request.get(
+      `/api/v1/sessions/${session.id}/settings/translation`
+    )
+  ).json();
+  expect(saved.override.target_language).toBe('de');
+});

@@ -13,6 +13,8 @@
   import SpeechPlanCard from './SpeechPlanCard.svelte';
   import WorkflowStageCard from './WorkflowStageCard.svelte';
   import SpeechPlanPicker from './SpeechPlanPicker.svelte';
+  import TranslateIntoDialog from './TranslateIntoDialog.svelte';
+  import { translatesNothing } from './language-registry';
   import WorkflowRunDialogs from './WorkflowRunDialogs.svelte';
   import GenerationStartDialog from './GenerationStartDialog.svelte';
   import GuidedTour from './GuidedTour.svelte';
@@ -448,6 +450,17 @@
         return;
       }
     }
+    if (stage.key === 'translate' && !confirmed) {
+      try {
+        if (await needsTargetLanguage()) {
+          translateInto = stage;
+          return;
+        }
+      } catch (caught) {
+        error = errorMessage(caught);
+        return;
+      }
+    }
     if (!confirmed && stage.artifact && (stage.artifacts?.length ?? 0) > 0) {
       try {
         const impact = await sessionApi.stageImpact(session.id, stage.key);
@@ -492,6 +505,23 @@
       error = errorMessage(caught);
       if (needsVoiceChoice(caught)) voiceChoiceError = error;
     }
+  }
+
+  // A project made without a translation has only the program's default
+  // language, which nobody chose.
+  let translateInto = $state<Stage | null>(null);
+  async function needsTargetLanguage() {
+    const { effective, override } = await sessionApi.settings(
+      session.id,
+      'translation'
+    );
+    if (!override?.target_language && !session.target_language) return true;
+    const known = (value: unknown) =>
+      value && value !== 'auto' ? String(value) : '';
+    return translatesNothing(
+      known(effective?.source_language) || known(session.source_language),
+      String(effective?.target_language || session.target_language || '')
+    );
   }
 
   async function sourceAdded(message: string) {
@@ -1152,6 +1182,7 @@
         {#if session.workflow_kind === 'audiobook' || (session.workflow_kind === 'voiceover' && session.included_stages_json.includes('generate_audio'))}
           <VoiceSetupCard
             sessionId={session.id}
+            workflowKind={session.workflow_kind}
             plan={speechPlan}
             busy={planBusy || inputsLocked}
             onchanged={async () => {
@@ -1328,6 +1359,21 @@
     sessionId={session.id}
     onclose={() => (sourceDialog = false)}
     onadded={sourceAdded}
+  />{/if}
+
+{#if translateInto}<TranslateIntoDialog
+    source={session.source_language ?? ''}
+    oncancel={() => (translateInto = null)}
+    onchoose={async (language) => {
+      await persistSection('translation', { target_language: language });
+      const stage = translateInto;
+      translateInto = null;
+      stageSettings = {
+        ...stageSettings,
+        translate: { ...stageSettings.translate, target_language: language }
+      };
+      if (stage) await run(stage);
+    }}
   />{/if}
 
 <WorkflowRunDialogs

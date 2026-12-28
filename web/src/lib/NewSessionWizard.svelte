@@ -21,6 +21,7 @@
   import { sessionApi, sourceApi } from './domain-api';
   import type { SessionRecord, SourceAsset } from './api-models';
   import { appState } from './app-state.svelte';
+  import { translatesNothing } from './language-registry';
   import { LANGUAGE_OPTIONS } from './settings-fields';
   import SearchReplaceBar from './SearchReplaceBar.svelte';
   import { editMatch, showMatch } from './search-highlight';
@@ -72,7 +73,17 @@
   let sourcesError = $state('');
   let sourcesRequested = false;
   let name = $state('');
-  let sourceLanguage = $state('auto');
+  // An audiobook has no recording to tell the language from, so its field
+  // starts filled in, from whichever entrance the wizard was opened.
+  function startingLanguage(value: string, current: string) {
+    if (value === 'audiobook') return current === 'auto' ? 'en' : current;
+    return current === 'en' ? 'auto' : current;
+  }
+  let sourceLanguage = $state(
+    untrack(() =>
+      startAtSource ? startingLanguage(initialKind, 'auto') : 'auto'
+    )
+  );
   let generateVoiceover = $state(false);
   let correct = $state(false);
   let translationMode = $state<'none' | 'single' | 'multilingual'>('none');
@@ -83,6 +94,7 @@
     translationMode === 'multilingual' && kind !== 'audiobook' && !custom
   );
   let targetLanguages = $state<string[]>([]);
+  let targetLanguage = $state('en');
   let multilingualVoiceover = $state(
     untrack(() => initialKind === 'voiceover')
   );
@@ -93,15 +105,20 @@
         kind === 'audiobook' ||
         (kind === 'media_edit' && generateVoiceover))
   );
+  const sameLanguage = $derived(
+    translate && translatesNothing(sourceLanguage, targetLanguage)
+  );
   const languageSelectionValid = $derived(
-    !multilingual ||
-      (targetLanguages.length > 0 &&
-        targetLanguages.length <= 20 &&
-        !targetLanguages.includes(sourceLanguage.toLowerCase()))
+    Boolean(sourceLanguage) &&
+      !(kind === 'audiobook' && sourceLanguage === 'auto') &&
+      !sameLanguage &&
+      (!multilingual ||
+        (targetLanguages.length > 0 &&
+          targetLanguages.length <= 20 &&
+          !targetLanguages.includes(sourceLanguage.toLowerCase())))
   );
   let keepSourceSubtitles = $state(true);
   let carrySourceSubtitleSettings = $state(false);
-  let targetLanguage = $state('en');
   let subtitleMode = $state<'none' | 'soft' | 'burned'>('soft');
   let subtitleExport = $state<'srt' | 'vtt' | 'text'>('srt');
   let normalizeText = $state(true);
@@ -212,12 +229,12 @@
   });
 
   function chooseKind(value: typeof kind, full = false) {
+    if (value !== kind || sourceLanguage === 'auto')
+      sourceLanguage = startingLanguage(value, sourceLanguage);
     kind = value;
     if (value === 'audiobook' || full) translationMode = 'none';
     if (value === 'voiceover') multilingualVoiceover = true;
     if (value === 'audiobook' && sourceMode === 'url') sourceMode = 'upload';
-    if (value === 'audiobook' && sourceLanguage === 'auto')
-      sourceLanguage = 'en';
     if (
       value === 'media_edit' &&
       !reusableSources.some(
@@ -369,7 +386,7 @@
               ? 'dual'
               : 'translation'
             : 'source',
-          target_language: targetLanguage
+          ...(translate ? { target_language: targetLanguage } : {})
         }
       };
       await sessionApi.updateOutcome(session.id, current.revision, value);
@@ -435,7 +452,8 @@
         updateSettings('stt', { stt_language: sourceLanguage }),
         updateSettings('translation', {
           source_language: sourceLanguage,
-          target_language: targetLanguage
+          // Not chosen, not stored: Translate asks for it later.
+          ...(translate ? { target_language: targetLanguage } : {})
         }),
         updateSettings('tts', { language: speechLanguage }),
         updateSettings('output', outputSettings)
@@ -887,7 +905,11 @@
                 >{#each LANGUAGE_OPTIONS.filter((item) => item.value !== 'auto') as item}<option
                     value={item.value}>{item.label}</option
                   >{/each}</select
-              ></label
+              >{#if sameLanguage}<span
+                  class="mt-2 block text-xs font-normal text-red-600"
+                  role="alert"
+                  >The source is already in this language. Choose another one.</span
+                >{/if}</label
             ><label class="option"
               ><input type="checkbox" bind:checked={keepSourceSubtitles} /><span
                 ><strong>Keep same-language subtitles</strong><small

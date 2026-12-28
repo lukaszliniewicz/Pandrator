@@ -52,6 +52,14 @@ export function languageLabel(value: string): string {
   return code === 'auto' ? 'Automatic detection' : labels.get(code) || value;
 }
 
+/** The server refuses such a translation; the pages do not offer it. */
+export function translatesNothing(source: string, target: string): boolean {
+  const from = canonicalLanguageTag(source);
+  const to = canonicalLanguageTag(target);
+  if (!from || !to) return false;
+  return from === to || (!to.includes('-') && from.split('-')[0] === to);
+}
+
 export function languageMatches(actual: string, requested: string): boolean {
   const a = canonicalLanguageTag(actual);
   const b = canonicalLanguageTag(requested);
