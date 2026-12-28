@@ -40,6 +40,8 @@
     credential_backend?: CredentialBackend;
     credential_reference?: string;
     previous_credential_retained?: boolean;
+    /** Why the saved key no longer belongs to this connection. */
+    credential_message?: string;
   };
   type ProviderProfile = {
     id: string;
@@ -434,6 +436,7 @@
         { ...common, ...credential },
         workspaceId
       );
+      page.error = updated.credential_message ?? '';
       return updated.previous_credential_retained &&
         providerCredentialBackend !== providerExistingCredentialBackend
         ? `Updated ${label}. The previous key was kept.`

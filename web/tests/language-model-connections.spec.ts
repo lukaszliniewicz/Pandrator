@@ -118,6 +118,30 @@ test('refreshing all of them reports each one, also those that failed', async ({
   ).toBeVisible();
 });
 
+test('a connection that leads to another place says that it needs a key', async ({
+  page
+}) => {
+  await connections(page, ['a']);
+  const message =
+    'The saved key belongs to http://127.0.0.1:1234. Enter the key for openai.';
+  await page.route(/\/api\/v1\/providers\/a(\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        ...route.request().postDataJSON(),
+        id: 'a',
+        credential_configured: false,
+        previous_credential_retained: true,
+        credential_message: message
+      }
+    })
+  );
+  await page.goto('/providers?tab=llm');
+  await page.getByRole('button', { name: 'Edit Provider a' }).click();
+  await page.getByRole('button', { name: 'Save provider' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveText(message);
+});
+
 test('the only connection can be removed, and a refusal is shown in the question', async ({
   page
 }) => {
