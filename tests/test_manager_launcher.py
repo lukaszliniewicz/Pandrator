@@ -33,6 +33,7 @@ from pandrator_manager.launcher import (
 from pandrator_manager.launcher_runtime import refresh_stable_launcher
 from pandrator_manager.lifecycle import external_cleanup_runtime_available
 from pandrator_manager.network import AccessMode, EndpointExposure
+from pandrator_manager.releases import handoff as handoff_module
 from pandrator_manager.workspace_selection import (
     WorkspaceSelectionUnavailable,
     _select_windows_directory,
@@ -438,6 +439,46 @@ class StableLauncherTests(unittest.TestCase):
             )[1:3],
             ["-m", "pandrator_manager.releases.handoff"],
         )
+
+    def test_old_update_helpers_are_removed_on_a_normal_start_and_leftovers_ignored(self):
+        helpers = handoff_module.manager_helpers_root(self.layout)
+        for name in ("one", "two"):
+            (helpers / name).mkdir(parents=True)
+            (helpers / name / "launcher").write_bytes(b"helper")
+        real_rmtree = shutil.rmtree
+
+        def rmtree(path, *args, **kwargs):
+            if Path(path).name == "one":
+                raise OSError("in use")
+            return real_rmtree(path, *args, **kwargs)
+
+        with mock.patch.object(handoff_module.shutil, "rmtree", side_effect=rmtree):
+            handoff_module.cleanup_manager_helpers(self.layout)
+        self.assertTrue((helpers / "one").is_dir())
+        self.assertFalse((helpers / "two").exists())
+
+        handoff_module.cleanup_manager_helpers(self.layout)
+        self.assertFalse(helpers.exists())
+
+    def test_daemon_removes_old_update_helpers_only_on_a_normal_start_without_handoff(self):
+        with (
+            mock.patch.object(daemon, "refresh_stable_launcher"),
+            mock.patch.object(daemon, "cleanup_manager_helpers") as cleanup,
+            mock.patch.object(daemon, "pending_handoffs", return_value=()),
+            mock.patch.object(daemon, "ManagerInstanceLock", side_effect=RuntimeError("far enough")),
+        ):
+            for child, calls in ((None, 1), ("operation", 0)):
+                cleanup.reset_mock()
+                with self.assertRaisesRegex(RuntimeError, "far enough"):
+                    daemon.run_daemon(self.layout.workspace, handoff_child=child)
+                self.assertEqual(calls, cleanup.call_count)
+        with (
+            mock.patch.object(daemon, "pending_handoffs", return_value=("pending",)),
+            mock.patch.object(daemon, "run_handoff", return_value=0),
+            mock.patch.object(daemon, "cleanup_manager_helpers") as cleanup,
+        ):
+            self.assertEqual(daemon.run_daemon(self.layout.workspace), 0)
+        cleanup.assert_not_called()
 
     def test_autostart_targets_the_stable_launcher_when_installed(self):
         installed = install_stable_launcher(

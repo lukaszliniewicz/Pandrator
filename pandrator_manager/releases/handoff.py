@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import os
 import re
 import shutil
@@ -35,9 +36,12 @@ from ..context import WorkspaceLayout
 from ..errors import ConflictError, ManagerError, UnsafePathError
 from ..launcher_runtime import (
     LauncherRuntime,
+    _require_real_directory,
     current_runtime_executable,
     installed_launcher,
+    launcher_filename,
     runtime_command,
+    stage_cleanup_launcher,
 )
 from ..local_http import local_session
 from ..models import (
@@ -61,6 +65,8 @@ from .trust import canonical_json
 
 _OPERATION_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
 _OPERATION_ID = re.compile(_OPERATION_ID_PATTERN)
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class _ProcessOptions(TypedDict, total=False):
@@ -123,6 +129,44 @@ class ManagerPreparationEnvelope(StrictModel):
 
 def handoff_directory(layout: WorkspaceLayout) -> Path:
     return layout.state / "handoffs"
+
+
+def manager_helpers_root(layout: WorkspaceLayout) -> Path:
+    return layout.root / "manager" / "helpers"
+
+
+def manager_helper_launcher(
+    layout: WorkspaceLayout,
+    operation_id: str,
+) -> Path:
+    selected = _validated_operation_id(operation_id)
+    return layout.require_within(
+        manager_helpers_root(layout) / selected / launcher_filename(),
+        roots=(layout.root / "manager",),
+    )
+
+
+def cleanup_manager_helpers(layout: WorkspaceLayout) -> None:
+    """Remove update helpers left by earlier Manager starts, ignoring failures."""
+
+    root = manager_helpers_root(layout)
+    if not os.path.lexists(root) or _is_link_or_junction(root) or not root.is_dir():
+        return
+    try:
+        children = tuple(root.iterdir())
+    except OSError:
+        return
+    for child in children:
+        if _is_link_or_junction(child) or not child.is_dir():
+            continue
+        try:
+            shutil.rmtree(child)
+        except OSError:
+            continue
+    try:
+        root.rmdir()
+    except OSError:
+        pass
 
 
 def _is_link_or_junction(path: Path) -> bool:
@@ -779,13 +823,31 @@ class ManagerHandoffCoordinator:
         options = _process_options()
         try:
             stable = installed_launcher(self.layout)
+            helper: LauncherRuntime | None = None
+            if bool(getattr(sys, "frozen", False)):
+                try:
+                    _require_real_directory(self.layout.root / "manager", create=True)
+                    _require_real_directory(manager_helpers_root(self.layout), create=True)
+                    helper = stage_cleanup_launcher(
+                        LauncherRuntime(
+                            mode="native_launcher",
+                            executable=current_runtime_executable(),
+                        ),
+                        manager_helper_launcher(self.layout, operation_id),
+                    )
+                except Exception as error:
+                    _LOGGER.warning(
+                        "The update helper could not be copied beside the Manager "
+                        "(%s); using the installed launcher instead.",
+                        error,
+                    )
             fallback = LauncherRuntime(
                 mode=("native_launcher" if bool(getattr(sys, "frozen", False)) else "python"),
                 executable=current_runtime_executable(),
             )
             process = subprocess.Popen(
                 runtime_command(
-                    stable or fallback,
+                    helper or stable or fallback,
                     action="handoff",
                     workspace=self.layout.workspace,
                     operation_id=operation_id,

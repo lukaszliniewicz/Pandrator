@@ -52,6 +52,7 @@ from .processes.identity import (
 )
 from .releases.handoff import (
     ManagerHandoffCoordinator,
+    cleanup_manager_helpers,
     pending_handoffs,
     run_handoff,
 )
@@ -388,6 +389,8 @@ def run_daemon(
     )
     if handoff_child is None:
         refresh_stable_launcher(layout)
+        if not pending_handoffs(layout):
+            cleanup_manager_helpers(layout)
     lock = ManagerInstanceLock(layout.instance_lock)
     identity = lock.acquire()
     server = None

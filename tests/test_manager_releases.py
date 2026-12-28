@@ -29,6 +29,7 @@ from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.auth import ensure_client_secret
 from pandrator_manager.errors import ConflictError, ManagerError
+from pandrator_manager.launcher_runtime import install_stable_launcher
 from pandrator_manager.models import (
     ComponentState,
     ComputeVariant,
@@ -2195,6 +2196,122 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             self.assertEqual(handoff_module.run_handoff(self.layout.workspace, operation.id), 0)
         launch.assert_not_called()
         self.assertEqual(pending_handoffs(self.layout), ())
+
+    def test_packaged_manager_starts_its_update_helper_from_a_private_copy(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        runtime_source = self.layout.root / "manager" / "versions" / "running-manager"
+        runtime_source.write_bytes(b"running manager binary")
+        process = mock.Mock()
+        process.poll.return_value = None
+        shutdown = mock.Mock()
+        with (
+            mock.patch.object(handoff_module.sys, "frozen", True, create=True),
+            mock.patch.object(
+                handoff_module,
+                "current_runtime_executable",
+                return_value=runtime_source,
+            ),
+            mock.patch.object(
+                handoff_module.subprocess, "Popen", return_value=process
+            ) as launched,
+        ):
+            handoff_module.ManagerHandoffCoordinator(
+                self.layout, shutdown_callback=shutdown
+            )(
+                None,
+                {
+                    "handoff_descriptor": str(
+                        handoff_module.handoff_descriptor_path(self.layout, operation.id)
+                    )
+                },
+            )
+        helper = handoff_module.manager_helper_launcher(self.layout, operation.id)
+        self.assertEqual(helper.read_bytes(), b"running manager binary")
+        self.assertTrue(helper.is_file())
+        self.assertFalse(
+            str(helper.resolve(strict=False)).startswith(
+                str(self.layout.staging.resolve(strict=False))
+            )
+        )
+        self.assertEqual(
+            launched.call_args.args[0],
+            [
+                str(helper.resolve(strict=True)),
+                "handoff",
+                "--workspace",
+                str(self.layout.workspace),
+                "--operation-id",
+                operation.id,
+            ],
+        )
+        shutdown.assert_called_once_with()
+
+    def test_an_unwritable_helper_falls_back_to_the_installed_launcher_and_logs(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        source = Path(self.temporary.name) / "installed-bootstrap"
+        source.write_bytes(b"installed bootstrap")
+        installed = install_stable_launcher(self.layout, source=source)
+        runtime_source = self.layout.root / "manager" / "versions" / "running-manager"
+        runtime_source.write_bytes(b"running manager binary")
+        process = mock.Mock()
+        process.poll.return_value = None
+        with (
+            mock.patch.object(handoff_module.sys, "frozen", True, create=True),
+            mock.patch.object(
+                handoff_module,
+                "current_runtime_executable",
+                return_value=runtime_source,
+            ),
+            mock.patch.object(
+                handoff_module,
+                "stage_cleanup_launcher",
+                side_effect=OSError("disk full"),
+            ),
+            mock.patch.object(
+                handoff_module.subprocess, "Popen", return_value=process
+            ) as launched,
+            self.assertLogs(
+                "pandrator_manager.releases.handoff", level="WARNING"
+            ) as logged,
+        ):
+            handoff_module.ManagerHandoffCoordinator(
+                self.layout, shutdown_callback=mock.Mock()
+            )(
+                None,
+                {
+                    "handoff_descriptor": str(
+                        handoff_module.handoff_descriptor_path(self.layout, operation.id)
+                    )
+                },
+            )
+        self.assertEqual(launched.call_args.args[0][0], str(installed.executable.resolve()))
+        self.assertIn("disk full", "\n".join(logged.output))
+
+    def test_in_source_mode_the_update_helper_is_started_as_before(self):
+        _plan, operation = self._prepare_pending_manager_handoff()
+        source = Path(self.temporary.name) / "installed-bootstrap"
+        source.write_bytes(b"installed bootstrap")
+        installed = install_stable_launcher(self.layout, source=source)
+        process = mock.Mock()
+        process.poll.return_value = None
+        with (
+            mock.patch.object(handoff_module.sys, "frozen", False, create=True),
+            mock.patch.object(
+                handoff_module.subprocess, "Popen", return_value=process
+            ) as launched,
+        ):
+            handoff_module.ManagerHandoffCoordinator(
+                self.layout, shutdown_callback=mock.Mock()
+            )(
+                None,
+                {
+                    "handoff_descriptor": str(
+                        handoff_module.handoff_descriptor_path(self.layout, operation.id)
+                    )
+                },
+            )
+        self.assertFalse(handoff_module.manager_helpers_root(self.layout).exists())
+        self.assertEqual(launched.call_args.args[0][0], str(installed.executable.resolve()))
 
     def test_handoff_lock_closes_and_unlinks_after_owner_write_failures(self):
         for action in ("write", "fsync"):
