@@ -22,6 +22,7 @@ class ApplicationRequests(ABC):
         idempotency_key: str | None = None,
         if_match_revision: int | str | None = None,
         maximum_body_bytes: int = 512 * 1024,
+        maximum_response_bytes: int | None = None,
         request_timeout_seconds: float | None = None,
         request_timeout_limit_seconds: float = 120.0,
         _allow_local_retry: bool = True,
