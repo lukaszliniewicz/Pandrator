@@ -270,6 +270,12 @@ def register_service_routes(
                 raise ValueError("Summary view is only available for TTS collections.")
             if view not in (*TTS_CATALOGUE_VIEWS, "summary"):
                 raise ValueError("view must be 'full', 'compact' or 'summary'.")
+            include_profiles_value = str(
+                request.args.get("include_profiles", "true") or "true"
+            ).strip().lower()
+            if include_profiles_value not in {"true", "false"}:
+                raise ValueError("include_profiles must be true or false.")
+            include_profiles = include_profiles_value == "true"
             selection = _tts_service_selection(request.args) if service_id is None else None
             models = _tts_model_selection(request.args) if service_id is not None else None
             access, settings, fence, allow_host_adc = capture_tts(
@@ -288,7 +294,10 @@ def register_service_routes(
             }
             if service_id is None:
                 payload, revision = tts_catalogue.snapshot(
-                    view="compact" if summary else view, service_ids=selection, **options
+                    view="compact" if summary else view,
+                    service_ids=selection,
+                    include_profiles=include_profiles,
+                    **options,
                 )
                 if summary:
                     if refresh:

@@ -484,9 +484,9 @@ def fake_local_services(t, monkeypatch, *, health=None, conversion=None, before_
             health()
         return True
 
-    def upload(_weights, _index, root):
+    def upload(_weights, _index, root, *, model_name=None):
         calls["upload"] += 1
-        target = Path(root) / "synthetic-rvc"
+        target = Path(root) / (model_name or "synthetic-rvc")
         target.mkdir(parents=True, exist_ok=True)
         (target / "model.pth").write_bytes(b"synthetic local model")
         return target.name
@@ -855,3 +855,32 @@ def test_http_missing_resource_classes_are_opaque_and_unexpected_errors_still_ra
     monkeypatch.setattr(api_routes, "require_local_tool_workspace", unexpected)
     with pytest.raises(ValueError, match="Unexpected local-tool error"):
         design.users.owner.get("/api/v1/rvc/models")
+
+
+def test_rvc_upload_job_names_the_model_from_the_original_filename(tools, monkeypatch):
+    t = tools
+    with t.f.case.database.immediate_session() as session:
+        weights = session.get_one(m.Artifact, t.weights.id)
+        weights.metadata_json = {"original_filename": "Алиса.pth"}
+        index = session.get_one(m.Artifact, t.index.id)
+        index.metadata_json = {"original_filename": "Алиса.index"}
+    monkeypatch.setattr(rvc_handler, "is_rvc_available", lambda: True)
+    monkeypatch.setattr(
+        rvc_handler.requests,
+        "post",
+        lambda *_a, **_k: SimpleNamespace(raise_for_status=lambda: None),
+    )
+    messages = []
+    first = enqueue_rvc(t, "rvc.model.upload", t.owner)
+    run_one(t, kind="rvc.model.upload", progress_hook=messages.append)
+    first_result = t.f.services.jobs.get(first.id)
+    assert first_result.status == "succeeded", first_result.error_message
+    assert first_result.result_json["model_name"] == "Алиса"
+    assert (t.f.services.paths.models / "rvc" / "Алиса" / "Алиса.pth").read_bytes() == b"synthetic weights"
+    assert not any("Алиса" in message and "Replacing" in message for message in messages if message)
+    messages.clear()
+    second = enqueue_rvc(t, "rvc.model.upload", t.owner)
+    run_one(t, kind="rvc.model.upload", progress_hook=messages.append)
+    second_result = t.f.services.jobs.get(second.id)
+    assert second_result.status == "succeeded", second_result.error_message
+    assert any("Replacing" in message and "Алиса" in message for message in messages if message)

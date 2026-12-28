@@ -2285,7 +2285,7 @@
             "type": "integer"
           },
           "filename": {
-            "maxLength": 255,
+            "maxLength": 1024,
             "minLength": 1,
             "title": "Filename",
             "type": "string"
@@ -26965,6 +26965,16 @@
             }
           },
           {
+            "description": "Include the provider profiles in the full view.",
+            "in": "query",
+            "name": "include_profiles",
+            "required": false,
+            "schema": {
+              "default": true,
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Restrict the payload to one service (id or name, mutually exclusive with services).",
             "in": "query",
             "name": "service_id",
@@ -27116,6 +27126,16 @@
                 "summary"
               ],
               "type": "string"
+            }
+          },
+          {
+            "description": "Include the provider profiles in the full view.",
+            "in": "query",
+            "name": "include_profiles",
+            "required": false,
+            "schema": {
+              "default": true,
+              "type": "boolean"
             }
           },
           {

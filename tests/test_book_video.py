@@ -125,3 +125,37 @@ def test_render_cancellation_reaps_only_owned_process(tmp_path, layout):
                 cancel_event=threading.Event(),
             )
     assert not list(tmp_path.glob(".book-video-*"))
+
+
+@pytest.mark.parametrize(
+    ("language", "text", "fontconfig_language"),
+    [
+        ("zh", "今天天气很好。", "zh-cn"),
+        ("zh-CN", "今天天气很好。", "zh-cn"),
+        ("zh-TW", "今天天氣很好。", "zh-tw"),
+        ("ja", "今日はいい天気です。", "ja"),
+        ("ko", "오늘 날씨 좋다", "ko"),
+    ],
+)
+def test_cjk_languages_use_the_matching_fontconfig_face(
+    language, text, fontconfig_language
+):
+    import shutil
+    import subprocess
+
+    if shutil.which("fc-match") is None:
+        pytest.skip("fontconfig is not installed")
+    probe = subprocess.run(
+        ["fc-match", "-f", "%{family}\t%{index}", f":lang={fontconfig_language}"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    ).stdout.strip()
+    family, _separator, index_text = probe.partition("\t")
+    if "CJK" not in family:
+        pytest.skip(f"a CJK font for {fontconfig_language} is not installed")
+    layout = book_video.prepare_book_layout({}, text, language)
+    assert layout.font_family == family
+    assert int(index_text) & 0xFFFF == layout.font_index
+    assert layout.fit_lines(text)

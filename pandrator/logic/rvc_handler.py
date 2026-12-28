@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import logging
 import os
+import re
 import shutil
 
 import requests
@@ -88,9 +89,48 @@ def process_with_rvc(audio_segment: AudioSegment, settings: dict) -> AudioSegmen
         return audio_segment
 
 
-def upload_rvc_model(pth_file: str, index_file: str, rvc_models_dir: str) -> str:
+_MODEL_RESERVED_NAMES = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    *(f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789"),
+})
+
+
+def _clean_model_name(value: str) -> str:
+    cleaned = re.sub(r"\s+", "_", str(value or "").strip())
+    cleaned = "".join(
+        character if character.isalnum() or character in "_-." else "_"
+        for character in cleaned
+    ).strip("._-")
+    while len(cleaned.encode("utf-8")) > 100:
+        cleaned = cleaned[:-1].rstrip("._-")
+    if not cleaned:
+        return "model"
+    if cleaned.upper() in _MODEL_RESERVED_NAMES:
+        return f"_{cleaned}"
+    return cleaned
+
+
+def rvc_model_name(original_filename: str) -> str:
+    """Return a safe model folder name, keeping Unicode letters."""
+    base = str(original_filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+    base = re.sub(r"[\x00-\x1f\x7f]", "", base)
+    stem = os.path.splitext(base)[0]
+    return _clean_model_name(stem)
+
+
+def upload_rvc_model(
+    pth_file: str,
+    index_file: str,
+    rvc_models_dir: str,
+    *,
+    model_name: str | None = None,
+) -> str:
     """Copy a model into the shared model directory and refresh the service."""
-    model_name = os.path.splitext(os.path.basename(pth_file))[0]
+    model_name = (
+        _clean_model_name(model_name)
+        if model_name is not None
+        else rvc_model_name(os.path.basename(pth_file))
+    )
     model_dir = os.path.join(rvc_models_dir, model_name)
     os.makedirs(model_dir, exist_ok=True)
 

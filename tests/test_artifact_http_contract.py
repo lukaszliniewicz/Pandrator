@@ -681,3 +681,38 @@ def test_review_file_ownership_at_native_registration_failure_boundaries(
         assert after_files == before_files
     if case == "connection_commit":
         assert sum(item["boundary"] == "native_connection_commit" for item in events) == 1
+
+
+def test_cover_stays_in_role_cover_listing_and_by_id_with_many_takes(harness: Harness):
+    from datetime import datetime, timedelta, timezone
+
+    cover_path = harness.directory / "cover.png"
+    cover_path.write_bytes(b"cover image bytes")
+    cover = harness.artifacts.register(
+        cover_path, kind="image", role="cover", session_id=harness.session_id
+    )
+    with harness.database.session() as session:
+        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        artifacts = []
+        for index in range(501):
+            artifacts.append(
+                Artifact(
+                    workspace_id=cover.workspace_id,
+                    project_id=cover.project_id,
+                    session_id=harness.session_id,
+                    kind="wav",
+                    role="generation_take",
+                    relative_path=f"takes/{index}.wav",
+                    created_at=base + timedelta(seconds=index + 1),
+                )
+            )
+        session.add_all(artifacts)
+    response = harness.client.get(
+        "/api/v1/artifacts",
+        query_string={"session_id": harness.session_id, "role": "cover"},
+    )
+    assert response.status_code == 200
+    assert [item["id"] for item in response.get_json()["items"]] == [cover.id]
+    context = harness.client.get(f"/api/v1/artifacts/{cover.id}/context")
+    assert context.status_code == 200
+    assert context.get_json()["artifact"]["id"] == cover.id

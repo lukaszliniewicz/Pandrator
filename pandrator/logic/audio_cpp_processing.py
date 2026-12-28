@@ -33,6 +33,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -250,6 +251,67 @@ def _normalize_wav(
     return target, _wav_info(target)
 
 
+_ERROR_MARKERS = (
+    "error",
+    "failed",
+    "missing",
+    "invalid",
+    "unknown",
+    "not found",
+    "unsupported",
+    "fatal",
+    "unable",
+    "cannot",
+    "no speech detected",
+    "out of memory",
+)
+_SECRET_ASSIGNMENT = re.compile(
+    r"(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|secret)"
+    r"\s*[:=]\s*[^\s,;]+"
+)
+_PATH_TOKEN = re.compile(r"(?<![\w:/])(?:[A-Za-z]:)?[\\/][^\s'\"`<>|)]+")
+
+
+def _redact_native_text(value: object) -> str:
+    text = str(value or "")
+    text = re.sub(r"(?i)\bBearer\s+\S+", "Bearer [REDACTED]", text)
+    text = _SECRET_ASSIGNMENT.sub(r"\1=[REDACTED]", text)
+
+    def shorten_path(match: re.Match[str]) -> str:
+        token = match.group(0)
+        parts = [part for part in token.replace("\\", "/").split("/") if part]
+        if len(parts) <= 1:
+            return token
+        return ".../" + "/".join(parts[-2:])
+
+    return _PATH_TOKEN.sub(shorten_path, text)
+
+
+def _native_error_text(error: BaseException) -> str:
+    raw = getattr(error, "stderr", None)
+    if raw is None:
+        return ""
+    value = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+    return _redact_native_text(value)
+
+
+def native_error_tail(error: BaseException, *, max_chars: int = 500) -> str:
+    """Return the last useful stderr lines, redacted and with short paths."""
+    text = _native_error_text(error)
+    if not text:
+        return ""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    marked = [
+        line for line in lines
+        if any(marker in line.lower() for marker in _ERROR_MARKERS)
+    ]
+    chosen = (marked[-5:] if marked else lines[-5:])
+    reason = "; ".join(chosen)
+    if len(reason) > max_chars:
+        reason = "..." + reason[-(max_chars - 3):]
+    return reason
+
+
 def _run_child(
     command: Sequence[str | os.PathLike[str]],
     settings: dict,
@@ -275,9 +337,16 @@ def _run_child(
         except ProcessCancelled:
             raise
         except (OSError, subprocess.CalledProcessError) as error:
-            raise AudioProcessingError(
-                f"audio.cpp {purpose} failed ({type(error).__name__})."
-            ) from error
+            full = _native_error_text(error)
+            if full:
+                logger.error("audio.cpp %s failed: %s", purpose, full)
+            reason = native_error_tail(error)
+            detail = f"audio.cpp {purpose} failed"
+            if reason:
+                detail += f": {reason}"
+            else:
+                detail += f" ({type(error).__name__})."
+            raise AudioProcessingError(detail) from error
         check_cancelled(cancel_event)
         return
     # The watchdog never touches the caller's event: cancellation and timeout
@@ -325,9 +394,16 @@ def _run_child(
             ) from error
         raise
     except (OSError, subprocess.CalledProcessError) as error:
-        raise AudioProcessingError(
-            f"audio.cpp {purpose} failed ({type(error).__name__})."
-        ) from error
+        full = _native_error_text(error)
+        if full:
+            logger.error("audio.cpp %s failed: %s", purpose, full)
+        reason = native_error_tail(error)
+        detail = f"audio.cpp {purpose} failed"
+        if reason:
+            detail += f": {reason}"
+        else:
+            detail += f" ({type(error).__name__})."
+        raise AudioProcessingError(detail) from error
     finally:
         done.set()
         watchdog.join(timeout=5)

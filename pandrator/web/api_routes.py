@@ -22,7 +22,6 @@ from flask import (
 )
 from pydantic import ValidationError
 from sqlalchemy import select
-from werkzeug.utils import secure_filename
 
 from pandrator.version import PANDRATOR_VERSION
 
@@ -163,7 +162,11 @@ from .subtitle_sources import SubtitleValidationError
 from .training_routes import register_training_routes
 from .transcription_readiness_routes import register_transcription_readiness_routes
 from .upload_publication import publish_multipart_upload
-from .uploads import cleanup_initialized_directories
+from .uploads import (
+    cleanup_initialized_directories,
+    safe_upload_filename,
+    upload_display_name,
+)
 from .voice_routes import register_voice_routes
 from .workflow_improvements_routes import register_workflow_improvements_routes
 from .workflow_plan_routes import register_workflow_plan_routes
@@ -1850,7 +1853,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         incoming = request.files.get("file")
         if incoming is None or not incoming.filename:
             return error_response("missing_file", "A multipart file is required.", 400)
-        filename = secure_filename(incoming.filename) or f"upload-{uuid.uuid4()}"
+        safe_filename = safe_upload_filename(incoming.filename)
+        original_filename = upload_display_name(incoming.filename)
         temporary = paths.temporary / f"upload-{uuid.uuid4()}.part"
         form_session_id = request.form.get("session_id") or None
         form_workspace_id = request.form.get("workspace_id") or None
@@ -1914,8 +1918,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                     )
             result = publish_multipart_upload(
                 temporary,
-                filename=filename,
-                original_filename=incoming.filename,
+                filename=safe_filename,
+                original_filename=original_filename,
                 session_id=requested_session_id,
                 purpose=purpose,
                 attach_to_session=attach_to_session,

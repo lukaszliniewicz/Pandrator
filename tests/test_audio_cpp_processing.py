@@ -537,3 +537,24 @@ def test_long_separation_budget_preserves_explicit_limits():
     assert proc._timeout_seconds({}, duration_seconds=86400) == 86400
     with pytest.raises(proc.AudioProcessingError):
         proc._timeout_seconds({"audio_cpp_timeout_seconds": float("nan")}, duration_seconds=1380)
+
+
+def test_child_failure_message_shows_a_redacted_short_reason(tmp_path):
+    script = tmp_path / "audiocpp_cli"
+    script.write_text(
+        "#!/bin/sh\n"
+        "echo 'error: out of memory while loading /home/someone/private/models/model.gguf api_key=sk-secret-value' >&2\n"
+        "exit 1\n"
+    )
+    script.chmod(0o755)
+    with pytest.raises(proc.AudioProcessingError) as caught:
+        proc._run_child(
+            [str(script)], {}, threading.Event(), None, purpose="generation"
+        )
+    message = str(caught.value)
+    assert "out of memory" in message
+    assert "sk-secret-value" not in message
+    assert "[REDACTED]" in message
+    assert "/home/someone/private" not in message
+    assert "model.gguf" in message
+    assert "audio.cpp generation failed" in message

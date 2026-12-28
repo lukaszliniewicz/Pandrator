@@ -208,12 +208,19 @@ class ConfigureTtsInput(ToolInput):
     model: str | None = Field(
         default=None,
         max_length=300,
-        description="Exact advertised model; omit to use the service default.",
+        description=(
+            "Exact advertised model; omit to keep the current model when the "
+            "service is unchanged, otherwise the service default."
+        ),
     )
     voice: str | None = Field(
         default=None,
         max_length=300,
-        description="Provider voice ID or managed voice ID/name from the TTS catalog.",
+        description=(
+            "Provider voice ID or managed voice ID/name from the TTS catalog; "
+            "omit to keep the current voice when it is valid for the model, "
+            "otherwise the model or service default."
+        ),
     )
     language: str | None = Field(default=None, min_length=2, max_length=40)
     style_instructions: str | None = Field(

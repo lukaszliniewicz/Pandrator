@@ -67,3 +67,31 @@ class RVCHandlerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RVCModelNameTests(unittest.TestCase):
+    def test_model_name_keeps_unicode_letters_and_cleans_separators(self):
+        self.assertEqual(rvc_handler.rvc_model_name("alice.pth"), "alice")
+        self.assertEqual(rvc_handler.rvc_model_name("Алиса Ивановна.pth"), "Алиса_Ивановна")
+        self.assertEqual(rvc_handler.rvc_model_name("日本語.pth"), "日本語")
+        self.assertEqual(rvc_handler.rvc_model_name("..\\CON.pth"), "_CON")
+        self.assertEqual(rvc_handler.rvc_model_name("a/b\x00c.pth"), "bc")
+
+
+class RVCUploadNameTests(unittest.TestCase):
+    @patch("pandrator.logic.rvc_handler.requests.post")
+    def test_upload_uses_the_cleaned_original_name_with_unicode(self, post):
+        post.return_value = Mock(raise_for_status=lambda: None)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_dir = Path(temp_dir) / "source"
+            models_dir = Path(temp_dir) / "models"
+            source_dir.mkdir()
+            pth = source_dir / "Война-и-мир.pth"
+            index = source_dir / "Война-и-мир.index"
+            pth.write_bytes(b"pth")
+            index.write_bytes(b"index")
+
+            model_name = rvc_handler.upload_rvc_model(str(pth), str(index), str(models_dir))
+
+            self.assertEqual(model_name, "Война-и-мир")
+            self.assertEqual((models_dir / "Война-и-мир" / "Война-и-мир.pth").read_bytes(), b"pth")

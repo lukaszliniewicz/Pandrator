@@ -203,7 +203,7 @@ def test_sound_catalogue_probes_runtime_read_only_and_hides_paths(tmp_path, monk
     assert len(calls) == 1
     command, kwargs = calls[0]
     assert command == [str(executable), "--version"]
-    assert kwargs["timeout"] == 2.0
+    assert kwargs["timeout"] > 2.0
 
 
 def test_sound_catalogue_cache_flag_uses_size_without_hashing(tmp_path, monkeypatch):
@@ -795,3 +795,34 @@ def test_generate_sound_rejects_old_runtime_before_model_fetch(tmp_path, monkeyp
             cancel_event=Event(),
             run_func=subprocess.run,
         )
+
+
+def test_a_timed_out_version_probe_is_not_cached(tmp_path, monkeypatch):
+    from pandrator.logic import audio_cpp_cli
+
+    executable = _runtime_file(tmp_path, monkeypatch)
+    calls = []
+    answers = [
+        subprocess.TimeoutExpired([str(executable), "--version"], 5.0),
+        _version_result("audio.cpp 0.9.9\nbackends: cpu, vulkan\n"),
+    ]
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs))
+        answer = answers.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(audio_cpp_cli.subprocess, "run", run)
+    settings = {"audio_cpp_executable": str(executable)}
+    first = sfx.sound_catalogue(settings)
+    assert first["runtime"]["available"] is False
+    assert "timed out" in first["runtime"]["reason"]
+    second = sfx.sound_catalogue(settings)
+    assert second["runtime"]["available"] is True
+    assert second["runtime"]["version"] == "0.9.9"
+    assert sfx.runtime_backends(settings) == ("cpu", "vulkan")
+    assert len(calls) == 2
+    for _command, kwargs in calls:
+        assert kwargs["timeout"] > 2.0
