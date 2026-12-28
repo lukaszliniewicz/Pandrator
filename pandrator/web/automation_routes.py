@@ -16,17 +16,13 @@ from .accounts.browser_auth import establish_browser_session
 from .accounts.credential_resources import CredentialResources
 from .accounts.execution_actor import actor_from_principal
 from .accounts.workspace_queries import WorkspaceQueries
-from .auth import Principal
+from .auth import Principal, check_sign_in_password
 from .automation_enrollment import TTY_REDIRECT_URI, EnrollmentError
 from .domain_blueprints import DomainBlueprints
 from .models import utcnow
 from .projects.sharing_queries import ProjectSharingQueries
 from .route_context import RouteContext
 from .schemas import AutomationClientCreateRequest
-
-
-def _is_loopback(value: object) -> bool:
-    return str(value or "") in {"127.0.0.1", "::1"}
 
 
 def register_automation_routes(
@@ -195,37 +191,45 @@ def register_automation_routes(
                 auth.require_administrator(principal)
             except PermissionError:
                 browser_approved = False
+        page_status = 200
+        page_error = ""
+        retry_after = 0
         if request.method == "POST" and not browser_approved:
-            client_key = request.remote_addr or "unknown"
-            remote_access = collaboration or not _is_loopback(client_key)
-            retry_after = throttle.retry_after(client_key) if remote_access else 0
-            password = str(request.form.get("password") or "")
-            login_name = str(request.form.get("login_name") or "") if collaboration else None
-            account = auth.authenticate_login(login_name, password) if not retry_after else None
-            if account is None:
-                if remote_access and not retry_after:
-                    throttle.record_failure(client_key)
+            login_name = (
+                str(request.form.get("login_name") or "") if collaboration else None
+            )
+            outcome = check_sign_in_password(
+                auth,
+                client_throttle=throttle,
+                account_throttle=services.account_login_throttle,
+                client_key=request.remote_addr or "unknown",
+                login_name=login_name,
+                password=str(request.form.get("password") or ""),
+                collaboration=collaboration,
+                remote_mode=services.remote_mode,
+                security_event=context.guards.security_event,
+            )
+            if outcome.account is None:
                 session["automation_authorization"] = pending
-                return html_page(
-                    "Pandrator automation consent",
-                    "<p>The sign-in details were incorrect or temporarily "
-                    "throttled. Return to the authorization URL and try "
-                    "again.</p>",
-                    status=401,
-                )
-            if remote_access:
-                throttle.reset(client_key)
-            try:
-                establish_browser_session(
-                    auth, account, subject=f"user:{account.user_id}", principal_kind="owner_session", scopes=auth.browser_scopes(account)
-                )
-            except (PermissionError, ValueError):
-                return html_page("Enrollment request expired", "<p>Sign in again to approve enrollment.</p>", status=401)
-            session["automation_authorization"] = pending
-            g.principal_resolved = False
-            principal = context.guards.principal()
-            browser_approved = principal is not None
-            just_signed_in = collaboration
+                retry_after = outcome.retry_after
+                if outcome.throttled:
+                    page_error = "Too many failed sign-in attempts. Try again later."
+                    page_status = 429
+                else:
+                    page_error = "The sign-in details were incorrect. Try again."
+                    page_status = 401
+            else:
+                try:
+                    establish_browser_session(
+                        auth, outcome.account, subject=f"user:{outcome.account.user_id}", principal_kind="owner_session", scopes=auth.browser_scopes(outcome.account)
+                    )
+                except (PermissionError, ValueError):
+                    return html_page("Enrollment request expired", "<p>Sign in again to approve enrollment.</p>", status=401)
+                session["automation_authorization"] = pending
+                g.principal_resolved = False
+                principal = context.guards.principal()
+                browser_approved = principal is not None
+                just_signed_in = collaboration
 
         if request.method == "POST" and browser_approved and principal is not None and not just_signed_in:
             session.pop("automation_authorization", None)
@@ -313,10 +317,16 @@ def register_automation_routes(
                 'autocomplete="current-password"></label><br><br>'
             )
         )
-        return html_page(
+        error_block = (
+            f'<p role="alert"><strong>{escape(page_error)}</strong></p>'
+            if page_error
+            else ""
+        )
+        page = html_page(
             "Pandrator automation consent",
             (
-                "<p>An external native client is asking to control this exact "
+                error_block
+                + "<p>An external native client is asking to control this exact "
                 "Pandrator installation.</p>"
                 "<dl>"
                 f"<dt>Client</dt><dd>{escape(str(pending['client_name']))}</dd>"
@@ -339,7 +349,11 @@ def register_automation_routes(
                 '<button name="decision" value="deny" type="submit">'
                 "Deny</button></form>"
             ),
+            status=page_status,
         )
+        if retry_after:
+            page.headers["Retry-After"] = str(retry_after)
+        return page
 
     @app.post("/api/v1/auth/automation/token")
     def auth_automation_token():
