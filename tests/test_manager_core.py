@@ -46,6 +46,7 @@ from pandrator_manager.errors import (
     RevisionConflict,
     UnsafePathError,
 )
+from pandrator_manager.launcher_runtime import stable_launcher_path
 from pandrator_manager.legacy import LegacyImporter
 from pandrator_manager.legacy_data import (
     legacy_data_inventory,
@@ -256,7 +257,7 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
     def test_mcp_config_claude_desktop_uses_the_packaged_stable_launcher(self):
         with tempfile.TemporaryDirectory() as directory:
             layout = WorkspaceLayout.from_value(directory)
-            launcher = layout.bin / "pandrator-manager-launcher"
+            launcher = stable_launcher_path(layout)
             launcher.parent.mkdir(parents=True)
             launcher.write_text("", encoding="utf-8")
             output = StringIO()
@@ -340,6 +341,7 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
             self.assertEqual(1, len(lines))
             self.assertIn("not installed or has not been started", lines[0])
 
+    @unittest.skipIf(os.name == "nt", "Windows runs the server as a child.")
     def test_mcp_stdio_replaces_the_process_with_the_managed_server(self):
         with tempfile.TemporaryDirectory() as directory:
             layout = WorkspaceLayout.from_value(directory)
