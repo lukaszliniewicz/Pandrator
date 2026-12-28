@@ -1193,46 +1193,32 @@ def _create_handoff_lock_direct(path: Path, payload: bytes) -> int:
 
 
 def _create_handoff_lock(path: Path, payload: bytes) -> int | None:
+    """Make the lock appear with its owner already written; None if there is one."""
+
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.",
         suffix=".tmp",
         dir=path.parent,
     )
     temporary = Path(temporary_name)
-    closed = False
     try:
-        os.write(descriptor, payload)
-        os.fsync(descriptor)
+        try:
+            os.write(descriptor, payload)
+            os.fsync(descriptor)
+        finally:
+            # Windows deletes neither name of a file that is open.
+            os.close(descriptor)
         protect_path(temporary)
         try:
             os.link(temporary, path)
         except FileExistsError:
-            os.close(descriptor)
-            closed = True
             return None
         except OSError:
             # Some filesystems have no hard links; use the old exclusive create.
-            os.close(descriptor)
-            closed = True
             return _create_handoff_lock_direct(path, payload)
-        try:
-            protect_path(path)
-        except Exception:
-            try:
-                path.unlink()
-            except FileNotFoundError:
-                pass
-            raise
-        return descriptor
-    except Exception:
-        if not closed:
-            os.close(descriptor)
-        raise
     finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
+        temporary.unlink(missing_ok=True)
+    return os.open(path, os.O_RDWR)
 
 
 def _acquire_handoff_lock(path: Path) -> int | None:

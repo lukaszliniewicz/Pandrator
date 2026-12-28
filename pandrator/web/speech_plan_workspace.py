@@ -800,9 +800,14 @@ def prepare_speech_plan(
             else {}
         ),
     }
-    from .generation_plan_store import plan_not_carried
+    from .plan_revision_operations import not_carried_counts
 
-    not_carried = plan_not_carried(session, new_id)
+    operation = session.scalar(
+        select(m.GenerationPlanRevision.operation_json).where(
+            m.GenerationPlanRevision.id == new_id
+        )
+    )
+    not_carried = not_carried_counts(operation)
     if expected_plan_revision_id is not None:
         from .speech_plan_audio_reuse import inherit_rebuilt_plan_audio
 

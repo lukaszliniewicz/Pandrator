@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -1028,7 +1029,7 @@ class NetworkChangeRollbackTests(unittest.TestCase):
         self.application.instance_id = "network-rollback-test"
         layout = self.application.context.layout
         layout.data.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(layout.data / "pandrator.sqlite3") as database:
+        with closing(sqlite3.connect(layout.data / "pandrator.sqlite3")) as database, database:
             database.execute("create table owner_account(id integer)")
             database.execute("insert into owner_account values(1)")
         installed = [
