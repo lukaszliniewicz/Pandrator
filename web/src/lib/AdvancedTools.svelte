@@ -434,10 +434,4 @@
   label {
     min-width: 0;
   }
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.875rem;
-  }
 </style>
