@@ -1275,7 +1275,9 @@ class DurableOutputAssemblyTests(unittest.TestCase):
 
     def test_selected_takes_are_assembled_and_upstream_edits_mark_output_stale(self):
         segment_ids = self._plan_with_takes()
-        queued = self.generation.create_assembly(self.record.id)
+        queued = self.generation.create_assembly(
+            self.record.id, run_override={"output": {"format": "wav"}}
+        )
         result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
             {"output_assembly_id": queued["id"]},
             lambda *_args: None,
