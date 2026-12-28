@@ -18,12 +18,12 @@ import os
 import platform
 import shutil
 import subprocess
-import tempfile
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .auth import protect_path
+from . import control_files
+from .control_files import is_link_or_junction
 from .desktop import host_process_environment
 
 SETTINGS_SCHEMA_VERSION = 1
@@ -153,8 +153,7 @@ def load_remembered_workspace(
 
 
 def _redirected_directory(path: Path) -> bool:
-    junction = getattr(path, "is_junction", None)
-    return path.is_symlink() or bool(junction is not None and junction())
+    return is_link_or_junction(path)
 
 
 def remember_workspace(
@@ -180,38 +179,21 @@ def remember_workspace(
         raise RuntimeError(
             f"Manager launcher settings directory is redirected: {directory}"
         )
-    protect_path(directory, directory=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{destination.name}.",
-        suffix=".tmp",
-        dir=directory,
-        text=True,
+    control_files.atomic_write(
+        destination,
+        json.dumps(
+            {
+                "schema_version": SETTINGS_SCHEMA_VERSION,
+                "workspace": str(selected),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        )
+        + "\n",
+        protect=True,
     )
-    temporary = Path(temporary_name)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(
-                {
-                    "schema_version": SETTINGS_SCHEMA_VERSION,
-                    "workspace": str(selected),
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                },
-                handle,
-                ensure_ascii=False,
-                sort_keys=True,
-                indent=2,
-            )
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        protect_path(temporary)
-        os.replace(temporary, destination)
-        protect_path(destination)
-    finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
     return destination
 
 

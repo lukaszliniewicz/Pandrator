@@ -9,7 +9,6 @@ import os
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import uuid
@@ -26,12 +25,12 @@ from waitress.server import create_server as _create_server
 
 from ._version import __version__
 from .api import create_api
-from .api.app import _is_loopback as _is_loopback_peer
 from .application import ManagerApplication, create_application
 from .auth import ensure_client_secret, protect_path
 from .components.kept_downloads import tidy as tidy_kept_downloads
 from .components.slots import active_component_path
 from .context import DirectStartSignal, WorkspaceLayout
+from .control_files import atomic_write, is_loopback
 from .launcher_runtime import (
     _launcher_is_running,
     _newer_than,
@@ -229,30 +228,6 @@ class ManagerInstanceLock:
         self.acquired = False
 
 
-def _atomic_descriptor(path: Path, descriptor: ConnectionDescriptor) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    file_descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        dir=path.parent,
-        text=True,
-    )
-    temporary = Path(temporary_name)
-    try:
-        with os.fdopen(file_descriptor, "w", encoding="utf-8") as handle:
-            handle.write(descriptor.model_dump_json(indent=2))
-            handle.flush()
-            os.fsync(handle.fileno())
-        protect_path(temporary)
-        os.replace(temporary, path)
-        protect_path(path)
-    finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
-
-
 def _remove_descriptor(path: Path, instance_id: str) -> None:
     try:
         descriptor = ConnectionDescriptor.model_validate_json(
@@ -314,7 +289,7 @@ def keep_loopback_proxy_headers(application: Any) -> Any:
     """
 
     def application_behind_loopback_proxy(environ: dict[str, Any], start_response: Any) -> Any:
-        if not _is_loopback_peer(environ.get("REMOTE_ADDR")):
+        if not is_loopback(environ.get("REMOTE_ADDR")):
             clear_untrusted_headers(environ, FORWARDED_HEADERS)
         return application(environ, start_response)
 
@@ -703,7 +678,11 @@ def run_daemon(
             process_create_time=identity.create_time,
             executable=identity.executable,
         )
-        _atomic_descriptor(layout.descriptor, descriptor)
+        atomic_write(
+            layout.descriptor,
+            descriptor.model_dump_json(indent=2),
+            protect=True,
+        )
 
         def restore_desired_services() -> None:
             # Restoration reads durable running intent and can spawn services.

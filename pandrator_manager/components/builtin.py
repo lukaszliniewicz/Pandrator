@@ -5,24 +5,18 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
-from urllib.error import URLError
 
 from ..audio_cpp_packages import unknown_models_message
 from ..context import ManagerContext
 from ..errors import ManagerError
-from ..local_http import local_urlopen
 from ..models import (
     ComponentDefinition,
     ComponentInspection,
     ComponentState,
     ComputeVariant,
     DesiredComponentState,
-    HealthResult,
-    HealthState,
-    ManagedService,
     ResolvedComponentState,
     TaskSpec,
 )
@@ -250,7 +244,6 @@ class MarkerComponentDriver:
         dependencies: tuple[str, ...] = (),
         kind: str,
         inputs: dict | None = None,
-        expected_outputs: tuple[str, ...] = (),
     ) -> TaskSpec:
         return TaskSpec(
             id=f"{definition.id}:{suffix}",
@@ -273,9 +266,6 @@ class MarkerComponentDriver:
                 else 0
             ),
             inputs=inputs or {},
-            expected_outputs=expected_outputs,
-            verification={"driver": definition.driver, "markers": definition.markers},
-            rollback={"strategy": "remove_staging_or_restore_previous_slot"},
         )
 
     def plan_install(
@@ -315,7 +305,6 @@ class MarkerComponentDriver:
                 "resolved": resolved.model_dump(mode="json"),
                 **self._release_inputs(context, definition, inspection, repair=repair),
             },
-            expected_outputs=definition.owned_paths,
         )
         verify = self._task(
             definition,
@@ -323,7 +312,6 @@ class MarkerComponentDriver:
             f"Verify {definition.label}",
             kind="verify_component",
             dependencies=(stage.id,),
-            expected_outputs=definition.markers,
         )
         activate = self._task(
             definition,
@@ -331,7 +319,6 @@ class MarkerComponentDriver:
             f"Activate {definition.label}",
             kind="activate_component",
             dependencies=(verify.id,),
-            expected_outputs=definition.owned_paths,
         )
         if definition.service_key:
             validate = self._task(
@@ -494,50 +481,6 @@ class MarkerComponentDriver:
         )
         return stop, remove
 
-    def launch_spec(
-        self,
-        context: ManagerContext,
-        definition: ComponentDefinition,
-        resolved: ResolvedComponentState,
-    ) -> ManagedService | None:
-        del context, resolved
-        if not definition.service_key:
-            return None
-        port = definition.default_port
-        return ManagedService(
-            id=f"managed:{definition.id}",
-            component_id=definition.id,
-            service_key=definition.service_key,
-            port=port,
-            endpoint=f"http://127.0.0.1:{port}" if port else None,
-        )
-
-    def health_probe(
-        self,
-        context: ManagerContext,
-        service: ManagedService,
-    ) -> HealthResult:
-        del context
-        if not service.endpoint:
-            return HealthResult(
-                state=HealthState.UNKNOWN,
-                service_id=service.id,
-                message="Service has no assigned endpoint.",
-            )
-        try:
-            with local_urlopen(f"{service.endpoint.rstrip('/')}/health", timeout=2) as response:
-                state = (
-                    HealthState.HEALTHY
-                    if 200 <= int(response.status) < 300
-                    else HealthState.UNHEALTHY
-                )
-        except (URLError, OSError, ValueError):
-            state = HealthState.UNHEALTHY
-        return HealthResult(
-            state=state,
-            service_id=service.id,
-            checked_at=datetime.now(timezone.utc),
-        )
 
 
 class CrispASRComponentDriver(MarkerComponentDriver):
@@ -573,7 +516,6 @@ class CrispASRComponentDriver(MarkerComponentDriver):
                 "resolved": resolved.model_dump(mode="json"),
                 "offline": bool(desired.options.get("offline")),
             },
-            expected_outputs=definition.owned_paths,
         )
         verify = self._task(
             definition,
@@ -581,7 +523,6 @@ class CrispASRComponentDriver(MarkerComponentDriver):
             f"Verify {definition.label}",
             kind="verify_component",
             dependencies=(stage.id,),
-            expected_outputs=definition.source_markers,
         )
         activate = self._task(
             definition,
@@ -589,7 +530,6 @@ class CrispASRComponentDriver(MarkerComponentDriver):
             f"Activate {definition.label}",
             kind="activate_component",
             dependencies=(verify.id,),
-            expected_outputs=definition.owned_paths,
         )
         return stage, verify, activate
 
@@ -802,7 +742,6 @@ class AudioCppComponentDriver(MarkerComponentDriver):
                 "offline": bool(desired.options.get("offline")),
                 "resolved": resolved.model_dump(mode="json"),
             },
-            expected_outputs=definition.owned_paths,
         )
         model_sizes = {
             model.id: int(model.estimated_download_bytes or 0)
@@ -858,7 +797,6 @@ class AudioCppComponentDriver(MarkerComponentDriver):
             f"Verify {definition.label}",
             kind="verify_component",
             dependencies=(stage.id,),
-            expected_outputs=source_markers_for(context.system),
         )
         activate = self._task(
             definition,
@@ -866,7 +804,6 @@ class AudioCppComponentDriver(MarkerComponentDriver):
             f"Activate {definition.label}",
             kind="activate_component",
             dependencies=(verify.id,),
-            expected_outputs=definition.owned_paths,
         )
         validate = self._task(
             definition,

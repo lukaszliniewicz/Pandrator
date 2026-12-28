@@ -12,17 +12,15 @@ import ipaddress
 import json
 import os
 import socket
-import tempfile
 from enum import StrEnum
-from pathlib import Path
 from typing import Mapping
 from urllib.parse import urlsplit, urlunsplit
 
 import psutil
 from pydantic import Field, field_validator, model_validator
 
-from .auth import protect_path
 from .context import WorkspaceLayout
+from .control_files import atomic_write, is_loopback
 from .models import StrictModel
 
 
@@ -30,15 +28,6 @@ class AccessMode(StrEnum):
     LOCAL = "local"
     PRIVATE_NETWORK = "private_network"
     HTTPS_PROXY = "https_proxy"
-
-
-def _loopback(value: str) -> bool:
-    try:
-        address = ipaddress.ip_address(str(value).split("%", 1)[0])
-    except ValueError:
-        return False
-    mapped = getattr(address, "ipv4_mapped", None)
-    return bool(address.is_loopback or (mapped and mapped.is_loopback))
 
 
 def _normalize_public_url(value: str | None) -> str | None:
@@ -134,7 +123,7 @@ class EndpointExposure(StrictModel):
     @model_validator(mode="after")
     def validate_profile(self) -> "EndpointExposure":
         if self.mode == AccessMode.LOCAL:
-            if not _loopback(self.bind_host):
+            if not is_loopback(self.bind_host):
                 raise ValueError("Local access must bind to a loopback address.")
             if self.public_url is not None:
                 raise ValueError("Local access does not use a public URL.")
@@ -302,7 +291,7 @@ def _environment_endpoint(
         public_url = str(values.get("public_url") or "")
         if public_url.startswith("https://"):
             values["mode"] = AccessMode.HTTPS_PROXY
-        elif public_url or not _loopback(str(values.get("bind_host") or "")):
+        elif public_url or not is_loopback(str(values.get("bind_host") or "")):
             values["mode"] = AccessMode.PRIVATE_NETWORK
     return EndpointExposure.model_validate(values)
 
@@ -340,25 +329,8 @@ def save_network_configuration(
     layout: WorkspaceLayout,
     configuration: NetworkConfiguration,
 ) -> None:
-    layout.state.mkdir(parents=True, exist_ok=True)
-    protect_path(layout.state, directory=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=".network.",
-        suffix=".tmp",
-        dir=layout.state,
-        text=True,
+    atomic_write(
+        layout.network_configuration,
+        configuration.model_dump_json(indent=2),
+        protect=True,
     )
-    temporary = Path(temporary_name)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(configuration.model_dump_json(indent=2))
-            handle.flush()
-            os.fsync(handle.fileno())
-        protect_path(temporary)
-        os.replace(temporary, layout.network_configuration)
-        protect_path(layout.network_configuration)
-    finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass

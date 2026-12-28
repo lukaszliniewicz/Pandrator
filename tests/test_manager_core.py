@@ -36,8 +36,6 @@ from pandrator_manager.environments import (
     PIXI_VERSION,
     PixiAsset,
     PixiBootstrapper,
-    PixiEnvironmentManager,
-    PixiEnvironmentSpec,
     pixi_asset_for,
 )
 from pandrator_manager.errors import (
@@ -60,6 +58,8 @@ from pandrator_manager.models import (
     ComputeVariant,
     DesiredComponentState,
     OperationKind,
+    OperationRecord,
+    OperationState,
     ResolvedComponentState,
 )
 from pandrator_manager.network import private_network_candidates
@@ -475,7 +475,6 @@ class StoredSettingsInspectionTests(unittest.TestCase):
                     for problem in audio_cpp["inspection"]["problems"]
                 )
             )
-            self.assertIn("audio_cpp", application.probe(persist=False))
 
             with self.assertRaises(ValueError):
                 application.plan(
@@ -541,11 +540,167 @@ class StateStoreTests(unittest.TestCase):
             self.assertEqual(desired.compute, ComputeVariant.CPU)
             self.assertEqual(persisted.component_id, "fish_speech")
 
+    def test_start_prunes_old_answers_and_unreferenced_expired_plans(self):
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            store = application.store
+            old_plan = application.plan(
+                kind=OperationKind.INSTALL,
+                desired={"silero": DesiredComponentState()},
+            )
+            referenced = application.plan(
+                kind=OperationKind.INSTALL,
+                desired={"silero": DesiredComponentState()},
+            )
+            current = application.plan(
+                kind=OperationKind.INSTALL,
+                desired={"silero": DesiredComponentState()},
+            )
+            now = time.time()
+            record = OperationRecord(
+                id="kept-operation",
+                plan_id=referenced.id,
+                kind=OperationKind.INSTALL,
+                state=OperationState.FAILED,
+            )
+            with store.transaction(write=True) as connection:
+                connection.execute(
+                    "UPDATE plans SET expires_at=? WHERE plan_id IN (?, ?)",
+                    (now - 60, old_plan.id, referenced.id),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO operations(
+                        operation_id, plan_id, kind, state, record_json,
+                        created_at, updated_at, finished_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        record.id,
+                        referenced.id,
+                        record.kind.value,
+                        record.state.value,
+                        record.model_dump_json(),
+                        now,
+                        now,
+                        now,
+                    ),
+                )
+                for key, created in (
+                    ("old-answer", now - 86401),
+                    ("new-answer", now - 10),
+                ):
+                    connection.execute(
+                        """
+                        INSERT INTO api_idempotency(
+                            idempotency_key, request_digest, status_code,
+                            response_json, created_at
+                        ) VALUES (?, ?, 200, ?, ?)
+                        """,
+                        (key, "digest", "{}", created),
+                    )
+
+            reopened = create_application(directory)
+            with reopened.store.transaction() as connection:
+                plans = {
+                    row["plan_id"]
+                    for row in connection.execute("SELECT plan_id FROM plans")
+                }
+                answers = {
+                    row["idempotency_key"]
+                    for row in connection.execute(
+                        "SELECT idempotency_key FROM api_idempotency"
+                    )
+                }
+            self.assertNotIn(old_plan.id, plans)
+            self.assertIn(referenced.id, plans)
+            self.assertIn(current.id, plans)
+            self.assertEqual(answers, {"new-answer"})
+
+    def test_old_stored_task_fields_keep_operations_and_plans_readable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            plan = application.plan(
+                kind=OperationKind.INSTALL,
+                desired={"silero": DesiredComponentState()},
+            )
+            record = OperationRecord(
+                id="old-operation",
+                plan_id=plan.id,
+                kind=OperationKind.INSTALL,
+                state=OperationState.FAILED,
+            )
+            plan_data = plan.model_dump(mode="json")
+            for task in plan_data["tasks"]:
+                task.update(
+                    {
+                        "cancellation_boundary": False,
+                        "expected_outputs": ["old output"],
+                        "verification": {"strategy": "old"},
+                        "rollback": {"strategy": "old"},
+                    }
+                )
+            task = plan.tasks[0]
+            task_data = task.model_dump(mode="json")
+            task_data.update(
+                {
+                    "cancellation_boundary": False,
+                    "expected_outputs": ["old output"],
+                    "verification": {"strategy": "old"},
+                    "rollback": {"strategy": "old"},
+                }
+            )
+            now = time.time()
+            with application.store.transaction(write=True) as connection:
+                connection.execute(
+                    "UPDATE plans SET plan_json=? WHERE plan_id=?",
+                    (json.dumps(plan_data), plan.id),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO operations(
+                        operation_id, plan_id, kind, state, record_json,
+                        created_at, updated_at, finished_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        record.id,
+                        plan.id,
+                        record.kind.value,
+                        record.state.value,
+                        record.model_dump_json(),
+                        now,
+                        now,
+                        now,
+                    ),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO operation_tasks(
+                        operation_id, task_id, ordinal, state, task_json
+                    ) VALUES (?, ?, 0, 'pending', ?)
+                    """,
+                    (record.id, task.id, json.dumps(task_data)),
+                )
+
+            reopened = create_application(directory)
+            listed = reopened.store.list_operations()
+            self.assertEqual([record.id], [item.id for item in listed])
+            loaded = reopened.store.operation_tasks(record.id)
+            self.assertEqual(task.id, loaded[0].task.id)
+            loaded_plan = reopened.store.get_plan(plan.id)
+            self.assertEqual(task.id, loaded_plan.tasks[0].id)
+            self.assertNotIn("cancellation_boundary", loaded_plan.tasks[0].model_dump())
+
     def test_version_four_database_gains_browser_and_automation_state(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "manager.sqlite3"
             original = ManagerStore(database)
-            original.set_setting("migration-fixture", {"preserved": True})
+            with original.transaction(write=True) as connection:
+                connection.execute(
+                    "INSERT INTO settings(key, value_json, updated_at) VALUES (?, ?, ?)",
+                    ("migration-fixture", '{"preserved": true}', 0.0),
+                )
             with closing(sqlite3.connect(database)) as connection:
                 connection.execute("DROP TABLE browser_sessions")
                 connection.execute("DROP TABLE automation_enrollment_grants")
@@ -594,24 +749,33 @@ class StateStoreTests(unittest.TestCase):
                 kind=OperationKind.INSTALL,
                 state=OperationState.QUEUED,
             )
-            created, is_new = application.store.create_operation(
+            created, is_new = application.store.begin_operation(
+                plan,
                 record,
                 idempotency_key="stable-key",
                 request_payload={"plan_id": plan.id},
+                now=plan.created_at,
+                actual_revision=application.store.configuration_revision(),
             )
-            repeated, repeated_is_new = application.store.create_operation(
+            repeated, repeated_is_new = application.store.begin_operation(
+                plan,
                 record,
                 idempotency_key="stable-key",
                 request_payload={"plan_id": plan.id},
+                now=plan.created_at,
+                actual_revision=application.store.configuration_revision(),
             )
             self.assertTrue(is_new)
             self.assertFalse(repeated_is_new)
             self.assertEqual(created.id, repeated.id)
             with self.assertRaisesRegex(Exception, "different request"):
-                application.store.create_operation(
+                application.store.begin_operation(
+                    plan,
                     record,
                     idempotency_key="stable-key",
                     request_payload={"plan_id": "different"},
+                    now=plan.created_at,
+                    actual_revision=application.store.configuration_revision(),
                 )
 
     def test_begin_operation_replays_idempotently_and_blocks_new_plan(self):
@@ -1336,11 +1500,11 @@ class RegistryAndPlanningTests(unittest.TestCase):
             self.assertEqual(port_check.status, "warning")
             listener.listen(1)
 
-    def test_probe_and_plan_core_do_not_import_qt(self):
+    def test_list_and_plan_core_do_not_import_qt(self):
         with tempfile.TemporaryDirectory() as directory:
             before = set(sys.modules)
             application = create_application(directory)
-            application.probe(persist=False)
+            application.list_components()
             application.plan(
                 kind=OperationKind.INSTALL,
                 desired={"silero": DesiredComponentState()},
@@ -1451,7 +1615,7 @@ class LegacyImporterTests(unittest.TestCase):
                 ComponentState.PRESENT,
             )
             self.assertFalse((layout.state / "legacy").exists())
-            revision = importer.apply(report, confirmed=True)
+            revision, _ = importer.apply_with_result(report, confirmed=True)
             self.assertEqual(revision, 1)
             self.assertTrue((layout.state / "legacy").is_dir())
             self.assertTrue(fish.is_dir())
@@ -1622,7 +1786,7 @@ class LegacyImporterTests(unittest.TestCase):
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "changed"):
-                importer.apply(report, confirmed=True)
+                importer.apply_with_result(report, confirmed=True)
             changed_report = importer.inspect()
             assert changed_report is not None
             self.assertNotEqual(
@@ -1632,7 +1796,7 @@ class LegacyImporterTests(unittest.TestCase):
 
             current = importer.inspect()
             assert current is not None
-            importer.apply(current, confirmed=True)
+            importer.apply_with_result(current, confirmed=True)
             records = {
                 Path(record["path"]).name: record for record in store.owned_paths()
             }
@@ -1725,8 +1889,8 @@ class LegacyImporterTests(unittest.TestCase):
             self.assertFalse(report.valid)
             self.assertFalse((application.context.layout.state / "quarantine").exists())
             with self.assertRaisesRegex(ValueError, "confirmation"):
-                importer.apply(report, confirmed=False)
-            importer.apply(report, confirmed=True)
+                importer.apply_with_result(report, confirmed=False)
+            importer.apply_with_result(report, confirmed=True)
             self.assertTrue((application.context.layout.state / "quarantine").is_dir())
             self.assertEqual(source.read_text(encoding="utf-8"), "{broken")
 
@@ -1913,19 +2077,6 @@ class CoreAdapterTests(unittest.TestCase):
             CommandRunner(cancellation=cancellation).run(
                 CommandSpec(argv=(sys.executable, "-c", "pass"))
             )
-
-    def test_pixi_manifest_is_complete_and_first_install_is_not_locked(self):
-        manifest = PixiEnvironmentManager.manifest(
-            PixiEnvironmentSpec(
-                name="example",
-                python="3.11",
-                conda_packages=("ffmpeg", "numpy=1.26.4"),
-                pypi_packages=("requests>=2.32,<3",),
-            )
-        )
-        self.assertIn('python = "3.11"', manifest)
-        self.assertIn('"numpy" = "1.26.4"', manifest)
-        self.assertIn('"requests" = "<3,>=2.32"', manifest)
 
     def test_pixi_bootstrap_selects_qualified_platform_assets(self):
         windows_asset = pixi_asset_for("Windows", "AMD64")

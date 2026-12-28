@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from pandrator_manager import control_files
 from pandrator_manager.auth import credentials, windows_acl
 
 SID = "S-1-5-21-111-222-333-1001"
@@ -171,7 +172,7 @@ class NativeApiFailureTests(unittest.TestCase):
 class ProtectionDispatchTests(unittest.TestCase):
     def test_windows_failure_has_actionable_context(self):
         with (
-            mock.patch.object(credentials, "os", SimpleNamespace(name="nt")),
+            mock.patch.object(control_files, "os", SimpleNamespace(name="nt")),
             mock.patch.object(
                 windows_acl, "protect_windows_path", side_effect=OSError(5, "denied")
             ),

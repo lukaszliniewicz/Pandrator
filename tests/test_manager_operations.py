@@ -13,7 +13,7 @@ from unittest import mock
 
 from dulwich import porcelain
 
-import pandrator_manager.operations.handlers as handlers_module
+import pandrator_manager.operations.source_tasks as source_tasks_module
 from pandrator_manager.application import create_application
 from pandrator_manager.components import ComponentRegistry
 from pandrator_manager.components.builtin import MarkerComponentDriver
@@ -37,11 +37,9 @@ from pandrator_manager.models import (
     TaskState,
 )
 from pandrator_manager.operations import OperationEngine
+from pandrator_manager.operations.contracts import OperationTaskContext
 from pandrator_manager.operations.engine import _StoreCancellation, _task_weights
-from pandrator_manager.operations.handlers import (
-    FilesystemTaskHandler,
-    OperationTaskContext,
-)
+from pandrator_manager.operations.handlers import FilesystemTaskHandler
 from pandrator_manager.supervisor import ProcessSupervisor
 
 
@@ -377,16 +375,18 @@ class OperationEngineTests(unittest.TestCase):
                 return super()._stage_result(execution, component_id)
 
         handler = ObservingHandler()
-        native_writer = handlers_module._atomic_text
-        with mock.patch.object(handlers_module.porcelain, "clone", wraps=porcelain.clone) as clone:
+        native_writer = source_tasks_module._atomic_text
+        with mock.patch.object(
+            source_tasks_module.porcelain, "clone", wraps=porcelain.clone
+        ) as clone:
             for attempt, content in enumerate(("# first adapter\n", "# rebound adapter\n")):
                 with (
                     mock.patch.object(
-                        handlers_module,
+                        source_tasks_module,
                         "generated_runtime_files",
                         return_value={"fixture_adapter.py": content},
                     ) as generator,
-                    mock.patch.object(handlers_module, "_atomic_text", wraps=native_writer) as writer,
+                    mock.patch.object(source_tasks_module, "_atomic_text", wraps=native_writer) as writer,
                 ):
                     result = handler.execute(execution, stage)
                 target = Path(result["staged_path"])
@@ -418,9 +418,9 @@ class OperationEngineTests(unittest.TestCase):
         rejected = ManagerError("fixture_source_rejected", "Current facade error helper.")
         clone_error = RuntimeError("fixture clone denial")
         with (
-            mock.patch.object(handlers_module.porcelain, "clone", side_effect=clone_error),
+            mock.patch.object(source_tasks_module.porcelain, "clone", side_effect=clone_error),
             mock.patch.object(
-                handlers_module, "_source_acquisition_error", return_value=rejected
+                source_tasks_module, "_source_acquisition_error", return_value=rejected
             ) as translate,
             self.assertRaises(ManagerError) as caught,
         ):
@@ -510,11 +510,11 @@ class OperationEngineTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "pandrator_manager.operations.handlers.load_network_configuration",
+                "pandrator_manager.operations.service_tasks.load_network_configuration",
                 return_value=network,
             ),
             mock.patch(
-                "pandrator_manager.operations.handlers.pandrator_runtime_specs",
+                "pandrator_manager.operations.service_tasks.pandrator_runtime_specs",
                 return_value=(api_spec, worker_spec),
             ),
         ):

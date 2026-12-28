@@ -59,7 +59,7 @@ def test_rejected_identity_closes_unconsumed_stream(transport):
     response = ResponseSpy(instance="another-instance")
     with mock.patch.object(session, "request", return_value=response):
         with pytest.raises(ManagerUnavailable, match="identity does not match"):
-            client.request("GET", "/v1/events", stream=True)
+            client.request("GET", "/v1/activity", stream=True)
     assert response.close_attempts == 1
     assert response.raw.closed
     assert not response._content_consumed
@@ -69,7 +69,7 @@ def test_successful_stream_is_returned_unchanged_and_caller_owned(transport):
     client, session = transport
     response = ResponseSpy()
     with mock.patch.object(session, "request", return_value=response):
-        returned = client.request("GET", "/v1/events", stream=True)
+        returned = client.request("GET", "/v1/activity", stream=True)
     assert returned is response
     assert response.close_attempts == 0
     assert not response.raw.closed
@@ -166,7 +166,7 @@ def test_ordinary_close_error_does_not_replace_primary_mismatch(transport):
             mock.patch.object(response, "close", side_effect=failing_close),
             pytest.raises(ManagerUnavailable) as raised,
         ):
-            client.request("GET", "/v1/events", stream=True)
+            client.request("GET", "/v1/activity", stream=True)
         assert str(raised.value) == "Manager response identity does not match its descriptor."
         assert response.close_attempts == 1
     finally:

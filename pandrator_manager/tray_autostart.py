@@ -102,23 +102,18 @@ def configure_tray_autostart(
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     command = _tray_command(layout)
-    if sys.platform.startswith("win"):
-        executable, *arguments = command
-        argument_text = " ".join(f'"{argument}"' for argument in arguments)
-        content = f'@echo off\nstart "" /b "{executable}" {argument_text}\n'
-    else:
-        escaped_command = " ".join(
-            str(value).replace("\\", "\\\\").replace(" ", "\\ ") for value in command
-        )
-        content = (
-            "[Desktop Entry]\n"
-            "Type=Application\n"
-            "Name=Pandrator Tray\n"
-            f"Exec={escaped_command}\n"
-            "Terminal=false\n"
-            "X-GNOME-Autostart-enabled=true\n"
-            "X-KDE-autostart-after=panel\n"
-        )
+    escaped_command = " ".join(
+        str(value).replace("\\", "\\\\").replace(" ", "\\ ") for value in command
+    )
+    content = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=Pandrator Tray\n"
+        f"Exec={escaped_command}\n"
+        "Terminal=false\n"
+        "X-GNOME-Autostart-enabled=true\n"
+        "X-KDE-autostart-after=panel\n"
+    )
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.",
         suffix=".tmp",

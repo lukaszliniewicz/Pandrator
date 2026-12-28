@@ -10,10 +10,11 @@ from pathlib import Path
 
 from ..components.kept_downloads import keep_packages
 from ..components.slots import component_container, component_pointer
+from ..control_files import atomic_json as _atomic_json
 from ..models import OperationKind, TaskSpec
 from .contracts import OperationTaskContext
 from .source_tasks import ComponentSourceTasks
-from .task_files import _atomic_json, _sha256_file
+from .task_files import _sha256_file
 
 
 class ComponentActivationTasks(ComponentSourceTasks):

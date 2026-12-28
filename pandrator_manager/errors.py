@@ -37,16 +37,6 @@ class RevisionConflict(ManagerError):
         )
 
 
-class PlanExpired(ManagerError):
-    def __init__(self, plan_id: str):
-        super().__init__(
-            "plan_expired",
-            "The operation plan has expired; create and review a new plan.",
-            {"plan_id": plan_id},
-            409,
-        )
-
-
 class CancellationRequested(ManagerError):
     def __init__(self):
         super().__init__(

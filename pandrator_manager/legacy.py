@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from .components import ComponentRegistry
 from .context import ManagerContext
+from .control_files import is_link_or_junction
 from .errors import ManagerError
 from .legacy_data import (
     LEGACY_DATA_TOP_LEVEL_NAMES,
@@ -238,13 +239,6 @@ class LegacyImporter:
             options=options,
         )
 
-    @staticmethod
-    def _is_link_or_junction(path: Path) -> bool:
-        junction = getattr(path, "is_junction", None)
-        return path.is_symlink() or bool(
-            junction is not None and junction()
-        )
-
     def _safe_source_bytes(
         self,
         path: Path,
@@ -256,7 +250,7 @@ class LegacyImporter:
             return None
         resolved = path.resolve(strict=False)
         if (
-            self._is_link_or_junction(path)
+            is_link_or_junction(path)
             or not path.is_file()
             or not self.context.layout.contains(
                 self.context.layout.root,
@@ -376,7 +370,7 @@ class LegacyImporter:
             return None
         resolved = path.resolve(strict=False)
         if (
-            self._is_link_or_junction(path)
+            is_link_or_junction(path)
             or resolved == self.context.layout.root.resolve(strict=False)
             or not self.context.layout.contains(
                 self.context.layout.root,
@@ -758,18 +752,6 @@ class LegacyImporter:
             )
         )
 
-    def apply(
-        self,
-        report: LegacyImportReport,
-        *,
-        confirmed: bool,
-    ) -> int:
-        revision, _data_reconciliation = self.apply_with_result(
-            report,
-            confirmed=confirmed,
-        )
-        return revision
-
     def apply_with_result(
         self,
         report: LegacyImportReport,
@@ -819,7 +801,7 @@ class LegacyImporter:
                     self.context.layout.root,
                     source,
                 )
-                or self._is_link_or_junction(source)
+                or is_link_or_junction(source)
                 or not source.is_file()
             ):
                 raise ManagerError(
@@ -907,7 +889,7 @@ class LegacyImporter:
                             self.context.layout.root,
                             path,
                         )
-                        or self._is_link_or_junction(path)
+                        or is_link_or_junction(path)
                         or not os.path.lexists(path)
                         or not candidate.evidence
                     ):

@@ -286,9 +286,6 @@ def manager_plan_projection(
                     0,
                     int(item.get("estimated_disk_bytes", 0) or 0),
                 ),
-                "cancellation_boundary": bool(
-                    item.get("cancellation_boundary", True)
-                ),
             }
             inputs = item.get("inputs")
             if isinstance(inputs, dict):

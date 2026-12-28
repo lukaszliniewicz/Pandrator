@@ -23,6 +23,7 @@ from pandrator_manager.models import (
 )
 from pandrator_manager.state.store import ManagerStore
 from pandrator_manager.supervisor import ProcessSupervisor
+from pandrator_manager.supervisor.health import probe_health
 from pandrator_manager.supervisor.runtime import _RuntimeProcess
 
 
@@ -192,7 +193,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 "pandrator_manager.supervisor.runtime.validate_identity",
                 return_value=object(),
             ),
-            mock.patch.object(self.supervisor, "_health", side_effect=probe) as probe_mock,
+            mock.patch("pandrator_manager.supervisor.runtime.probe_health", side_effect=probe) as probe_mock,
         ):
             self.supervisor.monitor_once()
             self.assertEqual(len(self.store.saved), 1)
@@ -307,9 +308,8 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 "pandrator_manager.supervisor.runtime.validate_identity",
                 return_value=object(),
             ),
-            mock.patch.object(
-                self.supervisor,
-                "_health",
+            mock.patch(
+                "pandrator_manager.supervisor.runtime.probe_health",
                 side_effect=[unhealthy, recovered],
             ) as probe,
         ):
@@ -350,9 +350,8 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 "pandrator_manager.supervisor.runtime.validate_identity",
                 return_value=object(),
             ),
-            mock.patch.object(
-                self.supervisor,
-                "_health",
+            mock.patch(
+                "pandrator_manager.supervisor.runtime.probe_health",
                 return_value=unhealthy,
             ) as probe,
             mock.patch.object(self.supervisor, "_terminate") as terminate,
@@ -401,7 +400,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 "pandrator_manager.supervisor.runtime.validate_identity",
                 return_value=object(),
             ),
-            mock.patch.object(self.supervisor, "_health", return_value=healthy),
+            mock.patch("pandrator_manager.supervisor.runtime.probe_health", return_value=healthy),
         ):
             self.supervisor.monitor_once()
 
@@ -500,7 +499,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 "pandrator_manager.supervisor.runtime.validate_identity",
                 return_value=identity,
             ),
-            mock.patch.object(self.supervisor, "_health", side_effect=probe) as probed,
+            mock.patch("pandrator_manager.supervisor.runtime.probe_health", side_effect=probe) as probed,
             mock.patch.object(self.supervisor, "_terminate") as terminate,
             mock.patch.object(self.supervisor, "_start_one") as start,
             mock.patch.object(
@@ -727,9 +726,9 @@ class SupervisorPersistenceTests(unittest.TestCase):
         for error, failure in cases:
             with self.subTest(error=error):
                 with mock.patch(
-                    "pandrator_manager.supervisor.runtime.local_urlopen", side_effect=error
+                    "pandrator_manager.supervisor.health.local_urlopen", side_effect=error
                 ):
-                    result = self.supervisor._health(http)
+                    result = probe_health(http)
                 self.assertEqual(result.state, HealthState.UNHEALTHY)
                 self.assertEqual(result.details["failure"], failure)
 
@@ -742,7 +741,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
         ):
             with self.subTest(tcp=error):
                 with mock.patch.object(socket, "create_connection", side_effect=error):
-                    result = self.supervisor._health(tcp)
+                    result = probe_health(tcp)
                 self.assertEqual(result.details["failure"], failure)
 
 

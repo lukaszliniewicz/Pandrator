@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from pandrator.runtime import DataPaths
 from pandrator.web.capabilities import crispasr_install_preferences
 from pandrator.web.cli import command_serve, serve_network_profile
-from pandrator_manager.api import app as api_module
+from pandrator_manager import application_runtime as runtime_module
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.context import WorkspaceLayout
@@ -42,6 +42,7 @@ from pandrator_manager.runtime_specs import (
     pandrator_runtime_specs,
 )
 from pandrator_manager.supervisor import ProcessSupervisor
+from pandrator_manager.supervisor.health import probe_health
 
 
 class NetworkConfigurationTests(unittest.TestCase):
@@ -444,7 +445,7 @@ class RemoteRecoveryBoundaryTests(unittest.TestCase):
                 environment={},
             )
             # The same access again is no reason to write, or to restart Pandrator.
-            with mock.patch.object(api_module, "save_network_configuration") as saved:
+            with mock.patch.object(runtime_module, "save_network_configuration") as saved:
                 again = client.put(
                     "/v1/network/application",
                     headers={
@@ -522,7 +523,7 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
         installed = [{"definition": {"id": "pandrator"}, "inspection": {"state": "present"}}]
         for patcher in (
             mock.patch.object(self.application, "list_components", return_value=installed),
-            mock.patch.object(api_module, "pandrator_runtime_specs", return_value=()),
+            mock.patch.object(runtime_module, "pandrator_runtime_specs", return_value=()),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -649,7 +650,7 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
                 given.append(specification.port)
 
         with (
-            mock.patch.object(api_module, "pandrator_runtime_specs", specs),
+            mock.patch.object(runtime_module, "pandrator_runtime_specs", specs),
             mock.patch.object(_FakeSupervisor, "start", start),
             mock.patch.object(_FakeSupervisor, "stop", stop),
             mock.patch.object(_FakeSupervisor, "replace_spec", replace_spec),
@@ -663,7 +664,7 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
         self.assertEqual(running, self.supervisor.running)
 
     def test_failed_change_starts_again_what_was_running_on_the_old_access(self):
-        real_save = api_module.save_network_configuration
+        real_save = runtime_module.save_network_configuration
         attempts = []
 
         def fail_once(*args, **kwargs):
@@ -673,7 +674,7 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
             return real_save(*args, **kwargs)
 
         running = {PANDRATOR_API_SERVICE, *PANDRATOR_WORKER_SERVICES}
-        with mock.patch.object(api_module, "save_network_configuration", side_effect=fail_once):
+        with mock.patch.object(runtime_module, "save_network_configuration", side_effect=fail_once):
             response = self._change(running)
 
         self.assertEqual(500, response.status_code)
@@ -961,7 +962,7 @@ class LocalProbeBehindProxyTests(unittest.TestCase):
             "no_proxy": "",
         }
         with mock.patch.dict(os.environ, environment):
-            result = ProcessSupervisor._health(SimpleNamespace(), spec)
+            result = probe_health(spec)
 
         self.assertEqual(HealthState.HEALTHY, result.state)
 
@@ -1067,7 +1068,7 @@ class NetworkChangeRollbackTests(unittest.TestCase):
             client_secret=self.secret,
             manager_exposure=EndpointExposure(port=0),
         )
-        with mock.patch.object(api_module, "pandrator_runtime_specs", specs):
+        with mock.patch.object(runtime_module, "pandrator_runtime_specs", specs):
             response = api.test_client().put(
                 "/v1/network/application",
                 headers={
