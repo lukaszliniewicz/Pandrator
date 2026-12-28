@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { page as route } from '$app/state';
   import {
     ArrowLeft,
@@ -353,6 +353,11 @@
     pendingClose = null;
     action();
   }
+  // A recording can also be saved while the question about it is open.
+  $effect(() => {
+    if (pendingClose && !dirty && !samplesUnsaved && !saving)
+      untrack(profileSettled);
+  });
   function openDetail(voice: CatalogVoice, target?: HTMLButtonElement) {
     opener = target ?? null;
     scrollContainer =

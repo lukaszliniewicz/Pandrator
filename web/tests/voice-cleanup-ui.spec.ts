@@ -534,6 +534,55 @@ test('an unsaved recording is kept or discarded only by decision', async ({
   await expect(page).not.toHaveURL(/\/voices/);
 });
 
+test('a recording saved while the question is open closes the tools', async ({
+  page,
+  browserName
+}) => {
+  test.skip(
+    browserName !== 'chromium',
+    'Chromium provides a deterministic fake microphone for this media integration test.'
+  );
+  const name = uniqueName('Slowly saved voice');
+  await signIn(page);
+  const voice = await createVoice(page, name);
+  await mockEmptyTtsCatalogue(page);
+  await page.route(`**/api/v1/voices/${voice.id}/samples{,?*}`, (route) =>
+    route.fulfill(
+      route.request().method() === 'POST'
+        ? {
+            status: 202,
+            json: {
+              id: 'slow-save-job',
+              kind: 'voice.normalize_recording',
+              status: 'queued'
+            }
+          }
+        : { json: { items: [] } }
+    )
+  );
+  let finished = false;
+  await page.route('**/api/v1/jobs/slow-save-job', (route) =>
+    route.fulfill({
+      json: { id: 'slow-save-job', status: finished ? 'succeeded' : 'running' }
+    })
+  );
+  await page.goto('/voices');
+  await page.getByRole('button', { name }).click();
+  await recordSample(page);
+  await page.getByRole('button', { name: 'Save sample' }).click();
+  await expect(page.getByRole('button', { name: 'Cancel save' })).toBeVisible();
+  await page.getByRole('button', { name: 'Profile', exact: true }).click();
+  const question = page.getByRole('alertdialog', {
+    name: 'Leave without saving?'
+  });
+  await expect(question).toBeVisible();
+  finished = true;
+  await expect(question).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Enable microphone' })
+  ).toHaveCount(0);
+});
+
 test('a recording stays with its voice, and a new voice has no language', async ({
   page
 }) => {
