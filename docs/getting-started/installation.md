@@ -69,8 +69,9 @@ able to write there:
 ./PandratorManager-*-x86_64.AppImage setup --workspace /srv --no-open
 ```
 
-This makes `/srv/Pandrator` and prints an address that works once and only on the server
-itself. To open it from your own computer, or to give Pandrator an address of its own,
+This makes `/srv/Pandrator` and prints an address that works once. On a first installation
+it works only on the server itself; one that already has an address for other computers
+keeps it. Show the printed address to nobody. To open it from your own computer, or to give Pandrator an address of its own,
 follow [remote and headless installations](../operations/remote-and-headless.md). Do not
 put the two pages on the Internet without it.
 
@@ -80,11 +81,13 @@ ports, password recovery and start at boot on one page.
 ## Open, stop and remove Pandrator
 
 - **Open it again** from the Start menu or the application menu: the installation adds
-  **Pandrator** there. An icon in the tray shows that it is running.
+  **Pandrator** there. The icon in the tray opens it too, and stays while Pandrator is
+  stopped.
 - **Start with the computer** only if you want it: tick **Start Pandrator when I log in**
   in the plan, or later in the Manager under **Maintenance**. An installation made by an
   older version keeps the setting it has.
-- **Stop it** from the tray icon.
+- **Stop it** from the tray icon, or in the Manager under **Install & launch → More → Stop
+  Pandrator**. Without a tray, `pandrator-manager open --recovery` opens the Manager.
 - **Remove it** in the Manager under **Maintenance → Uninstall Pandrator**, on Windows
   also from **Installed apps**. Your projects stay unless you choose to delete them.
 
