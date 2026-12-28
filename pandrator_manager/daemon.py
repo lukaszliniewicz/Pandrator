@@ -32,6 +32,7 @@ from .components.kept_downloads import tidy as tidy_kept_downloads
 from .components.slots import active_component_path
 from .context import DirectStartSignal, WorkspaceLayout
 from .control_files import atomic_write, is_loopback
+from .desktop import host_process_environment
 from .launcher_runtime import (
     _launcher_is_running,
     _newer_than,
@@ -526,6 +527,7 @@ def run_daemon(
             return subprocess.run(
                 command,
                 cwd=uninstall_control_root(layout),
+                env=host_process_environment(),
                 stdin=subprocess.DEVNULL,
                 shell=False,
                 check=False,

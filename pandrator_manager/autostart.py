@@ -53,20 +53,19 @@ def write_windows_run_value(
 
 
 def delete_windows_run_value(name: str) -> None:
+    """Remove the entry; an entry that Windows keeps is an ``OSError``."""
+
     import winreg
 
     try:
-        with winreg.CreateKeyEx(
+        with winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
             WINDOWS_RUN_KEY,
             0,
             winreg.KEY_SET_VALUE,
         ) as key:
-            try:
-                winreg.DeleteValue(key, name)
-            except FileNotFoundError:
-                pass
-    except OSError:
+            winreg.DeleteValue(key, name)
+    except FileNotFoundError:
         pass
 
 
@@ -257,7 +256,9 @@ class LinuxSystemdAutostart:
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
 
     def _unit_content(self) -> str:
-        command = _manager_start_command(self.layout)
+        program, *arguments = _manager_start_command(self.layout)
+        # systemd reads "$name" in the arguments as a variable, not in the program.
+        command = [program, *(value.replace("$", "$$") for value in arguments)]
         return "\n".join(
             (
                 "[Unit]",

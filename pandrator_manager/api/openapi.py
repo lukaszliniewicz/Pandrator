@@ -5,7 +5,7 @@ from __future__ import annotations
 from .._version import __version__
 
 
-def build_openapi() -> dict:
+def build_openapi(*, session_cookie: str) -> dict:
     resources = {
         "/v1/status": ("get", "getManagerStatus"),
         "/v1/autostart": ("get", "getStartAtLogin"),
@@ -238,7 +238,7 @@ def build_openapi() -> dict:
                 "managerBrowserSession": {
                     "type": "apiKey",
                     "in": "cookie",
-                    "name": "pandrator_manager_session",
+                    "name": session_cookie,
                     "description": (
                         "Human recovery session; non-read operations also "
                         "require the session CSRF token."

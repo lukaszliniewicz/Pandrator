@@ -194,6 +194,79 @@ test('a model added elsewhere is neither offered for removal nor lost in a repai
   await expect(page.locator('#selection-bar')).toBeHidden();
 });
 
+test('another version of a chosen model, installed elsewhere, takes its place', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  const audio = component('audio_cpp', 'audio.cpp', 'tts.audio_cpp');
+  audio.definition.models = [
+    audioModel('kokoro_82m_q8_0', 'Kokoro 82M', {
+      capabilities: ['prebuilt_voices']
+    }),
+    audioModel('supertonic_3_q8_0', 'Supertonic 3 Q8', {
+      capabilities: ['prebuilt_voices']
+    }),
+    audioModel('supertonic_3_bf16', 'Supertonic 3 BF16', {
+      capabilities: ['prebuilt_voices']
+    })
+  ];
+  const installed = ['kokoro_82m_q8_0'];
+  await page.route('**/v1/components', (route) => {
+    audio.inspection.installed_model_ids = [...installed];
+    audio.desired.options = { models: [...installed] };
+    return fulfillJson(route, {
+      items: [component('pandrator', 'Pandrator', null), audio]
+    });
+  });
+  await page.goto('/recovery');
+  const row = page.locator('.model-item', { hasText: 'Supertonic 3' });
+  await expect(row).toHaveCount(1);
+  await row.getByRole('checkbox').check();
+  await expect(page.locator('#selection-count')).toContainText('Add');
+
+  installed.push('supertonic_3_bf16');
+  await expect(row).toContainText('Installed');
+  await expect(page.locator('#selection-bar')).toBeHidden();
+});
+
+test('two changes at once both survive a renewed session', async ({ page }) => {
+  await installManagerFixture(page);
+  let token = 'first';
+  await page.route('**/v1/session', (route) =>
+    fulfillJson(route, {
+      csrf_token: token,
+      session: { remembered: true, expires_at: 0, absolute_expires_at: 0 },
+      active_session_count: 1,
+      policy: { remembered_idle_ttl_seconds: 86400 }
+    })
+  );
+  let late = () => {};
+  const answeredLate = new Promise<void>((resolve) => (late = resolve));
+  await page.route('**/v1/changes/*', async (route) => {
+    if (route.request().headers()['x-csrf-token'] === token)
+      return fulfillJson(route, { done: true });
+    if (route.request().url().endsWith('/two')) await answeredLate;
+    return route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'authentication_required' } })
+    });
+  });
+  await page.goto('/recovery');
+  await expect(page.locator('[data-component-id="kokoro"]')).toBeAttached();
+  token = 'second';
+  const change = (name: string) =>
+    page.evaluate(async (path) => {
+      const module = 'request.js';
+      const { requestJson } = await import(`/recovery/${module}`);
+      return requestJson(path, { method: 'POST' });
+    }, `/v1/changes/${name}`);
+  const second = change('two');
+  expect(await change('one')).toEqual({ done: true });
+  late();
+  expect(await second).toEqual({ done: true });
+});
+
 test('a tab whose session another tab has taken over still works', async ({
   page
 }) => {
