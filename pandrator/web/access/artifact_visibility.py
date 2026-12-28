@@ -80,7 +80,7 @@ def _project_visibility_clause(
     actor: UserActor,
     action: ProjectAction,
 ) -> ColumnElement[bool]:
-    readable_projects: Select[tuple[str]] = project_ids_for_user(
+    readable_projects: Select[str] = project_ids_for_user(
         actor.user_id,
         action=action,
     ).where(credential_project_clause(actor))

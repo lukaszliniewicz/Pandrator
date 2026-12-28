@@ -307,7 +307,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                         generation_run_takes_table.c.take_id,
                     ).where(generation_run_takes_table.c.run_id == run_id)
                 )
-                .tuples()
+                
                 .all()
             )
 

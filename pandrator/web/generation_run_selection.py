@@ -94,7 +94,7 @@ def listed_take_ids(session: Session, run_id: str) -> set[str]:
     )
 
 
-def run_take_ids(run_id: str) -> CompoundSelect[tuple[str]]:
+def run_take_ids(run_id: str) -> CompoundSelect[str]:
     """The take IDs a run produced or lists, for readers of "the run's takes"."""
     produced = select(AudioTake.id).where(AudioTake.generation_run_id == run_id)
     listed = select(generation_run_takes_table.c.take_id).where(

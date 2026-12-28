@@ -85,7 +85,7 @@ def account_database(tmp_path: Path) -> Iterator[Database]:
             updated_at=OLD,
         )
         session.add(user)
-        session.flush([user])
+        session.flush()
         credential = UserCredential(
             user_id=OWNER_ID,
             login_name="owner",
@@ -105,7 +105,7 @@ def account_database(tmp_path: Path) -> Iterator[Database]:
             updated_at=OLD,
         )
         session.add_all([credential, workspace])
-        session.flush([credential, workspace])
+        session.flush()
         session.add(
             WorkspaceMembership(
                 workspace_id=OWNER_WORKSPACE_ID,
@@ -172,7 +172,7 @@ def _insert_user(
             updated_at=OLD,
         )
         session.add(user)
-        session.flush([user])
+        session.flush()
         session.add(
             UserCredential(
                 user_id=user_id,
@@ -207,7 +207,7 @@ def _insert_reset_grant(
         revoked_at=revoked_at,
     )
     session.add(grant)
-    session.flush([grant])
+    session.flush()
     return grant
 
 

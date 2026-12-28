@@ -177,7 +177,7 @@ def _make_valid_predecessor(path: Path) -> dict[str, str]:
             session.add(archived_source)
             session.flush()
             archived_root.source_session_id = archived_source.id
-            session.flush([archived_root])
+            session.flush()
 
             empty_root = Project(
                 id=IDS["empty_root"],

@@ -21,8 +21,17 @@ class DependencyManifestTests(unittest.TestCase):
             {
                 "path": ".",
                 "editable": True,
-                "extras": ["dev", "text-normalization"],
+                "extras": ["text-normalization"],
             },
+        )
+        # The Manager looks for .pixi/envs/default and starts the MCP server
+        # from it too.
+        self.assertEqual(
+            {"solve-group": "pandrator"}, manifest["environments"]["default"]
+        )
+        self.assertLessEqual(
+            {"pandrator-manager", "pandrator-mcp", "keyring"},
+            set(manifest["pypi-dependencies"]),
         )
         conda_dependencies = set(manifest["dependencies"])
         self.assertTrue(
@@ -38,6 +47,18 @@ class DependencyManifestTests(unittest.TestCase):
             duplicated_python_dependencies,
             set(),
         )
+
+    def test_the_tools_for_development_are_the_same_with_pixi_and_with_pip(self):
+        root = Path(__file__).resolve().parents[1]
+        manifest = tomllib.loads((root / "pixi.toml").read_text(encoding="utf-8"))
+        project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        tools = manifest["feature"]["dev"]["pypi-dependencies"]
+        self.assertEqual(
+            sorted(project["project"]["optional-dependencies"]["dev"]),
+            sorted(f"{name}{versions}" for name, versions in tools.items()),
+        )
+        # People do not need them: their installation leaves them out.
+        self.assertFalse(set(tools) & set(manifest["pypi-dependencies"]))
 
     def test_project_distributions_use_the_canonical_mit_license(self):
         root = Path(__file__).resolve().parents[1]

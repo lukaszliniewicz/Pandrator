@@ -104,7 +104,7 @@ class PreservedTakeListTests(unittest.TestCase):
                         generation_run_takes_table.c.block_id,
                         generation_run_takes_table.c.take_id,
                     ).where(generation_run_takes_table.c.run_id == run_id)
-                ).tuples()
+                )
             )
 
     def _start(self, session_id: str, **mode: bool) -> dict[str, Any]:

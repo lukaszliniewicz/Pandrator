@@ -21,7 +21,7 @@ def visible_session_ids_statement(
     session: Session,
     context: AccessContext,
     action: ProjectAction = ProjectAction.READ,
-) -> Select[tuple[str]]:
+) -> Select[str]:
     """Filter in SQL before pagination; execute in the same caller transaction.
 
     Source and language sessions inherit one project grant. Lifecycle filters

@@ -68,7 +68,7 @@ def _fresh_actor(session: Session, context: object):
 def _visible_project_ids_statement(
     user_id: str,
     action: ProjectAction,
-) -> Select[tuple[str]]:
+) -> Select[str]:
     return project_ids_for_user(user_id, action=action)
 
 
@@ -163,7 +163,7 @@ def visible_project_ids_statement(
     session: Session,
     context: AccessContext,
     action: ProjectAction = ProjectAction.READ,
-) -> Select[tuple[str]]:
+) -> Select[str]:
     """Build a SQL-scoped project visibility query for this transaction."""
     validated_action = _validate_action(action)
     actor = _fresh_actor(session, context)

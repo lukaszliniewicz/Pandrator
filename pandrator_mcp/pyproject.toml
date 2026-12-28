@@ -11,11 +11,13 @@ requires-python = ">=3.11,<3.13"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
-  "anyio>=4,<5",
   "authlib>=1.9.1,<2",
   "mcp==2.2.0",
   "pydantic>=2.12,<3",
   "requests>=2.32,<3",
+  "starlette>=1,<2",
+  "urllib3>=2.5,<3",
+  "uvicorn>=0.40,<1",
 ]
 
 [project.optional-dependencies]
@@ -26,7 +28,7 @@ manager = [
   "pandrator-manager>=0.9,<1",
 ]
 dev = [
-  "cryptography>=50.0.2,<51",
+  "cryptography>=50.0.2,<52",
   "pytest>=9.2,<10",
   "ruff==0.17.3",
 ]

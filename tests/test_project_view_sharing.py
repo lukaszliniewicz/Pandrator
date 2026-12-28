@@ -233,7 +233,7 @@ def _project(
     )
     session.flush()
     project.source_session_id = source_id
-    session.flush([project])
+    session.flush()
     return project_id, source_id
 
 
