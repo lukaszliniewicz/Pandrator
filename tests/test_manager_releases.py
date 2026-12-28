@@ -576,6 +576,12 @@ class ReleaseSlotTests(unittest.TestCase):
                 return_value=5,
                 create=True,
             ),
+            mock.patch.object(
+                ctypes,
+                "FormatError",
+                return_value="Access is denied.",
+                create=True,
+            ),
             self.assertRaises(OSError) as raised,
         ):
             control_files_module._durable_replace_windows(
@@ -583,7 +589,13 @@ class ReleaseSlotTests(unittest.TestCase):
                 Path("destination"),
             )
 
-        self.assertEqual(raised.exception.errno, 5)
+        self.assertEqual(raised.exception.strerror, "Access is denied.")
+        self.assertEqual(raised.exception.filename, "staged")
+        self.assertEqual(raised.exception.filename2, "destination")
+        if os.name == "nt":
+            self.assertIsInstance(raised.exception, PermissionError)
+            self.assertEqual(raised.exception.winerror, 5)
+
 
 class DurableApplicationReleaseTests(unittest.TestCase):
     def setUp(self):
