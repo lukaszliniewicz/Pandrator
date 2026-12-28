@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -15,10 +16,72 @@ if TYPE_CHECKING:
 
     from .database import Database
     from .models import Artifact
+    from .web_research import WebResearchResult
     from .workflow_generation_protocols import Progress
 
 
 _PRIOR_LEDGER_UNIT = "research:prior_ledger"
+
+
+def _research_attempts(completed_units: Mapping[str, Any], first: str) -> Iterator[str]:
+    """The newest attempt at a part of the research, then names for further ones.
+
+    Every attempt has a checkpoint of its own, so what an earlier one cost
+    stays counted.
+    """
+
+    number = 1
+    while f"{first}:{number + 1}" in completed_units:
+        number += 1
+    while True:
+        yield first if number == 1 else f"{first}:{number}"
+        number += 1
+
+
+def _evidence_key(item: Mapping[str, Any]) -> tuple[str, str]:
+    return (
+        str(item.get("source_url") or ""),
+        str(item.get("term") or item.get("recommendation") or "").casefold(),
+    )
+
+
+def _glossary_pair(item: Mapping[str, Any]) -> tuple[str, str]:
+    return str(item.get("source") or "").strip().casefold(), str(item.get("target") or "").strip()
+
+
+def _without_removed_notes(
+    result: WebResearchResult,
+    known_before: WebResearchResult,
+    evidence_now: list[dict[str, Any]],
+    glossary_now: list[dict[str, Any]],
+) -> WebResearchResult:
+    """Leave out what a person removed or changed since the run read the notes."""
+
+    current_evidence = {_evidence_key(item) for item in evidence_now}
+    removed_evidence = {
+        _evidence_key(item) for item in known_before.evidence
+    } - current_evidence
+    active = {
+        _glossary_pair(item)
+        for item in glossary_now
+        if str(item.get("status") or "active") != "disabled"
+    }
+    disabled = {_glossary_pair(item)[0] for item in glossary_now} - {
+        source for source, _target in active
+    }
+    removed_pairs = {_glossary_pair(item) for item in known_before.glossary} - active
+    return replace(
+        result,
+        evidence=[
+            item for item in result.evidence if _evidence_key(item) not in removed_evidence
+        ],
+        glossary=[
+            item
+            for item in result.glossary
+            if _glossary_pair(item) not in removed_pairs
+            and _glossary_pair(item)[0] not in disabled
+        ],
+    )
 
 
 def _configured_limit(settings: dict[str, Any], key: str, default: int) -> int:
@@ -296,15 +359,18 @@ def run_stage_web_research(
         if cancel_event.is_set():
             raise RuntimeError("Web research was canceled.")
         research_source = json.dumps(group, ensure_ascii=False)
-        unit_key = f"research:{mode}:{batch_index}"
-        resume_state = (
-            completed_units.get(unit_key) if reuse_research_checkpoints else None
+        attempt_keys = _research_attempts(
+            completed_units, f"research:{mode}:{batch_index}"
         )
+        unit_key = next(attempt_keys)
+        resume_state = completed_units.get(unit_key)
+        if resume_state is not None and not reuse_research_checkpoints:
+            unit_key, resume_state = next(attempt_keys), None
 
         def save_research_state(
             state: dict[str, Any],
             *,
-            checkpoint_key: str = unit_key,
+            checkpoint_key: str,
         ) -> None:
             raw_checkpoint_result = state.get("result")
             checkpoint_result = (
@@ -350,6 +416,7 @@ def run_stage_web_research(
 
         def run_batch(
             resume: dict[str, Any] | None,
+            checkpoint_key: str,
             *,
             source: str = research_source,
             research_config: ResearchAgentConfig = config,
@@ -369,18 +436,20 @@ def run_stage_web_research(
                     end,
                 ),
                 resume_state=resume,
-                on_checkpoint=save_research_state,
+                on_checkpoint=partial(
+                    save_research_state, checkpoint_key=checkpoint_key
+                ),
                 initial_ledger=merge_web_research_results(results),
             )
 
         try:
-            result = run_batch(resume_state)
+            result = run_batch(resume_state, unit_key)
         except ValueError as error:
             if resume_state is None or not str(error).startswith(
                 "Web-research checkpoint source does not match"
             ):
                 raise
-            result = run_batch(None)
+            result = run_batch(None, next(attempt_keys))
         if cancel_event.is_set():
             raise RuntimeError("Web research was canceled.")
         results.append(result)
@@ -394,6 +463,23 @@ def run_stage_web_research(
     )
     if cancel_event.is_set():
         raise RuntimeError("Web research was canceled.")
+    result = _without_removed_notes(
+        result,
+        accumulated,
+        *(
+            [
+                item
+                for item in knowledge.get(
+                    session_id,
+                    kind,
+                    source_language=source_language,
+                    target_language=target_language,
+                )["payload"].get(field, [])
+                if isinstance(item, dict)
+            ]
+            for kind, field in (("research", "evidence"), ("glossary", "entries"))
+        ),
+    )
     knowledge.merge_research(
         session_id,
         source_language=source_language,

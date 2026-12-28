@@ -2092,10 +2092,14 @@ class WorkflowExecutionPlanService:
                 step.get("stage") == "translate" and _step_will_run(step)
                 for step in steps
             ):
-                translate_settings = (
-                    (resolved.payload.get("stage_settings") or {}).get("translate")
-                    or {}
-                )
+                translate_settings = {
+                    **((resolved.payload.get("stage_settings") or {}).get("translate") or {}),
+                    **(
+                        (resolved.payload.get("settings") or {})
+                        if target_stage == "translate"
+                        else {}
+                    ),
+                }
                 with self.database.session() as db_session:
                     record = db_session.get(SessionRecord, session_id)
                 require_distinct_translation_languages(

@@ -10,7 +10,10 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pandrator.logic.dubbing.languages import translation_language_conflict
+from pandrator.logic.dubbing.languages import (
+    require_distinct_translation_languages,
+    translation_language_conflict,
+)
 from pandrator.runtime import DataPaths
 
 from .artifacts import sha256_file
@@ -573,11 +576,8 @@ def _normalize_branch_targets(
     requested: set[str] = set()
     for target in targets:
         language = canonical_language(target["target_language"])
-        if (
-            translation_language_conflict(source_language, language)
-            or language in existing
-            or language in requested
-        ):
+        require_distinct_translation_languages(source_language, language)
+        if language in existing or language in requested:
             raise TranslationProjectConflict("A target repeats the source or an existing language.")
         requested.add(language)
         title = str(target.get("name") or "").strip() or f"{source.name} — {language}"

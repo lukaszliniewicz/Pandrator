@@ -23,6 +23,7 @@ from pandrator.logic.dubbing.audio_sync import (
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
 
 from .models import Artifact, new_id
+from .video_tail_fast import rotation_degrees
 from .workflow_output_context import (
     check_output_io,
     output_io_options,
@@ -141,13 +142,19 @@ def probe_soundtrack_media(
         container_duration = 0
     if not math.isfinite(container_duration) or container_duration <= 0:
         container_duration = None
+    width = video.get("width") if video else None
+    height = video.get("height") if video else None
+    if video is not None and round(abs(rotation_degrees(video))) % 180 == 90:
+        # A phone stores an upright video lying on its side. FFmpeg turns it
+        # before a filter or a viewer sees it.
+        width, height = height, width
     return {
         "duration": duration,
         "has_audio": audio is not None,
         "has_video": video is not None,
         "fps": fps,
-        "width": video.get("width") if video else None,
-        "height": video.get("height") if video else None,
+        "width": width,
+        "height": height,
         "stream_types": [item.get("codec_type") for item in streams],
         "chapter_count": len(data.get("chapters") or []),
         "video_duration": _stream_duration(video),

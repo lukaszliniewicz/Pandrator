@@ -40,6 +40,10 @@ from tests.web_test_support import prepare_web_test_data_root
         ("", "en", False),
         ("und", "en", False),
         ("unknown", "en", False),
+        ("en-x-us", "en-US", False),
+        ("sr-x-latn", "sr-Latn", False),
+        ("en", "en-x-plain", False),
+        ("en-x-plain", "en", True),
     ],
 )
 def test_translation_language_rule(source, target, refused):
@@ -128,8 +132,43 @@ def test_workflow_plan_refuses_the_same_target_language_before_a_job(client):
         )
 
 
-def test_regional_variant_target_is_allowed_in_the_workflow(client):
-    session_id = _session(client, source="pt", target="pt-BR")
+def test_a_plan_judges_the_target_language_of_this_run(client):
+    session_id = _session(client, source="en", target="en")
+    _upload_captions(client, session_id, "en")
+    response = client.client.post(
+        f"/api/v1/sessions/{session_id}/workflow-plans",
+        json={"target_stage": "translate", "overrides": {"target_language": "fr"}},
+        headers=client.headers,
+    )
+    assert response.status_code == 201, response.get_json()
+
+
+def test_generation_with_a_missing_translation_is_refused_before_a_job(client):
+    created = client.client.post(
+        "/api/v1/sessions",
+        json={
+            "name": "Dub into the same language",
+            "workflow_kind": "voiceover",
+            "source_language": "en",
+            "target_language": "en",
+            "included_stages": ["translate", "generate_audio", "export"],
+        },
+        headers=client.headers,
+    )
+    session_id = created.get_json()["id"]
+    _upload_captions(client, session_id, "en")
+    response = client.client.post(
+        f"/api/v1/sessions/{session_id}/stages/generate_audio/run",
+        json={},
+        headers=client.headers,
+    )
+    assert response.status_code == 422, response.get_json()
+    assert "Choose a different target language" in response.get_json()["error"]["message"]
+    with client.database.session() as db:
+        assert db.scalar(select(func.count()).select_from(Job)) == 0
+
+
+def _upload_captions(client, session_id, language):
     with client.database.session() as db:
         record = db.get(SessionRecord, session_id)
         directory = client.paths.sessions / record.storage_key
@@ -143,8 +182,13 @@ def test_regional_variant_target_is_allowed_in_the_workflow(client):
         kind="srt",
         role="upload",
         session_id=session_id,
-        metadata={"original_filename": "source.srt", "language": "pt"},
+        metadata={"original_filename": "source.srt", "language": language},
     )
+
+
+def test_regional_variant_target_is_allowed_in_the_workflow(client):
+    session_id = _session(client, source="pt", target="pt-BR")
+    _upload_captions(client, session_id, "pt")
     response = client.client.post(
         f"/api/v1/sessions/{session_id}/stages/translate/run",
         json={},

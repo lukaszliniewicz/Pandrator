@@ -252,7 +252,7 @@ def _probe_streams(
     return stream, fmt if isinstance(fmt, dict) else {}
 
 
-def _rotation_degrees(stream: dict) -> float:
+def rotation_degrees(stream: dict) -> float:
     tags = stream.get("tags")
     if isinstance(tags, dict):
         for key in ("rotate", "rotation"):
@@ -264,7 +264,7 @@ def _rotation_degrees(stream: dict) -> float:
         for entry in side_data:
             if not isinstance(entry, dict):
                 continue
-            kind = str(entry.get("side_data_type") or "").lower()
+            kind = str(entry.get("side_data_type") or "").lower().replace(" ", "")
             if "rotation" in kind or "displaymatrix" in kind:
                 value = _parse_float(entry.get("rotation"))
                 return value if value is not None else 90.0
@@ -320,7 +320,7 @@ def _eligible_info(stream: dict) -> dict:
     sar = str(stream.get("sample_aspect_ratio") or "1:1")
     if sar not in {"1:1"}:
         raise _Ineligible(f"unsupported sample aspect ratio {sar}.")
-    rotation = _rotation_degrees(stream)
+    rotation = rotation_degrees(stream)
     if abs(rotation) > 0.01:
         raise _Ineligible(f"rotated video ({rotation} deg) is not supported.")
     if _has_hdr_signals(stream):
