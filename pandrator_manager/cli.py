@@ -31,7 +31,11 @@ from .components import builtin_registry
 from .components.audiocpp import MODEL_PACKAGES, SUPPORTED_MODEL_IDS
 from .components.builtin import AudioCppComponentDriver
 from .components.slots import active_component_path
-from .context import WorkspaceLayout
+from .context import (
+    WorkspaceLayout,
+    folder_holds_installation,
+    workspace_for_folder_choice,
+)
 from .daemon import run_daemon
 from .desktop import open_desktop_url
 from .errors import ManagerError
@@ -51,6 +55,12 @@ from .uninstall import (
     read_uninstall_status,
 )
 from .workspace_selection import default_workspace
+
+# Only these commands may create an installation in an empty folder.  All
+# others stop and say that nothing is installed there.
+_INSTALLATION_CREATING_COMMANDS = frozenset(
+    {"setup", "daemon", "start-manager", "install"}
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -809,6 +819,22 @@ def main(argv: list[str] | None = None) -> int:
                 "Refusing to print a bearer credential without "
                 "--include-credential."
             )
+        if args.command in _INSTALLATION_CREATING_COMMANDS:
+            args.workspace = str(workspace_for_folder_choice(args.workspace))
+        else:
+            selected_layout = WorkspaceLayout.from_value(args.workspace)
+            if not selected_layout.database.is_file():
+                message = (
+                    "There is no Pandrator installation in "
+                    f"{selected_layout.root}."
+                )
+                if folder_holds_installation(selected_layout.workspace):
+                    message += (
+                        " This folder is itself a Pandrator installation; use "
+                        f"its parent folder {selected_layout.workspace.parent} "
+                        "with --workspace."
+                    )
+                raise ValueError(message)
 
         client = ManagerClient.ensure_running(args.workspace)
         if args.command == "mcp-config":

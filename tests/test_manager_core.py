@@ -68,6 +68,13 @@ from pandrator_manager.runtime_specs import component_runtime_spec
 from pandrator_manager.state import ManagerStore
 
 
+def _installed_workspace(directory: str | Path) -> WorkspaceLayout:
+    layout = WorkspaceLayout.from_value(directory)
+    layout.database.parent.mkdir(parents=True, exist_ok=True)
+    layout.database.touch()
+    return layout
+
+
 class WorkspaceLayoutTests(unittest.TestCase):
     def test_xtts_builtin_is_pinned_to_lifecycle_wrapper_revision(self):
         xtts = next(item for item in BUILTIN_COMPONENTS if item.id == "xtts")
@@ -118,7 +125,7 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
 
     def test_mcp_config_uses_the_private_application_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
-            layout = WorkspaceLayout.from_value(directory)
+            layout = _installed_workspace(directory)
             runtime = Path(directory) / "runtime-python"
             runtime.touch()
             rendered = "[mcp_servers.pandrator]\nurl = 'http://127.0.0.1:8099/mcp'\n"
@@ -168,8 +175,8 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
 
     def test_mcp_paths_wraps_the_managed_target_without_target_plumbing(self):
         with tempfile.TemporaryDirectory() as directory:
-            layout = WorkspaceLayout.from_value(directory)
-            layout.mcp_configuration.parent.mkdir(parents=True)
+            layout = _installed_workspace(directory)
+            layout.mcp_configuration.parent.mkdir(parents=True, exist_ok=True)
             layout.mcp_configuration.write_text("{}", encoding="utf-8")
             source = Path(directory) / "Downloads"
             with (
@@ -210,8 +217,8 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
 
     def test_mcp_paths_list_combines_sources_with_output_readiness(self):
         with tempfile.TemporaryDirectory() as directory:
-            layout = WorkspaceLayout.from_value(directory)
-            layout.mcp_configuration.parent.mkdir(parents=True)
+            layout = _installed_workspace(directory)
+            layout.mcp_configuration.parent.mkdir(parents=True, exist_ok=True)
             layout.mcp_configuration.write_text("{}", encoding="utf-8")
             output = StringIO()
             with (
@@ -301,18 +308,19 @@ class ManagerCliOpenTests(unittest.TestCase):
             }
         ]
         client.recovery_url.return_value = "http://127.0.0.1:8098/recovery"
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            mock.patch(
-                "pandrator_manager.cli.ManagerClient.ensure_running",
-                return_value=client,
-            ),
-            mock.patch(
-                "pandrator_manager.cli.open_desktop_url", return_value=True
-            ) as opened,
-            redirect_stdout(StringIO()),
-        ):
-            self.assertEqual(0, manager_cli_main(["--workspace", directory, "open"]))
+        with tempfile.TemporaryDirectory() as directory:
+            _installed_workspace(directory)
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.ManagerClient.ensure_running",
+                    return_value=client,
+                ),
+                mock.patch(
+                    "pandrator_manager.cli.open_desktop_url", return_value=True
+                ) as opened,
+                redirect_stdout(StringIO()),
+            ):
+                self.assertEqual(0, manager_cli_main(["--workspace", directory, "open"]))
         return opened.call_args.args[0]
 
     def test_open_goes_to_a_slow_application(self):
@@ -323,6 +331,7 @@ class ManagerCliOpenTests(unittest.TestCase):
 class ManagerCliStoredSettingsTests(unittest.TestCase):
     def _run(self, *arguments: str) -> tuple[_FakeManagerClient, dict]:
         with tempfile.TemporaryDirectory() as directory:
+            _installed_workspace(directory)
             client = _FakeManagerClient()
             output = StringIO()
             with (
@@ -384,6 +393,7 @@ class ManagerCliStoredSettingsTests(unittest.TestCase):
             }
         )
         with tempfile.TemporaryDirectory() as directory:
+            _installed_workspace(directory)
             output = StringIO()
             with (
                 mock.patch(
