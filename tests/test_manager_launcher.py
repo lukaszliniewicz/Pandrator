@@ -5,10 +5,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import psutil
 
 from pandrator_manager import __version__, daemon, launcher_runtime
 from pandrator_manager.autostart import LinuxSystemdAutostart, WindowsAutostart
@@ -34,6 +37,7 @@ from pandrator_manager.launcher_runtime import refresh_stable_launcher
 from pandrator_manager.lifecycle import external_cleanup_runtime_available
 from pandrator_manager.network import AccessMode, EndpointExposure
 from pandrator_manager.releases import handoff as handoff_module
+from pandrator_manager.tray_lifecycle import tray_process_running
 from pandrator_manager.workspace_selection import (
     WorkspaceSelectionUnavailable,
     _select_windows_directory,
@@ -712,6 +716,371 @@ class StableLauncherTests(unittest.TestCase):
         self.assertTrue(payload["tray_started"])
         self.assertIsNone(payload["recovery_url"])
         launch_tray.assert_called_once_with(self.layout)
+
+
+class _FakeClock:
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps: list[float] = []
+        self.on_sleep = None
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+        if self.on_sleep is not None:
+            self.on_sleep(len(self.sleeps))
+
+
+class _FakeStore:
+    def __init__(self, active=()):
+        self.active = list(active)
+
+    def list_operations(self, *, active_only: bool = False, limit: int = 100):
+        del limit
+        return list(self.active) if active_only else []
+
+
+class LauncherRenewalTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name)
+        self.root = root
+        self.layout = WorkspaceLayout.from_value(root / "workspace")
+        self.layout.workspace.mkdir()
+        self.processes: list[subprocess.Popen] = []
+        self.addCleanup(self._stop_processes)
+
+    def _stop_processes(self) -> None:
+        for process in self.processes:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=5)
+
+    def _install_launcher_at(self, version: str, source: Path):
+        with mock.patch.object(launcher_runtime, "__version__", version):
+            return install_stable_launcher(self.layout, source=source)
+
+    def _launcher_environment(self) -> dict[str, str]:
+        return {
+            **os.environ,
+            "PYTHONHOME": sys.base_prefix,
+            "LD_LIBRARY_PATH": str(Path(sys.base_prefix) / "lib"),
+            "PATH": os.pathsep.join((sys.base_prefix, os.environ.get("PATH", ""))),
+        }
+
+    def _spawn_tray_from(self, executable: Path) -> subprocess.Popen:
+        process = subprocess.Popen(
+            [
+                str(executable),
+                "-S",
+                "-c",
+                "import time; time.sleep(120)",
+                "tray",
+                "--workspace",
+                str(self.layout.workspace),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=self._launcher_environment(),
+        )
+        self.processes.append(process)
+        self._write_tray_identity(process)
+        return process
+
+    def _spawn_helper_from(self, executable: Path) -> subprocess.Popen:
+        process = subprocess.Popen(
+            [
+                str(executable),
+                "-S",
+                "-c",
+                "import time; time.sleep(120)",
+                "handoff",
+                "--workspace",
+                str(self.layout.workspace),
+                "--operation-id",
+                "operation",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=self._launcher_environment(),
+        )
+        self.processes.append(process)
+        return process
+
+    def _write_tray_identity(self, process: subprocess.Popen) -> None:
+        self.layout.state.mkdir(parents=True, exist_ok=True)
+        (self.layout.state / "tray.pid").write_text(
+            json.dumps(
+                {
+                    "pid": process.pid,
+                    "create_time": psutil.Process(process.pid).create_time(),
+                }
+            ),
+            encoding="ascii",
+        )
+
+    def _python_copy(self) -> Path:
+        copy = self.root / "python-launcher"
+        shutil.copy2(Path(sys.executable).resolve(), copy)
+        copy.chmod(0o755)
+        return copy
+
+    def test_tray_running_and_update_done_stops_refreshes_and_restarts_the_tray(self):
+        launcher_source = self._python_copy()
+        self._install_launcher_at("0.9.39", launcher_source)
+        old_tray = self._spawn_tray_from(stable_launcher_path(self.layout))
+        newer = self.root / "newer-launcher"
+        newer.write_bytes(b"new launcher")
+        launched: list[Path] = []
+
+        def fake_launch(layout):
+            launched.append(layout.workspace)
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-S",
+                    "-c",
+                    "import time; time.sleep(120)",
+                    "tray",
+                    "--workspace",
+                    str(layout.workspace),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self.processes.append(process)
+            self._write_tray_identity(process)
+            return True, ""
+
+        clock = _FakeClock()
+        with (
+            mock.patch.object(launcher_runtime.sys, "frozen", True, create=True),
+            mock.patch.object(
+                daemon,
+                "refresh_stable_launcher",
+                side_effect=lambda layout: launcher_runtime.refresh_stable_launcher(
+                    layout, source=newer
+                ),
+            ) as refresh,
+            mock.patch(
+                "pandrator_manager.tray.tray_available", return_value=(True, "")
+            ),
+            mock.patch(
+                "pandrator_manager.tray.launch_tray_background", side_effect=fake_launch
+            ) as launch,
+        ):
+            renewed = daemon._renew_launcher_and_tray(
+                self.layout,
+                _FakeStore(),
+                threading.Event(),
+                clock=clock,
+            )
+        self.assertTrue(renewed)
+        refresh.assert_called_once_with(self.layout)
+        self.assertEqual(
+            stable_launcher_path(self.layout).read_bytes(), newer.read_bytes()
+        )
+        self.assertIsNotNone(old_tray.wait(timeout=5))
+        launch.assert_called_once_with(self.layout)
+        self.assertTrue(tray_process_running(self.layout))
+        self.assertIn(5.0, clock.sleeps)
+        # The process that replaced it is the one in tray.pid.
+        identity = json.loads((self.layout.state / "tray.pid").read_text(encoding="ascii"))
+        self.assertNotEqual(identity["pid"], old_tray.pid)
+
+    def test_an_update_helper_that_still_runs_is_waited_for_and_then_the_launcher_is_renewed(self):
+        launcher_source = self._python_copy()
+        self._install_launcher_at("0.9.39", launcher_source)
+        helper = self._spawn_helper_from(stable_launcher_path(self.layout))
+        newer = self.root / "newer-launcher"
+        newer.write_bytes(b"new launcher")
+        clock = _FakeClock()
+
+        def after_sleep(_count):
+            if helper.poll() is None:
+                helper.terminate()
+                helper.wait(timeout=5)
+
+        clock.on_sleep = after_sleep
+        with (
+            mock.patch.object(launcher_runtime.sys, "frozen", True, create=True),
+            mock.patch.object(
+                daemon,
+                "refresh_stable_launcher",
+                side_effect=lambda layout: launcher_runtime.refresh_stable_launcher(
+                    layout, source=newer
+                ),
+            ) as refresh,
+            mock.patch("pandrator_manager.tray.tray_available") as available,
+            mock.patch("pandrator_manager.tray.launch_tray_background") as launch,
+        ):
+            renewed = daemon._renew_launcher_and_tray(
+                self.layout,
+                _FakeStore(),
+                threading.Event(),
+                clock=clock,
+            )
+        self.assertTrue(renewed)
+        self.assertGreaterEqual(clock.now, 2.0)
+        refresh.assert_called_once_with(self.layout)
+        available.assert_not_called()
+        launch.assert_not_called()
+        self.assertEqual(
+            stable_launcher_path(self.layout).read_bytes(), newer.read_bytes()
+        )
+        self.assertIsNotNone(helper.poll())
+
+    def test_without_a_desktop_session_the_running_tray_is_left_alone(self):
+        launcher_source = self.root / "old-launcher"
+        launcher_source.write_bytes(b"old launcher")
+        self._install_launcher_at("0.9.39", launcher_source)
+        tray = self._spawn_tray_from(Path(sys.executable))
+        clock = _FakeClock()
+        with (
+            mock.patch.object(launcher_runtime.sys, "frozen", True, create=True),
+            mock.patch.object(daemon, "refresh_stable_launcher") as refresh,
+            mock.patch(
+                "pandrator_manager.tray.tray_available",
+                return_value=(False, "No graphical desktop session is available."),
+            ),
+            mock.patch(
+                "pandrator_manager.tray_lifecycle.stop_tray_background"
+            ) as stop,
+            mock.patch("pandrator_manager.tray.launch_tray_background") as launch,
+        ):
+            renewed = daemon._renew_launcher_and_tray(
+                self.layout,
+                _FakeStore(),
+                threading.Event(),
+                clock=clock,
+            )
+        self.assertFalse(renewed)
+        refresh.assert_not_called()
+        stop.assert_not_called()
+        launch.assert_not_called()
+        self.assertTrue(tray_process_running(self.layout))
+        self.assertIsNone(tray.poll())
+        self.assertEqual(stable_launcher_path(self.layout).read_bytes(), b"old launcher")
+
+    def test_a_launcher_that_cannot_be_written_still_brings_the_tray_back(self):
+        launcher_source = self.root / "old-launcher"
+        launcher_source.write_bytes(b"old launcher")
+        self._install_launcher_at("0.9.39", launcher_source)
+        old_tray = self._spawn_tray_from(Path(sys.executable))
+        newer = self.root / "newer-launcher"
+        newer.write_bytes(b"new launcher")
+        clock = _FakeClock()
+
+        def fake_launch(layout):
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-S",
+                    "-c",
+                    "import time; time.sleep(120)",
+                    "tray",
+                    "--workspace",
+                    str(layout.workspace),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            self.processes.append(process)
+            self._write_tray_identity(process)
+            return True, ""
+
+        with (
+            mock.patch.object(launcher_runtime.sys, "frozen", True, create=True),
+            mock.patch.object(
+                launcher_runtime,
+                "_replace_launcher",
+                side_effect=PermissionError(13, "Access is denied"),
+            ),
+            mock.patch.object(
+                daemon,
+                "refresh_stable_launcher",
+                side_effect=lambda layout: launcher_runtime.refresh_stable_launcher(
+                    layout, source=newer
+                ),
+            ),
+            mock.patch(
+                "pandrator_manager.tray.tray_available", return_value=(True, "")
+            ),
+            mock.patch(
+                "pandrator_manager.tray.launch_tray_background", side_effect=fake_launch
+            ) as launch,
+        ):
+            renewed = daemon._renew_launcher_and_tray(
+                self.layout,
+                _FakeStore(),
+                threading.Event(),
+                clock=clock,
+            )
+        self.assertFalse(renewed)
+        self.assertIsNotNone(old_tray.wait(timeout=5))
+        launch.assert_called_once_with(self.layout)
+        self.assertTrue(tray_process_running(self.layout))
+        self.assertEqual(stable_launcher_path(self.layout).read_bytes(), b"old launcher")
+
+    def test_a_current_launcher_does_nothing(self):
+        source = self.root / "current-launcher"
+        source.write_bytes(b"current launcher")
+        self._install_launcher_at(__version__, source)
+        clock = _FakeClock()
+        with (
+            mock.patch.object(launcher_runtime.sys, "frozen", True, create=True),
+            mock.patch.object(daemon, "refresh_stable_launcher") as refresh,
+            mock.patch("pandrator_manager.tray.tray_available") as available,
+            mock.patch("pandrator_manager.tray_lifecycle.stop_tray_background") as stop,
+            mock.patch("pandrator_manager.tray.launch_tray_background") as launch,
+        ):
+            renewed = daemon._renew_launcher_and_tray(
+                self.layout,
+                _FakeStore(active=[object()]),
+                threading.Event(),
+                clock=clock,
+            )
+        self.assertFalse(renewed)
+        self.assertEqual(clock.sleeps, [])
+        refresh.assert_not_called()
+        available.assert_not_called()
+        stop.assert_not_called()
+        launch.assert_not_called()
+
+    def test_the_daemons_shutdown_ends_the_wait(self):
+        source = self.root / "old-launcher"
+        source.write_bytes(b"old launcher")
+        self._install_launcher_at("0.9.39", source)
+        shutdown = threading.Event()
+        clock = _FakeClock()
+        clock.on_sleep = lambda _count: shutdown.set()
+        with (
+            mock.patch.object(launcher_runtime.sys, "frozen", True, create=True),
+            mock.patch.object(daemon, "refresh_stable_launcher") as refresh,
+            mock.patch("pandrator_manager.tray.tray_available") as available,
+            mock.patch("pandrator_manager.tray_lifecycle.stop_tray_background") as stop,
+            mock.patch("pandrator_manager.tray.launch_tray_background") as launch,
+        ):
+            renewed = daemon._renew_launcher_and_tray(
+                self.layout,
+                _FakeStore(active=[object()]),
+                shutdown,
+                clock=clock,
+            )
+        self.assertFalse(renewed)
+        self.assertTrue(clock.sleeps)
+        refresh.assert_not_called()
+        available.assert_not_called()
+        stop.assert_not_called()
+        launch.assert_not_called()
 
 
 class WorkspaceSelectionTests(unittest.TestCase):

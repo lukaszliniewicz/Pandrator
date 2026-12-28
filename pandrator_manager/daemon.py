@@ -32,7 +32,12 @@ from .auth import ensure_client_secret, protect_path
 from .components.kept_downloads import tidy as tidy_kept_downloads
 from .components.slots import active_component_path
 from .context import DirectStartSignal, WorkspaceLayout
-from .launcher_runtime import refresh_stable_launcher
+from .launcher_runtime import (
+    _launcher_is_running,
+    _newer_than,
+    _recorded_version,
+    refresh_stable_launcher,
+)
 from .models import (
     ConnectionDescriptor,
     DesiredComponentState,
@@ -316,6 +321,141 @@ def keep_loopback_proxy_headers(application: Any) -> Any:
     return application_behind_loopback_proxy
 
 
+class _RenewalClock(Protocol):
+    def monotonic(self) -> float: ...
+
+    def sleep(self, seconds: float) -> None: ...
+
+
+_LAUNCHER_IDLE_TIMEOUT_SECONDS = 600.0
+_LAUNCHER_IDLE_POLL_SECONDS = 2.0
+_LAUNCHER_RELEASE_TIMEOUT_SECONDS = 15.0
+_LAUNCHER_RELEASE_POLL_SECONDS = 0.5
+_TRAY_SETTLE_SECONDS = 5.0
+
+
+def _launcher_renewal_needed(layout: WorkspaceLayout) -> bool:
+    if not bool(getattr(sys, "frozen", False)):
+        return False
+    recorded = _recorded_version(layout)
+    return recorded is not None and _newer_than(__version__, recorded)
+
+
+def _launcher_workspace_idle(layout: WorkspaceLayout, store: Any) -> bool:
+    if store.list_operations(active_only=True, limit=1):
+        return False
+    if pending_handoffs(layout):
+        return False
+    return not _launcher_is_running(layout, include_tray=False)
+
+
+def _wait_for_launcher_idle(
+    layout: WorkspaceLayout,
+    store: Any,
+    shutdown: threading.Event,
+    clock: _RenewalClock,
+    timeout: float,
+) -> bool:
+    deadline = clock.monotonic() + timeout
+    while not shutdown.is_set():
+        if _launcher_workspace_idle(layout, store):
+            return True
+        if clock.monotonic() >= deadline:
+            return False
+        clock.sleep(_LAUNCHER_IDLE_POLL_SECONDS)
+    return False
+
+
+def _wait_for_launcher_release(
+    layout: WorkspaceLayout,
+    clock: _RenewalClock,
+    timeout: float,
+) -> None:
+    deadline = clock.monotonic() + timeout
+    while _launcher_is_running(layout):
+        if clock.monotonic() >= deadline:
+            return
+        clock.sleep(_LAUNCHER_RELEASE_POLL_SECONDS)
+
+
+def _restart_tray(layout: WorkspaceLayout, clock: _RenewalClock) -> None:
+    from .tray import launch_tray_background
+    from .tray_lifecycle import tray_process_running
+
+    reason = "it could not be started"
+    for _attempt in range(2):
+        started, reason = launch_tray_background(layout)
+        if started:
+            clock.sleep(_TRAY_SETTLE_SECONDS)
+            if tray_process_running(layout):
+                return
+            reason = "it did not keep running"
+        elif not reason:
+            reason = "it could not be started"
+    logging.warning(
+        "The desktop tray could not be started again after the launcher renewal: %s",
+        reason,
+    )
+
+
+def _renew_launcher_and_tray(
+    layout: WorkspaceLayout,
+    store: Any,
+    shutdown: threading.Event,
+    *,
+    clock: _RenewalClock = time,
+    idle_timeout: float = _LAUNCHER_IDLE_TIMEOUT_SECONDS,
+    release_timeout: float = _LAUNCHER_RELEASE_TIMEOUT_SECONDS,
+) -> bool:
+    """Renew bin's launcher once, stopping and restarting its tray if needed."""
+
+    try:
+        if not _launcher_renewal_needed(layout):
+            return False
+        if not _wait_for_launcher_idle(
+            layout,
+            store,
+            shutdown,
+            clock,
+            idle_timeout,
+        ):
+            return False
+        from .tray import tray_available
+        from .tray_lifecycle import stop_tray_background, tray_process_running
+
+        tray_running = tray_process_running(layout)
+        if tray_running:
+            available, reason = tray_available()
+            if not available:
+                logging.info(
+                    "The stable launcher was not renewed because the running tray "
+                    "cannot be restarted: %s",
+                    reason,
+                )
+                return False
+        stopped_tray = False
+        if tray_running:
+            stopped, reason = stop_tray_background(layout)
+            if reason:
+                logging.warning(
+                    "The stable launcher was not renewed because the tray could "
+                    "not be stopped: %s",
+                    reason,
+                )
+                return False
+            stopped_tray = stopped
+            _wait_for_launcher_release(layout, clock, release_timeout)
+        if stopped_tray:
+            try:
+                return refresh_stable_launcher(layout) is not None
+            finally:
+                _restart_tray(layout, clock)
+        return refresh_stable_launcher(layout) is not None
+    except Exception as error:
+        logging.warning("The stable launcher renewal stopped: %s", error)
+        return False
+
+
 def create_manager_server(api: Any, exposure: EndpointExposure) -> _ApiServer:
     """The waitress server that serves the Manager's API on ``exposure``."""
 
@@ -575,6 +715,14 @@ def run_daemon(
                 else ""
             ),
         )
+        # The instance lock above already keeps a second Manager from doing
+        # the same renewal at once.
+        threading.Thread(
+            target=_renew_launcher_and_tray,
+            args=(layout, application.store, api_shutdown),
+            name="manager-launcher-renewal",
+            daemon=True,
+        ).start()
         server.run()
         return 0
     finally:

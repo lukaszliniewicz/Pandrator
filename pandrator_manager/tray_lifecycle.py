@@ -17,18 +17,39 @@ def _tray_instance_path(layout: WorkspaceLayout) -> Path:
 
 
 
-def stop_tray_background(
+def _command_is_workspace_tray(layout: WorkspaceLayout, command: list[str]) -> bool:
+    normalized = [str(argument).casefold() for argument in command]
+    workspace = str(layout.workspace).casefold()
+    is_tray = "tray" in normalized or "pandrator_manager.tray" in normalized
+    has_workspace = any(argument == workspace for argument in normalized)
+    return is_tray and has_workspace
+
+
+def process_is_workspace_tray(
     layout: WorkspaceLayout,
-    *,
-    timeout_seconds: float = 10,
-) -> tuple[bool, str]:
-    """Stop this workspace's tray without risking an unrelated reused PID."""
+    process: psutil.Process,
+) -> bool:
+    """Whether a process is a tray of this workspace, by its command line."""
+
+    try:
+        command = process.cmdline()
+    except (OSError, psutil.Error):
+        return False
+    return _command_is_workspace_tray(layout, command)
+
+
+def _inspect_tray_process(
+    layout: WorkspaceLayout,
+) -> tuple[psutil.Process | None, str, bool]:
+    """Return the workspace tray process, an error, and whether its record is stale."""
 
     path = _tray_instance_path(layout)
     try:
         raw_identity = path.read_text(encoding="ascii").strip()
     except FileNotFoundError:
-        return False, ""
+        return None, "", False
+    except OSError as error:
+        return None, f"The tray process identity could not be inspected: {error}", False
     try:
         decoded = json.loads(raw_identity)
         if isinstance(decoded, dict):
@@ -38,29 +59,49 @@ def stop_tray_background(
             pid = int(decoded)
             expected_create_time = None
     except (KeyError, TypeError, ValueError, json.JSONDecodeError):
-        return False, "The tray process identity file is invalid."
+        return None, "The tray process identity file is invalid.", False
 
     try:
         process = psutil.Process(pid)
         actual_create_time = process.create_time()
         command = process.cmdline()
     except psutil.NoSuchProcess:
-        path.unlink(missing_ok=True)
-        return False, ""
+        return None, "", True
     except (OSError, psutil.Error) as error:
-        return False, f"The tray process identity could not be inspected: {error}"
+        return None, f"The tray process identity could not be inspected: {error}", False
 
     if (
         expected_create_time is not None
         and abs(actual_create_time - expected_create_time) > 1e-3
     ):
-        return False, "The tray process identity no longer matches."
-    normalized = [str(argument).casefold() for argument in command]
-    workspace = str(layout.workspace).casefold()
-    is_tray = "tray" in normalized or "pandrator_manager.tray" in normalized
-    has_workspace = any(argument == workspace for argument in normalized)
-    if not is_tray or not has_workspace:
-        return False, "The tray process command no longer matches this workspace."
+        return None, "The tray process identity no longer matches.", False
+    if not _command_is_workspace_tray(layout, command):
+        return None, "The tray process command no longer matches this workspace.", False
+    return process, "", False
+
+
+def tray_process_running(layout: WorkspaceLayout) -> bool:
+    """Whether this workspace's tray process is alive and matches its record."""
+
+    process, error, _stale = _inspect_tray_process(layout)
+    return process is not None and not error
+
+
+def stop_tray_background(
+    layout: WorkspaceLayout,
+    *,
+    timeout_seconds: float = 10,
+) -> tuple[bool, str]:
+    """Stop this workspace's tray without risking an unrelated reused PID."""
+
+    path = _tray_instance_path(layout)
+    process, error, stale = _inspect_tray_process(layout)
+    if error:
+        return False, error
+    if process is None:
+        if stale:
+            path.unlink(missing_ok=True)
+        return False, ""
 
     try:
         process.terminate()
