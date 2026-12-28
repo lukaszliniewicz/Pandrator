@@ -1,6 +1,18 @@
+"""ASS subtitle writer for a source track and its translation."""
+
 from __future__ import annotations
 
-from .subtitle_comparison import comparison_rows
+import re
+
+from .subtitle_comparison import _segments
+
+REFERENCE_SHORTER_SIDE = 1080
+SOURCE_FONT_SIZE = 38
+TRANSLATION_FONT_SIZE = 46
+SOURCE_SIDE_MARGIN = 80
+TRANSLATION_MARGIN_V = 52
+LINE_HEIGHT = 49
+_MARKUP = re.compile(r"<(/?)([A-Za-z\d][^>]*)>")
 
 
 def _ass_time(ms: int) -> str:
@@ -11,36 +23,110 @@ def _ass_time(ms: int) -> str:
     return f"{hours}:{minutes:02}:{seconds:02}.{cs:02}"
 
 
-def _escape(text: str) -> str:
-    return str(text or "").replace("{", r"\{").replace("}", r"\}").replace("\n", r"\N")
+def _escape_text(text: str) -> str:
+    return (
+        str(text or "")
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .replace("{", r"\{")
+        .replace("}", r"\}")
+        .replace("\n", r"\N")
+    )
 
 
-def write_bilingual_ass(source_srt: str, translated_srt: str, output_path: str) -> str:
-    rows = comparison_rows({"source": source_srt, "translated": translated_srt})
-    header = """[Script Info]
-ScriptType: v4.00+
-PlayResX: 1920
-PlayResY: 1080
-WrapStyle: 2
+_KNOWN_MARKS = frozenset(
+    {"b", "br", "c", "font", "i", "lang", "rt", "ruby", "s", "span", "strike", "u", "v"}
+)
+_WEBVTT_TIME = re.compile(r"[\d:.]+")
 
-[V4+ Styles]
-Format: Name,Fontname,Fontsize,PrimaryColour,OutlineColour,BackColour,Bold,Italic,Alignment,MarginL,MarginR,MarginV,Outline,Shadow
-Style: Source,Arial,38,&H00FFFFFF,&H00000000,&H70000000,0,0,2,80,80,112,2,0
-Style: Translation,Arial,46,&H0000FFFF,&H00000000,&H70000000,-1,0,2,80,80,52,2,0
 
-[Events]
-Format: Layer,Start,End,Style,Text
-"""
+def _ass_markup(text: str) -> str:
+    """Turn the marks of SRT and WebVTT into ASS ones, or drop them.
+
+    Anything else in angle brackets is what the caption says.
+    """
+
+    parts: list[str] = []
+    last = 0
+    for match in _MARKUP.finditer(text):
+        closing = bool(match.group(1))
+        name = re.split(r"[\s./]", match.group(2).strip(), maxsplit=1)[0].lower()
+        if name not in _KNOWN_MARKS and not _WEBVTT_TIME.fullmatch(match.group(2)):
+            continue
+        parts.append(_escape_text(text[last : match.start()]))
+        if name in {"i", "b", "u"}:
+            parts.append(f"{{\\{name}{0 if closing else 1}}}")
+        elif name == "br":
+            parts.append("\\N")
+        last = match.end()
+    parts.append(_escape_text(text[last:]))
+    return "".join(parts)
+
+
+def _scale(value: int, shorter_side: int, *, minimum: int = 1) -> int:
+    return max(minimum, round(value * shorter_side / REFERENCE_SHORTER_SIDE))
+
+
+def write_bilingual_ass(
+    source_srt: str,
+    translated_srt: str,
+    output_path: str,
+    *,
+    frame_width: int = 1920,
+    frame_height: int = 1080,
+    max_lines: int = 2,
+) -> str:
+    width = max(1, int(frame_width))
+    height = max(1, int(frame_height))
+    shorter_side = min(width, height)
+    source_size = _scale(SOURCE_FONT_SIZE, shorter_side, minimum=8)
+    translation_size = _scale(TRANSLATION_FONT_SIZE, shorter_side, minimum=8)
+    side_margin = _scale(SOURCE_SIDE_MARGIN, shorter_side, minimum=4)
+    translation_margin = _scale(TRANSLATION_MARGIN_V, shorter_side, minimum=4)
+    line_height = _scale(LINE_HEIGHT, shorter_side, minimum=4)
+    source_margin = translation_margin + max(1, int(max_lines)) * line_height
+    header = (
+        "[Script Info]\n"
+        "ScriptType: v4.00+\n"
+        f"PlayResX: {width}\n"
+        f"PlayResY: {height}\n"
+        "WrapStyle: 0\n"
+        "\n"
+        "[V4+ Styles]\n"
+        "Format: Name,Fontname,Fontsize,PrimaryColour,OutlineColour,BackColour,"
+        "Bold,Italic,Alignment,MarginL,MarginR,MarginV,Outline,Shadow\n"
+        f"Style: Source,Arial,{source_size},&H00FFFFFF,&H00000000,&H70000000,"
+        f"0,0,2,{side_margin},{side_margin},{source_margin},2,0\n"
+        f"Style: Translation,Arial,{translation_size},&H0000FFFF,&H00000000,"
+        f"&H70000000,-1,0,2,{side_margin},{side_margin},{translation_margin},2,0\n"
+        "\n"
+        "[Events]\n"
+        "Format: Layer,Start,End,Style,Text\n"
+    )
+    events: list[tuple[int, int, int, str, str]] = []
+    for layer, style, path in (
+        (0, "Source", source_srt),
+        (1, "Translation", translated_srt),
+    ):
+        for segment in _segments(path):
+            raw_text = str(segment.text or "")
+            if not raw_text.strip():
+                continue
+            events.append(
+                (
+                    int(segment.start_ms),
+                    int(segment.end_ms),
+                    layer,
+                    style,
+                    _ass_markup(raw_text),
+                )
+            )
+    events.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
     lines = [header]
-    for row in rows:
-        start = _ass_time(row["start_ms"])
-        end = _ass_time(row["end_ms"])
-        source = _escape(row.get("source", ""))
-        translation = _escape(row.get("translated", ""))
-        if source:
-            lines.append(f"Dialogue: 0,{start},{end},Source,{source}\n")
-        if translation:
-            lines.append(f"Dialogue: 1,{start},{end},Translation,{translation}\n")
+    for start_ms, end_ms, layer, style, text in events:
+        lines.append(
+            f"Dialogue: {layer},{_ass_time(start_ms)},{_ass_time(end_ms)},{style},{text}\n"
+        )
     with open(output_path, "w", encoding="utf-8-sig") as handle:
         handle.write("".join(lines))
     return output_path

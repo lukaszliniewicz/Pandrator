@@ -76,6 +76,8 @@ def probe(executable: Path, *, timeout: float = _PROBE_TIMEOUT_SECONDS) -> CliPr
             [str(executable), "--version"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             check=False,
         )

@@ -1590,6 +1590,8 @@ def media_has_audio_stream(
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=MEDIA_PROBE_TIMEOUT_SECONDS,
     )
     return bool(str(getattr(result, "stdout", "") or "").strip())
@@ -1597,7 +1599,14 @@ def media_has_audio_stream(
 
 def _run_ffmpeg(command: list[str], *, run_func: Callable[..., Any]) -> Any:
     logger.info("Running FFmpeg command: %s", " ".join(command))
-    return run_func(command, check=True, capture_output=True, text=True)
+    return run_func(
+        command,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
 
 
 def mix_audio_tracks_with_result(

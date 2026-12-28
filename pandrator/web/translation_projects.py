@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pandrator.logic.dubbing.languages import translation_language_conflict
 from pandrator.runtime import DataPaths
 
 from .artifacts import sha256_file
@@ -523,7 +524,10 @@ def get_session_project(
                     blocked_reason = blocked_reason or str(error)
                 else:
                     checkpoint_id = candidate.id
-                    if source_language in setup.target_languages:
+                    if any(
+                        translation_language_conflict(source_language, target)
+                        for target in setup.target_languages
+                    ):
                         blocked_reason = "A planned target repeats the source language."
                     else:
                         state = "ready"
@@ -569,7 +573,11 @@ def _normalize_branch_targets(
     requested: set[str] = set()
     for target in targets:
         language = canonical_language(target["target_language"])
-        if language == source_language or language in existing or language in requested:
+        if (
+            translation_language_conflict(source_language, language)
+            or language in existing
+            or language in requested
+        ):
             raise TranslationProjectConflict("A target repeats the source or an existing language.")
         requested.add(language)
         title = str(target.get("name") or "").strip() or f"{source.name} — {language}"
@@ -615,8 +623,12 @@ def _validate_new_project(
     setup = read_setup(db, source_session_id) if create_planned_branches else None
     if create_planned_branches and setup is None:
         raise ValueError("Save multilingual setup before creating planned branches.")
-    if setup is not None and language in setup.target_languages:
-        raise ValueError("A planned target repeats the source language.")
+    if setup is not None:
+        if any(
+            translation_language_conflict(language, target)
+            for target in setup.target_languages
+        ):
+            raise ValueError("A planned target repeats the source language.")
     title = str(name or "").strip() or f"{source.name} translations"
     if len(title) > 255:
         raise ValueError("A project name cannot exceed 255 characters.")

@@ -245,9 +245,12 @@ class AgenticRunStore:
             )
         )
         if step is not None and step.input_hash not in {None, input_hash}:
-            raise ValueError(
-                f"Checkpoint input drifted for unit '{unit_key}'; refusing unsafe reuse."
-            )
+            if phase != "web_research" or step.phase != "web_research":
+                raise ValueError(
+                    f"Checkpoint input drifted for unit '{unit_key}'; refusing unsafe reuse."
+                )
+            step.input_hash = input_hash
+            step.phase = phase
         if step is None:
             step = AgentStep(
                 agent_run_id=run_id,

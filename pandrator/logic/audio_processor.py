@@ -109,6 +109,8 @@ def save_output(
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=media_work_timeout_seconds(current_time_ms / 1000),
         )
         
@@ -289,6 +291,8 @@ def _add_chapters_to_m4b(
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=media_work_timeout_seconds(total_duration_sec),
         )
         os.replace(temp_output_path, file_path)

@@ -16,6 +16,11 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, load_only
 
+from pandrator.logic.dubbing.languages import (
+    require_distinct_translation_languages,
+    translation_source_language_from_settings,
+)
+
 from .access.contracts import AccessContext, AccessDenied, ProjectAction
 from .access.session_policy import require_session_access
 from .accounts.execution_actor import UserActor, actor_from_principal, execution_actor_scope
@@ -2203,6 +2208,27 @@ class WorkflowExecutionPlanService:
                     mismatched_stages=mismatched_stages,
                     stage_freshness=stage_freshness,
                     upstream_reruns=upstream_reruns,
+                )
+            if any(
+                step.get("stage") == "translate" and _step_will_run(step)
+                for step in steps
+            ):
+                translate_settings = (
+                    (resolved.payload.get("stage_settings") or {}).get("translate")
+                    or {}
+                )
+                with self.database.session() as db_session:
+                    record = db_session.get(SessionRecord, session_id)
+                require_distinct_translation_languages(
+                    translation_source_language_from_settings(
+                        translate_settings,
+                        record.source_language if record is not None else "",
+                    ),
+                    str(
+                        translate_settings.get("target_language")
+                        or (record.target_language if record is not None else "")
+                        or ""
+                    ),
                 )
             unusable_reuse = sorted(
                 stage

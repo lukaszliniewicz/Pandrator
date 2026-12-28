@@ -9,6 +9,8 @@ from typing import Any, Protocol
 from flask import Request, Response
 from sqlalchemy.orm import Session
 
+from pandrator.logic.dubbing.languages import TranslationLanguageConflict
+
 from .access.contracts import AccessContext, ProjectAction
 from .access.session_policy import require_session_access
 from .accounts.execution_actor import execution_actor_scope
@@ -266,6 +268,8 @@ def register_workflow_session_routes(
             )
         except SpeechVoiceNotChosen as error:
             return error_response(error.code, str(error), 409, error.details)
+        except TranslationLanguageConflict as error:
+            return error_response("validation_error", str(error), 422)
         except ValueError as error:
             return error_response("stage_unavailable", str(error), 409)
         return context.jsonify(context.job_payload(job)), 202

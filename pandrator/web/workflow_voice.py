@@ -427,6 +427,8 @@ def normalize_voice_recording(
                     check=True,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=media_work_timeout_seconds(None),
                 )
             if cancel_event.is_set():
@@ -500,6 +502,8 @@ def normalize_voice_recording(
                 check=True,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=media_work_timeout_seconds(None),
             )
         if cancel_event.is_set():

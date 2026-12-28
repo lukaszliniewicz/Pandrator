@@ -192,6 +192,8 @@ def _run_probe(
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=_PROBE_TIMEOUT,
         )
     except subprocess.TimeoutExpired as error:

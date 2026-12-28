@@ -80,6 +80,8 @@ def probe_soundtrack_media(
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=30,
     )
     data = json.loads(result.stdout)
@@ -213,7 +215,12 @@ def run_audio_command(
     if before_io is not None:
         before_io()
     with subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     ) as process:
         while True:
             try:

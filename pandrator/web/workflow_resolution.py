@@ -10,6 +10,10 @@ from typing import Any, Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pandrator.logic.dubbing.languages import (
+    require_distinct_translation_languages,
+    translation_source_language_from_settings,
+)
 from pandrator.logic.tts_service_identity import normalize_service_id
 
 from .database import Database
@@ -354,6 +358,11 @@ def resolve_workflow_stage_in_session(
     record = session.get(SessionRecord, session_id)
     if record is None:
         raise KeyError(session_id)
+    if stage_key == "translate":
+        require_distinct_translation_languages(
+            translation_source_language_from_settings(flattened, record.source_language),
+            str(flattened.get("target_language") or record.target_language or ""),
+        )
     if stage_key == "export" and record.workflow_kind == "audiobook" and flattened.get("export_mode") in {"video_book", "subtitles"}:
         from .settings_policy import BUILTIN_DEFAULTS, stable_hash, validate_output_settings
 

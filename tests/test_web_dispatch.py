@@ -1091,6 +1091,24 @@ class DispatchWebTests(unittest.TestCase):
                 session.get(SessionStageSelection, (session_id, "correct"))
             )
 
+    def test_translation_dispatch_refuses_a_target_equal_to_its_source(self):
+        session_id, transcription_id = self._source(target_language="en")
+        response = self.client.post(
+            f"/api/v1/sessions/{session_id}/dispatch-runs",
+            json={
+                "kind": "translation",
+                "source_artifact_id": transcription_id,
+                "target_language": "en",
+            },
+            headers=self._headers(),
+        )
+        assert response.status_code == 422, response.get_json()
+        error = response.get_json()["error"]
+        assert error["code"] == "validation_error"
+        assert "Choose a different target language" in error["message"]
+        with self.extension["database"].session() as session:
+            assert list(session.scalars(select(DispatchRun))) == []
+
     def test_correction_of_translation_rejects_language_relabeling(self):
         session_id, transcription_id = self._source(target_language="de")
         translation_id = self._stage_artifact(
