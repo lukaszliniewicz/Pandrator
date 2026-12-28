@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { resolve } from 'node:path';
 import type { AudioCppModelInfo } from '../src/lib/audio-cpp-catalogue';
@@ -197,24 +198,21 @@ async function installManagerFixture(page: Page) {
       path: resolve(managerStatic, 'styles.css')
     })
   );
-  await page.route('**/recovery/app.js', (route) =>
-    route.fulfill({
-      contentType: 'text/javascript',
-      path: resolve(managerStatic, 'app.js')
-    })
-  );
-  await page.route('**/recovery/model-groups.js', (route) =>
-    route.fulfill({
-      contentType: 'text/javascript',
-      path: resolve(managerStatic, 'model-groups.js')
-    })
-  );
-  await page.route('**/recovery/models.js', (route) =>
-    route.fulfill({
-      contentType: 'text/javascript',
-      path: resolve(managerStatic, 'models.js')
-    })
-  );
+  for (const script of [
+    'app.js',
+    'model-groups.js',
+    'models.js',
+    'operations.js',
+    'request.js',
+    'store.js'
+  ]) {
+    await page.route(`**/recovery/${script}`, (route) =>
+      route.fulfill({
+        contentType: 'text/javascript',
+        path: resolve(managerStatic, script)
+      })
+    );
+  }
   await page.route('**/v1/**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -551,14 +549,24 @@ test('audio.cpp needs a model of its own before a plan is offered', async ({
   await page.goto('/recovery');
   await expect(page.locator('[data-component-id="crispasr"]')).toBeAttached();
   const ready = (models: string[]) =>
-    page.evaluate(`(() => {
+    page.evaluate(async (selectedModels) => {
+      const load = (name: string) => import(`/recovery/${name}`);
+      const [app, modelsModule, store] = await Promise.all([
+        load('app.js'),
+        load('models.js'),
+        load('store.js')
+      ]);
       for (const id of ['audio_cpp', 'crispasr'])
-        controlsFor(
-          snapshot.components.find((item) => item.definition.id === id)
+        app.controlsFor(
+          store.snapshot.components.find(
+            (item: { definition: { id: string } }) =>
+              item.definition.id === id
+          )
         ).selected = true;
-      controlsFor(audioComponent()).options.models = ${JSON.stringify(models)};
-      return pendingSelection().ready;
-    })()`);
+      app.controlsFor(modelsModule.audioComponent()).options.models =
+        selectedModels;
+      return app.pendingSelection().ready;
+    }, models);
   expect(await ready([])).toBe(false);
   expect(await ready(['kokoro_82m_q8_0'])).toBe(true);
 });
@@ -582,10 +590,15 @@ test('clearing a model clears every version of it', async ({ page }) => {
   );
   await page.goto('/recovery');
   await expect(page.locator('#model-rows')).toContainText('KittenTTS 2');
-  const left = await page.evaluate(`(() => {
-    setModelSelected('kitten_tts2_q8_0', false);
-    return controlsFor(audioComponent()).options.models;
-  })()`);
+  const left = await page.evaluate(async () => {
+    const load = (name: string) => import(`/recovery/${name}`);
+    const [app, modelsModule] = await Promise.all([
+      load('app.js'),
+      load('models.js')
+    ]);
+    modelsModule.setModelSelected('kitten_tts2_q8_0', false);
+    return app.controlsFor(modelsModule.audioComponent()).options.models;
+  });
   expect(left).toEqual(['kokoro_82m_q8_0']);
 });
 
@@ -639,9 +652,11 @@ test('a first installation says which extra it went on without', async ({
   await expect(page.locator('[data-component-id="kokoro"]')).toBeAttached();
 
   // As if this page had started that installation.
-  await page.evaluate(
-    `pendingInstallOperationId = '${operation.id}'; void finishPendingInstall()`
-  );
+  await page.evaluate(async (operationId) => {
+    const load = (name: string) => import(`/recovery/${name}`);
+    const app = await load('app.js');
+    void app.finishPendingInstall(operationId);
+  }, operation.id);
   const message = page.locator('#message');
   await expect(message).toContainText('Starting Pandrator.');
   await expect(message).toContainText('Pandrator is installed and running.');
@@ -752,12 +767,24 @@ test('the page says what happens when Pandrator is removed', async ({
   await expect(failure).toContainText('Pandrator was not uninstalled');
   await expect(failure).toContainText('Another program is using a file');
 
-  await page.evaluate(`showPlan({
-    id: 'plan', digest: 'digest', kind: 'uninstall',
-    tasks: [{ id: 'stop', label: 'Stop' }], warnings: [], confirmations: [],
-    estimated_download_bytes: 0, estimated_disk_bytes: 0,
-    impacts: { uninstall: { purge_data: false } }
-  }, 'Uninstall Pandrator')`);
+  await page.evaluate(async () => {
+    const load = (name: string) => import(`/recovery/${name}`);
+    const app = await load('app.js');
+    app.showPlan(
+      {
+        id: 'plan',
+        digest: 'digest',
+        kind: 'uninstall',
+        tasks: [{ id: 'stop', label: 'Stop' }],
+        warnings: [],
+        confirmations: [],
+        estimated_download_bytes: 0,
+        estimated_disk_bytes: 0,
+        impacts: { uninstall: { purge_data: false } }
+      },
+      'Uninstall Pandrator'
+    );
+  });
   await page
     .locator('#plan-dialog')
     .getByRole('button', { name: 'Uninstall Pandrator' })
@@ -1505,3 +1532,27 @@ for (const width of [1280, 390]) {
     expect(errors).toEqual([]);
   });
 }
+
+test('the Manager page has no serious or critical accessibility violations', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  await page.goto('/recovery');
+  await expect(page.locator('#manager-health-text')).toHaveText(
+    'Manager ready'
+  );
+  const result = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  const blocking = result.violations
+    .filter((violation) =>
+      ['serious', 'critical'].includes(violation.impact ?? '')
+    )
+    .map((violation) => ({
+      id: violation.id,
+      impact: violation.impact,
+      description: violation.description,
+      targets: violation.nodes.map((node) => node.target.join(' '))
+    }));
+  expect(blocking).toEqual([]);
+});

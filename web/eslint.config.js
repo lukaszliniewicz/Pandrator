@@ -12,6 +12,7 @@ export default tseslint.config(
       'node_modules/**',
       'playwright-report/**',
       'src/lib/api.generated.ts',
+      'pandrator_manager/recovery_ui/static/model-groups.js',
       'test-results/**'
     ]
   },
@@ -94,5 +95,27 @@ export default tseslint.config(
       // ES module imports may shadow Node globals; duplicate local names still fail.
       'no-redeclare': ['error', { builtinGlobals: false }]
     }
+  },
+  {
+    files: ['pandrator_manager/recovery_ui/static/*.js'],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      globals: {
+        ...globals.browser,
+        ...globals.es2024
+      }
+    },
+    rules: {
+      'no-unused-vars': [
+        'error',
+        {
+          argsIgnorePattern: '^_',
+          caughtErrorsIgnorePattern: '^_',
+          varsIgnorePattern: '^_'
+        }
+      ]
+    }
   }
+
 );

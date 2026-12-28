@@ -108,7 +108,16 @@ def _self_check() -> dict:
 
     del create_api, run_daemon, run_uninstall_handoff
     static = Path(str(recovery_package)).resolve().parent / "static"
-    needed = ("index.html", "app.js", "models.js", "model-groups.js", "styles.css")
+    needed = (
+        "index.html",
+        "app.js",
+        "models.js",
+        "model-groups.js",
+        "request.js",
+        "store.js",
+        "operations.js",
+        "styles.css",
+    )
     assets = tuple(name for name in needed if (static / name).is_file())
     ca_bundle = select_ca_bundle()
     return {

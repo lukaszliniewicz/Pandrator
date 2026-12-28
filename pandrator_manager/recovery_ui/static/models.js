@@ -1,8 +1,24 @@
-"use strict";
-
 // The model list: what this computer can run and what to install. The rules
 // (verdicts, filters, versions) are shared with Pandrator's web app and come
 // from web/src/lib/model-chooser.ts through model-groups.js.
+
+import {
+  byId,
+  bytes,
+  clear,
+  controlsFor,
+  installedModels,
+  makeButton,
+  renderGuidedSetup,
+  selectable,
+  selectionChanged,
+  showMessage,
+  text,
+  updateComponentCard,
+  updateSelectionSummary,
+} from "./app.js";
+import { runtimeState, snapshot } from "./store.js";
+
 
 const modelFilters = {
   purpose: "voices",
@@ -14,11 +30,12 @@ const modelFilters = {
 const FIRST_ROWS = 12;
 const CHOSEN_MEMORY_KEY = "pandrator-manager.graphics-memory";
 const modelRowNodes = new Map();
+/** @type {{key: string, rows: any[]}} */
 let modelRowsCache = { key: "", rows: [] };
 let showEveryRow = false;
 let modelListReady = false;
 
-function audioComponent() {
+export function audioComponent() {
   return snapshot.components.find((item) => item.definition.id === "audio_cpp");
 }
 
@@ -27,11 +44,11 @@ function chooserRows() {
   // The catalogue changes with the Manager only, but every poll brings a copy.
   const key = `${snapshot.status?.manager_version}:${models.length}`;
   if (modelRowsCache.key !== key)
-    modelRowsCache = { key, rows: PandratorModelGroups.modelRows(models) };
+    modelRowsCache = { key, rows: globalThis.PandratorModelGroups.modelRows(models) };
   return modelRowsCache.rows;
 }
 
-function rowOf(modelId) {
+export function rowOf(modelId) {
   return chooserRows().find((row) =>
     row.versions.some((version) => version.id === modelId),
   );
@@ -95,9 +112,9 @@ function computerForVerdicts() {
   };
 }
 
-function modelVerdict(modelId) {
+export function modelVerdict(modelId) {
   const version = rowOf(modelId)?.versions.find((item) => item.id === modelId);
-  return PandratorModelGroups.verdictFor(
+  return globalThis.PandratorModelGroups.verdictFor(
     version?.measured,
     computerForVerdicts(),
     snapshot.measurements?.graphics_card,
@@ -144,9 +161,9 @@ function chooseComputer(value) {
   renderGuidedSetup();
 }
 
-function setModelSelected(modelId, selected) {
+export function setModelSelected(modelId, selected) {
   const component = audioComponent();
-  if (!component || activeOperation) return;
+  if (!component || runtimeState.activeOperation) return;
   const state = controlsFor(component);
   const row = rowOf(modelId);
   const versions = new Set((row?.versions || []).map((item) => item.id));
@@ -154,7 +171,7 @@ function setModelSelected(modelId, selected) {
   // A row stands for all versions of its model, of which one is selected.
   const others = (state.options.models || []).filter((id) => !versions.has(id));
   state.options.models = selected ? [...others, modelId] : others;
-  setupGoal = "manual";
+  runtimeState.setupGoal = "manual";
   if (selectable(component))
     selectionChanged(component, state.options.models.length > 0);
   else {
@@ -180,7 +197,7 @@ function languageList(row, limit) {
 }
 
 function buildModelRow({ row, version, verdict }) {
-  const { licencePhrase, purposePhrase } = PandratorModelGroups;
+  const { licencePhrase, purposePhrase } = globalThis.PandratorModelGroups;
   const node = document.createElement("li");
   node.className = "model-item";
   const label = document.createElement("label");
@@ -307,7 +324,7 @@ function updateModelRow(nodes, { row, version, verdict }) {
   const fit = chosen === version ? verdict : modelVerdict(chosen.id);
   nodes.versionId = chosen.id;
   nodes.checkbox.checked = selected.has(chosen.id);
-  nodes.checkbox.disabled = Boolean(activeOperation);
+  nodes.checkbox.disabled = Boolean(runtimeState.activeOperation);
   const present = row.versions.some((item) => installed.has(item.id));
   const wanted = row.versions.some((item) => selected.has(item.id));
   nodes.mark.textContent = present
@@ -322,7 +339,7 @@ function updateModelRow(nodes, { row, version, verdict }) {
   nodes.fit.className = `model-fit ${fit.level}`;
   nodes.fitText.textContent = fit.text;
   nodes.fitDetail.textContent = fit.detail;
-  nodes.caution.textContent = PandratorModelGroups.cautionFor(
+  nodes.caution.textContent = globalThis.PandratorModelGroups.cautionFor(
     chosen.measured,
     modelFilters.language,
   );
@@ -340,7 +357,7 @@ function updateModelRow(nodes, { row, version, verdict }) {
 
 /** The filters as the end of a sentence: " for cloning a voice in Polish". */
 function describeFilters() {
-  const purpose = PandratorModelGroups.PURPOSES.find(
+  const purpose = globalThis.PandratorModelGroups.PURPOSES.find(
     (item) => item.id === modelFilters.purpose,
   );
   const language = byId("model-language").selectedOptions[0];
@@ -392,7 +409,7 @@ function renderModelCount(result) {
 
 function fillLanguages() {
   const select = byId("model-language");
-  const languages = PandratorModelGroups.chooserLanguages(
+  const languages = globalThis.PandratorModelGroups.chooserLanguages(
     chooserRows(),
     navigator.languages || [],
   );
@@ -408,7 +425,7 @@ function prepareModelList() {
   if (modelListReady) return;
   modelListReady = true;
   const purpose = byId("model-purpose");
-  for (const option of PandratorModelGroups.PURPOSES)
+  for (const option of globalThis.PandratorModelGroups.PURPOSES)
     purpose.append(new Option(option.label, option.id));
   purpose.value = modelFilters.purpose;
   const bind = (id, event, apply) =>
@@ -437,7 +454,7 @@ function prepareModelList() {
   );
 }
 
-function renderModelList() {
+export function renderModelList() {
   const component = audioComponent();
   byId("models-panel").classList.toggle("hidden", !component);
   if (!component) return;
@@ -449,7 +466,7 @@ function renderModelList() {
     ...installedModels(component),
     ...(state.options.models || []),
   ]);
-  const result = PandratorModelGroups.chooseModels(
+  const result = globalThis.PandratorModelGroups.chooseModels(
     chooserRows(),
     modelFilters,
     computerForVerdicts(),
@@ -484,13 +501,13 @@ function renderModelList() {
 }
 
 /** The list opens for what the person said they want to do. */
-function showModelsFor(goal) {
+export function showModelsFor(goal) {
   modelFilters.purpose = goal === "clone" ? "clone" : "voices";
   if (modelListReady) byId("model-purpose").value = modelFilters.purpose;
 }
 
 /** Model names with sizes for a selection, as "A · 190 MB + B · 2.6 GB". */
-function namedModels(ids) {
+export function namedModels(ids) {
   return ids
     .map((id) => {
       const row = rowOf(id);
@@ -498,4 +515,9 @@ function namedModels(ids) {
       return `${row?.name || id}${version?.bytes ? ` · ${bytes(version.bytes)}` : ""}`;
     })
     .join(", ");
+}
+
+export function showAllModels() {
+  showEveryRow = true;
+  renderModelList();
 }

@@ -15,7 +15,10 @@ async function fixture(page: Page) {
     ['/styles.css', 'text/css'],
     ['/app.js', 'text/javascript'],
     ['/model-groups.js', 'text/javascript'],
-    ['/models.js', 'text/javascript']
+    ['/models.js', 'text/javascript'],
+    ['/operations.js', 'text/javascript'],
+    ['/request.js', 'text/javascript'],
+    ['/store.js', 'text/javascript']
   ]) {
     await page.route(`**/recovery${suffix}`, (route) =>
       route.fulfill({
