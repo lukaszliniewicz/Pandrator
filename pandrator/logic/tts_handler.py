@@ -3003,6 +3003,8 @@ def _request_openai_compatible_audio(
     request_session: requests.Session | None = None,
     _timing_sink: dict | None = None,
     _endpoint: dict[str, object] | None = None,
+    single_request: bool = False,
+    stream: bool = False,
 ) -> requests.Response:
     if _endpoint is None:
         endpoint, error = resolve_openai_audio_endpoint(tts_settings)
@@ -3012,16 +3014,24 @@ def _request_openai_compatible_audio(
         endpoint = _endpoint
     _validate_openai_compatible_endpoint(endpoint)
 
+    def request_options(payload: dict) -> _native_speech_http.SpeechCandidatePostOptions:
+        options: _native_speech_http.SpeechCandidatePostOptions = {
+            "headers": _configured_endpoint_auth_headers(endpoint),
+            "json": payload,
+            "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
+        }
+        if stream:
+            options["stream"] = True
+        if single_request:
+            options["allow_redirects"] = False
+        return options
+
     if _normalize_custom_adapter(endpoint.get("adapter")) == AUDIO_CPP_ADAPTER:
         payload = _build_audio_cpp_audio_payload(text, tts_settings, endpoint)
         speech_path = str(endpoint.get("speech_path") or "/v1/audio/speech")
         return _native_speech_http.post_prepared_speech(
             lambda: _configured_endpoint_url(str(endpoint["base_url"]), speech_path),
-            request_options=lambda: {
-                "headers": _configured_endpoint_auth_headers(endpoint),
-                "json": payload,
-                "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
-            },
+            request_options=lambda: request_options(payload),
             request_session=request_session,
         )
 
@@ -3071,11 +3081,7 @@ def _request_openai_compatible_audio(
             )
         return _native_speech_http.post_prepared_speech(
             lambda: _configured_endpoint_url(str(endpoint["base_url"]), speech_path),
-            request_options=lambda: {
-                "headers": _configured_endpoint_auth_headers(endpoint),
-                "json": payload,
-                "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
-            },
+            request_options=lambda: request_options(payload),
         )
 
     payload = _build_openai_compatible_audio_payload(text, tts_settings, endpoint)
@@ -3094,17 +3100,19 @@ def _request_openai_compatible_audio(
             payload, endpoint, request_session=request_session
         )
 
+    urls = _configured_openai_urls(
+        endpoint,
+        "speech_path",
+        _openai_audio_speech_urls(str(endpoint["base_url"])),
+    )
+    if single_request:
+        return _native_speech_http.post_prepared_speech(
+            lambda: urls[0],
+            request_options=lambda: request_options(payload),
+        )
     return _native_speech_http.post_speech_candidates(
-        _configured_openai_urls(
-            endpoint,
-            "speech_path",
-            _openai_audio_speech_urls(str(endpoint["base_url"])),
-        ),
-        request_options=lambda: {
-            "headers": _configured_endpoint_auth_headers(endpoint),
-            "json": payload,
-            "timeout": request_timeout(TTS_GENERATION_TIMEOUT_SECONDS),
-        },
+        urls,
+        request_options=lambda: request_options(payload),
         should_try_next=lambda status: _should_try_next_openai_candidate(status),
         no_endpoint_message=f"No speech endpoint could be resolved for '{endpoint['name']}'.",
     )
@@ -4191,7 +4199,7 @@ def text_to_audio(
                     tts_settings,
                     request_session=request_session,
                     _endpoint=resolved_openai_endpoint,
-                    **({"_timing_sink": _timing_sink} if _timing_sink is not None else {}),
+                    _timing_sink=_timing_sink,
                 )
             elif str(service).strip().lower() in {
                 ELEVENLABS_SERVICE.lower(),

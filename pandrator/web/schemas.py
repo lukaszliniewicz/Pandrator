@@ -997,6 +997,19 @@ class TtsEndpointDiscoveryRequest(StrictModel):
     api_key: str | None = Field(default=None, max_length=65536)
 
 
+class TtsDiscoverSampleRequest(StrictModel):
+    base_url: str = Field(min_length=8, max_length=2048)
+    api_key: str | None = Field(default=None, max_length=65536)
+    speech_path: str = Field(min_length=1, max_length=2048)
+    adapter: Literal["openai_compatible", "generic_json"]
+    provider: str = Field(min_length=1, max_length=64)
+    request_fields: dict[str, str] = Field(default_factory=dict)
+    request_defaults: dict[str, Any] = Field(default_factory=dict)
+    model: str = Field(default="", max_length=300)
+    voice: str = Field(default="", max_length=300)
+    text: str = Field(min_length=1, max_length=300)
+
+
 class TtsVoicePreviewRequest(StrictModel):
     text: str = Field(min_length=1, max_length=1000)
     model: str = Field(default="", max_length=300)
@@ -2126,6 +2139,7 @@ SCHEMA_MODELS = {
         OutputAssemblyCreateRequest,
         OutputMixPreviewRequest,
         TtsEndpointDiscoveryRequest,
+        TtsDiscoverSampleRequest,
         AgentRunCreateRequest,
         DispatchRunCreateRequest,
         DispatchRunTerminationRequest,

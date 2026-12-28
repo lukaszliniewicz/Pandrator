@@ -316,17 +316,6 @@ export const managerApi = {
     })
 };
 
-type SpeechSampleRequest = ApiSchema<'TtsEndpointDiscoveryRequest'> &
-  Pick<
-    TtsService,
-    'speech_path' | 'adapter' | 'provider' | 'request_defaults'
-  > & {
-    request_fields?: Record<string, unknown>;
-    model: string;
-    voice: string;
-    text: string;
-  };
-
 export const speechServiceApi = {
   catalogue: (refresh = false, scope?: SpeechCatalogueScope) =>
     fetchTtsCatalogue<TtsCatalogue>(refresh, scope),
@@ -343,7 +332,7 @@ export const speechServiceApi = {
     ),
   /** Speech from a service that is not saved yet. */
   discoverySample: async (
-    body: SpeechSampleRequest,
+    body: ApiSchema<'TtsDiscoverSampleRequest'>,
     workspaceId?: string
   ): Promise<Blob> =>
     (

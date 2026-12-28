@@ -341,6 +341,7 @@ def test_global_and_future_operations_fail_closed(case: Case, manager) -> None:
         ("/api/v1/sources", "GET", {}),
         ("/api/v1/services/tts/refresh", "POST", {}),
         ("/api/v1/services/tts/discover", "POST", {}),
+        ("/api/v1/services/tts/discover/sample", "POST", {}),
         ("/api/v1/projects", "POST", {}),
         ("/api/v1/sessions", "POST", {}),
         ("/api/v1/jobs", "POST", {}),

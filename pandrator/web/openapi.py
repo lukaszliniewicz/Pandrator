@@ -3123,6 +3123,54 @@ def build_openapi_document() -> dict:
                     "TtsEndpointDiscoveryRequest",
                 )
             },
+            "/api/v1/services/tts/discover/sample": {
+                "post": {
+                    "operationId": "ttsServiceDiscoverSample",
+                    "description": (
+                        "Speak a trial sentence through a discovered custom speech service "
+                        "without saving it."
+                    ),
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/TtsDiscoverSampleRequest"
+                                }
+                            }
+                        },
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "Speech sample audio",
+                            "content": {
+                                media_type: {
+                                    "schema": {"type": "string", "format": "binary"}
+                                }
+                                for media_type in (
+                                    "audio/wav",
+                                    "audio/mpeg",
+                                    "audio/ogg",
+                                    "audio/flac",
+                                )
+                            },
+                        },
+                        "403": {
+                            "description": (
+                                "Current Administrator, workspace authority and all "
+                                "scopes required"
+                            )
+                        },
+                        "422": {"description": "Invalid sample request"},
+                        "502": {
+                            "description": (
+                                "speech_sample_failed: the service refused the sample "
+                                "or returned no audio"
+                            )
+                        },
+                    },
+                }
+            },
             "/api/v1/services/tts/{serviceId}/preview": {
                 "post": operation(
                     "previewTtsVoice",
