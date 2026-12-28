@@ -115,7 +115,7 @@ class AudioCppVoiceCatalogueCompatTests(unittest.TestCase):
         )
         self.assertNotIn("mutated-copy", AUDIO_CPP_MODEL_PRESETS["pocket_tts_english_bf16"])
 
-    def test_custom_voice_list_prevents_legacy_whole_map_refresh(self) -> None:
+    def test_stored_voice_catalogues_are_ignored_for_built_in_services(self) -> None:
         legacy_catalogues, legacy_defaults = _legacy_generated_maps()
         legacy_catalogues["qwen3_tts_1_7b_customvoice_q8_0"].append("Custom")
 
@@ -128,11 +128,8 @@ class AudioCppVoiceCatalogueCompatTests(unittest.TestCase):
         )
 
         catalogues = cast(dict[str, Any], merged["voice_catalogues"])
-        self.assertEqual(
-            legacy_catalogues["qwen3_tts_1_7b_customvoice_q8_0"],
-            catalogues["qwen3_tts_1_7b_customvoice_q8_0"],
-        )
-        self.assertEqual(75, len(catalogues["magpie_tts_q8_0"]))
+        self.assertEqual(AUDIO_CPP_MODEL_PRESETS, catalogues)
+        self.assertEqual(45, len(catalogues["magpie_tts_q8_0"]))
 
     def test_provider_then_service_config_precedence_is_preserved(self) -> None:
         legacy_catalogues, legacy_defaults = _legacy_generated_maps()
@@ -163,7 +160,7 @@ class AudioCppVoiceCatalogueCompatTests(unittest.TestCase):
         catalogues = cast(dict[str, Any], service["voice_catalogues"])
         defaults = cast(dict[str, Any], service["default_voices"])
         self.assertEqual(
-            ["service-config-voice"],
+            AUDIO_CPP_MODEL_PRESETS["kokoro_82m_q8_0"],
             catalogues["kokoro_82m_q8_0"],
         )
         self.assertEqual("", defaults["kokoro_82m_q8_0"])

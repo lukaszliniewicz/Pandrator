@@ -260,8 +260,11 @@ def test_noninitial_personal_and_team_approved_metadata(case, catalogue, monkeyp
         ):
             assert private not in text
         row = next(v for v in result["services"] if v["id"] == "openai")
-        assert row["online"] is None and row["voice_metadata"]["safe-voice"]["gender"] == "female"
+        assert row["online"] is None and "voice_metadata" not in row
         assert "request_parameters" not in text
+    from pandrator.logic.tts_provider_profiles import AUDIO_CPP_MODEL_CATALOG
+
+    canonical = next(row for row in AUDIO_CPP_MODEL_CATALOG if row["id"] == NATIVE_MODEL)
     detail = body(
         members.alice.get(
             "/api/v1/services/tts/audio_cpp",
@@ -269,7 +272,8 @@ def test_noninitial_personal_and_team_approved_metadata(case, catalogue, monkeyp
         )
     )
     model = detail["service"]["model_catalog"][0]
-    assert model["id"] == NATIVE_MODEL and model["recommended_chunk_characters"] == 1800
+    assert model["id"] == NATIVE_MODEL
+    assert model["recommended_chunk_characters"] == canonical["recommended_chunk_characters"]
     assert "PRIVATE" not in json.dumps(model) and model.get("request_parameters")
     stt = body(members.alice.get("/api/v1/services/stt", query_string={"workspace_id": wid}))
     assert stt["profiles"] == [] and stt["value"] == {} and stt["services"][0]["name"] == "TEAM STT"
@@ -937,7 +941,9 @@ def test_passive_capabilities_solo_full_detail_and_compact_need_no_refresh(case,
     assert detail["expressive_capabilities"] == expected["expressive_capabilities"]
     assert detail["generation_prompt_models"] == expected["generation_prompt_models"]
     assert detail["expressive_capabilities"][NATIVE_MODEL]["instructions"] != "none"
-    assert detail["model_catalog"][0]["recommended_chunk_characters"] == 1800
+    assert detail["model_catalog"][0]["recommended_chunk_characters"] == canonical[
+        "recommended_chunk_characters"
+    ]
     compact = body(
         case.client.get(
             "/api/v1/services/tts", query_string={"view": "compact", "service_id": "audio_cpp"}
@@ -1009,7 +1015,9 @@ def test_passive_capabilities_member_selected_detail_uses_only_canonical_models(
     assert detail["generation_prompt_models"] == expected["generation_prompt_models"]
     assert set(detail["expressive_capabilities"]) == {NATIVE_MODEL}
     assert "PRIVATE" not in json.dumps(detail["expressive_capabilities"])
-    assert detail["model_catalog"][0]["recommended_chunk_characters"] == 1800
+    assert detail["model_catalog"][0]["recommended_chunk_characters"] == canonical[
+        NATIVE_MODEL
+    ]["recommended_chunk_characters"]
     assert calls == [([NATIVE_MODEL], [NATIVE_MODEL])]
     custom = body(
         members.alice.get(
@@ -1017,7 +1025,9 @@ def test_passive_capabilities_member_selected_detail_uses_only_canonical_models(
         )
     )["service"]
     assert "expressive_capabilities" not in custom and "generation_prompt_models" not in custom
+    assert [row["id"] for row in custom["model_catalog"]] == [unknown]
     assert "request_parameters" not in custom["model_catalog"][0]
+    assert "PRIVATE" not in json.dumps(custom)
     mixed = body(
         members.alice.get(
             "/api/v1/services/tts/audio_cpp",
@@ -1094,8 +1104,19 @@ def test_summary_payload_get_is_safe_for_manager_and_member_and_bounded(
                 for model in row["model_catalog"]
             )
         else:
+            from pandrator.logic import tts_service_catalogue as logic_catalogue
+
+            fresh = {
+                service["id"]: service
+                for service in logic_catalogue.get_service_configs({})
+            }
             assert value["workspace_id"] != members.workspace_id
-            assert value["services"][0]["models"] == ["alice-home-model"]
+            row = next(v for v in value["services"] if v["id"] == "openai")
+            assert "alice-home-model" in row["models"]
+            assert set(row["models"]) == {
+                *fresh["openai"]["models"],
+                "alice-home-model",
+            }
     assert not catalogue.calls
     assert (
         members.alice.get(

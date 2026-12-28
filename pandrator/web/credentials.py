@@ -34,6 +34,7 @@ from pandrator.logic.dubbing.stt_provider_profiles import (
     list_stt_provider_profiles,
 )
 from pandrator.logic.llm_handler import refused_request_options
+from pandrator.logic.tts_service_catalogue import strip_stored_tts_service_fields
 from pandrator.runtime import DataPaths
 
 from .accounts.models import User, Workspace
@@ -1380,6 +1381,7 @@ def _prepare_tts_settings_for_storage(
         ).strip()
         if not service_id:
             raise ValueError("Every TTS provider configuration requires an ID.")
+        strip_stored_tts_service_fields(record)
         normalized_id = service_id.lower().replace("-", "_")
         current_ids.add(normalized_id)
         previous_record = previous_records.get(normalized_id, {})

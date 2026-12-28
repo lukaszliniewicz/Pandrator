@@ -255,7 +255,7 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
         self.assertEqual("casual_female", language_default_voice(defaults, "fr-CA"))
         self.assertIsNone(language_default_voice(defaults, "de-DE"))
         self.assertEqual("neutral_female", service["default_voices"][model])
-        self.assertEqual("My French narrator", service["voice_metadata"][f"{model}:fr_female"]["display_name"])
+        self.assertEqual("French · Female", service["voice_metadata"][f"{model}:fr_female"]["display_name"])
 
     def test_resolved_audio_cpp_endpoint_keeps_language_defaults_for_speech_requests(self) -> None:
         model = "kokoro_82m_q8_0"
