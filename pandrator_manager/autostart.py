@@ -53,20 +53,19 @@ def write_windows_run_value(
 
 
 def delete_windows_run_value(name: str) -> None:
+    """Remove the entry; an entry that Windows keeps is an ``OSError``."""
+
     import winreg
 
     try:
-        with winreg.CreateKeyEx(
+        with winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
             WINDOWS_RUN_KEY,
             0,
             winreg.KEY_SET_VALUE,
         ) as key:
-            try:
-                winreg.DeleteValue(key, name)
-            except FileNotFoundError:
-                pass
-    except OSError:
+            winreg.DeleteValue(key, name)
+    except FileNotFoundError:
         pass
 
 

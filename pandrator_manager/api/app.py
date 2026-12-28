@@ -922,9 +922,9 @@ def create_api(
         status = tray_autostart_status(layout)
         preference = read_start_at_login_preference(layout)
         installed = bool(status.get("installed"))
-        enabled = preference if preference is not None else installed
         return {
-            "enabled": bool(enabled),
+            # What the computer will do, also after a change that failed.
+            "enabled": installed,
             "stored": preference,
             "installed": installed,
             "supported": bool(status.get("supported", True)),
@@ -949,13 +949,20 @@ def create_api(
             layout = application.context.layout
             from ..tray_autostart import configure_tray_autostart
 
+            try:
+                configure_tray_autostart(
+                    layout,
+                    enabled=bool(payload.enabled),
+                )
+            except OSError as error:
+                raise ManagerError(
+                    "autostart_failed",
+                    f"The computer refused to change what starts at login: {error}",
+                    http_status=409,
+                ) from error
             application.store.save_setting(
                 START_AT_LOGIN_SETTING,
                 bool(payload.enabled),
-            )
-            configure_tray_autostart(
-                layout,
-                enabled=bool(payload.enabled),
             )
         return jsonify(autostart_payload())
 
@@ -998,7 +1005,7 @@ def create_api(
 
     @api.get("/v1/openapi.json")
     def openapi():
-        return jsonify(build_openapi())
+        return jsonify(build_openapi(session_cookie=session_cookie_name))
 
     @api.get("/v1/components")
     def components():
@@ -1531,12 +1538,32 @@ def create_api(
     def runtime_restart():
         return runtime_action("restart")
 
+    def busy_manager() -> ManagerError:
+        return ManagerError(
+            "maintenance_in_progress",
+            "The Manager is still working and was not stopped.",
+            http_status=409,
+        )
+
     @api.post("/v1/runtime/stop-manager")
     @partial(idempotent, lock=ending_lock)
     def stop_manager():
         if shutdown_callback is None:
             return jsonify(error={"code": "unsupported"}), 501
-        shutdown_callback()
+        only_when_idle = (request.get_json(silent=True) or {}).get("only_when_idle")
+        if only_when_idle is not True:
+            shutdown_callback()
+            return jsonify(status="manager_stopping")
+        # Operations are accepted under this lock, so none can begin in between;
+        # whoever holds it for longer is starting a program.
+        if not mutation_lock.acquire(timeout=5):
+            raise busy_manager()
+        try:
+            if application.store.list_operations(active_only=True, limit=1):
+                raise busy_manager()
+            shutdown_callback()
+        finally:
+            mutation_lock.release()
         return jsonify(status="manager_stopping")
 
     @api.post("/v1/recovery-sessions")

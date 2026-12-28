@@ -66,7 +66,7 @@ class _FakeWinReg(ModuleType):
     ) -> _FakeRegistryKey:
         return _FakeRegistryKey(self.values)
 
-    def OpenKey(self, _hive: int, _sub_key: str) -> _FakeRegistryKey:
+    def OpenKey(self, _hive: int, _sub_key: str, *_access: int) -> _FakeRegistryKey:
         return _FakeRegistryKey(self.values)
 
     def QueryValueEx(
@@ -239,6 +239,7 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
         self.assertFalse(adapter.refresh_existing())
         self.assertFalse(adapter.path.exists())
 
+    @unittest.skipIf(os.name == "nt", "the login entry of Linux")
     def test_linux_unit_quotes_a_workspace_with_spaces(self):
         workspace = Path(self.temporary.name) / "My Books"
         workspace.mkdir()
@@ -417,6 +418,7 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
             )
             self.assertFalse(Path(entry).exists())
 
+    @unittest.skipIf(os.name == "nt", "the login entry of Linux")
     def test_switch_off_stays_off_after_setup_runs_again(self):
         workspace = Path(self.temporary.name) / "switch-off"
         workspace.mkdir()
@@ -471,6 +473,78 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
         )
         self.assertFalse(Path(entry).exists())
         self.assertIs(False, read_start_at_login_preference(layout))
+
+    def test_a_login_entry_that_stays_is_not_called_switched_off(self):
+        application = create_application(self.workspace)
+        application.instance_id = "api-test"
+        secret = "s" * 43
+        client = create_api(
+            application,
+            ProcessSupervisor(
+                application.context, application.store, manager_instance_id="api-test"
+            ),
+            client_secret=secret,
+            recovery_sessions=RecoverySessionManager(store=application.store),
+        ).test_client()
+        auth = {"Authorization": f"Bearer {secret}"}
+        with mock.patch.object(tray_autostart_module.sys, "platform", "linux"):
+            client.put(
+                "/v1/autostart",
+                headers={**auth, "Idempotency-Key": "on"},
+                json={"enabled": True},
+            )
+            with mock.patch.object(
+                tray_autostart_module.Path, "unlink", side_effect=PermissionError("kept")
+            ):
+                refused = client.put(
+                    "/v1/autostart",
+                    headers={**auth, "Idempotency-Key": "off"},
+                    json={"enabled": False},
+                )
+            self.assertEqual(409, refused.status_code)
+            self.assertIn("kept", refused.get_json()["error"]["message"])
+            state = client.get("/v1/autostart", headers=auth).get_json()
+            self.assertTrue(state["enabled"])
+            self.assertTrue(state["stored"])
+
+    def test_only_an_idle_manager_closes_when_asked_politely(self):
+        application = create_application(self.workspace)
+        application.instance_id = "api-test"
+        secret = "s" * 43
+        closed = mock.Mock()
+        client = create_api(
+            application,
+            ProcessSupervisor(
+                application.context, application.store, manager_instance_id="api-test"
+            ),
+            client_secret=secret,
+            recovery_sessions=RecoverySessionManager(store=application.store),
+            shutdown_callback=closed,
+        ).test_client()
+
+        def ask(key: str):
+            return client.post(
+                "/v1/runtime/stop-manager",
+                headers={"Authorization": f"Bearer {secret}", "Idempotency-Key": key},
+                json={"only_when_idle": True},
+            ).status_code
+
+        with mock.patch.object(
+            application.store, "list_operations", return_value=[mock.Mock()]
+        ):
+            self.assertEqual(409, ask("busy"))
+        closed.assert_not_called()
+        self.assertEqual(200, ask("idle"))
+        closed.assert_called_once_with()
+
+    def test_windows_says_when_it_keeps_a_login_entry(self):
+        registry = mock.MagicMock()
+        with mock.patch.dict(sys.modules, {"winreg": registry}):
+            registry.DeleteValue.side_effect = FileNotFoundError()
+            autostart.delete_windows_run_value("Pandrator")
+            registry.DeleteValue.side_effect = PermissionError("policy")
+            with self.assertRaises(PermissionError):
+                autostart.delete_windows_run_value("Pandrator")
 
     def test_the_autostart_route_keeps_the_value_when_nothing_is_sent(self):
         application = create_application(self.workspace)
@@ -547,6 +621,7 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
         )
 
 
+    @unittest.skipIf(os.name == "nt", "the login entry of Linux")
     def test_doctor_accepts_start_at_login_off_and_warns_when_enabled_but_missing(self):
         application = create_application(self.workspace)
         report = application.doctor()
@@ -564,6 +639,21 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
         )
         self.assertEqual("warning", check.status)
         self.assertTrue(check.repairable)
+
+        # A systemd unit that is there but not enabled starts nothing either.
+        unit = autostart.AutostartStatus(
+            supported=True, installed=True, path="unit", enabled=False
+        )
+        with mock.patch(
+            "pandrator_manager.doctor.autostart_adapter",
+            return_value=mock.Mock(status=mock.Mock(return_value=unit)),
+        ):
+            check = next(
+                item
+                for item in application.doctor().checks
+                if item.id == "integration.autostart"
+            )
+        self.assertEqual("warning", check.status)
 
         with mock.patch.object(tray_autostart_module.sys, "platform", "linux"):
             configure_tray_autostart(application.context.layout, enabled=True)

@@ -480,64 +480,74 @@ class ApplicationRuntime:
             self.emit_application_event("application.restarted", "restart", error=mcp_error)
             return self.snapshot()
 
+    @staticmethod
+    def _ready_to_open(current: dict) -> bool:
+        slow = current["worker_capacity"]["ready"] and any(
+            item.get("id") == PANDRATOR_API_SERVICE
+            and (item.get("health") or {}).get("state") == HealthState.DEGRADED
+            for item in current["services"]
+        )
+        return bool(current["running"] and (current["healthy"] or slow))
+
     def launch_url(self) -> str:
-        with self.lifecycle("launch"):
-            current = self.snapshot()
-            slow = current["worker_capacity"]["ready"] and any(
-                item.get("id") == PANDRATOR_API_SERVICE
-                and (item.get("health") or {}).get("state") == HealthState.DEGRADED
-                for item in current["services"]
+        current = self.snapshot()
+        if not self._ready_to_open(current):
+            with self.lifecycle("launch"):
+                current = self.snapshot()
+                if not self._ready_to_open(current):
+                    current = self.start()
+        # What runs is only opened, so this may happen beside an installation.
+        return self._browser_url(current)
+
+    def _browser_url(self, current: dict) -> str:
+        endpoint = str(current.get("endpoint") or "").rstrip("/")
+        if not endpoint:
+            raise ManagerError(
+                "application_endpoint_missing",
+                "Pandrator started without a browser endpoint.",
+                http_status=409,
             )
-            if not current["running"] or not (current["healthy"] or slow):
-                current = self.start()
-            endpoint = str(current.get("endpoint") or "").rstrip("/")
-            if not endpoint:
-                raise ManagerError(
-                    "application_endpoint_missing",
-                    "Pandrator started without a browser endpoint.",
-                    http_status=409,
+        with requests.Session() as session:
+            session.trust_env = False
+            try:
+                response = session.post(
+                    f"{endpoint}/api/v1/auth/manager-browser-bootstrap",
+                    headers={"Authorization": f"Bearer {self.client_secret}"},
+                    timeout=(3, 10),
                 )
-            with requests.Session() as session:
-                session.trust_env = False
-                try:
+                if response.status_code in {404, 405}:
                     response = session.post(
-                        f"{endpoint}/api/v1/auth/manager-browser-bootstrap",
-                        headers={"Authorization": f"Bearer {self.client_secret}"},
+                        f"{endpoint}/api/v1/auth/manager-bootstrap",
+                        headers={
+                            "Authorization": f"Bearer {self.client_secret}"
+                        },
                         timeout=(3, 10),
                     )
-                    if response.status_code in {404, 405}:
-                        response = session.post(
-                            f"{endpoint}/api/v1/auth/manager-bootstrap",
-                            headers={
-                                "Authorization": f"Bearer {self.client_secret}"
-                            },
-                            timeout=(3, 10),
-                        )
-                except requests.RequestException as error:
-                    self.emit_application_event(
-                        "application.action_failed",
-                        "open",
-                        error=str(error),
-                    )
-                    raise ManagerError(
-                        "application_launch_failed",
-                        "Pandrator is running, but the browser sign-in handoff failed.",
-                        http_status=409,
-                    ) from error
-            try:
-                selected_url = browser_handoff_url(
-                    response,
-                    self.exposure.browser_base_url,
-                )
-            except ManagerError as error:
+            except requests.RequestException as error:
                 self.emit_application_event(
                     "application.action_failed",
                     "open",
-                    error=error.message,
+                    error=str(error),
                 )
-                raise
-            self.emit_application_event("application.launch_ready", "open")
-            return selected_url
+                raise ManagerError(
+                    "application_launch_failed",
+                    "Pandrator is running, but the browser sign-in handoff failed.",
+                    http_status=409,
+                ) from error
+        try:
+            selected_url = browser_handoff_url(
+                response,
+                self.exposure.browser_base_url,
+            )
+        except ManagerError as error:
+            self.emit_application_event(
+                "application.action_failed",
+                "open",
+                error=error.message,
+            )
+            raise
+        self.emit_application_event("application.launch_ready", "open")
+        return selected_url
 
     def owner_authentication_initialized(self) -> bool:
         database = self.application.context.layout.data / "pandrator.sqlite3"

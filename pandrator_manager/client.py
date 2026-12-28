@@ -161,13 +161,20 @@ class ManagerClient:
         workspace: str | Path,
         *,
         timeout_seconds: float = 30,
+        reinstall: bool = False,
     ) -> "ManagerClient":
+        """Connect to the Manager, and start it if it does not run.
+
+        After an uninstall only ``reinstall`` starts it again. What Windows
+        held back then keeps its record, so that it is still cleared later.
+        """
+
         layout = WorkspaceLayout.from_value(workspace)
         cls._resume_pending_uninstall(
             layout,
             timeout_seconds=timeout_seconds,
         )
-        if not layout.database.is_file():
+        if not reinstall and not layout.database.is_file():
             completed = next(
                 (
                     clear_uninstall_status(
@@ -190,16 +197,8 @@ class ManagerClient:
             if not client.recovery_page_ready():
                 # A running Manager whose unpacked files are gone cannot serve
                 # its pages, but it may still be installing something.
-                if not cls._idle(client):
+                if not cls._idle(client) or not client._stop_when_idle():
                     return client
-                with contextlib.suppress(
-                    ManagerUnavailable,
-                    ManagerApiError,
-                    requests.RequestException,
-                    OSError,
-                ):
-                    client.stop_manager()
-                    client._wait_for_shutdown_confirmation(timeout_seconds=10)
                 raise ManagerUnavailable("Manager page is unavailable.")
             return client
         except (
@@ -247,6 +246,21 @@ class ManagerClient:
         ):
             return False
 
+    def _stop_when_idle(self) -> bool:
+        """End this Manager unless it has begun something; whether it has ended."""
+
+        with contextlib.suppress(
+            ManagerUnavailable,
+            requests.RequestException,
+            OSError,
+        ):
+            try:
+                self.stop_manager(only_when_idle=True)
+            except ManagerApiError as error:
+                if error.status_code == 409:
+                    return False
+        return self._wait_for_shutdown_confirmation(timeout_seconds=30)
+
     @staticmethod
     def _active_operation(client: "ManagerClient") -> dict | None:
         """The first operation still running on a Manager, if one is."""
@@ -282,7 +296,7 @@ class ManagerClient:
                     f"Manager {running} is still working. "
                     f"Open Manager {than} again when it has finished."
                 )
-            client.stop_manager()
+            client.stop_manager(only_when_idle=True)
         except (ManagerUnavailable, ManagerApiError, requests.RequestException):
             # It may have ended meanwhile, or be stopping without having said so.
             pass
@@ -759,12 +773,17 @@ class ManagerClient:
             time.sleep(0.05)
         return False
 
-    def stop_manager(self, *, idempotency_key: str | None = None) -> None:
+    def stop_manager(
+        self,
+        *,
+        only_when_idle: bool = False,
+        idempotency_key: str | None = None,
+    ) -> None:
         try:
             self.request(
                 "POST",
                 "/v1/runtime/stop-manager",
-                json_payload={},
+                json_payload={"only_when_idle": True} if only_when_idle else {},
                 idempotency_key=idempotency_key or str(uuid.uuid4()),
             )
         except requests.ConnectionError:

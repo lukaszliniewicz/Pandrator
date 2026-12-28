@@ -136,16 +136,26 @@ export function choose(component, change) {
   }
 }
 
-/** After an answer of the Manager: forget what has been done in the meantime. */
-export function settleChoices() {
+/**
+ * After an answer of the Manager: forget what has been done in the meantime.
+ * @param {(id: string) => any} rowOf the line of the list that offers a model
+ */
+export function settleChoices(rowOf) {
   for (const component of snapshot.components) {
     const draft = drafts.get(component.definition.id);
     if (!draft) continue;
     if (!selectable(component)) draft.selected = false;
     const saved = savedChoices(component);
     const models = saved.options.models || [];
-    for (const id of [...draft.added])
-      if (models.includes(id)) draft.added.delete(id);
+    // A line has one version. One that has been installed elsewhere stays.
+    const taken = new Set(
+      models.filter((id) => !draft.removed.has(id)).map(rowOf),
+    );
+    for (const id of [...draft.added]) {
+      const row = rowOf(id);
+      if (models.includes(id) || (row && taken.has(row)))
+        draft.added.delete(id);
+    }
     for (const id of [...draft.removed])
       if (!models.includes(id)) draft.removed.delete(id);
     for (const [name, value] of [...draft.values]) {
