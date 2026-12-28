@@ -1002,7 +1002,7 @@ ACTION_CATALOG = ActionCatalog(
         ),
         ActionSpec(
             "pandrator_update_generation_segment",
-            "Update generation segment text or voice overrides",
+            "Update generation segment text, voice overrides or pause",
             "UpdateGenerationSegmentInput",
             RiskClass.WRITE,
             "app.write",

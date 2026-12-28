@@ -100,6 +100,15 @@ class OutputSettingsSnapshotTests(unittest.TestCase):
             build_output_settings_snapshot({}, resolved_snapshot)["settings_hash"],
             snapshot["settings_hash"],
         )
+        # An export from before the chapter pauses still matches a project without them.
+        without_pauses = deepcopy(resolved_snapshot)
+        without_pauses["audio"].update(chapter_silence_ms=0, chapter_title_silence_ms=0)
+        self.assertEqual(snapshot, build_output_settings_snapshot(settings, without_pauses))
+        without_pauses["audio"]["chapter_silence_ms"] = 3000
+        self.assertNotEqual(
+            snapshot["settings_hash"],
+            build_output_settings_snapshot(settings, without_pauses)["settings_hash"],
+        )
         self.assertEqual(original_settings, settings)
         self.assertEqual(original_resolved_snapshot, resolved_snapshot)
 

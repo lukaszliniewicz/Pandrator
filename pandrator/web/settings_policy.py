@@ -317,6 +317,8 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "clause_silence_ms": 83,
         "voice_change_silence_ms": 0,
         "in_segment_voice_change_silence_ms": 100,
+        "chapter_silence_ms": 3000,
+        "chapter_title_silence_ms": 1750,
         "trailing_breath_removal_enabled": False,
         "fade_enabled": False,
         "fade_in_ms": 0,
@@ -984,13 +986,50 @@ def validate_trailing_breath_setting(value: dict[str, Any]) -> None:
         raise ValueError(f"{key} must be a boolean. Set it to true or false.")
 
 
+CHAPTER_PAUSE_KEYS = ("chapter_silence_ms", "chapter_title_silence_ms")
+# Stored in the audio settings of a project created since the chapter pauses exist.
+# The server writes and keeps it; no settings read returns it and no caller sets it.
+CHAPTER_PAUSE_MARKER = "chapter_pause_version"
+
+
+def audio_builtin_defaults(stored: Any) -> dict[str, Any]:
+    """The built-in audio settings for a project with these stored audio settings.
+
+    A project from before the chapter pauses has none until somebody sets them, so
+    a finished book is not longer when it is assembled again.
+    """
+    defaults = deepcopy(BUILTIN_DEFAULTS["audio"])
+    if not (isinstance(stored, dict) and stored.get(CHAPTER_PAUSE_MARKER)):
+        defaults.update(dict.fromkeys(CHAPTER_PAUSE_KEYS, 0))
+    return defaults
+
+
+def without_chapter_pause_marker(value: Any) -> dict[str, Any]:
+    """Audio settings as callers see them."""
+    if not isinstance(value, dict):
+        return {}
+    return {key: item for key, item in value.items() if key != CHAPTER_PAUSE_MARKER}
+
+
+def without_zero_chapter_pauses(audio: dict[str, Any]) -> dict[str, Any]:
+    """Audio settings to compare with finished audio.
+
+    0 adds no pause, so it reads the same as audio saved before the settings existed.
+    """
+    return {
+        key: item
+        for key, item in audio.items()
+        if key not in CHAPTER_PAUSE_KEYS or item != 0
+    }
+
+
 def validate_audio_pause_settings(value: dict[str, Any]) -> None:
     """Validate supplied pause overrides without restricting unrelated audio settings."""
     if not isinstance(value, dict):
         raise ValueError("Audio defaults must be an object.")
     for key in (
         "sentence_silence_ms", "paragraph_silence_ms", "clause_silence_ms", "voice_change_silence_ms",
-        "in_segment_voice_change_silence_ms",
+        "in_segment_voice_change_silence_ms", "chapter_silence_ms", "chapter_title_silence_ms",
     ):
         if key in value and (type(value[key]) is not int or not 0 <= value[key] <= 10000):
             raise ValueError(f"{key} must be an integer from 0 to 10000.")

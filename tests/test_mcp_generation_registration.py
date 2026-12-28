@@ -279,6 +279,46 @@ CASES = [
             "allow_without_speaker_plan": True,
         },
     ),
+    Case(
+        "pandrator_update_generation_segment",
+        {**GUARD, "segment_id": "segment-1", "expected_revision": 4, "silence_after_ms": 0},
+        "update_generation_segment",
+        ("segment-1",),
+        {"changes": {"silence_after_ms": 0}, "expected_revision": 4, "idempotency_key": KEY},
+    ),
+    Case(
+        "pandrator_update_generation_segment",
+        {
+            **GUARD,
+            "segment_id": "segment-1",
+            "expected_revision": 4,
+            "clear_silence_after": True,
+        },
+        "update_generation_segment",
+        ("segment-1",),
+        {"changes": {"silence_after_ms": None}, "expected_revision": 4, "idempotency_key": KEY},
+    ),
+    Case(
+        "pandrator_update_generation_segments",
+        {
+            **GUARD,
+            "updates": [
+                {"id": "segment-1", "revision": 4, "changes": {"clear_silence_after": True}},
+                {"id": "segment-2", "revision": 2, "changes": {"silence_after_ms": None}},
+                {"id": "segment-3", "revision": 3, "changes": {"silence_after_ms": 1500}},
+            ],
+        },
+        "update_generation_segments",
+        (SESSION,),
+        {
+            "updates": [
+                {"id": "segment-1", "revision": 4, "changes": {"silence_after_ms": None}},
+                {"id": "segment-2", "revision": 2, "changes": {"silence_after_ms": None}},
+                {"id": "segment-3", "revision": 3, "changes": {"silence_after_ms": 1500}},
+            ],
+            "idempotency_key": KEY,
+        },
+    ),
 ]
 
 PAYLOADS = {

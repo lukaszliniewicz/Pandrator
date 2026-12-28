@@ -25,6 +25,7 @@ from .models import (
     GenerationSegment,
     Segment,
 )
+from .speech_boundaries import BLOCK_END_PLAN_KEYS
 from .subtitle_sources import labels_left_in_text
 from .workflow_generation_protocols import Progress
 from .workflow_text_protocols import (
@@ -33,8 +34,6 @@ from .workflow_text_protocols import (
     SaveSpeechPlanProposalsProtocol,
     StoreSrtDocumentProtocol,
 )
-
-_CARRIED_PAUSE_KEYS = ("pause_kind", "silence_override_ms")
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -59,6 +58,31 @@ class SpeechOptimizationContext:
     _scaled_progress_callback: Callable[[Progress, float, float], Progress]
     new_id: Callable[[], str]
     utcnow: Callable[[], datetime]
+
+
+def _block_end_keys(plan: Any) -> dict[str, Any]:
+    """The keys of a speech plan that belong to the block's end: its pauses."""
+
+    return {
+        key: value
+        for key, value in (plan if isinstance(plan, dict) else {}).items()
+        if key in BLOCK_END_PLAN_KEYS
+    }
+
+
+def _plan_with_current_block_end(plan: Any, current: Any) -> dict[str, Any]:
+    """``plan`` with the block's end keys taken from ``current``, the plan the block holds now.
+
+    A pass rewrites a block's plan without touching its pauses, and those can change while
+    the pass runs, so the keys are read again from the stored block each time.
+    """
+
+    kept = {
+        key: value
+        for key, value in (plan if isinstance(plan, dict) else {}).items()
+        if key not in BLOCK_END_PLAN_KEYS
+    }
+    return {**kept, **_block_end_keys(current)}
 
 
 def optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_event):
@@ -1028,8 +1052,9 @@ def optimize_generation_texts(
                     and plan_context_matches
                 )
             else:
+                # A block's pauses are not an optimization plan.
                 reusable = (
-                    not (set(plan) - set(_CARRIED_PAUSE_KEYS))
+                    not _plan_with_current_block_end(plan, {})
                     and state.get("optimization_model") == model_name
                 )
         if reusable:
@@ -1049,15 +1074,8 @@ def optimize_generation_texts(
     if cancel_event.is_set():
         return output, model_name
 
-    def pause_settings(segment_id: str) -> dict[str, Any]:
-        plan = segment_state.get(segment_id, {}).get("speech_plan") or {}
-        return {
-            key: deepcopy(plan[key])
-            for key in _CARRIED_PAUSE_KEYS
-            if key in plan
-        }
-
-    with context.database.session() as session:
+    # Read and written in one write transaction, so a pause set meanwhile is kept.
+    with context.database.immediate_session() as session:
         # The wording this pass writes is run output, like a take: it belongs to
         # the block, and every revision that lists the block sees it. Edits by
         # people and tools go through block_successors.own_block instead.
@@ -1068,7 +1086,7 @@ def optimize_generation_texts(
                 segment.optimization_status = "running"
                 segment.optimization_reviewed = False
                 segment.optimization_model = model_name
-                segment.speech_plan_json = pause_settings(segment_id)
+                segment.speech_plan_json = _block_end_keys(segment.speech_plan_json)
                 segment.updated_at = context.utcnow()
 
     if not pending_texts:
@@ -1127,13 +1145,14 @@ def optimize_generation_texts(
                     default_language=pending_languages[local_index],
                 )
             plan["proposals"] = proposals
-            with context.database.session() as session:
-                segment_id = segment_ids[position]
-                segment = load_block(session, segment_id)
+            with context.database.immediate_session() as session:
+                segment = load_block(session, segment_ids[position])
                 if segment is None:
                     continue
                 segment.optimized_text = revised
-                segment.speech_plan_json = {**pause_settings(segment_id), **plan}
+                segment.speech_plan_json = _plan_with_current_block_end(
+                    plan, segment.speech_plan_json
+                )
                 segment.optimization_status = "optimized"
                 segment.optimization_source_hash = context._optimization_text_hash(texts[position])
                 segment.optimization_reviewed = False
@@ -1160,13 +1179,15 @@ def optimize_generation_texts(
         recorded_unit_usage = True
 
     def settle_unfinished() -> None:
-        with context.database.session() as session:
+        with context.database.immediate_session() as session:
             for position in pending_positions:
                 segment = load_block(session, segment_ids[position])
                 if segment is None or segment.optimization_status != "running":
                     continue
                 previous = segment_state[segment.id]
-                segment.speech_plan_json = deepcopy(previous["speech_plan"])
+                segment.speech_plan_json = _plan_with_current_block_end(
+                    deepcopy(previous["speech_plan"]), segment.speech_plan_json
+                )
                 if cancel_event.is_set():
                     segment.optimization_status = previous["optimization_status"]
                     segment.optimization_model = previous["optimization_model"]

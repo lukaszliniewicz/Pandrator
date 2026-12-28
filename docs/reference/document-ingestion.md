@@ -433,9 +433,19 @@ family defaults, language exceptions, word/token budgets, and the UI controls.
 Timed subtitle/voiceover generation uses separate speech-block limits, described
 in the [subtitle-to-speech pipeline reference](subtitle-pipeline.md#4-from-display-cues-to-speech-blocks);
 these do not reduce audiobook narration to 220-character blocks. Assembly pause
-settings apply to narration too: `sentence_silence_ms` defaults to `250` ms
-after an ordinary sentence and `paragraph_silence_ms` to `700` ms after a
-paragraph.
+settings apply to narration too:
+
+| Audio setting | Default | Effect |
+| --- | --- | --- |
+| `sentence_silence_ms` | `250` ms | Pause after an ordinary sentence. |
+| `paragraph_silence_ms` | `700` ms | Pause after a paragraph. |
+| `chapter_silence_ms` | `3000` ms | Pause before a chapter heading; the longer of this and the regular pause applies. |
+| `chapter_title_silence_ms` | `1750` ms | Pause after a spoken chapter title; the longer of this and the regular pause applies. |
+
+The two chapter pauses apply to new projects. A project made before they existed sounds as
+before: both are 0 there until somebody sets them in the project or in the workspace
+defaults. A copy keeps the values of the project it was made from. A project imported from a
+bundle also starts at 0, because a bundle carries no settings.
 
 Narration segments and TTS blocks are related but not interchangeable. Editing
 or resegmenting the generation plan stales only the takes of blocks whose text

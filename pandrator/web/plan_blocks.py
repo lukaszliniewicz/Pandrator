@@ -613,6 +613,27 @@ def shared_blocks(session: Session, block_ids: Iterable[str]) -> set[str]:
     return shared
 
 
+def revisions_listing(session: Session, block_ids: Iterable[str]) -> dict[str, list[str]]:
+    """For each revision that lists any of the given blocks, those blocks, in the order given."""
+
+    ids = list(dict.fromkeys(str(value) for value in block_ids if str(value)))
+    order = {block_id: index for index, block_id in enumerate(ids)}
+    listing = generation_revision_blocks_table
+    found: dict[str, list[str]] = {}
+    with session.no_autoflush:
+        for start in range(0, len(ids), _ROW_CHUNK):
+            for revision_id, block_id in session.execute(
+                select(listing.c.revision_id, listing.c.block_id).where(
+                    listing.c.block_id.in_(ids[start : start + _ROW_CHUNK])
+                )
+            ):
+                found.setdefault(revision_id, []).append(block_id)
+    return {
+        revision_id: sorted(listed, key=order.__getitem__)
+        for revision_id, listed in sorted(found.items())
+    }
+
+
 def kept_blocks(
     session: Session, source_revision_id: str, revision_id: str
 ) -> set[str]:

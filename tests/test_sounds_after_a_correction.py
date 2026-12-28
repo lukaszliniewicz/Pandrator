@@ -339,7 +339,8 @@ def test_another_pause_after_a_passage_keeps_the_sound_at_its_word(book):
     )
     assert response.status_code == 200, response.get_json()
     first, second = (row["id"] for row in book.page()["items"][:2])
-    assert second != item["id"]
+    # A pause-only edit is written in place, so the passage keeps its ID.
+    assert second == item["id"]
     assert placed_test_sounds(book.database, book.session_id, cues) == [
         ("ready", first),
         ("ready", second),

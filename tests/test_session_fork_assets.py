@@ -25,6 +25,7 @@ from pandrator.web.models import (
 from pandrator.web.session_forks import SessionForkService
 from pandrator.web.subtitle_review import SubtitleReviewService
 from pandrator.web.workflows import WorkflowService
+from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests import test_web_session_forks as legacy_forks_tests
 
 
@@ -377,6 +378,17 @@ def test_explicit_opt_out_preserves_text_only_fork(fork_case):
     _edited_fixture(case, with_evidence=False)
     result = _fork(case, carry_media_assets=False)
     assert result.copied_media_artifact_ids == ()
+
+    # The default chapter pauses follow the project that was copied: a copy of one
+    # from before they existed has none.
+    def chapter_pause(session_id):
+        audio = WorkspaceSettingsService(case.database).get(session_id, "audio")
+        return audio["effective"]["chapter_silence_ms"]
+
+    assert chapter_pause(result.record.id) == 3000
+    with case.database.session() as session:
+        session.delete(session.get(SessionSetting, (case.record["id"], "audio")))
+    assert chapter_pause(_fork(case, carry_media_assets=False).record.id) == 0
     with case.database.session() as session:
         assert (
             session.scalar(
