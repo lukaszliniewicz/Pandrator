@@ -9,19 +9,28 @@ const sources = globSync('**/*.{svelte,css,ts}', { cwd: root }).map((name) => [
 ]);
 
 test('every colour and size a component asks for is defined', () => {
-  const defined = new Set(
-    sources.flatMap(([, text]) =>
-      [...text.matchAll(/(--[a-z][\w-]*)["']?\s*[:,=]/gi)].map((m) => m[1])
-    )
+  // Asking with a fallback, var(--name, red), does not define the name.
+  const definedIn = (text) =>
+    [
+      ...text
+        .replace(/var\(\s*--[\w-]+/g, '')
+        .matchAll(/(--[a-z][\w-]*)["']?\s*[:,=]/gi)
+    ].map((m) => m[1]);
+  // A component's own names count there; app.css and scripts set them for all.
+  const shared = new Set(
+    sources
+      .filter(([name]) => !name.endsWith('.svelte'))
+      .flatMap(([, text]) => definedIn(text))
   );
   // One without a definition makes the browser drop the whole declaration, so
   // an error looks like ordinary text. A fallback after a comma is fine.
-  const missing = sources.flatMap(([name, text]) =>
-    [...text.matchAll(/var\(\s*(--[a-z][\w-]*)\s*\)/gi)]
+  const missing = sources.flatMap(([name, text]) => {
+    const own = new Set(definedIn(text));
+    return [...text.matchAll(/var\(\s*(--[a-z][\w-]*)\s*\)/gi)]
       .map((m) => m[1])
-      .filter((variable) => !defined.has(variable))
-      .map((variable) => `${name}: ${variable}`)
-  );
+      .filter((variable) => !shared.has(variable) && !own.has(variable))
+      .map((variable) => `${name}: ${variable}`);
+  });
   assert.deepEqual(missing, []);
 });
 
