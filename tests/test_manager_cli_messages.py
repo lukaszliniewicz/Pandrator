@@ -275,3 +275,25 @@ def test_a_reading_command_accepts_a_folder_that_holds_an_installation(tmp_path)
     assert code == 0
     assert "ready" in output
     assert not errors
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["start-manager"],
+        ["install", "--component", "silero", "--yes"],
+    ],
+)
+def test_a_changing_command_after_an_uninstall_fails_loudly(tmp_path, arguments):
+    from pandrator_manager import uninstall as uninstall_module
+
+    layout = WorkspaceLayout.from_value(tmp_path)
+    operation_id = "operation-one"
+    uninstall_module._write_status(
+        uninstall_module.uninstall_status_path(layout, operation_id),
+        {"status": "succeeded", "operation_id": operation_id},
+    )
+    code, _, errors = _run(["--workspace", str(tmp_path), *arguments])
+    assert code != 0
+    assert "uninstalled" in errors
+    assert not (tmp_path / "Pandrator").exists()

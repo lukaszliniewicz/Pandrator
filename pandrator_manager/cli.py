@@ -510,6 +510,38 @@ def _list_models(args: argparse.Namespace) -> int:
     return 0
 
 
+_READ_ONLY_COMMANDS = frozenset(
+    {
+        "status",
+        "doctor",
+        "list",
+        "legacy",
+        "releases",
+        "operations",
+        "operation",
+        "mcp-config",
+    }
+)
+
+
+def _command_changes_something(args: argparse.Namespace) -> bool:
+    """Whether a command was asked to change something, not only to report."""
+
+    if args.command in _READ_ONLY_COMMANDS:
+        return False
+    if args.command == "mcp-paths":
+        return getattr(args, "mcp_path_command", "") != "list"
+    if args.command == "automation-client":
+        return getattr(args, "automation_client_command", "") != "list"
+    if args.command == "autostart":
+        return args.action != "status"
+    if args.command == "legacy-import":
+        return bool(args.yes)
+    if args.command in {"uninstall", "release-update", "plan", "release-plan"}:
+        return bool(args.yes)
+    return True
+
+
 def _unconfirmed_change(args: argparse.Namespace) -> bool:
     """A command that would change something, run without ``--yes``."""
 
@@ -1141,6 +1173,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except ProductUninstalled as error:
         _render(error.status, as_json=args.json)
+        if _command_changes_something(args):
+            if not args.json:
+                print(
+                    "Pandrator has been uninstalled from this workspace.",
+                    file=sys.stderr,
+                )
+            return 2
         return 0
     except (
         ManagerError,

@@ -2253,5 +2253,21 @@ class CoreAdapterTests(unittest.TestCase):
             self.assertEqual(bootstrapper.target.read_bytes(), b"old-pixi")
 
 
+class NewerManagerStateTests(unittest.TestCase):
+    def test_a_state_database_from_a_newer_manager_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "manager.sqlite3"
+            ManagerStore(database)
+            with closing(sqlite3.connect(database)) as connection:
+                connection.execute(
+                    "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                    (999, 0.0),
+                )
+                connection.commit()
+            with self.assertRaises(RuntimeError) as raised:
+                ManagerStore(database)
+            self.assertIn("made by a newer Manager", str(raised.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
