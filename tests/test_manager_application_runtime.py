@@ -157,6 +157,14 @@ class ApplicationRuntimeTests(unittest.TestCase):
             shutdown_event=threading.Event(),
         )
 
+    def _running_supervisor(self) -> _Supervisor:
+        supervisor = _Supervisor(
+            running={PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE}
+        )
+        for spec in _specs(self.layout, exposure=EndpointExposure(port=18097)):
+            supervisor.replace_spec(spec)
+        return supervisor
+
     def test_start_runs_without_http_and_reports_the_application(self):
         supervisor = _Supervisor()
         runtime = self._runtime(supervisor)
@@ -188,9 +196,7 @@ class ApplicationRuntimeTests(unittest.TestCase):
         self.assertIn("port is taken", raised.exception.message)
 
     def test_network_change_restarts_services_without_http(self):
-        supervisor = _Supervisor(
-            running={PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE}
-        )
+        supervisor = self._running_supervisor()
         runtime = self._runtime(supervisor)
 
         result = runtime.update_network(
@@ -201,6 +207,15 @@ class ApplicationRuntimeTests(unittest.TestCase):
         )
 
         self.assertEqual(result["application"]["port"], 18098)
+        self.assertEqual(
+            set(supervisor.stopped),
+            {PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE},
+        )
+        self.assertEqual(
+            set(supervisor.started),
+            {PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE},
+        )
+        self.assertEqual(supervisor.specs[PANDRATOR_API_SERVICE].ports, (18098,))
         self.assertEqual(runtime.exposure.port, 18098)
         self.assertEqual(
             supervisor.running,
@@ -210,9 +225,7 @@ class ApplicationRuntimeTests(unittest.TestCase):
         self.assertEqual(saved.application.port, 18098)
 
     def test_failed_network_change_restores_exposure_and_services(self):
-        supervisor = _Supervisor(
-            running={PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE}
-        )
+        supervisor = self._running_supervisor()
         runtime = self._runtime(supervisor)
         real_save = runtime_module.save_network_configuration
         attempts = []
@@ -238,6 +251,15 @@ class ApplicationRuntimeTests(unittest.TestCase):
 
         self.assertEqual(raised.exception.http_status, 500)
         self.assertEqual(runtime.exposure.port, 18097)
+        self.assertEqual(
+            set(supervisor.stopped),
+            {PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE},
+        )
+        self.assertEqual(
+            set(supervisor.started),
+            {PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE},
+        )
+        self.assertEqual(supervisor.specs[PANDRATOR_API_SERVICE].ports, (18097,))
         self.assertEqual(
             supervisor.running,
             {PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE},

@@ -246,7 +246,7 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "pandrator_manager_session",
-        "description": "Human recovery UI session with CSRF protection on writes."
+        "description": "Human recovery UI session with CSRF protection on writes. Each installation adds an underscore and a value of its own to the name; the document its Manager serves has the whole name."
       },
       "managerAutomationBearer": {
         "type": "oauth2",

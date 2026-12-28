@@ -1196,6 +1196,9 @@ class ApiContractTests(unittest.TestCase):
                 ("recovery-key",),
             ).fetchone()
         self.assertIsNone(stored)
+        document = self.client.get("/v1/openapi.json", headers=self.auth).get_json()
+        scheme = document["components"]["securitySchemes"]["managerBrowserSession"]
+        self.assertIsNotNone(self.client.get_cookie(scheme["name"]))
         resumed = self.client.get("/v1/session")
         self.assertEqual(resumed.status_code, 200)
         self.assertEqual(exchanged_csrf, resumed.get_json()["csrf_token"])
