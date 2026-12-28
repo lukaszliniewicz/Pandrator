@@ -1,4 +1,4 @@
--- Pandrator 0.21.2, schema 0100_job_quick
+-- Pandrator 0.21.3, schema 0100_job_quick
 BEGIN TRANSACTION;
 CREATE TABLE agent_runs (
 	id VARCHAR(36) NOT NULL, 
@@ -16,10 +16,10 @@ CREATE TABLE agent_runs (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE SET NULL, 
 	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
+	FOREIGN KEY(source_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
 	FOREIGN KEY(result_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
-	FOREIGN KEY(source_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL
+	FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE SET NULL
 );
 CREATE TABLE agent_steps (
 	id VARCHAR(36) NOT NULL, 
@@ -36,8 +36,8 @@ CREATE TABLE agent_steps (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	CONSTRAINT uq_agent_step_unit_key UNIQUE (agent_run_id, unit_key), 
 	FOREIGN KEY(agent_run_id) REFERENCES agent_runs (id) ON DELETE CASCADE, 
+	CONSTRAINT uq_agent_step_unit_key UNIQUE (agent_run_id, unit_key), 
 	CONSTRAINT uq_agent_step_ordinal UNIQUE (agent_run_id, ordinal)
 );
 CREATE TABLE alembic_version (
@@ -95,9 +95,9 @@ CREATE TABLE api_tokens (
 	revoked_at DATETIME, 
 	PRIMARY KEY (id), 
 	UNIQUE (token_hash), 
-	CONSTRAINT fk_api_tokens_user_id_users FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE RESTRICT, 
 	FOREIGN KEY(client_id) REFERENCES automation_clients (id) ON DELETE SET NULL, 
-	CONSTRAINT ck_api_tokens_user_auth_pair CHECK ((user_id IS NULL AND user_auth_revision IS NULL) OR (user_id IS NOT NULL AND user_auth_revision IS NOT NULL AND user_auth_revision >= 1))
+	CONSTRAINT ck_api_tokens_user_auth_pair CHECK ((user_id IS NULL AND user_auth_revision IS NULL) OR (user_id IS NOT NULL AND user_auth_revision IS NOT NULL AND user_auth_revision >= 1)), 
+	CONSTRAINT fk_api_tokens_user_id_users FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE RESTRICT
 );
 CREATE TABLE app_settings (
 	"key" VARCHAR(120) NOT NULL, 
@@ -119,8 +119,8 @@ CREATE TABLE artifact_edges (
 	child_artifact_id VARCHAR(36) NOT NULL, 
 	relation VARCHAR(80) NOT NULL, 
 	PRIMARY KEY (parent_artifact_id, child_artifact_id), 
-	FOREIGN KEY(parent_artifact_id) REFERENCES artifacts (id) ON DELETE CASCADE, 
-	FOREIGN KEY(child_artifact_id) REFERENCES artifacts (id) ON DELETE CASCADE
+	FOREIGN KEY(child_artifact_id) REFERENCES artifacts (id) ON DELETE CASCADE, 
+	FOREIGN KEY(parent_artifact_id) REFERENCES artifacts (id) ON DELETE CASCADE
 );
 CREATE TABLE "artifacts" (
 	id VARCHAR(36) NOT NULL, 
@@ -139,9 +139,9 @@ CREATE TABLE "artifacts" (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
+	CONSTRAINT uq_artifact_relative_path UNIQUE (relative_path), 
 	CONSTRAINT fk_artifacts_workspace_id_workspaces FOREIGN KEY(workspace_id) REFERENCES workspaces (id) ON DELETE RESTRICT, 
 	CONSTRAINT fk_artifacts_project_id_projects FOREIGN KEY(project_id) REFERENCES projects (id) ON DELETE SET NULL, 
-	CONSTRAINT uq_artifact_relative_path UNIQUE (relative_path), 
 	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE
 );
 CREATE TABLE audio_takes (
@@ -158,10 +158,10 @@ CREATE TABLE audio_takes (
 	revision INTEGER NOT NULL, 
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
+	FOREIGN KEY(generation_segment_id) REFERENCES generation_segments (id) ON DELETE CASCADE, 
 	FOREIGN KEY(parent_take_id) REFERENCES audio_takes (id) ON DELETE SET NULL, 
-	FOREIGN KEY(generation_run_id) REFERENCES generation_runs (id) ON DELETE CASCADE, 
-	FOREIGN KEY(generation_segment_id) REFERENCES generation_segments (id) ON DELETE CASCADE
+	FOREIGN KEY(artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
+	FOREIGN KEY(generation_run_id) REFERENCES generation_runs (id) ON DELETE CASCADE
 );
 CREATE TABLE audit_actors (
 	audit_event_id INTEGER NOT NULL, 
@@ -226,8 +226,8 @@ CREATE TABLE automation_clients (
 	revoked_at DATETIME, 
 	PRIMARY KEY (id), 
 	UNIQUE (subject), 
-	CONSTRAINT ck_automation_clients_user_auth_pair CHECK ((user_id IS NULL AND user_auth_revision IS NULL) OR (user_id IS NOT NULL AND user_auth_revision IS NOT NULL AND user_auth_revision >= 1)), 
-	CONSTRAINT fk_automation_clients_user_id_users FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE RESTRICT
+	CONSTRAINT fk_automation_clients_user_id_users FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE RESTRICT, 
+	CONSTRAINT ck_automation_clients_user_auth_pair CHECK ((user_id IS NULL AND user_auth_revision IS NULL) OR (user_id IS NOT NULL AND user_auth_revision IS NOT NULL AND user_auth_revision >= 1))
 );
 CREATE TABLE automation_code_project_grants (
 	code_grant_id VARCHAR(36) NOT NULL, 
@@ -345,12 +345,12 @@ CREATE TABLE dispatch_runs (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
+	FOREIGN KEY(source_artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT, 
+	FOREIGN KEY(result_revision_id) REFERENCES document_revisions (id) ON DELETE SET NULL, 
 	FOREIGN KEY(output_head_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
 	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
 	FOREIGN KEY(result_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
-	FOREIGN KEY(source_revision_id) REFERENCES document_revisions (id) ON DELETE RESTRICT, 
-	FOREIGN KEY(result_revision_id) REFERENCES document_revisions (id) ON DELETE SET NULL, 
-	FOREIGN KEY(source_artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT
+	FOREIGN KEY(source_revision_id) REFERENCES document_revisions (id) ON DELETE RESTRICT
 );
 CREATE TABLE document_revisions (
 	id VARCHAR(36) NOT NULL, 
@@ -363,9 +363,9 @@ CREATE TABLE document_revisions (
 	attribution_json JSON, 
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(parent_revision_id) REFERENCES document_revisions (id) ON DELETE SET NULL, 
+	CONSTRAINT uq_document_revision UNIQUE (document_id, revision_number), 
 	FOREIGN KEY(document_id) REFERENCES documents (id) ON DELETE CASCADE, 
-	CONSTRAINT uq_document_revision UNIQUE (document_id, revision_number)
+	FOREIGN KEY(parent_revision_id) REFERENCES document_revisions (id) ON DELETE SET NULL
 );
 CREATE TABLE documents (
 	id VARCHAR(36) NOT NULL, 
@@ -386,9 +386,9 @@ CREATE TABLE exports (
 	status VARCHAR(32) NOT NULL, 
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
+	FOREIGN KEY(artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
 	FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE SET NULL, 
-	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
-	FOREIGN KEY(artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL
+	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE
 );
 CREATE TABLE generation_block_parents (
 	block_id VARCHAR(36) NOT NULL, 
@@ -408,10 +408,10 @@ CREATE TABLE generation_plan_revisions (
 	content_hash VARCHAR(128) NOT NULL, 
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(source_revision_id) REFERENCES document_revisions (id) ON DELETE SET NULL, 
 	FOREIGN KEY(plan_id) REFERENCES generation_plans (id) ON DELETE CASCADE, 
 	CONSTRAINT uq_generation_plan_revision UNIQUE (plan_id, revision_number), 
-	FOREIGN KEY(parent_revision_id) REFERENCES generation_plan_revisions (id) ON DELETE SET NULL
+	FOREIGN KEY(parent_revision_id) REFERENCES generation_plan_revisions (id) ON DELETE SET NULL, 
+	FOREIGN KEY(source_revision_id) REFERENCES document_revisions (id) ON DELETE SET NULL
 );
 CREATE TABLE generation_plans (
 	id VARCHAR(36) NOT NULL, 
@@ -438,9 +438,9 @@ CREATE TABLE generation_run_takes (
 	block_id VARCHAR(36) NOT NULL, 
 	take_id VARCHAR(36) NOT NULL, 
 	PRIMARY KEY (run_id, block_id), 
+	FOREIGN KEY(run_id) REFERENCES generation_runs (id) ON DELETE CASCADE, 
 	FOREIGN KEY(take_id) REFERENCES audio_takes (id) ON DELETE CASCADE, 
-	FOREIGN KEY(block_id) REFERENCES generation_segments (id) ON DELETE CASCADE, 
-	FOREIGN KEY(run_id) REFERENCES generation_runs (id) ON DELETE CASCADE
+	FOREIGN KEY(block_id) REFERENCES generation_segments (id) ON DELETE CASCADE
 );
 CREATE TABLE generation_runs (
 	id VARCHAR(36) NOT NULL, 
@@ -461,12 +461,12 @@ CREATE TABLE generation_runs (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
+	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
 	FOREIGN KEY(output_generation_run_id) REFERENCES generation_runs (id) ON DELETE CASCADE, 
 	FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE SET NULL, 
 	FOREIGN KEY(plan_revision_id) REFERENCES generation_plan_revisions (id) ON DELETE RESTRICT, 
 	FOREIGN KEY(source_generation_run_id) REFERENCES generation_runs (id) ON DELETE SET NULL, 
-	CONSTRAINT uq_generation_run_sequence UNIQUE (session_id, sequence_number), 
-	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE
+	CONSTRAINT uq_generation_run_sequence UNIQUE (session_id, sequence_number)
 );
 CREATE TABLE generation_segment_revisions (
 	id INTEGER NOT NULL, 
@@ -584,8 +584,8 @@ CREATE TABLE knowledge_ledgers (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
-	CONSTRAINT uq_knowledge_ledger_scope UNIQUE (session_id, kind, source_language, target_language)
+	CONSTRAINT uq_knowledge_ledger_scope UNIQUE (session_id, kind, source_language, target_language), 
+	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE
 );
 CREATE TABLE media_edit_dispatch_batches (
 	id VARCHAR(36) NOT NULL, 
@@ -604,8 +604,8 @@ CREATE TABLE media_edit_dispatch_batches (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(dispatch_run_id) REFERENCES media_edit_dispatch_runs (id) ON DELETE CASCADE, 
-	CONSTRAINT uq_media_edit_dispatch_batch_ordinal UNIQUE (dispatch_run_id, ordinal)
+	CONSTRAINT uq_media_edit_dispatch_batch_ordinal UNIQUE (dispatch_run_id, ordinal), 
+	FOREIGN KEY(dispatch_run_id) REFERENCES media_edit_dispatch_runs (id) ON DELETE CASCADE
 );
 CREATE TABLE media_edit_dispatch_runs (
 	id VARCHAR(36) NOT NULL, 
@@ -625,9 +625,9 @@ CREATE TABLE media_edit_dispatch_runs (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(result_revision_id) REFERENCES media_edit_plan_revisions (id) ON DELETE SET NULL, 
 	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
-	FOREIGN KEY(source_revision_id) REFERENCES media_edit_plan_revisions (id) ON DELETE RESTRICT
+	FOREIGN KEY(source_revision_id) REFERENCES media_edit_plan_revisions (id) ON DELETE RESTRICT, 
+	FOREIGN KEY(result_revision_id) REFERENCES media_edit_plan_revisions (id) ON DELETE SET NULL
 );
 CREATE TABLE media_edit_plan_revisions (
 	id VARCHAR(36) NOT NULL, 
@@ -694,10 +694,10 @@ CREATE TABLE output_assemblies (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
+	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
 	FOREIGN KEY(artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
 	FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE SET NULL, 
-	FOREIGN KEY(generation_run_id) REFERENCES generation_runs (id) ON DELETE SET NULL, 
-	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE
+	FOREIGN KEY(generation_run_id) REFERENCES generation_runs (id) ON DELETE SET NULL
 );
 CREATE TABLE owner_account (
 	singleton_id INTEGER NOT NULL, 
@@ -734,8 +734,8 @@ CREATE TABLE performance_batches (
 	response_hash VARCHAR(128), 
 	usage_json JSON NOT NULL, 
 	PRIMARY KEY (id), 
-	CONSTRAINT uq_performance_batch_ordinal UNIQUE (performance_plan_id, ordinal), 
-	FOREIGN KEY(performance_plan_id) REFERENCES performance_plans (id) ON DELETE CASCADE
+	FOREIGN KEY(performance_plan_id) REFERENCES performance_plans (id) ON DELETE CASCADE, 
+	CONSTRAINT uq_performance_batch_ordinal UNIQUE (performance_plan_id, ordinal)
 );
 CREATE TABLE performance_entries (
 	id VARCHAR(36) NOT NULL, 
@@ -786,11 +786,11 @@ CREATE TABLE "project_folder_memberships" (
 	project_id VARCHAR(36) NOT NULL, 
 	position INTEGER NOT NULL, 
 	PRIMARY KEY (folder_id, project_session_id), 
-	CONSTRAINT ck_project_folder_membership_position CHECK (position >= 0), 
 	CONSTRAINT fk_project_folder_memberships_project_id_projects FOREIGN KEY(project_id) REFERENCES projects (id) ON DELETE CASCADE, 
 	CONSTRAINT uq_project_folder_memberships_folder_project UNIQUE (folder_id, project_id), 
-	FOREIGN KEY(project_session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
-	FOREIGN KEY(folder_id) REFERENCES project_folders (id) ON DELETE CASCADE
+	CONSTRAINT ck_project_folder_membership_position CHECK (position >= 0), 
+	FOREIGN KEY(folder_id) REFERENCES project_folders (id) ON DELETE CASCADE, 
+	FOREIGN KEY(project_session_id) REFERENCES sessions (id) ON DELETE CASCADE
 );
 CREATE TABLE "project_folders" (
 	id VARCHAR(36) NOT NULL, 
@@ -829,10 +829,10 @@ CREATE TABLE project_link_submissions (
 	accepted_artifact_id VARCHAR(36), 
 	rejection_note VARCHAR(2000), 
 	PRIMARY KEY (id), 
-	CONSTRAINT ck_project_link_submissions_revision CHECK (revision >= 1), 
+	FOREIGN KEY(link_id) REFERENCES project_links (id) ON DELETE CASCADE, 
 	CONSTRAINT ck_project_link_submissions_status CHECK (status IN ('pending', 'accepted', 'rejected')), 
 	CONSTRAINT uq_project_link_submissions_request UNIQUE (link_id, request_key), 
-	FOREIGN KEY(link_id) REFERENCES project_links (id) ON DELETE CASCADE
+	CONSTRAINT ck_project_link_submissions_revision CHECK (revision >= 1)
 );
 CREATE TABLE project_links (
 	id VARCHAR(36) NOT NULL, 
@@ -857,12 +857,12 @@ CREATE TABLE project_links (
 	root_session_id VARCHAR(36) NOT NULL, 
 	workspace_id VARCHAR(36) NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(issuer_user_id) REFERENCES users (id) ON DELETE RESTRICT, 
-	CONSTRAINT uq_project_links_token_hash UNIQUE (token_hash), 
-	CONSTRAINT ck_project_links_mode CHECK (mode IN ('manage_project', 'review_translation')), 
-	FOREIGN KEY(project_id) REFERENCES projects (id) ON DELETE CASCADE, 
 	CONSTRAINT ck_project_links_revision CHECK (revision >= 1), 
-	CONSTRAINT uq_project_links_request UNIQUE (project_id, issuer_user_id, request_key)
+	CONSTRAINT ck_project_links_mode CHECK (mode IN ('manage_project', 'review_translation')), 
+	CONSTRAINT uq_project_links_token_hash UNIQUE (token_hash), 
+	FOREIGN KEY(project_id) REFERENCES projects (id) ON DELETE CASCADE, 
+	CONSTRAINT uq_project_links_request UNIQUE (project_id, issuer_user_id, request_key), 
+	FOREIGN KEY(issuer_user_id) REFERENCES users (id) ON DELETE RESTRICT
 );
 CREATE TABLE project_memberships (
 	project_id VARCHAR(36) NOT NULL, 
@@ -933,9 +933,9 @@ CREATE TABLE projects (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(source_session_id) REFERENCES sessions (id) ON DELETE SET NULL, 
 	CONSTRAINT ck_projects_revision CHECK (revision >= 1), 
 	CONSTRAINT uq_projects_source_session_id UNIQUE (source_session_id), 
+	FOREIGN KEY(source_session_id) REFERENCES sessions (id) ON DELETE SET NULL, 
 	FOREIGN KEY(created_by_user_id) REFERENCES users (id) ON DELETE RESTRICT, 
 	FOREIGN KEY(workspace_id) REFERENCES workspaces (id) ON DELETE RESTRICT
 );
@@ -959,9 +959,9 @@ CREATE TABLE "pronunciation_entries" (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
+	CONSTRAINT fk_pronunciation_entries_project_id_projects FOREIGN KEY(project_id) REFERENCES projects (id) ON DELETE CASCADE, 
 	CONSTRAINT uq_pronunciation_entry_identity UNIQUE (scope, session_id, normalized_form, language, backend), 
 	CONSTRAINT fk_pronunciation_entries_workspace_id_workspaces FOREIGN KEY(workspace_id) REFERENCES workspaces (id) ON DELETE RESTRICT, 
-	CONSTRAINT fk_pronunciation_entries_project_id_projects FOREIGN KEY(project_id) REFERENCES projects (id) ON DELETE CASCADE, 
 	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE
 );
 CREATE TABLE "provider_models" (
@@ -1075,8 +1075,8 @@ CREATE TABLE segments (
 	speaker VARCHAR(160), 
 	metadata_json JSON NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(revision_id) REFERENCES document_revisions (id) ON DELETE CASCADE, 
-	CONSTRAINT uq_revision_segment_ordinal UNIQUE (revision_id, ordinal)
+	CONSTRAINT uq_revision_segment_ordinal UNIQUE (revision_id, ordinal), 
+	FOREIGN KEY(revision_id) REFERENCES document_revisions (id) ON DELETE CASCADE
 );
 CREATE TABLE session_purges (
 	session_id VARCHAR(36) NOT NULL, 
@@ -1185,8 +1185,8 @@ CREATE TABLE "sound_variants" (
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
 	CONSTRAINT fk_sound_variants_workspace_id_workspaces FOREIGN KEY(workspace_id) REFERENCES workspaces (id) ON DELETE RESTRICT, 
-	FOREIGN KEY(item_id) REFERENCES sound_items (id) ON DELETE RESTRICT, 
 	FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE RESTRICT, 
+	FOREIGN KEY(item_id) REFERENCES sound_items (id) ON DELETE RESTRICT, 
 	FOREIGN KEY(artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT
 );
 CREATE TABLE "source_assets" (
@@ -1226,8 +1226,8 @@ CREATE TABLE source_cleaning_dispatch_batches (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(dispatch_run_id) REFERENCES source_cleaning_dispatch_runs (id) ON DELETE CASCADE, 
-	CONSTRAINT uq_source_cleaning_dispatch_batch_ordinal UNIQUE (dispatch_run_id, ordinal)
+	CONSTRAINT uq_source_cleaning_dispatch_batch_ordinal UNIQUE (dispatch_run_id, ordinal), 
+	FOREIGN KEY(dispatch_run_id) REFERENCES source_cleaning_dispatch_runs (id) ON DELETE CASCADE
 );
 CREATE TABLE source_cleaning_dispatch_runs (
 	id VARCHAR(36) NOT NULL, 
@@ -1255,13 +1255,13 @@ CREATE TABLE source_cleaning_dispatch_runs (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
+	FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE SET NULL, 
+	FOREIGN KEY(output_head_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
+	FOREIGN KEY(baseline_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
 	FOREIGN KEY(index_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
 	FOREIGN KEY(result_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
 	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
-	FOREIGN KEY(output_head_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
-	FOREIGN KEY(baseline_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
-	FOREIGN KEY(source_artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT, 
-	FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE SET NULL
+	FOREIGN KEY(source_artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT
 );
 CREATE TABLE sources (
 	id VARCHAR(36) NOT NULL, 
@@ -1274,8 +1274,8 @@ CREATE TABLE sources (
 	metadata_json JSON NOT NULL, 
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
-	FOREIGN KEY(artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL
+	FOREIGN KEY(artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
+	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE
 );
 CREATE TABLE speech_optimization_dispatch_batches (
 	id VARCHAR(36) NOT NULL, 
@@ -1321,11 +1321,11 @@ CREATE TABLE speech_optimization_dispatch_runs (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(source_artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT, 
-	FOREIGN KEY(output_head_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
-	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
 	FOREIGN KEY(result_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
-	FOREIGN KEY(result_revision_id) REFERENCES document_revisions (id) ON DELETE SET NULL
+	FOREIGN KEY(result_revision_id) REFERENCES document_revisions (id) ON DELETE SET NULL, 
+	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
+	FOREIGN KEY(source_artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT, 
+	FOREIGN KEY(output_head_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL
 );
 CREATE TABLE speech_plan_reviews (
 	revision_id VARCHAR(36) NOT NULL, 
@@ -1345,9 +1345,9 @@ CREATE TABLE stage_runs (
 	started_at DATETIME, 
 	finished_at DATETIME, 
 	PRIMARY KEY (id), 
+	FOREIGN KEY(artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
 	FOREIGN KEY(workflow_run_id) REFERENCES workflow_runs (id) ON DELETE CASCADE, 
-	CONSTRAINT uq_workflow_stage UNIQUE (workflow_run_id, stage_key), 
-	FOREIGN KEY(artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL
+	CONSTRAINT uq_workflow_stage UNIQUE (workflow_run_id, stage_key)
 );
 CREATE TABLE storage_reservations (
 	job_id VARCHAR(36) NOT NULL, 
@@ -1396,13 +1396,13 @@ CREATE TABLE subtitle_evidence (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE SET NULL, 
-	FOREIGN KEY(source_segment_id) REFERENCES segments (id) ON DELETE SET NULL, 
-	FOREIGN KEY(clip_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
-	FOREIGN KEY(source_artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT, 
-	FOREIGN KEY(source_revision_id) REFERENCES document_revisions (id) ON DELETE RESTRICT, 
 	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
-	FOREIGN KEY(source_media_artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT
+	FOREIGN KEY(source_media_artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT, 
+	FOREIGN KEY(clip_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
+	FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE SET NULL, 
+	FOREIGN KEY(source_revision_id) REFERENCES document_revisions (id) ON DELETE RESTRICT, 
+	FOREIGN KEY(source_segment_id) REFERENCES segments (id) ON DELETE SET NULL, 
+	FOREIGN KEY(source_artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT
 );
 CREATE TABLE timed_words (
 	id VARCHAR(36) NOT NULL, 
@@ -1416,8 +1416,8 @@ CREATE TABLE timed_words (
 	confidence FLOAT, 
 	metadata_json JSON NOT NULL, 
 	PRIMARY KEY (id), 
-	FOREIGN KEY(revision_id) REFERENCES document_revisions (id) ON DELETE CASCADE, 
 	FOREIGN KEY(segment_id) REFERENCES segments (id) ON DELETE SET NULL, 
+	FOREIGN KEY(revision_id) REFERENCES document_revisions (id) ON DELETE CASCADE, 
 	CONSTRAINT uq_timed_word_ordinal UNIQUE (revision_id, ordinal)
 );
 CREATE TABLE "training_runs" (
@@ -1437,12 +1437,12 @@ CREATE TABLE "training_runs" (
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
 	CONSTRAINT fk_training_runs_workspace_id_workspaces FOREIGN KEY(workspace_id) REFERENCES workspaces (id) ON DELETE RESTRICT, 
-	FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE SET NULL, 
 	FOREIGN KEY(source_text_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
-	FOREIGN KEY(source_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
 	UNIQUE (job_id), 
+	FOREIGN KEY(source_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
 	FOREIGN KEY(output_artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
-	FOREIGN KEY(voice_id) REFERENCES voices (id) ON DELETE SET NULL
+	FOREIGN KEY(voice_id) REFERENCES voices (id) ON DELETE SET NULL, 
+	FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE SET NULL
 );
 CREATE TABLE translation_branch_holds (
 	id VARCHAR(36) NOT NULL, 
@@ -1473,10 +1473,10 @@ CREATE TABLE translation_project_branches (
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
 	UNIQUE (session_id), 
-	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
-	FOREIGN KEY(source_checkpoint_artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT, 
 	FOREIGN KEY(project_id) REFERENCES translation_projects (id) ON DELETE CASCADE, 
-	CONSTRAINT uq_translation_project_language UNIQUE (project_id, target_language)
+	CONSTRAINT uq_translation_project_language UNIQUE (project_id, target_language), 
+	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE CASCADE, 
+	FOREIGN KEY(source_checkpoint_artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT
 );
 CREATE TABLE translation_project_operations (
 	id VARCHAR(36) NOT NULL, 
@@ -1512,9 +1512,9 @@ CREATE TABLE "translation_projects" (
 	PRIMARY KEY (id), 
 	CONSTRAINT uq_translation_projects_project_root_id UNIQUE (project_root_id), 
 	CONSTRAINT fk_translation_projects_project_root_id_projects FOREIGN KEY(project_root_id) REFERENCES projects (id) ON DELETE RESTRICT, 
-	FOREIGN KEY(source_session_id) REFERENCES sessions (id) ON DELETE RESTRICT, 
+	UNIQUE (source_session_id), 
 	FOREIGN KEY(checkpoint_artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT, 
-	UNIQUE (source_session_id)
+	FOREIGN KEY(source_session_id) REFERENCES sessions (id) ON DELETE RESTRICT
 );
 CREATE TABLE "upload_sessions" (
 	id VARCHAR(36) NOT NULL, 
@@ -1561,15 +1561,15 @@ CREATE TABLE "usage_events" (
 	raw_usage_json JSON NOT NULL, 
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	CONSTRAINT uq_usage_event_agent_request UNIQUE (agent_run_id, request_key), 
-	CONSTRAINT fk_usage_events_workspace_id_workspaces FOREIGN KEY(workspace_id) REFERENCES workspaces (id) ON DELETE RESTRICT, 
 	CONSTRAINT fk_usage_events_project_id_projects FOREIGN KEY(project_id) REFERENCES projects (id) ON DELETE RESTRICT, 
-	FOREIGN KEY(generation_run_id) REFERENCES generation_runs (id) ON DELETE SET NULL, 
-	FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE SET NULL, 
+	CONSTRAINT fk_usage_events_workspace_id_workspaces FOREIGN KEY(workspace_id) REFERENCES workspaces (id) ON DELETE RESTRICT, 
+	CONSTRAINT uq_usage_event_agent_request UNIQUE (agent_run_id, request_key), 
 	FOREIGN KEY(agent_run_id) REFERENCES agent_runs (id) ON DELETE SET NULL, 
+	FOREIGN KEY(job_id) REFERENCES jobs (id) ON DELETE SET NULL, 
+	FOREIGN KEY(generation_run_id) REFERENCES generation_runs (id) ON DELETE SET NULL, 
+	FOREIGN KEY(artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL, 
 	FOREIGN KEY(workflow_run_id) REFERENCES workflow_runs (id) ON DELETE SET NULL, 
-	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE SET NULL, 
-	FOREIGN KEY(artifact_id) REFERENCES artifacts (id) ON DELETE SET NULL
+	FOREIGN KEY(session_id) REFERENCES sessions (id) ON DELETE SET NULL
 );
 CREATE TABLE user_credentials (
 	user_id VARCHAR(36) NOT NULL, 
@@ -1583,7 +1583,7 @@ CREATE TABLE user_credentials (
 	CONSTRAINT fk_user_credentials_user_id_users FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE RESTRICT, 
 	CONSTRAINT uq_user_credentials_login_name UNIQUE (login_name)
 );
-INSERT INTO "user_credentials" VALUES('92397aa6-1655-474c-895f-9342ccd8c045','owner',NULL,1,'2026-12-28 03:59:51','2026-12-28 03:59:51');
+INSERT INTO "user_credentials" VALUES('81e537ee-7910-4e31-af13-b15d6f7619a8','owner',NULL,1,'2026-12-28 16:23:40','2026-12-28 16:23:40');
 CREATE TABLE users (
 	id VARCHAR(36) NOT NULL, 
 	legacy_subject VARCHAR(255), 
@@ -1595,7 +1595,7 @@ CREATE TABLE users (
 	PRIMARY KEY (id), 
 	CONSTRAINT uq_users_legacy_subject UNIQUE (legacy_subject)
 );
-INSERT INTO "users" VALUES('92397aa6-1655-474c-895f-9342ccd8c045','owner','Owner',1,1,'2026-12-28 03:59:51','2026-12-28 03:59:51');
+INSERT INTO "users" VALUES('81e537ee-7910-4e31-af13-b15d6f7619a8','owner','Owner',1,1,'2026-12-28 16:23:40','2026-12-28 16:23:40');
 CREATE TABLE voice_catalog_overrides (
 	workspace_id VARCHAR(36) NOT NULL, 
 	voice_key VARCHAR(1024) NOT NULL, 
@@ -1619,8 +1619,8 @@ CREATE TABLE "voice_collection_members" (
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (collection_id, voice_key), 
 	CONSTRAINT fk_voice_collection_members_workspace_id_workspaces FOREIGN KEY(workspace_id) REFERENCES workspaces (id) ON DELETE RESTRICT, 
-	FOREIGN KEY(collection_id) REFERENCES voice_collections (id) ON DELETE CASCADE, 
-	FOREIGN KEY(managed_voice_id) REFERENCES voices (id) ON DELETE CASCADE
+	FOREIGN KEY(managed_voice_id) REFERENCES voices (id) ON DELETE CASCADE, 
+	FOREIGN KEY(collection_id) REFERENCES voice_collections (id) ON DELETE CASCADE
 );
 CREATE TABLE "voice_collections" (
 	id VARCHAR(36) NOT NULL, 
@@ -1718,11 +1718,11 @@ CREATE TABLE workspace_memberships (
 	role VARCHAR(16) NOT NULL, 
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (workspace_id, user_id), 
-	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE RESTRICT, 
+	CONSTRAINT ck_workspace_memberships_role CHECK (role IN ('owner', 'admin', 'member')), 
 	FOREIGN KEY(workspace_id) REFERENCES workspaces (id) ON DELETE CASCADE, 
-	CONSTRAINT ck_workspace_memberships_role CHECK (role IN ('owner', 'admin', 'member'))
+	FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE RESTRICT
 );
-INSERT INTO "workspace_memberships" VALUES('222ed1bf-99c2-4e80-a874-ac703431071c','92397aa6-1655-474c-895f-9342ccd8c045','owner','2026-12-28 03:59:51');
+INSERT INTO "workspace_memberships" VALUES('fa2ba256-e638-4782-bd1f-92987a287f88','81e537ee-7910-4e31-af13-b15d6f7619a8','owner','2026-12-28 16:23:40');
 CREATE TABLE workspace_settings (
 	workspace_id VARCHAR(36) NOT NULL, 
 	"key" VARCHAR(120) NOT NULL, 
@@ -1752,26 +1752,26 @@ CREATE TABLE workspaces (
 	created_at DATETIME NOT NULL, 
 	updated_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	CONSTRAINT ck_workspaces_personal_owner CHECK ((kind = 'personal' AND personal_owner_user_id IS NOT NULL) OR (kind = 'team' AND personal_owner_user_id IS NULL)), 
-	CONSTRAINT ck_workspaces_kind CHECK (kind IN ('personal', 'team')), 
 	CONSTRAINT ck_workspaces_revision CHECK (revision >= 1), 
+	CONSTRAINT ck_workspaces_kind CHECK (kind IN ('personal', 'team')), 
 	CONSTRAINT uq_workspaces_personal_owner_user_id UNIQUE (personal_owner_user_id), 
 	CONSTRAINT ck_workspaces_state CHECK (state IN ('active', 'archived')), 
+	CONSTRAINT ck_workspaces_personal_owner CHECK ((kind = 'personal' AND personal_owner_user_id IS NOT NULL) OR (kind = 'team' AND personal_owner_user_id IS NULL)), 
 	FOREIGN KEY(personal_owner_user_id) REFERENCES users (id) ON DELETE RESTRICT
 );
-INSERT INTO "workspaces" VALUES('222ed1bf-99c2-4e80-a874-ac703431071c','personal','Personal','92397aa6-1655-474c-895f-9342ccd8c045','active',1,'2026-12-28 03:59:51','2026-12-28 03:59:51');
+INSERT INTO "workspaces" VALUES('fa2ba256-e638-4782-bd1f-92987a287f88','personal','Personal','81e537ee-7910-4e31-af13-b15d6f7619a8','active',1,'2026-12-28 16:23:40','2026-12-28 16:23:40');
 CREATE INDEX ix_projects_workspace_id ON projects (workspace_id);
 CREATE INDEX ix_app_settings_history_key ON app_settings_history ("key");
-CREATE INDEX ix_audit_events_principal_subject ON audit_events (principal_subject);
-CREATE INDEX ix_audit_events_created_at ON audit_events (created_at);
-CREATE INDEX ix_audit_events_plan_id ON audit_events (plan_id);
-CREATE INDEX ix_audit_events_idempotency_key ON audit_events (idempotency_key);
 CREATE INDEX ix_audit_events_action ON audit_events (action);
-CREATE INDEX ix_audit_events_request_id ON audit_events (request_id);
+CREATE INDEX ix_audit_events_plan_id ON audit_events (plan_id);
 CREATE INDEX ix_audit_events_resource_id ON audit_events (resource_id);
 CREATE INDEX ix_audit_events_outcome ON audit_events (outcome);
-CREATE INDEX ix_api_idempotency_resource_id ON api_idempotency (resource_id);
+CREATE INDEX ix_audit_events_request_id ON audit_events (request_id);
+CREATE INDEX ix_audit_events_created_at ON audit_events (created_at);
+CREATE INDEX ix_audit_events_principal_subject ON audit_events (principal_subject);
+CREATE INDEX ix_audit_events_idempotency_key ON audit_events (idempotency_key);
 CREATE INDEX ix_api_idempotency_expires_at ON api_idempotency (expires_at);
+CREATE INDEX ix_api_idempotency_resource_id ON api_idempotency (resource_id);
 CREATE INDEX ix_capability_snapshots_created_at ON capability_snapshots (created_at);
 CREATE INDEX ix_project_links_project_id ON project_links (project_id);
 CREATE INDEX ix_session_settings_history_session_id ON session_settings_history (session_id);
@@ -1780,122 +1780,122 @@ CREATE INDEX ix_documents_session_id ON documents (session_id);
 CREATE UNIQUE INDEX ix_generation_plans_session_id ON generation_plans (session_id);
 CREATE UNIQUE INDEX ix_media_edit_plans_session_id ON media_edit_plans (session_id);
 CREATE INDEX ix_knowledge_ledgers_session_id ON knowledge_ledgers (session_id);
-CREATE INDEX ix_automation_clients_revoked_at ON automation_clients (revoked_at);
 CREATE INDEX ix_automation_clients_user_id ON automation_clients (user_id);
+CREATE INDEX ix_automation_clients_revoked_at ON automation_clients (revoked_at);
 CREATE INDEX ix_project_link_submissions_link_id ON project_link_submissions (link_id);
 CREATE INDEX ix_workspace_settings_history_workspace_key ON workspace_settings_history (workspace_id, "key");
 CREATE INDEX ix_document_revisions_document_id ON document_revisions (document_id);
-CREATE INDEX ix_automation_enrollment_grants_code_prefix ON automation_enrollment_grants (code_prefix);
 CREATE INDEX ix_automation_enrollment_grants_client_id ON automation_enrollment_grants (client_id);
+CREATE INDEX ix_automation_enrollment_grants_code_prefix ON automation_enrollment_grants (code_prefix);
 CREATE INDEX ix_automation_enrollment_grants_expires_at ON automation_enrollment_grants (expires_at);
-CREATE INDEX ix_api_tokens_user_id ON api_tokens (user_id);
-CREATE INDEX ix_api_tokens_token_prefix ON api_tokens (token_prefix);
 CREATE INDEX ix_api_tokens_expires_at ON api_tokens (expires_at);
+CREATE INDEX ix_api_tokens_user_id ON api_tokens (user_id);
 CREATE INDEX ix_api_tokens_subject ON api_tokens (subject);
 CREATE INDEX ix_api_tokens_client_id ON api_tokens (client_id);
+CREATE INDEX ix_api_tokens_token_prefix ON api_tokens (token_prefix);
 CREATE INDEX ix_quick_transcriptions_expires_at ON quick_transcriptions (expires_at);
 CREATE INDEX ix_quick_transcriptions_owner_subject ON quick_transcriptions (owner_subject);
-CREATE INDEX ix_job_events_event_type ON job_events (event_type);
-CREATE INDEX ix_job_events_job_id ON job_events (job_id);
 CREATE INDEX ix_job_events_created_at ON job_events (created_at);
+CREATE INDEX ix_job_events_job_id ON job_events (job_id);
+CREATE INDEX ix_job_events_event_type ON job_events (event_type);
 CREATE INDEX idx_artifact_edges_child_parent ON artifact_edges (child_artifact_id, parent_artifact_id);
 CREATE INDEX ix_session_stage_selections_artifact_id ON session_stage_selections (artifact_id);
-CREATE INDEX idx_segments_revision_timing ON segments (revision_id, start_ms, end_ms);
 CREATE INDEX ix_segments_revision_id ON segments (revision_id);
-CREATE INDEX ix_generation_plan_revisions_plan_id ON generation_plan_revisions (plan_id);
-CREATE INDEX ix_generation_plan_revisions_source_revision_id ON generation_plan_revisions (source_revision_id);
-CREATE INDEX ix_generation_plan_revisions_parent_revision_id ON generation_plan_revisions (parent_revision_id);
+CREATE INDEX idx_segments_revision_timing ON segments (revision_id, start_ms, end_ms);
 CREATE INDEX idx_generation_plan_revisions_history ON generation_plan_revisions (plan_id, revision_number, id, parent_revision_id, json_extract(operation_json, '$.reason'), json_extract(operation_json, '$.source_generation_run_id'), json_extract(operation_json, '$.repair_status'), json_extract(operation_json, '$.repair_reason'), json_extract(operation_json, '$.source_block_ordinal'), json_extract(operation_json, '$.repair_batch_snapshot'));
-CREATE INDEX ix_media_edit_plan_revisions_parent_revision_id ON media_edit_plan_revisions (parent_revision_id);
+CREATE INDEX ix_generation_plan_revisions_source_revision_id ON generation_plan_revisions (source_revision_id);
+CREATE INDEX ix_generation_plan_revisions_plan_id ON generation_plan_revisions (plan_id);
+CREATE INDEX ix_generation_plan_revisions_parent_revision_id ON generation_plan_revisions (parent_revision_id);
 CREATE INDEX ix_media_edit_plan_revisions_timing_artifact_id ON media_edit_plan_revisions (timing_artifact_id);
+CREATE INDEX ix_media_edit_plan_revisions_parent_revision_id ON media_edit_plan_revisions (parent_revision_id);
 CREATE INDEX ix_media_edit_plan_revisions_source_media_artifact_id ON media_edit_plan_revisions (source_media_artifact_id);
 CREATE INDEX ix_media_edit_plan_revisions_plan_id ON media_edit_plan_revisions (plan_id);
 CREATE INDEX ix_media_edit_plan_revisions_editorial_transcript_artifact_id ON media_edit_plan_revisions (editorial_transcript_artifact_id);
+CREATE INDEX ix_resource_claims_lease_owner ON resource_claims (lease_owner);
 CREATE INDEX ix_resource_claims_job_id ON resource_claims (job_id);
 CREATE INDEX ix_resource_claims_expires_at ON resource_claims (expires_at);
-CREATE INDEX ix_resource_claims_lease_owner ON resource_claims (lease_owner);
-CREATE INDEX ix_agent_runs_source_content_hash ON agent_runs (source_content_hash);
 CREATE INDEX ix_agent_runs_kind ON agent_runs (kind);
-CREATE INDEX ix_agent_runs_settings_hash ON agent_runs (settings_hash);
+CREATE INDEX ix_agent_runs_source_content_hash ON agent_runs (source_content_hash);
 CREATE INDEX ix_agent_runs_status ON agent_runs (status);
+CREATE INDEX ix_agent_runs_settings_hash ON agent_runs (settings_hash);
 CREATE INDEX ix_agent_runs_session_id ON agent_runs (session_id);
-CREATE INDEX ix_dispatch_runs_created_at ON dispatch_runs (created_at);
-CREATE INDEX ix_dispatch_runs_updated_at ON dispatch_runs (updated_at);
+CREATE INDEX ix_dispatch_runs_status ON dispatch_runs (status);
 CREATE INDEX ix_dispatch_runs_source_artifact_id ON dispatch_runs (source_artifact_id);
 CREATE INDEX ix_dispatch_runs_source_revision_id ON dispatch_runs (source_revision_id);
-CREATE INDEX ix_dispatch_runs_output_head_artifact_id ON dispatch_runs (output_head_artifact_id);
-CREATE INDEX ix_dispatch_runs_kind ON dispatch_runs (kind);
-CREATE INDEX ix_dispatch_runs_result_artifact_id ON dispatch_runs (result_artifact_id);
-CREATE INDEX ix_dispatch_runs_status ON dispatch_runs (status);
 CREATE INDEX ix_dispatch_runs_result_revision_id ON dispatch_runs (result_revision_id);
+CREATE INDEX ix_dispatch_runs_output_head_artifact_id ON dispatch_runs (output_head_artifact_id);
+CREATE INDEX ix_dispatch_runs_result_artifact_id ON dispatch_runs (result_artifact_id);
 CREATE INDEX ix_dispatch_runs_session_id ON dispatch_runs (session_id);
-CREATE INDEX ix_source_cleaning_dispatch_runs_session_id ON source_cleaning_dispatch_runs (session_id);
+CREATE INDEX ix_dispatch_runs_created_at ON dispatch_runs (created_at);
+CREATE INDEX ix_dispatch_runs_updated_at ON dispatch_runs (updated_at);
+CREATE INDEX ix_dispatch_runs_kind ON dispatch_runs (kind);
 CREATE INDEX ix_source_cleaning_dispatch_runs_created_at ON source_cleaning_dispatch_runs (created_at);
 CREATE INDEX ix_source_cleaning_dispatch_runs_updated_at ON source_cleaning_dispatch_runs (updated_at);
 CREATE INDEX ix_source_cleaning_dispatch_runs_baseline_artifact_id ON source_cleaning_dispatch_runs (baseline_artifact_id);
-CREATE INDEX ix_source_cleaning_dispatch_runs_status ON source_cleaning_dispatch_runs (status);
 CREATE INDEX ix_source_cleaning_dispatch_runs_job_id ON source_cleaning_dispatch_runs (job_id);
+CREATE INDEX ix_source_cleaning_dispatch_runs_status ON source_cleaning_dispatch_runs (status);
 CREATE INDEX ix_source_cleaning_dispatch_runs_result_artifact_id ON source_cleaning_dispatch_runs (result_artifact_id);
-CREATE INDEX ix_source_cleaning_dispatch_runs_index_artifact_id ON source_cleaning_dispatch_runs (index_artifact_id);
 CREATE INDEX ix_source_cleaning_dispatch_runs_output_head_artifact_id ON source_cleaning_dispatch_runs (output_head_artifact_id);
 CREATE INDEX ix_source_cleaning_dispatch_runs_source_artifact_id ON source_cleaning_dispatch_runs (source_artifact_id);
-CREATE INDEX ix_speech_optimization_dispatch_runs_result_artifact_id ON speech_optimization_dispatch_runs (result_artifact_id);
-CREATE INDEX ix_speech_optimization_dispatch_runs_created_at ON speech_optimization_dispatch_runs (created_at);
-CREATE INDEX ix_speech_optimization_dispatch_runs_updated_at ON speech_optimization_dispatch_runs (updated_at);
-CREATE INDEX ix_speech_optimization_dispatch_runs_source_artifact_id ON speech_optimization_dispatch_runs (source_artifact_id);
-CREATE INDEX ix_speech_optimization_dispatch_runs_output_head_artifact_id ON speech_optimization_dispatch_runs (output_head_artifact_id);
+CREATE INDEX ix_source_cleaning_dispatch_runs_index_artifact_id ON source_cleaning_dispatch_runs (index_artifact_id);
+CREATE INDEX ix_source_cleaning_dispatch_runs_session_id ON source_cleaning_dispatch_runs (session_id);
 CREATE INDEX ix_speech_optimization_dispatch_runs_result_revision_id ON speech_optimization_dispatch_runs (result_revision_id);
 CREATE INDEX ix_speech_optimization_dispatch_runs_status ON speech_optimization_dispatch_runs (status);
 CREATE INDEX ix_speech_optimization_dispatch_runs_session_id ON speech_optimization_dispatch_runs (session_id);
+CREATE INDEX ix_speech_optimization_dispatch_runs_result_artifact_id ON speech_optimization_dispatch_runs (result_artifact_id);
+CREATE INDEX ix_speech_optimization_dispatch_runs_updated_at ON speech_optimization_dispatch_runs (updated_at);
+CREATE INDEX ix_speech_optimization_dispatch_runs_created_at ON speech_optimization_dispatch_runs (created_at);
+CREATE INDEX ix_speech_optimization_dispatch_runs_source_artifact_id ON speech_optimization_dispatch_runs (source_artifact_id);
+CREATE INDEX ix_speech_optimization_dispatch_runs_output_head_artifact_id ON speech_optimization_dispatch_runs (output_head_artifact_id);
 CREATE INDEX ix_exports_session_id ON exports (session_id);
 CREATE INDEX ix_workflow_execution_plans_resulting_job_id ON workflow_execution_plans (resulting_job_id);
 CREATE INDEX ix_workflow_execution_plans_expires_at ON workflow_execution_plans (expires_at);
 CREATE INDEX ix_workflow_execution_plans_consumed_at ON workflow_execution_plans (consumed_at);
-CREATE INDEX ix_workflow_execution_plans_plan_digest ON workflow_execution_plans (plan_digest);
 CREATE INDEX ix_workflow_execution_plans_principal_subject ON workflow_execution_plans (principal_subject);
+CREATE INDEX ix_workflow_execution_plans_plan_digest ON workflow_execution_plans (plan_digest);
 CREATE INDEX ix_workflow_execution_plans_session_id ON workflow_execution_plans (session_id);
 CREATE INDEX ix_translation_project_branches_project_id ON translation_project_branches (project_id);
 CREATE INDEX ix_translation_project_operations_project_id ON translation_project_operations (project_id);
-CREATE INDEX ix_session_sources_source_asset_id ON session_sources (source_asset_id);
 CREATE INDEX ix_session_sources_session_id ON session_sources (session_id);
+CREATE INDEX ix_session_sources_source_asset_id ON session_sources (source_asset_id);
 CREATE INDEX idx_session_sources_current_updated ON session_sources (session_id, is_current DESC, updated_at DESC, id);
-CREATE INDEX ix_subtitle_evidence_source_revision_id ON subtitle_evidence (source_revision_id);
-CREATE INDEX ix_subtitle_evidence_clip_artifact_id ON subtitle_evidence (clip_artifact_id);
 CREATE INDEX ix_subtitle_evidence_source_segment_id ON subtitle_evidence (source_segment_id);
 CREATE INDEX ix_subtitle_evidence_source_artifact_id ON subtitle_evidence (source_artifact_id);
 CREATE INDEX ix_subtitle_evidence_source_media_artifact_id ON subtitle_evidence (source_media_artifact_id);
 CREATE INDEX ix_subtitle_evidence_status ON subtitle_evidence (status);
 CREATE UNIQUE INDEX ix_subtitle_evidence_job_id ON subtitle_evidence (job_id);
 CREATE INDEX ix_subtitle_evidence_session_id ON subtitle_evidence (session_id);
+CREATE INDEX ix_subtitle_evidence_clip_artifact_id ON subtitle_evidence (clip_artifact_id);
+CREATE INDEX ix_subtitle_evidence_source_revision_id ON subtitle_evidence (source_revision_id);
 CREATE INDEX ix_segment_lineage_child_segment_id ON segment_lineage (child_segment_id);
-CREATE INDEX ix_timed_words_revision_id ON timed_words (revision_id);
 CREATE INDEX ix_timed_words_segment_id ON timed_words (segment_id);
+CREATE INDEX ix_timed_words_revision_id ON timed_words (revision_id);
 CREATE INDEX ix_generation_runs_job_id ON generation_runs (job_id);
 CREATE INDEX ix_generation_runs_plan_revision_id ON generation_runs (plan_revision_id);
-CREATE INDEX idx_generation_runs_session_status_id ON generation_runs (session_id, status, id);
 CREATE INDEX ix_generation_runs_source_generation_run_id ON generation_runs (source_generation_run_id);
-CREATE INDEX ix_generation_runs_status ON generation_runs (status);
 CREATE INDEX ix_generation_runs_session_id ON generation_runs (session_id);
+CREATE INDEX ix_generation_runs_status ON generation_runs (status);
 CREATE INDEX ix_generation_runs_output_generation_run_id ON generation_runs (output_generation_run_id);
+CREATE INDEX idx_generation_runs_session_status_id ON generation_runs (session_id, status, id);
 CREATE INDEX ix_performance_plans_plan_revision_id ON performance_plans (plan_revision_id);
 CREATE INDEX ix_performance_plans_status ON performance_plans (status);
 CREATE INDEX ix_performance_plans_session_id ON performance_plans (session_id);
 CREATE INDEX ix_dispatch_batches_status ON dispatch_batches (status);
-CREATE INDEX ix_dispatch_batches_dispatch_run_id ON dispatch_batches (dispatch_run_id);
 CREATE INDEX ix_dispatch_batches_lease_expires_at ON dispatch_batches (lease_expires_at);
-CREATE INDEX ix_source_cleaning_dispatch_batches_phase ON source_cleaning_dispatch_batches (phase);
-CREATE INDEX ix_source_cleaning_dispatch_batches_lease_expires_at ON source_cleaning_dispatch_batches (lease_expires_at);
+CREATE INDEX ix_dispatch_batches_dispatch_run_id ON dispatch_batches (dispatch_run_id);
 CREATE INDEX ix_source_cleaning_dispatch_batches_status ON source_cleaning_dispatch_batches (status);
+CREATE INDEX ix_source_cleaning_dispatch_batches_phase ON source_cleaning_dispatch_batches (phase);
 CREATE INDEX ix_source_cleaning_dispatch_batches_dispatch_run_id ON source_cleaning_dispatch_batches (dispatch_run_id);
+CREATE INDEX ix_source_cleaning_dispatch_batches_lease_expires_at ON source_cleaning_dispatch_batches (lease_expires_at);
+CREATE INDEX ix_speech_optimization_dispatch_batches_dispatch_run_id ON speech_optimization_dispatch_batches (dispatch_run_id);
 CREATE INDEX ix_speech_optimization_dispatch_batches_lease_expires_at ON speech_optimization_dispatch_batches (lease_expires_at);
 CREATE INDEX ix_speech_optimization_dispatch_batches_status ON speech_optimization_dispatch_batches (status);
-CREATE INDEX ix_speech_optimization_dispatch_batches_dispatch_run_id ON speech_optimization_dispatch_batches (dispatch_run_id);
+CREATE INDEX ix_media_edit_dispatch_runs_created_at ON media_edit_dispatch_runs (created_at);
+CREATE INDEX ix_media_edit_dispatch_runs_result_revision_id ON media_edit_dispatch_runs (result_revision_id);
+CREATE INDEX ix_media_edit_dispatch_runs_updated_at ON media_edit_dispatch_runs (updated_at);
+CREATE INDEX ix_media_edit_dispatch_runs_session_id ON media_edit_dispatch_runs (session_id);
 CREATE INDEX ix_media_edit_dispatch_runs_status ON media_edit_dispatch_runs (status);
 CREATE INDEX ix_media_edit_dispatch_runs_source_revision_id ON media_edit_dispatch_runs (source_revision_id);
-CREATE INDEX ix_media_edit_dispatch_runs_session_id ON media_edit_dispatch_runs (session_id);
-CREATE INDEX ix_media_edit_dispatch_runs_created_at ON media_edit_dispatch_runs (created_at);
-CREATE INDEX ix_media_edit_dispatch_runs_updated_at ON media_edit_dispatch_runs (updated_at);
-CREATE INDEX ix_media_edit_dispatch_runs_result_revision_id ON media_edit_dispatch_runs (result_revision_id);
 CREATE INDEX ix_agent_steps_agent_run_id ON agent_steps (agent_run_id);
 CREATE INDEX ix_translation_branch_holds_branch_id ON translation_branch_holds (branch_id);
 CREATE INDEX ix_performance_batches_performance_plan_id ON performance_batches (performance_plan_id);
@@ -1903,17 +1903,17 @@ CREATE INDEX ix_performance_batches_status ON performance_batches (status);
 CREATE INDEX ix_generation_segment_revisions_generation_segment_id ON generation_segment_revisions (generation_segment_id);
 CREATE INDEX ix_audio_takes_status ON audio_takes (status);
 CREATE INDEX ix_audio_takes_parent_take_id ON audio_takes (parent_take_id);
-CREATE INDEX idx_audio_takes_active_status_segment_created ON audio_takes (is_active, status, generation_segment_id, created_at DESC, id DESC);
 CREATE INDEX ix_audio_takes_generation_segment_id ON audio_takes (generation_segment_id);
 CREATE INDEX ix_audio_takes_generation_run_id ON audio_takes (generation_run_id);
+CREATE INDEX idx_audio_takes_active_status_segment_created ON audio_takes (is_active, status, generation_segment_id, created_at DESC, id DESC);
 CREATE INDEX ix_audio_takes_artifact_id ON audio_takes (artifact_id);
-CREATE INDEX ix_output_assemblies_generation_run_id ON output_assemblies (generation_run_id);
 CREATE INDEX ix_output_assemblies_session_id ON output_assemblies (session_id);
-CREATE INDEX idx_output_assemblies_session_created ON output_assemblies (session_id, created_at DESC, id DESC);
+CREATE INDEX ix_output_assemblies_generation_run_id ON output_assemblies (generation_run_id);
 CREATE INDEX ix_output_assemblies_job_id ON output_assemblies (job_id);
+CREATE INDEX idx_output_assemblies_session_created ON output_assemblies (session_id, created_at DESC, id DESC);
+CREATE INDEX ix_media_edit_dispatch_batches_lease_expires_at ON media_edit_dispatch_batches (lease_expires_at);
 CREATE INDEX ix_media_edit_dispatch_batches_status ON media_edit_dispatch_batches (status);
 CREATE INDEX ix_media_edit_dispatch_batches_dispatch_run_id ON media_edit_dispatch_batches (dispatch_run_id);
-CREATE INDEX ix_media_edit_dispatch_batches_lease_expires_at ON media_edit_dispatch_batches (lease_expires_at);
 CREATE INDEX ix_generation_run_takes_take_id ON generation_run_takes (take_id);
 CREATE UNIQUE INDEX uq_generation_run_sequence ON generation_runs (session_id, sequence_number);
 CREATE INDEX ix_project_sound_plans_session_revision ON project_sound_plans (session_id, revision);
@@ -1923,78 +1923,78 @@ CREATE INDEX ix_password_reset_grants_user_id ON password_reset_grants (user_id)
 CREATE INDEX ix_job_actors_user_id ON job_actors (user_id);
 CREATE INDEX ix_audit_actors_user_id ON audit_actors (user_id);
 CREATE INDEX ix_providers_workspace_id ON providers (workspace_id);
-CREATE INDEX ix_sessions_project_id ON sessions (project_id);
-CREATE INDEX ix_sessions_updated_at ON sessions (updated_at);
 CREATE INDEX ix_sessions_status ON sessions (status);
+CREATE INDEX ix_sessions_project_id ON sessions (project_id);
 CREATE INDEX ix_sessions_purge_after ON sessions (purge_after);
+CREATE INDEX ix_sessions_updated_at ON sessions (updated_at);
 CREATE INDEX ix_sessions_legacy_name ON sessions (legacy_name);
-CREATE INDEX ix_project_folders_parent_id ON project_folders (parent_id);
 CREATE INDEX ix_project_folders_workspace_id ON project_folders (workspace_id);
+CREATE INDEX ix_project_folders_parent_id ON project_folders (parent_id);
 CREATE INDEX ix_project_folder_memberships_project_session_id ON project_folder_memberships (project_session_id);
+CREATE INDEX ix_source_assets_artifact_id ON source_assets (artifact_id);
 CREATE INDEX ix_source_assets_workspace_id ON source_assets (workspace_id);
 CREATE INDEX ix_source_assets_content_hash ON source_assets (content_hash);
 CREATE INDEX ix_source_assets_state ON source_assets (state);
-CREATE INDEX ix_source_assets_artifact_id ON source_assets (artifact_id);
-CREATE INDEX ix_jobs_session_id ON jobs (session_id);
 CREATE INDEX ix_jobs_created_at ON jobs (created_at);
-CREATE INDEX ix_jobs_status ON jobs (status);
-CREATE INDEX ix_jobs_available_at ON jobs (available_at);
-CREATE INDEX ix_jobs_kind ON jobs (kind);
-CREATE INDEX ix_jobs_project_id ON jobs (project_id);
-CREATE INDEX idx_jobs_status_created ON jobs (status, created_at, id);
-CREATE INDEX idx_jobs_session_status_id ON jobs (session_id, status, id);
-CREATE INDEX ix_jobs_workspace_id ON jobs (workspace_id);
-CREATE INDEX ix_jobs_lease_expires_at ON jobs (lease_expires_at);
 CREATE INDEX ix_jobs_lease_owner ON jobs (lease_owner);
-CREATE INDEX ix_artifacts_session_id ON artifacts (session_id);
+CREATE INDEX ix_jobs_project_id ON jobs (project_id);
+CREATE INDEX ix_jobs_session_id ON jobs (session_id);
+CREATE INDEX ix_jobs_available_at ON jobs (available_at);
+CREATE INDEX idx_jobs_session_status_id ON jobs (session_id, status, id);
+CREATE INDEX ix_jobs_lease_expires_at ON jobs (lease_expires_at);
+CREATE INDEX idx_jobs_status_created ON jobs (status, created_at, id);
+CREATE INDEX ix_jobs_status ON jobs (status);
+CREATE INDEX ix_jobs_workspace_id ON jobs (workspace_id);
+CREATE INDEX ix_jobs_kind ON jobs (kind);
+CREATE INDEX ix_artifacts_workspace_id ON artifacts (workspace_id);
 CREATE INDEX ix_artifacts_kind ON artifacts (kind);
 CREATE INDEX ix_artifacts_project_id ON artifacts (project_id);
 CREATE INDEX ix_artifacts_content_hash ON artifacts (content_hash);
-CREATE INDEX ix_artifacts_workspace_id ON artifacts (workspace_id);
+CREATE INDEX ix_artifacts_session_id ON artifacts (session_id);
 CREATE INDEX ix_upload_sessions_expires_at ON upload_sessions (expires_at);
-CREATE INDEX ix_upload_sessions_workspace_id ON upload_sessions (workspace_id);
 CREATE INDEX ix_upload_sessions_state ON upload_sessions (state);
 CREATE INDEX ix_upload_sessions_project_id ON upload_sessions (project_id);
+CREATE INDEX ix_upload_sessions_workspace_id ON upload_sessions (workspace_id);
 CREATE INDEX ix_upload_sessions_session_id ON upload_sessions (session_id);
+CREATE INDEX ix_research_cache_entries_operation ON research_cache_entries (operation);
+CREATE INDEX ix_research_cache_entries_expires_at ON research_cache_entries (expires_at);
 CREATE INDEX ix_research_cache_entries_provider ON research_cache_entries (provider);
 CREATE INDEX ix_research_cache_entries_project_id ON research_cache_entries (project_id);
 CREATE INDEX ix_research_cache_entries_workspace_id ON research_cache_entries (workspace_id);
-CREATE INDEX ix_research_cache_entries_operation ON research_cache_entries (operation);
-CREATE INDEX ix_research_cache_entries_expires_at ON research_cache_entries (expires_at);
-CREATE INDEX ix_pronunciation_entries_status ON pronunciation_entries (status);
-CREATE UNIQUE INDEX uq_pronunciation_entries_workspace_global ON pronunciation_entries (workspace_id, normalized_form, language, backend) WHERE scope = 'global' AND session_id IS NULL;
-CREATE INDEX ix_pronunciation_entries_normalized_form ON pronunciation_entries (normalized_form);
 CREATE INDEX ix_pronunciation_entries_language ON pronunciation_entries (language);
-CREATE INDEX ix_pronunciation_entries_project_id ON pronunciation_entries (project_id);
-CREATE INDEX ix_pronunciation_entries_session_id ON pronunciation_entries (session_id);
 CREATE INDEX ix_pronunciation_entries_workspace_id ON pronunciation_entries (workspace_id);
+CREATE UNIQUE INDEX uq_pronunciation_entries_workspace_global ON pronunciation_entries (workspace_id, normalized_form, language, backend) WHERE scope = 'global' AND session_id IS NULL;
+CREATE INDEX ix_pronunciation_entries_session_id ON pronunciation_entries (session_id);
+CREATE INDEX ix_pronunciation_entries_project_id ON pronunciation_entries (project_id);
 CREATE INDEX ix_pronunciation_entries_backend ON pronunciation_entries (backend);
+CREATE INDEX ix_pronunciation_entries_status ON pronunciation_entries (status);
 CREATE INDEX ix_pronunciation_entries_scope ON pronunciation_entries (scope);
+CREATE INDEX ix_pronunciation_entries_normalized_form ON pronunciation_entries (normalized_form);
 CREATE INDEX ix_voices_workspace_id ON voices (workspace_id);
-CREATE INDEX ix_voice_samples_workspace_id ON voice_samples (workspace_id);
 CREATE INDEX ix_voice_samples_voice_id ON voice_samples (voice_id);
+CREATE INDEX ix_voice_samples_workspace_id ON voice_samples (workspace_id);
 CREATE INDEX ix_training_runs_voice_id ON training_runs (voice_id);
+CREATE INDEX ix_training_runs_workspace_created_at_id ON training_runs (workspace_id, created_at, id);
 CREATE INDEX ix_training_runs_workspace_id ON training_runs (workspace_id);
 CREATE INDEX ix_training_runs_status ON training_runs (status);
-CREATE INDEX ix_training_runs_workspace_created_at_id ON training_runs (workspace_id, created_at, id);
-CREATE INDEX ix_usage_events_generation_run_id ON usage_events (generation_run_id);
-CREATE INDEX ix_usage_events_workspace_id ON usage_events (workspace_id);
 CREATE INDEX ix_usage_events_created_at ON usage_events (created_at);
+CREATE INDEX ix_usage_events_workspace_id ON usage_events (workspace_id);
+CREATE INDEX ix_usage_events_artifact_id ON usage_events (artifact_id);
+CREATE INDEX ix_usage_events_session_id ON usage_events (session_id);
 CREATE INDEX ix_usage_events_project_id ON usage_events (project_id);
 CREATE INDEX ix_usage_events_job_id ON usage_events (job_id);
 CREATE INDEX ix_usage_events_agent_run_id ON usage_events (agent_run_id);
-CREATE INDEX ix_usage_events_artifact_id ON usage_events (artifact_id);
-CREATE INDEX ix_usage_events_session_id ON usage_events (session_id);
+CREATE INDEX ix_usage_events_generation_run_id ON usage_events (generation_run_id);
 CREATE INDEX ix_voice_collections_workspace_id ON voice_collections (workspace_id);
 CREATE INDEX ix_voice_collection_members_workspace_id ON voice_collection_members (workspace_id);
-CREATE INDEX ix_sound_items_workspace_id ON sound_items (workspace_id);
 CREATE INDEX ix_sound_items_workspace_archived_created_at_id ON sound_items (workspace_id, archived, created_at, id);
+CREATE INDEX ix_sound_items_workspace_id ON sound_items (workspace_id);
 CREATE INDEX ix_sound_items_archived_created_at_id ON sound_items (archived, created_at, id);
 CREATE INDEX ix_sound_variants_item_created_at_id ON sound_variants (item_id, created_at, id);
-CREATE INDEX ix_sound_variants_workspace_id ON sound_variants (workspace_id);
-CREATE INDEX ix_sound_variants_fingerprint_state ON sound_variants (fingerprint, state);
 CREATE INDEX ix_sound_variants_workspace_created_at_id ON sound_variants (workspace_id, created_at, id);
 CREATE INDEX ix_sound_variants_workspace_fingerprint_state ON sound_variants (workspace_id, fingerprint, state);
+CREATE INDEX ix_sound_variants_workspace_id ON sound_variants (workspace_id);
+CREATE INDEX ix_sound_variants_fingerprint_state ON sound_variants (fingerprint, state);
 CREATE INDEX idx_artifacts_session_role_created ON artifacts (session_id, role, created_at DESC, id DESC);
 CREATE INDEX idx_jobs_session_kind_created ON jobs (session_id, kind, created_at DESC, id DESC);
 CREATE INDEX idx_usage_events_session_stage_created ON usage_events (session_id, stage, created_at DESC, id DESC);
